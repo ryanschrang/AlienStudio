@@ -5,6 +5,9 @@
 This section replaces the older ordering below as the source of truth for what to work on next.
 The sections after it are kept as history.
 
+The [Tier 1 code audit](TIER1_CODE_AUDIT.md) records concrete remaining implementation
+work separately from owner-run listening and hardware acceptance.
+
 **Tier 1 code completion and manual acceptance are separate tracks (2026-11-28).**
 Finish the remaining Tier 1 implementation and automated acceptance work without
 waiting for listening checks. The owner will perform listening checks separately;

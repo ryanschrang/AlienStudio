@@ -1,6 +1,6 @@
 # T1-02 completion audit
 
-CMD-01 is **not complete**. The Command Engine currently exposes 158 commands (`command::detail::names`), including:
+CMD-01 is **not complete**. The 2026-11-28 audited catalog exposes 167 commands (`command::detail::names`), including:
 five structural track commands, four Session track mix commands, three Session
 MIDI creation plus all-type duplication/independence, one Session clip delete
 command (claim #186), two clipboard paste commands (claim #189),
@@ -9,6 +9,61 @@ five Session scene commands (claim #181), and CreateRackPattern/AssignRackClip
 (claim #198), RemoveClipAudio (claim #203), SetMasterVolume (claim #208),
 ImportClipAudio, five send and return commands (claim #223), and ten return strip
 and bus commands (claim #226), SetTrackOutput and SetSidechain (claim #234), four device commands (claim #242), eight tempo and time signature commands (claim #250), twelve rack channel commands, thirteen rack step, pattern and swing commands, five rack sound and paste commands, three rack notes, groove and sample commands, six Song marker and loop commands, twenty Song clip edit commands, six Song section and chord commands, SetSongLength, CompSongTake and ForgetSongTake, four Song warp marker commands, four automation lane commands, PlaceSongClip, PasteSongClips, and SetClipNotes and SetPlacementClipNotes.
+
+## Code audit, 2026-11-28
+
+**Code gate remains open for specific implementation work, independently of listening.**
+The current source has 167 named commands. The older family table and implementation
+sequence below are historical delivery notes, not a list of still-missing features.
+Named automation lane/point edits, dedicated mixer parameter commands, rack instrument
+commands, multisample loading and rack macro commands already exist.
+
+The audit traced every `ProjectController.cpp` history commit and searched production
+callers of the old generic edit routes. It found:
+
+| Route | Production use / evidence | Code action |
+| --- | --- | --- |
+| `CommandEngine::batch` | Owns normal named edits and the prepared relink transaction | Retain; cross-family tests already cover atomic late refusal and Undo/Redo |
+| `setPluginRacks` -> `commit("Change plugins")` | `MainComponent::snapshotPlugins` captures plugin-owned runtime changes for saving/history | Retain the capture lifecycle; do not confuse it with a command for an application-owned preset action |
+| `addRecordedTakes` -> `commit` | `finishSongTake` installs finished audio takes directly, including loop passes; unlike finished MIDI takes, this has no named command/Preview adapter | **Next implementation:** a prepared audio-take command/reducer, preserving all-or-nothing retention, placement, Undo/Redo and kept-file reporting |
+| `editRack` -> `commit` | No production callers; 74 test call sites, including the new busy regression | Retire the public generic mutation/commit path after migrating fixtures to named commands; busy refusal fixed in this PR |
+| `editTimeline` -> `commit` | No production callers; 56 test call sites | Retire the public generic mutation/commit path after migrating valid fixtures; keep deliberately invalid document setup explicit in tests |
+| `setClipPattern` | One production call initializes the startup baseline; 95 test call sites. Normal editor edits use `SetClipNotes` | Replace the obsolete setter/paired fixture commits; preserve non-user startup initialization as a baseline lifecycle action |
+| `MainComponent::showPluginPresets` | Program/file selection calls `PluginHost::loadPreset`, then `runtimePluginEdited`; the source explicitly says it is not an Undo step | **Implementation gap:** route the application-owned preset action through an identity-safe undoable boundary; validate refusal before host effects and preserve plugin state on failure |
+
+Counts describe this audited source tree and count invocation lines, not functions.
+The helper declaration/definition and pure model reducers are excluded. A fixture-only
+route is not evidence that the application UI bypasses commands, but its retirement
+remains the explicit final route-cleanup work promised by this audit.
+
+### Acceptance work tied to the remaining code
+
+1. Finished audio takes: shared Preview/Execute planning, retained-audio budget,
+   scene/clip capacity, recording target identities, linked/library content, loop-pass
+   selection, one-step Undo/Redo, atomic refusal and kept-file reporting.
+2. Application preset loading: source project/rack/instance identity, program and
+   preset-file failure, captured state, one-step Undo/Redo and refusal before live work.
+   Plugin-owned native editor controls remain runtime capture, not an invented script API.
+3. Final route cleanup: use existing named commands in valid edit fixtures and retain
+   no-op/redo, capacity, busy and frozen/recording safeguards. Named automation edits
+   and dedicated mixer parameters must not be reimplemented as missing features.
+4. Cross-family runtime acceptance: combine a device edit with a mixer or clip edit,
+   cover a runtime load failure as status after an accepted document edit, and verify
+   late document refusal does not capture/rebuild plugins or destroy redo. Existing
+   standalone fault/host tests do not by themselves establish that transaction contract.
+
+The audit found a concrete interim safety defect: `editRack` invoked its callback and
+could mutate/history-commit while the project was busy. The new `RackProjectTests`
+regression failed before the guard (1.42 seconds). The guard now precedes the callback;
+the regression checks document, redo, dirty state and history/host notifications, then
+checks named-command recovery after busy clears. It does not remove the retirement item.
+
+Listening, commercial-plugin, audio-interface and physical display checks are a
+separate owner-run acceptance track. They do not block the code items above, and
+passing this audit does not imply those checks ran. Tier 2 is not unlocked by merely
+changing a roadmap status while these confirmed Tier 1 code paths remain.
+
+## Historical family delivery notes
 
 The existing roadmap examples are a target catalog, not proof that every
 operation already has a command. Completion requires both a validated command
@@ -23,7 +78,7 @@ audition, and saving a file are separate lifecycle actions, not snapshot edits.
 | Session clips | Empty MIDI creation, all-type independent duplication (claim #196), MIDI make-independent; all-type Session cell delete/clear; PasteClip/PasteLinkedClip and all-type MakeClipUnique; identity-preserving MoveClip and destination menu; CreateRackPattern/AssignRackClip and existing UI adoption (claim #198); RemoveClipAudio and Remove audio button (claim #203); ImportClipAudio with the Import audio button, browser and Explorer drops on Session cells, finished takes and tempo renders (import plan/result boundary, claim #205); AddRackChannel, AddRackSynthChannel, RemoveRackChannel, MoveRackChannel, DuplicateRackChannel, RenameRackChannel and SetRackChannelVolume/Pan/Mute/Solo/Output/Choke with the Channel Rack menus, buttons and knobs; SetRackStep, SetRackStepValue, FillRackSteps, RotateRackSteps, ReverseRackSteps, RepeatRackSteps, ClearRackSteps, SetRackPatternLength, SetRackSwing, CloneRackPattern, ClearRackPattern, RenameRackPattern and DeleteRackPattern with the step grid, value graph, length and swing controls and menus; SetRackChannelSound, SilenceRackChannel, SetRackChannelSynth, SetRackChannelPlugin and PasteRackSteps with the channel menu | Native interaction/acceptance; the old rack controller methods go in the final route cleanup |
 | Mixer parameters/routing | Session/Mixer track volume/pan/mute/solo; SetMasterVolume and master-fader gestures; SetTrackSend/SetTrackSendMode with the Mixer send knobs and switches; CreateReturn/RenameReturn/DeleteReturn with the Add return button and return menu (claim #223); SetReturnVolume/SetReturnPan/SetReturnMute and SetBusVolume/SetBusPan/SetBusMute/SetBusSolo with the Mixer strips; CreateBus/RenameBus/DeleteBus with the Add bus button and bus menu (claim #226); SetTrackOutput with the Mixer output menu (a track's bus is also its group) and SetSidechain with the Plugins sidechain menu (claim #234) | Audit other entry points for direct mutations; native acceptance |
 | Devices | InsertDevice/RemoveDevice/MoveDevice/SetDeviceBypass with the Plugins Add, Remove, Move and Bypass buttons and a shared capture, execute and rebuild flow (claim #242) | Runtime load failure stays a status message, not a refusal; rack-channel instrument commands; native acceptance |
-| Automation/parameters | Existing saved send/plugin lanes and playback | Named lane/point edits and generic parameter targets; Preview must not instantiate or call plugins; account for the older stock-automation cache audit (#179) |
+| Automation/parameters | Named automation lane/point edits, saved send/plugin lanes and playback; dedicated mixer parameter targets | Named lane/point edits are delivered. Remaining application-owned preset/state boundary and cross-family runtime acceptance are tracked in the current code audit above |
 | Tempo/meter | SetTempo with the transport control (a drag is an audition until its release); SetTempoChange, MoveTempoChange, RemoveTempoChange and ClearTempoChanges, SetMeterChange, RemoveMeterChange and ClearMeterChanges with the Song ruler editors; the unfreeze is predicted by Preview and shares the Undo step (claim #250) | Native acceptance. The direct `setBpm`, `setTempoChange`, `moveTempoChange`, `removeTempoChange`, `clearTempoChanges` and `editTempoMap` controller routes are removed; tests use the commands |
 | Song/MIDI/rack edits | AddSongMarker, MoveSongMarker, RenameSongMarker, ColourSongMarker, RemoveSongMarker and SetSongLoop with the Song marker strip, menus and keys, the loop strip, Loop button and L / Shift+L; MoveSongClips, TrimSongClipStart/End, SlipSongClips, DeleteSongClips, SetSongClipsMuted, SetSongClipGain, SetSongClipFades, SetSongClipFadeIn/Out, SetSongClipFadeShape, RemoveSongClipFades, CrossfadeSongClips, GroupSongClips, UngroupSongClips, LoopSongClips, ReverseSongClips, SplitSongClips, DuplicateSongClips and CopySongClips with the Song clip drags (move, copy, trim, slip, fade handles), Delete/Cut, nudge and lane keys, mute, group, fade, crossfade, normalize, loop-source, reverse, Split and Duplicate actions; AddSongSection, EditSongSection, RemoveSongSection, AddSongChord, EditSongChord and RemoveSongChord with the section and chord strip menus; SetSongLength with the Song length control; CompSongTake and ForgetSongTake with the takes panel, take lanes, comp drag and take menu; SetSongClipWarp, AddSongWarpMarker, MoveSongWarpMarker and RemoveSongWarpMarker with the audio clip warp menu, transient detection and the marker handle drag; SetAutomationRead, AddAutomationPoint, MoveAutomationPoint and RemoveAutomationPoint with the automation editor's Read button, point clicks and drags, and right-click delete; PlaceSongClip with the Song double-click and drop placements and the Session "Place in Song" menu item; NewSongClip with a double-click on an empty lane and MakeSongClipUnique with the Song clip menu's "Make this placement unique"; SetProjectScale with the piano roll's project-scale menu and SetRecordSettings with the top bar's metronome button, the Metronome menu item and the recording options; ClearDrumPad, SetDrumPadSlice, LoadDrumSample and SliceDrumPad with the Drums page's clear, slice range, load, "Slice sample to 8 pads" and Auto slice; SliceClipToDrumPads with the Session clip menu's "Slice audio to 8 drum pads"; PasteSongClips with Ctrl+V and the Song Paste menu item, bringing back a cut placement clip inside its own Undo step; SetClipNotes and SetPlacementClipNotes with the piano roll's note edits to Session MIDI clips (one or several at once) and Song placement clips, one Undo step per gesture | Native interaction/acceptance |
 

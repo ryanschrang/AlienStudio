@@ -1766,6 +1766,7 @@ std::array<const SessionAudioClip*, rack::maxChannels> ProjectController::rackCl
 }
 
 bool ProjectController::editRack(const juce::String& label, const std::function<bool(rack::Project&)>& edit, const juce::String& coalesceKey) {
+    if (busy) return false; // Refuse before invoking a caller-owned mutation callback.
     auto next = doc.channelRack;
     if (!edit(next)) return false;
     freshPluginInstances(next);
