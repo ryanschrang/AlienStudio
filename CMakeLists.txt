@@ -213,6 +213,9 @@ if(BUILD_TESTING)
     set_tests_properties(RackProjectTests PROPERTIES TIMEOUT 90)
     add_executable(ChannelRackViewTests tests/ChannelRackViewTests.cpp)
     target_include_directories(ChannelRackViewTests PRIVATE src)
+    # Each rig holds an engine, controller and rack projects; with layer lists on every channel (T2-02) a Debug build
+    # overflowed Windows' default 1 MB stack (CI SegFault), as RackProjectTests did.
+    target_link_options(ChannelRackViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     target_compile_definitions(ChannelRackViewTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
     target_link_libraries(ChannelRackViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
