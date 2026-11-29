@@ -49,6 +49,30 @@ static void rackKeyZoneCommandChecks() {
         require(c.redo() && (*zones())[1].root == 54 && c.undo(), "Redo brings the edit back");
     }
 
+    // Frames (T2-01): the part of its file a zone plays, kept unless given, as one Undo step; {0, 0} is the whole file.
+    {
+        const auto before = c.document();
+        require(commands.execute(cmd::SetRackChannelKeyZone{channel, 1, 52, 57, 55, 100, 400}).changed && c.undoLabel() == "Edit key zone"
+                && (*zones())[1] == alien::rack::KeyZone{100, 400, 52, 57, 55, g3}, "a zone plays frames 100 to 400 of its file");
+        const auto* map = c.rackChannelAudio(channel);
+        require(map != nullptr && map->keyZones != nullptr && (*map->keyZones)[1].clip != nullptr && (*map->keyZones)[1].clip->frames == 300 && (*map->keyZones)[0].clip->frames == 800
+                && engine->rackSamples[static_cast<std::size_t>(channel)].load() == map, "the engine plays those frames");
+        require(commands.execute(cmd::SetRackChannelKeyZone{channel, 1, 52, 57, 56}).changed && (*zones())[1].start == 100 && (*zones())[1].end == 400,
+                "new keys without frames keep the zone's frames");
+        require(commands.execute(cmd::SetRackChannelKeyZone{channel, 1, 52, 57, 56, 0, 0}).changed && (*zones())[1].wholeFile(), "0 and 0 play the whole file again");
+        require(c.undo() && c.undo() && c.undo() && alien::sameContent(before, c.document()), "each frames edit is undone on its own");
+        const auto history = historyOf(c);
+        const auto says = [&](const cmd::Command& edit, const char* why) {
+            const auto result = commands.execute(edit);
+            require(!result.ok && result.error.contains(why) && alien::sameContent(before, c.document()), why);
+        };
+        says(cmd::SetRackChannelKeyZone{channel, 1, 52, 57, 55, 400, 100}, "end frame must be after");
+        says(cmd::SetRackChannelKeyZone{channel, 1, 52, 57, 55, 400, 400}, "end frame must be after");
+        says(cmd::SetRackChannelKeyZone{channel, 1, 52, 57, 55, -5, 100}, "frames must be 0 or more");
+        says(cmd::SetRackChannelKeyZone{channel, 1, 52, 57, 55, 10, -1}, "frames must be 0 or more");
+        require(historyOf(c) == history, "frame refusals keep the history");
+    }
+
     // Removing zones, down to none: the sample on every key again.
     {
         const auto before = c.document();
@@ -94,7 +118,16 @@ static void rackKeyZoneCommandChecks() {
     auto parsed = cmd::parse(cmd::name(edit), juce::JSON::parse(juce::JSON::toString(cmd::arguments(edit))), error);
     require(parsed && std::get<cmd::SetRackChannelKeyZone>(*parsed).channel == 2 && std::get<cmd::SetRackChannelKeyZone>(*parsed).zone == 1
             && std::get<cmd::SetRackChannelKeyZone>(*parsed).low == 40 && std::get<cmd::SetRackChannelKeyZone>(*parsed).high == 47
-            && std::get<cmd::SetRackChannelKeyZone>(*parsed).root == 45, "SetRackChannelKeyZone round-trips through JSON");
+            && std::get<cmd::SetRackChannelKeyZone>(*parsed).root == 45 && std::get<cmd::SetRackChannelKeyZone>(*parsed).start == -1
+            && !juce::JSON::toString(cmd::arguments(edit)).contains("start"), "SetRackChannelKeyZone round-trips through JSON");
+    const cmd::Command framed = cmd::SetRackChannelKeyZone{2, 1, 40, 47, 45, 1000, 2000};
+    parsed = cmd::parse(cmd::name(framed), juce::JSON::parse(juce::JSON::toString(cmd::arguments(framed))), error);
+    require(parsed && std::get<cmd::SetRackChannelKeyZone>(*parsed).start == 1000 && std::get<cmd::SetRackChannelKeyZone>(*parsed).end == 2000,
+            "its frames round-trip too");
+    error.clear();
+    require(!cmd::parse("SetRackChannelKeyZone", juce::JSON::parse(R"({"channel": 0, "zone": 0, "low": 1, "high": 2, "root": 1, "start": 5})"), error)
+            && error.contains("\"end\""), "frames come as a pair");
+    require(cmd::describe(c.document(), framed).contains("playing frames 1000 to 2000"), "the description says the frames");
     const cmd::Command remove = cmd::RemoveRackChannelKeyZone{2, 3};
     parsed = cmd::parse(cmd::name(remove), juce::JSON::parse(juce::JSON::toString(cmd::arguments(remove))), error);
     require(parsed && std::get<cmd::RemoveRackChannelKeyZone>(*parsed).channel == 2 && std::get<cmd::RemoveRackChannelKeyZone>(*parsed).zone == 3,

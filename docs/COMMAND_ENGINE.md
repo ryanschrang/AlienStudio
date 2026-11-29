@@ -880,7 +880,10 @@ member that is not there, the channel itself, a member that is a layer, and a ch
 Saved in format 43, as rows.
 
 `SetRackChannelKeyZone {channel, zone, low, high, root}` gives key zone `zone` (from 0) of a channel with key zones
-new lowest and highest keys and a new root, keeping its file or slice (T2-01 zone editor). Zones stay in order, so the
+new lowest and highest keys and a new root, keeping its file or slice (T2-01 zone editor). Optional `start` and `end`
+(given together, T2-01) set the source frames the zone plays, end exclusive, with `0` and `0` for the whole file; left
+out, the zone keeps its frames. A negative frame or an end not after the start is refused. The document does not hold
+the files' lengths, so the key zone editor refuses an end past its file before it sends the command. Zones stay in order, so the
 zone's keys may not reach the zone below's highest key or the zone above's lowest. Refused: a channel without key zones,
 a zone that does not exist, keys or a root outside notes 0 to 127, a low key above the high key, and an overlap, which
 names the other zone and both key ranges. `RemoveRackChannelKeyZone {channel, zone}` takes a zone away; with none left
