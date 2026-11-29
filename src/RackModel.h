@@ -152,6 +152,23 @@ struct Pattern {
     }
 };
 
+// Granular playback of a sample channel (T2-01, format 42): while a note is held, short overlapping grains are read
+// from around `position` in the sample (0 its start, 1 its end), each `grainMs` long with a smooth window, `density`
+// grains a second, each starting up to `spray` of the sample away from the position at random. A grain plays at the
+// note's pitch. Off, the channel plays its sample (or slice, or zone) once, as before.
+struct Granular {
+    static constexpr float minGrainMs = 10.0f, maxGrainMs = 500.0f, minDensity = 1.0f, maxDensity = 100.0f;
+    bool on{false};
+    float position{0.0f}, grainMs{80.0f}, density{20.0f}, spray{0.1f};
+    bool operator==(const Granular&) const = default;
+    bool isDefault() const noexcept { return *this == Granular{}; }
+    bool valid() const noexcept {
+        return std::isfinite(position) && position >= 0.0f && position <= 1.0f && std::isfinite(grainMs) && grainMs >= minGrainMs
+            && grainMs <= maxGrainMs && std::isfinite(density) && density >= minDensity && density <= maxDensity
+            && std::isfinite(spray) && spray >= 0.0f && spray <= 1.0f;
+    }
+};
+
 struct Channel {
     float volume{defaultChannelVolume};  // 0..1
     float pan{0.0f};                     // -1..1
@@ -160,6 +177,7 @@ struct Channel {
     std::uint8_t chokeGroup{0};          // 0: none. Hits in a group cut off every other sound of the group.
     int instrumentPreset{-1}; // -1: sample, otherwise an index in alien::presets
     bool plugin{false};       // a VST3 instrument (T1-09) plays this channel; ChannelInfo says which
+    Granular granular;        // a sample channel's granular playback (T2-01); off by default
     bool isSynth() const noexcept { return instrumentPreset >= 0; }
     // Plays notes rather than a sample: the built-in synth or a plugin instrument.
     bool isInstrument() const noexcept { return isSynth() || plugin; }
@@ -168,7 +186,8 @@ struct Channel {
         return std::isfinite(volume) && volume >= 0.0f && volume <= 1.0f
             && std::isfinite(pan) && pan >= -1.0f && pan <= 1.0f
             && output >= masterOutput && output <= maxOutputTrack && chokeGroup <= maxChokeGroup
-            && instrumentPreset >= -1 && instrumentPreset < alien::presetCount && !(plugin && instrumentPreset >= 0);
+            && instrumentPreset >= -1 && instrumentPreset < alien::presetCount && !(plugin && instrumentPreset >= 0)
+            && granular.valid() && !(granular.on && isInstrument());
     }
 };
 
@@ -615,7 +634,7 @@ struct Project {
         const auto c = static_cast<std::size_t>(index);
         if (channels[c].instrumentPreset == preset && info[c].sample.empty()) return false;
         clearPlugin(c);
-        channels[c].instrumentPreset = preset; info[c].sample.clear();
+        channels[c].instrumentPreset = preset; channels[c].granular.on = false; info[c].sample.clear();
         info[c].sliceStart = info[c].sliceEnd = 0; info[c].zones.reset();   // an instrument has no sample to cut
         return true;
     }
@@ -625,7 +644,7 @@ struct Project {
     bool setPlugin(int index, std::string description, std::uint64_t instance) {
         if (!validChannel(index) || description.empty() || description.size() > maxPluginDescriptionBytes || instance == 0) return false;
         const auto c = static_cast<std::size_t>(index);
-        channels[c].instrumentPreset = -1; channels[c].plugin = true;
+        channels[c].instrumentPreset = -1; channels[c].plugin = true; channels[c].granular.on = false;
         info[c].sample.clear();
         info[c].sliceStart = info[c].sliceEnd = 0; info[c].zones.reset();
         info[c].plugin = std::make_shared<const ChannelInfo::Plugin>(ChannelInfo::Plugin{std::move(description), {}, instance});

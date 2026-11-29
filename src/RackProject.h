@@ -76,6 +76,14 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
         channel->setProperty("output", static_cast<int>(project.channels[i].output));
         channel->setProperty("chokeGroup", static_cast<int>(project.channels[i].chokeGroup));
         channel->setProperty("instrumentPreset", project.channels[i].instrumentPreset);
+        // Granular playback (format 42), written only when it differs from the default.
+        if (const auto& g = project.channels[i].granular; !g.isDefault()) {
+            auto granular = juce::var(new juce::DynamicObject()); auto* go = granular.getDynamicObject();
+            go->setProperty("on", g.on); go->setProperty("position", static_cast<double>(g.position));
+            go->setProperty("grainMs", static_cast<double>(g.grainMs)); go->setProperty("density", static_cast<double>(g.density));
+            go->setProperty("spray", static_cast<double>(g.spray));
+            channel->setProperty("granular", granular);
+        }
         // A plugin instrument (format 31), saved like a track's instrument.
         if (project.info[i].hasPlugin()) {
             PluginState plugin;
@@ -172,6 +180,18 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
             && !detail::integerIn(channel->getProperty("instrumentPreset"), -1, alien::presetCount - 1, settings.instrumentPreset))
             return fail("Invalid Channel Rack instrument preset.");
         if (settings.isSynth() && !sample.toString().isEmpty()) return fail("A synth channel cannot also name a sample.");
+        if (channel->hasProperty("granular")) {   // format 42
+            const auto* go = channel->getProperty("granular").getDynamicObject();
+            auto& g = settings.granular;
+            if (go == nullptr || !go->getProperty("on").isBool()
+                || !detail::floatIn(go->getProperty("position"), 0.0f, 1.0f, g.position)
+                || !detail::floatIn(go->getProperty("grainMs"), Granular::minGrainMs, Granular::maxGrainMs, g.grainMs)
+                || !detail::floatIn(go->getProperty("density"), Granular::minDensity, Granular::maxDensity, g.density)
+                || !detail::floatIn(go->getProperty("spray"), 0.0f, 1.0f, g.spray))
+                return fail("A Channel Rack channel's granular settings are invalid.");
+            g.on = static_cast<bool>(go->getProperty("on"));
+            if (g.on && settings.isSynth()) return fail("A synth channel cannot also play granular.");
+        }
         PluginState plugin;
         if (channel->hasProperty("plugin")) {
             if (!pluginFromVar(channel->getProperty("plugin"), plugin) || plugin.descriptionXml.isEmpty() || plugin.instanceId == 0

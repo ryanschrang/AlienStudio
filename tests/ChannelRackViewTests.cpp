@@ -1859,6 +1859,20 @@ static void zoneEditorChecks() {
     clip->buildWaveform();
     require(command::loadDecodedRackSample(c, juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("rack zone editor.wav"), 1, clip).changed,
             "a decoded sample on channel 2");
+    // Granular (T2-01): the channel menu turns it on and picks its settings, each one Undo step.
+    {
+        const auto granular = [&] { return rig.rack().channels[1].granular; };
+        const auto* toggle = entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdGranular);
+        require(toggle != nullptr && toggle->enabled && !toggle->ticked, "a sample channel offers granular, off");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdGranular);
+        require(granular().on && c.undoLabel() == "Change granular" && entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdGranular)->ticked, "Play as grains turns it on");
+        grid.runChannelCommand(1, ChannelRackGrid::granularLength + 4);
+        grid.runChannelCommand(1, ChannelRackGrid::granularPosition + 5);
+        require(granular().grainMs == 320.0f && granular().position == 0.5f && entry(entries(grid.channelMenu(1)), ChannelRackGrid::granularLength + 4)->ticked,
+                "the submenus set a grain length and a position, ticked in the menu");
+        require(c.undo() && c.undo() && c.undo() && !granular().on && granular().grainMs == 80.0f, "each choice is undone on its own");
+        require(!entry(entries(grid.channelMenu(0)), ChannelRackGrid::cmdGranular)->enabled, "a channel without a sample file has no grains to play");
+    }
     std::unique_ptr<KeyZoneEditor> editor;
     grid.zoneEditorLauncher = [&](std::unique_ptr<KeyZoneEditor> shown, juce::Rectangle<int>) { editor = std::move(shown); };
     require(!entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdEditZones)->enabled && !entry(entries(grid.channelMenu(0)), ChannelRackGrid::cmdEditZones)->enabled,

@@ -12,7 +12,7 @@
 // mixing them. The controller and command Preview share them, so what Preview predicts is
 // what the live edit does. They never touch a plugin; the host rebuilds after the commit.
 namespace alien::rack_channel {
-enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone };
+enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular };
 struct Edit {
     Kind kind{Kind::remove};
     int channel{-1};
@@ -26,6 +26,7 @@ struct Edit {
     std::vector<juce::String> files;    // multisample: the files' paths, laid out on keys by multisampleLayout
     int zone{-1};                       // zone, removeZone: which key zone, from 0
     int low{}, high{}, root{};          // zone: its new keys and root
+    rack::Granular granular;            // granular (T2-01): the channel's new granular settings
 };
 
 inline constexpr int maxSlices = 16;
@@ -184,6 +185,7 @@ inline bool editRack(rack::Project& p, const Edit& e) {
     case Kind::solo: return with([&](rack::Channel& c) { c.solo = e.on; });
     case Kind::output: return with([&](rack::Channel& c) { c.output = static_cast<std::int8_t>(e.value); });
     case Kind::choke: return with([&](rack::Channel& c) { c.chokeGroup = static_cast<std::uint8_t>(e.value); });
+    case Kind::granular: return with([&](rack::Channel& c) { c.granular = e.granular; });
     case Kind::sound: {
         const auto id = e.text.toStdString();
         const bool changed = p.setSample(e.channel, "builtin:" + id);
@@ -259,6 +261,17 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     case Kind::choke:
         if (e.value < 0 || e.value > rack::maxChokeGroup) return "Choke groups are numbered 0 (none) to " + juce::String(rack::maxChokeGroup) + ".";
         break;
+    case Kind::granular: {
+        const auto& g = e.granular;
+        if (!std::isfinite(g.position) || g.position < 0 || g.position > 1) return "A granular position runs from 0 (the sample's start) to 1 (its end).";
+        if (!std::isfinite(g.grainMs) || g.grainMs < rack::Granular::minGrainMs || g.grainMs > rack::Granular::maxGrainMs)
+            return "A grain lasts 10 to 500 ms.";
+        if (!std::isfinite(g.density) || g.density < rack::Granular::minDensity || g.density > rack::Granular::maxDensity)
+            return "Grains come 1 to 100 times a second.";
+        if (!std::isfinite(g.spray) || g.spray < 0 || g.spray > 1) return "Spray runs from 0 to 1 of the sample.";
+        if (g.on && p.channels[static_cast<std::size_t>(e.channel)].isInstrument()) return "Granular plays a sample: this channel plays an instrument.";
+        break;
+    }
     case Kind::sound:
         if (rack::builtinDisplayName(e.text.toStdString()) == nullptr) return "There is no built-in sound \"" + e.text + "\".";
         break;
