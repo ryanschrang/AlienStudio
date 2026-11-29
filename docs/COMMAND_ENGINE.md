@@ -1023,6 +1023,11 @@ over 32 characters, and unmapping a parameter the macro does not move. Removing 
 from every macro. The commands change only the document; the app then sets the mapped parameters of the loaded plugins
 (`PluginHost::applyMacros`), and sets them again whenever the plugins are loaded from their saved state.
 
+FX rack presets (`RackPreset.h`, T2-02) add no command. Loading one is a batch ("Load FX rack preset"): `RemoveDevice`
+for each of the rack's effects, `UnmapRackMacro` for each macro target left on its instrument, `InsertDevice` for each
+of the preset's effects, then `RenameRackMacro`, `MapRackMacro` and `SetRackMacro` for all eight macros, so Preview,
+Undo and the refusals are those commands'.
+
 ## Application plugin preset commands
 
 `SetPluginPreset` installs prepared VST3 state through a pure document reducer.

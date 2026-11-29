@@ -168,6 +168,15 @@ int main() {
         auto* chain = button(masterPanel, "Add mastering chain");
         auto* destination = combos(masterPanel)[0];
         check(chain != nullptr && !chain->isVisible() && &masterPanel.masteringChainButton() == chain, "a track's rack does not offer the mastering chain");
+        // RACK-01: every rack offers its FX rack preset menu, beside the macros.
+        int presetMenus = 0;
+        masterPanel.onRackPreset = [&] { ++presetMenus; };
+        auto* rackPreset = button(masterPanel, "Rack preset...");
+        check(rackPreset != nullptr && rackPreset->isVisible() && rackPreset->getWidth() > 0 && &masterPanel.rackPresetButton() == rackPreset
+              && rackPreset->getRight() <= masterPanel.getWidth() && !rackPreset->getBounds().intersects(masterPanel.macroKnob(alien::rackMacroCount - 1).getBounds()),
+              "a track's rack offers its FX rack preset menu beside the macros");
+        if (rackPreset != nullptr) rackPreset->onClick();
+        check(presetMenus == 1, "the button asks for the preset menu once");
         destination->setSelectedId(maxSessionTracks + 1, juce::dontSendNotification); destination->onChange();
         check(masterPanel.stage() == RackStage::master && chain != nullptr && chain->isVisible() && chain->getWidth() > 0 && chain->getTooltip().contains("does not analyse"), "Master FX offers the mastering chain");
         if (chain != nullptr) chain->onClick();
