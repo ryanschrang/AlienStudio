@@ -7,7 +7,8 @@ on:
       - '**/*.md'
       - 'roadmap-status.html'
   pull_request:
-    # labeled: adding the "capacity" label starts the run that includes the 32/64 build.
+    # labeled: adding the "capacity" label starts the run that includes the 32/64 build, and adding the
+    # "release" label starts one that includes the Release build (see the matrix below).
     types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - 'docs/**'
@@ -32,7 +33,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        config: [Debug, Release]
+        # A pull request builds and tests Debug only (about 20-30 minutes) unless it has the "release" label;
+        # the Release build takes well over an hour on the 16 GB runner. Every push to main, and every manual
+        # run, builds both, so Release is still checked on each merge.
+        config: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release')) && '["Debug", "Release"]' || '["Debug"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: JUCE source
