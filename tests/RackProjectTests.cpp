@@ -293,6 +293,31 @@ static void controllerEditsAndUndo() {
     std::cout << "PASS: rack edits reach the engine and undo/redo correctly\n";
 }
 
+static void busyRackEditRefusal() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine); alien::command::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    require(commands.execute(alien::command::SetRackStep{0,0,0,true}).changed, "busy rack fixture step");
+    require(commands.execute(alien::command::SetRackChannelVolume{0,.2}).changed && c.undo(), "prepare rack redo entry");
+    const auto before=c.document(); const auto undo=c.undoLabel(), redo=c.redoLabel(); const auto dirty=c.isDirty();
+    int callbacks=0, history=0, hosts=0;
+    c.onHistoryChanged=[&] { ++history; };
+    c.onRackPluginsChanged=[&] { ++hosts; };
+    c.setExternalBusy(true);
+    const bool accepted=c.editRack("Busy rack edit", [&](auto& rack) {
+        ++callbacks;
+        return rack.setStepOn(0,0,1,true);
+    });
+    require(!accepted && callbacks==0, "busy generic rack edit refuses before invoking its mutation callback");
+    require(alien::sameContent(before,c.document()) && c.canRedo() && c.undoLabel()==undo && c.redoLabel()==redo
+        && c.isDirty()==dirty && history==0 && hosts==0,
+        "busy rack edit preserves document, redo, dirty state and history/host notifications");
+    c.setExternalBusy(false);
+    require(commands.execute(alien::command::SetRackStep{0,0,1,true}).changed && c.channelRack().pattern(0).steps[0][1].on,
+        "named rack command works again after busy clears");
+    require(c.undo() && alien::sameContent(before,c.document()), "accepted command still undoes in one step");
+}
+
 static void trackStructureFollowsRoutes() {
     ToneEngine engine; engine.prepare(48000);
     alien::ProjectController c(engine);
@@ -419,7 +444,7 @@ static void reloadAndRelinkEdgeCases() {
         c.discardRecovery();
     }
 
-    {   // A channel the user changes while the search runs is left as they changed it.
+    {   // A stale relink result cannot overwrite a deliberately replaced fixture snapshot.
         const auto gone = root.getChildFile("gone2"), found = root.getChildFile("found2");
         require(found.createDirectory().wasOk(), "folder to search");
         require(alien::writeClipWav(found.getChildFile("late.wav"), *toneClip(0.3f), cancel, error), "write the sample");
@@ -431,10 +456,18 @@ static void reloadAndRelinkEdgeCases() {
         c.onProjectStatus = [&](const juce::String& text, const juce::String&) { lastStatus = text; };
         c.editRack("Offline", [&](Project& p) { return p.setSample(0, oldPath); });
         require(c.rackChannelOffline(0), "the channel is offline");
-        alien::command::relinkMissingAudio(c, found);                // the search starts...
-        require(c.editRack("Back to a built-in", [](Project& p) { return p.setSample(0, "builtin:snare"); }), "...and the user picks another sound before it finishes");
+        alien::command::relinkMissingAudio(c, found);
+        require(!c.editRack("Back to a built-in", [](Project& p) { return p.setSample(0, "builtin:snare"); }),
+            "normal rack edits refuse while relink is busy");
+        // Deliberately change the captured source under the worker to retain
+        // content-fence coverage. This is fixture restoration, not a UI edit.
+        auto replacement=c.document(); auto rack=replacement.channelRack;
+        require(rack.setSample(0,"builtin:snare") && replacement.setRack(std::move(rack)), "prepare replacement rack snapshot");
+        c.revertTo(replacement);
+        const auto labelBeforeCompletion=c.undoLabel();
         waitIdle(c);
-        require(c.channelRack().info[0].sample == "builtin:snare" && c.undoLabel() == "Back to a built-in", "the finished search does not overwrite the user's choice or add an undo step");
+        require(c.channelRack().info[0].sample == "builtin:snare" && c.undoLabel() == labelBeforeCompletion,
+            "stale relink does not overwrite restored content or add an undo step");
         require(lastStatus.contains("Relinked 0 of 1"), "and nothing is reported as relinked");
         c.discardRecovery();
     }
@@ -789,6 +822,7 @@ int main() {
     melodicPersistence();
     roundTripAndValidation();
     controllerEditsAndUndo();
+    busyRackEditRefusal();
     previewsAndPublishing();
     trackStructureFollowsRoutes();
     saveOpenAndRelink();

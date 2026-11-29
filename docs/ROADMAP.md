@@ -5,6 +5,18 @@
 This section replaces the older ordering below as the source of truth for what to work on next.
 The sections after it are kept as history.
 
+The [Tier 1 code audit](TIER1_CODE_AUDIT.md) records concrete remaining implementation
+work separately from owner-run listening and hardware acceptance.
+
+**Tier 1 code completion and manual acceptance are separate tracks (2026-11-28).**
+Finish the remaining Tier 1 implementation and automated acceptance work without
+waiting for listening checks. The owner will perform listening checks separately;
+hardware, real-plugin and physical display acceptance remain explicitly unverified
+until their results are recorded. Open workstream claims still prevent overlapping
+branches; continue a workstream in its existing PR where appropriate. Do not treat
+an outstanding listening check as evidence that its code is incomplete, or passing
+automated checks as evidence that listening/hardware acceptance is complete.
+
 **Rule: Tier 1 comes first.** Tier 1 is the DAW foundation and is the priority until each row is
 complete. After that, expand the Tier 2 items that are only partly done. Tier 3 and Tier 4 are
 not scheduled; they must not pull effort away from the foundation. Status for every ID lives in
@@ -128,7 +140,7 @@ genuinely integrated rather than checkbox features.
 | --- | --- | --- | --- | --- |
 | T2-01 | Integrated sampler: audio clip -> quick sample -> slice -> multisample -> granular/resynthesis, one audio object throughout (Milestone G) | INST-07, PROD-03 | Partial: eight-pad drum sampler and sample channels; equal and automatic attack slicing to eight pads with shared audio, editable frame boundaries and Undo (format 33); Session audio sliced to pads; equal and attack slicing of a Channel Rack sample into channels (format 37) or onto the keys of one channel (key zones, format 38); multisamples from several files on one channel's keys, by the note in each file's name (format 39); a key zone editor (each zone's keys and root, or remove it, one Undo step each, overlaps refused); granular and editing a zone's frame range remain | Windows listening pending |
 | T2-02 | Instrument and effect racks with macros; remaining stock effects | RACK-01, FX-01, FX-02 | Partial: eight-slot FX rack per track and return, fifteen stock effects including stereo chorus, phaser, transient shaper, bit crusher, stereo imager, flanger and de-esser; eight macros per track, bus, return and master rack, each moving mapped plugin parameters across their own ranges (RACK-01 part 1, format 40, Windows listening pending); a Song automation lane per macro, played by moving the mapped parameters (RACK-01 part 2, format 41, Windows listening pending); macro presets, instrument racks and remaining effects pending | Windows listening pending |
-| T2-03 | Mixing and mastering environment | FINISH-02 | Partial: stock EQ, compressor, limiter, saturator, filter, reverb, delay; Song export loudness report; **Add mastering chain** on Master FX appends a gentle, editable EQ, compressor and limiter preset as one Undo step (#298, no format change, Windows listening pending); it is a fixed preset, and an assistant that analyses the mix remains | Windows listening pending |
+| T2-03 | Mixing and mastering environment | FINISH-02 | Partial: stock EQ, compressor, limiter, saturator, filter, reverb, delay; Song export loudness report; **Add mastering chain** on Master FX appends a gentle, editable EQ, compressor and limiter preset as one Undo step (#298, no format change, Windows listening pending); **Analyse and master** renders the Song without Master FX, measures integrated loudness, true peak and a four-band tonal balance, and adds the same chain with small bounded EQ moves toward a broad reference and limiter gain toward -14 LUFS (FINISH-02, no format change, Windows listening pending); genre targets and a chosen loudness target remain | Windows listening pending |
 | T2-04 | Chord and arrangement system: chord track, project-wide scale, arrangement sections (Milestone H foundation) | CHORD-01, MIDI-06 | Partial: chord builder and scales inside the Piano Roll; Song sections and chord track; a section moves with its clips to the playhead (#309, no format change, Windows check pending); a section is copied with its clips to the playhead (`CopySongSection`, no format change, Windows check pending); two sections swap places with their clips (`SwapSongSections`, no format change, Windows check pending) | Windows check pending |
 | T2-05 | Live performance: follow actions, scene capture, record performance to the Song, controller mapping, crossfader, live looping (Milestone F) | LIVE-05, LIVE-02 | Partial: clip and scene launch on the beat or bar, MIDI CC mapping | Hardware live checks pending |
 
