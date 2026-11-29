@@ -29,7 +29,7 @@ implementation gap was established in those rows by this source audit.
 | T1-06 Piano Roll | Editor, processing, clipboard, ghost/multi-clip adapters; dedicated PianoRoll suites and MidiClipImportTests | Present; note-expression corrections are included; physical interaction/listening separate |
 | T1-07 recording | SongRecording and controller/writer lifecycle; SongRecordingTests and MidiRecordingTests | Recording implementation present; finished audio-take **command migration** remains under T1-02 |
 | T1-08 audio editing/warp | Timeline edits and warp/render code; TimelineTests, TimelinePlaybackTests, SongWarpCommandTests and LongTempoWarpTests | Present; listening/quality acceptance separate |
-| T1-09 plugins | Host, runtime, scan/fault containment, automation and export/freeze; PluginScanTests, PluginFaultTests and runtime/export suites | Reliability code present; application preset **Undo boundary** remains under T1-02; commercial-plugin qualification separate |
+| T1-09 plugins | Host, runtime, scan/fault containment, automation and export/freeze; PluginScanTests, PluginFaultTests and runtime/export suites | Reliability code present; application preset **Undo boundary** now uses prepared SetPluginPreset under T1-02; commercial-plugin qualification separate |
 | T1-10 browsers | Sample/preset/plugin browsers, source detection and matched preview; SongFlowTests, SampleTempoDetectTests, SampleKeyDetectTests and plugin preset tests | Present; matched-preview listening and real-plugin compatibility separate |
 | T1-11 workspace | DetachableView, WindowLayout and typing lifecycle; SongFlowTests and TypingPianoFocusTests | Present; physical multi-monitor/DPI acceptance separate |
 | T1-12 hardware verification | Device timing/check tools and WINDOWS_AUDIO_CHECKLIST | Owner-run qualification track, not an additional unimplemented DAW feature |
@@ -41,11 +41,12 @@ implementation gap was established in those rows by this source audit.
    history itself. Add the named command with a shared Preview reducer and an
    explicit prepared result/retention boundary. Keep all-or-nothing refusal,
    original-file recovery, scene limits, track identities and one-step Undo/Redo.
-2. **Undoable application-owned plugin preset selection.** `showPluginPresets`
-   directly calls `PluginHost::loadPreset` and marks runtime state dirty; its
-   comment explicitly excludes an Undo step. Program/file preset choices need
-   an identity-safe command boundary with failure recovery. Plugin-owned editor
-   controls and save-time state capture remain distinct lifecycle operations.
+2. **Undoable application-owned plugin preset selection — implemented in this branch.**
+   `showPluginPresets` prepares program/file state on an isolated instance, then
+   submits `SetPluginPreset` with project/owner/device identity and the captured
+   current state. Failed preparation leaves the live sound and document intact;
+   successful choices have one preset Undo/Redo step. Plugin-owned controls and
+   save-time capture remain lifecycle operations. Native qualification is pending.
 3. **Retire public generic edit fallbacks.** `editRack` and `editTimeline` have no
    production UI callers, but remain generic mutation/commit APIs used by tests;
    `setClipPattern` remains startup/fixture setup. Migrate valid edit fixtures to

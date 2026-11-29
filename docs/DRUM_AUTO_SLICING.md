@@ -103,8 +103,11 @@ frames a to b"), then pickers for its low key, high key and root, and **Remove**
 ("Edit key zone"); a zone that would reach into the keys of the zone below or above is refused, the panel says which
 zone and keys it would overlap, and the picker goes back. **Remove** takes the zone away as one Undo step ("Remove key
 zone"), leaving its keys silent; with every zone removed, the channel plays its sample on every key again. The root may
-lie outside the zone's keys (the zone is then pitched from it). The panel follows Undo and edits made elsewhere. A
-zone's frame range is not edited here yet.
+lie outside the zone's keys (the zone is then pitched from it). The panel follows Undo and edits made elsewhere.
+**Frames...** on a row sets the part of its file the zone plays: type `start-end` in frames (the end is not played)
+or `all` for the whole file. The window says how many frames the file has; an end past it, a backwards range or text
+it cannot read is refused with the reason. It is the same command as the key pickers, keeping the zone's keys and
+root, so it is one Undo step ("Edit key zone") and needs no format change (zones already save their frames).
 
 It is the `SetRackChannelKeyZone {channel, zone, low, high, root}` and `RemoveRackChannelKeyZone {channel, zone}`
 commands (zones counted from 0). `CommandEngineTests` covers Preview, Undo, refusals and the script form, and
