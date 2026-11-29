@@ -2,6 +2,7 @@
 #include "CommandEngine.h"
 #include "StockEffects.h"
 #include "WavExport.h"
+#include "MasteringTargets.h"
 #include <optional>
 #include <initializer_list>
 #include <vector>
@@ -62,6 +63,7 @@ inline constexpr float maxEqMoveDb = 2.0f, maxLimiterGainDb = 12.0f;
 // It is an approximation for a starting point, not a measured genre curve.
 inline constexpr std::array<double, SpectralBalance48k::count> referenceBalance{7.3, 3.8, 0.0, -4.2};
 
+
 struct Suggestion {
     float lowGain{}, lowMidGain{}, highGain{};   // dB on the EQ's low shelf (100 Hz), low-mid bell (300 Hz), high shelf (10 kHz)
     float limiterGain{};                         // dB into the limiter (its ceiling stays -1 dBFS)
@@ -70,7 +72,8 @@ struct Suggestion {
 };
 inline float roundToHalf(double db) { return static_cast<float>(std::round(db * 2.0) / 2.0); }
 // The settings for a mix with these levels, or nothing when there is nothing to measure (a silent Song).
-inline std::optional<Suggestion> suggest(const MasterExportLevels& levels, double targetLufs = defaultTargetLufs) {
+inline std::optional<Suggestion> suggest(const MasterExportLevels& levels, double targetLufs = defaultTargetLufs,
+                                         const std::array<double, SpectralBalance48k::count>& reference = referenceBalance) {
     if (!levels.integratedLufs || !levels.balance) return std::nullopt;
     Suggestion s;
     s.lufs = *levels.integratedLufs;
@@ -79,7 +82,7 @@ inline std::optional<Suggestion> suggest(const MasterExportLevels& levels, doubl
     // Half of each band's distance from the reference, at most 2 dB either way: a gentle lean, never a correction.
     const auto lean = [&](int band) {
         const auto i = static_cast<std::size_t>(band);
-        return roundToHalf(std::clamp(0.5 * (referenceBalance[i] - s.balance[i]), -static_cast<double>(maxEqMoveDb), static_cast<double>(maxEqMoveDb)));
+        return roundToHalf(std::clamp(0.5 * (reference[i] - s.balance[i]), -static_cast<double>(maxEqMoveDb), static_cast<double>(maxEqMoveDb)));
     };
     s.lowGain = lean(SpectralBalance48k::low);
     s.lowMidGain = lean(SpectralBalance48k::lowMid);
@@ -87,6 +90,10 @@ inline std::optional<Suggestion> suggest(const MasterExportLevels& levels, doubl
     // Only ever louder: a mix already at or past the target gets no gain, and the limiter only guards its peaks.
     s.limiterGain = roundToHalf(std::clamp(targetLufs - s.lufs, 0.0, static_cast<double>(maxLimiterGainDb)));
     return s;
+}
+// The suggestion toward a target's loudness and balance.
+inline std::optional<Suggestion> suggest(const MasterExportLevels& levels, const Target& target) {
+    return suggest(levels, target.lufs, target.balance());
 }
 // The chain with the suggestion's settings in place of the fixed ones. The compressor keeps its gentle glue.
 inline std::vector<PluginState> chain(const Suggestion& s) {
@@ -103,6 +110,9 @@ inline juce::String describe(const Suggestion& s, double targetLufs = defaultTar
     return "Mix measured at " + juce::String(s.lufs, 1) + " LUFS, true peak " + juce::String(s.truePeakDb, 1) + " dBTP. Set the EQ to "
         + db(s.lowGain) + " low, " + db(s.lowMidGain) + " low-mid, " + db(s.highGain) + " high, and the limiter to " + db(s.limiterGain)
         + " toward " + juce::String(targetLufs, 0) + " LUFS with a -1 dBFS ceiling. A starting point: adjust by ear.";
+}
+inline juce::String describe(const Suggestion& s, const Target& target) {
+    return "Target: " + juce::String(target.name) + ". " + describe(s, target.lufs);
 }
 
 // Why the chain cannot go on the master rack as it stands, or nothing.

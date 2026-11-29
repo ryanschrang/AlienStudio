@@ -1,0 +1,34 @@
+#pragma once
+#include "SpectralBalance48k.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+// The mastering assistant's targets (T2-03, FINISH-02), apart from MasteringChain.h so the plugin panel can list them.
+namespace alien::mastering {
+// Targets (T2-03): a loudness and a balance for the kind of music being mastered. Each balance is the same pink-noise
+// tilt, steeper or gentler, with more or less low end; like the reference, these are broad starting points chosen for
+// this assistant, not measured genre curves. The first is the default.
+struct Target {
+    const char* name;
+    double lufs;                  // integrated loudness the limiter's gain leans toward
+    double tiltDbPerOctave;       // the balance falls by this much per octave
+    double lowDb;                 // added to the low band (about 50 Hz)
+    std::array<double, SpectralBalance48k::count> balance() const {
+        // Each band's centre, in octaves below the mid band's (about 50 Hz, 245 Hz, 1.4 kHz and 10 kHz).
+        constexpr std::array<double, SpectralBalance48k::count> octaves{4.87, 2.53, 0.0, -2.8};
+        std::array<double, SpectralBalance48k::count> b{};
+        for (std::size_t i = 0; i < b.size(); ++i) b[i] = std::round(10.0 * tiltDbPerOctave * octaves[i]) / 10.0;
+        b[SpectralBalance48k::low] += lowDb;
+        return b;
+    }
+};
+inline constexpr std::array<Target, 6> targets{{
+    {"Streaming, balanced", -14.0, 1.5, 0.0},
+    {"Pop and electronic, loud", -9.0, 1.5, 1.5},
+    {"Hip-hop and bass-heavy", -10.0, 1.5, 3.0},
+    {"Rock", -11.0, 1.5, 0.0},
+    {"Acoustic, jazz and classical", -18.0, 1.8, -1.0},
+    {"Speech and podcast", -16.0, 1.0, -4.0}}};
+inline const Target& targetAt(int index) { return targets[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(targets.size()) - 1))]; }
+} // namespace alien::mastering
