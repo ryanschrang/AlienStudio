@@ -1002,3 +1002,30 @@ rack, a parameter another macro moves, a target with no parameter ID or a range 
 over 32 characters, and unmapping a parameter the macro does not move. Removing or replacing a device drops its targets
 from every macro. The commands change only the document; the app then sets the mapped parameters of the loaded plugins
 (`PluginHost::applyMacros`), and sets them again whenever the plugins are loaded from their saved state.
+
+## Application plugin preset commands
+
+`SetPluginPreset` installs prepared VST3 state through a pure document reducer.
+The preset browser captures project, rack-owner and plugin-instance identities;
+track and FX moves are resolved by identity, while replacement/deletion, frozen
+tracks, busy state and recording refuse the edit. Preview performs no plugin
+calls. The prepared payload is not reconstructed from JSON. No format change.
+
+The application captures the current sound with the callback detached, then
+prepares the chosen program or `.vstpreset` on an isolated instance while live
+playback can continue. A failed preparation clears its output, quarantines a
+faulted trial instance and leaves the live instance/document/history unchanged.
+Only successful preparation captures dirty plugin state into the existing
+snapshot lifecycle, then installs the new state as `Load plugin preset` and
+rebuilds the host. One Undo restores the captured previous sound; Redo uses
+saved state and does not reopen the preset file. Plugin-owned editor controls
+and save-time capture remain lifecycle actions.
+
+CommandEngineTests covers pure Preview, exact state Undo/Redo, mixer batching,
+no-op and redo preservation, stale/frozen/busy/count-in/invalid payload refusals,
+owner/FX moves, replaced returns, instrument and master/bus/return targets and
+dirty-state capture. PluginRuntimeTests covers program preparation and partial
+program mutation failure. PluginEndToEndTests uses the real test VST3 for file
+preparation, restored output, invalid files and isolated preparation crashes.
+Physical Windows interaction, listening and commercial plugin compatibility
+remain separate acceptance checks.

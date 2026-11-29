@@ -11,6 +11,7 @@
 #include "BusCommands.h"
 #include "SidechainCommands.h"
 #include "DeviceCommands.h"
+#include "PluginPresetCommands.h"
 #include "MacroCommands.h"
 #include "TempoCommands.h"
 #include "FreezeCommands.h"
@@ -265,6 +266,7 @@ public:
     bool applyDeviceCommand(const device_edit::Edit& edit) { return !busy && device_edit::apply(doc, edit).isEmpty(); }
     // Live side of the macro commands: the document only; the app then sets the mapped plugin parameters.
     bool applyMacroCommand(const macro_edit::Edit& edit) { return !busy && macro_edit::apply(doc, edit).isEmpty(); }
+    bool applyPluginPresetCommand(const preset_edit::Prepared& edit);
     bool applyConvolutionResponseCommand(const device_edit::ConvolutionResponseEdit& edit);
 
     // Message-thread command setters. Only the addressed control changes; the

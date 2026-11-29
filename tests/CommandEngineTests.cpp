@@ -549,6 +549,7 @@ static void relinkAudioCommandChecks() {
 #include "StripBusCommandTests.h"
 #include "RoutingCommandTests.h"
 #include "DeviceCommandTests.h"
+#include "PluginPresetCommandTests.h"
 #include "RackMacroCommandTests.h"
 #include "RackMacroAutomationTests.h"
 #include "MasteringChainTests.h"
@@ -658,6 +659,7 @@ int main() {
     trackOutputCommandChecks();
     sidechainCommandChecks();
     deviceCommandChecks();
+    pluginPresetCommandChecks();
     rackMacroCommandChecks();
     rackMacroAutomationChecks();
     convolutionResponseCommandChecks();

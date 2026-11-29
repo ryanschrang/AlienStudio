@@ -453,6 +453,10 @@ bool ProjectController::setTrackOutput(int track, int output) {
     return true;
 }
 
+bool ProjectController::applyPluginPresetCommand(const preset_edit::Prepared& edit) {
+    return canEditMidiClips() && preset_edit::apply(doc, edit).isEmpty();
+}
+
 bool ProjectController::applyConvolutionResponseCommand(const device_edit::ConvolutionResponseEdit& edit) {
     return canEditMidiClips() && device_edit::applyConvolutionResponse(doc, edit).isEmpty();
 }
