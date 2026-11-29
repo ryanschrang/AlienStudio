@@ -671,6 +671,15 @@ signature changes, markers, automation, takes and the loop are not copied. It sh
 refuses a copy that would overlap the section it copies and a 65th section. The section menu's "Copy section and clips
 to playhead" runs it, enabled only where the copy would clear the section.
 
+`SwapSongSections {first, second}` (index 170, Undo name "Swap sections", T2-04) reorders the arrangement: with A the
+earlier of the two sections and B the later, the stretch from A's start to B's end becomes B, then whatever lay between
+them, then A. Each part's clips and sections move with it, so the stretch keeps its length and nothing outside it moves;
+the order the two are named in does not matter. Tempo and time signature changes, chords, markers, automation, takes and
+the loop stay where they are, as for a move. Refused: a section that is not in the song, the same section twice, a clip
+that crosses the edge of either section, a group that reaches outside the stretch or would be pulled apart by it, a
+frozen track's clips, a busy project and recording. The section menu's "Swap with previous section" and "Swap with next
+section" run it with the section's neighbour.
+
 ## Song length command
 
 `SetSongLength {bars}` sets how many bars the song lasts. It shares the marker and loop reducer. A length outside 1 to

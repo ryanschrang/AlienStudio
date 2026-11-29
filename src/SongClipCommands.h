@@ -14,7 +14,7 @@
 namespace alien::song_clip {
 enum class Kind { move, trimStart, trimEnd, slip, remove, mute, gain, fades, fadeIn, fadeOut, fadeShape, clearFades,
                   crossfade, group, ungroup, loopSource, reverse, split, duplicate, copy, comp, forget,
-                  setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection };
+                  setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections };
 // What a Song Paste carries: the copied clips, with rows and sources already this project's and starts relative to
 // the earliest, and the placement clips' notes and names as they were copied, so a paste can bring back one that was
 // cut (or edited since) as part of its own edit.
@@ -41,6 +41,7 @@ struct Edit {
     std::int64_t length{};          // place: in ticks; 0 is the clip's natural length
     std::shared_ptr<const Pasted> pasted;   // paste: what is pasted; `ticks` is where and `lanes` moves rack patterns
     std::uint32_t section{};        // moveSection, copySection: the section's id; `ticks` is where it goes (`clips` is empty)
+    std::uint32_t other{};          // swapSections: the second section's id (`section` is the first)
 };
 
 inline bool audioOnly(Kind k) noexcept {
@@ -195,6 +196,53 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (o.next) { o.library = std::move(made); o.made = std::move(pasted); }
         return o;
     }
+    if (e.kind == Kind::swapSections) {
+        // Two sections trade places (T2-04): with A before B, the Song from A's start to B's end becomes B, then what
+        // lay between them, then A. Each section's clips, and the clips and sections between them, move with their part,
+        // so the stretch keeps its length and nothing outside it moves. Tempo, time signature, chords, markers,
+        // automation, takes and the loop stay where they are, as for a section move.
+        const auto* x = song.findSection(e.section);
+        const auto* y = song.findSection(e.other);
+        if (x == nullptr || y == nullptr) return refuse("There is no section " + juce::String(static_cast<juce::int64>(x == nullptr ? e.section : e.other)) + " in the song.");
+        if (x->id == y->id) return refuse("Choose two different sections to swap.");
+        const auto& a = x->start < y->start ? *x : *y;
+        const auto& b = x->start < y->start ? *y : *x;
+        const auto lengthA = a.end - a.start, lengthB = b.end - b.start, gap = b.start - a.end;
+        // Where a part moves: B to A's start, the gap after B, A after the gap.
+        const auto deltaOf = [&](std::int64_t start, std::int64_t end) -> std::optional<std::int64_t> {
+            if (start >= a.start && end <= a.end) return lengthB + gap;
+            if (start >= b.start && end <= b.end) return a.start - b.start;
+            if (start >= a.end && end <= b.start) return lengthB - lengthA;
+            return std::nullopt;
+        };
+        Ids ids;
+        std::vector<std::pair<std::uint32_t, std::int64_t>> moves;
+        for (const auto& r : song.regions) {
+            if (r.end() <= a.start || r.start >= b.end) continue;
+            const auto delta = deltaOf(r.start, r.end());
+            if (!delta) return refuse("A clip crosses the edge of a section being swapped. Trim or split it first.");
+            ids.push_back(r.id);
+            moves.emplace_back(r.id, *delta);
+        }
+        if (song.expandGroups(ids).size() != ids.size()) return refuse("A clip in the swap is grouped with a clip outside it. Ungroup them first.");
+        for (const auto& r : song.regions)
+            if (r.group != 0 && contains(ids, r.id))
+                for (const auto& o : song.regions)
+                    if (o.group == r.group && deltaOf(o.start, o.end()) != deltaOf(r.start, r.end()))
+                        return refuse("Grouped clips would be pulled apart by the swap. Ungroup them first.");
+        Timeline next = song;
+        next.tempo = d.bpm;
+        for (auto& r : next.regions)
+            for (const auto& [id, delta] : moves) if (r.id == id) { r.start += delta; break; }
+        for (auto& s : next.sections) {
+            if (s.end <= a.start || s.start >= b.end) continue;
+            const auto delta = deltaOf(s.start, s.end);
+            if (!delta) return refuse("A section overlaps the swap without being one of the two sections.");
+            s.start += *delta; s.end += *delta;
+        }
+        std::sort(next.sections.begin(), next.sections.end(), [](const timeline::Section& p, const timeline::Section& q) { return p.start < q.start; });
+        return settle(std::move(next), true);
+    }
     if (e.kind == Kind::moveSection || e.kind == Kind::copySection) {
         // A section moves with the clips that lie wholly inside it, by the same number of ticks. Tempo, time signature,
         // chords, markers, automation, takes and the loop stay where they are. Nothing outside the section is touched:
@@ -337,7 +385,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::addWarp: done = next.addWarpMarker(ids[0], e.ticks); break;
     case Kind::moveWarp: done = next.moveWarpMarker(ids[0], static_cast<std::size_t>(e.index), e.ticks); break;
     case Kind::removeWarp: done = next.removeWarpMarker(ids[0], static_cast<std::size_t>(e.index)); break;
-    case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: break;   // handled above
+    case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: case Kind::swapSections: break;   // handled above
     }
     return settle(std::move(next), done);
 }
