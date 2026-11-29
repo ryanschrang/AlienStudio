@@ -522,6 +522,12 @@ private:
         pendingCapacity = adoptedCount * pendingPerChannel;
     }
     void play(const Snapshot& snap, const SampleTable& clips, int c, float velocity, float stepPan, int pitch, std::int64_t gate, int pattern = -1, std::uint64_t sequence = 0, int instance = -1) noexcept {
+        // A layer channel (T2-02) plays its member channels, each with its own sound, mix and choke, instead of itself.
+        if (const auto rows = snap.layerRows[static_cast<std::size_t>(c)]; rows != 0) {
+            for (int member = 0; member < snap.channelCount; ++member)
+                if (((rows >> member) & 1u) != 0) play(snap, clips, member, velocity, stepPan, pitch, gate, pattern, sequence, instance);
+            return;
+        }
         const SessionAudioClip* clip = clips[static_cast<std::size_t>(c)].load(std::memory_order_relaxed);
         if (clip == nullptr && !snap.channels[static_cast<std::size_t>(c)].isInstrument()) return;
         if (clip != nullptr && clip->keyZones) { clip = zoneFor(*clip, pitch); if (clip == nullptr) return; }

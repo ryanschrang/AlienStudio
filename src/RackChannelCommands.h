@@ -12,7 +12,7 @@
 // mixing them. The controller and command Preview share them, so what Preview predicts is
 // what the live edit does. They never touch a plugin; the host rebuilds after the commit.
 namespace alien::rack_channel {
-enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular };
+enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular, layers };
 struct Edit {
     Kind kind{Kind::remove};
     int channel{-1};
@@ -27,6 +27,7 @@ struct Edit {
     int zone{-1};                       // zone, removeZone: which key zone, from 0
     int low{}, high{}, root{};          // zone: its new keys and root
     rack::Granular granular;            // granular (T2-01): the channel's new granular settings
+    std::vector<int> members;           // layers (T2-02): the rows the layer channel plays; none makes it ordinary again
 };
 
 inline constexpr int maxSlices = 16;
@@ -186,6 +187,7 @@ inline bool editRack(rack::Project& p, const Edit& e) {
     case Kind::output: return with([&](rack::Channel& c) { c.output = static_cast<std::int8_t>(e.value); });
     case Kind::choke: return with([&](rack::Channel& c) { c.chokeGroup = static_cast<std::uint8_t>(e.value); });
     case Kind::granular: return with([&](rack::Channel& c) { c.granular = e.granular; });
+    case Kind::layers: return p.setLayers(e.channel, e.members);
     case Kind::sound: {
         const auto id = e.text.toStdString();
         const bool changed = p.setSample(e.channel, "builtin:" + id);
@@ -261,6 +263,16 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     case Kind::choke:
         if (e.value < 0 || e.value > rack::maxChokeGroup) return "Choke groups are numbered 0 (none) to " + juce::String(rack::maxChokeGroup) + ".";
         break;
+    case Kind::layers: {
+        if (e.members.size() > static_cast<std::size_t>(rack::maxLayers)) return "A layer plays at most " + juce::String(rack::maxLayers) + " channels.";
+        for (const int row : e.members) {
+            if (!p.validChannel(row)) return "There is no rack channel " + juce::String(row + 1) + " to layer.";
+            if (row == e.channel) return "A layer channel cannot play itself.";
+            if (p.info[static_cast<std::size_t>(row)].isLayer()) return "Channel " + juce::String(row + 1) + " is a layer itself: layers do not play other layers.";
+        }
+        if (!e.members.empty() && p.inLayer(e.channel)) return "Channel " + juce::String(e.channel + 1) + " is in a layer, so it cannot be a layer itself.";
+        break;
+    }
     case Kind::granular: {
         const auto& g = e.granular;
         if (!std::isfinite(g.position) || g.position < 0 || g.position > 1) return "A granular position runs from 0 (the sample's start) to 1 (its end).";

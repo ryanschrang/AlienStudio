@@ -873,6 +873,12 @@ T2-01) sets a sample channel's granular playback: while a note is held, grains o
 of the sample) either side at random. Refused: a channel that is not there, a value out of range, and turning it on for
 an instrument channel. Saved in format 42.
 
+`SetRackChannelLayers {channel, members}` (index 172, Undo name "Change layer", T2-02) makes a Channel Rack channel a
+layer: its steps, notes and previews play the channels on the `members` rows (up to eight) together instead of a sound
+of its own. An empty list makes it an ordinary channel again. Members are kept by lane, so they follow moves. Refused: a
+member that is not there, the channel itself, a member that is a layer, and a channel that is already in a layer.
+Saved in format 43, as rows.
+
 `SetRackChannelKeyZone {channel, zone, low, high, root}` gives key zone `zone` (from 0) of a channel with key zones
 new lowest and highest keys and a new root, keeping its file or slice (T2-01 zone editor). Zones stay in order, so the
 zone's keys may not reach the zone below's highest key or the zone above's lowest. Refused: a channel without key zones,

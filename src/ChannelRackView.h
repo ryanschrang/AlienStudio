@@ -301,7 +301,7 @@ public:
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
                   synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
-                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, starterBase = 50000 };
+                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, starterBase = 50000 };
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
                          granularDensity = granularBase + 300, granularSpray = granularBase + 400;
@@ -384,6 +384,21 @@ public:
             grains.addSubMenu("Grains a second", density, canGrain);
             grains.addSubMenu("Spray", spray, canGrain);
             menu.addSubMenu("Granular", grains, canGrain, nullptr, g.on);
+        }
+        // Layer (T2-02): this channel's notes play the ticked channels together instead of a sound of its own.
+        {
+            const auto members = project().layerRows(row);
+            const bool inOther = project().inLayer(row);
+            juce::PopupMenu layer;
+            for (int c = 0; c < project().channelCount; ++c) {
+                if (c == row) continue;
+                const bool member = ((members >> c) & 1u) != 0;
+                layer.addItem(layerBase + c, juce::String(c + 1) + ". " + juce::String::fromUTF8(project().info[static_cast<std::size_t>(c)].name.c_str()),
+                              !inOther && !project().info[static_cast<std::size_t>(c)].isLayer(), member);
+            }
+            layer.addSeparator();
+            layer.addItem(cmdLayerClear, "Play this channel's own sound (no layer)", project().info[static_cast<std::size_t>(row)].isLayer());
+            menu.addSubMenu("Layer channels", layer, !inOther, nullptr, members != 0);
         }
         juce::PopupMenu output;
         output.addItem(outputMaster, "Master", true, channel.output == rack::masterOutput);
@@ -476,6 +491,18 @@ public:
                 safe->runCommands({command::SetRackChannelKeySlices{row, bounds}}, "Slices on keys");
                 safe->changed();
             }, false);
+            return;
+        }
+        if (id == cmdLayerClear || (id >= layerBase && id < layerBase + rack::maxChannels)) {
+            std::vector<int> members;
+            const auto rows = project().layerRows(row);
+            for (int c = 0; c < project().channelCount; ++c) if (((rows >> c) & 1u) != 0) members.push_back(c);
+            if (id != cmdLayerClear) {
+                const int c = id - layerBase;
+                if (const auto found = std::find(members.begin(), members.end(), c); found != members.end()) members.erase(found);
+                else members.insert(std::upper_bound(members.begin(), members.end(), c), c);
+            } else members.clear();
+            if (runCommands({command::SetRackChannelLayers{row, std::move(members)}}, "Change layer")) changed();
             return;
         }
         if (id >= granularBase && id < granularBase + 500) {
