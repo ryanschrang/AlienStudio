@@ -1,4 +1,5 @@
 #pragma once
+#include "MasteringTargets.h"
 #include "PluginBrowser.h"
 #include "PluginState.h"
 #include "SessionCapacity.h"
@@ -30,8 +31,16 @@ public:
         mastering.setTooltip("Add a gentle starting point after the effects already on Master FX: Alien EQ, Alien Compressor and Alien Limiter with conservative settings. It does not analyse the mix; adjust each effect afterwards. One Undo removes all three.");
         mastering.onClick=[this]{if(onMasteringChain)onMasteringChain();};
         addChildComponent(assistant); assistant.setButtonText("Analyse and master"); assistant.setName("Analyse and master");
-        assistant.setTooltip("Listen to the Song before Master FX, then add Alien EQ, Alien Compressor and Alien Limiter set from what it hears: small EQ moves toward a broad reference balance and limiter gain toward -14 LUFS. A starting point to adjust by ear. One Undo removes the chain.");
+        assistant.setTooltip("Listen to the Song before Master FX, then add Alien EQ, Alien Compressor and Alien Limiter set from what it hears: small EQ moves toward the chosen target's broad balance and limiter gain toward its loudness. A starting point to adjust by ear. One Undo removes the chain.");
         assistant.onClick=[this]{if(onMasteringAssistant)onMasteringAssistant();};
+        // The assistant's target (T2-03): a loudness and balance for the kind of music. Kept for the session, not saved.
+        addChildComponent(masteringTarget); masteringTarget.setName("Mastering target");
+        for(std::size_t i=0;i<alien::mastering::targets.size();++i){
+            const auto& t=alien::mastering::targets[i];
+            masteringTarget.addItem(juce::String(t.name)+" ("+juce::String(t.lufs,0)+" LUFS)",static_cast<int>(i)+1);
+        }
+        masteringTarget.setSelectedId(1,juce::dontSendNotification);
+        masteringTarget.setTooltip("What Analyse and master leans toward: the loudness the limiter's gain aims for and the broad tonal balance the EQ moves toward. These are starting points, not measured genre curves.");
         scan.setButtonText("Scan VST3..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
         open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
         target.setName("Plugin destination track, return or master"); slot.setName("Instrument or FX slot");
@@ -106,6 +115,8 @@ public:
     std::function<void()> onMasteringAssistant;   // FINISH-02: analyse the mix and add a chain set from it
     juce::Component& masteringChainButton() noexcept { return mastering; }
     juce::Component& masteringAssistantButton() noexcept { return assistant; }
+    // The chosen assistant target, an index into alien::mastering::targets.
+    int masteringTargetIndex() const noexcept { return juce::jmax(0,masteringTarget.getSelectedId()-1); }
     // Whether a scanned plugin is blocked after crashing while hosted (T1-09); the browser marks it and it cannot be added.
     std::function<bool(const juce::PluginDescription&)> isBlocked;
     PluginBrowser& pluginBrowser() noexcept { return browser; }
@@ -305,6 +316,7 @@ public:
         r.removeFromTop(12);row=r.removeFromTop(32);
         addInstrument.setBounds(row.removeFromLeft(150));row.removeFromLeft(10);addEffect.setBounds(row.removeFromLeft(120));
         row.removeFromLeft(10);mastering.setBounds(row.removeFromLeft(170));row.removeFromLeft(6);assistant.setBounds(row.removeFromLeft(150));
+        row.removeFromLeft(6);masteringTarget.setBounds(row.removeFromLeft(juce::jmin(260,juce::jmax(150,row.getWidth()))));
         r.removeFromTop(20);row=r.removeFromTop(30);presets.setBounds(row.removeFromRight(118));row.removeFromRight(8);slot.setBounds(row);
         r.removeFromTop(12);row=r.removeFromTop(32);
         for(auto* b:{&open,&bypass,&sidechain,&up,&down,&remove}){b->setBounds(row.removeFromLeft(118));row.removeFromLeft(8);}
@@ -355,13 +367,14 @@ private:
         addEffect.setEnabled(usable && !chosen->instrument);
         mastering.setVisible(destination()==maxSessionTracks);
         assistant.setVisible(destination()==maxSessionTracks);
+        masteringTarget.setVisible(destination()==maxSessionTracks);
     }
     static constexpr int controlsWidth=780;
     // Under a stacked browser: the add row (12+32), slot (20+30), slot buttons (12+32), and a gap (16)
     // with three lines of status (72). The browser grows into everything else.
     static constexpr int macroRowHeight=86;
     static constexpr int belowStackedBrowser=12+32+20+30+12+32+14+macroRowHeight+16+72;
-    juce::ComboBox target,slot,liveInput;
+    juce::ComboBox target,slot,liveInput,masteringTarget;
     PluginBrowser browser;
     juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant;
     std::vector<std::uint64_t> convolutionSlots;
