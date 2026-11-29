@@ -267,6 +267,12 @@ int main() {
     check(levels && levels->integratedLufs && decodedLufs &&
           std::abs(*levels->integratedLufs - *decodedLufs) < .0001,
           "reported integrated loudness matches the published WAV");
+    alien::SpectralBalance48k balance;
+    for (int i = 0; i < decoded.getNumSamples(); ++i)
+        balance.push(decoded.getSample(0, i), decoded.getSample(1, i));
+    const auto decodedBalance = balance.levels();
+    check(levels && levels->balance && decodedBalance && std::abs((*levels->balance)[0] - (*decodedBalance)[0]) < .01
+          && std::abs((*levels->balance)[3] - (*decodedBalance)[3]) < .01, "reported spectral balance matches the published WAV");
     reader.reset();
     juce::MemoryBlock before,after;file.loadFileAsData(before);cancel.store(true);
     check(!alien::exportArrangementWav(file,*project,*song,drums,cancel,error,nullptr,{},&levels) && !levels,
@@ -278,7 +284,7 @@ int main() {
         const auto out=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-master-test",".wav");
         std::atomic<bool> never{false}; alien::DrumSamplePointers noDrums{};
         check(alien::exportArrangementWav(out,*loud,*song,noDrums,never,error,nullptr,{},&levels),"export with master volume");
-        if (masterGain == 0) check(levels && levels->peak == 0 && levels->rms == 0 && levels->truePeak == 0 && !levels->integratedLufs,
+        if (masterGain == 0) check(levels && levels->peak == 0 && levels->rms == 0 && levels->truePeak == 0 && !levels->integratedLufs && !levels->balance,
                                   "silent master reports zero amplitude");
         std::unique_ptr<juce::AudioFormatReader> r(format.createReaderFor(out.createInputStream().release(),true));
         check(r!=nullptr,"read exported file");
