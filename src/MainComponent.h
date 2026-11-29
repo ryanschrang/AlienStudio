@@ -1939,9 +1939,30 @@ private:
         return result.ok && result.changed;
     }
 
-    // The selected slot's plugin presets, in a call-out beside the Presets button. Loading one is a change inside the
-    // plugin (saved with the project, not an Undo step); the call-out names the plugin instance it was opened for, so a
-    // preset never lands in a plugin that has since replaced it.
+    // Application-owned preset choices are prepared without changing the live plugin,
+    // then submitted as one undoable command. Browser requests follow device identities.
+    juce::String loadPluginPreset(const alien::preset_edit::Target& target, const alien::plugin_presets::Preset& preset) {
+        if (projectBusy || !controller.canEditMidiClips()) return "Stop recording and wait for the current operation to finish.";
+        if (const auto why = alien::preset_edit::targetRefusal(controller.document(), target); why.isNotEmpty()) return why;
+        const auto [rack, slot] = alien::preset_edit::resolve(controller.document(), target);
+        const auto* devices = alien::sidechain_edit::rackOf(controller.document(), target.stage, rack);
+        const auto saved = slot == -1 ? devices->instrument : devices->effects[static_cast<std::size_t>(slot)];
+        const int runtimeRack = target.stage == alien::RackStage::master ? alien::PluginRuntime::masterIndex
+            : target.stage == alien::RackStage::bus ? alien::PluginRuntime::busBase + rack
+            : target.stage == alien::RackStage::returnTrack ? alien::PluginRuntime::returnBase + rack : rack;
+        alien::preset_edit::Prepared prepared{target};
+        audio.removeAudioCallback(&engine);
+        const auto captured = pluginHost.capturePresetSource(runtimeRack, slot, saved, prepared.before);
+        audio.addAudioCallback(&engine);
+        if (captured.isNotEmpty()) { refreshPlugins(); return captured; }
+        const auto why = pluginHost.preparePreset(prepared.before, slot == -1, preset, deviceRate(), prepared.state);
+        if (why.isNotEmpty()) return why;
+        // Only a successfully prepared preset captures dirty state into Undo history.
+        const auto result = alien::command::installPluginPreset(controller, prepared,
+            [this] { snapshotPlugins(SnapshotReason::always); }, [this] { restorePlugins(); });
+        return result.error;
+    }
+
     void showPluginPresets(int slot) {
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before changing its instrument or effects.");return;}
         if(projectBusy || controller.isBusy())return;
@@ -1951,15 +1972,12 @@ private:
         if(problem.isNotEmpty()){pluginPanel.setStatus(problem);refreshPlugins();return;}
         const auto* processor=pluginHost.processorAt(rack,slot);
         const auto name=processor!=nullptr?processor->getName():juce::String("Plugin");
+        const auto [stage, address] = pluginRackAddress();
+        const auto target = alien::preset_edit::capture(controller.document(), stage, address, slot);
+        if (target.instance != instance) { pluginPanel.setStatus("That plugin changed. Open its presets again."); return; }
         juce::Component::SafePointer<MainComponent> safe(this);
-        auto browser=std::make_unique<alien::PluginPresetBrowser>(name,std::move(found),[safe,rack,slot,instance](const alien::plugin_presets::Preset& preset) -> juce::String {
-            if(safe==nullptr)return "Alien Studio is closing.";
-            if(safe->projectBusy || safe->controller.isBusy())return "Wait for the save, import or export to finish.";
-            if(safe->controller.isTrackFrozen(rack<alien::maxSessionTracks?rack:-1))return "Unfreeze the track before changing its instrument or effects.";
-            const auto why=safe->pluginHost.loadPreset(rack,slot,instance,preset);
-            if(why.isEmpty())safe->controller.runtimePluginEdited();
-            else safe->refreshPlugins();
-            return why;
+        auto browser=std::make_unique<alien::PluginPresetBrowser>(name,std::move(found),[safe,target](const alien::plugin_presets::Preset& preset) -> juce::String {
+            return safe ? safe->loadPluginPreset(target, preset) : juce::String("Alien Studio is closing.");
         });
         auto& button=pluginPanel.presetsButton();
         juce::CallOutBox::launchAsynchronously(std::move(browser),button.getScreenBounds(),nullptr);
