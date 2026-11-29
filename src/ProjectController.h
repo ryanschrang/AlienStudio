@@ -507,6 +507,7 @@ public:
         std::vector<std::shared_ptr<const PianoRollPattern>> patterns;
         std::vector<std::shared_ptr<const SessionAudioClip>> audio;
         std::vector<std::shared_ptr<const PianoRollPattern>> placements;   // by doc.placementClips()
+        std::vector<automation::MacroPlayback> macros;   // a macro mapping change republishes the Song
     };
     bool songDiffersFromPublished() const;
     void rememberPublishedSong();
