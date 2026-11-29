@@ -49,7 +49,84 @@ static float masteringChainPeak(float amplitude) {
     return peak;
 }
 
+// FINISH-02: the meter the assistant reads, on signals whose balance is known.
+static std::optional<std::array<double, alien::SpectralBalance48k::count>> balanceOf(const std::function<double(std::int64_t)>& signal, int seconds = 4) {
+    alien::SpectralBalance48k meter;
+    for (std::int64_t i = 0; i < 48000LL * seconds; ++i) { const double x = signal(i); meter.push(x, x); }
+    return meter.levels();
+}
+// Pink-ish noise: white noise through Paul Kellet's economy filter (about -3 dB per octave from 20 Hz to 20 kHz),
+// tilted by `tilt` dB per octave with a one-pole shelf pair when asked (a darker or brighter mix).
+static std::function<double(std::int64_t)> pinkNoise(std::uint32_t seed) {
+    auto state = std::make_shared<std::array<double, 3>>(); auto random = std::make_shared<juce::Random>(static_cast<juce::int64>(seed));
+    return [state, random](std::int64_t) {
+        const double white = random->nextDouble() * 2.0 - 1.0;
+        auto& b = *state;
+        b[0] = 0.99765 * b[0] + white * 0.0990460; b[1] = 0.96300 * b[1] + white * 0.2965164; b[2] = 0.57000 * b[2] + white * 1.0526913;
+        return 0.1 * (b[0] + b[1] + b[2] + white * 0.1848);
+    };
+}
+static void masteringAssistantChecks() {
+    namespace mastering = alien::mastering;
+    using B = alien::SpectralBalance48k;
+    constexpr double pi = 3.14159265358979323846;
+    // A tone lands in its own band, far above the others.
+    const auto tone = [&](double hz) { return [=](std::int64_t i) { return 0.5 * std::sin(2.0 * pi * hz * static_cast<double>(i) / 48000.0); }; };
+    const auto bassy = balanceOf([&](std::int64_t i) { return tone(60)(i) + 0.05 * tone(1000)(i); });
+    require(bassy && (*bassy)[B::low] > 15.0 && (*bassy)[B::mid] == 0.0 && (*bassy)[B::high] < -20.0, "a 60 Hz tone reads as low");
+    const auto bright = balanceOf([&](std::int64_t i) { return tone(8000)(i) + 0.05 * tone(1000)(i); });
+    require(bright && (*bright)[B::high] > 15.0 && (*bright)[B::low] < -20.0, "an 8 kHz tone reads as high");
+    // Pink noise has equal energy per octave, so every band reads close to the mid band.
+    const auto pink = balanceOf(pinkNoise(7));
+    require(pink.has_value(), "pink noise is measured");
+    for (int b = 0; b < B::count; ++b) require(std::abs((*pink)[static_cast<std::size_t>(b)]) < 2.0, "pink noise reads within 2 dB of balanced in every band");
+    require(!balanceOf([](std::int64_t) { return 0.0; }).has_value(), "silence has no balance");
+
+    // Suggestions: half the distance to the reference, at most 2 dB a band, in half-dB steps; gain only ever up.
+    alien::MasterExportLevels levels;
+    levels.integratedLufs = -20.0; levels.truePeak = 0.5;
+    levels.balance = mastering::referenceBalance;
+    auto s = mastering::suggest(levels);
+    require(s && s->lowGain == 0 && s->lowMidGain == 0 && s->highGain == 0 && s->limiterGain == 6.0f && std::abs(s->truePeakDb + 6.02) < 0.01,
+            "a mix at the reference balance gets a flat EQ, and gain from -20 toward -14 LUFS");
+    levels.balance = std::array<double, B::count>{mastering::referenceBalance[0] + 10, mastering::referenceBalance[1] + 1.2, 0, mastering::referenceBalance[3] - 3};
+    s = mastering::suggest(levels);
+    require(s && s->lowGain == -2.0f && s->lowMidGain == -0.5f && s->highGain == 1.5f, "too much low end is cut by at most 2 dB; a dull top gets half its shortfall");
+    levels.integratedLufs = -9.0;
+    require(mastering::suggest(levels)->limiterGain == 0.0f, "a mix already louder than the target gets no gain");
+    levels.integratedLufs = -40.0;
+    require(mastering::suggest(levels)->limiterGain == mastering::maxLimiterGainDb, "a very quiet mix gets at most 12 dB");
+    require(mastering::suggest(levels, -10.0)->limiterGain == 12.0f && mastering::suggest(levels, -30.0)->limiterGain == 10.0f, "the target can be another loudness");
+    levels.integratedLufs.reset();
+    require(!mastering::suggest(levels).has_value(), "a silent mix gets no suggestion");
+
+    // The suggested chain: the same three devices, carrying the suggestion's settings.
+    levels.integratedLufs = -18.5;
+    const auto suggestion = *mastering::suggest(levels);
+    const auto devices = mastering::chain(suggestion);
+    require(devices.size() == 3, "the assistant's chain is the same three devices");
+    auto eq = masteringEffect(devices[0]); auto limiter = masteringEffect(devices[2]);
+    using namespace alien::stock;
+    require(std::abs(masteringValue(*eq, eq::lowGain) + 2.0) < 1e-3 && std::abs(masteringValue(*eq, eq::m1Gain) + 0.5) < 1e-3
+            && std::abs(masteringValue(*eq, eq::highGain) - 1.5) < 1e-3 && masteringValue(*eq, eq::m2Gain) == 0.0, "the EQ carries the suggested moves");
+    require(std::abs(masteringValue(*limiter, limiter::gain) - 4.5) < 1e-3 && masteringValue(*limiter, limiter::ceiling) <= -1.0 + 1e-3, "the limiter carries the gain and keeps a -1 dBFS ceiling");
+    masteringSettingsHold(*masteringEffect(devices[1]), mastering::compressorSettings);
+    require(mastering::describe(suggestion).contains("-18.5 LUFS") && mastering::describe(suggestion).contains("+4.5 dB"), "the summary says what was heard and done");
+
+    // Added like the preset: one Undo step, with its own name.
+    auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine);
+    c.pushDocumentToEngine(); c.markAsNewBaseline();
+    const auto before = c.document();
+    require(mastering::add(c, [] {}, [] {}, suggestion).changed && c.undoLabel() == mastering::assistantUndoLabel
+            && c.document().masterPlugins.effects.size() == 3, "the assistant's chain lands on Master FX as one named step");
+    auto placed = masteringEffect(c.document().masterPlugins.effects[2]);
+    require(std::abs(masteringValue(*placed, limiter::gain) - 4.5) < 1e-3, "with the suggested settings");
+    require(c.undo() && alien::sameContent(before, c.document()), "one Undo removes it");
+    std::cout << "PASS: mastering assistant" << std::endl;
+}
+
 static void masteringChainChecks() {
+    masteringAssistantChecks();
     using alien::RackStage;
     namespace mastering = alien::mastering;
     const auto names = [](const alien::PluginRackState& rack) {

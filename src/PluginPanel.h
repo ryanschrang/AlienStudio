@@ -29,6 +29,9 @@ public:
         addChildComponent(mastering); mastering.setButtonText("Add mastering chain"); mastering.setName("Add mastering chain");
         mastering.setTooltip("Add a gentle starting point after the effects already on Master FX: Alien EQ, Alien Compressor and Alien Limiter with conservative settings. It does not analyse the mix; adjust each effect afterwards. One Undo removes all three.");
         mastering.onClick=[this]{if(onMasteringChain)onMasteringChain();};
+        addChildComponent(assistant); assistant.setButtonText("Analyse and master"); assistant.setName("Analyse and master");
+        assistant.setTooltip("Listen to the Song before Master FX, then add Alien EQ, Alien Compressor and Alien Limiter set from what it hears: small EQ moves toward a broad reference balance and limiter gain toward -14 LUFS. A starting point to adjust by ear. One Undo removes the chain.");
+        assistant.onClick=[this]{if(onMasteringAssistant)onMasteringAssistant();};
         scan.setButtonText("Scan VST3..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
         open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
         target.setName("Plugin destination track, return or master"); slot.setName("Instrument or FX slot");
@@ -100,7 +103,9 @@ public:
     }
     std::function<void(bool,int)> onAdd;
     std::function<void()> onMasteringChain;   // T2-03: add the gentle mastering chain to Master FX
+    std::function<void()> onMasteringAssistant;   // FINISH-02: analyse the mix and add a chain set from it
     juce::Component& masteringChainButton() noexcept { return mastering; }
+    juce::Component& masteringAssistantButton() noexcept { return assistant; }
     // Whether a scanned plugin is blocked after crashing while hosted (T1-09); the browser marks it and it cannot be added.
     std::function<bool(const juce::PluginDescription&)> isBlocked;
     PluginBrowser& pluginBrowser() noexcept { return browser; }
@@ -299,7 +304,7 @@ public:
         if(!beside){r.removeFromTop(12);browser.setBounds(r.removeFromTop(juce::jmax(120,r.getHeight()-belowStackedBrowser)));}
         r.removeFromTop(12);row=r.removeFromTop(32);
         addInstrument.setBounds(row.removeFromLeft(150));row.removeFromLeft(10);addEffect.setBounds(row.removeFromLeft(120));
-        row.removeFromLeft(10);mastering.setBounds(row.removeFromLeft(170));
+        row.removeFromLeft(10);mastering.setBounds(row.removeFromLeft(170));row.removeFromLeft(6);assistant.setBounds(row.removeFromLeft(150));
         r.removeFromTop(20);row=r.removeFromTop(30);presets.setBounds(row.removeFromRight(118));row.removeFromRight(8);slot.setBounds(row);
         r.removeFromTop(12);row=r.removeFromTop(32);
         for(auto* b:{&open,&bypass,&sidechain,&up,&down,&remove}){b->setBounds(row.removeFromLeft(118));row.removeFromLeft(8);}
@@ -349,6 +354,7 @@ private:
         addInstrument.setEnabled(usable && chosen->instrument && destination()<maxSessionTracks);
         addEffect.setEnabled(usable && !chosen->instrument);
         mastering.setVisible(destination()==maxSessionTracks);
+        assistant.setVisible(destination()==maxSessionTracks);
     }
     static constexpr int controlsWidth=780;
     // Under a stacked browser: the add row (12+32), slot (20+30), slot buttons (12+32), and a gap (16)
@@ -357,7 +363,7 @@ private:
     static constexpr int belowStackedBrowser=12+32+20+30+12+32+14+macroRowHeight+16+72;
     juce::ComboBox target,slot,liveInput;
     PluginBrowser browser;
-    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering;
+    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant;
     std::vector<std::uint64_t> convolutionSlots;
     std::array<juce::Slider,rackMacroCount> macroKnobs;
     std::array<juce::TextButton,rackMacroCount> macroNames;
