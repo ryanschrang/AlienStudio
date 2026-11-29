@@ -278,7 +278,8 @@ struct SliceRackChannel { int channel{-1}; std::vector<std::int64_t> bounds; };
 // Each slice plays at its own pitch, and other keys are silent. No bounds plays the sample on every key again.
 struct SetRackChannelKeySlices { int channel{-1}; std::vector<std::int64_t> bounds; int firstKey{rack::stepPitchBaseNote}; };
 // A key zone's keys and root (T2-01 zone editor); the zone keeps its file or slice. Zones stay on keys above the one before.
-struct SetRackChannelKeyZone { int channel{-1}; int zone{-1}; int low{}; int high{}; int root{}; };
+// `start` and `end` (T2-01): the zone's new source frames, end exclusive ({0, 0} the whole file); -1 keeps them.
+struct SetRackChannelKeyZone { int channel{-1}; int zone{-1}; int low{}; int high{}; int root{}; std::int64_t start{-1}, end{-1}; };
 // Takes a key zone away; with none left the channel plays its sample on every key.
 struct RemoveRackChannelKeyZone { int channel{-1}; int zone{-1}; };
 
@@ -469,7 +470,7 @@ inline std::optional<rack_channel::Edit> rackChannelEdit(const Command& command)
     if (const auto* c = std::get_if<LoadRackMultisample>(&command)) { e.kind = Kind::multisample; e.channel = c->channel; e.files = c->paths; e.text = c->name; return e; }
     if (const auto* c = std::get_if<SliceRackChannel>(&command)) { e.kind = Kind::slice; e.channel = c->channel; e.bounds = c->bounds; return e; }
     if (const auto* c = std::get_if<SetRackChannelKeySlices>(&command)) { e.kind = Kind::keys; e.channel = c->channel; e.bounds = c->bounds; e.value = c->firstKey; return e; }
-    if (const auto* c = std::get_if<SetRackChannelKeyZone>(&command)) { e.kind = Kind::zone; e.channel = c->channel; e.zone = c->zone; e.low = c->low; e.high = c->high; e.root = c->root; return e; }
+    if (const auto* c = std::get_if<SetRackChannelKeyZone>(&command)) { e.kind = Kind::zone; e.channel = c->channel; e.zone = c->zone; e.low = c->low; e.high = c->high; e.root = c->root; e.frameStart = c->start; e.frameEnd = c->end; return e; }
     if (const auto* c = std::get_if<RemoveRackChannelKeyZone>(&command)) { e.kind = Kind::removeZone; e.channel = c->channel; e.zone = c->zone; return e; }
     return std::nullopt;
 }
@@ -754,7 +755,10 @@ inline juce::String describe(const ProjectDocument& d, const Command& command) {
                                         : "Put " + juce::String(static_cast<int>(edit->bounds.size()) - 1) + " slices of " + channel + " on keys from note " + juce::String(edit->value);
         case Kind::zone: {
             const auto note = [](int n) { return n >= 0 && n <= 127 ? juce::MidiMessage::getMidiNoteName(n, true, true, 4) : "note " + juce::String(n); };
-            return "Put key zone " + juce::String(edit->zone + 1) + " of " + channel + " on " + note(edit->low) + " to " + note(edit->high) + ", root " + note(edit->root);
+            const auto frames = edit->frameStart < 0 ? juce::String()
+                : edit->frameStart == 0 && edit->frameEnd == 0 ? juce::String(", playing the whole file")
+                : ", playing frames " + juce::String(static_cast<juce::int64>(edit->frameStart)) + " to " + juce::String(static_cast<juce::int64>(edit->frameEnd));
+            return "Put key zone " + juce::String(edit->zone + 1) + " of " + channel + " on " + note(edit->low) + " to " + note(edit->high) + ", root " + note(edit->root) + frames;
         }
         case Kind::removeZone: return "Remove key zone " + juce::String(edit->zone + 1) + " of " + channel;
         case Kind::add: case Kind::addSynth: break;
@@ -1159,6 +1163,7 @@ inline juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetRackChannelKeyZone>(&command)) {
         object->setProperty("channel", c->channel); object->setProperty("zone", c->zone);
         object->setProperty("low", c->low); object->setProperty("high", c->high); object->setProperty("root", c->root);
+        if (c->start >= 0 || c->end >= 0) { object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); }
         return result;
     }
     if (const auto* c = std::get_if<RemoveRackChannelKeyZone>(&command)) { object->setProperty("channel", c->channel); object->setProperty("zone", c->zone); return result; }
@@ -1466,7 +1471,7 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         juce::StringArray{"track", "scene"}, juce::StringArray{"section", "start"}, juce::StringArray{"track"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{},
         juce::StringArray{"stage", "rack", "macro", "value"}, juce::StringArray{"stage", "rack", "macro", "name"},
         juce::StringArray{"stage", "rack", "macro", "instance", "parameter", "from", "to"}, juce::StringArray{"stage", "rack", "macro", "instance", "parameter"},
-        juce::StringArray{"channel", "zone", "low", "high", "root"}, juce::StringArray{"channel", "zone"}, juce::StringArray{"section", "start"}
+        juce::StringArray{"channel", "zone", "low", "high", "root", "start", "end"}, juce::StringArray{"channel", "zone"}, juce::StringArray{"section", "start"}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::names.size(), "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -1764,7 +1769,12 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         }
         case 167: {
             const int channel = integer("channel"); const int zone = integer("zone"); const int low = integer("low"); const int high = integer("high");
-            command = SetRackChannelKeyZone{channel, zone, low, high, integer("root")}; break;
+            const int root = integer("root");
+            // The frames are optional, and come as a pair.
+            const bool framed = object != nullptr && (object->hasProperty("start") || object->hasProperty("end"));
+            const std::int64_t start = framed ? wide("start") : -1;
+            const std::int64_t end = framed ? wide("end") : -1;
+            command = SetRackChannelKeyZone{channel, zone, low, high, root, start, end}; break;
         }
         case 168: { const int channel = integer("channel"); command = RemoveRackChannelKeyZone{channel, integer("zone")}; break; }
         case 169: { const auto id = marker("section"); command = CopySongSection{id, wide("start")}; break; }

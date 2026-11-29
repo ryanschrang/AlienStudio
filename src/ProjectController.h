@@ -651,6 +651,11 @@ public:
     // True when the channel names a file that is not loaded (moved or deleted).
     // The decoded audio a rack channel plays (its slice of a file, for a sliced channel), or null.
     const SessionAudioClip* rackChannelAudio(int channel) const;
+    // How many frames the loaded rack file at `path` has, or 0 when it is not loaded (the key zone editor's range check).
+    std::int64_t rackFileFrames(const std::string& path) const {
+        const auto found = rackAudio.find(path);
+        return found != rackAudio.end() && found->second != nullptr ? static_cast<std::int64_t>(found->second->frames) : 0;
+    }
     bool rackChannelOffline(int channel) const;
 
     std::size_t availableAudioBytes() const noexcept { return maxSessionAudioBytes - retainedBytes; }
