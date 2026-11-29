@@ -7,7 +7,8 @@ on:
       - '**/*.md'
       - 'roadmap-status.html'
   pull_request:
-    # labeled: adding the "capacity" label starts the run that includes the 32/64 build.
+    # labeled: adding the "capacity" label starts the run that includes the 32/64 build, and adding the
+    # "release" label starts one that includes the Release build (see the matrix below).
     types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - 'docs/**'
@@ -32,7 +33,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        config: [Debug, Release]
+        # A pull request builds and tests Debug only (about 20-30 minutes) unless it has the "release" label;
+        # the Release build takes well over an hour on the 16 GB runner. Every push to main, and every manual
+        # run, builds both, so Release is still checked on each merge.
+        config: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release')) && '["Debug", "Release"]' || '["Debug"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: JUCE source
@@ -40,13 +44,16 @@ jobs:
         uses: ./.github/actions/juce-source
       - name: Configure
         timeout-minutes: 20
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=2 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
-      # Release: 3 projects at a time, not 4, and ALIEN_HEAVY_TEST_LANES=2 (Configure) lets at most two of
-      # the tests that include ProjectController.h compile at once. Each needs about 4-6 GB in Release, and
-      # three at once ran the 16 GB runner out of memory (C1002 "compiler is out of heap space").
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=${{ matrix.config == 'Release' && 1 || 2 }} "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
+      # Release: 2 projects at a time, and ALIEN_HEAVY_TEST_LANES=1 (Configure) lets only one of the tests that
+      # include ProjectController.h compile at once. Each needs about 4-6 GB in Release; with 3 projects and two
+      # lanes the 16 GB runner first ran out of compiler heap (C1002), and as the code grew it began to page
+      # instead, leaving Release builds in this step for 3 hours or more. Debug keeps 4 projects and two lanes.
+      # The step limit makes a build that starts paging fail in 2.5 hours rather than at the job's 5.
       - name: Build
         id: build
-        run: cmake --build build --config ${{ matrix.config }} --parallel ${{ matrix.config == 'Release' && 3 || 4 }}
+        timeout-minutes: 150
+        run: cmake --build build --config ${{ matrix.config }} --parallel ${{ matrix.config == 'Release' && 2 || 4 }}
       # --timeout: no single test may run longer than 10 minutes. The slowest, TimelinePlaybackTests in
       # Debug, takes about 2.
       - name: Test
