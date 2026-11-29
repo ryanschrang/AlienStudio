@@ -2518,6 +2518,7 @@ int main() {
     sectionViewChecks();
     sectionMoveChecks();
     sectionCopyChecks();
+    sectionSwapChecks();
     sectionProgressionChecks();
     sampleDropChecks();
     explorerDropChecks();

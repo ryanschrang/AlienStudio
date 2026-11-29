@@ -162,6 +162,13 @@ public:
         if (scope != controller.document().identityScope || !current || *current != expected) return false;
         return clipCommand(command::MoveSongSection{expected.id, tick}).changed;
     }
+    // Two sections trade places with their clips and what lies between them (T2-04). A refusal is said.
+    bool swapSections(const timeline::Section& expected, const timeline::Section& other, std::uint32_t scope) {
+        const auto* current = committed().findSection(expected.id);
+        const auto* neighbour = committed().findSection(other.id);
+        if (scope != controller.document().identityScope || !current || *current != expected || !neighbour || *neighbour != other) return false;
+        return clipCommand(command::SwapSongSections{expected.id, other.id}).changed;
+    }
     // A copy of the section and the clips wholly inside it, starting at `tick` (T2-04). A refusal is said.
     bool copySectionTo(const timeline::Section& expected, std::int64_t tick, std::uint32_t scope) {
         const auto* current = committed().findSection(expected.id);
@@ -1962,7 +1969,7 @@ private:
                 }
             });
         } else if (hit.zone == Zone::sectionStrip) {
-            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, trackBase = 7100 };
+            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, trackBase = 7100 };
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -1971,6 +1978,13 @@ private:
             juce::PopupMenu menu, colours, destinations;
             std::vector<TrackId> tracks;
             const auto chords = found ? committed().chordsOverlapping(found->start, found->end) : std::vector<timeline::SongChord>{};
+            // The sections just before and after this one (an id of 0 where there is none).
+            std::pair<timeline::Section, timeline::Section> neighbours;
+            if (found)
+                for (const auto& s : committed().sections) {
+                    if (s.end <= found->start) neighbours.first = s;
+                    if (s.start >= found->end && neighbours.second.id == 0) neighbours.second = s;
+                }
             menu.addItem(add, "Create section from loop", !found);
             if (found) {
                 menu.addItem(jump, "Go to section start"); menu.addItem(loop, "Loop this section");
@@ -1978,6 +1992,9 @@ private:
                 // Only the section and its clips move: chords, tempo, time signature, markers, automation and the loop stay.
                 menu.addItem(moveHere, "Move section and clips to playhead (chords, tempo and automation stay)", target != found->start);
                 menu.addItem(copyHere, "Copy section and clips to playhead", target >= found->end || target + (found->end - found->start) <= found->start);
+                // Reordering (T2-04): the sections are kept in Song order, so the neighbours are the ones on either side.
+                menu.addItem(swapPrevious, "Swap with previous section", neighbours.first.id != 0);
+                menu.addItem(swapNext, "Swap with next section", neighbours.second.id != 0);
                 for (int c = 0; c < 8; ++c) colours.addColouredItem(cmdColourBase + c, "Colour " + juce::String(c + 1), ui::trackColour(c));
                 menu.addSubMenu("Colour", colours); menu.addItem(remove, "Delete section");
                 for (int row = 0; row < controller.document().trackCount(); ++row) {
@@ -1987,7 +2004,7 @@ private:
                 }
                 menu.addSubMenu("Create progression MIDI on", destinations, !chords.empty());
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, tracks = std::move(tracks)](int id) {
+            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addSectionFromLoop();
@@ -2001,6 +2018,8 @@ private:
                 else if (id == remove) removeSection(expected, scope);
                 else if (id == moveHere) moveSectionTo(expected, target, scope);
                 else if (id == copyHere) copySectionTo(expected, target, scope);
+                else if (id == swapPrevious) swapSections(expected, neighbours.first, scope);
+                else if (id == swapNext) swapSections(expected, neighbours.second, scope);
                 else if (id >= trackBase && id - trackBase < static_cast<int>(tracks.size())) {
                     createHarmonicMidi({scope, tracks[id - trackBase], song_placement::SectionProgression{expected, chords}});
                 }

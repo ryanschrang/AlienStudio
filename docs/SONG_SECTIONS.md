@@ -43,7 +43,14 @@ colour, starting at the play position, holding copies of the clips wholly inside
 it in one Undo step. Copied MIDI placements and rack patterns play the same
 notes as the originals, as Copy does; chords, tempo, markers and automation are
 not copied. It has the move's refusals, plus a copy that would overlap its own
-section. Reordering arrangements remains.
+section.
+
+**Swap with previous section** and **Swap with next section** (T2-04, command
+`SwapSongSections`, no format change) reorder the arrangement in one Undo step:
+the two sections trade places, each with the clips wholly inside it, and what
+lay between them stays between them. Chords, tempo, markers and automation stay
+at their Song positions, as for a move; the same refusals apply, and grouped
+clips that the swap would pull apart are refused.
 The separate chord-track foundation is documented in SONG_CHORD_TRACK.md.
 CHORD-01 remains partial pending consumer adoption and clip rearrangement.
 
