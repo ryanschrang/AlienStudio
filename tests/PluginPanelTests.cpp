@@ -174,12 +174,19 @@ int main() {
         check(asked == 1, "the button asks for the chain once");
         masterPanel.refresh({"Track 1", "Track 2"}, {}, known);
         check(chain != nullptr && chain->isVisible(), "a refresh keeps it on Master FX");
+        // The assistant's target (T2-03): one entry per target, the default first, shown beside the assistant.
+        auto* chooser = combos(masterPanel)[3];
+        check(chooser->getName() == "Mastering target" && chooser->isVisible() && chooser->getWidth() > 0
+              && chooser->getNumItems() == static_cast<int>(alien::mastering::targets.size()) && masterPanel.masteringTargetIndex() == 0
+              && chooser->getItemText(0).contains("-14 LUFS"), "Master FX offers the assistant's targets, the balanced one first");
+        chooser->setSelectedId(3, juce::dontSendNotification);
+        check(masterPanel.masteringTargetIndex() == 2, "the chosen target is what the assistant uses");
         destination->setSelectedId(maxSessionTracks + 2, juce::dontSendNotification); destination->onChange();
-        check(chain != nullptr && !chain->isVisible(), "a return's rack does not offer it");
+        check(chain != nullptr && !chain->isVisible() && !chooser->isVisible(), "a return's rack does not offer it");
     }
     PluginPanel panel; panel.setSize(900, 400);
     auto boxes = combos(panel);
-    check(boxes.size() == 3, "the panel has a destination, a slot and a live MIDI chooser beside its plugin browser");
+    check(boxes.size() == 4 && !boxes[3]->isVisible(), "the panel has a destination, a slot and a live MIDI chooser beside its plugin browser, and a hidden mastering target");
     auto& slot = *boxes[1];
     const juce::StringArray tracks{"Track 1", "Track 2"};
     int liveRoute=-99;
