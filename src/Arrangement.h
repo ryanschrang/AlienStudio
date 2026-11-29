@@ -36,6 +36,9 @@ struct ArrangementPlayback {
     alien::timeline::Timeline timeline;
     std::array<std::array<ArrangementClip, maxSessionTracks>, maxSessionScenes> clips{};
     std::vector<ArrangementPlacement> placements;   // ascending by clip id
+    // The Song's macro lanes with the parameters each macro moves (RACK-01 part 2): timeline.macroLanes name racks,
+    // which the audio thread cannot look up, so the message thread resolves them when it publishes.
+    std::vector<automation::MacroPlayback> macros;
     struct WarpedRegion {
         std::uint32_t id{};
         std::shared_ptr<const SessionAudioClip> owner;

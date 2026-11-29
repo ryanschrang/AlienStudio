@@ -550,6 +550,7 @@ static void relinkAudioCommandChecks() {
 #include "RoutingCommandTests.h"
 #include "DeviceCommandTests.h"
 #include "RackMacroCommandTests.h"
+#include "RackMacroAutomationTests.h"
 #include "MasteringChainTests.h"
 #include "MasterVolumeCommandTests.h"
 #include "TempoCommandTests.h"
@@ -567,6 +568,7 @@ static void relinkAudioCommandChecks() {
 #include "RackSliceCommandTests.h"
 #include "RackKeySliceCommandTests.h"
 #include "RackMultisampleCommandTests.h"
+#include "RackKeyZoneCommandTests.h"
 #include "ProjectSettingCommandTests.h"
 #include "StepCommandTests.h"
 #include "TrackSoundCommandTests.h"
@@ -633,6 +635,7 @@ int main() {
     rackSliceCommandChecks();
     rackKeySliceCommandChecks();
     rackMultisampleCommandChecks();
+    rackKeyZoneCommandChecks();
     projectSettingCommandChecks();
     stepCommandChecks();
     trackSoundCommandChecks();
@@ -655,6 +658,7 @@ int main() {
     sidechainCommandChecks();
     deviceCommandChecks();
     rackMacroCommandChecks();
+    rackMacroAutomationChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();
     relinkAudioCommandChecks();

@@ -737,8 +737,9 @@ markers on a worker thread and runs `SetSongClipWarp` when it finishes.
 `MoveAutomationPoint {lane, from, tick, value, curve}` and `RemoveAutomationPoint {lane, tick}` edit the Song's
 automation lanes. A lane is a track's volume, pan or send lane, named in a script by `track` and `parameter` (`volume`,
 `pan`, `sendA` to `sendH`), or a plugin parameter's lane, named by the plugin's `instance` (a decimal string, as for rack
-clips) and `parameterId`. A point is named by its tick. A value is the parameter's own: linear gain 0 to 2 for volume,
--1 to 1 for pan, and 0 to 1 for a send or a plugin parameter. `curve` 0 is linear to the next point and 1 holds.
+clips) and `parameterId`, or a rack macro's lane (RACK-01 part 2, format 41), named by `stage`, `rack` and `macro` as for
+the rack macro commands. A point is named by its tick. A value is the parameter's own: linear gain 0 to 2 for volume,
+-1 to 1 for pan, and 0 to 1 for a send, a plugin parameter or a macro. `curve` 0 is linear to the next point and 1 holds.
 
 Adding a lane's first point makes the lane, and a point at a tick that already has one replaces it. A move takes the
 point off its old tick and puts it at the new one, replacing a point already there. Removing a lane's last point leaves
@@ -746,8 +747,17 @@ the lane, empty. Read turns playback of a lane that exists on or off. They share
 `AutomationCommands.h`.
 
 Refused: a track that does not exist, a send lane for a return that is not there, a plugin lane with no instance or
-parameter id, Read on a lane with no automation, a point outside the song, a value outside the parameter's range, a curve
-other than 0 or 1, a move or removal of a point that is not there, a 4097th point on a lane, and a 1025th plugin lane.
+parameter id, a macro lane for a rack that does not exist or a macro outside 0 to 7, a lane named as both a macro's and
+a plugin's, Read on a lane with no automation, a point outside the song, a value outside the parameter's range, a curve
+other than 0 or 1, a move or removal of a point that is not there, a 4097th point on a lane, and a 1025th plugin or macro
+lane.
+
+A macro lane is saved with its rack's universal track identity, not the track's place, so it follows a track that moves;
+a deleted track's lane is kept and moves nothing, and no other track takes it over. When the Song is published, each
+macro lane is sent to the audio thread with the parameters its macro moves at that moment (a new mapping publishes the
+Song again). Playing, the lane's value at the start of each block moves every mapped parameter across its target's
+range, like a plugin lane and with no allocation; a parameter with a lane of its own as well follows the macro lane,
+which is applied after. The macro's knob keeps its own value: the lane drives the parameters, not the knob.
 Automation changes playback, so while warped audio records a change is refused like a loop change.
 
 The Song view's automation editor runs them with its old Undo names: the Read button ("Toggle automation read"), a click
@@ -839,6 +849,14 @@ audio limit. Refused: a clip missing or not valid for any path, streamed audio, 
 or given twice, fewer than 2 or more than 16 files, two files on one note, and a blank name. The channel menu's
 "Sound > Multisample from files..." decodes the chosen files on a worker and runs it, under the Undo name
 "Load multisample".
+
+`SetRackChannelKeyZone {channel, zone, low, high, root}` gives key zone `zone` (from 0) of a channel with key zones
+new lowest and highest keys and a new root, keeping its file or slice (T2-01 zone editor). Zones stay in order, so the
+zone's keys may not reach the zone below's highest key or the zone above's lowest. Refused: a channel without key zones,
+a zone that does not exist, keys or a root outside notes 0 to 127, a low key above the high key, and an overlap, which
+names the other zone and both key ranges. `RemoveRackChannelKeyZone {channel, zone}` takes a zone away; with none left
+the channel plays its sample on every key. Refused for a channel without zones or a zone that does not exist. The
+channel menu's "Edit key zones..." panel runs them, under the Undo names "Edit key zone" and "Remove key zone".
 
 ## Song take commands
 

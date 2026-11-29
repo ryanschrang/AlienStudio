@@ -2713,6 +2713,7 @@ private:
 // (SetAutomationRead, AddAutomationPoint, MoveAutomationPoint, RemoveAutomationPoint).
 // A lane is a track's volume, pan or send, or (T1-09) a parameter of a plugin on the track: the owner lists those
 // through pluginParameters, and they are offered in one submenu per plugin. Plugin values are normalized (0 to 1).
+// A mixer rack's eight macros (RACK-01 part 2) are offered in a Macros submenu, also 0 to 1.
 class TrackAutomationEditor final : public juce::Component {
 public:
     struct PluginParameter { automation::ParameterTarget target; juce::String plugin, parameter; };
@@ -2725,6 +2726,7 @@ public:
     static constexpr int pluginBase = 1000;   // parameter chooser ids of plugin parameters
     static constexpr int targetBase = 10000;  // target chooser ids of pluginTargets' entries (plus the rack number)
     static constexpr int noParameter = 999;   // the greyed-out item shown where a target has no plugin parameters
+    static constexpr int macroBase = 900;     // parameter chooser ids of the rack's macros
 
     explicit TrackAutomationEditor(ProjectController& owner) : controller(owner) {
         setName("Track automation");
@@ -2738,7 +2740,11 @@ public:
         enableButton.setTooltip("Enable playback of this automation lane");
         hint.setText(helpText, juce::dontSendNotification);
         hint.setColour(juce::Label::textColourId, ui::colours::textDim); hint.setFont(ui::font(11.0f));
-        trackBox.onChange = [this] { preview.reset(); base.reset(); refresh(); };
+        trackBox.onChange = [this] {
+            // A macro belongs to its rack: another track or place starts again from its first lane, as for a plugin.
+            if (parameterBox.getSelectedId() >= macroBase && parameterBox.getSelectedId() < macroBase + rackMacroCount) parameterBox.setSelectedId(1, juce::dontSendNotification);
+            preview.reset(); base.reset(); refresh();
+        };
         parameterBox.onChange = [this] {
             const auto* plugin = selectedPlugin();
             chosenPlugin = plugin != nullptr ? std::optional<automation::ParameterTarget>(plugin->target) : std::nullopt;
@@ -2777,7 +2783,7 @@ public:
     void resized() override {
         auto bar = getLocalBounds().removeFromTop(30).reduced(6, 3);
         trackBox.setBounds(bar.removeFromLeft(110)); bar.removeFromLeft(6);
-        parameterBox.setBounds(bar.removeFromLeft(selectedPlugin() != nullptr ? 220 : 110)); bar.removeFromLeft(6);
+        parameterBox.setBounds(bar.removeFromLeft(normalized() ? 220 : 110)); bar.removeFromLeft(6);
         curveBox.setBounds(bar.removeFromLeft(95)); bar.removeFromLeft(6);
         enableButton.setBounds(bar.removeFromLeft(60)); hint.setBounds(bar);
     }
@@ -2786,7 +2792,7 @@ public:
         const auto area = plot(); if (area.isEmpty()) return;
         g.setColour(ui::colours::window); g.fillRect(area);
         const auto& t = preview ? *preview : controller.timeline();
-        const float baseline = selectedPlugin() == nullptr && selectedParameter() == automation::Parameter::volume ? 1.0f : 0.0f;
+        const float baseline = !normalized() && selectedParameter() == automation::Parameter::volume ? 1.0f : 0.0f;
         const float baselineY = yFor(baseline);
         g.setColour(ui::colours::line); g.drawHorizontalLine(juce::roundToInt(baselineY), area.getX(), area.getRight());
         withLane(t, [&](const auto& lane) {
@@ -2834,6 +2840,10 @@ private:
     // The chosen lane, as the automation commands name it, or none where there is no plugin parameter to choose.
     std::optional<automation_edit::LaneRef> laneRef() const {
         automation_edit::LaneRef lane;
+        if (const int macro = selectedMacro(); macro >= 0) {
+            if (const auto rack = macroRack()) return automation_edit::macroLaneRef(rack->first, rack->second, macro);
+            return std::nullopt;
+        }
         if (const auto* plugin = selectedPlugin()) { lane.plugin = plugin->target; return lane; }
         if (!trackChosen()) return std::nullopt;
         lane.track = selectedTrack(); lane.parameter = selectedParameter();
@@ -2843,6 +2853,23 @@ private:
     int selectedTrack() const { return std::max(0, trackBox.getSelectedId() - 1); }
     // What pluginParameters is asked about: the track, or the chosen entry's rack number.
     int selectedRack() const { return trackChosen() ? selectedTrack() : trackBox.getSelectedId() - targetBase; }
+    // The mixer rack whose macros are offered, as the macro commands name it: the chosen track, the master, a return
+    // or a bus. None for the Channel Rack, whose channels have no macros.
+    std::optional<std::pair<RackStage, int>> macroRack() const {
+        if (trackChosen()) return std::pair{RackStage::track, selectedTrack()};
+        const int rack = selectedRack();
+        if (rack == PluginRuntime::masterIndex) return std::pair{RackStage::master, 0};
+        if (PluginRuntime::isReturn(rack)) return std::pair{RackStage::returnTrack, rack - PluginRuntime::returnBase};
+        if (PluginRuntime::isBus(rack)) return std::pair{RackStage::bus, rack - PluginRuntime::busBase};
+        return std::nullopt;
+    }
+    // The chosen macro (0 to 7), or -1 when the chosen lane is not a macro's.
+    int selectedMacro() const {
+        const int index = parameterBox.getSelectedId() - macroBase;
+        return index >= 0 && index < rackMacroCount && macroRack().has_value() ? index : -1;
+    }
+    // Plugin parameters and macros run from 0 to 1.
+    bool normalized() const { return selectedPlugin() != nullptr || selectedMacro() >= 0; }
     // Volume, pan, one "Send" item per return that exists (its slot's lane; a removed return's choice falls back
     // to Volume), then the track's plugins' parameters, one submenu per plugin.
     void refreshParameters() {
@@ -2858,7 +2885,11 @@ private:
             ids.add(3 + r);
         }
         auto plugins = pluginParameters ? pluginParameters(selectedRack()) : std::vector<PluginParameter>{};
-        juce::String signature = juce::String(trackBox.getSelectedId()) + "|" + items.joinIntoString("|");
+        juce::StringArray macros;
+        if (const auto rack = macroRack())
+            if (const auto* state = sidechain_edit::rackOf(controller.document(), rack->first, rack->second))
+                for (int m = 0; m < rackMacroCount; ++m) macros.add(macroDisplayName(state->macros[static_cast<std::size_t>(m)], m));
+        juce::String signature = juce::String(trackBox.getSelectedId()) + "|" + items.joinIntoString("|") + "|" + macros.joinIntoString("|");
         for (const auto& p : plugins) signature << "|" << p.plugin << ":" << p.parameter << ":" << juce::String(p.target.instance) << ":" << p.target.parameterId;
         if (signature == shownSignature) return;
         shownSignature = signature;
@@ -2866,22 +2897,29 @@ private:
         pluginChoices = std::move(plugins);
         parameterBox.clear(juce::dontSendNotification);
         for (int i = 0; i < items.size(); ++i) parameterBox.addItem(items[i], ids[i]);
-        juce::String group; juce::PopupMenu sub; int restored = 0;
+        int restored = 0;
+        if (!macros.isEmpty()) {
+            juce::PopupMenu macroMenu;
+            for (int m = 0; m < macros.size(); ++m) macroMenu.addItem(macroBase + m, macros[m]);
+            parameterBox.getRootMenu()->addSubMenu("Macros", macroMenu);
+            if (selected >= macroBase && selected < macroBase + macros.size()) restored = selected;   // a macro stays chosen
+        }
+        juce::String group; juce::PopupMenu sub;
         const auto flush = [&] { if (group.isNotEmpty()) parameterBox.getRootMenu()->addSubMenu(group, sub); sub = {}; };
         for (std::size_t i = 0; i < pluginChoices.size(); ++i) {
             const auto& p = pluginChoices[i];
             if (p.plugin != group) { flush(); group = p.plugin; }
             const int id = pluginBase + static_cast<int>(i);
             sub.addItem(id, p.parameter.isNotEmpty() ? p.parameter : juce::String(p.target.parameterId));
-            if (chosenPlugin && p.target == *chosenPlugin) restored = id;
+            if (restored == 0 && chosenPlugin && p.target == *chosenPlugin) restored = id;
         }
         flush();
-        // A plugin parameter stays chosen while it is still there (found by its target); otherwise back to Volume, or
-        // (where there is no Volume) to the first plugin parameter.
-        if (restored != 0) parameterBox.setSelectedId(restored, juce::dontSendNotification);
+        // A macro or plugin parameter stays chosen while it is still there (a plugin parameter found by its target);
+        // otherwise back to Volume, or (where there is no Volume) to the first plugin parameter, then the first macro.
+        if (restored != 0) { parameterBox.setSelectedId(restored, juce::dontSendNotification); if (restored < pluginBase) chosenPlugin.reset(); }
         else if (!trackChosen()) {
-            if (pluginChoices.empty()) { parameterBox.addItem("No plugin parameters", noParameter); parameterBox.setItemEnabled(noParameter, false); }
-            parameterBox.setSelectedId(pluginChoices.empty() ? noParameter : pluginBase, juce::dontSendNotification);
+            if (pluginChoices.empty() && macros.isEmpty()) { parameterBox.addItem("No plugin parameters", noParameter); parameterBox.setItemEnabled(noParameter, false); }
+            parameterBox.setSelectedId(!pluginChoices.empty() ? pluginBase : !macros.isEmpty() ? macroBase : noParameter, juce::dontSendNotification);
             const auto* first = selectedPlugin();
             chosenPlugin = first != nullptr ? std::optional<automation::ParameterTarget>(first->target) : std::nullopt;
         }
@@ -2893,10 +2931,20 @@ private:
         return index >= 0 && index < static_cast<int>(pluginChoices.size()) ? &pluginChoices[static_cast<std::size_t>(index)] : nullptr;
     }
     automation::Parameter selectedParameter() const { return static_cast<automation::Parameter>(std::clamp(parameterBox.getSelectedId() - 1, 0, automation::parametersPerTrack - 1)); }
-    float low() const { return selectedPlugin() != nullptr ? 0.0f : automation::minimum(selectedParameter()); }
-    float high() const { return selectedPlugin() != nullptr ? 1.0f : automation::maximum(selectedParameter()); }
-    // Calls f with the chosen lane (a track lane or a plugin parameter lane) if it exists.
+    float low() const { return normalized() ? 0.0f : automation::minimum(selectedParameter()); }
+    float high() const { return normalized() ? 1.0f : automation::maximum(selectedParameter()); }
+    // The chosen macro lane's rack, by track identity (0 when it cannot be resolved).
+    std::uint64_t macroTrack() const {
+        const auto lane = laneRef();
+        return lane && lane->isMacro() ? automation_edit::macroTrack(controller.document(), *lane) : 0;
+    }
+    // Calls f with the chosen lane (a track lane, a plugin parameter lane or a macro lane) if it exists.
     template <class F> void withLane(const timeline::Timeline& t, F&& f) const {
+        if (const int macro = selectedMacro(); macro >= 0) {
+            const auto track = macroTrack();
+            for (const auto& lane : t.macroLanes) if (track != 0 && lane.track == track && lane.macro == macro) { f(lane); return; }
+            return;
+        }
         if (const auto* plugin = selectedPlugin()) {
             for (const auto& lane : t.parameterLanes) if (lane.target == plugin->target) { f(lane); return; }
             return;
@@ -2906,6 +2954,13 @@ private:
     }
     // Calls f with the chosen lane, adding it first if it does not exist yet.
     template <class F> void withEditable(timeline::Timeline& t, F&& f) {
+        if (const int macro = selectedMacro(); macro >= 0) {
+            const auto track = macroTrack();
+            if (track == 0) return;
+            for (auto& lane : t.macroLanes) if (lane.track == track && lane.macro == macro) { f(lane); return; }
+            t.macroLanes.push_back({track, macro, true, {}});
+            f(t.macroLanes.back()); return;
+        }
         if (const auto* plugin = selectedPlugin()) {
             for (auto& lane : t.parameterLanes) if (lane.target == plugin->target) { f(lane); return; }
             t.parameterLanes.push_back({plugin->target, true, {}});

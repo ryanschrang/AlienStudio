@@ -2,6 +2,7 @@
 // the plugin's instance ID and the parameter's ID (never a slot index), once per audio block, with no allocation;
 // lanes for plugins that are missing, replaced or switched off do nothing; a plugin that crashes while receiving
 // automation is switched off like any other failure. The automation editor offers the track's plugin parameters.
+// RACK-01 part 2: a rack macro's Song lane moves every parameter mapped to the macro the same way.
 #include "ToneEngine.h"
 #include "PluginHost.h"
 #include "ProjectController.h"
@@ -281,8 +282,8 @@ static void editor() {
     require(parameter != nullptr && track != nullptr && read != nullptr, "the editor's controls");
     juce::StringArray menus;
     for (juce::PopupMenu::MenuItemIterator it(*parameter->getRootMenu()); it.next();) if (it.getItem().subMenu) menus.add(it.getItem().text);
-    require(menus == juce::StringArray({"FX 1: Filter", "FX 2: Reverb"}) && parameter->getItemText(parameter->getNumItems() - 1) == "Decay",
-            "each plugin's parameters are offered in a submenu of their own");
+    require(menus == juce::StringArray({"Macros", "FX 1: Filter", "FX 2: Reverb"}) && parameter->getItemText(parameter->getNumItems() - 1) == "Decay",
+            "the rack's macros, then each plugin's parameters, are offered in a submenu of their own");
     parameter->setSelectedId(TrackAutomationEditor::pluginBase + 1, juce::sendNotificationSync);
     editor.mouseDown(mouse(editor, {450, 42}));
     editor.mouseUp(mouse(editor, {450, 42}));
@@ -299,8 +300,18 @@ static void editor() {
     require(!c.timeline().parameterLanes[0].enabled, "Read switches the plugin lane off");
     editor.refresh();
     require(parameter->getSelectedId() == TrackAutomationEditor::pluginBase + 1, "the parameter stays chosen across a refresh");
+    // A macro lane (RACK-01 part 2): drawn like a plugin's, 0 to 1, named by the rack's track identity.
+    parameter->setSelectedId(TrackAutomationEditor::macroBase + 3, juce::sendNotificationSync);
+    editor.mouseDown(mouse(editor, {450, 42}));
+    editor.mouseUp(mouse(editor, {450, 42}));
+    const auto& macroLanes = c.timeline().macroLanes;
+    require(macroLanes.size() == 1 && macroLanes[0].track == c.document().trackId(TrackRole::session, 0).value && macroLanes[0].macro == 3
+            && macroLanes[0].points.size() == 1 && macroLanes[0].points[0].value == 1.0f && c.timeline().automationLanes.empty(),
+            "drawing at the top of Macro 4 makes the track's macro lane at its maximum");
+    editor.refresh();
+    require(parameter->getSelectedId() == TrackAutomationEditor::macroBase + 3 && read->getToggleState(), "the macro stays chosen, its lane playing");
     track->setSelectedId(2, juce::sendNotificationSync);
-    require(parameter->getSelectedId() == 1 && parameter->getNumItems() == 2 + 4, "a track without plugins offers its own lanes only");
+    require(parameter->getSelectedId() == 1 && parameter->getNumItems() == 2 + 4 + 8, "a track without plugins offers its own lanes and its macros");
 
     // The master and the Channel Rack (T1-09 part 5): only their plugins' parameters, and no track lane is ever made.
     editor.pluginTargets = [] { return std::vector<std::pair<int, juce::String>>{{16, "Master"}, {1064, "Channel Rack"}}; };
@@ -321,7 +332,14 @@ static void editor() {
     require(c.timeline().parameterLanes.size() == lanesBefore + 1 && c.timeline().parameterLanes.back().target == automation::ParameterTarget{501, "cutoff"}
             && c.timeline().automationLanes.empty(), "drawing there makes the instrument's lane");
     track->setSelectedId(TrackAutomationEditor::targetBase + 16, juce::sendNotificationSync);
-    require(parameter->getNumItems() == 1 && parameter->getSelectedId() == TrackAutomationEditor::noParameter, "a place without plugins says so");
+    require(parameter->getNumItems() == 8 && parameter->getSelectedId() == TrackAutomationEditor::macroBase, "the master without plugins offers its macros");
+    editor.mouseDown(mouse(editor, {450, 100}));
+    editor.mouseUp(mouse(editor, {450, 100}));
+    require(c.timeline().macroLanes.size() == 2 && c.timeline().macroLanes[1].track == c.document().trackId(TrackRole::master).value
+            && c.timeline().automationLanes.empty(), "and drawing there makes the master's macro lane");
+    editor.pluginParameters = [](int) { return std::vector<TrackAutomationEditor::PluginParameter>{}; };
+    track->setSelectedId(TrackAutomationEditor::targetBase + 1064, juce::sendNotificationSync);
+    require(parameter->getNumItems() == 1 && parameter->getSelectedId() == TrackAutomationEditor::noParameter, "a place without plugins or macros says so");
     const auto snapshot = c.timeline();
     editor.mouseDown(mouse(editor, {450, 100}));
     editor.mouseUp(mouse(editor, {450, 100}));
@@ -366,11 +384,91 @@ static void macros() {
     std::puts("PASS: rack macros set their mapped plugin parameters by instance and ID");
 }
 
+// RACK-01 part 2: a macro lane moves each parameter its macro is mapped to, across that target's range, a block at a
+// time and without allocating; a lane that does not play, and a target that is not loaded, do nothing.
+static void macroLanes() {
+    auto rt = std::make_unique<PluginRuntime>();
+    rt->prepare(48000);
+    PluginHost host(*rt, {}, factory());
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    racks[0].effects = {effect("first"), effect("second")};
+    racks[1].effects = {effect("broken")};
+    require(host.restore(racks, master, 48000).isEmpty(), "the test effects load");
+    const auto first = racks[0].effects[0].instanceId, second = racks[0].effects[1].instanceId, broken = racks[1].effects[0].instanceId;
+
+    automation::MacroPlayback macro;
+    macro.lane = {1, 0, true, {}};
+    macro.lane.put({0, 0.0f, automation::Curve::linear});
+    macro.lane.put({1000, 1.0f, automation::Curve::linear});
+    macro.targets = {{{second, "cutoff"}, 0.5f, 1.0f}, {{first, "mix"}, 1.0f, 0.0f}, {{first, "cutoff"}, 0.0f, 0.5f}, {{12345, "cutoff"}, 0.0f, 1.0f}};
+    auto off = macro; off.lane.enabled = false; off.targets = {{{second, "mix"}, 0.0f, 0.0f}};
+    std::vector<automation::MacroPlayback> macros{macro, off};
+    const auto before = allocations;
+    const int changed = rt->applyMacroAutomation(macros, 500.0);
+    require(allocations == before, "applying macro lanes does not allocate");
+    require(changed == 3 && std::abs(effectAt(*rt, 0, 1).cutoff->get() - 0.75f) < 1e-6f && std::abs(effectAt(*rt, 0, 0).mix->get() - 0.5f) < 1e-6f
+            && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.25f) < 1e-6f, "each mapped parameter goes to its place in its own range, reversed ones too");
+    require(effectAt(*rt, 0, 1).mix->get() == 1.0f, "a macro lane that does not play changes nothing");
+    require(rt->applyMacroAutomation(macros, 500.0) == 0, "an unchanged value is not sent again");
+    rt->applyMacroAutomation(macros, 5000.0);
+    require(effectAt(*rt, 0, 1).cutoff->get() == 1.0f && effectAt(*rt, 0, 0).mix->get() == 0.0f, "after the last point the lane holds its value");
+
+    std::vector<automation::MacroPlayback> crashing{macro};
+    crashing[0].targets = {{{broken, "broken"}, 0.0f, 1.0f}};
+    rt->applyMacroAutomation(crashing, 100.0);
+    PluginFault fault;
+    require(rt->racks[1].effects[0].faulted.get() && rt->faults.pop(fault) && fault.phase == PluginPhase::automation,
+            "a plugin that crashes when a macro lane sets it is switched off");
+    require(rt->applyMacroAutomation(crashing, 200.0) == 0, "and it is not called again");
+    std::puts("PASS: macro lanes move their mapped parameters without allocating");
+}
+
+// Through the engine and the controller: a macro lane published with the Song sweeps its mapped parameter while the
+// song plays, and a new mapping is published with the lane.
+static void macroEngine() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    ProjectController c(*engine);
+    c.pushDocumentToEngine();
+    command::CommandEngine commands(c);
+    require(commands.execute(command::InsertDevice{RackStage::track, 0, 0, effect("swept")}).changed, "a device on track 1");
+    const auto instance = c.document().tracks[0].plugins.effects[0].instanceId;
+    PluginHost host(*engine->plugins, {}, factory());
+    std::vector<PluginRackState> racks{c.document().tracks[0].plugins};
+    require(host.restore(racks, c.document().masterPlugins, 48000).isEmpty() && racks[0].effects[0].instanceId == instance,
+            "the engine loads the device with the document's identity");
+    auto& swept = effectAt(*engine->plugins, 0, 0);
+    require(commands.execute(command::SetSongLength{1}).ok, "a one-bar song");
+    const auto lane = automation_edit::macroLaneRef(RackStage::track, 0, 0);
+    require(commands.execute(command::AddAutomationPoint{lane, 0, 0.0f, automation::Curve::linear}).changed
+            && commands.execute(command::AddAutomationPoint{lane, timeline::ticksPerBar, 1.0f, automation::Curve::linear}).changed, "draw the macro lane");
+    require(commands.execute(command::MapRackMacro{RackStage::track, 0, 0, instance, "cutoff", 0.0, 0.5}).changed, "map the macro after drawing it");
+    std::array<float, 512> left{}, right{};
+    const auto render = [&](int blocks) {
+        float* outputs[]{left.data(), right.data()};
+        for (int b = 0; b < blocks; ++b) engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 512, {});
+    };
+    engine->patternMode.store(2);
+    render(2);
+    require(swept.cutoff->get() == 0.5f, "stopped, the parameter keeps its own value");
+    engine->playing.store(true);
+    const double barSeconds = 4.0 * 60.0 / engine->bpm.load();
+    const int quarter = static_cast<int>(barSeconds * 48000.0 / 4.0 / 512.0);
+    render(quarter);
+    const float expected = 0.5f * static_cast<float>(quarter * 512) / static_cast<float>(barSeconds * 48000.0);
+    require(expected > 0.1f && std::abs(swept.cutoff->get() - expected) < 0.03f,
+            "the mapping is published with the lane: it sweeps the parameter across the mapped range while the song plays");
+    engine->playing.store(false);
+    std::puts("PASS: a Song macro lane sweeps its mapped parameter while the song plays");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     lookups();
     runtime();
     macros();
+    macroLanes();
+    macroEngine();
     engine();
     rackAndMaster();
     editor();
