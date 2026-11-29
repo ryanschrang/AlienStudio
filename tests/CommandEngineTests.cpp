@@ -579,6 +579,7 @@ static void relinkAudioCommandChecks() {
 #include "DrumPadCommandTests.h"
 #include "SongSectionMoveCommandTests.h"
 #include "SongSectionCopyCommandTests.h"
+#include "SongSectionSwapCommandTests.h"
 #include "AutomationCommandTests.h"
 #include "SongLengthCommandTests.h"
 #include "SongTakeCommandTests.h"
@@ -653,6 +654,7 @@ int main() {
     drumPadCommandChecks();
     songSectionMoveCommandChecks();
     songSectionCopyCommandChecks();
+    songSectionSwapCommandChecks();
     automationCommandChecks();
     removeClipAudioChecks();
     sendCommandChecks();
