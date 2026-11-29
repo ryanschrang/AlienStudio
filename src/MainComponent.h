@@ -1971,17 +1971,20 @@ private:
         if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
         if(const auto why=alien::mastering::refusal(controller.document());why.isNotEmpty()){pluginPanel.setStatus(why);return;}
         const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("Alien Studio mastering analysis",".wav",false);
+        masteringTarget=pluginPanel.masteringTargetIndex();   // the target as chosen when the analysis began
         pluginPanel.setStatus("Listening to the mix before Master FX...");
         exportWav(file,0,-1,false,true);
     }
+    int masteringTarget=0;   // T2-03: the assistant target for the analysis in progress
     void finishMasteringAnalysis(bool ok, const juce::String& error, const std::optional<alien::MasterExportLevels>& levels, const juce::String& pluginFailures) {
         const auto tell=[this](const juce::String& text){pluginPanel.setStatus(text);timelineView.setStatus(text);};
         if(!ok){tell("Mastering analysis stopped: "+error);return;}
         if(pluginFailures.isNotEmpty()){tell("Mastering analysis not used: a plugin failed while rendering, so the mix it heard was incomplete: "+pluginFailures.trim().replace("\n"," "));return;}
-        const auto suggestion=levels?alien::mastering::suggest(*levels):std::nullopt;
+        const auto& target=alien::mastering::targetAt(masteringTarget);
+        const auto suggestion=levels?alien::mastering::suggest(*levels,target):std::nullopt;
         if(!suggestion){tell("The Song is silent before Master FX, so there was nothing to analyse.");return;}
         const auto result=alien::mastering::add(controller,[this]{snapshotPlugins(SnapshotReason::always);},[this]{restorePlugins();},suggestion);
-        tell(result.ok?alien::mastering::describe(*suggestion)+" One Undo removes the chain.":result.error);
+        tell(result.ok?alien::mastering::describe(*suggestion,target)+" One Undo removes the chain.":result.error);
     }
     // T2-03: EQ, compressor and limiter after what Master FX already holds, as one Undo step.
     void addMasteringChain() {

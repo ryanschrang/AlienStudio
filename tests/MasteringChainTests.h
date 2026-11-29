@@ -97,8 +97,27 @@ static void masteringAssistantChecks() {
     levels.integratedLufs = -40.0;
     require(mastering::suggest(levels)->limiterGain == mastering::maxLimiterGainDb, "a very quiet mix gets at most 12 dB");
     require(mastering::suggest(levels, -10.0)->limiterGain == 12.0f && mastering::suggest(levels, -30.0)->limiterGain == 10.0f, "the target can be another loudness");
+    // Targets (T2-03): the default is the reference at -14 LUFS; others move the loudness and the balance.
+    require(mastering::targets[0].lufs == mastering::defaultTargetLufs && mastering::targets[0].balance() == mastering::referenceBalance,
+            "the default target is the reference balance at -14 LUFS");
+    for (const auto& t : mastering::targets) {
+        const auto b = t.balance();
+        require(b[B::mid] == 0.0 && b[B::low] > b[B::high] && b[B::lowMid] > b[B::mid] && b[B::mid] > b[B::high] && t.lufs <= -8.0 && t.lufs >= -20.0,
+                "every target falls from low to high and asks for a sensible loudness");
+    }
+    require(&mastering::targetAt(-3) == &mastering::targets.front() && &mastering::targetAt(99) == &mastering::targets.back(), "an index out of range picks the nearest target");
+    const auto skewed = levels.balance;   // the later chain checks use it
+    levels.integratedLufs = -20.0;
+    levels.balance = mastering::referenceBalance;
+    const auto& loud = mastering::targets[1];
+    const auto& speech = mastering::targets[5];
+    const auto toLoud = mastering::suggest(levels, loud), toSpeech = mastering::suggest(levels, speech);
+    require(toLoud && toLoud->limiterGain == 11.0f && toLoud->lowGain == 1.0f && toSpeech && toSpeech->limiterGain == 4.0f && toSpeech->lowGain == -2.0f,
+            "a target sets the gain toward its loudness and leans the EQ toward its balance");
+    require(mastering::describe(*toLoud, loud).contains(loud.name) && mastering::describe(*toLoud, loud).contains("-9 LUFS"), "the summary names the target");
     levels.integratedLufs.reset();
-    require(!mastering::suggest(levels).has_value(), "a silent mix gets no suggestion");
+    require(!mastering::suggest(levels).has_value() && !mastering::suggest(levels, loud).has_value(), "a silent mix gets no suggestion");
+    levels.balance = skewed;
 
     // The suggested chain: the same three devices, carrying the suggestion's settings.
     levels.integratedLufs = -18.5;
