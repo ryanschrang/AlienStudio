@@ -2,6 +2,7 @@
 #include <span>
 #include "ProjectDocument.h"
 #include "SceneCommands.h"
+#include "RecordedTakeCommands.h"
 #include "TrackStructureCommands.h"
 #include "MidiClipCommands.h"
 #include "ClipboardClipCommands.h"
@@ -542,25 +543,10 @@ public:
     // Session cell of that track, which is selected. CommandEngine owns the history entry.
     bool applyNewSongClip(int row, std::int64_t start, std::uint32_t* idOut = nullptr);
     bool applyHarmonicMidiCommand(const song_placement::HarmonicMidi& edit);
-    // A finished Song-view audio take on one track: its file, the loaded (or streamed) audio, and
-    // where it goes on the timeline.
-    struct RecordedTake {
-        int track{-1};
-        juce::File file;
-        std::shared_ptr<SessionAudioClip> clip;
-        alien::TakePlacement placement;
-        // A loop recording: one placement per pass of the loop (placement is then unused), and the pass
-        // that goes on the song. The others are kept in the take list.
-        std::vector<alien::TakePlacement> passes;
-        std::size_t activePass{};
-    };
-    // Puts every take of one recording on the timeline as one undo step ("Record take"). Each take
-    // becomes the audio of a Session cell of its track that is empty and unused by the timeline (a scene
-    // is added when there is none) and a region at its placement, over whatever was there; each pass of
-    // a loop recording becomes a take of that cell, and only the active pass is put on the song. When the
-    // take list has no room for every pass, the earliest are left out. Nothing changes when any take
-    // cannot be placed. Returns how many tracks' takes were placed.
-    int addRecordedTakes(const std::vector<RecordedTake>& takes, const juce::String& label = "Record take");
+    // Prepared, noncommitting live side. CommandEngine owns validation/history.
+    bool applyRecordedTakesCommand(const recorded_take::Prepared& prepared);
+    // Installed by the command adapter. No direct installation/commit fallback.
+    std::function<juce::String(const recorded_take::Prepared&)> recordAudioTakes;
     bool isTrackFrozen(int track) const noexcept;
     bool anyFrozenTrack() const noexcept;
     std::int64_t freezeEndTick(int track) const noexcept { return freeze_edit::endTick(doc, track); }
@@ -851,6 +837,7 @@ private:
     struct SongTake {
         bool active{}, abandoned{};
         std::uint32_t id{};
+        recorded_take::Target target;
         std::vector<std::pair<int, std::shared_ptr<DiskRecording>>> recordings; // track, its take
         double sampleRate{44100.0};
         int bpm{120}, offsetMs{};
