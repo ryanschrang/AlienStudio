@@ -46,11 +46,12 @@ implementation gap was established in those rows by this source audit.
    comment explicitly excludes an Undo step. Program/file preset choices need
    an identity-safe command boundary with failure recovery. Plugin-owned editor
    controls and save-time state capture remain distinct lifecycle operations.
-3. **Retire public generic edit fallbacks.** `editRack` and `editTimeline` have no
-   production UI callers, but remain generic mutation/commit APIs used by tests;
-   `setClipPattern` remains startup/fixture setup. Migrate valid edit fixtures to
-   the existing named commands, keep invalid snapshot setup explicit, and remove
-   the obsolete public routes without losing their regression coverage.
+3. **Retire public generic edit fallbacks.** `editRack` is removed in this slice:
+   valid rack edit fixtures use named commands and offline-file
+   fixtures use explicit document snapshots. Busy/late refusal checks preserve
+   redo, notifications and engine publication. `editTimeline` still has no
+   production UI caller but remains a generic mutation/commit API used by tests;
+   migrate those fixtures next. `setClipPattern` remains startup/fixture setup.
 4. **Close cross-family runtime acceptance.** Verify dirty-state capture and an
    accepted device load failure alongside another family, with one-step Undo/Redo;
    late document refusal must preserve redo and precede capture/rebuild. Existing
@@ -64,11 +65,11 @@ command contract as they are introduced.
 ## Concrete defect found and fixed during this audit
 
 The legacy `editRack` API invoked its caller-owned mutation callback even while
-the controller was busy. A new RackProjectTests regression failed before the fix
-(1.42 seconds). It now refuses before that callback, preserving document, redo,
-dirty state and history/host notifications. A relink fixture now asserts busy
+the controller was busy. A RackProjectTests regression failed before the interim fix
+(1.42 seconds). The API is now retired; equivalent named-batch checks preserve
+document, redo, dirty state, history/host notifications and engine publication. A relink fixture now asserts busy
 refusal, then deliberately restores a replacement snapshot to retain stale-result
-coverage. This fixes the interim defect; it does not substitute for retiring the API.
+coverage. Generic timeline-route retirement and cross-family host acceptance remain open.
 
 Exact build/test results and the current CI state belong in the feature PR.
 Physical listening, commercial-plugin, interface and display results remain in

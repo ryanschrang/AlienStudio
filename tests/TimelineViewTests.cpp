@@ -1,4 +1,6 @@
 #include "CommandEngine.h"
+
+namespace rack_cmd = alien::command;
 #include "PlaceSongClipFixture.h"
 // The Arrangement timeline screen driven through its real mouse and key handlers:
 // geometry, snapping, placing clips and patterns, selection and marquee, moving,
@@ -164,7 +166,9 @@ struct Rig {
         for (std::size_t i = 0; i < audio->left.size(); ++i) audio->left[i] = 0.4f * std::sin(static_cast<float>(i) * 0.2f);
         audio->buildWaveform();
         require(alien::command::installDecodedAudio(controller,juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("timeline-view-test.wav"), 2, 0, audio).ok, "install the audio clip");
-        controller.editRack("Beat", [](rack::Project& p) { p.setStepOn(0, 0, 0, true); p.setStepOn(0, 1, 4, true); p.setStepOn(0, 2, 8, true); return true; });
+        rack_cmd::CommandEngine(controller).batch({rack_cmd::SetRackStep{0, 0, 0, true},
+                rack_cmd::SetRackStep{0, 1, 4, true},
+                rack_cmd::SetRackStep{0, 2, 8, true}}, "Beat").changed;
         view.refresh();
     }
     // a: track 1, bar 1 (one bar). b: track 2, bar 2 (two bars). au: track 3, bar 1 (two bars of audio). p: pattern lane 1, bar 3 (one bar).
@@ -1910,7 +1914,7 @@ static void robustnessChecks() {
     // Explicit rack identities survive bank growth; the cached pattern number is resolved again.
     c.setSelection({rig.id.p});
     require(c.copySelection(), "copy the pattern clip");
-    require(rig.controller.editRack("Add pattern", [](rack::Project& project) { return project.addPattern(); }), "add a pattern to the rack");
+    require(rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::CreateRackPattern{}}, "Add pattern").changed, "add a pattern to the rack");
     rig.view.refresh();
     const auto regionsNow = rig.t().regions.size();
     rig.messages.clear();
@@ -2409,10 +2413,7 @@ static void rackPlacementUniqueMenuChecks() {
             && alien::sameContent(before, controller.document()) && !controller.canUndo()
             && controller.redo() && alien::sameContent(after, controller.document()),
             "the rack menu edit is exactly one Undo and Redo step");
-    require(controller.editRack("Edit independent pattern", [copy](rack::Project& rack) {
-        rack.setStepOn(copy, 0, 12, true);
-        return true;
-    }) && controller.channelRack().pattern(copy).steps[0][12].on
+    require(rack_cmd::CommandEngine(controller).batch({rack_cmd::SetRackStep{copy, 0, 12, true}}, "Edit independent pattern").changed && controller.channelRack().pattern(copy).steps[0][12].on
             && controller.channelRack().pattern(0) == originalPattern,
             "editing the independent Song pattern preserves the original shared content");
 }
@@ -2509,6 +2510,7 @@ static void recordingCommandViewChecks() {
 #include "SongSectionViewTests.h"
 #include "SongChordViewTests.h"
 #include "SongChordDetectViewTests.h"
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();

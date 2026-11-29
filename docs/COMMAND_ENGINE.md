@@ -1010,3 +1010,18 @@ rack, a parameter another macro moves, a target with no parameter ID or a range 
 over 32 characters, and unmapping a parameter the macro does not move. Removing or replacing a device drops its targets
 from every macro. The commands change only the document; the app then sets the mapped parameters of the loaded plugins
 (`PluginHost::applyMacros`), and sets them again whenever the plugins are loaded from their saved state.
+
+## Retired generic Channel Rack edit route
+
+The public `ProjectController::editRack` callback/commit API and its private
+plugin-instance repair helpers are removed. It had no production callers.
+Rack, controller, view, media and capacity fixtures now submit the same named
+commands as the application, using batches where an edit spans several fields.
+The migrated tests retain grouped history, no-op/refusal behavior, playback and
+immutable publication, independent pattern bindings and sample lifetime checks.
+
+Offline file references are explicit test document snapshots, rather than user edits or a replacement generic mutation helper.
+Busy and late-invalid rack batches are checked for unchanged content, redo,
+dirty state, history/host notifications and no engine publication. No project
+format, CMake or audio callback change. Generic `editTimeline` retirement and
+cross-family host failure acceptance remain separate work; CMD-01 stays partial.

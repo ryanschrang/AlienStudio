@@ -1,5 +1,7 @@
 #include "PlaceSongClipFixture.h"
 #include "CommandEngine.h"
+
+namespace rack_cmd = alien::command;
 #include "StockEffects.h"
 #include "AudioFileWrite.h"
 #include <algorithm>
@@ -540,7 +542,8 @@ static void timelineIntegrationTests() {
         ToneEngine engine; alien::ProjectController c(engine); c.pushDocumentToEngine();
         std::uint32_t a = 0, b = 0, p0 = 0, p1 = 0, p2 = 0;
         require(alien::test::placeSongClip(c,2, 1, 0, &a) && alien::test::placeSongClip(c,3, 2, ticksPerBar, &b), "two clips");
-        require(c.editRack("Two more patterns", [](alien::rack::Project& p) { return p.addPattern() && p.addPattern(); }), "three patterns");
+        require(rack_cmd::CommandEngine(c).batch({rack_cmd::CreateRackPattern{},
+                rack_cmd::CreateRackPattern{}}, "Two more patterns").changed, "three patterns");
         require(alien::test::placeSongClip(c,rackRowBase, 0, 0, &p0) && alien::test::placeSongClip(c,rackRowBase + 1, 1, 0, &p1) && alien::test::placeSongClip(c,rackRowBase + 2, 2, 0, &p2), "three patterns on three lanes");
         auto rowOf = [&](std::uint32_t id) { const auto* r = c.timeline().find(id); return r != nullptr ? r->row : -1; };
         auto sourceOf = [&](std::uint32_t id) { const auto* r = c.timeline().find(id); return r != nullptr ? r->source : -1; };
@@ -556,9 +559,9 @@ static void timelineIntegrationTests() {
         require(c.editTimeline("Remove placement", [&](Timeline& t) { return t.remove({p1}); }) && alien::command::CommandEngine(c).execute(alien::command::DeleteRackPattern{1}).changed
                 && sourceOf(p2) == 1 && sourceOf(p0) == 0, "after clearing its uses, deletion remaps other sources by identity");
         require(c.timeline().valid(c.document().trackCount(), c.document().sceneCount(), c.channelRack().patternCount), "the timeline is still valid for the project");
-        require(!c.editRack("Remove a pattern", [](alien::rack::Project& p) { return p.deletePattern(1); }), "generic rack edits also protect used sources");
+        require(!rack_cmd::CommandEngine(c).batch({rack_cmd::DeleteRackPattern{1}}, "Remove a pattern").changed, "named rack commands also protect used sources");
         require(c.editTimeline("Remove placement", [&](Timeline& t) { return t.remove({p2}); })
-            && c.editRack("Remove a pattern", [](alien::rack::Project& p) { return p.deletePattern(1); }), "clear the placement before removing its bank source");
+            && rack_cmd::CommandEngine(c).batch({rack_cmd::DeleteRackPattern{1}}, "Remove a pattern").changed, "clear the placement before removing its bank source");
         require(c.timeline().find(p2) == nullptr && c.timeline().find(p0) != nullptr
                 && c.timeline().valid(c.document().trackCount(), c.document().sceneCount(), c.channelRack().patternCount),
                 "a clip of a pattern that no longer exists is dropped, not left pointing at nothing");
@@ -900,7 +903,7 @@ static void rackLibraryTests() {
     // A step edit is a new revision of the same clip.
     const auto first = clipOf(0);
     const auto revision = revisionOf(0);
-    require(c.editRack("Step", [](rk::Project& p) { return p.setStepOn(0, 0, 0, true); }), "turn a step on");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 0, true}}, "Step").changed, "turn a step on");
     require(clipOf(0) == first && revisionOf(0) == revision + 1 && d.rackMatchesLibrary(), "a step edit is a new revision of the pattern's clip");
     // Notes on a channel are kept as notes, with the dormant steps.
     alien::PianoRollPattern notes; notes.loopSteps = 16; notes.add(62, 1, 3, 0.7f); notes.add(65, 1, 3, 0.6f);
@@ -911,19 +914,20 @@ static void rackLibraryTests() {
             "the note row is in the clip as notes");
 
     // A copied pattern is an independent clip.
-    require(c.editRack("Copy pattern", [](rk::Project& p) { return p.addPattern(0); }), "copy the pattern");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::CloneRackPattern{0}}, "Copy pattern").changed, "copy the pattern");
     require(clipOf(1) && clipOf(1) != first && !d.library.linked(first, clipOf(1)) && d.library.clip(clipOf(1))->info.name == "Pattern 2",
             "the copy is a clip of its own");
-    require(c.editRack("Step", [](rk::Project& p) { return p.setStepOn(1, 0, 4, true); }), "edit the copy");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{1, 0, 4, true}}, "Step").changed, "edit the copy");
     require(!d.channelRack.pattern(0).steps[0][4].on && d.rackMatchesLibrary(), "the original keeps its steps");
 
     // Moving a channel changes no content; removing one is an edit of every pattern that used it.
     const auto before = revisionOf(0);
-    require(c.editRack("Move channel", [](rk::Project& p) { return p.moveChannel(0, 1); }), "move channel 1 down");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::MoveRackChannel{0, (0) + (1)}}, "Move channel").changed, "move channel 1 down");
     require(revisionOf(0) == before && d.channelRack.pattern(0).steps[1][0].on && d.rackMatchesLibrary(), "a moved channel keeps its row and the clip its revision");
-    require(c.editRack("Remove channel", [](rk::Project& p) { return p.removeChannel(1); }), "remove that channel");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::RemoveRackChannel{1}}, "Remove channel").changed, "remove that channel");
     require(revisionOf(0) == before + 1 && d.library.content(first)->lanes.size() == 1 && d.rackMatchesLibrary(), "its lane is gone from the content");
-    require(c.editRack("Add channel", [](rk::Project& p) { return p.addChannel("New", "builtin:kick"); }), "add a channel");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::AddRackChannel{"kick"},
+            rack_cmd::RenameRackChannel{(c).channelRack().channelCount, "New"}}, "Add channel").changed, "add a channel");
     require(!d.channelRack.pattern(0).steps[3][0].on && d.rackMatchesLibrary(), "a new channel does not inherit the removed row");
 
     // Deleting a pattern drops its clip; undo brings it back.
@@ -960,13 +964,13 @@ static void savedRackBindingTests() {
     ToneEngine engine;
     alien::ProjectController c(engine);
     const auto& d = c.document();
-    require(c.editRack("Rack source", [](alien::rack::Project& p) {
-        p.setStepOn(0, 0, 0, true);
-        p.setStepField(0, 0, 100, alien::rack::StepField::ratchet, 3); // dormant, beyond the loop
-        alien::PianoRollPattern chord; chord.loopSteps = 16; chord.add(60, 0.5, 2); chord.add(64, 0.5, 2);
-        p.setChannelNotes(0, 1, chord);
-        return p.addPattern(0);
-    }), "two independent rack sources");
+    require([&] {
+        alien::PianoRollPattern chord; chord.loopSteps = 16; chord.add(60, .5, 2); chord.add(64, .5, 2);
+        return rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 0, true},
+            rack_cmd::SetRackStepValue{0, 0, 100, "ratchet", 3}, // dormant, beyond the loop
+            rack_cmd::SetRackChannelNotes{0, 1, std::make_shared<const alien::PianoRollPattern>(chord)},
+            rack_cmd::CloneRackPattern{0}}, "Rack source").changed;
+    }(), "two independent rack sources");
     auto source = c.channelRack().clips[1];
     require(alien::command::CommandEngine(c).execute(alien::command::AssignRackClip{0, 0, source}).changed && alien::command::CommandEngine(c).execute(alien::command::AssignRackClip{0, 1, source}).changed, "two saved assignments share one rack source");
     const auto unchanged = d;
@@ -1008,12 +1012,12 @@ static void savedRackBindingTests() {
     require(alien::command::CommandEngine(c).execute(alien::command::DeleteRackPattern{0}).changed && d.timeline.find(region)->source == 0 && d.timeline.find(region)->rackClip == source,
             "deleting an unused preceding slot remaps the Song cache by identity");
     require(!alien::command::CommandEngine(c).execute(alien::command::DeleteRackPattern{0}).ok, "a source with Session/Song uses cannot be deleted");
-    require(c.editRack("Shared edit", [](alien::rack::Project& p) { return p.setStepOn(0, 0, 1, true); }), "edit shared rack source");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 1, true}}, "Shared edit").changed, "edit shared rack source");
     require(d.clip(0, 0).rackClip == d.clip(0, 1).rackClip && d.timeline.find(region)->rackClip == source && d.rackMatchesLibrary(),
             "Create, Session and Song retain one content owner");
     require(c.copyCell(0, 0) && alien::command::CommandEngine(c).execute(alien::command::PasteClip{1, 2}).changed, "independent rack paste");
     const auto independent = d.clip(1, 2).rackClip;
-    require(independent != source && c.editRack("Independent edit", [](alien::rack::Project& p) { return p.setStepOn(1, 0, 1, false); })
+    require(independent != source && rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{1, 0, 1, false}}, "Independent edit").changed
         && c.channelRack().pattern(0).steps[0][1].on && !c.channelRack().pattern(1).steps[0][1].on,
         "an independent copy changes only its own content");
     c.setClipPattern(2, 0, patternWith(66), false); c.commit("Ordinary notes");
@@ -1068,14 +1072,14 @@ static void universalTrackIdentityTests() {
     require(session && rack && master && ret && session != rack && rack != master && master != ret,
             "one registry supplies distinct typed identities for every document stage");
     auto channel = d.channelRack.channels[0]; channel.output = 1;
-    require(c.editRack("Route", [=](auto& p) { return p.setChannel(0, channel); }), "route rack stage through existing Session fader");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackChannelOutput{0, channel.output}}, "Route").changed, "route rack stage through existing Session fader");
     c.commit("Initial routes");
     require(c.moveTrack(1, 1), "reorder Session track"); c.commit("Move identity");
     require(d.trackId(TrackRole::session, 2) == session && d.trackSlot(session, TrackRole::session) == 2
             && d.channelRack.channels[0].output == 2, "track identity and rack output follow Session reorder");
-    require(c.editRack("Move rack", [](auto& p) { return p.moveChannel(0, 1); }), "reorder rack row");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::MoveRackChannel{0, (0) + (1)}}, "Move rack").changed, "reorder rack row");
     require(d.trackId(TrackRole::rack, 1) == rack, "rack device identity follows its stable lane");
-    require(c.editRack("Duplicate rack", [](auto& p) { return p.duplicateChannel(1); }), "duplicate rack channel");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::DuplicateRackChannel{1}}, "Duplicate rack").changed, "duplicate rack channel");
     const auto copy = d.trackId(TrackRole::rack, 2);
     require(copy && copy != rack, "duplicate rack stage gets its own identity without copying ownership");
     const int bus = c.addBus("Group"); require(bus >= 0, "add universal bus stage");
@@ -1380,6 +1384,7 @@ static void transientHistoryTests() {
 #include "DrumSliceControllerTests.h"
 #include "DrumTransientControllerTests.h"
 #include "EuclideanEditorTests.h"
+
 
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
