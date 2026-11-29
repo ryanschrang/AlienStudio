@@ -663,6 +663,14 @@ where one of its clips would land (the section's own clips are not in the way, s
 was), a frozen track's clips, a busy project and recording. The Song section menu's "Move section and clips to
 playhead" runs it with the play position as it was when the menu opened.
 
+`CopySongSection {section, start}` (index 169, Undo name "Copy section and clips", T2-04) leaves the section where it
+is and adds a new section with the same name and colour starting at `start`, holding a copy of every Song clip wholly
+inside the original, at the same distance. Copies keep their lanes, lengths, sources and groups (as new groups of their
+own), and a copied placement or rack-pattern clip plays the same notes, as `CopySongClips` does. Chords, tempo and time
+signature changes, markers, automation, takes and the loop are not copied. It shares the move's refusals, and also
+refuses a copy that would overlap the section it copies and a 65th section. The section menu's "Copy section and clips
+to playhead" runs it, enabled only where the copy would clear the section.
+
 ## Song length command
 
 `SetSongLength {bars}` sets how many bars the song lasts. It shares the marker and loop reducer. A length outside 1 to
