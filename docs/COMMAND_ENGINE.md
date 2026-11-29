@@ -671,7 +671,7 @@ signature changes, markers, automation, takes and the loop are not copied. It sh
 refuses a copy that would overlap the section it copies and a 65th section. The section menu's "Copy section and clips
 to playhead" runs it, enabled only where the copy would clear the section.
 
-`SwapSongSections {first, second}` (index 170, Undo name "Swap sections", T2-04) reorders the arrangement: with A the
+`SwapSongSections {first, second}` (index 171, Undo name "Swap sections", T2-04) reorders the arrangement: with A the
 earlier of the two sections and B the later, the stretch from A's start to B's end becomes B, then whatever lay between
 them, then A. Each part's clips and sections move with it, so the stretch keeps its length and nothing outside it moves;
 the order the two are named in does not matter. Tempo and time signature changes, chords, markers, automation, takes and
@@ -867,13 +867,13 @@ or given twice, fewer than 2 or more than 16 files, two files on one note, and a
 "Sound > Multisample from files..." decodes the chosen files on a worker and runs it, under the Undo name
 "Load multisample".
 
-`SetRackChannelGranular {channel, on, position, grainMs, density, spray}` (index 171, Undo name "Change granular",
+`SetRackChannelGranular {channel, on, position, grainMs, density, spray}` (index 172, Undo name "Change granular",
 T2-01) sets a sample channel's granular playback: while a note is held, grains of `grainMs` (10 to 500) are read
 `density` times a second (1 to 100) from around `position` (0 to 1 of the sample), each up to half of `spray` (0 to 1
 of the sample) either side at random. Refused: a channel that is not there, a value out of range, and turning it on for
 an instrument channel. Saved in format 42.
 
-`SetRackChannelLayers {channel, members}` (index 172, Undo name "Change layer", T2-02) makes a Channel Rack channel a
+`SetRackChannelLayers {channel, members}` (index 173, Undo name "Change layer", T2-02) makes a Channel Rack channel a
 layer: its steps, notes and previews play the channels on the `members` rows (up to eight) together instead of a sound
 of its own. An empty list makes it an ordinary channel again. Members are kept by lane, so they follow moves. Refused: a
 member that is not there, the channel itself, a member that is a layer, and a channel that is already in a layer.
@@ -1034,3 +1034,30 @@ rack, a parameter another macro moves, a target with no parameter ID or a range 
 over 32 characters, and unmapping a parameter the macro does not move. Removing or replacing a device drops its targets
 from every macro. The commands change only the document; the app then sets the mapped parameters of the loaded plugins
 (`PluginHost::applyMacros`), and sets them again whenever the plugins are loaded from their saved state.
+
+## Application plugin preset commands
+
+`SetPluginPreset` installs prepared VST3 state through a pure document reducer.
+The preset browser captures project, rack-owner and plugin-instance identities;
+track and FX moves are resolved by identity, while replacement/deletion, frozen
+tracks, busy state and recording refuse the edit. Preview performs no plugin
+calls. The prepared payload is not reconstructed from JSON. No format change.
+
+The application captures the current sound with the callback detached, then
+prepares the chosen program or `.vstpreset` on an isolated instance while live
+playback can continue. A failed preparation clears its output, quarantines a
+faulted trial instance and leaves the live instance/document/history unchanged.
+Only successful preparation captures dirty plugin state into the existing
+snapshot lifecycle, then installs the new state as `Load plugin preset` and
+rebuilds the host. One Undo restores the captured previous sound; Redo uses
+saved state and does not reopen the preset file. Plugin-owned editor controls
+and save-time capture remain lifecycle actions.
+
+CommandEngineTests covers pure Preview, exact state Undo/Redo, mixer batching,
+no-op and redo preservation, stale/frozen/busy/count-in/invalid payload refusals,
+owner/FX moves, replaced returns, instrument and master/bus/return targets and
+dirty-state capture. PluginRuntimeTests covers program preparation and partial
+program mutation failure. PluginEndToEndTests uses the real test VST3 for file
+preparation, restored output, invalid files and isolated preparation crashes.
+Physical Windows interaction, listening and commercial plugin compatibility
+remain separate acceptance checks.
