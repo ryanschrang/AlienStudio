@@ -14,7 +14,7 @@
 namespace alien::song_clip {
 enum class Kind { move, trimStart, trimEnd, slip, remove, mute, gain, fades, fadeIn, fadeOut, fadeShape, clearFades,
                   crossfade, group, ungroup, loopSource, reverse, split, duplicate, copy, comp, forget,
-                  setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection };
+                  setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection };
 // What a Song Paste carries: the copied clips, with rows and sources already this project's and starts relative to
 // the earliest, and the placement clips' notes and names as they were copied, so a paste can bring back one that was
 // cut (or edited since) as part of its own edit.
@@ -40,7 +40,7 @@ struct Edit {
     int row{}, source{};            // place: a track and scene, or a rack lane row and pattern; `ticks` is the start
     std::int64_t length{};          // place: in ticks; 0 is the clip's natural length
     std::shared_ptr<const Pasted> pasted;   // paste: what is pasted; `ticks` is where and `lanes` moves rack patterns
-    std::uint32_t section{};        // moveSection: the section's id; `ticks` is its new start (`clips` is empty)
+    std::uint32_t section{};        // moveSection, copySection: the section's id; `ticks` is where it goes (`clips` is empty)
 };
 
 inline bool audioOnly(Kind k) noexcept {
@@ -195,17 +195,22 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (o.next) { o.library = std::move(made); o.made = std::move(pasted); }
         return o;
     }
-    if (e.kind == Kind::moveSection) {
+    if (e.kind == Kind::moveSection || e.kind == Kind::copySection) {
         // A section moves with the clips that lie wholly inside it, by the same number of ticks. Tempo, time signature,
         // chords, markers, automation, takes and the loop stay where they are. Nothing outside the section is touched:
         // a clip that crosses its edge, a group that reaches outside it, or a clip in the way where it lands refuses it.
+        // A copy (T2-04) leaves the section where it is and adds a new one with the same name and colour where it
+        // lands, holding copies of those clips; a copied placement clip shares its notes, as Copy does.
+        const bool copying = e.kind == Kind::copySection;
         const auto* s = song.findSection(e.section);
         if (s == nullptr) return refuse("There is no section " + juce::String(static_cast<juce::int64>(e.section)) + " in the song.");
         const auto delta = e.ticks - s->start, length = s->end - s->start;
-        if (delta == 0) return {};
+        if (delta == 0 && !copying) return {};
         if (e.ticks < 0 || e.ticks > song.length() - length) return refuse("The section does not fit in the song there.");
         for (const auto& o : song.sections)
-            if (o.id != s->id && e.ticks < o.end && e.ticks + length > o.start) return refuse("Another section is in the way there.");
+            if ((copying || o.id != s->id) && e.ticks < o.end && e.ticks + length > o.start)
+                return refuse(o.id == s->id ? "A copy cannot overlap the section it copies. Put the playhead after it, or before it." : "Another section is in the way there.");
+        if (copying && song.sections.size() >= timeline::maxSections) return refuse("The song already has as many sections as it can hold.");
         Ids ids;
         for (const auto& r : song.regions) {
             if (r.end() <= s->start || r.start >= s->end) continue;
@@ -222,6 +227,18 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         }
         Timeline next = song;
         next.tempo = d.bpm;
+        if (copying) {
+            Ids made;
+            if (!ids.empty()) {
+                std::int64_t first = maxLength;
+                for (const auto id : ids) first = std::min(first, song.find(id)->start);
+                if (!next.paste(song.copy(ids), first + delta, 0, &made)) return refuse("The section's clips do not fit there.");
+            }
+            if (next.addSection(e.ticks, e.ticks + length, s->name, s->colour) == 0) return refuse("The section does not fit in the song there.");
+            auto o = settle(std::move(next), true);
+            if (o.next) o.made = std::move(made);
+            return o;
+        }
         if (!ids.empty() && !next.move(ids, delta)) return refuse("The section's clips do not fit there.");
         auto moved = *s;
         moved.start = e.ticks; moved.end = e.ticks + length;
@@ -320,7 +337,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::addWarp: done = next.addWarpMarker(ids[0], e.ticks); break;
     case Kind::moveWarp: done = next.moveWarpMarker(ids[0], static_cast<std::size_t>(e.index), e.ticks); break;
     case Kind::removeWarp: done = next.removeWarpMarker(ids[0], static_cast<std::size_t>(e.index)); break;
-    case Kind::place: case Kind::paste: case Kind::moveSection: break;   // handled above
+    case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: break;   // handled above
     }
     return settle(std::move(next), done);
 }

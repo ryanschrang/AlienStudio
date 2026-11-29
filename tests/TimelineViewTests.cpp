@@ -2515,6 +2515,7 @@ int main() {
     chordDetectViewChecks();
     sectionViewChecks();
     sectionMoveChecks();
+    sectionCopyChecks();
     sectionProgressionChecks();
     sampleDropChecks();
     explorerDropChecks();
