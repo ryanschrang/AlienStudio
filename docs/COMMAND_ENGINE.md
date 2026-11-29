@@ -671,6 +671,15 @@ signature changes, markers, automation, takes and the loop are not copied. It sh
 refuses a copy that would overlap the section it copies and a 65th section. The section menu's "Copy section and clips
 to playhead" runs it, enabled only where the copy would clear the section.
 
+`SwapSongSections {first, second}` (index 171, Undo name "Swap sections", T2-04) reorders the arrangement: with A the
+earlier of the two sections and B the later, the stretch from A's start to B's end becomes B, then whatever lay between
+them, then A. Each part's clips and sections move with it, so the stretch keeps its length and nothing outside it moves;
+the order the two are named in does not matter. Tempo and time signature changes, chords, markers, automation, takes and
+the loop stay where they are, as for a move. Refused: a section that is not in the song, the same section twice, a clip
+that crosses the edge of either section, a group that reaches outside the stretch or would be pulled apart by it, a
+frozen track's clips, a busy project and recording. The section menu's "Swap with previous section" and "Swap with next
+section" run it with the section's neighbour.
+
 ## Song length command
 
 `SetSongLength {bars}` sets how many bars the song lasts. It shares the marker and loop reducer. A length outside 1 to
@@ -859,7 +868,10 @@ or given twice, fewer than 2 or more than 16 files, two files on one note, and a
 "Load multisample".
 
 `SetRackChannelKeyZone {channel, zone, low, high, root}` gives key zone `zone` (from 0) of a channel with key zones
-new lowest and highest keys and a new root, keeping its file or slice (T2-01 zone editor). Zones stay in order, so the
+new lowest and highest keys and a new root, keeping its file or slice (T2-01 zone editor). Optional `start` and `end`
+(given together, T2-01) set the source frames the zone plays, end exclusive, with `0` and `0` for the whole file; left
+out, the zone keeps its frames. A negative frame or an end not after the start is refused. The document does not hold
+the files' lengths, so the key zone editor refuses an end past its file before it sends the command. Zones stay in order, so the
 zone's keys may not reach the zone below's highest key or the zone above's lowest. Refused: a channel without key zones,
 a zone that does not exist, keys or a root outside notes 0 to 127, a low key above the high key, and an overlap, which
 names the other zone and both key ranges. `RemoveRackChannelKeyZone {channel, zone}` takes a zone away; with none left
@@ -1011,6 +1023,60 @@ over 32 characters, and unmapping a parameter the macro does not move. Removing 
 from every macro. The commands change only the document; the app then sets the mapped parameters of the loaded plugins
 (`PluginHost::applyMacros`), and sets them again whenever the plugins are loaded from their saved state.
 
+FX rack presets (`RackPreset.h`, T2-02) add no command. Loading one is a batch ("Load FX rack preset"): `RemoveDevice`
+for each of the rack's effects, `UnmapRackMacro` for each macro target left on its instrument, `InsertDevice` for each
+of the preset's effects, then `RenameRackMacro`, `MapRackMacro` and `SetRackMacro` for all eight macros, so Preview,
+Undo and the refusals are those commands'.
+
+## Application plugin preset commands
+
+`SetPluginPreset` installs prepared VST3 state through a pure document reducer.
+The preset browser captures project, rack-owner and plugin-instance identities;
+track and FX moves are resolved by identity, while replacement/deletion, frozen
+tracks, busy state and recording refuse the edit. Preview performs no plugin
+calls. The prepared payload is not reconstructed from JSON. No format change.
+
+The application captures the current sound with the callback detached, then
+prepares the chosen program or `.vstpreset` on an isolated instance while live
+playback can continue. A failed preparation clears its output, quarantines a
+faulted trial instance and leaves the live instance/document/history unchanged.
+Only successful preparation captures dirty plugin state into the existing
+snapshot lifecycle, then installs the new state as `Load plugin preset` and
+rebuilds the host. One Undo restores the captured previous sound; Redo uses
+saved state and does not reopen the preset file. Plugin-owned editor controls
+and save-time capture remain lifecycle actions.
+
+CommandEngineTests covers pure Preview, exact state Undo/Redo, mixer batching,
+no-op and redo preservation, stale/frozen/busy/count-in/invalid payload refusals,
+owner/FX moves, replaced returns, instrument and master/bus/return targets and
+dirty-state capture. PluginRuntimeTests covers program preparation and partial
+program mutation failure. PluginEndToEndTests uses the real test VST3 for file
+preparation, restored output, invalid files and isolated preparation crashes.
+Physical Windows interaction, listening and commercial plugin compatibility
+remain separate acceptance checks.
+
+## Finished Song audio takes
+
+`RecordAudioTakes` installs worker-decoded Song recordings through the Command Engine.
+The prepared payload captures the project scope and track identities when recording
+starts. Completion resolves those identities, refuses missing/frozen tracks and
+invalid placements, and validates every take before retaining audio or editing.
+Preview uses the same atomic document reducer as execution. Shared decoded audio
+is counted once per payload. Scene creation retains the existing structural host
+capture boundary. The project format is unchanged.
+
+Multitrack recordings and loop passes commit under `Record take`, with one Undo/Redo
+step. The recording adapter has no direct-commit fallback. An absent route refuses
+capture before files are created; a refused completion reports the reason and keeps
+its WAV files for recovery. Prepared audio cannot be reconstructed from JSON.
+
+`CommandEngineTests` covers Preview/live agreement with mixer batching, shared audio
+retention, Undo/Redo, atomic late/busy/count-in/invalid/stale-target refusals, track
+identity resolution and loop-pass capacity. `SongRecordingTests` exercises the real
+recording completion adapter, missing-route refusal and retained WAV recovery, in
+addition to its existing multitrack, punch, latency and loop recording checks.
+Physical Windows input devices and listening remain manual acceptance checks.
+
 ## Retired generic Channel Rack edit route
 
 The public `ProjectController::editRack` callback/commit API and its private
@@ -1025,3 +1091,5 @@ Busy and late-invalid rack batches are checked for unchanged content, redo,
 dirty state, history/host notifications and no engine publication. No project
 format, CMake or audio callback change. Generic `editTimeline` retirement and
 cross-family host failure acceptance remain separate work; CMD-01 stays partial.
+
+Timeline fixture migration has started. Common loop, length, clip and warp edits now use named commands. Remaining fixtures still use the generic timeline route.

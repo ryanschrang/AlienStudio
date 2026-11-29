@@ -13,7 +13,7 @@ and bus commands (claim #226), SetTrackOutput and SetSidechain (claim #234), fou
 ## Code audit, 2026-11-28
 
 **Code gate remains open for specific implementation work, independently of listening.**
-The current source has 167 named commands. The older family table and implementation
+The current source has 171 named commands (including the later key-zone, section-copy and prepared preset additions). The older family table and implementation
 sequence below are historical delivery notes, not a list of still-missing features.
 Named automation lane/point edits, dedicated mixer parameter commands, rack instrument
 commands, multisample loading and rack macro commands already exist.
@@ -302,6 +302,27 @@ Existing scene tests retain audio/rack copying, capacity, frozen sources and
 recording guards. Exact build/test results belong in the PR. Physical Windows
 interaction and listening remain pending; CMD-01 is not complete.
 
+## Finished Song audio takes
+
+`RecordAudioTakes` installs worker-decoded Song recordings through the Command Engine.
+The prepared payload captures the project scope and track identities when recording
+starts. Completion resolves those identities, refuses missing/frozen tracks and
+invalid placements, and validates every take before retaining audio or editing.
+Preview uses the same atomic document reducer as execution. Shared decoded audio
+is counted once per payload. Scene creation retains the existing structural host
+capture boundary. The project format is unchanged.
+
+Multitrack recordings and loop passes commit under `Record take`, with one Undo/Redo
+step. The recording adapter has no direct-commit fallback. An absent route refuses
+capture before files are created; a refused completion reports the reason and keeps
+its WAV files for recovery. Prepared audio cannot be reconstructed from JSON.
+
+`CommandEngineTests` covers Preview/live agreement with mixer batching, shared audio
+retention, Undo/Redo, atomic late/busy/count-in/invalid/stale-target refusals, track
+identity resolution and loop-pass capacity. `SongRecordingTests` exercises the real
+recording completion adapter, missing-route refusal and retained WAV recovery, in
+addition to its existing multitrack, punch, latency and loop recording checks.
+Physical Windows input devices and listening remain manual acceptance checks.
 
 ## Track structural reduction (claim #483)
 
@@ -319,6 +340,33 @@ Code completion still requires auditing obsolete rack/controller routes and
 cross-family runtime failures. Listening and hardware acceptance are a separate
 owner-run track, not a prerequisite for the remaining code work.
 
+## Application plugin preset commands
+
+`SetPluginPreset` installs prepared VST3 state through a pure document reducer.
+The preset browser captures project, rack-owner and plugin-instance identities;
+track and FX moves are resolved by identity, while replacement/deletion, frozen
+tracks, busy state and recording refuse the edit. Preview performs no plugin
+calls. The prepared payload is not reconstructed from JSON. No format change.
+
+The application captures the current sound with the callback detached, then
+prepares the chosen program or `.vstpreset` on an isolated instance while live
+playback can continue. A failed preparation clears its output, quarantines a
+faulted trial instance and leaves the live instance/document/history unchanged.
+Only successful preparation captures dirty plugin state into the existing
+snapshot lifecycle, then installs the new state as `Load plugin preset` and
+rebuilds the host. One Undo restores the captured previous sound; Redo uses
+saved state and does not reopen the preset file. Plugin-owned editor controls
+and save-time capture remain lifecycle actions.
+
+CommandEngineTests covers pure Preview, exact state Undo/Redo, mixer batching,
+no-op and redo preservation, stale/frozen/busy/count-in/invalid payload refusals,
+owner/FX moves, replaced returns, instrument and master/bus/return targets and
+dirty-state capture. PluginRuntimeTests covers program preparation and partial
+program mutation failure. PluginEndToEndTests uses the real test VST3 for file
+preparation, restored output, invalid files and isolated preparation crashes.
+Physical Windows interaction, listening and commercial plugin compatibility
+remain separate acceptance checks.
+
 ## Retired generic Channel Rack edit route
 
 The public `ProjectController::editRack` callback/commit API and its private
@@ -333,3 +381,5 @@ Busy and late-invalid rack batches are checked for unchanged content, redo,
 dirty state, history/host notifications and no engine publication. No project
 format, CMake or audio callback change. Generic `editTimeline` retirement and
 cross-family host failure acceptance remain separate work; CMD-01 stays partial.
+
+Timeline fixture migration has started. Common loop, length, clip and warp edits now use named commands. Remaining fixtures still use the generic timeline route.

@@ -29,7 +29,7 @@ implementation gap was established in those rows by this source audit.
 | T1-06 Piano Roll | Editor, processing, clipboard, ghost/multi-clip adapters; dedicated PianoRoll suites and MidiClipImportTests | Present; note-expression corrections are included; physical interaction/listening separate |
 | T1-07 recording | SongRecording and controller/writer lifecycle; SongRecordingTests and MidiRecordingTests | Recording implementation present; finished audio-take **command migration** remains under T1-02 |
 | T1-08 audio editing/warp | Timeline edits and warp/render code; TimelineTests, TimelinePlaybackTests, SongWarpCommandTests and LongTempoWarpTests | Present; listening/quality acceptance separate |
-| T1-09 plugins | Host, runtime, scan/fault containment, automation and export/freeze; PluginScanTests, PluginFaultTests and runtime/export suites | Reliability code present; application preset **Undo boundary** remains under T1-02; commercial-plugin qualification separate |
+| T1-09 plugins | Host, runtime, scan/fault containment, automation and export/freeze; PluginScanTests, PluginFaultTests and runtime/export suites | Reliability code present; application preset **Undo boundary** now uses prepared SetPluginPreset under T1-02; commercial-plugin qualification separate |
 | T1-10 browsers | Sample/preset/plugin browsers, source detection and matched preview; SongFlowTests, SampleTempoDetectTests, SampleKeyDetectTests and plugin preset tests | Present; matched-preview listening and real-plugin compatibility separate |
 | T1-11 workspace | DetachableView, WindowLayout and typing lifecycle; SongFlowTests and TypingPianoFocusTests | Present; physical multi-monitor/DPI acceptance separate |
 | T1-12 hardware verification | Device timing/check tools and WINDOWS_AUDIO_CHECKLIST | Owner-run qualification track, not an additional unimplemented DAW feature |
@@ -41,17 +41,15 @@ implementation gap was established in those rows by this source audit.
    history itself. Add the named command with a shared Preview reducer and an
    explicit prepared result/retention boundary. Keep all-or-nothing refusal,
    original-file recovery, scene limits, track identities and one-step Undo/Redo.
-2. **Undoable application-owned plugin preset selection.** `showPluginPresets`
-   directly calls `PluginHost::loadPreset` and marks runtime state dirty; its
-   comment explicitly excludes an Undo step. Program/file preset choices need
-   an identity-safe command boundary with failure recovery. Plugin-owned editor
-   controls and save-time state capture remain distinct lifecycle operations.
-3. **Retire public generic edit fallbacks.** `editRack` is removed in this slice:
-   valid rack edit fixtures use named commands and offline-file
-   fixtures use explicit document snapshots. Busy/late refusal checks preserve
-   redo, notifications and engine publication. `editTimeline` still has no
-   production UI caller but remains a generic mutation/commit API used by tests;
-   migrate those fixtures next. `setClipPattern` remains startup/fixture setup.
+2. **Undoable application-owned plugin preset selection — implemented in this branch.**
+   `showPluginPresets` prepares program/file state on an isolated instance, then
+   submits `SetPluginPreset` with project/owner/device identity and the captured
+   current state. Failed preparation leaves the live sound and document intact;
+   successful choices have one preset Undo/Redo step. Plugin-owned controls and
+   save-time capture remain lifecycle operations. Native qualification is pending.
+3. **Retire public generic edit fallbacks.** The controller rack edit API is retired.
+   Common timeline fixtures now use named commands. Remaining timeline fixtures
+   still need migration before the generic timeline API can be removed.
 4. **Close cross-family runtime acceptance.** Verify dirty-state capture and an
    accepted device load failure alongside another family, with one-step Undo/Redo;
    late document refusal must preserve redo and precede capture/rebuild. Existing
@@ -65,11 +63,11 @@ command contract as they are introduced.
 ## Concrete defect found and fixed during this audit
 
 The legacy `editRack` API invoked its caller-owned mutation callback even while
-the controller was busy. A RackProjectTests regression failed before the interim fix
-(1.42 seconds). The API is now retired; equivalent named-batch checks preserve
-document, redo, dirty state, history/host notifications and engine publication. A relink fixture now asserts busy
+the controller was busy. A new RackProjectTests regression failed before the fix
+(1.42 seconds). It now refuses before that callback, preserving document, redo,
+dirty state and history/host notifications. A relink fixture now asserts busy
 refusal, then deliberately restores a replacement snapshot to retain stale-result
-coverage. Generic timeline-route retirement and cross-family host acceptance remain open.
+coverage. This fixes the interim defect; it does not substitute for retiring the API.
 
 Exact build/test results and the current CI state belong in the feature PR.
 Physical listening, commercial-plugin, interface and display results remain in

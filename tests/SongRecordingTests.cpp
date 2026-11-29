@@ -359,6 +359,7 @@ struct ControllerRig {
     std::array<float, 1024> in0{}, in1{};
     long long total = 0;
     ControllerRig() {
+        alien::command::routeAudioRecordingEdits(controller);
         engine.prepare(rate);
         controller.onSongTakeFinished = [this](const alien::ProjectController::SongTakeOutcome& o) { outcomes.push_back(o); };
         controller.pushDocumentToEngine();
@@ -387,6 +388,36 @@ struct ControllerRig {
 };
 
 void controllerTests(const juce::File& root) {
+    {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        rig.arm(0);
+        c.recordAudioTakes = {};
+        const auto folder = root.getChildFile("missing-route");
+        const auto before = c.document();
+        const auto start = c.startSongTake(folder, rate, 2);
+        require(!start.started && start.reason.contains("not connected") && !folder.exists()
+            && alien::sameContent(before, c.document()) && !c.isRecording(),
+            "missing command route refuses before creating a recording file");
+    }
+    {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        rig.arm(0);
+        auto settings = c.document().recording;
+        settings.countInBars = 0;
+        require(alien::command::CommandEngine(c).execute(alien::command::SetRecordSettings{settings}).ok, "no count-in fixture");
+        const auto before = c.document();
+        require(c.startSongTake(root.getChildFile("refused-completion"), rate, 2).started, "start completion refusal fixture");
+        rig.render(4096);
+        c.recordAudioTakes = [](const alien::recorded_take::Prepared&) { return juce::String("test command refusal"); };
+        c.stopRecording();
+        rig.render(512);
+        rig.waitForFinish();
+        require(rig.outcomes.size() == 1 && rig.outcomes[0].placed == 0 && rig.outcomes[0].kept.size() == 1
+            && rig.outcomes[0].kept[0].existsAsFile() && rig.outcomes[0].problems.contains("test command refusal")
+            && alien::sameContent(before, c.document()), "refused completion keeps WAV and reports command refusal without editing");
+    }
     {
         ControllerRig rig;
         auto& c = rig.controller;

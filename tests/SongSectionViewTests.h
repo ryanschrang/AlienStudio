@@ -129,6 +129,35 @@ static void sectionCopyChecks() {
     require(rig.t() == before && rig.messages.size() > messages, "a copy onto another clip is refused and said");
 }
 
+// The section menu's "Swap with next section" and "Swap with previous section" (T2-04).
+static void sectionSwapChecks() {
+    Rig rig; auto& c = rig.c;
+    const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(c.xForTick(tick)), TimelineCanvas::sectionTop + 8}; };
+    const auto item = [&](const juce::String& label) {
+        for (const auto& i : rig.menu.items()) if (i.text == label) return i;
+        require(false, "section menu offers the swap");
+        return rig.menu.items().front();
+    };
+    require(rig.controller.editTimeline("Set up sections", [](tl::Timeline& t) {
+        return t.addSection(bar, 3 * bar, "Verse") && t.addSection(4 * bar, 5 * bar, "Chorus") && t.placeBars(0, 0, 1, 1) && t.placeBars(1, 0, 4, 1);
+    }), "prepare two sections with a clip each");
+    rig.view.refresh();
+    const auto before = rig.t();
+    const auto startOf = [&](int row, std::int64_t tick) {
+        return std::any_of(rig.t().regions.begin(), rig.t().regions.end(), [&](const tl::Region& r) { return r.row == row && r.start == tick; });
+    };
+    rig.rightClick(at(2 * bar));
+    require(!item("Swap with previous section").enabled && item("Swap with next section").enabled, "the first section swaps only with the next");
+    { auto done = rig.menu.done; done(item("Swap with next section").id); }
+    require(rig.t().sections.size() == 2 && rig.t().sections[0].name == "Chorus" && rig.t().sections[0].start == bar && rig.t().sections[1].name == "Verse"
+        && rig.t().sections[1].start == 3 * bar && startOf(1, bar) && startOf(0, 3 * bar) && rig.controller.undoLabel() == "Swap sections",
+        "the menu swaps the section with the next one, clips and all");
+    rig.controller.undo(); rig.view.refresh();
+    require(rig.t() == before, "one Undo swaps them back");
+    rig.rightClick(at(4 * bar + bar / 2));
+    require(item("Swap with previous section").enabled && !item("Swap with next section").enabled, "the last section swaps only with the previous");
+}
+
 static void sectionViewChecks() {
     Rig rig; auto& c = rig.c;
     const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(c.xForTick(tick)), TimelineCanvas::sectionTop + 8}; };

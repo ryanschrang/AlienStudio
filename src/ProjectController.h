@@ -2,6 +2,7 @@
 #include <span>
 #include "ProjectDocument.h"
 #include "SceneCommands.h"
+#include "RecordedTakeCommands.h"
 #include "TrackStructureCommands.h"
 #include "MidiClipCommands.h"
 #include "ClipboardClipCommands.h"
@@ -11,6 +12,7 @@
 #include "BusCommands.h"
 #include "SidechainCommands.h"
 #include "DeviceCommands.h"
+#include "PluginPresetCommands.h"
 #include "MacroCommands.h"
 #include "TempoCommands.h"
 #include "FreezeCommands.h"
@@ -265,6 +267,7 @@ public:
     bool applyDeviceCommand(const device_edit::Edit& edit) { return !busy && device_edit::apply(doc, edit).isEmpty(); }
     // Live side of the macro commands: the document only; the app then sets the mapped plugin parameters.
     bool applyMacroCommand(const macro_edit::Edit& edit) { return !busy && macro_edit::apply(doc, edit).isEmpty(); }
+    bool applyPluginPresetCommand(const preset_edit::Prepared& edit);
     bool applyConvolutionResponseCommand(const device_edit::ConvolutionResponseEdit& edit);
 
     // Message-thread command setters. Only the addressed control changes; the
@@ -540,25 +543,10 @@ public:
     // Session cell of that track, which is selected. CommandEngine owns the history entry.
     bool applyNewSongClip(int row, std::int64_t start, std::uint32_t* idOut = nullptr);
     bool applyHarmonicMidiCommand(const song_placement::HarmonicMidi& edit);
-    // A finished Song-view audio take on one track: its file, the loaded (or streamed) audio, and
-    // where it goes on the timeline.
-    struct RecordedTake {
-        int track{-1};
-        juce::File file;
-        std::shared_ptr<SessionAudioClip> clip;
-        alien::TakePlacement placement;
-        // A loop recording: one placement per pass of the loop (placement is then unused), and the pass
-        // that goes on the song. The others are kept in the take list.
-        std::vector<alien::TakePlacement> passes;
-        std::size_t activePass{};
-    };
-    // Puts every take of one recording on the timeline as one undo step ("Record take"). Each take
-    // becomes the audio of a Session cell of its track that is empty and unused by the timeline (a scene
-    // is added when there is none) and a region at its placement, over whatever was there; each pass of
-    // a loop recording becomes a take of that cell, and only the active pass is put on the song. When the
-    // take list has no room for every pass, the earliest are left out. Nothing changes when any take
-    // cannot be placed. Returns how many tracks' takes were placed.
-    int addRecordedTakes(const std::vector<RecordedTake>& takes, const juce::String& label = "Record take");
+    // Prepared, noncommitting live side. CommandEngine owns validation/history.
+    bool applyRecordedTakesCommand(const recorded_take::Prepared& prepared);
+    // Installed by the command adapter. No direct installation/commit fallback.
+    std::function<juce::String(const recorded_take::Prepared&)> recordAudioTakes;
     bool isTrackFrozen(int track) const noexcept;
     bool anyFrozenTrack() const noexcept;
     std::int64_t freezeEndTick(int track) const noexcept { return freeze_edit::endTick(doc, track); }
@@ -644,6 +632,11 @@ public:
     // True when the channel names a file that is not loaded (moved or deleted).
     // The decoded audio a rack channel plays (its slice of a file, for a sliced channel), or null.
     const SessionAudioClip* rackChannelAudio(int channel) const;
+    // How many frames the loaded rack file at `path` has, or 0 when it is not loaded (the key zone editor's range check).
+    std::int64_t rackFileFrames(const std::string& path) const {
+        const auto found = rackAudio.find(path);
+        return found != rackAudio.end() && found->second != nullptr ? static_cast<std::int64_t>(found->second->frames) : 0;
+    }
     bool rackChannelOffline(int channel) const;
 
     std::size_t availableAudioBytes() const noexcept { return maxSessionAudioBytes - retainedBytes; }
@@ -833,6 +826,7 @@ private:
     struct SongTake {
         bool active{}, abandoned{};
         std::uint32_t id{};
+        recorded_take::Target target;
         std::vector<std::pair<int, std::shared_ptr<DiskRecording>>> recordings; // track, its take
         double sampleRate{44100.0};
         int bpm{120}, offsetMs{};

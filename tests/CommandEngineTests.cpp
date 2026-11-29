@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "RackPreset.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -549,8 +550,10 @@ static void relinkAudioCommandChecks() {
 #include "StripBusCommandTests.h"
 #include "RoutingCommandTests.h"
 #include "DeviceCommandTests.h"
+#include "PluginPresetCommandTests.h"
 #include "RackMacroCommandTests.h"
 #include "RackMacroAutomationTests.h"
+#include "RackPresetTests.h"
 #include "MasteringChainTests.h"
 #include "MasterVolumeCommandTests.h"
 #include "TempoCommandTests.h"
@@ -578,9 +581,11 @@ static void relinkAudioCommandChecks() {
 #include "DrumPadCommandTests.h"
 #include "SongSectionMoveCommandTests.h"
 #include "SongSectionCopyCommandTests.h"
+#include "SongSectionSwapCommandTests.h"
 #include "AutomationCommandTests.h"
 #include "SongLengthCommandTests.h"
 #include "SongTakeCommandTests.h"
+#include "RecordedTakeCommandTests.h"
 #include "SceneCommandTests.h"
 #include "TrackStructureCommandTests.h"
 
@@ -628,6 +633,7 @@ int main() {
     songMarkerCommandChecks();
     songLengthCommandChecks();
     songTakeCommandChecks();
+    recordedTakeCommandChecks();
     songSectionChordCommandChecks();
     songClipCommandChecks();
     songWarpCommandChecks();
@@ -650,6 +656,7 @@ int main() {
     drumPadCommandChecks();
     songSectionMoveCommandChecks();
     songSectionCopyCommandChecks();
+    songSectionSwapCommandChecks();
     automationCommandChecks();
     removeClipAudioChecks();
     sendCommandChecks();
@@ -660,8 +667,10 @@ int main() {
     trackOutputCommandChecks();
     sidechainCommandChecks();
     deviceCommandChecks();
+    pluginPresetCommandChecks();
     rackMacroCommandChecks();
     rackMacroAutomationChecks();
+    rackPresetChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();
     relinkAudioCommandChecks();
