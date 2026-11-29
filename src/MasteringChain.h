@@ -1,6 +1,8 @@
 #pragma once
 #include "CommandEngine.h"
 #include "StockEffects.h"
+#include "WavExport.h"
+#include <optional>
 #include <initializer_list>
 #include <vector>
 
@@ -12,6 +14,7 @@
 namespace alien::mastering {
 inline constexpr int devices = 3;
 inline constexpr const char* undoLabel = "Add mastering chain";
+inline constexpr const char* assistantUndoLabel = "Master from analysis";
 
 struct Setting { const char* id; float value; };
 
@@ -47,6 +50,61 @@ inline std::vector<PluginState> chain() {
     return {device(stock::catalog[0], eqSettings), device(stock::catalog[1], compressorSettings), device(stock::catalog[4], limiterSettings)};
 }
 
+// ---- The assistant (FINISH-02) ---------------------------------------------------------------------------------
+// It listens to the mix before Master FX (a render of the Song with the master rack empty) and sets the same chain
+// from what it hears: the EQ's low shelf, low-mid bell and high shelf lean toward a reference balance, and the
+// limiter's gain brings the integrated loudness toward a target. Every move is small and bounded, so the result is a
+// starting point to adjust by ear, not a finished master.
+inline constexpr double defaultTargetLufs = -14.0;
+inline constexpr float maxEqMoveDb = 2.0f, maxLimiterGainDb = 12.0f;
+// The reference balance, per octave relative to 500 Hz to 4 kHz: pink noise tilted down by 1.5 dB per octave, a
+// common broad target for finished mixes, read at each band's centre (about 50 Hz, 245 Hz, 1.4 kHz and 10 kHz).
+// It is an approximation for a starting point, not a measured genre curve.
+inline constexpr std::array<double, SpectralBalance48k::count> referenceBalance{7.3, 3.8, 0.0, -4.2};
+
+struct Suggestion {
+    float lowGain{}, lowMidGain{}, highGain{};   // dB on the EQ's low shelf (100 Hz), low-mid bell (300 Hz), high shelf (10 kHz)
+    float limiterGain{};                         // dB into the limiter (its ceiling stays -1 dBFS)
+    double lufs{}, truePeakDb{};                 // what was measured
+    std::array<double, SpectralBalance48k::count> balance{};
+};
+inline float roundToHalf(double db) { return static_cast<float>(std::round(db * 2.0) / 2.0); }
+// The settings for a mix with these levels, or nothing when there is nothing to measure (a silent Song).
+inline std::optional<Suggestion> suggest(const MasterExportLevels& levels, double targetLufs = defaultTargetLufs) {
+    if (!levels.integratedLufs || !levels.balance) return std::nullopt;
+    Suggestion s;
+    s.lufs = *levels.integratedLufs;
+    s.truePeakDb = levels.truePeak > 0 ? 20.0 * std::log10(levels.truePeak) : -200.0;
+    s.balance = *levels.balance;
+    // Half of each band's distance from the reference, at most 2 dB either way: a gentle lean, never a correction.
+    const auto lean = [&](int band) {
+        const auto i = static_cast<std::size_t>(band);
+        return roundToHalf(std::clamp(0.5 * (referenceBalance[i] - s.balance[i]), -static_cast<double>(maxEqMoveDb), static_cast<double>(maxEqMoveDb)));
+    };
+    s.lowGain = lean(SpectralBalance48k::low);
+    s.lowMidGain = lean(SpectralBalance48k::lowMid);
+    s.highGain = lean(SpectralBalance48k::high);
+    // Only ever louder: a mix already at or past the target gets no gain, and the limiter only guards its peaks.
+    s.limiterGain = roundToHalf(std::clamp(targetLufs - s.lufs, 0.0, static_cast<double>(maxLimiterGainDb)));
+    return s;
+}
+// The chain with the suggestion's settings in place of the fixed ones. The compressor keeps its gentle glue.
+inline std::vector<PluginState> chain(const Suggestion& s) {
+    const std::array<Setting, 8> eq{{
+        {stock::eq::lowFreq, 100.0f}, {stock::eq::lowGain, s.lowGain},
+        {stock::eq::m1Freq, 300.0f}, {stock::eq::m1Gain, s.lowMidGain}, {stock::eq::m1Q, 0.7f},
+        {stock::eq::highFreq, 10000.0f}, {stock::eq::highGain, s.highGain}, {stock::eq::output, 0.0f}}};
+    const std::array<Setting, 3> limiter{{{stock::limiter::gain, s.limiterGain}, {stock::limiter::ceiling, -1.0f}, {stock::limiter::release, 150.0f}}};
+    return {device(stock::catalog[0], eq), device(stock::catalog[1], compressorSettings), device(stock::catalog[4], limiter)};
+}
+// What the assistant heard and did, in one line for the status bar.
+inline juce::String describe(const Suggestion& s, double targetLufs = defaultTargetLufs) {
+    const auto db = [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 1) + " dB"; };
+    return "Mix measured at " + juce::String(s.lufs, 1) + " LUFS, true peak " + juce::String(s.truePeakDb, 1) + " dBTP. Set the EQ to "
+        + db(s.lowGain) + " low, " + db(s.lowMidGain) + " low-mid, " + db(s.highGain) + " high, and the limiter to " + db(s.limiterGain)
+        + " toward " + juce::String(targetLufs, 0) + " LUFS with a -1 dBFS ceiling. A starting point: adjust by ear.";
+}
+
 // Why the chain cannot go on the master rack as it stands, or nothing.
 inline juce::String refusal(const ProjectDocument& d) {
     const int free = device_edit::maxEffects - static_cast<int>(d.masterPlugins.effects.size());
@@ -56,27 +114,28 @@ inline juce::String refusal(const ProjectDocument& d) {
 }
 
 // The chain as commands: appended after the master's existing effects, which keep their slots.
-inline std::vector<command::Command> commands(const ProjectDocument& d) {
+inline std::vector<command::Command> commands(const ProjectDocument& d, std::vector<PluginState> devices = chain()) {
     std::vector<command::Command> list;
     int slot = static_cast<int>(d.masterPlugins.effects.size());
-    for (auto& effect : chain()) list.push_back(command::InsertDevice{RackStage::master, 0, slot++, std::move(effect)});
+    for (auto& effect : devices) list.push_back(command::InsertDevice{RackStage::master, 0, slot++, std::move(effect)});
     return list;
 }
 
 // Adds the chain as one Undo step. Like CommandEngine::executeWithPlugins, live plugin state is
-// captured only once the edit is known to be accepted, and the racks are rebuilt only if it was made.
+// captured only once the edit is known to be accepted, and the racks are rebuilt only if it was made. With a
+// suggestion, the chain carries the assistant's settings.
 template <class Capture, class Rebuild>
-inline command::Result add(ProjectController& controller, Capture&& capture, Rebuild&& rebuild) {
+inline command::Result add(ProjectController& controller, Capture&& capture, Rebuild&& rebuild, const std::optional<Suggestion>& suggestion = std::nullopt) {
     const auto refused = [](const juce::String& why) { command::Result r; r.error = why; return r; };
     if (controller.isBusy()) return refused("The project is busy; try again when it has finished.");
     if (!controller.canEditMidiClips()) return refused("Stop recording before changing plugins.");
     if (const auto why = refusal(controller.document()); why.isNotEmpty()) return refused(why);
     command::CommandEngine engine(controller);
-    const auto list = commands(controller.document());
+    const auto list = commands(controller.document(), suggestion ? chain(*suggestion) : chain());
     const auto predicted = engine.preview(list);
     if (!predicted.ok || !predicted.changed) return predicted;
     capture();
-    auto result = engine.batch(list, undoLabel);
+    auto result = engine.batch(list, suggestion ? assistantUndoLabel : undoLabel);
     if (result.ok && result.changed) rebuild();
     return result;
 }
