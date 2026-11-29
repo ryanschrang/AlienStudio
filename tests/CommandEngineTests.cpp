@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "RackPreset.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -552,6 +553,7 @@ static void relinkAudioCommandChecks() {
 #include "PluginPresetCommandTests.h"
 #include "RackMacroCommandTests.h"
 #include "RackMacroAutomationTests.h"
+#include "RackPresetTests.h"
 #include "MasteringChainTests.h"
 #include "MasterVolumeCommandTests.h"
 #include "TempoCommandTests.h"
@@ -584,6 +586,7 @@ static void relinkAudioCommandChecks() {
 #include "AutomationCommandTests.h"
 #include "SongLengthCommandTests.h"
 #include "SongTakeCommandTests.h"
+#include "RecordedTakeCommandTests.h"
 #include "SceneCommandTests.h"
 #include "TrackStructureCommandTests.h"
 
@@ -631,6 +634,7 @@ int main() {
     songMarkerCommandChecks();
     songLengthCommandChecks();
     songTakeCommandChecks();
+    recordedTakeCommandChecks();
     songSectionChordCommandChecks();
     songClipCommandChecks();
     songWarpCommandChecks();
@@ -668,6 +672,7 @@ int main() {
     pluginPresetCommandChecks();
     rackMacroCommandChecks();
     rackMacroAutomationChecks();
+    rackPresetChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();
     relinkAudioCommandChecks();
