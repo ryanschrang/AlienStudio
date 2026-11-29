@@ -26,6 +26,10 @@ public:
         addAndMakeVisible(presets); presets.setButtonText("Presets..."); presets.setName("Plugin presets");
         presets.setTooltip("Browse and load the selected VST3 plugin's presets: its programs and .vstpreset files.");
         presets.onClick=[this]{if(onPresets && slot.getSelectedId()>0)onPresets(slot.getSelectedId()-2);};
+        // RACK-01: save the shown rack's effects and macros to a file, or load one in their place.
+        addAndMakeVisible(rackPreset); rackPreset.setButtonText("Rack preset..."); rackPreset.setName("FX rack preset");
+        rackPreset.setTooltip("Save this rack's effects and its eight macros as a preset file, or load one in their place. The instrument stays; loading is one Undo step.");
+        rackPreset.onClick=[this]{if(onRackPreset)onRackPreset();};
         // T2-03: offered only while Master FX is the destination.
         addChildComponent(mastering); mastering.setButtonText("Add mastering chain"); mastering.setName("Add mastering chain");
         mastering.setTooltip("Add a gentle starting point after the effects already on Master FX: Alien EQ, Alien Compressor and Alien Limiter with conservative settings. It does not analyse the mix; adjust each effect afterwards. One Undo removes all three.");
@@ -128,6 +132,8 @@ public:
     // macro's name clicked, to open its menu (rename, map parameters).
     std::function<void(int,double,const juce::String&)> onMacroValue;
     std::function<void(int)> onMacroMenu;
+    std::function<void()> onRackPreset;   // RACK-01: the FX rack preset menu (save or load)
+    juce::Component& rackPresetButton() noexcept { return rackPreset; }
     // Whether the effect in (destination, effect index) has a sidechain input; and the choice of key:
     // (effect index, what kind of key, its track, bus or return slot, or -1 for none).
     std::function<bool(int,int)> hasSidechainInput;
@@ -322,6 +328,7 @@ public:
         for(auto* b:{&open,&bypass,&sidechain,&up,&down,&remove}){b->setBounds(row.removeFromLeft(118));row.removeFromLeft(8);}
         impulse.setBounds(sidechain.getBounds());
         r.removeFromTop(14);row=r.removeFromTop(macroRowHeight);
+        rackPreset.setBounds(row.removeFromRight(112).withSizeKeepingCentre(112,28));row.removeFromRight(6);
         const int macroWidth=juce::jmin(92,row.getWidth()/rackMacroCount);
         for(int m=0;m<rackMacroCount;++m){
             auto cell=row.removeFromLeft(macroWidth).reduced(3,0);
@@ -376,7 +383,7 @@ private:
     static constexpr int belowStackedBrowser=12+32+20+30+12+32+14+macroRowHeight+16+72;
     juce::ComboBox target,slot,liveInput,masteringTarget;
     PluginBrowser browser;
-    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant;
+    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset;
     std::vector<std::uint64_t> convolutionSlots;
     std::array<juce::Slider,rackMacroCount> macroKnobs;
     std::array<juce::TextButton,rackMacroCount> macroNames;

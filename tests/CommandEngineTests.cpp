@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "RackPreset.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -551,6 +552,7 @@ static void relinkAudioCommandChecks() {
 #include "DeviceCommandTests.h"
 #include "RackMacroCommandTests.h"
 #include "RackMacroAutomationTests.h"
+#include "RackPresetTests.h"
 #include "MasteringChainTests.h"
 #include "MasterVolumeCommandTests.h"
 #include "TempoCommandTests.h"
@@ -662,6 +664,7 @@ int main() {
     deviceCommandChecks();
     rackMacroCommandChecks();
     rackMacroAutomationChecks();
+    rackPresetChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();
     relinkAudioCommandChecks();

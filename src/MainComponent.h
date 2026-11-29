@@ -31,6 +31,7 @@
 #include "ConvolutionImport.h"
 #include "PluginPanel.h"
 #include "MasteringChain.h"
+#include "RackPreset.h"
 #include "PluginPresetBrowser.h"
 #include "PluginPreflight.h"
 #include "PluginBlocklist.h"
@@ -168,6 +169,7 @@ public:
         pluginPanel.onAction = [this](int op,int slot) { pluginAction(op,slot); };
         pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
         pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
+        pluginPanel.onRackPreset = [this] { showRackPresetMenu(); };
         pluginPanel.onPresets = [this](int slot) { showPluginPresets(slot); };
         pluginPanel.onMacroValue = [this](int macro, double value, const juce::String& gesture) { setMacro(macro, value, gesture); };
         pluginPanel.onMacroMenu = [this](int macro) { showMacroMenu(macro); };
@@ -1986,6 +1988,67 @@ private:
         const auto result=alien::mastering::add(controller,[this]{snapshotPlugins(SnapshotReason::always);},[this]{restorePlugins();},suggestion);
         tell(result.ok?alien::mastering::describe(*suggestion,target)+" One Undo removes the chain.":result.error);
     }
+    // RACK-01, T2-02: FX rack presets. Saving writes the shown rack's effects and macros, with the plugins' live state;
+    // loading replaces them in one Undo step (rack_preset::load).
+    static juce::File rackPresetFolder() {
+        return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Alien Studio/Rack Presets");
+    }
+    void showRackPresetMenu() {
+        if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
+        const auto [stage, rack] = pluginRackAddress();
+        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
+        if (state == nullptr) return;
+        juce::PopupMenu menu;
+        menu.addItem(1, "Save FX and macros as preset...", !state->effects.empty());
+        menu.addItem(2, "Load preset in place of these FX and macros...", !controller.isTrackFrozen(pluginTarget()));
+        juce::Component::SafePointer<MainComponent> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.rackPresetButton()), [safe](int id) {
+            if (safe == nullptr) return;
+            if (id == 1) safe->saveRackPreset();
+            else if (id == 2) safe->chooseRackPreset();
+        });
+    }
+    void saveRackPreset() {
+        snapshotPlugins(SnapshotReason::save);   // the plugins' current sound, not the state they were loaded with
+        const auto [stage, rack] = pluginRackAddress();
+        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
+        if (state == nullptr || state->effects.empty()) { pluginPanel.setStatus("This rack has no effects to save."); return; }
+        const auto json = alien::rack_preset::toJson(alien::rack_preset::capture(*state));
+        const auto folder = rackPresetFolder(); folder.createDirectory();
+        rackPresetChooser = std::make_unique<juce::FileChooser>("Save FX rack preset", folder.getNonexistentChildFile("FX rack", alien::rack_preset::extension, false),
+                                                                juce::String("*") + alien::rack_preset::extension);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        rackPresetChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe, json](const juce::FileChooser& chooser) {
+                if (safe == nullptr || chooser.getResult() == juce::File{}) return;
+                const auto file = chooser.getResult().withFileExtension(alien::rack_preset::extension);
+                const bool ok = file.replaceWithText(json, false, false, nullptr);
+                safe->pluginPanel.setStatus(ok ? "Saved the FX rack preset " + file.getFileNameWithoutExtension() + "." : "Could not write " + file.getFullPathName() + ".");
+            });
+    }
+    void chooseRackPreset() {
+        const auto folder = rackPresetFolder();
+        rackPresetChooser = std::make_unique<juce::FileChooser>("Load FX rack preset", folder.isDirectory() ? folder : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                                                                juce::String("*") + alien::rack_preset::extension);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        rackPresetChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe](const juce::FileChooser& chooser) {
+            if (safe != nullptr && chooser.getResult().existsAsFile()) safe->loadRackPreset(chooser.getResult());
+        });
+    }
+    void loadRackPreset(const juce::File& file) {
+        if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
+        if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before changing its instrument or effects.");return;}
+        if (file.getSize() > alien::rack_preset::maxFileBytes) { pluginPanel.setStatus("That FX rack preset is too large to load."); return; }
+        juce::String error;
+        const auto preset = alien::rack_preset::fromJson(file.loadFileAsString(), error);
+        if (!preset) { pluginPanel.setStatus(error); return; }
+        const auto [stage, rack] = pluginRackAddress();
+        const auto result = alien::rack_preset::load(controller, stage, rack, *preset, [this]{snapshotPlugins(SnapshotReason::always);}, [this]{restorePlugins();});
+        if (result.ok) applyMacros(false);
+        refreshPlugins();
+        pluginPanel.setStatus(result.ok ? "Loaded the FX rack preset " + file.getFileNameWithoutExtension() + ": " + juce::String(preset->effects.size())
+                                              + (preset->effects.size() == 1 ? " effect" : " effects") + " and its macros. One Undo puts the rack back." : result.error);
+    }
     // T2-03: EQ, compressor and limiter after what Master FX already holds, as one Undo step.
     void addMasteringChain() {
         if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
@@ -2307,7 +2370,7 @@ private:
     bool keyboardVisible{}; // starts hidden; the toolbar piano button reveals it in any view
     std::shared_ptr<alien::DiskRecording> activeCapture;
     int takeTrack{}, takeScene{};
-    std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser;
+    std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
     std::shared_ptr<std::atomic<bool>> audioWorkCancellation, exportCancellation;
     juce::ThreadPool audioWorkPool{1};
