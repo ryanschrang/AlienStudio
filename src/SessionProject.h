@@ -26,7 +26,7 @@ namespace alien {
 // Version 1-3 projects always contained exactly this grid.
 inline constexpr int sessionProjectTrackCount = 4;
 inline constexpr int sessionProjectSceneCount = 4;
-inline constexpr int sessionProjectFormatVersion = 40;   // 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
+inline constexpr int sessionProjectFormatVersion = 41;   // 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
 
 // A group bus slot. Slots keep their index while other buses come and go, so a track's output
 // (TrackSettings::output) and the bus's FX rack never need renumbering.
@@ -610,6 +610,24 @@ inline juce::String serializeSessionProject(const SessionProjectData& source) {
             o->setProperty("points", juce::var(points)); parameters.add(value);
         }
         timelineObject->setProperty("parameterAutomation", juce::var(parameters));
+        // Format 41: written only when the Song has a macro lane.
+        if (!project.timeline.macroLanes.empty()) {
+            juce::Array<juce::var> macroLanes;
+            for (const auto& lane : project.timeline.macroLanes) {
+                auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
+                o->setProperty("track", trackIdText(TrackId{lane.track}));
+                o->setProperty("macro", lane.macro);
+                o->setProperty("enabled", lane.enabled);
+                juce::Array<juce::var> points;
+                for (const auto& point : lane.points) {
+                    auto p = juce::var(new juce::DynamicObject()); auto* object = p.getDynamicObject();
+                    object->setProperty("tick", static_cast<int>(point.tick)); object->setProperty("value", point.value);
+                    object->setProperty("curve", static_cast<int>(point.curve)); points.add(p);
+                }
+                o->setProperty("points", juce::var(points)); macroLanes.add(value);
+            }
+            timelineObject->setProperty("macroAutomation", juce::var(macroLanes));
+        }
 
         juce::Array<juce::var> markers;
         for (const auto& m : project.timeline.markers) {
@@ -962,6 +980,33 @@ inline bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce:
                     static_cast<automation::Curve>(static_cast<int>(point->getProperty("curve")))});
             }
             parsed.parameterLanes.push_back(std::move(lane));
+        }
+    }
+    const auto macroValue = object->getProperty("macroAutomation");   // format 41
+    if (!macroValue.isVoid()) {
+        const auto* lanes = macroValue.getArray();
+        if (!lanes || lanes->size() > static_cast<int>(timeline::Timeline::maxMacroLanes)) { error = "Invalid macro automation lanes."; return false; }
+        for (const auto& value : *lanes) {
+            const auto* o = value.getDynamicObject();
+            automation::MacroLane lane;
+            const auto id = o != nullptr && o->getProperty("track").isString() ? library::parseId<TrackKind>(o->getProperty("track").toString().toStdString()) : std::nullopt;
+            if (!id || !o->getProperty("macro").isInt() || !o->getProperty("enabled").isBool()) { error = "Invalid macro automation target."; return false; }
+            lane.track = id->value;
+            lane.macro = static_cast<int>(o->getProperty("macro"));
+            lane.enabled = static_cast<bool>(o->getProperty("enabled"));
+            const auto pointsValue = o->getProperty("points"); const auto* points = pointsValue.getArray();
+            if (!points || points->size() > static_cast<int>(automation::maxPoints)) { error = "Invalid macro automation points."; return false; }
+            for (const auto& p : *points) {
+                const auto* point = p.getDynamicObject();
+                if (!point || !point->getProperty("tick").isInt() || !point->getProperty("curve").isInt()
+                    || !(point->getProperty("value").isInt() || point->getProperty("value").isDouble())) {
+                    error = "Invalid macro automation point."; return false;
+                }
+                lane.points.push_back({static_cast<int>(point->getProperty("tick")),
+                    static_cast<float>(static_cast<double>(point->getProperty("value"))),
+                    static_cast<automation::Curve>(static_cast<int>(point->getProperty("curve")))});
+            }
+            parsed.macroLanes.push_back(std::move(lane));
         }
     }
     // The file's own scene and pattern counts are checked with the rest of the project.

@@ -782,7 +782,9 @@ inline juce::String describe(const ProjectDocument& d, const Command& command) {
     }
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
-        const auto lane = r.isPlugin()
+        const auto lane = r.isMacro()
+            ? "the automation of macro " + juce::String(r.macro + 1) + " of " + detail::rackTitle(d, r.stage, r.rack)
+            : r.isPlugin()
             ? "the automation of plugin " + juce::String(static_cast<juce::uint64>(r.plugin.instance)) + "'s parameter \"" + juce::String::fromUTF8(r.plugin.parameterId.c_str()) + "\""
             : "the " + juce::String(automation_edit::parameterName(r.parameter)) + " automation of " + detail::trackTitle(d, r.track);
         const auto point = [](const automation::Point& p) {
@@ -1230,7 +1232,9 @@ inline juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetSongLength>(&command)) { object->setProperty("bars", c->bars); return result; }
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
-        if (r.isPlugin()) {
+        if (r.isMacro()) {
+            object->setProperty("stage", detail::stageName(r.stage)); object->setProperty("rack", r.rack); object->setProperty("macro", r.macro);
+        } else if (r.isPlugin()) {
             object->setProperty("instance", juce::String(static_cast<juce::uint64>(r.plugin.instance)));
             object->setProperty("parameterId", juce::String::fromUTF8(r.plugin.parameterId.c_str()));
         } else { object->setProperty("track", r.track); object->setProperty("parameter", juce::String(automation_edit::parameterName(r.parameter))); }
@@ -1489,8 +1493,8 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         {"clips", "tick"}, {"clips"}, {"clips", "ticks", "lanes"},
         {"start", "end", "name", "colour"}, {"section", "start", "end", "name", "colour"}, {"section"}, {"start", "end", "root", "quality"}, {"chord", "start", "end", "root", "quality"}, {"chord"}, {"bars"}, {"take", "start", "end"}, {"take"},
         {"clip", "markers"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
-        {"track", "parameter", "instance", "parameterId", "enabled"}, {"track", "parameter", "instance", "parameterId", "tick", "value", "curve"},
-        {"track", "parameter", "instance", "parameterId", "from", "tick", "value", "curve"}, {"track", "parameter", "instance", "parameterId", "tick"},
+        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick", "value", "curve"},
+        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "from", "tick", "value", "curve"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick"},
         {"row", "source", "start", "length"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{"channel", "bounds"}, juce::StringArray{"preset"}, juce::StringArray{"steps"}, juce::StringArray{"channel", "bounds", "firstKey"},
         juce::StringArray{"step", "on"}, juce::StringArray{"step", "pitch"}, juce::StringArray{"step", "velocity"},
         juce::StringArray{"track", "preset", "drumKit"}, juce::StringArray{},
@@ -1562,10 +1566,21 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         }
         return ok ? static_cast<std::uint32_t>(value) : std::uint32_t{};
     };
-    // An automation lane: "track" and "parameter" (volume, pan, sendA to sendH), or a plugin's "instance" (a decimal
-    // string, as arguments() writes it) and "parameterId".
+    // An automation lane: "track" and "parameter" (volume, pan, sendA to sendH), a plugin's "instance" (a decimal
+    // string, as arguments() writes it) and "parameterId", or a rack macro's "stage", "rack" and "macro" (0 to 7).
     auto automationLane = [&] {
         automation_edit::LaneRef lane;
+        if (object != nullptr && (object->hasProperty("stage") || object->hasProperty("rack") || object->hasProperty("macro"))) {
+            if (ok && (object->hasProperty("track") || object->hasProperty("parameter") || object->hasProperty("instance") || object->hasProperty("parameterId"))) {
+                error = commandName + " takes a macro's stage, rack and macro, not a track or plugin lane as well."; ok = false; return lane;
+            }
+            const auto stageText = text("stage"); lane.rack = integer("rack"); lane.macro = integer("macro");
+            if (!ok) return lane;
+            if (const auto stage = detail::stageNamed(stageText)) lane.stage = *stage;
+            else { error = commandName + " needs a \"stage\" of track, bus, return or master."; ok = false; }
+            if (ok && lane.macro < 0) { error = commandName + " needs \"macro\" to be 0 to 7."; ok = false; }
+            return lane;
+        }
         const bool plugin = object != nullptr && (object->hasProperty("instance") || object->hasProperty("parameterId"));
         if (plugin) {
             if (ok && (object->hasProperty("track") || object->hasProperty("parameter"))) {

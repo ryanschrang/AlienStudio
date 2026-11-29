@@ -735,11 +735,12 @@ private:
                 }
             }
         }
-        // Plugin parameter automation (Song), set from where the song is at the start of the block.
-        if (modeNow == 2 && !song->timeline.parameterLanes.empty())
+        // Plugin parameter and rack macro automation (Song), set from where the song is at the start of the block.
+        if (modeNow == 2 && (!song->timeline.parameterLanes.empty() || !song->macros.empty()))
             for (int i = 0; i < samples; ++i)
                 if (const double tick = automationTicks[static_cast<std::size_t>(i)]; tick >= 0.0) {
                     plugins->applyParameterAutomation(song->timeline.parameterLanes, tick);
+                    plugins->applyMacroAutomation(song->macros, tick);
                     break;
                 }
         plugins->instruments(samples);

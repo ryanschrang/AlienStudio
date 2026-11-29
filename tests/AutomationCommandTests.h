@@ -18,7 +18,7 @@ static void automationCommandChecks() {
     Lane send = volume; send.parameter = au::Parameter::sendA;
     Lane plugin; plugin.plugin = {42, "cutoff"};
     const auto points = [&](const Lane& lane) -> std::vector<au::Point> {
-        const auto* p = alien::automation_edit::pointsOf(song, lane);
+        const auto* p = alien::automation_edit::pointsOf(c.document(), lane);
         return p != nullptr ? *p : std::vector<au::Point>{};
     };
 
