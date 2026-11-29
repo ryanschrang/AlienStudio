@@ -138,7 +138,7 @@ static void sectionViewChecks() {
         require(id != 0 && rig.menu.done != nullptr, "section menu exposes enabled action");
         auto done = rig.menu.done; done(id);
     };
-    require(rig.controller.editTimeline("Set loop", [](tl::Timeline& t) { return t.setLoop(bar, 3 * bar); }), "prepare section loop range");
+    require(alien::command::CommandEngine(rig.controller).batch({alien::command::SetSongLoop{bar, 3 * bar, rig.controller.timeline().loopEnabled}}, "Set loop").changed, "prepare section loop range");
     rig.rightClick(at(0)); choose("Create section from loop");
     require(rig.t().sections.size() == 1 && rig.t().sections[0].start == bar && rig.t().sections[0].end == 3 * bar, "real section menu creates named loop range");
     const auto original = rig.t().sections[0];
@@ -152,7 +152,7 @@ static void sectionViewChecks() {
     rig.rightClick(at(2 * bar)); choose("Colour 6"); require(rig.t().sections[0].colour == 5, "section palette applies colour");
     rig.rightClick(at(2 * bar)); choose("Loop this section"); require(rig.t().loopEnabled && rig.t().loopStart == bar && rig.t().loopEnd == 3 * bar, "loop section enables exact exclusive range");
     rig.controller.undo(); rig.view.refresh(); require(!rig.t().loopEnabled, "loop section is one undo step");
-    require(rig.controller.editTimeline("Move loop", [](tl::Timeline& t) { return t.setLoop(4 * bar, 6 * bar); }), "prepare section range edit");
+    require(alien::command::CommandEngine(rig.controller).batch({alien::command::SetSongLoop{4 * bar, 6 * bar, rig.controller.timeline().loopEnabled}}, "Move loop").changed, "prepare section range edit");
     rig.rightClick(at(2 * bar)); choose("Use current loop as section range");
     require(rig.t().sections[0].start == 4 * bar && rig.t().sections[0].end == 6 * bar && rig.t().sections[0].id == original.id, "section range edit follows loop without changing identity");
     rig.rightClick(at(5 * bar)); choose("Delete section"); require(rig.t().sections.empty(), "section menu deletes range");
@@ -172,6 +172,6 @@ static void sectionViewChecks() {
     require(rig.t().sections.empty(), "rename dialog refuses replaced project");
     rig.rightClick(at(0)); const auto pending = rig.menu.done;
     int add = 0; for (const auto& item : rig.menu.items()) if (item.text == "Create section from loop") add = item.id;
-    require(rig.controller.editTimeline("New loop", [](tl::Timeline& t) { return t.setLoop(bar, 2 * bar); }), "change loop while create menu open");
+    require(alien::command::CommandEngine(rig.controller).batch({alien::command::SetSongLoop{bar, 2 * bar, rig.controller.timeline().loopEnabled}}, "New loop").changed, "change loop while create menu open");
     pending(add); require(rig.t().sections.empty(), "create menu refuses stale loop range");
 }

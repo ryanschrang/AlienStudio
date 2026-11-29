@@ -137,9 +137,9 @@ static void warpEditorChecks() {
     require(rig->engine.arrangementMailbox.publishedCount()==publications+1 && rig->engine.arrangementMailbox.current()->clips[0][0].pattern->count==notes.count,
         "a stale worker result is discarded and only the latest committed song is published");
     rig->engine.recording.phase.store(RecordControls::recording);
-    require(!c.editTimeline("Recording warp edit",[=](auto& t){return t.addWarpMarker(id,bar/2);}),"warp edits refuse during count-in or recording");
+    require(!alien::command::CommandEngine(c).batch({alien::command::AddSongWarpMarker{id,bar/2}}, "Recording warp edit").changed,"warp edits refuse during count-in or recording");
     rig->engine.recording.phase.store(RecordControls::idle);
-    require(c.editTimeline("Snapshot warp anchor",[=](auto& t){return t.addWarpMarker(id,bar);}),"preview includes an interior warp handle");waitForWarp(c);rig->view.refresh();
+    require(alien::command::CommandEngine(c).batch({alien::command::AddSongWarpMarker{id,bar}}, "Snapshot warp anchor").changed,"preview includes an interior warp handle");waitForWarp(c);rig->view.refresh();
     const auto* directory=std::getenv("ALIEN_SNAPSHOT_DIR");
     writePng(rig->view.createComponentSnapshot(rig->view.getLocalBounds()),directory,"timeline-warp.png");
     c.onProjectStatus={};

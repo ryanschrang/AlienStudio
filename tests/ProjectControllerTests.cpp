@@ -534,7 +534,7 @@ static void timelineIntegrationTests() {
         require(c.naturalLength(1, 0) == 9 * ticksPerStep, "1.3 seconds at 100 BPM is 2080 ticks, rounded up to 9 sixteenths");
         std::uint32_t id = 0;
         require(alien::test::placeSongClip(c,1, 0, 0, &id) && c.timeline().find(id) != nullptr && c.timeline().find(id)->length == 9 * ticksPerStep, "a placed audio clip has that length");
-        require(c.editTimeline("Trim", [&](Timeline& t) { return t.trimStart(id, 480); }), "trim the front");
+        require(alien::command::CommandEngine(c).batch({alien::command::TrimSongClipStart{id, 480}}, "Trim").changed, "trim the front");
         closeTo(c.timeline().find(id)->audioOffset, 0.3, "480 ticks at 100 BPM is 0.3 seconds of the audio");
         require(c.naturalLength(rackRowBase, 0) == 16 * ticksPerStep, "a rack pattern lasts its length in steps");
     }
@@ -556,11 +556,11 @@ static void timelineIntegrationTests() {
         require(c.deleteTrack(2) && c.timeline().find(a) == nullptr, "and removes the clips of the track that went");
         require(!alien::command::CommandEngine(c).execute(alien::command::DeleteRackPattern{1}).ok && c.timeline().find(p1) != nullptr,
                 "a bank source with explicit Song uses is protected");
-        require(c.editTimeline("Remove placement", [&](Timeline& t) { return t.remove({p1}); }) && alien::command::CommandEngine(c).execute(alien::command::DeleteRackPattern{1}).changed
+        require(alien::command::CommandEngine(c).batch({alien::command::DeleteSongClips{{p1}}}, "Remove placement").changed && alien::command::CommandEngine(c).execute(alien::command::DeleteRackPattern{1}).changed
                 && sourceOf(p2) == 1 && sourceOf(p0) == 0, "after clearing its uses, deletion remaps other sources by identity");
         require(c.timeline().valid(c.document().trackCount(), c.document().sceneCount(), c.channelRack().patternCount), "the timeline is still valid for the project");
         require(!rack_cmd::CommandEngine(c).batch({rack_cmd::DeleteRackPattern{1}}, "Remove a pattern").changed, "named rack commands also protect used sources");
-        require(c.editTimeline("Remove placement", [&](Timeline& t) { return t.remove({p2}); })
+        require(alien::command::CommandEngine(c).batch({alien::command::DeleteSongClips{{p2}}}, "Remove placement").changed
             && rack_cmd::CommandEngine(c).batch({rack_cmd::DeleteRackPattern{1}}, "Remove a pattern").changed, "clear the placement before removing its bank source");
         require(c.timeline().find(p2) == nullptr && c.timeline().find(p0) != nullptr
                 && c.timeline().valid(c.document().trackCount(), c.document().sceneCount(), c.channelRack().patternCount),
@@ -810,7 +810,7 @@ static void placementClipTests() {
             && !alien::command::CommandEngine(c).execute(alien::command::SetPlacementClipNotes{cell.value, std::make_shared<const alien::PianoRollPattern>(patternWith(70))}).ok
             && d.clip(1, 0).notes().notes[0].pitch == 48, "placement edits refuse zero and Session clip ids without changing cells");
     // Copies of a placement share its clip, as copies of a cell's placement share the cell.
-    require(c.editTimeline("Duplicate", [&](alien::timeline::Timeline& t) { return t.duplicate({a}); }), "duplicate the placement");
+    require(alien::command::CommandEngine(c).batch({alien::command::DuplicateSongClips{{a}}}, "Duplicate").changed, "duplicate the placement");
     std::uint32_t copy = 0;
     for (const auto& r : d.timeline.regions) if (r.id != a && r.clip == clip) copy = r.id;
     require(copy != 0 && c.placementShared(a) && c.placementShared(copy), "the duplicate shares the placement clip");
@@ -834,7 +834,7 @@ static void placementClipTests() {
     require(c.undo() && d.timeline.find(b) != nullptr, "undo brings the scene back");
     // Removing every region that plays it drops the clip; undo brings it back.
     const auto clips = d.library.clipCount();
-    require(c.editTimeline("Delete", [&](alien::timeline::Timeline& t) { return t.remove({a, copy}); }) && d.library.clipCount() == clips - 1,
+    require(alien::command::CommandEngine(c).batch({alien::command::DeleteSongClips{{a, copy}}}, "Delete").changed && d.library.clipCount() == clips - 1,
             "a placement clip nothing plays is dropped");
     require(c.undo() && d.library.clip(alien::library::ClipId{clip}) != nullptr && d.placementContent(*d.timeline.find(a)).notes().notes[0].pitch == 55,
             "undo restores it with its notes");
@@ -851,7 +851,7 @@ static void placementClipFileTests() {
     c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
     std::uint32_t a = 0, b = 0;
     require(alien::test::placeSongClip(c,0, 0, 0, &a) && alien::test::placeSongClip(c,0, 0, ticksPerBar, &b) && alien::command::CommandEngine(c).execute(alien::command::MakeSongClipUnique{a}).changed, "a placement clip");
-    require(c.editTimeline("Duplicate", [&](alien::timeline::Timeline& t) { return t.duplicate({a}); }), "and a copy of it");
+    require(alien::command::CommandEngine(c).batch({alien::command::DuplicateSongClips{{a}}}, "Duplicate").changed, "and a copy of it");
     require(alien::command::CommandEngine(c).execute(alien::command::SetPlacementClipNotes{d.timeline.find(a)->clip, std::make_shared<const alien::PianoRollPattern>(patternWith(66))}).changed,
         "with notes of its own through the command");
     require(c.deleteReturn(1) && c.addReturn("Song echo") == 1 && c.addReturn("Extra return") == 4,
