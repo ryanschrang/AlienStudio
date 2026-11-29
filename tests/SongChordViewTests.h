@@ -3,7 +3,7 @@ static void chordViewChecks() {
     Rig rig; auto& canvas = rig.c;
     const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(canvas.xForTick(tick)), TimelineCanvas::chordTop + 8}; };
     const auto choose = [&](const juce::String& label) {
-        int id = 0; for (const auto& item : rig.menu.items()) if (item.text == label && item.enabled) id = item.id;
+        int id = 0; for (const auto& item : rig.menu.items()) if (item.text == label && item.enabled && id == 0) id = item.id;   // the first: chords, before the arpeggio and bass styles
         require(id && rig.menu.done, "chord menu exposes requested enabled action"); auto done = rig.menu.done; done(id);
     };
     require(alien::command::setProjectScale(rig.controller, 2, alien::ScaleType::naturalMinor, rig.controller.document().identityScope), "prepare project key for chord root seed");

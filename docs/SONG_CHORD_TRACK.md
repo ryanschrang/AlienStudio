@@ -32,6 +32,11 @@ rooted at MIDI 60 plus the pitch class, with notes sustained for the exact chord
 range. The clip belongs to the Song and its notes are independent of later chord
 edits. One Undo removes the clip.
 
+**Create arpeggio MIDI on** and **Create bass line MIDI on** (chord and section menus, T2-04) make the same clip in
+another style: an arpeggio puts a sixteenth note on each step, rising through the chord's tones from the root at C4
+and starting again; a bass line holds each chord's root at C2 for the chord. The clip's name says its style, and the
+range, track and Undo rules are the same as for held chords.
+
 Open a Song-owned MIDI placement in Piano Roll, then choose **Chord stamp** and
 enable **Use Song chord**. The source cursor maps to its first occurrence inside
 the opened placement, accounting for left trim and source repeats. The chord
