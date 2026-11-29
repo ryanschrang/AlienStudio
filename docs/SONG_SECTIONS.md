@@ -35,8 +35,15 @@ loop stay at their Song positions; the menu item says so. It is refused, with
 the reason shown, when a clip crosses a section edge, a clip inside is grouped
 with one outside, the destination is outside the song, on another section or on
 clips outside the section, a track holding one of the clips is frozen, or the
-project is busy or recording. Copying a section and reordering arrangements
-remain.
+project is busy or recording.
+
+**Copy section and clips to playhead** (T2-04, command `CopySongSection`, no
+format change) keeps the section and adds a copy of it, with the same name and
+colour, starting at the play position, holding copies of the clips wholly inside
+it in one Undo step. Copied MIDI placements and rack patterns play the same
+notes as the originals, as Copy does; chords, tempo, markers and automation are
+not copied. It has the move's refusals, plus a copy that would overlap its own
+section. Reordering arrangements remains.
 The separate chord-track foundation is documented in SONG_CHORD_TRACK.md.
 CHORD-01 remains partial pending consumer adoption and clip rearrangement.
 

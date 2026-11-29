@@ -92,6 +92,43 @@ static void sectionMoveChecks() {
     require(rig.t().sections[0].start == bar && startOf(0, bar) && startOf(1, 2 * bar), "a stale section menu moves nothing");
 }
 
+// The section menu's "Copy section and clips to playhead" (T2-04).
+static void sectionCopyChecks() {
+    Rig rig; auto& c = rig.c;
+    const juce::String label = "Copy section and clips to playhead";
+    const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(c.xForTick(tick)), TimelineCanvas::sectionTop + 8}; };
+    const auto item = [&] {
+        for (const auto& i : rig.menu.items()) if (i.text == label) return i;
+        require(false, "section menu offers the copy");
+        return rig.menu.items().front();
+    };
+    require(rig.controller.editTimeline("Set up section", [](tl::Timeline& t) {
+        return t.addSection(bar, 3 * bar, "Verse") && t.placeBars(0, 0, 1, 1) && t.placeBars(1, 0, 2, 1) && t.placeBars(0, 0, 5, 1);
+    }), "prepare a section with two clips and one outside it");
+    rig.view.refresh();
+    const auto before = rig.t();
+    const auto startOf = [&](int row, std::int64_t tick) {
+        return std::any_of(rig.t().regions.begin(), rig.t().regions.end(), [&](const tl::Region& r) { return r.row == row && r.start == tick; });
+    };
+    c.setCursor(2 * bar, false);
+    rig.rightClick(at(2 * bar));
+    require(!item().enabled, "the copy is off while the play position would overlap the section");
+    c.setCursor(8 * bar, false);
+    rig.rightClick(at(2 * bar));
+    require(item().enabled, "the copy is on when the play position is clear of it");
+    { auto done = rig.menu.done; done(item().id); }
+    require(rig.t().sections.size() == 2 && rig.t().sections[1].start == 8 * bar && rig.t().sections[1].name == "Verse"
+        && startOf(0, bar) && startOf(1, 2 * bar) && startOf(0, 8 * bar) && startOf(1, 9 * bar) && rig.t().regions.size() == 5
+        && rig.controller.undoLabel() == "Copy section and clips", "the menu copies the section and its clips to the play position");
+    rig.controller.undo(); rig.view.refresh();
+    require(rig.t() == before, "one Undo removes the copy");
+    const auto messages = rig.messages.size();
+    c.setCursor(5 * bar, false);
+    rig.rightClick(at(2 * bar));
+    { auto done = rig.menu.done; done(item().id); }
+    require(rig.t() == before && rig.messages.size() > messages, "a copy onto another clip is refused and said");
+}
+
 static void sectionViewChecks() {
     Rig rig; auto& c = rig.c;
     const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(c.xForTick(tick)), TimelineCanvas::sectionTop + 8}; };
