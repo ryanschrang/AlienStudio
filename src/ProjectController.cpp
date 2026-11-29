@@ -5,21 +5,6 @@
 
 namespace alien {
 
-namespace {
-// The scene whose cell on `row` a recorded take can use: empty, and named by no region or take of the
-// timeline. -1 when the track has none (a scene must then be added).
-int freeTakeScene(const ProjectDocument& doc, const timeline::Timeline& timeline, int row) {
-    for (int s = 0; s < doc.sceneCount(); ++s) {
-        if (doc.cellClip(row, s)) continue;
-        bool used = false;
-        for (const auto& r : timeline.takes) used = used || (r.row == row && r.source == s);
-        for (const auto& r : timeline.regions) used = used || (r.row == row && r.source == s);
-        if (!used) return s;
-    }
-    return -1;
-}
-} // namespace
-
 ProjectController::ProjectController(ToneEngine& toneEngine) : engine(toneEngine), doc(ProjectDocument::createDefault()) {
     runtimeDirty = false;
     history.reset(doc);
@@ -793,6 +778,7 @@ void ProjectController::pollRecording() {
 ProjectController::RecordStart ProjectController::startSongTake(const juce::File& folder, double sampleRate, int deviceInputs) {
     if (take.active || songTake.active) return {false, "Already recording."};
     if (busy) return {false, "Wait for the current operation to finish."};
+    if (!recordAudioTakes) return {false, "Audio recording commands are not connected."};
     if (engine.recording.active()) return {false, "The previous take is still finishing. Try again in a moment."};
     if (engine.patternMode.load() != 2) return {false, "Open the Song view (or turn on Song mode) to record onto the timeline."};
     std::vector<int> armed;
@@ -813,12 +799,13 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     // and a project at its scene limit cannot add one (T1-04 E2).
     if (!doc.canAddScene())
         for (const int t : armed)
-            if (freeTakeScene(doc, doc.timeline, t) < 0)
+            if (recorded_take::freeScene(doc,t) < 0)
                 return {false, doc.tracks[static_cast<std::size_t>(t)].name + " has no free clip slot for the take, and the project has "
                                + juce::String(doc.sceneCount()) + " scenes, the most it can hold. Delete a clip or scene on it, or disarm it."};
     if (!folder.createDirectory().wasOk()) return {false, "Cannot create the folder for takes: " + folder.getFullPathName()};
 
     SongTake next;
+    next.target=recorded_take::capture(doc);
     for (const int t : armed) {
         const auto& track = doc.tracks[static_cast<std::size_t>(t)];
         const auto file = folder.getNonexistentChildFile(juce::File::createLegalFileName(track.name + " take"), ".wav", false);
@@ -1532,58 +1519,27 @@ bool ProjectController::applyHarmonicMidiCommand(const song_placement::HarmonicM
     return canEditMidiClips() && song_placement::applyHarmonicMidi(doc, edit).isEmpty();
 }
 
-int ProjectController::addRecordedTakes(const std::vector<RecordedTake>& takes, const juce::String& label) {
-    using namespace alien::timeline;
-    if (busy || takes.empty()) return 0;
-    const auto saved = doc;
-    const auto savedBytes = retainedBytes;
-    const auto savedRetained = retained.size();
-    const auto fail = [&] {
-        doc = saved;
-        while (retained.size() > savedRetained) retained.pop_back();
-        retainedBytes = savedBytes;
-        return 0;
-    };
-    auto next = doc.timeline;
-    next.tempo = doc.bpm;
-    std::vector<std::pair<int, int>> cells;
-    for (const auto& take : takes) {
-        const int row = take.track;
-        if (isTrackFrozen(row) || row < 0 || row >= doc.trackCount() || !take.clip || !take.placement.valid) return fail();
-        int scene = freeTakeScene(doc, next, row);
-        if (scene < 0) {
-            if (!doc.canAddScene() || !addScene()) return fail();
-            scene = doc.sceneCount() - 1;
-        }
-        if (!retain(take.clip)) return fail();
-        auto clip = doc.clip(row, scene);
-        clip.audio = take.clip;
-        clip.audioFileName = take.file.getFileName();
-        clip.audioFilePath = take.file.getFullPathName();
-        doc.setClip(row, scene, clip);
-        std::vector<Region> passes;
-        for (const auto& placement : take.passes.empty() ? std::vector<alien::TakePlacement>{take.placement} : take.passes) {
-            Region region;
-            region.row = row; region.source = scene;
-            region.start = placement.start; region.length = placement.length;
-            region.audioOffset = placement.audioOffset;
-            passes.push_back(region);
-        }
-        std::size_t active = take.passes.empty() ? 0 : std::min(take.activePass, passes.size() - 1);
-        const auto room = timeline::maxTakes - std::min(timeline::maxTakes, next.takes.size());
-        if (passes.size() > room && room > 0) {
-            const auto drop = passes.size() - room;
-            passes.erase(passes.begin(), passes.begin() + static_cast<std::ptrdiff_t>(drop));
-            active = active >= drop ? active - drop : passes.size() - 1;
-        }
-        if (!next.recordTakes(std::move(passes), active)) return fail();
-        cells.emplace_back(row, scene);
+bool ProjectController::applyRecordedTakesCommand(const recorded_take::Prepared& prepared) {
+    if (!canEditMidiClips() || recorded_take::audioBytes(prepared)>availableAudioBytes()) return false;
+    // Validate all clips/placements and budget before capture or retention.
+    // A valid streamed clip's source was checked by the reducer too.
+    auto candidate=doc;
+    {
+        object_ids::PreviewScope identities;
+        if (recorded_take::apply(candidate,prepared).isNotEmpty()) return false;
     }
-    if (!next.valid(doc.trackCount(), doc.sceneCount(), doc.channelRack.patternCount)) return fail();
-    doc.timeline = std::move(next);
-    if (!cells.empty()) selectClip(cells.front().first, cells.front().second);
-    commit(label, cells.size() == 1 ? cells.front().first : -1, cells.size() == 1 ? cells.front().second : -1);
-    return static_cast<int>(cells.size());
+    if (candidate.sceneCount()!=doc.sceneCount() && beforeStructureEdit) beforeStructureEdit();
+    candidate=doc; // the host may have captured dirty plugin state
+    if (recorded_take::apply(candidate,prepared).isNotEmpty()) return false;
+    const auto savedBytes=retainedBytes, savedSize=retained.size();
+    std::set<const SessionAudioClip*> seen;
+    retained.reserve(retained.size()+prepared.takes.size());
+    for (const auto& take : prepared.takes) if (seen.insert(take.clip.get()).second && !retain(take.clip)) {
+        retained.resize(savedSize); retainedBytes=savedBytes;
+        return false;
+    }
+    doc=std::move(candidate);
+    return true;
 }
 
 bool ProjectController::isTrackFrozen(int track) const noexcept {
@@ -2824,7 +2780,7 @@ void ProjectController::finishSongTake(bool refused) {
             setBusy(false);
             SongTakeOutcome outcome;
             outcome.refused = refused; outcome.abandoned = finished.abandoned; outcome.ended = ended;
-            std::vector<RecordedTake> takes;
+            std::vector<recorded_take::Take> takes;
             for (const auto& item : *loaded) {
                 if (item.result.error.isNotEmpty() && item.result.writtenFrames > 0) outcome.problems << item.result.error << " ";
                 if (!item.result.file.existsAsFile()) continue;
@@ -2835,7 +2791,7 @@ void ProjectController::finishSongTake(bool refused) {
                     outcome.kept.push_back(item.result.file);
                     continue;
                 }
-                RecordedTake recorded;
+                recorded_take::Take recorded;
                 recorded.track = item.track; recorded.file = item.result.file; recorded.clip = item.audio.clip;
                 const timeline::TempoMap tempo{finished.tempoChanges, static_cast<double>(finished.bpm)};
                 const auto written = std::min<std::uint64_t>(frames, item.result.writtenFrames);
@@ -2858,9 +2814,12 @@ void ProjectController::finishSongTake(bool refused) {
                 takes.push_back(std::move(recorded));
             }
             if (!takes.empty()) {
-                outcome.placed = addRecordedTakes(takes);
+                const recorded_take::Prepared prepared{finished.target,takes};
+                const auto why=recordAudioTakes ? recordAudioTakes(prepared)
+                    : juce::String("Audio recording commands are not connected.");
+                outcome.placed=why.isEmpty() ? static_cast<int>(takes.size()) : 0;
                 if (outcome.placed == 0) {
-                    outcome.problems << "The takes could not be placed on the timeline (no free scene, or the song is full). ";
+                    outcome.problems << "The takes could not be placed on the timeline: " << why << " ";
                     for (const auto& t : takes) outcome.kept.push_back(t.file);
                 }
             }

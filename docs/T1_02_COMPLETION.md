@@ -246,3 +246,25 @@ and invalid-path redo/launch preservation, and freshly captured plugin state.
 Existing scene tests retain audio/rack copying, capacity, frozen sources and
 recording guards. Exact build/test results belong in the PR. Physical Windows
 interaction and listening remain pending; CMD-01 is not complete.
+
+## Finished Song audio takes
+
+`RecordAudioTakes` installs worker-decoded Song recordings through the Command Engine.
+The prepared payload captures the project scope and track identities when recording
+starts. Completion resolves those identities, refuses missing/frozen tracks and
+invalid placements, and validates every take before retaining audio or editing.
+Preview uses the same atomic document reducer as execution. Shared decoded audio
+is counted once per payload. Scene creation retains the existing structural host
+capture boundary. The project format is unchanged.
+
+Multitrack recordings and loop passes commit under `Record take`, with one Undo/Redo
+step. The recording adapter has no direct-commit fallback. An absent route refuses
+capture before files are created; a refused completion reports the reason and keeps
+its WAV files for recovery. Prepared audio cannot be reconstructed from JSON.
+
+`CommandEngineTests` covers Preview/live agreement with mixer batching, shared audio
+retention, Undo/Redo, atomic late/busy/count-in/invalid/stale-target refusals, track
+identity resolution and loop-pass capacity. `SongRecordingTests` exercises the real
+recording completion adapter, missing-route refusal and retained WAV recovery, in
+addition to its existing multitrack, punch, latency and loop recording checks.
+Physical Windows input devices and listening remain manual acceptance checks.

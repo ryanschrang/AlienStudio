@@ -578,6 +578,7 @@ static void relinkAudioCommandChecks() {
 #include "AutomationCommandTests.h"
 #include "SongLengthCommandTests.h"
 #include "SongTakeCommandTests.h"
+#include "RecordedTakeCommandTests.h"
 #include "SceneCommandTests.h"
 
 static void freezeCommandChecks() {
@@ -624,6 +625,7 @@ int main() {
     songMarkerCommandChecks();
     songLengthCommandChecks();
     songTakeCommandChecks();
+    recordedTakeCommandChecks();
     songSectionChordCommandChecks();
     songClipCommandChecks();
     songWarpCommandChecks();
