@@ -867,13 +867,13 @@ or given twice, fewer than 2 or more than 16 files, two files on one note, and a
 "Sound > Multisample from files..." decodes the chosen files on a worker and runs it, under the Undo name
 "Load multisample".
 
-`SetRackChannelGranular {channel, on, position, grainMs, density, spray}` (index 172, Undo name "Change granular",
+`SetRackChannelGranular {channel, on, position, grainMs, density, spray}` (index 173, Undo name "Change granular",
 T2-01) sets a sample channel's granular playback: while a note is held, grains of `grainMs` (10 to 500) are read
 `density` times a second (1 to 100) from around `position` (0 to 1 of the sample), each up to half of `spray` (0 to 1
 of the sample) either side at random. Refused: a channel that is not there, a value out of range, and turning it on for
 an instrument channel. Saved in format 42.
 
-`SetRackChannelLayers {channel, members}` (index 173, Undo name "Change layer", T2-02) makes a Channel Rack channel a
+`SetRackChannelLayers {channel, members}` (index 174, Undo name "Change layer", T2-02) makes a Channel Rack channel a
 layer: its steps, notes and previews play the channels on the `members` rows (up to eight) together instead of a sound
 of its own. An empty list makes it an ordinary channel again. Members are kept by lane, so they follow moves. Refused: a
 member that is not there, the channel itself, a member that is a layer, and a channel that is already in a layer.
@@ -1035,6 +1035,11 @@ over 32 characters, and unmapping a parameter the macro does not move. Removing 
 from every macro. The commands change only the document; the app then sets the mapped parameters of the loaded plugins
 (`PluginHost::applyMacros`), and sets them again whenever the plugins are loaded from their saved state.
 
+FX rack presets (`RackPreset.h`, T2-02) add no command. Loading one is a batch ("Load FX rack preset"): `RemoveDevice`
+for each of the rack's effects, `UnmapRackMacro` for each macro target left on its instrument, `InsertDevice` for each
+of the preset's effects, then `RenameRackMacro`, `MapRackMacro` and `SetRackMacro` for all eight macros, so Preview,
+Undo and the refusals are those commands'.
+
 ## Application plugin preset commands
 
 `SetPluginPreset` installs prepared VST3 state through a pure document reducer.
@@ -1061,3 +1066,25 @@ program mutation failure. PluginEndToEndTests uses the real test VST3 for file
 preparation, restored output, invalid files and isolated preparation crashes.
 Physical Windows interaction, listening and commercial plugin compatibility
 remain separate acceptance checks.
+
+## Finished Song audio takes
+
+`RecordAudioTakes` installs worker-decoded Song recordings through the Command Engine.
+The prepared payload captures the project scope and track identities when recording
+starts. Completion resolves those identities, refuses missing/frozen tracks and
+invalid placements, and validates every take before retaining audio or editing.
+Preview uses the same atomic document reducer as execution. Shared decoded audio
+is counted once per payload. Scene creation retains the existing structural host
+capture boundary. The project format is unchanged.
+
+Multitrack recordings and loop passes commit under `Record take`, with one Undo/Redo
+step. The recording adapter has no direct-commit fallback. An absent route refuses
+capture before files are created; a refused completion reports the reason and keeps
+its WAV files for recovery. Prepared audio cannot be reconstructed from JSON.
+
+`CommandEngineTests` covers Preview/live agreement with mixer batching, shared audio
+retention, Undo/Redo, atomic late/busy/count-in/invalid/stale-target refusals, track
+identity resolution and loop-pass capacity. `SongRecordingTests` exercises the real
+recording completion adapter, missing-route refusal and retained WAV recovery, in
+addition to its existing multitrack, punch, latency and loop recording checks.
+Physical Windows input devices and listening remain manual acceptance checks.
