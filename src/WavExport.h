@@ -3,6 +3,7 @@
 #include "ToneEngine.h"
 #include "SessionProject.h"
 #include "TruePeak48k.h"
+#include "SpectralBalance48k.h"
 #include "IntegratedLoudness48k.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cmath>
@@ -33,6 +34,8 @@ struct MasterExportLevels {
     double rms{};
     double truePeak{};
     std::optional<double> integratedLufs;
+    // Energy per octave in four bands, relative to 500 Hz to 4 kHz (SpectralBalance48k), for the mastering assistant.
+    std::optional<std::array<double, SpectralBalance48k::count>> balance;
 };
 
 // Owned sibling staging directory. Only this generated directory is cleaned on
@@ -314,6 +317,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     double peak = 0, squares = 0;
     std::array<TruePeak48k, 2> truePeak;
     IntegratedLoudness48k loudness;
+    SpectralBalance48k balance;
     for(std::int64_t offset=0;offset<total || (offset<tailLimit && quietFor<quietWindow);offset+=block) {
         if(cancelled.load()) {
             error=options.stems ? "Stem export cancelled; no folder published." : "Export cancelled; existing file unchanged.";return false;
@@ -380,6 +384,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
                     truePeak[0].push(l);
                     truePeak[1].push(r);
                     loudness.push(l, r);
+                    balance.push(l, r);
                 }
             }
         }
@@ -411,7 +416,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     }
     if (measureMaster && finiteMaster)
         *masterLevels = MasterExportLevels{peak, std::sqrt(squares / (2.0 * static_cast<double>(std::max<std::int64_t>(1, rendered - latency)))),
-            std::max(truePeak[0].peak(), truePeak[1].peak()), loudness.lufs()};
+            std::max(truePeak[0].peak(), truePeak[1].peak()), loudness.lufs(), balance.levels()};
     error.clear();return true;
 }
 } // namespace alien

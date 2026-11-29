@@ -444,8 +444,8 @@ static void panels() {
     for (auto* child : automation.getChildren()) if (child->getName() == "Automation parameter") parameter = dynamic_cast<juce::ComboBox*>(child);
     require(parameter != nullptr, "the automation editor has a parameter chooser");
     auto texts = [&] { juce::StringArray t; for (int i = 0; i < parameter->getNumItems(); ++i) t.add(parameter->getItemText(i)); return t; };
-    require(texts().contains("Send E (Reverb)") && texts().contains("Send B") && !texts().contains("Send F") && parameter->getNumItems() == 2 + 5,
-            "volume, pan and one send per return, renamed ones with their name");
+    require(texts().contains("Send E (Reverb)") && texts().contains("Send B") && !texts().contains("Send F") && parameter->getNumItems() == 2 + 5 + 8,
+            "volume, pan, one send per return (renamed ones with their name) and the rack's eight macros");
     parameter->setSelectedId(3 + 4, juce::dontSendNotification);
     require(c.deleteReturn(4), "remove return E");
     automation.refresh();

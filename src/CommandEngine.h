@@ -209,6 +209,7 @@ struct EditSongSection { std::uint32_t section{}; std::int64_t start{}, end{}; j
 struct RemoveSongSection { std::uint32_t section{}; };
 // A section and the clips wholly inside it, moved so the section starts at `start`. Everything else in the Song stays.
 struct MoveSongSection { std::uint32_t section{}; std::int64_t start{}; };
+struct CopySongSection { std::uint32_t section{}; std::int64_t start{}; };   // a copy of the section and its clips at `start` (T2-04)
 struct AddSongChord { std::int64_t start{}, end{}; int root{}; ChordType quality{}; std::uint32_t chord{timeline::newId()}; };
 struct EditSongChord { std::uint32_t chord{}; std::int64_t start{}, end{}; int root{}; ChordType quality{}; };
 struct RemoveSongChord { std::uint32_t chord{}; };
@@ -277,14 +278,18 @@ struct SliceRackChannel { int channel{-1}; std::vector<std::int64_t> bounds; };
 // `firstKey` and each next one a key higher, so one channel plays them all from the piano roll or a step's pitch.
 // Each slice plays at its own pitch, and other keys are silent. No bounds plays the sample on every key again.
 struct SetRackChannelKeySlices { int channel{-1}; std::vector<std::int64_t> bounds; int firstKey{rack::stepPitchBaseNote}; };
+// A key zone's keys and root (T2-01 zone editor); the zone keeps its file or slice. Zones stay on keys above the one before.
+struct SetRackChannelKeyZone { int channel{-1}; int zone{-1}; int low{}; int high{}; int root{}; };
+// Takes a key zone away; with none left the channel plays its sample on every key.
+struct RemoveRackChannelKeyZone { int channel{-1}; int zone{-1}; };
 
 
-using Command = std::variant<CreateTrack, DeleteTrack, MoveTrack, RenameTrack, ColorTrack, SetTrackVolume, SetTrackPan, SetTrackMute, SetTrackSolo, CreateClip, DuplicateClip, MakeClipUnique, CreateScene, DuplicateScene, MoveScene, RenameScene, DeleteScene, DeleteClip, PasteClip, PasteLinkedClip, MoveClip, CreateRackPattern, AssignRackClip, RemoveClipAudio, SetMasterVolume, ImportClipAudio, SetTrackSend, SetTrackSendMode, CreateReturn, RenameReturn, DeleteReturn, SetReturnVolume, SetReturnPan, SetReturnMute, CreateBus, RenameBus, DeleteBus, SetBusVolume, SetBusPan, SetBusMute, SetBusSolo, SetTrackOutput, SetSidechain, InsertDevice, RemoveDevice, MoveDevice, SetDeviceBypass, SetTempo, SetTempoChange, MoveTempoChange, RemoveTempoChange, ClearTempoChanges, SetMeterChange, RemoveMeterChange, ClearMeterChanges, AddRackChannel, AddRackSynthChannel, RemoveRackChannel, MoveRackChannel, DuplicateRackChannel, RenameRackChannel, SetRackChannelVolume, SetRackChannelPan, SetRackChannelMute, SetRackChannelSolo, SetRackChannelOutput, SetRackChannelChoke, SetRackStep, SetRackStepValue, FillRackSteps, RotateRackSteps, ReverseRackSteps, RepeatRackSteps, ClearRackSteps, SetRackPatternLength, SetRackSwing, CloneRackPattern, ClearRackPattern, RenameRackPattern, DeleteRackPattern, SetRackChannelSound, SilenceRackChannel, SetRackChannelSynth, SetRackChannelPlugin, PasteRackSteps, SetRackChannelNotes, ImportRackGroove, LoadRackSample, AddSongMarker, MoveSongMarker, RenameSongMarker, ColourSongMarker, RemoveSongMarker, SetSongLoop, MoveSongClips, TrimSongClipStart, TrimSongClipEnd, SlipSongClips, DeleteSongClips, SetSongClipsMuted, SetSongClipGain, SetSongClipFades, SetSongClipFadeIn, SetSongClipFadeOut, SetSongClipFadeShape, RemoveSongClipFades, CrossfadeSongClips, GroupSongClips, UngroupSongClips, LoopSongClips, ReverseSongClips, SplitSongClips, DuplicateSongClips, CopySongClips, AddSongSection, EditSongSection, RemoveSongSection, AddSongChord, EditSongChord, RemoveSongChord, SetSongLength, CompSongTake, ForgetSongTake, SetSongClipWarp, AddSongWarpMarker, MoveSongWarpMarker, RemoveSongWarpMarker, SetAutomationRead, AddAutomationPoint, MoveAutomationPoint, RemoveAutomationPoint, PlaceSongClip, PasteSongClips, SetClipNotes, SetPlacementClipNotes, SliceRackChannel, SetLivePreset, SetLaunchQuantization, SetRackChannelKeySlices, SetStepOn, SetStepPitch, SetStepVelocity, SetTrackSound, ImportSongAudio, SetTrackArmed, SetTrackInput, SetTrackMonitor, NewSongClip, MakeSongClipUnique, SetProjectScale, SetRecordSettings, ClearDrumPad, SetDrumPadSlice, LoadDrumSample, SliceDrumPad, SliceClipToDrumPads, MoveSongSection, UnfreezeTrack, RelinkAudio, SetConvolutionResponse, PlaceHarmonicMidi, FreezeTrack, LoadRackMultisample, SetRackMacro, RenameRackMacro, MapRackMacro, UnmapRackMacro, RecordAudioTakes>;
+using Command = std::variant<CreateTrack, DeleteTrack, MoveTrack, RenameTrack, ColorTrack, SetTrackVolume, SetTrackPan, SetTrackMute, SetTrackSolo, CreateClip, DuplicateClip, MakeClipUnique, CreateScene, DuplicateScene, MoveScene, RenameScene, DeleteScene, DeleteClip, PasteClip, PasteLinkedClip, MoveClip, CreateRackPattern, AssignRackClip, RemoveClipAudio, SetMasterVolume, ImportClipAudio, SetTrackSend, SetTrackSendMode, CreateReturn, RenameReturn, DeleteReturn, SetReturnVolume, SetReturnPan, SetReturnMute, CreateBus, RenameBus, DeleteBus, SetBusVolume, SetBusPan, SetBusMute, SetBusSolo, SetTrackOutput, SetSidechain, InsertDevice, RemoveDevice, MoveDevice, SetDeviceBypass, SetTempo, SetTempoChange, MoveTempoChange, RemoveTempoChange, ClearTempoChanges, SetMeterChange, RemoveMeterChange, ClearMeterChanges, AddRackChannel, AddRackSynthChannel, RemoveRackChannel, MoveRackChannel, DuplicateRackChannel, RenameRackChannel, SetRackChannelVolume, SetRackChannelPan, SetRackChannelMute, SetRackChannelSolo, SetRackChannelOutput, SetRackChannelChoke, SetRackStep, SetRackStepValue, FillRackSteps, RotateRackSteps, ReverseRackSteps, RepeatRackSteps, ClearRackSteps, SetRackPatternLength, SetRackSwing, CloneRackPattern, ClearRackPattern, RenameRackPattern, DeleteRackPattern, SetRackChannelSound, SilenceRackChannel, SetRackChannelSynth, SetRackChannelPlugin, PasteRackSteps, SetRackChannelNotes, ImportRackGroove, LoadRackSample, AddSongMarker, MoveSongMarker, RenameSongMarker, ColourSongMarker, RemoveSongMarker, SetSongLoop, MoveSongClips, TrimSongClipStart, TrimSongClipEnd, SlipSongClips, DeleteSongClips, SetSongClipsMuted, SetSongClipGain, SetSongClipFades, SetSongClipFadeIn, SetSongClipFadeOut, SetSongClipFadeShape, RemoveSongClipFades, CrossfadeSongClips, GroupSongClips, UngroupSongClips, LoopSongClips, ReverseSongClips, SplitSongClips, DuplicateSongClips, CopySongClips, AddSongSection, EditSongSection, RemoveSongSection, AddSongChord, EditSongChord, RemoveSongChord, SetSongLength, CompSongTake, ForgetSongTake, SetSongClipWarp, AddSongWarpMarker, MoveSongWarpMarker, RemoveSongWarpMarker, SetAutomationRead, AddAutomationPoint, MoveAutomationPoint, RemoveAutomationPoint, PlaceSongClip, PasteSongClips, SetClipNotes, SetPlacementClipNotes, SliceRackChannel, SetLivePreset, SetLaunchQuantization, SetRackChannelKeySlices, SetStepOn, SetStepPitch, SetStepVelocity, SetTrackSound, ImportSongAudio, SetTrackArmed, SetTrackInput, SetTrackMonitor, NewSongClip, MakeSongClipUnique, SetProjectScale, SetRecordSettings, ClearDrumPad, SetDrumPadSlice, LoadDrumSample, SliceDrumPad, SliceClipToDrumPads, MoveSongSection, UnfreezeTrack, RelinkAudio, SetConvolutionResponse, PlaceHarmonicMidi, FreezeTrack, LoadRackMultisample, SetRackMacro, RenameRackMacro, MapRackMacro, UnmapRackMacro, SetRackChannelKeyZone, RemoveRackChannelKeyZone, CopySongSection, RecordAudioTakes>;
 
 namespace detail {
 // Indexed like Command's alternatives.
-inline constexpr std::array<const char*, 168> names{"CreateTrack", "DeleteTrack", "MoveTrack", "RenameTrack", "ColorTrack", "SetTrackVolume", "SetTrackPan", "SetTrackMute", "SetTrackSolo", "CreateClip", "DuplicateClip", "MakeClipUnique", "CreateScene", "DuplicateScene", "MoveScene", "RenameScene", "DeleteScene", "DeleteClip", "PasteClip", "PasteLinkedClip", "MoveClip", "CreateRackPattern", "AssignRackClip", "RemoveClipAudio", "SetMasterVolume", "ImportClipAudio", "SetTrackSend", "SetTrackSendMode", "CreateReturn", "RenameReturn", "DeleteReturn", "SetReturnVolume", "SetReturnPan", "SetReturnMute", "CreateBus", "RenameBus", "DeleteBus", "SetBusVolume", "SetBusPan", "SetBusMute", "SetBusSolo", "SetTrackOutput", "SetSidechain", "InsertDevice", "RemoveDevice", "MoveDevice", "SetDeviceBypass", "SetTempo", "SetTempoChange", "MoveTempoChange", "RemoveTempoChange", "ClearTempoChanges", "SetMeterChange", "RemoveMeterChange", "ClearMeterChanges", "AddRackChannel", "AddRackSynthChannel", "RemoveRackChannel", "MoveRackChannel", "DuplicateRackChannel", "RenameRackChannel", "SetRackChannelVolume", "SetRackChannelPan", "SetRackChannelMute", "SetRackChannelSolo", "SetRackChannelOutput", "SetRackChannelChoke", "SetRackStep", "SetRackStepValue", "FillRackSteps", "RotateRackSteps", "ReverseRackSteps", "RepeatRackSteps", "ClearRackSteps", "SetRackPatternLength", "SetRackSwing", "CloneRackPattern", "ClearRackPattern", "RenameRackPattern", "DeleteRackPattern", "SetRackChannelSound", "SilenceRackChannel", "SetRackChannelSynth", "SetRackChannelPlugin", "PasteRackSteps", "SetRackChannelNotes", "ImportRackGroove", "LoadRackSample", "AddSongMarker", "MoveSongMarker", "RenameSongMarker", "ColourSongMarker", "RemoveSongMarker", "SetSongLoop", "MoveSongClips", "TrimSongClipStart", "TrimSongClipEnd", "SlipSongClips", "DeleteSongClips", "SetSongClipsMuted", "SetSongClipGain", "SetSongClipFades", "SetSongClipFadeIn", "SetSongClipFadeOut", "SetSongClipFadeShape", "RemoveSongClipFades", "CrossfadeSongClips", "GroupSongClips", "UngroupSongClips", "LoopSongClips", "ReverseSongClips", "SplitSongClips", "DuplicateSongClips", "CopySongClips", "AddSongSection", "EditSongSection", "RemoveSongSection", "AddSongChord", "EditSongChord", "RemoveSongChord", "SetSongLength", "CompSongTake", "ForgetSongTake", "SetSongClipWarp", "AddSongWarpMarker", "MoveSongWarpMarker", "RemoveSongWarpMarker", "SetAutomationRead", "AddAutomationPoint", "MoveAutomationPoint", "RemoveAutomationPoint", "PlaceSongClip", "PasteSongClips", "SetClipNotes", "SetPlacementClipNotes", "SliceRackChannel", "SetLivePreset", "SetLaunchQuantization", "SetRackChannelKeySlices", "SetStepOn", "SetStepPitch", "SetStepVelocity", "SetTrackSound", "ImportSongAudio", "SetTrackArmed", "SetTrackInput", "SetTrackMonitor", "NewSongClip", "MakeSongClipUnique", "SetProjectScale", "SetRecordSettings", "ClearDrumPad", "SetDrumPadSlice", "LoadDrumSample", "SliceDrumPad", "SliceClipToDrumPads", "MoveSongSection", "UnfreezeTrack", "RelinkAudio", "SetConvolutionResponse", "PlaceHarmonicMidi", "FreezeTrack", "LoadRackMultisample", "SetRackMacro", "RenameRackMacro", "MapRackMacro", "UnmapRackMacro", "RecordAudioTakes"};
-inline constexpr std::array<const char*, 168> labels{"Add track", "Delete track", "Move track", "Rename track", "Colour track", "Set track volume", "Set track pan", "Set track mute", "Set track solo", "Create MIDI clip", "Duplicate clip", "Make clip independent", "Add scene", "Duplicate scene", "Move scene", "Rename scene", "Delete scene", "Clear clip", "Paste clip", "Paste linked clip", "Move clip", "New pattern", "Assign rack clip", "Remove audio", "Set master volume", "Import audio", "Set send level", "Set send mode", "Add return", "Rename return", "Remove return", "Set return volume", "Set return pan", "Set return mute", "Add bus", "Rename bus", "Delete bus", "Set bus volume", "Set bus pan", "Set bus mute", "Set bus solo", "Set track output", "Set sidechain", "Insert device", "Remove device", "Move device", "Set device bypass", "Change tempo", "Tempo change", "Move tempo change", "Remove tempo change", "Remove tempo changes", "Time signature change", "Remove time signature change", "Remove time signature changes", "Add channel", "Add synth channel", "Delete channel", "Move channel", "Duplicate channel", "Rename channel", "Change channel volume", "Change channel pan", "Mute channel", "Solo channel", "Route channel", "Change choke group", "Edit step", "Edit step", "Edit channel steps", "Edit channel steps", "Edit channel steps", "Edit channel steps", "Clear channel", "Change pattern length", "Change swing", "Clone pattern", "Clear pattern", "Rename pattern", "Delete pattern", "Change channel sound", "Silence channel", "Change channel instrument", "Change channel instrument", "Paste steps", "Edit channel notes", "Import drum groove", "Load channel sample", "Add marker", "Move marker", "Rename marker", "Colour marker", "Delete marker", "Set loop", "Move clips", "Trim clip start", "Resize clip", "Slip clips", "Delete clips", "Mute clips", "Set clip gain", "Fade clips", "Fade in", "Fade out", "Fade shape", "Remove fades", "Crossfade clips", "Group clips", "Ungroup clips", "Loop clip source", "Reverse clips", "Split", "Duplicate", "Copy clips", "Add Song section", "Edit Song section", "Delete Song section", "Add Song chord", "Edit Song chord", "Delete Song chord", "Change song length", "Comp recording take", "Forget recording take", "Set warp markers", "Add warp marker", "Move warp marker", "Remove warp marker", "Set automation read", "Add automation point", "Move automation point", "Remove automation point", "Place Song clip", "Paste", "Edit notes", "Edit notes", "Slice channel", "Change live sound", "Change launch timing", "Slices on keys", "Toggle step", "Change step pitch", "Change step velocity", "Change track sound", "Import sample to Song", "Arm track", "Change track input", "Change input monitoring", "New clip", "Make placement unique", "Set project key and scale", "Change recording settings", "Clear drum pad", "Edit drum slice", "Load drum sample", "Slice sample to pads", "Slice sample to 8 pads", "Move section and clips", "Unfreeze track", "Relink audio", "Change convolution response", "Create harmonic MIDI clip", "Freeze track", "Load multisample", "Move macro", "Rename macro", "Map macro", "Unmap macro", "Record take"};
+inline constexpr std::array<const char*, 171> names{"CreateTrack", "DeleteTrack", "MoveTrack", "RenameTrack", "ColorTrack", "SetTrackVolume", "SetTrackPan", "SetTrackMute", "SetTrackSolo", "CreateClip", "DuplicateClip", "MakeClipUnique", "CreateScene", "DuplicateScene", "MoveScene", "RenameScene", "DeleteScene", "DeleteClip", "PasteClip", "PasteLinkedClip", "MoveClip", "CreateRackPattern", "AssignRackClip", "RemoveClipAudio", "SetMasterVolume", "ImportClipAudio", "SetTrackSend", "SetTrackSendMode", "CreateReturn", "RenameReturn", "DeleteReturn", "SetReturnVolume", "SetReturnPan", "SetReturnMute", "CreateBus", "RenameBus", "DeleteBus", "SetBusVolume", "SetBusPan", "SetBusMute", "SetBusSolo", "SetTrackOutput", "SetSidechain", "InsertDevice", "RemoveDevice", "MoveDevice", "SetDeviceBypass", "SetTempo", "SetTempoChange", "MoveTempoChange", "RemoveTempoChange", "ClearTempoChanges", "SetMeterChange", "RemoveMeterChange", "ClearMeterChanges", "AddRackChannel", "AddRackSynthChannel", "RemoveRackChannel", "MoveRackChannel", "DuplicateRackChannel", "RenameRackChannel", "SetRackChannelVolume", "SetRackChannelPan", "SetRackChannelMute", "SetRackChannelSolo", "SetRackChannelOutput", "SetRackChannelChoke", "SetRackStep", "SetRackStepValue", "FillRackSteps", "RotateRackSteps", "ReverseRackSteps", "RepeatRackSteps", "ClearRackSteps", "SetRackPatternLength", "SetRackSwing", "CloneRackPattern", "ClearRackPattern", "RenameRackPattern", "DeleteRackPattern", "SetRackChannelSound", "SilenceRackChannel", "SetRackChannelSynth", "SetRackChannelPlugin", "PasteRackSteps", "SetRackChannelNotes", "ImportRackGroove", "LoadRackSample", "AddSongMarker", "MoveSongMarker", "RenameSongMarker", "ColourSongMarker", "RemoveSongMarker", "SetSongLoop", "MoveSongClips", "TrimSongClipStart", "TrimSongClipEnd", "SlipSongClips", "DeleteSongClips", "SetSongClipsMuted", "SetSongClipGain", "SetSongClipFades", "SetSongClipFadeIn", "SetSongClipFadeOut", "SetSongClipFadeShape", "RemoveSongClipFades", "CrossfadeSongClips", "GroupSongClips", "UngroupSongClips", "LoopSongClips", "ReverseSongClips", "SplitSongClips", "DuplicateSongClips", "CopySongClips", "AddSongSection", "EditSongSection", "RemoveSongSection", "AddSongChord", "EditSongChord", "RemoveSongChord", "SetSongLength", "CompSongTake", "ForgetSongTake", "SetSongClipWarp", "AddSongWarpMarker", "MoveSongWarpMarker", "RemoveSongWarpMarker", "SetAutomationRead", "AddAutomationPoint", "MoveAutomationPoint", "RemoveAutomationPoint", "PlaceSongClip", "PasteSongClips", "SetClipNotes", "SetPlacementClipNotes", "SliceRackChannel", "SetLivePreset", "SetLaunchQuantization", "SetRackChannelKeySlices", "SetStepOn", "SetStepPitch", "SetStepVelocity", "SetTrackSound", "ImportSongAudio", "SetTrackArmed", "SetTrackInput", "SetTrackMonitor", "NewSongClip", "MakeSongClipUnique", "SetProjectScale", "SetRecordSettings", "ClearDrumPad", "SetDrumPadSlice", "LoadDrumSample", "SliceDrumPad", "SliceClipToDrumPads", "MoveSongSection", "UnfreezeTrack", "RelinkAudio", "SetConvolutionResponse", "PlaceHarmonicMidi", "FreezeTrack", "LoadRackMultisample", "SetRackMacro", "RenameRackMacro", "MapRackMacro", "UnmapRackMacro", "SetRackChannelKeyZone", "RemoveRackChannelKeyZone", "CopySongSection", "RecordAudioTakes"};
+inline constexpr std::array<const char*, 171> labels{"Add track", "Delete track", "Move track", "Rename track", "Colour track", "Set track volume", "Set track pan", "Set track mute", "Set track solo", "Create MIDI clip", "Duplicate clip", "Make clip independent", "Add scene", "Duplicate scene", "Move scene", "Rename scene", "Delete scene", "Clear clip", "Paste clip", "Paste linked clip", "Move clip", "New pattern", "Assign rack clip", "Remove audio", "Set master volume", "Import audio", "Set send level", "Set send mode", "Add return", "Rename return", "Remove return", "Set return volume", "Set return pan", "Set return mute", "Add bus", "Rename bus", "Delete bus", "Set bus volume", "Set bus pan", "Set bus mute", "Set bus solo", "Set track output", "Set sidechain", "Insert device", "Remove device", "Move device", "Set device bypass", "Change tempo", "Tempo change", "Move tempo change", "Remove tempo change", "Remove tempo changes", "Time signature change", "Remove time signature change", "Remove time signature changes", "Add channel", "Add synth channel", "Delete channel", "Move channel", "Duplicate channel", "Rename channel", "Change channel volume", "Change channel pan", "Mute channel", "Solo channel", "Route channel", "Change choke group", "Edit step", "Edit step", "Edit channel steps", "Edit channel steps", "Edit channel steps", "Edit channel steps", "Clear channel", "Change pattern length", "Change swing", "Clone pattern", "Clear pattern", "Rename pattern", "Delete pattern", "Change channel sound", "Silence channel", "Change channel instrument", "Change channel instrument", "Paste steps", "Edit channel notes", "Import drum groove", "Load channel sample", "Add marker", "Move marker", "Rename marker", "Colour marker", "Delete marker", "Set loop", "Move clips", "Trim clip start", "Resize clip", "Slip clips", "Delete clips", "Mute clips", "Set clip gain", "Fade clips", "Fade in", "Fade out", "Fade shape", "Remove fades", "Crossfade clips", "Group clips", "Ungroup clips", "Loop clip source", "Reverse clips", "Split", "Duplicate", "Copy clips", "Add Song section", "Edit Song section", "Delete Song section", "Add Song chord", "Edit Song chord", "Delete Song chord", "Change song length", "Comp recording take", "Forget recording take", "Set warp markers", "Add warp marker", "Move warp marker", "Remove warp marker", "Set automation read", "Add automation point", "Move automation point", "Remove automation point", "Place Song clip", "Paste", "Edit notes", "Edit notes", "Slice channel", "Change live sound", "Change launch timing", "Slices on keys", "Toggle step", "Change step pitch", "Change step velocity", "Change track sound", "Import sample to Song", "Arm track", "Change track input", "Change input monitoring", "New clip", "Make placement unique", "Set project key and scale", "Change recording settings", "Clear drum pad", "Edit drum slice", "Load drum sample", "Slice sample to pads", "Slice sample to 8 pads", "Move section and clips", "Unfreeze track", "Relink audio", "Change convolution response", "Create harmonic MIDI clip", "Freeze track", "Load multisample", "Move macro", "Rename macro", "Map macro", "Unmap macro", "Edit key zone", "Remove key zone", "Copy section and clips", "Record take"};
 static_assert(names.size() == std::variant_size_v<Command> && labels.size() == names.size());
 
 // SetSongClipFadeShape's "edge" argument.
@@ -299,18 +304,7 @@ inline std::optional<timeline::FadeEdge> fadeEdgeNamed(const juce::String& name)
 }
 
 // The name the controller stores for `name` (it trims and caps track names).
-inline juce::String trackName(const juce::String& name) { return name.trim().substring(0, 64); }
-
-// The document side of ProjectController::moveTrack(track, +-1).
-inline void swapTracks(ProjectDocument& d, int a, int b) {
-    d.timeline.tracksSwapped(a, b);
-    d.channelRack.tracksSwapped(a, b);
-    d.sidechainTracksSwapped(a, b);
-    std::swap(d.tracks[static_cast<std::size_t>(a)], d.tracks[static_cast<std::size_t>(b)]);
-    for (auto& scene : d.cells) std::swap(scene[static_cast<std::size_t>(a)], scene[static_cast<std::size_t>(b)]);
-    if (d.selectedTrack == a) d.selectedTrack = b;
-    else if (d.selectedTrack == b) d.selectedTrack = a;
-}
+inline juce::String trackName(const juce::String& name) { return track_structure::name(name); }
 
 inline juce::String trackTitle(const ProjectDocument& d, int track) {
     return "track " + juce::String(track + 1) + " \"" + d.tracks[static_cast<std::size_t>(track)].name + "\"";
@@ -476,6 +470,8 @@ inline std::optional<rack_channel::Edit> rackChannelEdit(const Command& command)
     if (const auto* c = std::get_if<LoadRackMultisample>(&command)) { e.kind = Kind::multisample; e.channel = c->channel; e.files = c->paths; e.text = c->name; return e; }
     if (const auto* c = std::get_if<SliceRackChannel>(&command)) { e.kind = Kind::slice; e.channel = c->channel; e.bounds = c->bounds; return e; }
     if (const auto* c = std::get_if<SetRackChannelKeySlices>(&command)) { e.kind = Kind::keys; e.channel = c->channel; e.bounds = c->bounds; e.value = c->firstKey; return e; }
+    if (const auto* c = std::get_if<SetRackChannelKeyZone>(&command)) { e.kind = Kind::zone; e.channel = c->channel; e.zone = c->zone; e.low = c->low; e.high = c->high; e.root = c->root; return e; }
+    if (const auto* c = std::get_if<RemoveRackChannelKeyZone>(&command)) { e.kind = Kind::removeZone; e.channel = c->channel; e.zone = c->zone; return e; }
     return std::nullopt;
 }
 
@@ -511,6 +507,7 @@ inline std::optional<song_clip::Edit> songClipEdit(const Command& command) {
     if (const auto* c = std::get_if<PlaceSongClip>(&command)) { e.kind = Kind::place; e.row = c->row; e.source = c->source; e.ticks = c->start; e.length = c->length; return e; }
     if (const auto* c = std::get_if<PasteSongClips>(&command)) { e.kind = Kind::paste; e.pasted = c->clips; e.ticks = c->at; e.lanes = c->lanes; return e; }
     if (const auto* c = std::get_if<MoveSongSection>(&command)) { e.kind = Kind::moveSection; e.section = c->section; e.ticks = c->start; return e; }
+    if (const auto* c = std::get_if<CopySongSection>(&command)) { e.kind = Kind::copySection; e.section = c->section; e.ticks = c->start; return e; }
     return std::nullopt;
 }
 
@@ -570,6 +567,15 @@ inline std::optional<rack_pattern::Edit> rackPatternEdit(const Command& command)
     return std::nullopt;
 }
 
+inline std::optional<track_structure::Edit> trackStructureEdit(const Command& command) {
+    using Kind = track_structure::Kind;
+    if (std::holds_alternative<CreateTrack>(command)) return track_structure::Edit{Kind::create};
+    if (const auto* c = std::get_if<DeleteTrack>(&command)) return track_structure::Edit{Kind::remove,c->track};
+    if (const auto* c = std::get_if<MoveTrack>(&command)) return track_structure::Edit{Kind::move,c->track,c->to};
+    if (const auto* c = std::get_if<RenameTrack>(&command)) return track_structure::Edit{Kind::rename,c->track,-1,c->name};
+    if (const auto* c = std::get_if<ColorTrack>(&command)) return track_structure::Edit{Kind::colour,c->track,-1,{},c->colour};
+    return std::nullopt;
+}
 inline std::optional<scene_edit::Edit> sceneEdit(const Command& command) {
     using Kind = scene_edit::Kind;
     if (std::holds_alternative<CreateScene>(command)) return scene_edit::Edit{Kind::create};
@@ -602,22 +608,7 @@ inline juce::String refusal(const ProjectDocument& d, const Command& command, co
         return t >= 0 && t < d.trackCount() ? juce::String{}
             : "There is no track " + juce::String(t + 1) + " (the project has " + juce::String(d.trackCount()) + ").";
     };
-    if (std::holds_alternative<CreateTrack>(command)) {
-        if (!d.trackRegistry.canAllocate()) return "The project cannot allocate another track identity.";
-        return d.canAddTrack() ? juce::String{} : "The project already has the most tracks allowed (" + juce::String(maxSessionTracks) + ").";
-    }
-    if (const auto* c = std::get_if<DeleteTrack>(&command)) {
-        if (const auto why = track(c->track); why.isNotEmpty()) return why;
-        return d.trackCount() > 1 ? juce::String{} : "The last track cannot be deleted.";
-    }
-    if (const auto* c = std::get_if<MoveTrack>(&command)) {
-        if (const auto why = track(c->track); why.isNotEmpty()) return why;
-        return track(c->to);
-    }
-    if (const auto* c = std::get_if<RenameTrack>(&command)) {
-        if (const auto why = track(c->track); why.isNotEmpty()) return why;
-        return detail::trackName(c->name).isNotEmpty() ? juce::String{} : "A track name cannot be blank.";
-    }
+    if (const auto edit = trackStructureEdit(command)) return track_structure::refusal(d,*edit);
     if (const auto edit = returnEdit(command)) return return_edit::refusal(d, *edit);
     auto send = [&](int t, int slot) -> juce::String {
         if (const auto why = track(t); why.isNotEmpty()) return why;
@@ -724,10 +715,7 @@ inline juce::String refusal(const ProjectDocument& d, const Command& command, co
     }
     if (const auto* c = std::get_if<SetTrackMute>(&command)) return track(c->track);
     if (const auto* c = std::get_if<SetTrackSolo>(&command)) return track(c->track);
-    const auto& c = std::get<ColorTrack>(command);
-    if (const auto why = track(c.track); why.isNotEmpty()) return why;
-    return c.colour >= 0 && c.colour < ProjectController::trackColourCount ? juce::String{}
-        : "Track colours are numbered 0 to " + juce::String(ProjectController::trackColourCount - 1) + ".";
+    return "That command has no validation adapter.";
 }
 
 // One line saying what `command` does to `d` (call before applying it).
@@ -766,12 +754,19 @@ inline juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::keys:
             return edit->bounds.empty() ? "Play " + channel + "'s sample on every key"
                                         : "Put " + juce::String(static_cast<int>(edit->bounds.size()) - 1) + " slices of " + channel + " on keys from note " + juce::String(edit->value);
+        case Kind::zone: {
+            const auto note = [](int n) { return n >= 0 && n <= 127 ? juce::MidiMessage::getMidiNoteName(n, true, true, 4) : "note " + juce::String(n); };
+            return "Put key zone " + juce::String(edit->zone + 1) + " of " + channel + " on " + note(edit->low) + " to " + note(edit->high) + ", root " + note(edit->root);
+        }
+        case Kind::removeZone: return "Remove key zone " + juce::String(edit->zone + 1) + " of " + channel;
         case Kind::add: case Kind::addSynth: break;
         }
     }
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
-        const auto lane = r.isPlugin()
+        const auto lane = r.isMacro()
+            ? "the automation of macro " + juce::String(r.macro + 1) + " of " + detail::rackTitle(d, r.stage, r.rack)
+            : r.isPlugin()
             ? "the automation of plugin " + juce::String(static_cast<juce::uint64>(r.plugin.instance)) + "'s parameter \"" + juce::String::fromUTF8(r.plugin.parameterId.c_str()) + "\""
             : "the " + juce::String(automation_edit::parameterName(r.parameter)) + " automation of " + detail::trackTitle(d, r.track);
         const auto point = [](const automation::Point& p) {
@@ -858,6 +853,11 @@ inline juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::moveSection: {
             const auto* section = d.timeline.findSection(edit->section);
             return "Move " + (section != nullptr ? "the section \"" + juce::String::fromUTF8(section->name.c_str()) + "\"" : "section " + juce::String(static_cast<juce::int64>(edit->section)))
+                 + " and the clips inside it to tick " + ticks;
+        }
+        case Kind::copySection: {
+            const auto* section = d.timeline.findSection(edit->section);
+            return "Copy " + (section != nullptr ? "the section \"" + juce::String::fromUTF8(section->name.c_str()) + "\"" : "section " + juce::String(static_cast<juce::int64>(edit->section)))
                  + " and the clips inside it to tick " + ticks;
         }
         case Kind::paste: {
@@ -1093,24 +1093,8 @@ inline juce::String applyTo(ProjectDocument& d, const Command& command, const cl
     if (const auto* c = std::get_if<DeleteClip>(&command)) return session_clip::remove(d, c->track, c->scene) ? juce::String{} : "The Session clip could not be deleted.";
     if (const auto edit = sceneEdit(command)) return scene_edit::apply(d, *edit);
     if(const auto edit=midiEdit(command)) return midi_clip::apply(d,*edit)?juce::String{}:"The MIDI clip edit could not be applied.";
-    if (std::holds_alternative<CreateTrack>(command)) {
-        d.tracks.push_back({d.nextTrackName(), {}, d.nextTrackColour()});
-        for (auto& scene : d.cells) scene.emplace_back();
-    } else if (const auto* c = std::get_if<DeleteTrack>(&command)) {
-        d.timeline.trackDeleted(c->track);
-        d.channelRack.trackDeleted(c->track);
-        d.sidechainTrackDeleted(c->track);
-        d.tracks.erase(d.tracks.begin() + c->track);
-        for (auto& scene : d.cells) scene.erase(scene.begin() + c->track);
-        d.prune();
-        if (d.selectedTrack > c->track) --d.selectedTrack;
-        d.clampSelection();
-    } else if (const auto* c = std::get_if<MoveTrack>(&command)) {
-        const int step = c->to > c->track ? 1 : -1;
-        for (int t = c->track; t != c->to; t += step) detail::swapTracks(d, t, t + step);
-    } else if (const auto* c = std::get_if<RenameTrack>(&command)) {
-        d.tracks[static_cast<std::size_t>(c->track)].name = detail::trackName(c->name);
-    } else if (const auto* c = std::get_if<SetTrackVolume>(&command)) {
+    if (const auto edit = trackStructureEdit(command)) return track_structure::apply(d,*edit);
+    if (const auto* c = std::get_if<SetTrackVolume>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].settings.gain = static_cast<float>(c->gain);
     } else if (const auto* c = std::get_if<SetTrackPan>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].settings.pan = static_cast<float>(c->pan);
@@ -1118,10 +1102,7 @@ inline juce::String applyTo(ProjectDocument& d, const Command& command, const cl
         d.tracks[static_cast<std::size_t>(c->track)].settings.mute = c->muted;
     } else if (const auto* c = std::get_if<SetTrackSolo>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].settings.solo = c->soloed;
-    } else {
-        const auto& colour = std::get<ColorTrack>(command);
-        d.tracks[static_cast<std::size_t>(colour.track)].colour = colour.colour;
-    }
+    } else return "That command has no document adapter.";
     if (!d.synchronizeTrackRegistry()) return "The project cannot resolve its track identities.";
     return {};
 }
@@ -1179,6 +1160,12 @@ inline juce::var arguments(const Command& command) {
         object->setProperty("firstKey", c->firstKey);
         return result;
     }
+    if (const auto* c = std::get_if<SetRackChannelKeyZone>(&command)) {
+        object->setProperty("channel", c->channel); object->setProperty("zone", c->zone);
+        object->setProperty("low", c->low); object->setProperty("high", c->high); object->setProperty("root", c->root);
+        return result;
+    }
+    if (const auto* c = std::get_if<RemoveRackChannelKeyZone>(&command)) { object->setProperty("channel", c->channel); object->setProperty("zone", c->zone); return result; }
     if (const auto* c = std::get_if<ImportRackGroove>(&command)) { object->setProperty("name", c->name); return result; }
     if (const auto* c = std::get_if<LoadRackSample>(&command)) { object->setProperty("channel", c->channel); object->setProperty("path", c->path); object->setProperty("name", c->name); return result; }
     if (const auto* c = std::get_if<LoadRackMultisample>(&command)) {
@@ -1210,7 +1197,9 @@ inline juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetSongLength>(&command)) { object->setProperty("bars", c->bars); return result; }
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
-        if (r.isPlugin()) {
+        if (r.isMacro()) {
+            object->setProperty("stage", detail::stageName(r.stage)); object->setProperty("rack", r.rack); object->setProperty("macro", r.macro);
+        } else if (r.isPlugin()) {
             object->setProperty("instance", juce::String(static_cast<juce::uint64>(r.plugin.instance)));
             object->setProperty("parameterId", juce::String::fromUTF8(r.plugin.parameterId.c_str()));
         } else { object->setProperty("track", r.track); object->setProperty("parameter", juce::String(automation_edit::parameterName(r.parameter))); }
@@ -1230,7 +1219,7 @@ inline juce::var arguments(const Command& command) {
     if (const auto edit = songClipEdit(command)) {
         using Kind = song_clip::Kind;
         const auto id = [](std::uint32_t v) { return juce::var(static_cast<juce::int64>(v)); };
-        if (edit->kind == Kind::moveSection) {
+        if (edit->kind == Kind::moveSection || edit->kind == Kind::copySection) {
             object->setProperty("section", id(edit->section)); object->setProperty("start", static_cast<juce::int64>(edit->ticks));
             return result;
         }
@@ -1451,7 +1440,7 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
     if (index == 143) { error = "ImportSongAudio takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
-    static const std::array<juce::StringArray, 168> allowed{
+    static const std::array<juce::StringArray, 171> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
         juce::StringArray{"track", "name"}, juce::StringArray{"track", "colour"},
         juce::StringArray{"track", "gain"}, juce::StringArray{"track", "pan"},
@@ -1473,8 +1462,8 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         {"clips", "tick"}, {"clips"}, {"clips", "ticks", "lanes"},
         {"start", "end", "name", "colour"}, {"section", "start", "end", "name", "colour"}, {"section"}, {"start", "end", "root", "quality"}, {"chord", "start", "end", "root", "quality"}, {"chord"}, {"bars"}, {"take", "start", "end"}, {"take"},
         {"clip", "markers"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
-        {"track", "parameter", "instance", "parameterId", "enabled"}, {"track", "parameter", "instance", "parameterId", "tick", "value", "curve"},
-        {"track", "parameter", "instance", "parameterId", "from", "tick", "value", "curve"}, {"track", "parameter", "instance", "parameterId", "tick"},
+        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick", "value", "curve"},
+        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "from", "tick", "value", "curve"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick"},
         {"row", "source", "start", "length"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{"channel", "bounds"}, juce::StringArray{"preset"}, juce::StringArray{"steps"}, juce::StringArray{"channel", "bounds", "firstKey"},
         juce::StringArray{"step", "on"}, juce::StringArray{"step", "pitch"}, juce::StringArray{"step", "velocity"},
         juce::StringArray{"track", "preset", "drumKit"}, juce::StringArray{},
@@ -1484,7 +1473,8 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         juce::StringArray{"track", "pad"}, juce::StringArray{"track", "pad", "start", "end"}, juce::StringArray{}, juce::StringArray{"track", "pad", "bounds"},
         juce::StringArray{"track", "scene"}, juce::StringArray{"section", "start"}, juce::StringArray{"track"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{},
         juce::StringArray{"stage", "rack", "macro", "value"}, juce::StringArray{"stage", "rack", "macro", "name"},
-        juce::StringArray{"stage", "rack", "macro", "instance", "parameter", "from", "to"}, juce::StringArray{"stage", "rack", "macro", "instance", "parameter"}, juce::StringArray{}
+        juce::StringArray{"stage", "rack", "macro", "instance", "parameter", "from", "to"}, juce::StringArray{"stage", "rack", "macro", "instance", "parameter"},
+        juce::StringArray{"channel", "zone", "low", "high", "root"}, juce::StringArray{"channel", "zone"}, juce::StringArray{"section", "start"}, juce::StringArray{}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::names.size(), "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -1545,10 +1535,21 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         }
         return ok ? static_cast<std::uint32_t>(value) : std::uint32_t{};
     };
-    // An automation lane: "track" and "parameter" (volume, pan, sendA to sendH), or a plugin's "instance" (a decimal
-    // string, as arguments() writes it) and "parameterId".
+    // An automation lane: "track" and "parameter" (volume, pan, sendA to sendH), a plugin's "instance" (a decimal
+    // string, as arguments() writes it) and "parameterId", or a rack macro's "stage", "rack" and "macro" (0 to 7).
     auto automationLane = [&] {
         automation_edit::LaneRef lane;
+        if (object != nullptr && (object->hasProperty("stage") || object->hasProperty("rack") || object->hasProperty("macro"))) {
+            if (ok && (object->hasProperty("track") || object->hasProperty("parameter") || object->hasProperty("instance") || object->hasProperty("parameterId"))) {
+                error = commandName + " takes a macro's stage, rack and macro, not a track or plugin lane as well."; ok = false; return lane;
+            }
+            const auto stageText = text("stage"); lane.rack = integer("rack"); lane.macro = integer("macro");
+            if (!ok) return lane;
+            if (const auto stage = detail::stageNamed(stageText)) lane.stage = *stage;
+            else { error = commandName + " needs a \"stage\" of track, bus, return or master."; ok = false; }
+            if (ok && lane.macro < 0) { error = commandName + " needs \"macro\" to be 0 to 7."; ok = false; }
+            return lane;
+        }
         const bool plugin = object != nullptr && (object->hasProperty("instance") || object->hasProperty("parameterId"));
         if (plugin) {
             if (ok && (object->hasProperty("track") || object->hasProperty("parameter"))) {
@@ -1769,6 +1770,12 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
             if (ok) command = MapRackMacro{*stage, rack, macro, instance, parameter, from, to};
             break;
         }
+        case 167: {
+            const int channel = integer("channel"); const int zone = integer("zone"); const int low = integer("low"); const int high = integer("high");
+            command = SetRackChannelKeyZone{channel, zone, low, high, integer("root")}; break;
+        }
+        case 168: { const int channel = integer("channel"); command = RemoveRackChannelKeyZone{channel, integer("zone")}; break; }
+        case 169: { const auto id = marker("section"); command = CopySongSection{id, wide("start")}; break; }
         case 151: { const int track = integer("track"); command = ClearDrumPad{track, integer("pad")}; break; }
         case 152: { const int track = integer("track"); const int pad = integer("pad"); const int start = integer("start"); command = SetDrumPadSlice{track, pad, start, integer("end")}; break; }
         case 154: {
@@ -2139,20 +2146,12 @@ private:
         if (const auto edit = sceneEdit(command)) return controller.applySceneCommand(*edit);
         if (const auto* c = std::get_if<DeleteClip>(&command)) return controller.applyDeleteClipCommand(c->track, c->scene);
         if(const auto edit=midiEdit(command)) return controller.applyMidiClipCommand(*edit);
-        if (std::holds_alternative<CreateTrack>(command)) return controller.addTrack();
-        if (const auto* c = std::get_if<DeleteTrack>(&command)) return controller.deleteTrack(c->track);
-        if (const auto* c = std::get_if<MoveTrack>(&command)) {
-            const int step = c->to > c->track ? 1 : -1;
-            for (int t = c->track; t != c->to; t += step) if (!controller.moveTrack(t, step)) return false;
-            return true;
-        }
-        if (const auto* c = std::get_if<RenameTrack>(&command)) return controller.renameTrack(c->track, c->name);
+        if (const auto edit = trackStructureEdit(command)) return controller.applyTrackStructureCommand(*edit);
         if (const auto* c = std::get_if<SetTrackVolume>(&command)) return controller.setTrackVolume(c->track, c->gain);
         if (const auto* c = std::get_if<SetTrackPan>(&command)) return controller.setTrackPan(c->track, c->pan);
         if (const auto* c = std::get_if<SetTrackMute>(&command)) return controller.setTrackMute(c->track, c->muted);
         if (const auto* c = std::get_if<SetTrackSolo>(&command)) return controller.setTrackSolo(c->track, c->soloed);
-        const auto& c = std::get<ColorTrack>(command);
-        return controller.setTrackColour(c.track, c.colour);
+        return false;
     }
 
     ProjectController& controller;

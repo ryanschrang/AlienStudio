@@ -168,6 +168,7 @@ public:
         pluginPanel.onAdd = [this](bool instrument, int choice) { addPlugin(instrument,choice); };
         pluginPanel.onAction = [this](int op,int slot) { pluginAction(op,slot); };
         pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
+        pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
         pluginPanel.onPresets = [this](int slot) { showPluginPresets(slot); };
         pluginPanel.onMacroValue = [this](int macro, double value, const juce::String& gesture) { setMacro(macro, value, gesture); };
         pluginPanel.onMacroMenu = [this](int macro) { showMacroMenu(macro); };
@@ -1571,7 +1572,9 @@ private:
                     safe->exportWav(chooser.getResult().getNonexistentChildFile("Alien Studio stems", "", false), from, to, true);
             });
     }
-    void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false) {
+    // `analyse` (T2-03, FINISH-02): the mastering assistant's render. The Song is rendered with Master FX left out, to a
+    // temporary file, and what it measures sets a mastering chain on Master FX instead of being reported.
+    void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false) {
         if (projectBusy || controller.isBusy()) return;
         snapshotPlugins();
         auto song = controller.captureArrangement();
@@ -1586,29 +1589,34 @@ private:
         auto renderHost = std::make_shared<alien::PluginHost>(*renderEngine->plugins, hostLogFile());
         auto exportRacks=pluginStates();
         for(std::size_t t=0;t<exportRacks.size();++t)if(controller.isTrackFrozen(static_cast<int>(t)))exportRacks[t]={};
-        { auto errors=renderHost->restore(exportRacks,stems ? alien::PluginRackState{} : controller.document().masterPlugins,controller.returnRacks(),controller.busRacks(),48000);
+        const bool withMaster = !stems && !analyse;
+        { auto errors=renderHost->restore(exportRacks,withMaster ? controller.document().masterPlugins : alien::PluginRackState{},controller.returnRacks(),controller.busRacks(),48000);
           errors+=renderHost->restoreRackChannels(controller.rackPlugins(),48000);
           for (const auto& [rack, state] : documentRacks())   // the render's plugins follow the macros too
-              if (!(stems && rack == alien::PluginRuntime::masterIndex)) renderHost->applyMacros(rack, state);
+              if (withMaster || rack != alien::PluginRuntime::masterIndex) renderHost->applyMacros(rack, state);
 
-          if(errors.isNotEmpty()){ timelineView.setStatus("Export stopped: " + errors);return; } }
+          if(errors.isNotEmpty()){ timelineView.setStatus((analyse ? "Analysis stopped: " : "Export stopped: ") + errors);return; } }
         auto assets = controller.document();
         alien::DrumSamplePointers drums{};
         for (int t = 0; t < assets.trackCount(); ++t) for (int p = 0; p < alien::drumPadCount; ++p) drums[t][p] = assets.tracks[t].drumAssets[p].get();
         exportCancellation = std::make_shared<std::atomic<bool>>(false); auto cancel = exportCancellation;
-        setProjectBusy(true); timelineView.setExporting(true); timelineView.setStatus(stems ? "Exporting stems. Click Cancel export to stop." : "Exporting WAV. Click Cancel export to stop.");
+        setProjectBusy(true); timelineView.setExporting(true);
+        timelineView.setStatus(analyse ? "Listening to the mix before Master FX. Click Cancel export to stop."
+                               : stems ? "Exporting stems. Click Cancel export to stop." : "Exporting WAV. Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
         // The engine and host are handed to the message thread when the render ends, so the plugins are destroyed there (plugins expect that).
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive]() mutable {
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive, analyse]() mutable {
             juce::String error;
             std::optional<alien::MasterExportLevels> levels;
             const bool ok = alien::exportArrangementWav(file, *project, *song, drums, *cancel, error, renderEngine.get(), options, &levels);
-            juce::MessageManager::callAsync([safe, file, ok, error, levels, engine = std::move(renderEngine), host = std::move(renderHost)] {
+            if (analyse) file.deleteFile();   // only its measurements were wanted
+            juce::MessageManager::callAsync([safe, file, ok, error, levels, analyse, engine = std::move(renderEngine), host = std::move(renderHost)] {
                 // Reports from plugins that failed while rendering are only collected here, on the message thread.
                 juce::String pluginFailures; host->onProblem = [&pluginFailures](const juce::String& text) { pluginFailures = text; };
                 host->poll();
                 if (!safe) return;
                 safe->exportCancellation.reset(); safe->setProjectBusy(false); safe->timelineView.setExporting(false);
+                if (analyse) { safe->finishMasteringAnalysis(ok, error, levels, pluginFailures); return; }
                 juce::String summary = "Exported " + file.getFullPathName();
                 if (levels) {
                     const auto dbfs = [](double amplitude) {
@@ -1958,6 +1966,24 @@ private:
         juce::CallOutBox::launchAsynchronously(std::move(browser),button.getScreenBounds(),nullptr);
     }
 
+    // T2-03, FINISH-02: the mastering assistant. It renders the Song without Master FX, then sets the chain from what
+    // it measured (finishMasteringAnalysis). Refused up front when the chain would not fit.
+    void analyseAndMaster() {
+        if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
+        if(const auto why=alien::mastering::refusal(controller.document());why.isNotEmpty()){pluginPanel.setStatus(why);return;}
+        const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("Alien Studio mastering analysis",".wav",false);
+        pluginPanel.setStatus("Listening to the mix before Master FX...");
+        exportWav(file,0,-1,false,true);
+    }
+    void finishMasteringAnalysis(bool ok, const juce::String& error, const std::optional<alien::MasterExportLevels>& levels, const juce::String& pluginFailures) {
+        const auto tell=[this](const juce::String& text){pluginPanel.setStatus(text);timelineView.setStatus(text);};
+        if(!ok){tell("Mastering analysis stopped: "+error);return;}
+        if(pluginFailures.isNotEmpty()){tell("Mastering analysis not used: a plugin failed while rendering, so the mix it heard was incomplete: "+pluginFailures.trim().replace("\n"," "));return;}
+        const auto suggestion=levels?alien::mastering::suggest(*levels):std::nullopt;
+        if(!suggestion){tell("The Song is silent before Master FX, so there was nothing to analyse.");return;}
+        const auto result=alien::mastering::add(controller,[this]{snapshotPlugins(SnapshotReason::always);},[this]{restorePlugins();},suggestion);
+        tell(result.ok?alien::mastering::describe(*suggestion)+" One Undo removes the chain.":result.error);
+    }
     // T2-03: EQ, compressor and limiter after what Master FX already holds, as one Undo step.
     void addMasteringChain() {
         if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}

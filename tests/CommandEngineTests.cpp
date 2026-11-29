@@ -550,6 +550,7 @@ static void relinkAudioCommandChecks() {
 #include "RoutingCommandTests.h"
 #include "DeviceCommandTests.h"
 #include "RackMacroCommandTests.h"
+#include "RackMacroAutomationTests.h"
 #include "MasteringChainTests.h"
 #include "MasterVolumeCommandTests.h"
 #include "TempoCommandTests.h"
@@ -567,6 +568,7 @@ static void relinkAudioCommandChecks() {
 #include "RackSliceCommandTests.h"
 #include "RackKeySliceCommandTests.h"
 #include "RackMultisampleCommandTests.h"
+#include "RackKeyZoneCommandTests.h"
 #include "ProjectSettingCommandTests.h"
 #include "StepCommandTests.h"
 #include "TrackSoundCommandTests.h"
@@ -575,11 +577,13 @@ static void relinkAudioCommandChecks() {
 #include "ProjectSettingsCommandTests.h"
 #include "DrumPadCommandTests.h"
 #include "SongSectionMoveCommandTests.h"
+#include "SongSectionCopyCommandTests.h"
 #include "AutomationCommandTests.h"
 #include "SongLengthCommandTests.h"
 #include "SongTakeCommandTests.h"
 #include "RecordedTakeCommandTests.h"
 #include "SceneCommandTests.h"
+#include "TrackStructureCommandTests.h"
 
 static void freezeCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
@@ -635,6 +639,7 @@ int main() {
     rackSliceCommandChecks();
     rackKeySliceCommandChecks();
     rackMultisampleCommandChecks();
+    rackKeyZoneCommandChecks();
     projectSettingCommandChecks();
     stepCommandChecks();
     trackSoundCommandChecks();
@@ -646,6 +651,7 @@ int main() {
     projectSettingsCommandChecks();
     drumPadCommandChecks();
     songSectionMoveCommandChecks();
+    songSectionCopyCommandChecks();
     automationCommandChecks();
     removeClipAudioChecks();
     sendCommandChecks();
@@ -657,6 +663,7 @@ int main() {
     sidechainCommandChecks();
     deviceCommandChecks();
     rackMacroCommandChecks();
+    rackMacroAutomationChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();
     relinkAudioCommandChecks();
@@ -671,6 +678,7 @@ int main() {
     deleteClipCommandChecks();
     sceneCommandChecks();
     sceneReductionBoundaryChecks();
+    trackStructureBoundaryChecks();
     midiClipCommandChecks();
     continuousCommandTests();
     nameTests();
