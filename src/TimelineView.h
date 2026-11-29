@@ -161,6 +161,12 @@ public:
         if (scope != controller.document().identityScope || !current || *current != expected) return false;
         return clipCommand(command::MoveSongSection{expected.id, tick}).changed;
     }
+    // A copy of the section and the clips wholly inside it, starting at `tick` (T2-04). A refusal is said.
+    bool copySectionTo(const timeline::Section& expected, std::int64_t tick, std::uint32_t scope) {
+        const auto* current = committed().findSection(expected.id);
+        if (scope != controller.document().identityScope || !current || *current != expected) return false;
+        return clipCommand(command::CopySongSection{expected.id, tick}).changed;
+    }
     bool loopSection(const timeline::Section& expected, std::uint32_t scope) {
         const auto* current = committed().findSection(expected.id);
         if (scope != controller.document().identityScope || !current || *current != expected) return false;
@@ -1928,7 +1934,7 @@ private:
                 }
             });
         } else if (hit.zone == Zone::sectionStrip) {
-            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, trackBase = 7100 };
+            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, trackBase = 7100 };
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -1943,6 +1949,7 @@ private:
                 menu.addItem(rename, "Rename section..."); menu.addItem(resize, "Use current loop as section range");
                 // Only the section and its clips move: chords, tempo, time signature, markers, automation and the loop stay.
                 menu.addItem(moveHere, "Move section and clips to playhead (chords, tempo and automation stay)", target != found->start);
+                menu.addItem(copyHere, "Copy section and clips to playhead", target >= found->end || target + (found->end - found->start) <= found->start);
                 for (int c = 0; c < 8; ++c) colours.addColouredItem(cmdColourBase + c, "Colour " + juce::String(c + 1), ui::trackColour(c));
                 menu.addSubMenu("Colour", colours); menu.addItem(remove, "Delete section");
                 for (int row = 0; row < controller.document().trackCount(); ++row) {
@@ -1965,6 +1972,7 @@ private:
                 else if (id == loop) loopSection(expected, scope);
                 else if (id == remove) removeSection(expected, scope);
                 else if (id == moveHere) moveSectionTo(expected, target, scope);
+                else if (id == copyHere) copySectionTo(expected, target, scope);
                 else if (id >= trackBase && id - trackBase < static_cast<int>(tracks.size())) {
                     createHarmonicMidi({scope, tracks[id - trackBase], song_placement::SectionProgression{expected, chords}});
                 }

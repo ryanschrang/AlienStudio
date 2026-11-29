@@ -13,7 +13,7 @@ and bus commands (claim #226), SetTrackOutput and SetSidechain (claim #234), fou
 ## Code audit, 2026-11-28
 
 **Code gate remains open for specific implementation work, independently of listening.**
-The current source has 170 named commands (including the later key-zone and prepared preset additions). The older family table and implementation
+The current source has 171 named commands (including the later key-zone, section-copy and prepared preset additions). The older family table and implementation
 sequence below are historical delivery notes, not a list of still-missing features.
 Named automation lane/point edits, dedicated mixer parameter commands, rack instrument
 commands, multisample loading and rack macro commands already exist.
