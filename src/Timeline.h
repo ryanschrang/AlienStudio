@@ -381,6 +381,9 @@ struct Timeline {
     // Missing plugins retain their lanes; an orphan must never bind to a replacement.
     static constexpr std::size_t maxParameterLanes = 1024;
     std::vector<automation::ParameterLane> parameterLanes;
+    // Rack macro lanes (RACK-01 part 2, format 41), one per rack and macro. A rack that is deleted keeps its lanes.
+    static constexpr std::size_t maxMacroLanes = 1024;
+    std::vector<automation::MacroLane> macroLanes;
     // The tempo before the first tempo change. The owner keeps it equal to the
     // project tempo; it is not part of the timeline's content.
     double tempo{120.0};
@@ -446,6 +449,7 @@ struct Timeline {
         for (const auto& c : tempoChanges) end = std::max(end, c.tick);
         for (const auto& lane : automationLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
         for (const auto& lane : parameterLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
+        for (const auto& lane : macroLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
         return end;
     }
     int minLengthBars() const noexcept {
@@ -499,6 +503,12 @@ struct Timeline {
             for (std::size_t j = 0; j < i; ++j)
                 if (parameterLanes[i].target == parameterLanes[j].target) return false;
         }
+        if (macroLanes.size() > maxMacroLanes) return false;
+        for (std::size_t i = 0; i < macroLanes.size(); ++i) {
+            if (!macroLanes[i].valid(length())) return false;
+            for (std::size_t j = 0; j < i; ++j)
+                if (macroLanes[i].track == macroLanes[j].track && macroLanes[i].macro == macroLanes[j].macro) return false;
+        }
         std::vector<const Region*> order;
         order.reserve(regions.size());
         for (const auto& r : regions) {
@@ -549,14 +559,14 @@ struct Timeline {
     // Same song, whatever the tempo bookkeeping.
     bool operator==(const Timeline& o) const noexcept {
         return lengthBars == o.lengthBars && loopEnabled == o.loopEnabled && loopStart == o.loopStart
-            && loopEnd == o.loopEnd && regions == o.regions && frozenOriginals == o.frozenOriginals && freezeBaseLengthBars == o.freezeBaseLengthBars && takes == o.takes && markers == o.markers && automationLanes == o.automationLanes && parameterLanes == o.parameterLanes
+            && loopEnd == o.loopEnd && regions == o.regions && frozenOriginals == o.frozenOriginals && freezeBaseLengthBars == o.freezeBaseLengthBars && takes == o.takes && markers == o.markers && automationLanes == o.automationLanes && parameterLanes == o.parameterLanes && macroLanes == o.macroLanes
             && tempoChanges == o.tempoChanges && meterChanges == o.meterChanges && sections == o.sections && chords == o.chords;
     }
     // Would the audio engine play these two identically? Names, colours, ids and
     // groups do not change the sound, so editing them must not republish the song.
     bool playbackEquals(const Timeline& o) const noexcept {
         if (lengthBars != o.lengthBars || loopEnabled != o.loopEnabled || loopStart != o.loopStart
-            || loopEnd != o.loopEnd || regions.size() != o.regions.size() || automationLanes != o.automationLanes || parameterLanes != o.parameterLanes
+            || loopEnd != o.loopEnd || regions.size() != o.regions.size() || automationLanes != o.automationLanes || parameterLanes != o.parameterLanes || macroLanes != o.macroLanes
             || tempoChanges != o.tempoChanges || meterChanges != o.meterChanges) return false;
         for (std::size_t i = 0; i < regions.size(); ++i) {
             const auto& a = regions[i]; const auto& b = o.regions[i];

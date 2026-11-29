@@ -345,6 +345,30 @@ public:
         panic.store(true);
         return false;
     }
+    // Audio thread: sets the parameter `target` names to valueFor(its current value), when its plugin is loaded and
+    // working. Answers 1 when the value changed. The call into the plugin is contained.
+    template <class ValueFor>
+    int setAutomated(const automation::ParameterTarget& target, ValueFor&& valueFor) noexcept {
+        const auto* binding = automation::findSorted(target, parameterBindings);
+        if (binding == nullptr || binding->rack < 0 || (binding->rack >= rackCount && !isRackChannel(binding->rack))) return 0;
+        // A Channel Rack channel's instrument (T1-09) or a slot of a mixer rack.
+        auto& slot = isRackChannel(binding->rack) ? rackChannels[static_cast<std::size_t>(binding->rack - channelBase)]
+                   : binding->slot < 0 ? racks[static_cast<std::size_t>(binding->rack)].instrument
+                   : racks[static_cast<std::size_t>(binding->rack)].effects[static_cast<std::size_t>(binding->slot)];
+        if (!slot.processor || slot.faulted.get() || slot.instanceId != binding->instance) return 0;
+        int changed = 0;
+        fault::Fault fault;
+        const bool completed = fault::guarded([&] {
+            const auto& parameters = slot.processor->getParameters();
+            if (binding->parameter >= parameters.size()) return;
+            auto* parameter = parameters.getUnchecked(binding->parameter);
+            const float current = parameter->getValue();
+            const float value = valueFor(current);
+            if (value != current) { parameter->setValue(value); changed = 1; }
+        }, fault);
+        if (!completed) markFaulted(slot, binding->rack, binding->slot, PluginPhase::automation, fault);
+        return changed;
+    }
     int rackLatency(const Rack& rack) const noexcept {
         if(rack.frozen)return 0;
         int latency = slotLatency(rack.instrument);
@@ -359,23 +383,20 @@ public:
         int changed = 0;
         for (const auto& lane : lanes) {
             if (!lane.enabled || lane.points.empty()) continue;
-            const auto* binding = automation::findSorted(lane.target, parameterBindings);
-            if (binding == nullptr || binding->rack < 0 || (binding->rack >= rackCount && !isRackChannel(binding->rack))) continue;
-            // A Channel Rack channel's instrument (T1-09) or a slot of a mixer rack.
-            auto& slot = isRackChannel(binding->rack) ? rackChannels[static_cast<std::size_t>(binding->rack - channelBase)]
-                       : binding->slot < 0 ? racks[static_cast<std::size_t>(binding->rack)].instrument
-                       : racks[static_cast<std::size_t>(binding->rack)].effects[static_cast<std::size_t>(binding->slot)];
-            if (!slot.processor || slot.faulted.get() || slot.instanceId != binding->instance) continue;
-            fault::Fault fault;
-            const bool completed = fault::guarded([&] {
-                const auto& parameters = slot.processor->getParameters();
-                if (binding->parameter >= parameters.size()) return;
-                auto* parameter = parameters.getUnchecked(binding->parameter);
-                const float current = parameter->getValue();
-                const float value = lane.valueAt(tick, current);
-                if (value != current) { parameter->setValue(value); ++changed; }
-            }, fault);
-            if (!completed) markFaulted(slot, binding->rack, binding->slot, PluginPhase::automation, fault);
+            changed += setAutomated(lane.target, [&](float current) { return lane.valueAt(tick, current); });
+        }
+        return changed;
+    }
+    // Audio thread, like applyParameterAutomation: for each macro lane that plays (RACK-01 part 2), its value at
+    // `tick` moves every parameter the macro is mapped to, each across its own range. A parameter that also has a
+    // lane of its own follows whichever is applied last: the macro lanes, which the engine applies after.
+    int applyMacroAutomation(const std::vector<automation::MacroPlayback>& macros, double tick) noexcept {
+        int changed = 0;
+        for (const auto& macro : macros) {
+            if (!macro.lane.enabled || macro.lane.points.empty()) continue;
+            const float value = macro.lane.valueAt(tick, 0.0f);
+            for (const auto& target : macro.targets)
+                changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
         }
         return changed;
     }
