@@ -14,47 +14,81 @@ struct ParameterTarget {
             && parameterId.find('\0') == std::string::npos;
     }
 };
+// Lanes of normalized (0 to 1) values: a plugin parameter's and a rack macro's. No allocation except put(), no
+// locks, no calls into plugins or listeners.
+namespace normalized {
+inline bool validPoint(const Point& p) noexcept {
+    return std::isfinite(p.value) && p.value >= 0 && p.value <= 1
+        && (p.curve == Curve::linear || p.curve == Curve::hold);
+}
+inline bool validPoints(const std::vector<Point>& points, std::int64_t length) noexcept {
+    if (length < 0 || points.size() > maxPoints) return false;
+    std::int64_t previous = -1;
+    for (const auto& p : points) {
+        if (p.tick < 0 || p.tick > length || p.tick <= previous || !validPoint(p)) return false;
+        previous = p.tick;
+    }
+    return true;
+}
+inline bool put(std::vector<Point>& points, Point point) {
+    if (point.tick < 0 || !validPoint(point)) return false;
+    auto at = std::lower_bound(points.begin(), points.end(), point.tick,
+        [](const Point& p, std::int64_t tick) { return p.tick < tick; });
+    if (at != points.end() && at->tick == point.tick) {
+        if (*at == point) return false;
+        *at = point; return true;
+    }
+    if (points.size() >= maxPoints) return false;
+    points.insert(at, point); return true;
+}
+inline float valueAt(const std::vector<Point>& points, bool enabled, double tick, float manual) noexcept {
+    if (!enabled || points.empty() || !std::isfinite(tick) || tick < 0) return manual;
+    const auto right = std::upper_bound(points.begin(), points.end(), tick,
+        [](double at, const Point& p) { return at < static_cast<double>(p.tick); });
+    if (right == points.begin()) return right->value;
+    const auto& left = *(right - 1);
+    if (right == points.end() || left.curve == Curve::hold) return left.value;
+    const auto f = (tick - static_cast<double>(left.tick)) / static_cast<double>(right->tick - left.tick);
+    return static_cast<float>(left.value + (right->value - left.value) * f);
+}
+} // namespace normalized
 struct ParameterLane {
     ParameterTarget target;
     bool enabled{true};
     std::vector<Point> points;
     bool operator==(const ParameterLane&) const = default;
+    bool valid(std::int64_t length) const noexcept { return target.valid() && normalized::validPoints(points, length); }
+    bool put(Point point) { return normalized::put(points, point); }
+    float valueAt(double tick, float manual) const noexcept { return normalized::valueAt(points, enabled, tick, manual); }
+};
+// A rack macro's lane (RACK-01 part 2, T2-02, format 41): the macro's value over the Song, 0 to 1. The rack is named
+// by its universal track identity (TrackRegistry), which follows a track when it moves and is never given to another
+// track, so a lane whose rack is deleted keeps its points and moves nothing.
+inline constexpr int macrosPerRack = 8;
+struct MacroLane {
+    std::uint64_t track{};   // the rack's TrackId
+    int macro{-1};           // 0 to 7
+    bool enabled{true};
+    std::vector<Point> points;
+    bool operator==(const MacroLane&) const = default;
     bool valid(std::int64_t length) const noexcept {
-        if (!target.valid() || length < 0 || points.size() > maxPoints) return false;
-        std::int64_t previous = -1;
-        for (const auto& p : points) {
-            if (p.tick < 0 || p.tick > length || p.tick <= previous || !validPoint(p)) return false;
-            previous = p.tick;
-        }
-        return true;
+        return track != 0 && macro >= 0 && macro < macrosPerRack && normalized::validPoints(points, length);
     }
-    bool put(Point point) {
-        if (point.tick < 0 || !validPoint(point)) return false;
-        auto at = std::lower_bound(points.begin(), points.end(), point.tick,
-            [](const Point& p, std::int64_t tick) { return p.tick < tick; });
-        if (at != points.end() && at->tick == point.tick) {
-            if (*at == point) return false;
-            *at = point; return true;
-        }
-        if (points.size() >= maxPoints) return false;
-        points.insert(at, point); return true;
-    }
-    // Normalized 0..1. No allocation, locks, or calls into plugins/listeners.
-    float valueAt(double tick, float manual) const noexcept {
-        if (!enabled || points.empty() || !std::isfinite(tick) || tick < 0) return manual;
-        const auto right = std::upper_bound(points.begin(), points.end(), tick,
-            [](double at, const Point& p) { return at < static_cast<double>(p.tick); });
-        if (right == points.begin()) return right->value;
-        const auto& left = *(right - 1);
-        if (right == points.end() || left.curve == Curve::hold) return left.value;
-        const auto f = (tick - static_cast<double>(left.tick)) / static_cast<double>(right->tick - left.tick);
-        return static_cast<float>(left.value + (right->value - left.value) * f);
-    }
-private:
-    static bool validPoint(const Point& p) noexcept {
-        return std::isfinite(p.value) && p.value >= 0 && p.value <= 1
-            && (p.curve == Curve::linear || p.curve == Curve::hold);
-    }
+    bool put(Point point) { return normalized::put(points, point); }
+    float valueAt(double tick, float manual) const noexcept { return normalized::valueAt(points, enabled, tick, manual); }
+};
+// What the audio thread plays for one macro lane: its points, and the parameters the macro moves with their ranges,
+// copied from the rack when the Song is published, so a changed mapping is published like a changed lane.
+struct MacroPlayback {
+    struct Target {
+        ParameterTarget parameter;
+        float from{0}, to{1};
+        bool operator==(const Target&) const = default;
+        float valueAt(float macro) const noexcept { return from + std::clamp(macro, 0.0f, 1.0f) * (to - from); }
+    };
+    MacroLane lane;
+    std::vector<Target> targets;
+    bool operator==(const MacroPlayback&) const = default;
 };
 // Rebuilt off the audio thread. Own IDs so snapshots survive metadata reloads.
 struct ParameterBinding {

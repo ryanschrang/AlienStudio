@@ -1363,6 +1363,7 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
         song->clips[s][t].audio = doc.clip(t, s).audio.get();
     }
     for (const auto id : doc.placementClips()) song->placements.push_back({id, {doc.contentOf(alien::library::ClipId{id}).pattern, nullptr}});
+    song->macros = automation_edit::macroPlayback(doc);
     return song;
 }
 
@@ -1379,6 +1380,8 @@ bool ProjectController::songDiffersFromPublished() const {
     if (ids.size() != published.placements.size()) return true;
     for (std::size_t i = 0; i < ids.size(); ++i)
         if (published.placements[i] != doc.contentOf(alien::library::ClipId{ids[i]}).pattern) return true;
+    if (!doc.timeline.macroLanes.empty() || !published.macros.empty())
+        if (automation_edit::macroPlayback(doc) != published.macros) return true;
     return false;
 }
 
@@ -1395,6 +1398,7 @@ void ProjectController::rememberPublishedSong() {
         }
     published.placements.clear();
     for (const auto id : doc.placementClips()) published.placements.push_back(doc.contentOf(alien::library::ClipId{id}).pattern);
+    published.macros = automation_edit::macroPlayback(doc);
 }
 
 void ProjectController::publishArrangement() {
@@ -1422,7 +1426,7 @@ void ProjectController::publishArrangement() {
             }
             // MIDI edits may update a shared clip during a gesture before
             // its commit. Include those latest notes in the completed song.
-            const auto current=captureArrangement();song->clips=current->clips;song->placements=current->placements;
+            const auto current=captureArrangement();song->clips=current->clips;song->placements=current->placements;song->macros=current->macros;
             const bool cancelled=warpCancelled.load();
             const bool ready=ok && !cancelled;
             const juce::String problem=cancelled?"Warp preparation cancelled; markers kept. Use Rebuild warped audio to retry.":error;
