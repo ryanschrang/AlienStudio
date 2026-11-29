@@ -293,6 +293,19 @@ static void presetsWithRealPlugin(Fixture& f, const PluginState& state) {
              "the host lists the plugin's preset file, and no programs for a plugin with one: " + listed);
         if (found.presets.size() != 1) return;
         host.changed.store(false);
+        PluginState captured;
+        juce::String prepared;
+        const auto livePreset = presetOf(*plugin);
+        test(host.capturePresetSource(0, 0, state, captured).isEmpty(), "capture live sound for preset preparation");
+        const auto preparation = host.preparePreset(captured, false, found.presets[0], 48000.0, prepared);
+        test(preparation.isEmpty() && presetOf(*plugin) == livePreset && !host.changed.load(),
+            "isolated real VST3 preset preparation leaves the live instance unchanged: " + preparation);
+        auto preparedState = captured; preparedState.stateBase64 = prepared;
+        auto isolatedRuntime = std::make_unique<PluginRuntime>(); PluginHost isolatedHost(*isolatedRuntime);
+        auto preparedRacks = racks; preparedRacks[0].effects[0] = preparedState;
+        test(isolatedHost.restore(preparedRacks, master, 48000.0).isEmpty()
+            && std::abs(heard(*isolatedRuntime) - quiet) < 1.0e-4f,
+            "prepared real VST3 state restores the preset sound");
         const auto loaded = host.loadPreset(0, 0, instance, found.presets[0]);
         const float after = heard(*runtime);
         test(loaded.isEmpty() && presetOf(*plugin) == preset && std::abs(after - quiet) < 1.0e-4f && host.changed.load(),
@@ -301,6 +314,11 @@ static void presetsWithRealPlugin(Fixture& f, const PluginState& state) {
         const auto junk = saved.getSiblingFile("Junk.vstpreset");
         junk.replaceWithText("not a preset");
         plugin_presets::Preset bad = found.presets[0]; bad.name = "Junk"; bad.file = junk;
+        const auto liveBeforeBad = presetOf(*plugin);
+        prepared = "old-output";
+        const auto rejectedPreparation = host.preparePreset(captured, false, bad, 48000.0, prepared);
+        test(rejectedPreparation.contains("did not accept") && prepared.isEmpty() && presetOf(*plugin) == liveBeforeBad,
+            "invalid real preset preparation clears output and preserves live sound");
         const auto refused = host.loadPreset(0, 0, instance, bad);
         test(refused.contains("did not accept") && !slot.faulted.get() && presetOf(*plugin) == preset, "a file that is not a preset is refused and changes nothing: " + refused);
         junk.deleteFile();
@@ -314,6 +332,12 @@ static void presetsWithRealPlugin(Fixture& f, const PluginState& state) {
         plugin_presets::Found found; std::uint64_t instance = 0;
         test(host.presets(0, 0, found, instance, {root}).isEmpty() && found.presets.size() == 1, "and lists the preset");
         if (found.presets.size() == 1) {
+            juce::String prepared;
+            const auto quarantined = PluginRuntime::quarantinedCount();
+            const auto preparation = host.preparePreset(state, false, found.presets[0], 48000.0, prepared);
+            test(preparation.contains("failed while preparing") && prepared.isEmpty()
+                && !runtime->racks[0].effects[0].faulted.get() && PluginRuntime::quarantinedCount() > quarantined,
+                "preset preparation crash quarantines only the isolated instance and preserves live plugin");
             const auto crashed = host.loadPreset(0, 0, instance, found.presets[0]);
             test(crashed.contains("failed while loading the preset") && runtime->racks[0].effects[0].faulted.get(), "a crash while loading a preset is contained: " + crashed);
             test(host.loadPreset(0, 0, instance, found.presets[0]).contains("switched off"), "and the switched-off plugin takes no more presets");
