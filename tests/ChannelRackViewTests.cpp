@@ -1862,7 +1862,8 @@ static void zoneEditorChecks() {
     // Granular (T2-01): the channel menu turns it on and picks its settings, each one Undo step.
     {
         const auto granular = [&] { return rig.rack().channels[1].granular; };
-        const auto* toggle = entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdGranular);
+        const auto shown = entries(grid.channelMenu(1));   // kept: entry() points into it
+        const auto* toggle = entry(shown, ChannelRackGrid::cmdGranular);
         require(toggle != nullptr && toggle->enabled && !toggle->ticked, "a sample channel offers granular, off");
         grid.runChannelCommand(1, ChannelRackGrid::cmdGranular);
         require(granular().on && c.undoLabel() == "Change granular" && entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdGranular)->ticked, "Play as grains turns it on");
