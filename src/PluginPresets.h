@@ -9,8 +9,8 @@
 // listing programs and loading a preset run plugin code, so the caller (PluginHost) runs them in a FaultGuard, on the
 // message thread, as a plugin's own preset menu would.
 //
-// Loading a preset is an edit made inside the plugin, like turning one of its knobs: the project is marked changed and
-// the plugin's new state is saved with it, but it is not an Undo step.
+// The application browser prepares preset state on an isolated instance and installs it through SetPluginPreset.
+// Plugin-owned editor controls remain separate runtime edits.
 namespace alien::plugin_presets {
 inline constexpr int maxPresets = 4096;                       // files listed per plugin; more are left out and reported
 inline constexpr juce::int64 maxPresetBytes = 16 * 1024 * 1024;

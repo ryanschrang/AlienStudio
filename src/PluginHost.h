@@ -115,6 +115,47 @@ inline std::unique_ptr<juce::AudioProcessor> instantiatePlugin(
     error.clear(); return std::unique_ptr<juce::AudioProcessor>(attempt.plugin);
 }
 
+// Prepares a preset on an isolated instance. The playing processor is never changed.
+// All plugin calls, including cleanup, are guarded; a failed instance is quarantined.
+inline juce::String preparePluginPreset(const PluginState& source, bool instrument,
+    const plugin_presets::Preset& preset, double rate, juce::String& state,
+    const PluginFactory& factory = &createVst3Instance) {
+    state.clear();
+    juce::String why;
+    auto plugin = instantiatePlugin(source, instrument, rate, why, factory);
+    if (!plugin) return why;
+    juce::MemoryBlock bytes;
+    fault::Fault fault;
+    const bool completed = fault::guarded([&] {
+        plugin->setRateAndBufferSizeDetails(rate, PluginRuntime::blockSize);
+        plugin->prepareToPlay(rate, PluginRuntime::blockSize);
+        why = plugin_presets::load(*plugin, preset);
+        if (why.isNotEmpty()) return;
+        if (!detail::supportedChannels(plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels(), instrument)
+            || plugin->getLatencySamples() > PluginRuntime::maxDelay) {
+            why = "The preset requests an unsupported channel layout or latency.";
+            return;
+        }
+        plugin->getStateInformation(bytes);
+    }, fault);
+    if (!completed) {
+        PluginRuntime::quarantine(plugin);
+        return "The plugin failed while preparing the preset (" + juce::String(fault::describe(fault)) + "). Its previous sound is kept.";
+    }
+    if (!fault::guarded([&] { plugin->releaseResources(); }, fault)) {
+        PluginRuntime::quarantine(plugin);
+        return "The plugin failed while releasing the preset preview. Its previous sound is kept.";
+    }
+    auto* raw = plugin.release();
+    if (!fault::guarded([&] { delete raw; }, fault))
+        return "The plugin failed while closing the preset preview. Its previous sound is kept.";
+    if (why.isNotEmpty()) return why;
+    if (bytes.getSize() > static_cast<std::size_t>(maxPluginStateChars / 4 * 3))
+        return "The preset exceeds the saved plugin state limit.";
+    state = bytes.toBase64Encoding();
+    return {};
+}
+
 class PluginHost : private juce::AudioProcessorListener {
 public:
     // logFile: where problems are written (empty = nowhere). factory: how VST3 plugins are made.
@@ -520,6 +561,30 @@ public:
     }
     // The plugin loaded in a slot, or none.
     const juce::AudioProcessor* processorAt(int rack,int slot) { const auto* found=slotAt(rack,slot); return found!=nullptr?found->processor.get():nullptr; }
+    // With the callback detached: capture the current sound.
+    // No listener notification, document write or live preset load occurs here.
+    juce::String capturePresetSource(int rack, int slot, const PluginState& saved, PluginState& before) {
+        auto* entry = slotAt(rack, slot);
+        if (!entry || !entry->processor || entry->instanceId != saved.instanceId)
+            return "That plugin is no longer available. Open its presets again.";
+        if (entry->faulted.get()) return "The plugin has failed and is switched off.";
+        juce::MemoryBlock bytes;
+        fault::Fault fault;
+        if (!fault::guarded([&] { entry->processor->getStateInformation(bytes); }, fault)) {
+            runtime.markFaulted(*entry, rack, slot, PluginPhase::saveState, fault);
+            return "The plugin failed while capturing its previous sound.";
+        }
+        if (bytes.getSize() > static_cast<std::size_t>(maxPluginStateChars / 4 * 3))
+            return "The current plugin state exceeds the saved state limit.";
+        before = saved;
+        before.stateBase64 = bytes.toBase64Encoding();
+        return {};
+    }
+    // The live callback may run while this isolated instance is prepared.
+    juce::String preparePreset(const PluginState& source, bool instrument,
+        const plugin_presets::Preset& preset, double rate, juce::String& state) {
+        return preparePluginPreset(source, instrument, preset, rate, state, factory);
+    }
     // Message thread. Loads a preset from presets() into the slot, if it still holds that plugin instance. Like a change
     // made in the plugin's own window, it marks the plugins changed (so the project saves the new state) and is not an
     // Undo step. A plugin that crashes while loading it is switched off. Empty on success, otherwise why not.
