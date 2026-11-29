@@ -1889,6 +1889,18 @@ static void zoneEditorChecks() {
     editor->highBox(1).setSelectedId(63, juce::sendNotificationSync);
     require((*zones())[1].high == 62 && (*zones())[1].low == 61, "picker: the zone takes the freed key");
     require(editor->setZone(1, 61, 61, 61) && c.undo(), "setZone runs the same command");
+    // Frames... (T2-01): the part of the file a zone plays, through the same command, keeping its keys and root.
+    require(editor->framesButton(0).isVisible() && editor->framesButton(0).getRight() < editor->removeButton(0).getX()
+            && editor->removeButton(0).getRight() <= editor->getWidth(), "each zone has a Frames button beside Remove");
+    require(editor->setFrames(1, 1200, 1800) && (*zones())[1].start == 1200 && (*zones())[1].end == 1800 && (*zones())[1].low == 61
+            && c.undoLabel() == "Edit key zone" && editor->zoneName(1).contains("frames 1200 to 1800"), "Frames sets a zone's frames as one Undo step");
+    require(!editor->setFrames(1, 1800, 1200) && editor->message().contains("end frame must be after") && (*zones())[1].start == 1200, "backwards frames are refused");
+    require(editor->fileFrames(1) == 4000 && !editor->setFrames(1, 1000, 4001) && editor->message().contains("has 4000 frames") && (*zones())[1].end == 1800,
+            "frames past the end of the file are refused, so the channel keeps playing");
+    require(KeyZoneEditor::parseFrames("100 - 2000") == std::pair<std::int64_t, std::int64_t>{100, 2000} && KeyZoneEditor::parseFrames("ALL") == std::pair<std::int64_t, std::int64_t>{0, 0}
+            && !KeyZoneEditor::parseFrames("100").has_value() && !KeyZoneEditor::parseFrames("-5-10").has_value() && !KeyZoneEditor::parseFrames("a-b").has_value(),
+            "the frames text is start-end or all");
+    require(c.undo(), "undo the frames");
     require(c.undo() && c.undo() && c.undo() && zones()->size() == 4 && (*zones())[0].root == 60, "each edit is undone on its own");
     editor->refresh();
     require(editor->zoneCount() == 4 && editor->highBox(1).getSelectedId() == 62 && editor->rootBox(0).getSelectedId() == 61, "the editor follows Undo");

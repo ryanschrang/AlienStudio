@@ -12,6 +12,7 @@
 #include "BusCommands.h"
 #include "SidechainCommands.h"
 #include "DeviceCommands.h"
+#include "PluginPresetCommands.h"
 #include "MacroCommands.h"
 #include "TempoCommands.h"
 #include "FreezeCommands.h"
@@ -266,6 +267,7 @@ public:
     bool applyDeviceCommand(const device_edit::Edit& edit) { return !busy && device_edit::apply(doc, edit).isEmpty(); }
     // Live side of the macro commands: the document only; the app then sets the mapped plugin parameters.
     bool applyMacroCommand(const macro_edit::Edit& edit) { return !busy && macro_edit::apply(doc, edit).isEmpty(); }
+    bool applyPluginPresetCommand(const preset_edit::Prepared& edit);
     bool applyConvolutionResponseCommand(const device_edit::ConvolutionResponseEdit& edit);
 
     // Message-thread command setters. Only the addressed control changes; the
@@ -637,6 +639,11 @@ public:
     // True when the channel names a file that is not loaded (moved or deleted).
     // The decoded audio a rack channel plays (its slice of a file, for a sliced channel), or null.
     const SessionAudioClip* rackChannelAudio(int channel) const;
+    // How many frames the loaded rack file at `path` has, or 0 when it is not loaded (the key zone editor's range check).
+    std::int64_t rackFileFrames(const std::string& path) const {
+        const auto found = rackAudio.find(path);
+        return found != rackAudio.end() && found->second != nullptr ? static_cast<std::int64_t>(found->second->frames) : 0;
+    }
     bool rackChannelOffline(int channel) const;
 
     std::size_t availableAudioBytes() const noexcept { return maxSessionAudioBytes - retainedBytes; }

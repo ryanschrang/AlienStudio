@@ -26,6 +26,7 @@ struct Edit {
     std::vector<juce::String> files;    // multisample: the files' paths, laid out on keys by multisampleLayout
     int zone{-1};                       // zone, removeZone: which key zone, from 0
     int low{}, high{}, root{};          // zone: its new keys and root
+    std::int64_t frameStart{-1}, frameEnd{-1};   // zone: its new source frames (end exclusive; {0, 0} the whole file), or -1 to keep them
 };
 
 inline constexpr int maxSlices = 16;
@@ -219,7 +220,10 @@ inline bool editRack(rack::Project& p, const Edit& e) {
         if (!info.hasZones() || e.zone < 0 || e.zone >= static_cast<int>(info.zones->size())) return false;
         auto zones = *info.zones;
         if (e.kind == Kind::removeZone) zones.erase(zones.begin() + e.zone);
-        else { auto& z = zones[static_cast<std::size_t>(e.zone)]; z.low = e.low; z.high = e.high; z.root = e.root; }
+        else {
+            auto& z = zones[static_cast<std::size_t>(e.zone)]; z.low = e.low; z.high = e.high; z.root = e.root;
+            if (e.frameStart >= 0) { z.start = e.frameStart; z.end = e.frameEnd; }
+        }
         return p.setKeyZones(e.channel, std::move(zones));   // no zones left: the sample plays on every key
     }
     }
@@ -318,6 +322,12 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         if (e.kind == Kind::removeZone) break;
         if (e.low < 0 || e.high > 127 || e.root < 0 || e.root > 127 || e.high < 0 || e.low > 127) return "A zone's keys and root must be notes 0 to 127.";
         if (e.low > e.high) return "A zone's low key cannot be above its high key.";
+        // Frames (T2-01): kept when both are -1; otherwise a range in the zone's file, or {0, 0} for all of it.
+        if (e.frameStart != -1 || e.frameEnd != -1) {
+            if (e.frameStart < 0 || e.frameEnd < 0) return "A zone's frames must be 0 or more.";
+            if (e.frameEnd <= e.frameStart && !(e.frameStart == 0 && e.frameEnd == 0))
+                return "A zone's end frame must be after its start frame (or both 0 for the whole file).";
+        }
         const auto note = [](int n) { return juce::MidiMessage::getMidiNoteName(n, true, true, 4); };
         const auto clash = [&](int other) {
             const auto& o = zones[static_cast<std::size_t>(other)];

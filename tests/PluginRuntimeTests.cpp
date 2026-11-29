@@ -52,6 +52,51 @@ public:
     void setStateInformation(const void* data,int n) override{if(n==sizeof(factor))std::memcpy(&factor,data,n);}
     std::array<bool,17> sustain{}; bool held{},synth{},active{},sawTempo{};float factor;int delay{},position{},noteChannel{},controlChannel{},lastController{-1},lastWheel{};std::array<float,16> ring{};
 };
+class PresetProgramProcessor final : public juce::AudioProcessor {
+public:
+    explicit PresetProgramProcessor(bool fail = false)
+        : AudioProcessor(BusesProperties().withInput("In", juce::AudioChannelSet::stereo(), true)
+            .withOutput("Out", juce::AudioChannelSet::stereo(), true)), fail(fail) {}
+    const juce::String getName() const override { return "Preset programs"; }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0; }
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    int getNumPrograms() override { return 3; }
+    int getCurrentProgram() override { return current; }
+    void setCurrentProgram(int program) override { current = program; if (fail) throw std::runtime_error("program failed after changing state"); }
+    const juce::String getProgramName(int) override { return "Program"; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock& data) override { data.append(&current, sizeof(current)); }
+    void setStateInformation(const void* data, int size) override { if (size == sizeof(current)) std::memcpy(&current, data, size); }
+    int current{}; bool fail{};
+};
+static void presetPreparationChecks() {
+    juce::PluginDescription description;
+    description.name = "Programs"; description.pluginFormatName = "VST3";
+    alien::PluginState source{description.createXml()->toString(), {}};
+    alien::plugin_presets::Preset preset; preset.program = 2;
+    const alien::PluginFactory factory = [](const auto&, double, int, auto&) { return std::make_unique<PresetProgramProcessor>(); };
+    juce::String output;
+    require(alien::preparePluginPreset(source, false, preset, 48000, output, factory).isEmpty(), "prepare program state");
+    juce::MemoryBlock decoded; int program = -1;
+    require(decoded.fromBase64Encoding(output) && decoded.getSize() == sizeof(program), "program produces saved state");
+    std::memcpy(&program, decoded.getData(), sizeof(program));
+    require(program == 2, "prepared state contains selected program");
+    preset.program = 3;
+    require(alien::preparePluginPreset(source, false, preset, 48000, output, factory).contains("no longer")
+        && output.isEmpty(), "missing program clears prepared output");
+    preset.program = 1;
+    const alien::PluginFactory broken = [](const auto&, double, int, auto&) { return std::make_unique<PresetProgramProcessor>(true); };
+    const auto parked = alien::PluginRuntime::quarantinedCount();
+    require(alien::preparePluginPreset(source, false, preset, 48000, output, broken).contains("failed while preparing")
+        && output.isEmpty() && alien::PluginRuntime::quarantinedCount() == parked + 1,
+        "partial program mutation is contained in quarantined trial instance");
+}
 // T1-09: plugins whose buses are not plain stereo, as the check tool found on Windows (Blue Cat's mono effects, BFD
 // Player's instrument with a sidechain input it cannot switch off and 32 outputs). `accepts` says which layouts the
 // plugin takes; it scales its input by `gain` (an effect) or plays a constant 0.25 (an instrument).
@@ -149,6 +194,7 @@ static void busLayoutChecks() {
     std::puts("PASS: mono effects and instruments with extra buses are hosted");
 }
 int main(){
+    presetPreparationChecks();
     busLayoutChecks();
     auto engine=std::make_unique<ToneEngine>();engine->prepare(48000);engine->patternMode.store(1);engine->launchQuantizationSteps.store(4);
     auto& rack=engine->plugins->racks[0];rack.instrumentAssigned=true;

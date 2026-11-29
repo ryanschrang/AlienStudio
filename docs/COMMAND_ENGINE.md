@@ -859,7 +859,10 @@ or given twice, fewer than 2 or more than 16 files, two files on one note, and a
 "Load multisample".
 
 `SetRackChannelKeyZone {channel, zone, low, high, root}` gives key zone `zone` (from 0) of a channel with key zones
-new lowest and highest keys and a new root, keeping its file or slice (T2-01 zone editor). Zones stay in order, so the
+new lowest and highest keys and a new root, keeping its file or slice (T2-01 zone editor). Optional `start` and `end`
+(given together, T2-01) set the source frames the zone plays, end exclusive, with `0` and `0` for the whole file; left
+out, the zone keeps its frames. A negative frame or an end not after the start is refused. The document does not hold
+the files' lengths, so the key zone editor refuses an end past its file before it sends the command. Zones stay in order, so the
 zone's keys may not reach the zone below's highest key or the zone above's lowest. Refused: a channel without key zones,
 a zone that does not exist, keys or a root outside notes 0 to 127, a low key above the high key, and an overlap, which
 names the other zone and both key ranges. `RemoveRackChannelKeyZone {channel, zone}` takes a zone away; with none left
@@ -1010,6 +1013,33 @@ rack, a parameter another macro moves, a target with no parameter ID or a range 
 over 32 characters, and unmapping a parameter the macro does not move. Removing or replacing a device drops its targets
 from every macro. The commands change only the document; the app then sets the mapped parameters of the loaded plugins
 (`PluginHost::applyMacros`), and sets them again whenever the plugins are loaded from their saved state.
+
+## Application plugin preset commands
+
+`SetPluginPreset` installs prepared VST3 state through a pure document reducer.
+The preset browser captures project, rack-owner and plugin-instance identities;
+track and FX moves are resolved by identity, while replacement/deletion, frozen
+tracks, busy state and recording refuse the edit. Preview performs no plugin
+calls. The prepared payload is not reconstructed from JSON. No format change.
+
+The application captures the current sound with the callback detached, then
+prepares the chosen program or `.vstpreset` on an isolated instance while live
+playback can continue. A failed preparation clears its output, quarantines a
+faulted trial instance and leaves the live instance/document/history unchanged.
+Only successful preparation captures dirty plugin state into the existing
+snapshot lifecycle, then installs the new state as `Load plugin preset` and
+rebuilds the host. One Undo restores the captured previous sound; Redo uses
+saved state and does not reopen the preset file. Plugin-owned editor controls
+and save-time capture remain lifecycle actions.
+
+CommandEngineTests covers pure Preview, exact state Undo/Redo, mixer batching,
+no-op and redo preservation, stale/frozen/busy/count-in/invalid payload refusals,
+owner/FX moves, replaced returns, instrument and master/bus/return targets and
+dirty-state capture. PluginRuntimeTests covers program preparation and partial
+program mutation failure. PluginEndToEndTests uses the real test VST3 for file
+preparation, restored output, invalid files and isolated preparation crashes.
+Physical Windows interaction, listening and commercial plugin compatibility
+remain separate acceptance checks.
 
 ## Finished Song audio takes
 
