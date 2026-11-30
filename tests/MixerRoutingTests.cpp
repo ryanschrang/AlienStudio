@@ -78,6 +78,27 @@ struct Rig {
     alien::ReturnControls& ret(int r = 0) { return engine->returns[static_cast<std::size_t>(r)]; }
 };
 
+static void sessionCrossfade() {
+    Rig rig;
+    const auto heard = [&] { return rig.settled().first; };
+    const auto position = [&](float x) { rig.engine->crossfadePosition.store(x); };
+    const float unity = heard();
+    require(unity > 0.1f, "crossfader fixture plays a steady Session note");
+    position(1);
+    require(approx(heard(), unity), "unassigned track ignores the crossfader");
+    rig.track().crossfadeSide.store(alien::CrossfadeSide::a);
+    require(approx(heard(), 0), "side A goes silent at the B end");
+    position(.5f);
+    require(approx(heard(), unity * .5f), "side A attenuates halfway to B");
+    position(0);
+    require(approx(heard(), unity), "centre restores unity");
+    rig.track().crossfadeSide.store(alien::CrossfadeSide::b);
+    position(-1);
+    require(approx(heard(), 0), "side B goes silent at the A end");
+    position(1);
+    require(approx(heard(), unity), "side B goes to unity at its end");
+}
+
 static void sendLevels() {
     {
         Rig rig;
@@ -585,6 +606,7 @@ int main() {
     stemPluginFailure();
     stemCaptureTiming();
     sendLevels();
+    sessionCrossfade();
     returnStrips();
     delayCompensation();
     realTimeSafety();
