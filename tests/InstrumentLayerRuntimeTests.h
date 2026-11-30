@@ -93,5 +93,33 @@ static void instrumentLayerRuntimeChecks() {
         block(*rt, 16); rt->instruments(16);
         require(std::abs(at(*rt, 8) - 0.2f) < 1e-6f, "and it stays off");
     }
+    // Part 3: a layer's own FX run on it alone, and the instrument waits for the layer and its FX together.
+    {
+        auto rt = std::make_unique<R>();
+        auto& rack = rt->racks[0];
+        rack.instrumentAssigned = true;
+        rack.instrument.processor = std::make_unique<TestProcessor>(true);
+        rack.layerCount = 1;
+        rack.layers[0].processor = std::make_unique<TestProcessor>(true);
+        rack.layerSettings[0] = {0, 127, 1.0f};
+        rack.layerEffectCount[0] = 2;
+        rack.layerEffects[0][0].processor = std::make_unique<TestProcessor>(false, 2.0f);      // doubles the layer
+        rack.layerEffects[0][1].processor = std::make_unique<TestProcessor>(false, 1.0f, 4);   // and is 4 samples late
+        rt->prepare(48000);
+        require(rt->reportedLatency(0) == 4, "a layer's path is as late as its instrument and its own FX together");
+        block(*rt, 16); rt->note(0, 60, 0.8f, true);
+        const auto before = allocations; rt->instruments(16);
+        require(allocations == before, "a layer's FX allocate nothing in the callback");
+        require(at(*rt, 3) == 0.0f && std::abs(at(*rt, 4) - 0.6f) < 1e-6f, "the layer's FX double it alone, and the instrument waits for them");
+        // A layer FX that fails hands its input back, like any effect, and is reported as that layer's FX.
+        rack.layerEffects[0][0].processor = std::make_unique<TestProcessor>(false, std::numeric_limits<float>::quiet_NaN());
+        rt->prepareSlot(rack.layerEffects[0][0], 0, R::layerEffectSlot(0, 0));
+        block(*rt, 16); rt->instruments(16);
+        alien::PluginFault fault; bool reported = false;
+        while (rt->faults.pop(fault)) reported = reported || (fault.slot == R::layerEffectSlot(0, 0) && fault.nonFiniteOutput);
+        require(reported && rack.layerEffects[0][0].faulted.get(), "a failing layer FX is reported as that layer's FX");
+        block(*rt, 16); rt->instruments(16);
+        require(std::abs(at(*rt, 8) - 0.4f) < 1e-6f, "a failed layer FX is bypassed: the layer is heard undoubled");
+    }
     std::cout << "PASS: instrument layers play their key ranges in time, at their levels, without allocating" << std::endl;
 }
