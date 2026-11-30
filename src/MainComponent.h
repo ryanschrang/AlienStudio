@@ -1263,6 +1263,12 @@ private:
         devicesView.presets().setApplyEnabled(!projectBusy && !controller.isBusy() && !controller.isRecording() && !activeCapture);
         applicationToolbar.refreshState();
         pluginPanel.setLoudness({engine.masterLoudness.momentary(), engine.masterLoudness.shortTerm(), engine.masterLoudness.integrated()});
+        // T2-03: the Master spectrum, only while Master FX is on screen (the FFT runs here, not in the callback).
+        if (pluginPanel.showsMaster()) {
+            spectrumSamples.resize(alien::spectrum::fftSize);
+            if (engine.masterSpectrum.latest(spectrumSamples.data(), alien::spectrum::fftSize))
+                pluginPanel.spectrumView().setSpectrum(alien::spectrum::analyse(spectrumSamples.data(), deviceRate()));
+        }
         controller.pollRecording();
         controller.releaseReplacedAudio();   // audio of a replaced project, once the engine has let go of it
         controller.releaseUnreachableAudio();   // audio no edit can bring back, while stopped (T1-04 D16)
@@ -2045,6 +2051,7 @@ private:
     std::optional<double> referenceLufs;
     juce::String referenceName;
     alien::reference::Match referenceMatch=alien::reference::Match::mix;
+    std::vector<float> spectrumSamples;   // T2-03: the latest Master samples for the spectrum (message thread)
     std::unique_ptr<juce::FileChooser> referenceChooser;
     int referenceRequest=0;
     alien::reference::Matched referenceLevel() const {

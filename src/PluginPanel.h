@@ -1,5 +1,6 @@
 #pragma once
 #include "MasteringTargets.h"
+#include "SpectrumView.h"
 #include <charconv>
 #include <cmath>
 #include "PluginBrowser.h"
@@ -52,6 +53,7 @@ public:
         addChildComponent(resetLoudness); resetLoudness.setButtonText("Reset"); resetLoudness.setName("Reset loudness");
         resetLoudness.setTooltip("Start the integrated loudness again, for example before playing the whole song.");
         resetLoudness.onClick=[this]{if(onResetLoudness)onResetLoudness();};
+        addChildComponent(spectrumDisplay);
         setLoudness(LiveLoudnessValues{});
         // T2-03: a reference track to compare the mix with, offered on Master FX. Kept for the session.
         addChildComponent(reference); reference.setButtonText("Reference..."); reference.setName("Reference track");
@@ -193,6 +195,10 @@ public:
                          juce::dontSendNotification);
     }
     juce::String loudnessText() const { return loudness.getText(); }
+    // T2-03: the Master spectrum, shown under the loudness on Master FX.
+    spectrum::SpectrumView& spectrumView() noexcept { return spectrumDisplay; }
+    bool showsMaster() const { return destination()==maxSessionTracks && isShowing(); }
+    static constexpr int spectrumHeight=110;
     juce::Button& resetLoudnessButton() noexcept { return resetLoudness; }
     // T2-03: the reference track menu, and switching between hearing the mix (false) and the reference (true).
     std::function<void()> onReferenceMenu;
@@ -455,6 +461,7 @@ public:
         r.removeFromTop(16);
         if(destination()==maxSessionTracks){
             row=r.removeFromTop(24);resetLoudness.setBounds(row.removeFromRight(70));row.removeFromRight(8);loudness.setBounds(row);r.removeFromTop(6);
+            spectrumDisplay.setBounds(r.removeFromTop(spectrumHeight));r.removeFromTop(6);
         }
         status.setBounds(r.removeFromTop(110));
     }
@@ -597,6 +604,7 @@ private:
         mastering.setVisible(destination()==maxSessionTracks);
         loudness.setVisible(destination()==maxSessionTracks);
         resetLoudness.setVisible(destination()==maxSessionTracks);
+        spectrumDisplay.setVisible(destination()==maxSessionTracks);
         reference.setVisible(destination()==maxSessionTracks);
         hearReference.setVisible(destination()==maxSessionTracks);
         assistant.setVisible(destination()==maxSessionTracks);
@@ -610,6 +618,7 @@ private:
     juce::ComboBox target,slot,liveInput,masteringTarget;
     juce::Label loudness;
     juce::TextButton resetLoudness;
+    spectrum::SpectrumView spectrumDisplay;
     juce::TextButton addLayer,layerKeys,reference,hearReference;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     PluginBrowser browser;
