@@ -9,20 +9,25 @@ namespace alien::device_edit {
 inline constexpr int instrumentSlot = -1;
 inline constexpr int maxEffects = 8;
 
-enum class Kind { insert, remove, move, bypass };
+// addLayer, removeLayer and setLayer edit a track's instrument layers (instrument racks part 2): `slot` is the layer.
+enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer };
 struct Edit {
     Kind kind{Kind::remove};
     RackStage stage{RackStage::track};
     int rack{-1};                 // a track, return slot or bus slot; 0 for the master
-    int slot{instrumentSlot};     // an FX slot, or the instrument slot on a track
+    int slot{instrumentSlot};     // an FX slot, or the instrument slot on a track; a layer for the layer kinds
     int to{-1};                   // move: the FX slot it ends up in
     bool bypassed{};              // bypass: the new state
-    PluginState device;           // insert: carries its identity, so Preview and execute agree
+    PluginState device;           // insert, addLayer: carries its identity, so Preview and execute agree
+    int lowKey{0}, highKey{127};  // addLayer, setLayer
+    float gain{1.0f};             // addLayer, setLayer
 };
+inline bool layerKind(Kind k) noexcept { return k == Kind::addLayer || k == Kind::removeLayer || k == Kind::setLayer; }
 
 inline bool identityUsed(const ProjectDocument& d, std::uint64_t id) {
     const auto inRack = [id](const PluginRackState& rack) {
         if (rack.instrument.instanceId == id) return true;
+        if (std::any_of(rack.layers.begin(), rack.layers.end(), [id](const InstrumentLayer& l) { return l.instrument.instanceId == id; })) return true;
         return std::any_of(rack.effects.begin(), rack.effects.end(), [id](const PluginState& effect) { return effect.instanceId == id; });
     };
     if (inRack(d.masterPlugins)) return true;
@@ -44,6 +49,22 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     const auto* rack = sidechain_edit::rackOf(d, e.stage, e.rack);
     if (rack == nullptr) return "There is no plugin rack " + juce::String(e.rack) + " of that kind.";
     if (e.stage == RackStage::track && d.tracks[static_cast<std::size_t>(e.rack)].settings.frozen()) return "Unfreeze the track before editing its instrument or effects.";
+    if (layerKind(e.kind)) {
+        if (e.stage != RackStage::track) return "Only a track has instrument layers.";
+        const int layers = static_cast<int>(rack->layers.size());
+        if (e.kind != Kind::removeLayer) {
+            if (e.lowKey < 0 || e.highKey > 127 || e.lowKey > e.highKey) return "A layer plays a key range from 0 to 127, its lowest key first.";
+            if (!std::isfinite(e.gain) || e.gain < 0.0f || e.gain > InstrumentLayer::maxGain) return "A layer's level is from 0 to 4 (+12 dB).";
+            if (e.kind == Kind::addLayer) {
+                const auto xml = e.device.descriptionXml.isEmpty() ? nullptr : juce::parseXML(e.device.descriptionXml);
+                if (xml == nullptr || !xml->hasTagName("PLUGIN") || !InstrumentLayer{e.device, e.lowKey, e.highKey, e.gain}.valid()) return "That is not a usable plugin description.";
+                if (!xml->getBoolAttribute("isInstrument")) return "A layer is an instrument; effects go in FX slots.";
+                if (layers >= maxInstrumentLayers) return "A track has at most " + juce::String(maxInstrumentLayers) + " instrument layers.";
+                return identityUsed(d, e.device.instanceId) ? "That device is already in the project." : juce::String{};
+            }
+        }
+        return e.slot >= 0 && e.slot < layers ? juce::String{} : "This track has no layer " + juce::String(e.slot + 1) + ".";
+    }
     const int count = static_cast<int>(rack->effects.size());
     if (e.kind == Kind::insert) {
         const auto xml = e.device.descriptionXml.isEmpty() ? nullptr : juce::parseXML(e.device.descriptionXml);
@@ -89,6 +110,13 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::bypass:
         (e.slot == instrumentSlot ? rack.instrument : rack.effects[static_cast<std::size_t>(e.slot)]).bypass = e.bypassed;
         break;
+    case Kind::addLayer: rack.layers.push_back({e.device, e.lowKey, e.highKey, e.gain}); break;
+    case Kind::removeLayer: rack.layers.erase(rack.layers.begin() + e.slot); break;
+    case Kind::setLayer: {
+        auto& layer = rack.layers[static_cast<std::size_t>(e.slot)];
+        layer.lowKey = e.lowKey; layer.highKey = e.highKey; layer.gain = e.gain;
+        break;
+    }
     }
     rack.dropStaleMacroTargets();   // a removed or replaced device takes its macro targets with it
     return {};

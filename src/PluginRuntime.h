@@ -65,11 +65,20 @@ public:
         int keyIndex{-1};           // what keys this effect's sidechain input (set while the slot is loaded), or -1
         KeySource keyFrom{KeySource::track};
     };
+    // A track's instrument layers (instrument racks part 2) are reported and bound as slots layerSlotBase + layer,
+    // past the eight FX slots; -1 stays the instrument.
+    static constexpr int layerSlotBase = 8;
+    static constexpr bool isLayerSlot(int index) noexcept { return index >= layerSlotBase && index < layerSlotBase + maxInstrumentLayers; }
+    static_assert(layerSlotBase + maxInstrumentLayers == automation::maxBoundSlot, "automation binds every layer slot");
+    struct LayerSettings { int lowKey{0}, highKey{127}; float gain{1.0f}; };
     struct Rack {
         Slot instrument;
         bool instrumentAssigned{}, frozen{};
         std::array<Slot,8> effects;
         int effectCount{};
+        std::array<Slot,maxInstrumentLayers> layers;   // a track's extra instruments, set by the host while detached
+        std::array<LayerSettings,maxInstrumentLayers> layerSettings;
+        int layerCount{};
     };
     std::array<Rack, rackCount> racks;
     std::array<Slot, maxRackChannels> rackChannels;   // the rack's plugin instruments, by channel
@@ -104,6 +113,7 @@ public:
         for (int r=0;r<rackCount;++r) {
             destroy(racks[static_cast<std::size_t>(r)].instrument,r,-1);
             for (int i=0;i<static_cast<int>(racks[static_cast<std::size_t>(r)].effects.size());++i) destroy(racks[static_cast<std::size_t>(r)].effects[static_cast<std::size_t>(i)],r,i);
+            for (int l=0;l<maxInstrumentLayers;++l) destroy(racks[static_cast<std::size_t>(r)].layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
         }
         for (int c=0;c<maxRackChannels;++c) destroy(rackChannels[static_cast<std::size_t>(c)],channelBase+c,-1);
     }
@@ -154,6 +164,8 @@ public:
         for (auto& b : returns) b.setSize(2, blockSize);
         for (auto& b : buses) b.setSize(2, blockSize);
         for (auto& m : midi) m.ensureSize(trackMidiBytes);
+        layerMidi.ensureSize(trackMidiBytes);
+        layerScratch.setSize(2, blockSize);
         for (auto& m : channelMidi) m.ensureSize(rackChannelMidiBytes);
         channelScratch.setSize(2, blockSize);
         emptyMidi.ensureSize(65536);
@@ -161,6 +173,7 @@ public:
             auto& rack=racks[static_cast<std::size_t>(r)];
             prepareSlot(rack.instrument,r,-1);
             for (int i=0;i<static_cast<int>(rack.effects.size());++i) prepareSlot(rack.effects[static_cast<std::size_t>(i)],r,i);
+            for (int l=0;l<maxInstrumentLayers;++l) prepareSlot(rack.layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
         }
         for (int c=0;c<maxRackChannels;++c) prepareSlot(rackChannels[static_cast<std::size_t>(c)],channelBase+c,-1);
         // Every stage starts empty at its new size; the callback is detached, so adopt it now.
@@ -175,7 +188,8 @@ public:
     // chain are sized to the latency the loaded plugins report, not to maxDelay: a project without latent
     // plugins holds no alignment audio at all. There are four stages, each sized on its own, so a stage
     // that grows does not disturb the others.
-    enum AlignmentStage { trackAlignment, sourceAlignment, busAlignment, returnAlignment, alignmentStageCount };
+    // layerAlignment lines a track's instrument and its layers up with each other (instrument racks part 2).
+    enum AlignmentStage { trackAlignment, sourceAlignment, busAlignment, returnAlignment, layerAlignment, alignmentStageCount };
     // A stage's line length is the latency it needs, rounded up to this many samples (0 stays 0), so a
     // plugin whose latency moves a little does not reallocate every time.
     static constexpr int alignmentGranule = 1024;
@@ -186,9 +200,13 @@ public:
     // The latency each stage must hold for the plugins as they report themselves now, on every track
     // slot (not only those in use, so a track coming into use never needs more).
     std::array<int, alignmentStageCount> alignmentNeeded() const noexcept {
-        int track = 0;
-        for (int t = 0; t < maxSessionTracks; ++t) track = std::max(track, rackLatency(racks[static_cast<std::size_t>(t)]));
-        return {track, rackChannelLatency(), busLatency(), returnLatency()};
+        int track = 0, layered = 0;
+        for (int t = 0; t < maxSessionTracks; ++t) {
+            const auto& rack = racks[static_cast<std::size_t>(t)];
+            track = std::max(track, rackLatency(rack));
+            if (rack.layerCount > 0 && !rack.frozen) layered = std::max(layered, instrumentLatency(rack));
+        }
+        return {track, rackChannelLatency(), busLatency(), returnLatency(), layered};
     }
     // Message thread (or the owner of an idle engine). Allocates new storage for each stage that needs
     // more than it has, or, with `shrink`, a different amount; the audio thread adopts it at its next
@@ -266,6 +284,7 @@ public:
         const auto& chain = racks[static_cast<std::size_t>(rack)];
         if (chain.frozen) return 0;
         std::int64_t latency = raw(chain.instrument);
+        for (int l = 0; l < chain.layerCount; ++l) latency = std::max(latency, raw(chain.layers[static_cast<std::size_t>(l)]));
         for (int i = 0; i < chain.effectCount; ++i) latency += raw(chain.effects[static_cast<std::size_t>(i)]);
         return latency;
     }
@@ -300,13 +319,14 @@ public:
         if (panic.exchange(false)) for (auto& m : midi)
             for (int ch = 1; ch <= 16; ++ch) { m.addEvent(juce::MidiMessage::allSoundOff(ch),0); m.addEvent(juce::MidiMessage::allNotesOff(ch),0); }
     }
-    bool hasInstrument(std::size_t track) const noexcept { return racks[track].instrumentAssigned; }
+    // A track with an instrument or instrument layers plays its notes through plugins; the built-in sound gives way.
+    bool hasInstrument(std::size_t track) const noexcept { return racks[track].instrumentAssigned || racks[track].layerCount > 0; }
     // Track slots processed this block (T1-04 C), after begin(): slots 0..n-1. A slot leaving use stops keying
     // sidechains and its delay lines forget what they hold, so it never plays again; a slot coming into use tells
     // its instrument to end every note. Slots out of use cost nothing in instruments(), effectsAndAlign() or alignment.
     void useTracks(std::size_t n) noexcept {
         n = std::clamp<std::size_t>(n, 1, tracks.size());
-        for (auto t = n; t < inUse; ++t) { keys[t] = {}; postKeys[t] = {}; delays[t].forget(); sourceDelays[t].forget(); }
+        for (auto t = n; t < inUse; ++t) { keys[t] = {}; postKeys[t] = {}; delays[t].forget(); sourceDelays[t].forget(); for (auto& d : layerDelays[t]) d.forget(); }
         for (auto t = inUse; t < n; ++t) silence(t);
         inUse = n;
     }
@@ -354,6 +374,7 @@ public:
         // A Channel Rack channel's instrument (T1-09) or a slot of a mixer rack.
         auto& slot = isRackChannel(binding->rack) ? rackChannels[static_cast<std::size_t>(binding->rack - channelBase)]
                    : binding->slot < 0 ? racks[static_cast<std::size_t>(binding->rack)].instrument
+                   : isLayerSlot(binding->slot) ? racks[static_cast<std::size_t>(binding->rack)].layers[static_cast<std::size_t>(binding->slot - layerSlotBase)]
                    : racks[static_cast<std::size_t>(binding->rack)].effects[static_cast<std::size_t>(binding->slot)];
         if (!slot.processor || slot.faulted.get() || slot.instanceId != binding->instance) return 0;
         int changed = 0;
@@ -369,9 +390,15 @@ public:
         if (!completed) markFaulted(slot, binding->rack, binding->slot, PluginPhase::automation, fault);
         return changed;
     }
+    // The instrument stage of a track: its instrument and layers play side by side, so it lasts as long as the slowest.
+    int instrumentLatency(const Rack& rack) const noexcept {
+        int latency = slotLatency(rack.instrument);
+        for (int l = 0; l < rack.layerCount; ++l) latency = std::max(latency, slotLatency(rack.layers[static_cast<std::size_t>(l)]));
+        return latency;
+    }
     int rackLatency(const Rack& rack) const noexcept {
         if(rack.frozen)return 0;
-        int latency = slotLatency(rack.instrument);
+        int latency = instrumentLatency(rack);
         for (int i = 0; i < rack.effectCount; ++i) latency += slotLatency(rack.effects[i]);
         return std::clamp(latency,0,maxDelay);
     }
@@ -468,12 +495,37 @@ public:
     }
     // Instrument replaces built-in synth/drum audio. A bypassed instrument is
     // silent; FX bypass passes audio through. Imported clips are added after it.
+    // A track's layers (instrument racks part 2) each hear the notes in their key range (every other message too, so
+    // a panic or controller reaches them) and are mixed in at their level with the instrument, if the track has one. The instrument and each layer wait for the slowest of them, so they stay in time with each other.
     void instruments(int samples) {
+        samples = std::min(samples, blockSize);
         for (std::size_t t = 0; t < inUse; ++t) {
-            auto& slot = racks[t].instrument;
-            if (!racks[t].instrumentAssigned || racks[t].frozen) continue;
-            tracks[t].clear();
-            if (slot.processor && !slot.bypass) process(slot, static_cast<int>(t), -1, tracks[t], midi[t], samples);
+            auto& rack = racks[t];
+            auto& slot = rack.instrument;
+            if (rack.frozen || (!rack.instrumentAssigned && rack.layerCount == 0)) continue;
+            tracks[t].clear();   // the instrument and layers replace the built-in sound
+            if (rack.instrumentAssigned && slot.processor && !slot.bypass) process(slot, static_cast<int>(t), -1, tracks[t], midi[t], samples);
+            if (rack.layerCount == 0) continue;
+            const int slowest = instrumentLatency(rack);
+            auto& lines = layerDelays[t];
+            align(lines[0], tracks[t], samples, slowest - slotLatency(slot));
+            for (int l = 0; l < rack.layerCount; ++l) {
+                auto& layer = rack.layers[static_cast<std::size_t>(l)];
+                const auto& settings = rack.layerSettings[static_cast<std::size_t>(l)];
+                layerScratch.clear(0, samples);
+                if (layer.processor && !layer.bypass) {
+                    layerMidi.clear();
+                    for (const auto metadata : midi[t]) {
+                        // Read the bytes rather than make a MidiMessage: a note on or off (0x9n, 0x8n) outside the range is skipped.
+                        const auto status = metadata.numBytes >= 2 ? (metadata.data[0] & 0xf0) : 0;
+                        if ((status == 0x90 || status == 0x80) && (metadata.data[1] < settings.lowKey || metadata.data[1] > settings.highKey)) continue;
+                        layerMidi.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+                    }
+                    process(layer, static_cast<int>(t), layerSlotBase + l, layerScratch, layerMidi, samples);
+                }
+                align(lines[static_cast<std::size_t>(l + 1)], layerScratch, samples, slowest - slotLatency(layer));
+                for (int c = 0; c < 2; ++c) tracks[t].addFrom(c, 0, layerScratch, c, 0, samples, settings.gain);
+            }
         }
     }
     void effectsAndAlign(int samples) {
@@ -585,6 +637,7 @@ public:
         for (const auto& rack : racks) {
             if (rack.frozen) continue;
             if (outside(rack.instrument)) return true;
+            for (int l = 0; l < rack.layerCount; ++l) if (outside(rack.layers[static_cast<std::size_t>(l)])) return true;
             for (int i = 0; i < rack.effectCount; ++i) if (outside(rack.effects[static_cast<std::size_t>(i)])) return true;
         }
         for (const auto& slot : rackChannels) if (outside(slot)) return true;
@@ -602,6 +655,7 @@ public:
         auto rackTail = [&](Rack& rack,int rackIndex) {
             if(rack.frozen)return 0.0;
             double tail = slotTail(rack.instrument,rackIndex,-1);
+            for (int l=0;l<rack.layerCount;++l) tail = std::max(tail, slotTail(rack.layers[static_cast<std::size_t>(l)],rackIndex,layerSlotBase+l));
             for (int i=0;i<rack.effectCount;++i) tail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,i);
             return std::isfinite(tail) ? std::clamp(tail,0.0,30.0) : 30.0;
         };
@@ -676,6 +730,7 @@ private:
     static constexpr int linesIn(AlignmentStage stage) noexcept {
         switch (stage) {
         case trackAlignment: case sourceAlignment: return maxSessionTracks + 1;    // the tracks and `live`
+        case layerAlignment: return maxSessionTracks * (1 + maxInstrumentLayers); // each track's instrument and layers
         case busAlignment: return maxBuses + maxReturns + 1;                       // bus chains, sends, direct mix
         case returnAlignment: return maxReturns + 1;                               // return chains, dry mix
         case alignmentStageCount: break;
@@ -688,6 +743,7 @@ private:
         case sourceAlignment: for (auto& d : sourceDelays) fn(d); break;
         case busAlignment: for (auto& d : busDelays) fn(d); for (auto& d : sendDelays) fn(d); fn(directDelay); break;
         case returnAlignment: for (auto& d : returnDelays) fn(d); fn(dryDelay); break;
+        case layerAlignment: for (auto& track : layerDelays) for (auto& d : track) fn(d); break;
         case alignmentStageCount: break;
         }
     }
@@ -730,11 +786,11 @@ private:
         if (!slot.processor || slot.bypass || slot.faulted.get()) return;
         // A keyed effect takes its sidechain as channels 2 and 3 (a copy, so it cannot spoil the key for another).
         // Only a key the mix has made by the time this rack runs is handed over.
-        const auto* key=index>=0 && slot.keyIndex>=0 && slot.keyIndex<keySlots(slot.keyFrom) && keyReady(stageOf(rack),slot.keyFrom)
+        const auto* key=index>=0 && !isLayerSlot(index) && slot.keyIndex>=0 && slot.keyIndex<keySlots(slot.keyFrom) && keyReady(stageOf(rack),slot.keyFrom)
             ? &keyFor(slot.keyFrom,slot.keyIndex) : nullptr;
         const int inputs=slot.processor->getTotalNumInputChannels(), outputs=slot.processor->getTotalNumOutputChannels();
         const bool keyed=key!=nullptr && inputs==4;
-        const bool effect=index>=0;
+        const bool effect=index>=0 && !isLayerSlot(index);
         // An instrument with more channels than two (T1-09: BFD Player keeps 32 outputs) runs on scratch channels past
         // the first two, cleared each block; only the first two are heard.
         const int wide=effect ? 0 : std::max(inputs,outputs);
@@ -794,6 +850,9 @@ private:
     std::array<std::array<float,blockSize>,2> keyScratch{};
     std::array<std::array<float,blockSize>,maxPluginChannels-2> wideScratch{};   // an instrument's channels past two
     std::array<Delay,maxSessionTracks+1> delays;
+    std::array<std::array<Delay,1+maxInstrumentLayers>,maxSessionTracks> layerDelays;   // each track's instrument, then its layers
+    juce::MidiBuffer layerMidi;                 // this block's notes for one layer (its key range), preallocated
+    juce::AudioBuffer<float> layerScratch;      // what one layer plays this block, before it is mixed in
     std::array<Delay,maxReturns> returnDelays;
     std::array<Delay,maxBuses> busDelays;
     std::array<Delay,maxReturns> sendDelays;   // what the tracks send, waiting for the bus stage

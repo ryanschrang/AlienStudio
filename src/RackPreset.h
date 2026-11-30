@@ -90,7 +90,9 @@ inline std::vector<command::Command> commands(const ProjectDocument& d, RackStag
     for (int slot = static_cast<int>(current->effects.size()) - 1; slot >= 0; --slot) list.push_back(command::RemoveDevice{stage, rack, slot});
     for (int m = 0; m < rackMacroCount; ++m)
         for (const auto& t : current->macros[static_cast<std::size_t>(m)].targets)
-            if (t.instance == current->instrument.instanceId) list.push_back(command::UnmapRackMacro{stage, rack, m, t.instance, t.parameterId});
+            // Targets on the effects go with them; those on the instrument and its layers are unmapped here.
+            if (std::none_of(current->effects.begin(), current->effects.end(), [&](const PluginState& e) { return e.instanceId == t.instance; }))
+                list.push_back(command::UnmapRackMacro{stage, rack, m, t.instance, t.parameterId});
     for (std::size_t i = 0; i < preset.effects.size(); ++i) list.push_back(command::InsertDevice{stage, rack, static_cast<int>(i), preset.effects[i]});
     for (int m = 0; m < rackMacroCount; ++m) {
         const auto& macro = preset.macros[static_cast<std::size_t>(m)];

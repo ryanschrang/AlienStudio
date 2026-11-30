@@ -133,14 +133,32 @@ private:
     std::shared_ptr<RackMacros> macros;
 };
 
+// One more instrument on a track (instrument racks part 2, format 44): it plays the track's notes from lowKey to
+// highKey and is mixed in with the track's instrument at `gain`, before the track's FX.
+struct InstrumentLayer {
+    PluginState instrument;
+    int lowKey{0}, highKey{127};
+    float gain{1.0f};
+    static constexpr float maxGain = 4.0f;   // +12 dB
+    bool operator==(const InstrumentLayer&) const = default;
+    bool plays(int key) const noexcept { return key >= lowKey && key <= highKey; }
+    bool valid() const {
+        return instrument.valid() && !instrument.descriptionXml.isEmpty() && instrument.sidechain == -1
+            && lowKey >= 0 && highKey <= 127 && lowKey <= highKey && std::isfinite(gain) && gain >= 0.0f && gain <= maxGain;
+    }
+};
+inline constexpr int maxInstrumentLayers = 3;
+
 struct PluginRackState {
     PluginState instrument;
     std::vector<PluginState> effects;
     RackMacroSet macros;
+    std::vector<InstrumentLayer> layers;   // a track's extra instruments; empty on the master, returns and buses
     bool operator==(const PluginRackState&) const = default;
     bool hasDevice(std::uint64_t instance) const {
         if (instance == 0) return false;
         if (instrument.instanceId == instance) return true;
+        if (std::any_of(layers.begin(), layers.end(), [instance](const InstrumentLayer& l) { return l.instrument.instanceId == instance; })) return true;
         return std::any_of(effects.begin(), effects.end(), [instance](const PluginState& e) { return e.instanceId == instance; });
     }
     // The macros' targets on devices no longer in the rack go (after a device is removed or replaced).
@@ -157,8 +175,9 @@ struct PluginRackState {
     // The same rack without its macros: what the plugin host loads (macros are applied to the loaded plugins after).
     PluginRackState devicesOnly() const { auto copy = *this; copy.macros = {}; return copy; }
     bool valid() const {
-        if (!instrument.valid() || effects.size() > 8) return false;
+        if (!instrument.valid() || effects.size() > 8 || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         for (const auto& effect : effects) if (!effect.valid() || effect.descriptionXml.isEmpty()) return false;
+        for (const auto& layer : layers) if (!layer.valid()) return false;
         for (int m = 0; m < rackMacroCount; ++m) {
             const auto& macro = macros[static_cast<std::size_t>(m)];
             if (!macro.valid()) return false;
@@ -206,6 +225,16 @@ inline juce::var rackToVar(const PluginRackState& rack) {
     o->setProperty("instrument", pluginToVar(rack.instrument));
     juce::Array<juce::var> fx; for (const auto& p : rack.effects) fx.add(pluginToVar(p));
     o->setProperty("effects", juce::var(fx));
+    // Format 44: written only when the track has layers.
+    if (!rack.layers.empty()) {
+        juce::Array<juce::var> layers;
+        for (const auto& l : rack.layers) {
+            auto layer = pluginToVar(l.instrument); auto* lo = layer.getDynamicObject();
+            lo->setProperty("low", l.lowKey); lo->setProperty("high", l.highKey); lo->setProperty("gain", static_cast<double>(l.gain));
+            layers.add(layer);
+        }
+        o->setProperty("layers", layers);
+    }
     // Format 40: written only when a macro is named, moved or mapped.
     if (rack.macros.touched()) {
         juce::Array<juce::var> macros;
@@ -256,6 +285,20 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
     const auto effects = o->getProperty("effects"); const auto* list = effects.getArray();
     if (!list || list->size() > 8) return false;
     for (const auto& v : *list) { PluginState p; if (!pluginFromVar(v,p)) return false; rack.effects.push_back(std::move(p)); }
+    if (o->hasProperty("layers")) {   // absent before format 44, and on a rack without layers
+        const auto* saved = o->getProperty("layers").getArray();
+        if (!saved || saved->isEmpty() || saved->size() > maxInstrumentLayers) return false;
+        for (const auto& v : *saved) {
+            const auto* lo = v.getDynamicObject();
+            InstrumentLayer layer;
+            if (!lo || !pluginFromVar(v, layer.instrument)) return false;
+            const auto low = lo->getProperty("low"), high = lo->getProperty("high"), gain = lo->getProperty("gain");
+            if (!low.isInt() || !high.isInt() || !(gain.isDouble() || gain.isInt())) return false;
+            layer.lowKey = static_cast<int>(low); layer.highKey = static_cast<int>(high); layer.gain = static_cast<float>(static_cast<double>(gain));
+            if (!layer.valid()) return false;
+            rack.layers.push_back(std::move(layer));
+        }
+    }
     if (o->hasProperty("macros")) {   // absent before format 40, and when every macro is untouched
         const auto* saved = o->getProperty("macros").getArray();
         if (!saved || saved->size() != rackMacroCount) return false;
