@@ -1,4 +1,6 @@
 #include "CommandEngine.h"
+
+namespace rack_cmd = alien::command;
 #include "PlaceSongClipFixture.h"
 // The Arrangement timeline screen driven through its real mouse and key handlers:
 // geometry, snapping, placing clips and patterns, selection and marquee, moving,
@@ -164,7 +166,9 @@ struct Rig {
         for (std::size_t i = 0; i < audio->left.size(); ++i) audio->left[i] = 0.4f * std::sin(static_cast<float>(i) * 0.2f);
         audio->buildWaveform();
         require(alien::command::installDecodedAudio(controller,juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("timeline-view-test.wav"), 2, 0, audio).ok, "install the audio clip");
-        controller.editRack("Beat", [](rack::Project& p) { p.setStepOn(0, 0, 0, true); p.setStepOn(0, 1, 4, true); p.setStepOn(0, 2, 8, true); return true; });
+        rack_cmd::CommandEngine(controller).batch({rack_cmd::SetRackStep{0, 0, 0, true},
+                rack_cmd::SetRackStep{0, 1, 4, true},
+                rack_cmd::SetRackStep{0, 2, 8, true}}, "Beat").changed;
         view.refresh();
     }
     // a: track 1, bar 1 (one bar). b: track 2, bar 2 (two bars). au: track 3, bar 1 (two bars of audio). p: pattern lane 1, bar 3 (one bar).
@@ -804,7 +808,7 @@ static void selectionChecks() {
     c.setSelection({id.a, id.b});
     rig.view.refresh();
     require(rig.selectionIs({id.a, id.b}), "a refresh keeps the selection");
-    rig.controller.editTimeline("remove", [&](tl::Timeline& tlm) { return tlm.remove({id.b}); });
+    alien::command::CommandEngine(rig.controller).batch({alien::command::DeleteSongClips{{id.b}}}, "remove").changed;
     rig.view.refresh();
     require(rig.selectionIs({id.a}), "a clip that disappears leaves the selection");
     std::cout << "PASS: selection and marquee\n";
@@ -1910,7 +1914,7 @@ static void robustnessChecks() {
     // Explicit rack identities survive bank growth; the cached pattern number is resolved again.
     c.setSelection({rig.id.p});
     require(c.copySelection(), "copy the pattern clip");
-    require(rig.controller.editRack("Add pattern", [](rack::Project& project) { return project.addPattern(); }), "add a pattern to the rack");
+    require(rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::CreateRackPattern{}}, "Add pattern").changed, "add a pattern to the rack");
     rig.view.refresh();
     const auto regionsNow = rig.t().regions.size();
     rig.messages.clear();
@@ -1926,7 +1930,7 @@ static void robustnessChecks() {
     rig.view.refresh();
     require(rig.valid(), "after deleting a pattern the view is consistent");
     // A very long song and extreme zoom paint without trouble and quickly.
-    rig.controller.editTimeline("long", [](tl::Timeline& tlm) { return tlm.setLengthBars(tl::maxBars); });
+    alien::command::CommandEngine(rig.controller).batch({alien::command::SetSongLength{tl::maxBars}}, "long").changed;
     rig.view.refresh();
     require(c.place(0, 0, static_cast<std::int64_t>(tl::maxBars - 100) * bar) && rig.valid(), "a clip targetColour the end of an 18-hour song");
     rig.controller.editTimeline("big", [](tl::Timeline& tlm) { tl::Region r; r.row = 1; r.source = 1; r.start = 0; r.length = 500 * bar; return tlm.place(r); });
@@ -2053,7 +2057,7 @@ static void takeCompChecks() {
     auto* range = childNamed<juce::TextButton>(*panel, "Comp loop range");
     auto* whole = childNamed<juce::TextButton>(*panel, "Comp whole take");
     require(range && whole && whole->isEnabled() && !range->isEnabled(), "range beyond take coverage disabled");
-    require(rig->controller.editTimeline("Comp range", [](tl::Timeline& t) { return t.setLoop(960, 1920); }), "set comp range");
+    require(alien::command::CommandEngine(rig->controller).batch({alien::command::SetSongLoop{960, 1920, rig->controller.timeline().loopEnabled}}, "Comp range").changed, "set comp range");
     rig->view.refresh(); require(range->isEnabled(), "covered range enables comp");
     clickButton(*range);
     require(rig->controller.undoLabel() == "Comp recording take" && rig->t().regions.size() == 3
@@ -2193,7 +2197,7 @@ static void takeLaneChecks() {
     rig->menu.done(TimelineCanvas::cmdPlayTake);
     require(rig->controller.undoLabel() == "Comp recording take" && plays(*rig, second) == Parts{{0, 2 * bar}} && plays(*rig, first).empty(),
             "Play this take puts all of it back");
-    require(rig->controller.editTimeline("Loop", [](tl::Timeline& t) { return t.setLoop(bar / 4, bar / 2); }), "set a loop inside the take");
+    require(alien::command::CommandEngine(rig->controller).batch({alien::command::SetSongLoop{bar / 4, bar / 2, rig->controller.timeline().loopEnabled}}, "Loop").changed, "set a loop inside the take");
     rig->rightClick(lane(bar, 2, 0));
     require(entry(rig->menu.items(), TimelineCanvas::cmdPlayTakeLoop)->enabled, "a loop range inside the take can be comped");
     rig->menu.done(TimelineCanvas::cmdPlayTakeLoop);
@@ -2409,10 +2413,7 @@ static void rackPlacementUniqueMenuChecks() {
             && alien::sameContent(before, controller.document()) && !controller.canUndo()
             && controller.redo() && alien::sameContent(after, controller.document()),
             "the rack menu edit is exactly one Undo and Redo step");
-    require(controller.editRack("Edit independent pattern", [copy](rack::Project& rack) {
-        rack.setStepOn(copy, 0, 12, true);
-        return true;
-    }) && controller.channelRack().pattern(copy).steps[0][12].on
+    require(rack_cmd::CommandEngine(controller).batch({rack_cmd::SetRackStep{copy, 0, 12, true}}, "Edit independent pattern").changed && controller.channelRack().pattern(copy).steps[0][12].on
             && controller.channelRack().pattern(0) == originalPattern,
             "editing the independent Song pattern preserves the original shared content");
 }

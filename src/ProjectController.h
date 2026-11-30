@@ -588,13 +588,6 @@ public:
     // Synth presets travel in the rack snapshot. Loaded files in `keepAlive` must outlive the render.
     std::array<const SessionAudioClip*, rack::maxChannels> rackClipsForExport(std::vector<std::shared_ptr<const SessionAudioClip>>& keepAlive) const;
 
-    // Applies `edit` to a copy of the rack. When it changes something valid the
-    // copy becomes the rack, the engine plays it, and the change is one undo
-    // step (edits with the same coalesceKey made in quick succession merge, so a
-    // dragged paint stroke or fader is one step). Choosing which pattern is shown
-    // is not an edit and is not recorded.
-    bool editRack(const juce::String& label, const std::function<bool(rack::Project&)>& edit,
-                  const juce::String& coalesceKey = {});
     // Live side of the rack channel commands. CommandEngine owns the history entry.
     // Why the loaded audio refuses slicing a channel: the file must be decoded here, and the slices inside it.
     juce::String rackSliceRefusal(const rack_channel::Edit& e) const;
@@ -685,13 +678,9 @@ private:
     std::shared_ptr<const SessionAudioClip> rackAsset(const rack::ChannelInfo& info) const;
     // The audio a channel's sample gives before any key zones: the whole file, or the channel's slice of it.
     std::shared_ptr<const SessionAudioClip> rackRangeAsset(const rack::ChannelInfo& info) const;
-    // Hands the engine the rack and the sound for each channel. Skipped when
-    // nothing changed, so unrelated edits do not rebuild the snapshot.
-    static std::uint64_t freshInstanceId();
-    // A duplicated plugin channel is a second instance with the same sound: it gets an identity of its own.
-    static void freshPluginInstances(rack::Project& p);
     void notifyRackPlugins();
     std::uint64_t notifiedRackPlugins{1469598103934665603ull};
+    // Hands the engine the rack and sound for each channel only when they changed.
     void pushRackToEngine();
     bool retain(const std::shared_ptr<SessionAudioClip>& clip);
     // T1-04 D5. Opening a project used to keep the audio of the one it replaced for the controller's

@@ -354,7 +354,7 @@ static void freezeWorkflow() {
     alien::ProjectController c(*engine);c.pushDocumentToEngine();
     alien::PianoRollPattern notes;notes.loopSteps=16;notes.add(60,0,16,1);
     c.setClipPattern(0,0,notes,false);c.commit("Notes");
-    require(c.editTimeline("Length",[](alien::timeline::Timeline& t){return t.setLengthBars(1);}),"short freeze song");
+    require(alien::command::CommandEngine(c).batch({alien::command::SetSongLength{1}}, "Length").changed,"short freeze song");
     require(alien::test::placeSongClip(c,0,0,0),"freeze source region");
     auto project = alien::toProjectData(c.document());
     project.plugins[0].effects.push_back({"<PLUGIN name=\"Original FX\"/>", {}, false});

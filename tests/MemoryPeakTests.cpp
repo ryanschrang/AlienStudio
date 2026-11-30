@@ -1,5 +1,7 @@
 #include "PlaceSongClipFixture.h"
 #include "CommandEngine.h"
+
+namespace rack_cmd = alien::command;
 #include "WavExport.h"
 #include "AudioFileWrite.h"
 #include "AudioClipImport.h"
@@ -13,6 +15,7 @@
 #include <iostream>
 #include <new>
 #include <string_view>
+
 
 // T1-04 D4: peak heap memory while a full project is saved, opened, edited with undo/redo and exported.
 // Every C++ allocation (plain, array, aligned, nothrow) carries a small header with its size, so the
@@ -509,9 +512,9 @@ static void rackCacheTests() {
         c->pushDocumentToEngine();
         alien::command::loadRackSample(*c, wav, 0); waitIdle(*c);
         if (cut) {
-            require(c->editRack("Slice", [](alien::rack::Project& p) { return p.sliceChannel(0, {0, 96000, 240000, 480000}); }), "slice the sample");
-            require(c->editRack("Zones", [](alien::rack::Project& p) {
-                return p.setKeyZones(0, {{0, 120000, 60, 60, 60}, {120000, 480000, 61, 61, 61}}); }), "put the sample on keys");
+            require(rack_cmd::CommandEngine(*c).batch({rack_cmd::SliceRackChannel{0, {0, 96000, 240000, 480000}}}, "Slice").changed, "slice the sample");
+            require(rack_cmd::CommandEngine(*c).batch({rack_cmd::SetRackChannelKeySlices{0, {0, 120000, 480000}, 60}}, "Zones").changed,
+                "put the sample on keys");
         }
         require(writeProject(*c, song), "save a rack project");
         return song;
@@ -646,7 +649,8 @@ static void rackQueueTests() {
         auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
         auto c = std::make_unique<alien::ProjectController>(*engine);
         while (c->document().channelRack.channelCount < 10)
-            require(c->editRack("Add", [](alien::rack::Project& p) { return p.addChannel("x", ""); }), "add a rack channel");
+            require(rack_cmd::CommandEngine(*c).batch({rack_cmd::AddRackChannel{},
+                    rack_cmd::RenameRackChannel{(*c).channelRack().channelCount, "x"}}, "Add").changed, "add a rack channel");
         require(writeProject(*c, big), "save a ten-channel project");
     }
     auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
@@ -668,13 +672,15 @@ static void rackQueueTests() {
 
     said.clear();
     failSize.store(chunk);
-    const bool added = c->editRack("Add", [](alien::rack::Project& p) { return p.addChannel("x", ""); });
+    const bool added = rack_cmd::CommandEngine(*c).batch({rack_cmd::AddRackChannel{},
+            rack_cmd::RenameRackChannel{(*c).channelRack().channelCount, "x"}}, "Add").changed;
     failSize.store(0);
     require(added && c->document().channelRack.channelCount == 11 && engine->preparedRackChannels() == 10
                 && said.startsWith("Not enough memory for 11 Channel Rack channels"),
             "a rack edit whose channel cannot be reserved still happens, and says so");
     engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 512, {});
-    require(c->editRack("Add", [](alien::rack::Project& p) { return p.addChannel("x", ""); }) && engine->preparedRackChannels() == 12,
+    require(rack_cmd::CommandEngine(*c).batch({rack_cmd::AddRackChannel{},
+            rack_cmd::RenameRackChannel{(*c).channelRack().channelCount, "x"}}, "Add").changed && engine->preparedRackChannels() == 12,
             "the next edit reserves what was missing");
     c->onProjectStatus = nullptr;
     c.reset(); engine.reset();

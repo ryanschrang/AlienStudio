@@ -1,4 +1,6 @@
 #include "CommandEngine.h"
+
+namespace rack_cmd = alien::command;
 // The Session (clip launcher) page driven through its real controls: the FL Studio-style layout (a row per
 // track with its header at the left, a column per scene with its launch button on top, Stop all in the
 // corner), launching, the per-track Stop, the header's light/knobs/solo that are the Mixer's own controls,
@@ -1070,7 +1072,7 @@ static void linkMenu() {
 static void rackLaunchMenu() {
     Rig rig;
     auto& c = rig.controller;
-    require(c.editRack("Second pattern", [](rack::Project& p) { return p.addPattern(0); }), "second rack source");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::CloneRackPattern{0}}, "Second pattern").changed, "second rack source");
     c.selectRackPattern(0); c.markAsNewBaseline();
     const auto before = c.document();
     const auto second = c.channelRack().clips[1];
@@ -1095,10 +1097,10 @@ static void rackLaunchMenu() {
     require(rig.engine.requestedRackClip.load() == rack::RackPlayer::noLaunchRequest && !rig.engine.rackPerformMode.load(),
             "new document clears pending rack launches and Perform mode");
     rig.engine.patternMode.store(1);
-    require(c.editRack("New pattern", [](rack::Project& p) { return p.addPattern(); }), "new source for undo");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::CreateRackPattern{}}, "New pattern").changed, "new source for undo");
     const auto removed = c.channelRack().clips[1];
     require(c.launchRackClip(removed) && c.undo(), "undo creation with launch still pending");
-    require(c.editRack("Another pattern", [](rack::Project& p) { return p.addPattern(); }), "a different source after undo");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::CreateRackPattern{}}, "Another pattern").changed, "a different source after undo");
     require(c.channelRack().clips[1] != removed && !c.launchRackClip(removed),
             "undo followed by creation cannot redirect an old launch to a different clip");
 }
@@ -1162,6 +1164,7 @@ static void midiClipMenuCommands() {
 }
 
 #include "SampleDropFixture.h"
+
 static void sampleDropChecks() {
     SampleDropFixture audio; ToneEngine engine; ProjectController c(engine); SessionView view(c, engine); view.setSize(1200, 700);
     juce::Component source; const auto desc = sampledrag::encode(audio.file);

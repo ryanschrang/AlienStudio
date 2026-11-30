@@ -4,11 +4,14 @@
 // samples and relinking. No audio device or window is needed.
 #include "ProjectController.h"
 #include "CommandEngine.h"
+
+namespace rack_cmd = alien::command;
 #include "AudioFileWrite.h"
 #include "WavExport.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+
 
 static void require(bool condition, const char* message) {
     if (!condition) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
@@ -232,20 +235,20 @@ static void controllerEditsAndUndo() {
     c.onDocumentRestored = [&] { ++restored; };
 
     require(c.channelRack() == Project::createDefault() && !c.canUndo(), "a new project has the starting rack and no history");
-    require(c.editRack("Turn step on", [](Project& p) { return p.setStepOn(0, 0, 0, true); }), "an edit is applied");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 0, true}}, "Turn step on").changed, "an edit is applied");
     require(c.canUndo() && c.undoLabel() == "Turn step on" && c.isDirty(), "and is one undoable, unsaved step");
     startRackPlayback(engine);
     require(peakOf(engine, 3000) > 0.05, "the engine plays the edit with no further action");
     stopRackPlayback(engine);
 
-    require(!c.editRack("Nothing", [](Project& p) { return p.setStepOn(0, 0, 0, true); }), "a change that changes nothing is not an edit");
-    require(!c.editRack("Invalid", [](Project& p) { p.channels[0].volume = 9.0f; return true; }) && c.channelRack().channels[0].volume != 9.0f,
+    require(!rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 0, true}}, "Nothing").changed, "a change that changes nothing is not an edit");
+    require(!rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackChannelVolume{0, 9.0}}, "Invalid").changed && c.channelRack().channels[0].volume != 9.0f,
             "an edit that makes the rack invalid is refused");
-    require(!c.editRack("Declined", [](Project&) { return false; }), "an edit function can decline");
+    require(!rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, -1, 0, true}}, "Declined").changed, "an invalid channel is refused");
     require(c.undoLabel() == "Turn step on", "none of those touched the history");
 
     // Choosing a pattern is a view setting: never an undo step.
-    require(c.editRack("Add pattern", [](Project& p) { return p.addPattern(); }) && c.channelRack().selectedPattern == 1, "adding a pattern selects it");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::CreateRackPattern{}}, "Add pattern").changed && c.channelRack().selectedPattern == 1, "adding a pattern selects it");
     require(c.undoLabel() == "Add pattern", "adding a pattern is undoable");
     require(c.selectRackPattern(0) && c.channelRack().selectedPattern == 0 && c.undoLabel() == "Add pattern", "selecting a pattern is not an edit");
     require(!c.selectRackPattern(0) && !c.selectRackPattern(7), "selecting the same or a missing pattern does nothing");
@@ -271,7 +274,7 @@ static void controllerEditsAndUndo() {
     require(restored >= 4, "views are told about every undo and redo");
 
     // Resizing the name column is a view setting too: clamped, never an undo step, and kept through undo and redo.
-    require(c.editRack("Turn step on", [](Project& p) { return p.setStepOn(0, 0, 0, true); }), "an edit to undo later");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 0, true}}, "Turn step on").changed, "an edit to undo later");
     require(c.setRackNameColumnWidth(180) && c.channelRack().nameColumnWidth == 180 && c.undoLabel() == "Turn step on",
             "resizing the name column is not an edit");
     require(!c.setRackNameColumnWidth(180), "the same width again changes nothing");
@@ -284,7 +287,7 @@ static void controllerEditsAndUndo() {
 
     // A drag of the volume fader is one step.
     for (int i = 1; i <= 8; ++i)
-        c.editRack("Change channel", [i](Project& p) { auto ch = p.channels[1]; ch.volume = 0.8f - 0.05f * static_cast<float>(i); return p.setChannel(1, ch); }, "rack-channel-1");
+        rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackChannelVolume{1, 0.8f - 0.05f * static_cast<float>(i)}}, "Change channel", "rack-channel-1").changed;
     require(c.undo() && c.channelRack().channels[1].volume == Channel{}.volume && !c.canUndo(), "coalesced edits undo together");
 
     // Clear history for the following checks.
@@ -300,17 +303,20 @@ static void busyRackEditRefusal() {
     require(commands.execute(alien::command::SetRackStep{0,0,0,true}).changed, "busy rack fixture step");
     require(commands.execute(alien::command::SetRackChannelVolume{0,.2}).changed && c.undo(), "prepare rack redo entry");
     const auto before=c.document(); const auto undo=c.undoLabel(), redo=c.redoLabel(); const auto dirty=c.isDirty();
-    int callbacks=0, history=0, hosts=0;
+    int history=0, hosts=0;
     c.onHistoryChanged=[&] { ++history; };
     c.onRackPluginsChanged=[&] { ++hosts; };
+    require(engine->rackMailbox.consume() != nullptr, "consume rack fixture publication");
+    const auto invalid = commands.batch({rack_cmd::SetRackStep{0,0,1,true}, rack_cmd::SetRackChannelVolume{-1,.5}}, "Refused rack batch");
+    require(!invalid.ok && alien::sameContent(before,c.document()) && c.canRedo()
+        && c.undoLabel()==undo && c.redoLabel()==redo && history==0 && hosts==0
+        && engine->rackMailbox.consume()==nullptr, "late rack refusal preserves redo and publishes nothing");
     c.setExternalBusy(true);
-    const bool accepted=c.editRack("Busy rack edit", [&](auto& rack) {
-        ++callbacks;
-        return rack.setStepOn(0,0,1,true);
-    });
-    require(!accepted && callbacks==0, "busy generic rack edit refuses before invoking its mutation callback");
+    const bool accepted=commands.batch({rack_cmd::SetRackStep{0,0,1,true},
+            rack_cmd::SetRackChannelMute{0,true}}, "Busy rack edit").ok;
+    require(!accepted, "busy rack command batch is refused before mutation");
     require(alien::sameContent(before,c.document()) && c.canRedo() && c.undoLabel()==undo && c.redoLabel()==redo
-        && c.isDirty()==dirty && history==0 && hosts==0,
+        && c.isDirty()==dirty && history==0 && hosts==0 && engine->rackMailbox.consume()==nullptr,
         "busy rack edit preserves document, redo, dirty state and history/host notifications");
     c.setExternalBusy(false);
     require(commands.execute(alien::command::SetRackStep{0,0,1,true}).changed && c.channelRack().pattern(0).steps[0][1].on,
@@ -322,11 +328,10 @@ static void trackStructureFollowsRoutes() {
     ToneEngine engine; engine.prepare(48000);
     alien::ProjectController c(engine);
     c.pushDocumentToEngine();
-    require(c.editRack("Setup", [](Project& p) {
-        auto ch = p.channels[0]; ch.output = 2; p.setChannel(0, ch);
-        ch = p.channels[1]; ch.output = 3; p.setChannel(1, ch);
-        ch = p.channels[2]; ch.output = 0; p.setChannel(2, ch);
-        return p.setStepOn(0, 0, 0, true); }), "route channels to tracks");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackChannelOutput{0, 2},
+            rack_cmd::SetRackChannelOutput{1, 3},
+            rack_cmd::SetRackChannelOutput{2, 0},
+            rack_cmd::SetRackStep{0, 0, 0, true}}, "Setup").changed, "route channels to tracks");
     require(c.deleteTrack(0), "delete the first track");
     require(c.channelRack().channels[0].output == 1 && c.channelRack().channels[1].output == 2 && c.channelRack().channels[2].output == masterOutput,
             "routes shift down, and a channel whose track was deleted goes to the master");
@@ -340,7 +345,8 @@ static void trackStructureFollowsRoutes() {
     ToneEngine engine2; engine2.prepare(48000);
     alien::ProjectController d(engine2);
     d.pushDocumentToEngine();
-    d.editRack("Setup", [](Project& p) { auto ch = p.channels[0]; ch.output = 2; p.setChannel(0, ch); return p.setStepOn(0, 0, 0, true); });
+    rack_cmd::CommandEngine(d).batch({rack_cmd::SetRackChannelOutput{0, 2},
+            rack_cmd::SetRackStep{0, 0, 0, true}}, "Setup").changed;
     engine2.tracks[2].mute.store(true); d.trackSettingsEdited(2); d.commit("Mute track 3");
     startRackPlayback(engine2);
     peakOf(engine2, 4096);    // let the mute settle
@@ -380,14 +386,14 @@ static void previewsAndPublishing() {
     require(engine.rackMailbox.consume() != nullptr, "the first push publishes the rack");
     c.pushDocumentToEngine();
     require(engine.rackMailbox.consume() == nullptr, "pushing an unchanged project does not rebuild the snapshot");
-    c.editRack("Turn step on", [](Project& p) { return p.setStepOn(0, 0, 0, true); });
+    rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 0, true}}, "Turn step on").changed;
     require(engine.rackMailbox.consume() != nullptr, "an edit to the rack publishes a new snapshot");
     require(engine.rackMailbox.consume() == nullptr, "...once");
     c.selectRackPattern(0);
     c.renameTrack(0, "Renamed");
     c.pushDocumentToEngine();
     require(engine.rackMailbox.consume() == nullptr, "an edit elsewhere in the project (a track name) leaves the rack's snapshot alone");
-    c.editRack("Add pattern", [](Project& p) { return p.addPattern(); });
+    rack_cmd::CommandEngine(c).batch({rack_cmd::CreateRackPattern{}}, "Add pattern").changed;
     engine.rackMailbox.consume();
     require(c.selectRackPattern(0) && engine.rackMailbox.consume() != nullptr, "choosing another pattern publishes too, since the engine plays the chosen one");
     std::cout << "PASS: rack previews and snapshots are only sent when they should be\n";
@@ -406,7 +412,7 @@ static void reloadAndRelinkEdgeCases() {
         alien::ProjectController c(engine);
         c.pushDocumentToEngine();
         alien::command::loadRackSample(c, file, 0); waitIdle(c);
-        c.editRack("Step", [](Project& p) { return p.setStepOn(0, 0, 0, true); });
+        rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 0, true}}, "Step").changed;
         startRackPlayback(engine);
         const double before = peakOf(engine, 3000);
         stopRackPlayback(engine);
@@ -433,7 +439,15 @@ static void reloadAndRelinkEdgeCases() {
         ToneEngine engine; engine.prepare(48000);
         alien::ProjectController c(engine);
         c.pushDocumentToEngine();
-        c.editRack("Three", [&](Project& p) { p.addChannel("A", sharedOld); p.addChannel("B", sharedOld); p.addChannel("C", otherOld); return true; });
+        require([&] {
+            // Explicit offline-file snapshot, separate from user edit commands.
+            auto snapshot = (c).document();
+            auto fixtureRack = snapshot.channelRack;
+            if (!fixtureRack.addChannel("A", sharedOld) || !fixtureRack.addChannel("B", sharedOld) || !fixtureRack.addChannel("C", otherOld)) return false;
+            if (!snapshot.setRack(std::move(fixtureRack))) return false;
+            (c).revertTo(snapshot);
+            return true;
+        }(), "prepare explicit offline rack snapshot");
         require(c.missingMedia().size() == 2, "two files are missing");
         alien::command::relinkMissingAudio(c, found); waitIdle(c);
         const auto newPath = shared.getFullPathName().toStdString();
@@ -454,10 +468,18 @@ static void reloadAndRelinkEdgeCases() {
         c.pushDocumentToEngine();
         juce::String lastStatus;
         c.onProjectStatus = [&](const juce::String& text, const juce::String&) { lastStatus = text; };
-        c.editRack("Offline", [&](Project& p) { return p.setSample(0, oldPath); });
+        require([&] {
+            // Explicit offline-file snapshot, separate from user edit commands.
+            auto snapshot = (c).document();
+            auto fixtureRack = snapshot.channelRack;
+            if (!fixtureRack.setSample(0, oldPath)) return false;
+            if (!snapshot.setRack(std::move(fixtureRack))) return false;
+            (c).revertTo(snapshot);
+            return true;
+        }(), "prepare explicit offline rack snapshot");
         require(c.rackChannelOffline(0), "the channel is offline");
         alien::command::relinkMissingAudio(c, found);
-        require(!c.editRack("Back to a built-in", [](Project& p) { return p.setSample(0, "builtin:snare"); }),
+        require(!rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackChannelSound{0, "snare"}}, "Back to a built-in").changed,
             "normal rack edits refuse while relink is busy");
         // Deliberately change the captured source under the worker to retain
         // content-fence coverage. This is fixture restoration, not a UI edit.
@@ -497,12 +519,22 @@ static void saveOpenAndRelink() {
                 "loading a sample sets the channel's file and names the channel after it");
         require(!c.rackChannelOffline(0) && c.missingMedia().empty(), "a loaded file is not offline");
         require(c.undoLabel() == "Load channel sample", "loading is one undoable step");
-        c.editRack("Add", [&](Project& p) { return p.addChannel("Snap", snap.getFullPathName().toStdString()); });
+        require([&] {
+            // Explicit offline-file snapshot, separate from user edit commands.
+            auto snapshot = (c).document();
+            auto fixtureRack = snapshot.channelRack;
+            if (!fixtureRack.addChannel("Snap", snap.getFullPathName().toStdString())) return false;
+            if (!snapshot.setRack(std::move(fixtureRack))) return false;
+            (c).revertTo(snapshot);
+            return true;
+        }(), "prepare explicit offline rack snapshot");
         // The file was never loaded, only named: it is offline right away.
         require(c.rackChannelOffline(4) && c.missingMedia().size() == 1 && c.missingMedia()[0].rackChannel, "a file the rack names but never loaded is offline");
         alien::command::loadRackSample(c, snap, 4); waitIdle(c);
         require(!c.rackChannelOffline(4) && c.missingMedia().empty(), "loading it brings it online");
-        c.editRack("Steps", [](Project& p) { bool a = p.setStepOn(0, 0, 0, true); bool b = p.setStepOn(0, 4, 4, true); bool s = p.setSwing(0.25f); return a || b || s; });
+        rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 0, true},
+                rack_cmd::SetRackStep{0, 4, 4, true},
+                rack_cmd::SetRackSwing{.25}}, "Steps").changed;
         saved = c.channelRack();
         startRackPlayback(engine);
         require(peakOf(engine, 3000) > 0.05, "the loaded sample plays");
@@ -608,8 +640,15 @@ static void saveOpenAndRelink() {
     ToneEngine engine2; engine2.prepare(48000);
     alien::ProjectController d(engine2);
     d.pushDocumentToEngine();
-    d.editRack("Two", [&](Project& p) {
-        p.addChannel("A", "C:/nowhere/shared.wav"); p.addChannel("B", "C:/nowhere/shared.wav"); p.addChannel("C", "C:/nowhere/other.wav"); return true; });
+    require([&] {
+        // Explicit offline-file snapshot, separate from user edit commands.
+        auto snapshot = (d).document();
+        auto fixtureRack = snapshot.channelRack;
+        if (!fixtureRack.addChannel("A", "C:/nowhere/shared.wav") || !fixtureRack.addChannel("B", "C:/nowhere/shared.wav") || !fixtureRack.addChannel("C", "C:/nowhere/other.wav")) return false;
+        if (!snapshot.setRack(std::move(fixtureRack))) return false;
+        (d).revertTo(snapshot);
+        return true;
+    }(), "prepare explicit offline rack snapshot");
     require(d.missingMedia().size() == 2, "two channels with one missing file are listed once");
 
     c.discardRecovery();
@@ -649,7 +688,15 @@ static void exportHandOff() {
     require(clips[0] == engine.rackSamples[0].load() && clips[2] == engine.rackSamples[2].load() && clips[3] == engine.rackSamples[3].load(), "the other channels are unchanged");
 
     // A channel whose file is not loaded (missing) exports silence, and keeps nothing alive.
-    require(c.editRack("Add a missing sample", [](Project& p) { return p.addChannel("Ghost", "C:/Nowhere/ghost.wav"); }), "add a channel whose file does not exist");
+    require([&] {
+        // Explicit offline-file snapshot, separate from user edit commands.
+        auto snapshot = (c).document();
+        auto fixtureRack = snapshot.channelRack;
+        if (!fixtureRack.addChannel("Ghost", "C:/Nowhere/ghost.wav")) return false;
+        if (!snapshot.setRack(std::move(fixtureRack))) return false;
+        (c).revertTo(snapshot);
+        return true;
+    }(), "add a channel whose file does not exist");
     keep.clear();
     clips = c.rackClipsForExport(keep);
     require(c.channelRack().channelCount == 5 && clips[4] == nullptr && keep.size() == 1, "a missing sample exports silence and is not kept");
@@ -756,10 +803,10 @@ static void savedBindingPlayback() {
     const auto file = root.getChildFile("Bindings.alienstudio");
     {
         auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine);
-        require(c.editRack("Notes", [](Project& p) {
-            p.setStepOn(0, 0, 0, true); p.setStepOn(0, 0, 1, true);
-            return p.addPattern(0) && p.setStepField(1, 0, 0, StepField::velocity, 40);
-        }), "two audible independent rack sources");
+        require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{0, 0, 0, true},
+                rack_cmd::SetRackStep{0, 0, 1, true},
+                rack_cmd::CloneRackPattern{0},
+                rack_cmd::SetRackStepValue{1, 0, 0, "velocity", 40}}, "Notes").changed, "two audible independent rack sources");
         require(alien::command::CommandEngine(c).execute(alien::command::AssignRackClip{0, 0, c.channelRack().clips[0]}).changed && alien::command::CommandEngine(c).execute(alien::command::AssignRackClip{1, 0, c.channelRack().clips[1]}).changed
             && alien::test::placeSongClip(c,0, 0, 0) && alien::test::placeSongClip(c,alien::timeline::rackRowBase + 1, 1, 0),
             "save overlapping distinct Session and Song references");

@@ -5,6 +5,8 @@
 // menus and the rename box go through test seams.
 #include "AudioFileWrite.h"
 #include "ChannelRackView.h"
+
+namespace rack_cmd = alien::command;
 #include "SampleDrag.h"
 #include "RackChannelNotes.h"
 #include "TopBar.h"
@@ -16,6 +18,7 @@
 #include <iostream>
 #include <set>
 #include <vector>
+
 
 static void require(bool condition, const char* message) {
     if (!condition) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
@@ -169,7 +172,7 @@ static void geometryChecks() {
 
     // 64 steps in a narrow window scroll sideways; cells never get narrower than 15 px.
     Rig narrow(900, 600);
-    narrow.controller.editRack("Length", [](Project& p) { return p.setPatternLength(p.selectedPattern, 64); });
+    rack_cmd::CommandEngine(narrow.controller).batch({rack_cmd::SetRackPatternLength{(narrow.controller).channelRack().selectedPattern, 64}}, "Length").changed;
     narrow.view.refresh();
     auto& n = narrow.grid;
     require(n.length() == 64 && n.cellWidth() == ChannelRackGrid::minCell && n.contentWidth() == 64 * 15, "64 steps use the minimum cell width");
@@ -188,13 +191,13 @@ static void geometryChecks() {
     n.mouseWheelMove(mouse(n, {600, 100}), sideways);
     require(n.scrollPosition() == 200, "the wheel scrolls sideways");
     n.setScrollPosition(n.maxScroll());
-    narrow.controller.editRack("Length", [](Project& p) { return p.setPatternLength(p.selectedPattern, 16); });
+    rack_cmd::CommandEngine(narrow.controller).batch({rack_cmd::SetRackPatternLength{(narrow.controller).channelRack().selectedPattern, 16}}, "Length").changed;
     narrow.view.refresh();
     require(n.maxScroll() == 0 && n.scrollPosition() == 0, "shortening the pattern scrolls back to the start");
 
     // 32 steps in a roomy window: no scroll.
     Rig mid(1180, 600);
-    mid.controller.editRack("Length", [](Project& p) { return p.setPatternLength(p.selectedPattern, 32); });
+    rack_cmd::CommandEngine(mid.controller).batch({rack_cmd::SetRackPatternLength{(mid.controller).channelRack().selectedPattern, 32}}, "Length").changed;
     mid.view.refresh();
     require(mid.grid.cellWidth() == (1180 - ChannelRackGrid::defaultHeaderWidth) / 32 && mid.grid.maxScroll() == 0, "32 steps fit in a wide window");
     std::cout << "PASS: rack grid geometry, hit mapping and sideways scrolling\n";
@@ -203,7 +206,7 @@ static void geometryChecks() {
 // The scroll bar under the grid mirrors the grid's own scroll position (and the reverse).
 static void scrollBarFollowsGrid() {
     Rig rig(900, 600);
-    rig.controller.editRack("Length", [](Project& p) { return p.setPatternLength(p.selectedPattern, 64); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::SetRackPatternLength{(rig.controller).channelRack().selectedPattern, 64}}, "Length").changed;
     rig.view.refresh();
     auto* bar = horizontalBarOf(rig.view);
     require(bar != nullptr && bar->getCurrentRangeStart() == 0.0 && rig.grid.maxScroll() > 300, "a 64-step pattern in a narrow window has a scroll bar at the start");
@@ -225,7 +228,7 @@ static void selectionFollowsChannelEdits() {
     for (int i = 0; i < 2; ++i) g.addChannelWithSound("cowbell");
     require(rig.rack().channelCount == 6 && g.selectedChannel() == 5, "a new channel is selected");
     g.selectChannel(4);
-    rig.controller.editRack("Name", [](Project& p) { return p.renameChannel(4, "Mine"); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::RenameRackChannel{4, "Mine"}}, "Name").changed;
     g.runChannelCommand(1, ChannelRackGrid::cmdDelete);
     require(rig.rack().channelCount == 5 && g.selectedChannel() == 3 && rig.rack().info[3].name == "Mine",
             "deleting a channel above the selected one keeps the same channel selected");
@@ -295,7 +298,7 @@ static void tallRackScrolls() {
     juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
     require(g.scrollPositionY() == 0, "dragging the scroll bar scrolls the rows");
     // A drag across the scrolled rows paints the cells it crosses.
-    rig.controller.editRack("Clear", [](Project& p) { return p.clearPattern(p.selectedPattern); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::ClearRackPattern{(rig.controller).channelRack().selectedPattern}}, "Clear").changed;
     g.setScrollPositionY(g.maxScrollY());
     rig.stroke(rig.cellCentre(13, 2), {rig.cellCentre(15, 2)});
     require(rig.step(13, 2).on && rig.step(14, 2).on && rig.step(15, 2).on && rig.totalOn() == 3, "a vertical drag works on scrolled rows");
@@ -318,7 +321,8 @@ static void tallRackScrolls() {
     g.toggleChannelSelection(63);
     require(g.selectedChannels() == std::vector<int>{40, 63} && g.selectedChannel() == 63, "Ctrl-click selects channels past the 32nd");
     // (Renamed first: swapping two identical channels would change nothing, and is not an edit.)
-    rig.controller.editRack("Rename", [](Project& p) { return p.renameChannel(40, "Forty") && p.renameChannel(63, "Last"); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::RenameRackChannel{40, "Forty"},
+            rack_cmd::RenameRackChannel{63, "Last"}}, "Rename").changed;
     g.runChannelCommand(63, ChannelRackGrid::cmdMoveUp);
     require(g.selectedChannels() == std::vector<int>{39, 62} && rig.rack().info[62].name == "Last" && rig.rack().info[39].name == "Forty",
             "moving channels past the 32nd keeps the selection with them");
@@ -458,7 +462,15 @@ static void headerControls() {
         }
         {   // A sample the project names but cannot find (the red name) says so, as the old second line did.
             Rig lost;
-            lost.controller.editRack("Lost sample", [](Project& p) { return p.addChannel("Boom", "C:/missing/boom.wav"); });
+            require([&] {
+                // Explicit offline-file snapshot, separate from user edit commands.
+                auto snapshot = (lost.controller).document();
+                auto fixtureRack = snapshot.channelRack;
+                if (!fixtureRack.addChannel("Boom", "C:/missing/boom.wav")) return false;
+                if (!snapshot.setRack(std::move(fixtureRack))) return false;
+                (lost.controller).revertTo(snapshot);
+                return true;
+            }(), "prepare explicit offline rack snapshot");
             lost.view.refresh();
             lost.grid.mouseMove(mouse(lost.grid, centre(lost.grid.nameRect(4))));
             const auto lostTip = lost.grid.getTooltip();
@@ -640,9 +652,16 @@ static void headerControls() {
 // ---- graph editor ----------------------------------------------------------------------
 static void graphProjectScale() {
     Rig rig; auto& c = rig.controller; auto& graph = rig.graph; auto& grid = rig.grid;
-    require(c.editRack("Prepare scale steps", [](Project& p) {
-        bool changed = false; for (int channel : {0, 1}) for (int step : {0, 4, 8}) changed = p.setStep(p.selectedPattern, channel, step, Step{true, 100, 0, 1, 100}) || changed; return changed;
-    }), "prepare pitch graph steps");
+    require([&] {
+        std::vector<rack_cmd::Command> edits;
+        const int pattern = c.channelRack().selectedPattern;
+        for (int channel : {0, 1}) for (int step : {0, 4, 8}) {
+            edits.emplace_back(rack_cmd::SetRackStep{pattern, channel, step, true});
+            edits.emplace_back(rack_cmd::SetRackStepValue{pattern, channel, step, "velocity", 100});
+            edits.emplace_back(rack_cmd::SetRackStepValue{pattern, channel, step, "pitch", 1});
+        }
+        return rack_cmd::CommandEngine(c).batch(edits, "Prepare scale steps").changed;
+    }(), "prepare pitch graph steps");
     graph.setField(StepField::pitch); grid.selectChannel(0);
     juce::Button* follow = nullptr;
     for (int i = 0; i < graph.getNumChildComponents(); ++i) if (graph.getChildComponent(i)->getName() == "Follow project scale in rack pitch graph") follow = dynamic_cast<juce::Button*>(graph.getChildComponent(i));
@@ -672,15 +691,15 @@ static void graphProjectScale() {
     const auto beforeScaleDrag = rig.step(0, 8).pitch; graph.mouseDrag(mouse(graph, point(8, 12), leftButton, 1, true));
     require(rig.step(0, 8).pitch == beforeScaleDrag, "changed scale cancels old pitch gesture"); graph.mouseUp(mouse(graph, point(8, 12)));
     graph.mouseDown(mouse(graph, point(0, 3)));
-    require(c.editRack("Move channel", [](Project& p) { return p.moveChannel(0, 1); }), "move channel during graph stroke");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::MoveRackChannel{0, (0) + (1)}}, "Move channel").changed, "move channel during graph stroke");
     const auto beforeMove = c.channelRack(); graph.mouseDrag(mouse(graph, point(8, 12), leftButton, 1, true));
     require(c.channelRack() == beforeMove, "row/lane changes refuse remaining old stroke"); graph.mouseUp(mouse(graph, point(8, 12)));
     graph.mouseDown(mouse(graph, point(0, 3))); c.newProject();
-    require(c.editRack("Prepare replacement steps", [](Project& p) { return p.setStepOn(p.selectedPattern, 0, 8, true); }), "replacement has an editable target for stale-drag check");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{(c).channelRack().selectedPattern, 0, 8, true}}, "Prepare replacement steps").changed, "replacement has an editable target for stale-drag check");
     const auto fresh = c.channelRack(); graph.mouseDrag(mouse(graph, point(8, 12), leftButton, 1, true)); graph.mouseUp(mouse(graph, point(8, 12)));
     require(c.channelRack() == fresh, "replacement project refuses stale graph stroke");
     graph.mouseDown(mouse(graph, point(8, 3)));
-    require(c.editRack("External pattern edit", [](Project& p) { return p.setStepField(p.selectedPattern, 0, 8, StepField::pitch, 2); }), "change pattern content during stroke");
+    require(rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStepValue{(c).channelRack().selectedPattern, 0, 8, alien::rack_pattern::fieldName(StepField::pitch), 2}}, "External pattern edit").changed, "change pattern content during stroke");
     graph.mouseDrag(mouse(graph, point(8, 12), leftButton, 1, true)); graph.mouseUp(mouse(graph, point(8, 12)));
     require(rig.step(0, 8).pitch == 2, "external pattern revision cancels old stroke");
 }
@@ -849,7 +868,7 @@ static void patternBankAndToolbar() {
     require(rig.rack().patternCount == 1, "the last pattern cannot be deleted");
     require(!entry(entries(v.patternMenu()), ChannelRackView::deletePattern)->enabled, "and its menu entry is greyed out");
     require(v.subtitle().contains("Pattern") && v.subtitle().contains("16 steps") && v.subtitle().contains("swing 0%"), "the subtitle describes the pattern");
-    rig.controller.editRack("Swing", [](Project& p) { return p.setSwing(0.5f); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::SetRackSwing{0.5f}}, "Swing").changed;
     require(v.subtitle().contains("swing 50%"), "and the swing");
 
     // Toolbar widgets reflect and edit the document.
@@ -1052,7 +1071,10 @@ static void snapshots() {
         }
         require(alien::command::CommandEngine(rig.controller).execute(alien::command::SetRackChannelNotes{0, 1, std::make_shared<const PianoRollPattern>(notes)}).changed,
             "melodic screenshot notes use the command");
-        rig.controller.editRack("Fixture drums", [](Project& p) { for (int n : {0, 4, 8, 12}) p.setStepOn(0, 0, n, true); return true; });
+        rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::SetRackStep{0, 0, 0, true},
+                rack_cmd::SetRackStep{0, 0, 4, true},
+                rack_cmd::SetRackStep{0, 0, 8, true},
+                rack_cmd::SetRackStep{0, 0, 12, true}}, "Fixture drums").changed;
         rig.view.refresh(); rig.grid.selectChannel(1);
         const auto image = rig.view.createComponentSnapshot(rig.view.getLocalBounds(), true, 1.0f);
         require(hasDetail(image), "melodic rack preview draws");
@@ -1060,19 +1082,29 @@ static void snapshots() {
     }
     for (const int length : {16, 32, 64}) {
         Rig rig(length == 64 ? 1000 : 1280, 720);
-        rig.controller.editRack("Busy", [&](Project& p) {
-            p.addChannel("Tom", "builtin:tom");
-            p.addChannel("My sample", "C:/missing/boom.wav");
-            p.setPatternLength(0, length);
-            for (int s = 0; s < length; s += 4) p.setStepOn(0, 0, s, true);
-            for (int s = 4; s < length; s += 8) { p.setStepOn(0, 1, s, true); p.setStepField(0, 1, s, StepField::velocity, 60 + (s * 7) % 60); }
-            for (int s = 0; s < length; s += 2) { p.setStepOn(0, 2, s, true); p.setStepField(0, 2, s, StepField::velocity, 40 + (s * 13) % 87); }
-            p.setStepOn(0, 3, 6, true); p.setStepField(0, 3, 6, StepField::pan, -50); p.setStepField(0, 3, 6, StepField::pitch, 5);
-            p.setStepOn(0, 4, 2, true); p.setStepField(0, 4, 2, StepField::probability, 50);
-            p.setStepOn(0, 5, 3, true); p.setStepOn(0, 5, 11, true);
-            auto c = p.channels[1]; c.mute = true; c.output = 2; c.pan = 0.4f; p.setChannel(1, c);
-            c = p.channels[2]; c.volume = 0.5f; p.setChannel(2, c);
-            return true; });
+        [&] {
+            if (!rack_cmd::CommandEngine(rig.controller).execute(rack_cmd::AddRackChannel{"tom"}).ok) return false;
+            // The offline channel is a deliberate document fixture, never a file import.
+            auto snapshot = rig.controller.document(); auto fixtureRack = snapshot.channelRack;
+            if (!fixtureRack.addChannel("My sample", "C:/missing/boom.wav") || !snapshot.setRack(std::move(fixtureRack))) return false;
+            rig.controller.revertTo(snapshot);
+            std::vector<rack_cmd::Command> edits{rack_cmd::SetRackPatternLength{0, length}};
+            for (int s = 0; s < length; s += 4) edits.emplace_back(rack_cmd::SetRackStep{0, 0, s, true});
+            for (int s = 4; s < length; s += 8) {
+                edits.emplace_back(rack_cmd::SetRackStep{0, 1, s, true});
+                edits.emplace_back(rack_cmd::SetRackStepValue{0, 1, s, "velocity", 60 + (s * 7) % 60});
+            }
+            for (int s = 0; s < length; s += 2) {
+                edits.emplace_back(rack_cmd::SetRackStep{0, 2, s, true});
+                edits.emplace_back(rack_cmd::SetRackStepValue{0, 2, s, "velocity", 40 + (s * 13) % 87});
+            }
+            edits.insert(edits.end(), {rack_cmd::SetRackStep{0, 3, 6, true}, rack_cmd::SetRackStepValue{0, 3, 6, "pan", -50},
+                rack_cmd::SetRackStepValue{0, 3, 6, "pitch", 5}, rack_cmd::SetRackStep{0, 4, 2, true},
+                rack_cmd::SetRackStepValue{0, 4, 2, "probability", 50}, rack_cmd::SetRackStep{0, 5, 3, true},
+                rack_cmd::SetRackStep{0, 5, 11, true}, rack_cmd::SetRackChannelMute{1, true}, rack_cmd::SetRackChannelOutput{1, 2},
+                rack_cmd::SetRackChannelPan{1, .4}, rack_cmd::SetRackChannelVolume{2, .5}});
+            return rack_cmd::CommandEngine(rig.controller).batch(edits, "Busy").changed;
+        }();
         rig.view.refresh();
         rig.grid.selectChannel(2);
         rig.view.setPlayhead(length == 16 ? 5 : 3);
@@ -1113,15 +1145,13 @@ static void lookChecks() {
     {
         Rig rig(1180, 640);
         auto& g = rig.grid;
-        rig.controller.editRack("Empty", [](Project& p) { return p.clearPattern(p.selectedPattern); });
+        rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::ClearRackPattern{(rig.controller).channelRack().selectedPattern}}, "Empty").changed;
         rig.view.refresh();
         rig.click(rig.cellCentre(0, 0));                 // channel 0, first step: lit
         rig.click(rig.cellCentre(2, 0));                 // channel 2, first step: lit ...
         rig.click(g.muteRect(2).getCentre());            // ... and the channel muted (this also selects it)
-        rig.controller.editRack("Volumes", [](Project& p) {
-            auto quiet = p.channels[3]; quiet.volume = 0.0f; p.setChannel(3, quiet);
-            auto loud = p.channels[1]; loud.volume = 1.0f; p.setChannel(1, loud);
-            return true; });
+        rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::SetRackChannelVolume{3, 0.0},
+                rack_cmd::SetRackChannelVolume{1, 1.0}}, "Volumes").changed;
         rig.view.refresh();
         g.selectChannel(1);
         const auto image = rig.view.createComponentSnapshot(rig.view.getLocalBounds(), true, 1.0f);
@@ -1203,11 +1233,21 @@ static void channelPianoRollChecks() {
     Rig rig;
     auto& c = rig.controller;
     // Steps -> notes.
-    c.editRack("Fixture", [](Project& p) {
-        bool ok = p.setStep(p.selectedPattern, 1, 0, Step{true, 90, 10, 0, 100});
-        ok = p.setStep(p.selectedPattern, 1, 4, Step{true, 127, 0, 7, 50}) && ok;
-        return p.setStep(p.selectedPattern, 1, 15, Step{true, 20, -5, -24, 100}) && ok;
-    });
+    rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{c.channelRack().selectedPattern, 1, 0, true},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 0, "velocity", 90},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 0, "pan", 10},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 0, "pitch", 0},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 0, "probability", 100},
+            rack_cmd::SetRackStep{c.channelRack().selectedPattern, 1, 4, true},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 4, "velocity", 127},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 4, "pan", 0},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 4, "pitch", 7},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 4, "probability", 50},
+            rack_cmd::SetRackStep{c.channelRack().selectedPattern, 1, 15, true},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 15, "velocity", 20},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 15, "pan", -5},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 15, "pitch", -24},
+            rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 15, "probability", 100}}, "Fixture").changed;
     const auto& pattern = rig.rack().pattern(rig.rack().selectedPattern);
     auto notes = rack::channelNotes(pattern, 1);
     require(notes.count == 3 && notes.loopSteps == pattern.length, "each lit step is a note, over the pattern's length");
@@ -1232,7 +1272,14 @@ static void channelPianoRollChecks() {
     row = rack::stepsFromNotes(notes, pattern, 1, &fit);
     require(row[0].pitch == -2 && row[0].velocity == 38 && fit.merged, "of two notes on a step the last one placed wins");
     PianoRollPattern empty; empty.loopSteps = pattern.length;
-    c.editRack("Hidden step", [&](Project& p) { return p.setStep(p.selectedPattern, 1, 40, Step{true}); });
+    rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{(c).channelRack().selectedPattern, 1, 40, true},
+            rack_cmd::SetRackStepValue{(c).channelRack().selectedPattern, 1, 40, "velocity", alien::rack::defaultVelocity},
+            rack_cmd::SetRackStepValue{(c).channelRack().selectedPattern, 1, 40, "pan", 0},
+            rack_cmd::SetRackStepValue{(c).channelRack().selectedPattern, 1, 40, "pitch", 0},
+            rack_cmd::SetRackStepValue{(c).channelRack().selectedPattern, 1, 40, "probability", 100},
+            rack_cmd::SetRackStepValue{(c).channelRack().selectedPattern, 1, 40, "gate", alien::rack::fullGate},
+            rack_cmd::SetRackStepValue{(c).channelRack().selectedPattern, 1, 40, "nudge", 0},
+            rack_cmd::SetRackStepValue{(c).channelRack().selectedPattern, 1, 40, "ratchet", 1}}, "Hidden step").changed;
     row = rack::stepsFromNotes(empty, rig.rack().pattern(rig.rack().selectedPattern), 1);
     require(!row[0].on && !row[4].on && !row[15].on && row[40].on, "removing every note clears the pattern's steps but not hidden ones");
 
@@ -1316,7 +1363,7 @@ static void multiSelectChecks() {
     rig.click(rig.cellCentre(1, 0));
 
     // Mute and solo: all selected channels take the clicked one's new state, as one undo step.
-    rig.controller.editRack("Mute 3", [](Project& p) { auto c = p.channels[3]; c.mute = true; return p.setChannel(3, c); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::SetRackChannelMute{3, true}}, "Mute 3").changed;
     rig.click(g.muteRect(1).getCentre());
     require(rig.rack().channels[1].mute && rig.rack().channels[3].mute && !rig.rack().channels[0].mute, "mute acts on every selected channel");
     require(rig.controller.undoLabel() == "Mute channels" && rig.controller.undo() && !rig.rack().channels[1].mute && rig.rack().channels[3].mute,
@@ -1331,10 +1378,8 @@ static void multiSelectChecks() {
 
     // Knobs move together by the same amount, each within its own range.
     g.selectChannel(1); g.toggleChannelSelection(2);
-    rig.controller.editRack("Set volumes", [](Project& p) {
-        auto a = p.channels[1]; a.volume = 0.5f; auto b = p.channels[2]; b.volume = 0.9f;
-        return p.setChannel(1, a) && p.setChannel(2, b);
-    });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::SetRackChannelVolume{1, .5},
+            rack_cmd::SetRackChannelVolume{2, .9}}, "Set volumes").changed;
     const auto knob = g.volumeRect(1).getCentre();
     g.mouseDown(mouse(g, knob));
     g.mouseDrag(mouse(g, knob.translated(0, -30), leftButton, 1, true));
@@ -1343,7 +1388,8 @@ static void multiSelectChecks() {
             "dragging a selected channel's knob turns every selected one by the same amount, each stopping at its limit");
     require(rig.rack().channels[0].volume == rack::defaultChannelVolume, "an unselected channel is untouched");
     require(rig.controller.undo() && rig.rack().channels[1].volume == 0.5f && rig.rack().channels[2].volume == 0.9f, "one knob drag is one undo step");
-    rig.controller.editRack("Pan", [](Project& p) { auto a = p.channels[1]; a.pan = 0.5f; auto b = p.channels[2]; b.pan = -0.3f; return p.setChannel(1, a) && p.setChannel(2, b); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::SetRackChannelPan{1, .5},
+            rack_cmd::SetRackChannelPan{2, -.3}}, "Pan").changed;
     g.mouseDown(mouse(g, g.panRect(2).getCentre(), leftButton, 2));
     require(rig.rack().channels[1].pan == 0.0f && rig.rack().channels[2].pan == 0.0f, "double-click resets the knob on every selected channel");
 
@@ -1389,7 +1435,8 @@ static void multiSelectChecks() {
     // Ctrl+A, and undo shrinking the rack.
     require(g.keyPressed(juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0)) && selection() == std::vector<int>({0, 1, 2, 3}),
             "Ctrl+A selects every channel");
-    rig.controller.editRack("Remove", [](Project& p) { return p.removeChannel(3) && p.removeChannel(2); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::RemoveRackChannel{3},
+            rack_cmd::RemoveRackChannel{2}}, "Remove").changed;
     g.refresh();
     require(selection() == std::vector<int>({0, 1}), "channels that are gone leave the selection");
     std::cout << "PASS: several channels selected at once\n";
@@ -1448,13 +1495,13 @@ static void nameColumnChecks() {
 
     // Double-click: as wide as the longest name needs.
     const std::string longName = "A very long channel name indeed";
-    rig.controller.editRack("Rename", [&](Project& p) { return p.renameChannel(2, longName); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::RenameRackChannel{2, longName}}, "Rename").changed;
     rig.view.refresh();
     rig.click(edge(), leftButton, 2);
     const float needed = juce::GlyphArrangement::getStringWidth(ui::font(13.0f, true), juce::String(longName));
     require(g.nameWidth() == g.fittedNameWidth() && g.nameWidth() - 28 >= needed && g.nameWidth() - 28 < needed + 8 && followsColumn(),
             "double-clicking the edge fits the longest name");
-    rig.controller.editRack("Rename", [&](Project& p) { return p.renameChannel(2, "Hat"); });
+    rack_cmd::CommandEngine(rig.controller).batch({rack_cmd::RenameRackChannel{2, "Hat"}}, "Rename").changed;
     rig.view.refresh();
     rig.click(edge(), leftButton, 2);
     require(g.nameWidth() < rack::defaultNameColumn && g.nameWidth() >= rack::minNameColumn, "and shrinks it when the names are short");
@@ -1746,12 +1793,12 @@ static void deferredTrackIdentityRename() {
     const auto id = rig->controller.document().trackId(TrackRole::rack, 0);
     rig->grid.runChannelCommand(0, ChannelRackGrid::cmdRename);
     require(static_cast<bool>(finish), "rename callback captured");
-    require(rig->controller.editRack("Move", [](auto& p) { return p.moveChannel(0, 1); }), "move channel while rename waits");
+    require(rack_cmd::CommandEngine(rig->controller).batch({rack_cmd::MoveRackChannel{0, (0) + (1)}}, "Move").changed, "move channel while rename waits");
     finish("Moved identity");
     require(rig->controller.document().trackId(TrackRole::rack, 1) == id && rig->rack().info[1].name == "Moved identity"
         && rig->rack().info[0].name != "Moved identity", "deferred rename follows identity across row reorder");
     rig->grid.runChannelCommand(1, ChannelRackGrid::cmdRename);
-    require(rig->controller.editRack("Delete", [](auto& p) { return p.removeChannel(1); }), "delete rename target");
+    require(rack_cmd::CommandEngine(rig->controller).batch({rack_cmd::RemoveRackChannel{1}}, "Delete").changed, "delete rename target");
     finish("Deleted target");
     require(rig->rack().info[1].name != "Deleted target", "deferred rename cannot edit replacement row");
     rig->grid.runChannelCommand(0, ChannelRackGrid::cmdRename);
