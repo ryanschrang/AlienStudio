@@ -192,6 +192,13 @@ static void harmonicMidiCommandChecks() {
         {0, 67}, {1, 64}, {2, 60}, {3, 67}, {8, 74}, {9, 71}, {10, 67}, {11, 74}},
         "descending arpeggio starts high, wraps low to high, and preserves gaps");
     require(commands.undo() && controller.timeline().regions.empty(), "one Undo removes the descending arpeggio");
+    const cmd::PlaceHarmonicMidi octaveBass{before.identityScope, target, source,
+        alien::song_placement::HarmonicStyle::octaveBass};
+    require(commands.execute(octaveBass).changed, "octave bass places");
+    require(pitchesOf() == std::vector<std::pair<double, int>>{{0, 36}, {2, 48}, {8, 43}, {10, 55}},
+        "octave bass alternates on eighth notes and restarts low after a gap");
+    require(commands.undo() && controller.timeline().regions.empty(), "one Undo removes the octave bass");
+
 
 
 }
