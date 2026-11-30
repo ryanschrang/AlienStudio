@@ -140,14 +140,8 @@ inline command::Result add(ProjectController& controller, Capture&& capture, Reb
     if (controller.isBusy()) return refused("The project is busy; try again when it has finished.");
     if (!controller.canEditMidiClips()) return refused("Stop recording before changing plugins.");
     if (const auto why = refusal(controller.document()); why.isNotEmpty()) return refused(why);
-    command::CommandEngine engine(controller);
-    const auto list = commands(controller.document(), suggestion ? chain(*suggestion) : chain());
-    const auto predicted = engine.preview(list);
-    if (!predicted.ok || !predicted.changed) return predicted;
-    capture();
-    auto result = engine.batch(list, suggestion ? assistantUndoLabel : undoLabel);
-    if (result.ok && result.changed) rebuild();
-    return result;
+    return command::CommandEngine(controller).batchWithPlugins(commands(controller.document(), suggestion ? chain(*suggestion) : chain()),
+                                                               suggestion ? assistantUndoLabel : undoLabel, capture, rebuild);
 }
 inline command::Result add(ProjectController& controller) { return add(controller, [] {}, [] {}); }
 } // namespace alien::mastering

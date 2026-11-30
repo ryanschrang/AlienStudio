@@ -51,6 +51,17 @@ remains the explicit final route-cleanup work promised by this audit.
    cover a runtime load failure as status after an accepted document edit, and verify
    late document refusal does not capture/rebuild plugins or destroy redo. Existing
    standalone fault/host tests do not by themselves establish that transaction contract.
+   **Delivered (code and tests):** `CommandEngine::batchWithPlugins` is the batch form of
+   `executeWithPlugins`. The whole batch is predicted first; live plugin state is captured once,
+   only for a batch that will be accepted and changes something, and the racks are rebuilt once,
+   only after it did. The mastering chain and FX rack presets now use it instead of their own copies.
+   `CrossFamilyPluginTests.h` (in CommandEngineTests) combines a device insert with track volume,
+   output routing, a Session clip and a macro mapping in one Undo step; checks that a late refusal,
+   and a device refused first, capture and rebuild nothing and keep the document, history, Redo and
+   live routing; that a no-op batch touches no plugins; that busy and count-in refuse before
+   capturing; and that a plugin load failure during the rebuild is status while the accepted edit
+   stays and one Undo removes it. The load failure is the host's callback in the test, not a real
+   VST3 failing; PluginRuntimeTests and the fault guard cover real host failures on their own.
 
 The audit found a concrete interim safety defect: `editRack` invoked its callback and
 could mutate/history-commit while the project was busy. The new `RackProjectTests`

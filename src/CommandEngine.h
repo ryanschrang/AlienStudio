@@ -2157,6 +2157,23 @@ public:
         if (result.ok && result.changed) rebuild();
         return result;
     }
+    // The same for a batch that changes plugin racks alongside other families (mixer, clips, macros), as one Undo step
+    // (T1-02). The whole batch is predicted first, so a late refusal anywhere in it captures nothing, rebuilds nothing
+    // and leaves the document, history and Redo as they were; live plugin state is captured once, just before the
+    // batch runs, and the racks are rebuilt once, only if it changed something. A plugin that then fails to load is the
+    // host's to report: the accepted edit stays, and one Undo still removes it.
+    template <class Capture, class Rebuild>
+    Result batchWithPlugins(const std::vector<Command>& commands, const juce::String& undoLabel, Capture&& capture, Rebuild&& rebuild) {
+        if (controller.isBusy()) return refused("The project is busy; try again when it has finished.");
+        const bool plugins = std::any_of(commands.begin(), commands.end(), [](const Command& c) { return deviceEdit(c).has_value() || sidechainEdit(c).has_value(); });
+        if (plugins && !controller.canEditMidiClips()) return refused("Stop recording before changing plugins.");
+        const auto predicted = preview(commands);
+        if (!predicted.ok || !predicted.changed) return predicted;
+        capture();
+        auto result = batch(commands, undoLabel);
+        if (result.ok && result.changed) rebuild();
+        return result;
+    }
     bool undo() { return controller.undo(); }
     bool redo() { return controller.redo(); }
 

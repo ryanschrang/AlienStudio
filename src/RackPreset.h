@@ -101,7 +101,7 @@ inline std::vector<command::Command> commands(const ProjectDocument& d, RackStag
     return list;
 }
 
-// Loads the preset as one Undo step. Like mastering::add: live plugin state is captured only once the edit is known to
+// Loads the preset as one Undo step through CommandEngine::batchWithPlugins: live plugin state is captured only once the edit is known to
 // be accepted, and the racks are rebuilt only if it was made.
 template <class Capture, class Rebuild>
 inline command::Result load(ProjectController& controller, RackStage stage, int rack, const PluginRackState& preset, Capture&& capture, Rebuild&& rebuild) {
@@ -109,13 +109,6 @@ inline command::Result load(ProjectController& controller, RackStage stage, int 
     if (controller.isBusy()) return refused("The project is busy; try again when it has finished.");
     if (!controller.canEditMidiClips()) return refused("Stop recording before changing plugins.");
     if (sidechain_edit::rackOf(controller.document(), stage, rack) == nullptr) return refused("There is no plugin rack there.");
-    command::CommandEngine engine(controller);
-    const auto list = commands(controller.document(), stage, rack, preset);
-    const auto predicted = engine.preview(list);
-    if (!predicted.ok || !predicted.changed) return predicted;
-    capture();
-    auto result = engine.batch(list, undoLabel);
-    if (result.ok && result.changed) rebuild();
-    return result;
+    return command::CommandEngine(controller).batchWithPlugins(commands(controller.document(), stage, rack, preset), undoLabel, capture, rebuild);
 }
 } // namespace alien::rack_preset
