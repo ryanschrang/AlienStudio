@@ -27,6 +27,19 @@ static void referenceTrackTests() {
     require(std::abs(ref::matchGain(-60.0, -14.0) - std::pow(10.0f, 12.0f / 20.0f)) < 1e-4f && std::abs(ref::matchGain(0.0, -40.0) - std::pow(10.0f, -24.0f / 20.0f)) < 1e-6f,
             "matching stays between -24 and +12 dB");
 
+    // What the level is matched to: the mix once measured, else the target; or nothing.
+    {
+        using ref::Match;
+        const auto mix = ref::chooseMatch(Match::mix, -10.0, -12.0f, -14.0);
+        require(mix.basis == Match::mix && mix.toLufs == -12.0 && std::abs(mix.gain - ref::matchGain(-10.0, -12.0)) < 1e-6f, "a reference is matched to the mix's measured loudness");
+        const auto early = ref::chooseMatch(Match::mix, -10.0, -INFINITY, -14.0);
+        require(early.basis == Match::target && early.toLufs == -14.0, "before the mix is measured, it is matched to the target");
+        const auto target = ref::chooseMatch(Match::target, -10.0, -12.0f, -14.0);
+        require(target.basis == Match::target && std::abs(target.gain - ref::matchGain(-10.0, -14.0)) < 1e-6f, "or to the target when chosen");
+        require(ref::chooseMatch(Match::asIs, -10.0, -12.0f, -14.0).gain == 1.0f && ref::chooseMatch(Match::mix, std::nullopt, -12.0f, -14.0).gain == 1.0f,
+                "as it is, or a silent reference, plays at unity");
+    }
+
     // The player: an 8 kHz ramp (sample i is i / 8000, so its value is its time in seconds) heard at 8 kHz, gain 0.5.
     {
         auto ramp = std::make_shared<alien::SessionAudioClip>();
@@ -77,6 +90,11 @@ static void referenceTrackTests() {
         require(heard > 10.0, "Hear reference plays the reference in place of the mix");
         e.referenceListening.store(false);
         require(offline.render(2048) == 0.0, "switching back plays the mix again");
+        // While the reference is heard, the Master meter pauses, so it measures only the mix.
+        e.masterLoudness.requestReset();
+        e.referenceListening.store(true);
+        offline.render(48000);
+        require(e.masterLoudness.momentary() == alien::LiveLoudness::none, "the Master meter does not measure the reference");
         e.playing.store(false); e.referenceListening.store(true);
         require(offline.render(2048) == 0.0, "stopped, the reference is silent too");
     }
