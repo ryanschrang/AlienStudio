@@ -164,4 +164,26 @@ static void harmonicMidiCommandChecks() {
             "a bass line places");
     require(pitchesOf() == std::vector<std::pair<double, int>>{{0, 36}, {8, 43}}, "the bass line holds each chord's root two octaves below middle C");
     require(commands.undo() && controller.timeline().regions.empty(), "each style is one Undo step");
+    const cmd::PlaceHarmonicMidi pulse{before.identityScope, target, source, alien::song_placement::HarmonicStyle::pulses};
+    const auto predicted = commands.preview(pulse);
+    require(predicted.ok && commands.execute(pulse).changed, "chord pulses place as one edit");
+    require(predicted.after.timeline.regions == controller.timeline().regions, "pulse Preview predicts the same region");
+    require(pitchesOf() == std::vector<std::pair<double, int>>{
+        {0, 60}, {0, 64}, {0, 67}, {2, 60}, {2, 64}, {2, 67},
+        {8, 67}, {8, 71}, {8, 74}, {10, 67}, {10, 71}, {10, 74}},
+        "pulses repeat the full chord on eighth notes and keep the gap");
+    const auto clip = controller.document().contentOf(
+        alien::library::ClipId{controller.timeline().regions.front().clip}).pattern;
+    const auto previewClip = predicted.after.contentOf(
+        alien::library::ClipId{predicted.after.timeline.regions.front().clip}).pattern;
+    require(previewClip && previewClip->count == clip->count, "Preview predicts the same pulse note count");
+    for (std::size_t i = 0; i < clip->count; ++i) {
+        const auto& actual = clip->notes[i];
+        const auto& expected = previewClip->notes[i];
+        require(actual.lengthSteps == 1.0 && actual.pitch == expected.pitch
+            && actual.startStep == expected.startStep && actual.lengthSteps == expected.lengthSteps
+            && actual.velocity == expected.velocity, "Preview predicts each sixteenth-note pulse");
+    }
+    require(commands.undo() && controller.timeline().regions.empty(), "Undo removes the entire pulse clip");
+
 }
