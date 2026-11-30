@@ -524,9 +524,17 @@ private:
             for (int n = 0; n < 64 && rackAuditions.pop(preview); ++n) {
                 const int encoded = preview.note & ~rackPreviewHeld;
                 const int channel = encoded & 0xff, pitch = (encoded & (1 << 24)) != 0 ? ((encoded >> 8) & 0xffff) - 61 : encoded >> 8 == 0 ? 0 : (encoded >> 8) - 25;
-                if (!panic && preview.note >= 0 && channel < alien::rack::maxChannels)
-                    rackPlayer.audition(*rackSnapshot, channel, preview.velocity,
-                                        rackSamples[static_cast<std::size_t>(channel)].load(std::memory_order_relaxed), pitch, (preview.note & rackPreviewHeld) != 0);
+                if (!panic && preview.note >= 0 && channel < alien::rack::maxChannels) {
+                    // A layer channel (T2-02) sounds its members.
+                    const auto rows = rackSnapshot->layerRows[static_cast<std::size_t>(channel)];
+                    for (int member = 0; member < alien::rack::maxChannels; ++member) {
+                        const int target = rows != 0 ? member : channel;
+                        if (rows != 0 && ((rows >> member) & 1u) == 0) continue;
+                        rackPlayer.audition(*rackSnapshot, target, preview.velocity,
+                                            rackSamples[static_cast<std::size_t>(target)].load(std::memory_order_relaxed), pitch, (preview.note & rackPreviewHeld) != 0);
+                        if (rows == 0) break;
+                    }
+                }
             }
             if (rackAuditions.panic.exchange(false)) { rackPlayer.stop(); cancelRackRequests(); }
         }

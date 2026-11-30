@@ -1874,6 +1874,17 @@ static void zoneEditorChecks() {
         require(c.undo() && c.undo() && c.undo() && !granular().on && granular().grainMs == 80.0f, "each choice is undone on its own");
         require(!entry(entries(grid.channelMenu(0)), ChannelRackGrid::cmdGranular)->enabled, "a channel without a sample file has no grains to play");
     }
+    // Layer channels (T2-02): ticking channels in the Layer menu makes this channel play them, one Undo step each.
+    {
+        grid.runChannelCommand(0, ChannelRackGrid::layerBase + 1);
+        require(rig.rack().layerRows(0) == 2u && c.undoLabel() == "Change layer" && entry(entries(grid.channelMenu(0)), ChannelRackGrid::layerBase + 1)->ticked,
+                "ticking a channel adds it to the layer");
+        require(entry(entries(grid.channelMenu(0)), ChannelRackGrid::layerBase) == nullptr, "a channel is not offered as its own layer");
+        require(!entry(entries(grid.channelMenu(1)), ChannelRackGrid::layerBase + 0)->enabled, "a member cannot become a layer of its own");
+        grid.runChannelCommand(0, ChannelRackGrid::cmdLayerClear);
+        require(rig.rack().layerRows(0) == 0u && !rig.rack().info[0].isLayer(), "no layer: the channel plays its own sound again");
+        require(c.undo() && c.undo() && rig.rack().layerRows(0) == 0u, "each change is undone on its own");
+    }
     std::unique_ptr<KeyZoneEditor> editor;
     grid.zoneEditorLauncher = [&](std::unique_ptr<KeyZoneEditor> shown, juce::Rectangle<int>) { editor = std::move(shown); };
     require(!entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdEditZones)->enabled && !entry(entries(grid.channelMenu(0)), ChannelRackGrid::cmdEditZones)->enabled,

@@ -804,6 +804,25 @@ static void granularTests() {
     }
 }
 
+// A layer channel (T2-02) plays its member channels, each with its own sound and level, and makes no sound itself.
+static void layerTests() {
+    Rig rig;
+    rig.setClip(0, dc(48000, 48000.0, 0.9f));   // the layer's own sample is not played
+    rig.setClip(1, dc(48000, 48000.0, 0.2f));
+    rig.setClip(2, dc(48000, 48000.0, 0.3f));
+    while (rig.project.channelCount < 3) rig.project.addChannel("extra", "");
+    check(rig.project.setLayers(0, {1, 2}), "channel 1 becomes a layer of channels 2 and 3");
+    rig.on(0, 0);
+    rig.run(1000, true);
+    near(rig.master()[100], 0.5 * kCenter, 1e-4, "a layer's step plays both members together, not its own sample");
+    Rig audition;
+    audition.setClip(1, dc(48000, 48000.0, 0.2f));
+    while (audition.project.channelCount < 3) audition.project.addChannel("extra", "");
+    audition.project.setLayers(0, {1});
+    audition.publish();
+    check(audition.snap->layerRows[0] == 2u && audition.snap->layerRows[1] == 0u, "the snapshot names the rows a layer plays");
+}
+
 static void realTimeSafetyTests() {
     Rig rig; rig.setClip(0, dc(48000)); rig.setClip(1, makeClip(2000, 44100.0, [](std::size_t i) { return std::sin(0.1f * static_cast<float>(i)); }));
     for (int s = 0; s < 16; ++s) { rig.on(0, s); rig.on(1, s); rig.project.setStepField(0, 1, s, StepField::pitch, s - 8); rig.project.setStepField(0, 1, s, StepField::probability, 60);
@@ -1044,6 +1063,7 @@ int main() {
     sliceTests();
     keyZoneTests();
     granularTests();
+    layerTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     std::puts("PASS: channel rack engine (clock, swing, voices, pitch, pan, probability, gate, nudge, ratchets, choke, routing)");
     return 0;

@@ -235,6 +235,10 @@ struct ChannelInfo {
         bool operator==(const Plugin&) const = default;
     };
     std::shared_ptr<const Plugin> plugin;
+    // A layer channel (T2-02, format 43): the lanes of the channels its notes play, together, instead of a sound of
+    // its own. Lanes, not rows, so a member keeps its place when channels move; a removed member is skipped.
+    std::vector<std::uint64_t> layers;
+    bool isLayer() const noexcept { return !layers.empty(); }
     bool hasPlugin() const { return plugin != nullptr && !plugin->description.empty(); }
     const std::string& pluginDescription() const { return plugin ? plugin->description : none(); }
     const std::string& pluginState() const { return plugin ? plugin->state : none(); }
@@ -242,7 +246,7 @@ struct ChannelInfo {
     bool operator==(const ChannelInfo& o) const {
         return name == o.name && sample == o.sample && sliceStart == o.sliceStart && sliceEnd == o.sliceEnd
             && hasZones() == o.hasZones() && (!hasZones() || *zones == *o.zones)
-            && (plugin == o.plugin || (plugin && o.plugin && *plugin == *o.plugin));
+            && (plugin == o.plugin || (plugin && o.plugin && *plugin == *o.plugin)) && layers == o.layers;
     }
 private:
     static const std::string& none() { static const std::string empty; return empty; }
@@ -276,9 +280,12 @@ public:
 };
 
 // The immutable view of a project that the audio thread plays from.
+inline constexpr int maxLayers = 8;   // channels one layer channel plays
 struct Snapshot {
     int channelCount{};
     std::array<Channel, maxChannels> channels{};
+    // Per channel, the rows a layer channel plays (bit n: row n), resolved from its lanes; 0 for an ordinary channel.
+    std::array<std::uint64_t, maxChannels> layerRows{};
     int selectedPattern{};
     float swing{};
     std::array<std::shared_ptr<const Pattern>, maxPatterns> patterns{};
@@ -567,6 +574,42 @@ struct Project {
         forEachPattern([&](Pattern& p) { std::swap(p.steps[static_cast<std::size_t>(index)], p.steps[static_cast<std::size_t>(other)]); std::swap(p.notes[static_cast<std::size_t>(index)], p.notes[static_cast<std::size_t>(other)]); std::swap(p.noteRevisions[static_cast<std::size_t>(index)], p.noteRevisions[static_cast<std::size_t>(other)]); });
         return true;
     }
+    // The row of the channel on `lane`, or -1.
+    int rowOfLane(std::uint64_t lane) const noexcept {
+        if (lane != 0) for (int c = 0; c < channelCount; ++c) if (lanes[static_cast<std::size_t>(c)] == lane) return c;
+        return -1;
+    }
+    // The rows layer channel `index` plays: its members still in the rack, not itself and not other layers.
+    std::uint64_t layerRows(int index) const noexcept {
+        if (!validChannel(index)) return 0;
+        std::uint64_t rows = 0;
+        for (const auto lane : info[static_cast<std::size_t>(index)].layers) {
+            const int row = rowOfLane(lane);
+            if (row >= 0 && row != index && !info[static_cast<std::size_t>(row)].isLayer()) rows |= std::uint64_t{1} << row;
+        }
+        return rows;
+    }
+    // True when channel `index` is a member of some layer channel.
+    bool inLayer(int index) const noexcept {
+        if (!validChannel(index)) return false;
+        for (int c = 0; c < channelCount; ++c)
+            if (c != index && ((layerRows(c) >> index) & 1u) != 0) return true;
+        return false;
+    }
+    // Makes channel `index` a layer of the channels on `rows` (none: an ordinary channel again).
+    bool setLayers(int index, const std::vector<int>& rows) {
+        if (!validChannel(index) || rows.size() > static_cast<std::size_t>(maxLayers)) return false;
+        std::vector<std::uint64_t> layerLanes;
+        for (const int row : rows) {
+            if (!validChannel(row) || row == index) return false;
+            const auto lane = lanes[static_cast<std::size_t>(row)];
+            if (std::find(layerLanes.begin(), layerLanes.end(), lane) == layerLanes.end()) layerLanes.push_back(lane);
+        }
+        auto& current = info[static_cast<std::size_t>(index)].layers;
+        if (current == layerLanes) return false;
+        current = std::move(layerLanes);
+        return true;
+    }
     bool setChannel(int index, const Channel& value) {
         if (!validChannel(index) || !value.valid() || channels[static_cast<std::size_t>(index)] == value) return false;
         channels[static_cast<std::size_t>(index)] = value; return true;
@@ -761,6 +804,7 @@ struct Project {
         auto s = std::make_shared<Snapshot>();
         s->channelCount = channelCount; s->channels = channels; s->selectedPattern = selectedPattern; s->swing = swing;
         s->patterns = patterns; s->clips = clips; s->anySolo = anySolo();
+        for (int c = 0; c < channelCount; ++c) s->layerRows[static_cast<std::size_t>(c)] = layerRows(c);
         // Standalone legacy rack models have no document library (offline tools and tests).
         // Their immutable snapshots still need distinct local identities for latched playback.
         for (int p = 0; p < patternCount; ++p)

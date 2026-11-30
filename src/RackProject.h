@@ -76,6 +76,12 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
         channel->setProperty("output", static_cast<int>(project.channels[i].output));
         channel->setProperty("chokeGroup", static_cast<int>(project.channels[i].chokeGroup));
         channel->setProperty("instrumentPreset", project.channels[i].instrumentPreset);
+        // A layer channel (format 43): its members as rows, so the file reads back the same with or without lanes.
+        if (project.info[i].isLayer()) {
+            juce::Array<juce::var> rows;
+            for (const auto lane : project.info[i].layers) if (const int row = project.rowOfLane(lane); row >= 0) rows.add(row);
+            channel->setProperty("layers", rows);
+        }
         // Granular playback (format 42), written only when it differs from the default.
         if (const auto& g = project.channels[i].granular; !g.isDefault()) {
             auto granular = juce::var(new juce::DynamicObject()); auto* go = granular.getDynamicObject();
@@ -149,6 +155,7 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
     const auto* object = value.getDynamicObject();
     if (object == nullptr) return fail("The project's Channel Rack is missing or invalid.");
     Project parsed;
+    std::vector<std::pair<int, std::vector<int>>> layerRows;   // resolved to lanes once every channel is read
     float swing = 0.0f;
     int selected = 0;
     if (!detail::floatIn(object->getProperty("swing"), 0.0f, 1.0f, swing)
@@ -236,6 +243,17 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
             return fail("A Channel Rack plugin instrument is invalid.");
         if (plugin.descriptionXml.isNotEmpty())
             parsed.setPluginState(plugin.instanceId, plugin.stateBase64.toStdString());
+        if (channel->hasProperty("layers")) {   // format 43
+            const auto* rows = channel->getProperty("layers").getArray();
+            if (rows == nullptr || rows->size() > maxLayers) return fail("A Channel Rack layer is invalid.");
+            std::vector<int> members;
+            for (const auto& row : *rows) {
+                int value = -1;
+                if (!detail::integerIn(row, 0, maxChannels - 1, value)) return fail("A Channel Rack layer is invalid.");
+                members.push_back(value);
+            }
+            layerRows.emplace_back(parsed.channelCount - 1, std::move(members));
+        }
         if (identities) {
             if (!channel->getProperty("lane").isString()) return fail("Invalid rack lane identity.");
             const auto id = library::parseId<library::LaneKind>(channel->getProperty("lane").toString().toStdString());
@@ -245,6 +263,8 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
         }
     }
 
+    for (const auto& [row, members] : layerRows)
+        if (!parsed.setLayers(row, members) && !members.empty()) return fail("A Channel Rack layer names a channel that is not there.");
     const auto patternsValue = object->getProperty("patterns");
     const auto* patterns = patternsValue.getArray();
     if (patterns == nullptr || patterns->isEmpty() || patterns->size() > maxPatterns) return fail("The Channel Rack has an invalid pattern list.");
