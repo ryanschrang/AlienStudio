@@ -163,6 +163,19 @@ static void masteringChainChecks() {
     require(chain[0].instanceId != chain[1].instanceId && chain[1].instanceId != chain[2].instanceId && chain[0].instanceId != chain[2].instanceId, "identities differ");
     require(mastering::chain()[0].instanceId != chain[0].instanceId, "a second chain is new devices");
 
+    for (const auto& preset : mastering::chainPresets) {
+        auto variant = mastering::chain(preset);
+        auto eq = masteringEffect(variant[0]);
+        auto comp = masteringEffect(variant[1]);
+        auto limiter = masteringEffect(variant[2]);
+        masteringSettingsHold(*eq, std::array<mastering::Setting, 2>{{
+            {alien::stock::eq::m1Gain, preset.lowMidGain}, {alien::stock::eq::highGain, preset.highGain}}});
+        masteringSettingsHold(*comp, std::array<mastering::Setting, 3>{{
+            {alien::stock::comp::ratio, preset.ratio}, {alien::stock::comp::attack, preset.attackMs},
+            {alien::stock::comp::release, preset.releaseMs}}});
+        masteringSettingsHold(*limiter, mastering::limiterSettings);
+    }
+
     // Settings: what the constants say is what the saved state restores, and they are conservative.
     {
         auto eq = masteringEffect(chain[0]); auto compressor = masteringEffect(chain[1]); auto limiter = masteringEffect(chain[2]);

@@ -40,7 +40,7 @@ public:
         rackPreset.onClick=[this]{if(onRackPreset)onRackPreset();};
         // T2-03: offered only while Master FX is the destination.
         addChildComponent(mastering); mastering.setButtonText("Add mastering chain"); mastering.setName("Add mastering chain");
-        mastering.setTooltip("Add a gentle starting point after the effects already on Master FX: Alien EQ, Alien Compressor and Alien Limiter with conservative settings. It does not analyse the mix; adjust each effect afterwards. One Undo removes all three.");
+        mastering.setTooltip("Choose an editable EQ, compressor and limiter preset to append to Master FX. One Undo removes the chain.");
         mastering.onClick=[this]{if(onMasteringChain)onMasteringChain();};
         addChildComponent(assistant); assistant.setButtonText("Analyse and master"); assistant.setName("Analyse and master");
         assistant.setTooltip("Listen to the Song before Master FX, then add Alien EQ, Alien Compressor and Alien Limiter set from what it hears: small EQ moves toward the chosen target's broad balance and limiter gain toward its loudness. A starting point to adjust by ear. One Undo removes the chain.");
@@ -174,6 +174,7 @@ public:
     juce::ComboBox& slotList() noexcept { return slot; }
     // A layer's row: its number, keys, level and plugin.
     static juce::String layerKeyName(int key) { return juce::MidiMessage::getMidiNoteName(key,true,true,3)+" ("+juce::String(key)+")"; }
+    juce::TextButton& masteringChainButton() noexcept { return mastering; }
     std::function<void()> onMasteringChain;   // T2-03: add the gentle mastering chain to Master FX
     std::function<void()> onMasteringAssistant;   // FINISH-02: analyse the mix and add a chain set from it
     // T2-03: the reference track menu, and switching between hearing the mix (false) and the reference (true).
