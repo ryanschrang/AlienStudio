@@ -8,6 +8,7 @@
 // each gesture is one undo step.
 #include "ClipBin.h"
 #include "ChordDetect.h"
+#include "ChordFit.h"
 #include "CommandEngine.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
@@ -842,6 +843,29 @@ public:
         say(text + (chords.size() > 8 ? ", ..." : "") + ".");
         return result.changed;
     }
+    // Moves each note of a Song MIDI clip to the nearest tone of the chord it is heard under (ChordFit.h), as one Undo
+    // step. Notes with no chord above them keep their pitch. A refusal is said.
+    bool fitNotesToChords(std::uint32_t region) {
+        if (controller.isBusy()) { say("Wait for the save, import or export to finish before changing the arrangement."); return false; }
+        const auto* r = committed().find(region);
+        if (r == nullptr || r->isPattern()) return false;
+        if (!r->ownsClip()) { say("Fit to chords changes a Song MIDI clip: make this placement unique first, so its Session clip stays as it is."); return false; }
+        const auto content = controller.document().placementContent(*r);
+        if (content.isAudioClip()) { say("Only MIDI notes can be fitted to chords."); return false; }
+        if (committed().chordsOverlapping(r->start, r->end()).empty()) { say("There are no chords under this clip on the chord track."); return false; }
+        const auto fitted = chord_fit::fit(committed(), *r, content.notes());
+        if (fitted.underChords == 0) { say("None of this clip's notes play under a chord."); return false; }
+        if (!fitted.changes()) { say("Every note under a chord is already one of its tones."); return false; }
+        const auto result = command::CommandEngine(controller).batch(
+            {command::SetPlacementClipNotes{r->clip, std::make_shared<const PianoRollPattern>(fitted.notes)}}, "Fit notes to chords");
+        if (!result.ok) { say(result.error); return false; }
+        if (result.changed) afterEdit();
+        juce::String text = "Fitted " + juce::String(fitted.moved) + (fitted.moved == 1 ? " note" : " notes") + " to the chord track";
+        if (fitted.merged > 0) text << "; " << fitted.merged << (fitted.merged == 1 ? " note landed" : " notes landed") << " on another and joined it";
+        if (controller.placementShared(region)) text << ". Every placement of this clip plays the change";
+        say(text + ".");
+        return true;
+    }
     // Edits what a region plays: its placement clip, or its cell or rack pattern.
     void openRegion(const timeline::Region& r) {
         if (r.ownsClip()) { if (onOpenPlacement) onOpenPlacement(r.id); }
@@ -1066,7 +1090,7 @@ public:
     // The items of the right-click menus.
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
-                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
+                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400 };
@@ -1855,7 +1879,10 @@ private:
             menu.addItem(cmdOpen, r != nullptr && r->isPattern() ? "Open in Channel Rack" : "Open clip");
             if (r != nullptr) menu.addItem(cmdMakeUnique, "Make this placement unique", controller.placementShared(hit.region));
             if (r != nullptr && !r->isPattern() && !controller.document().placementContent(*r).isAudioClip())
+            {
                 menu.addItem(cmdDetectChords, "Detect chords into the chord track");
+                menu.addItem(cmdFitChords, "Fit notes to the chord track", r->ownsClip() && !committed().chordsOverlapping(r->start, r->end()).empty());
+            }
             launch(std::move(menu), area, [this, region = hit.region, warpIndex = hit.warp, tick](int id) {
                 switch (id) {
                 case cmdWarp: enableWarp(region); break;
@@ -1880,6 +1907,7 @@ private:
                 case cmdOpen: if (const auto* r = committed().find(region); r != nullptr) openRegion(*r); break;
                 case cmdMakeUnique: makePlacementUnique(region); break;
                 case cmdDetectChords: detectChords(region); break;
+                case cmdFitChords: fitNotesToChords(region); break;
                 default: break;
                 }
             });

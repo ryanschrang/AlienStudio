@@ -203,6 +203,9 @@ if(BUILD_TESTING)
     set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 60)
     add_executable(RackProjectTests tests/RackProjectTests.cpp)
     target_include_directories(RackProjectTests PRIVATE src)
+    # The rack model grew with granular settings on every channel (T2-01): like ProjectControllerTests, a Debug build of
+    # these test functions, which hold many rack projects, overflowed Windows' default 1 MB stack (CI SegFault).
+    target_link_options(RackProjectTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     target_compile_definitions(RackProjectTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(RackProjectTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)

@@ -202,7 +202,7 @@ public:
         const int note = stepPitchBaseNote + std::clamp(pitch, -stepPitchBaseNote, 127 - stepPitchBaseNote);
         if (velocity <= 0) {
             for (auto& v : voices) if (v.active && v.preview && v.channel == channel && v.note == note) {
-                if (v.plugin) releaseVoice(v);
+                if (v.plugin || v.granular) releaseVoice(v);
                 else if (v.synthPreset >= 0) synthFor(v).noteOff(v.note);
             }
             return;
@@ -212,7 +212,7 @@ public:
         if (clip != nullptr && clip->keyZones) { clip = zoneFor(*clip, semitones); if (clip == nullptr) return; }
         auto* voice = start(settings, channel, clip, std::clamp(velocity, 0.0f, 1.0f), 0.0f, semitones, true);
         // Clicking a channel name must not leave a sustaining instrument held.
-        if (voice != nullptr && (voice->synthPreset >= 0 || voice->plugin) && !held) voice->gateLeft = static_cast<std::int64_t>(sampleRate * 0.5) + 1;
+        if (voice != nullptr && (voice->synthPreset >= 0 || voice->plugin || voice->granular) && !held) voice->gateLeft = static_cast<std::int64_t>(sampleRate * 0.5) + 1;
     }
 
     // Renders `samples` samples and ADDS them to the per-bus output pointers.
@@ -335,6 +335,14 @@ private:
         int instance{-1};
         std::uint8_t choke{};
         bool active{false}, releasing{false}, preview{false}, plugin{false};
+        // Granular playback (T2-01): grains in flight, read from around `grainCentre` (source frames).
+        struct Grain { double position{}; int age{}, length{}; bool on{}; };
+        static constexpr int maxGrains = 12;
+        std::array<Grain, maxGrains> grains{};
+        bool granular{false};
+        double grainCentre{}, grainSpray{};
+        int grainLength{}, grainEvery{1}, untilGrain{};
+        float grainGain{1.0f};
     };
 
     SynthEngine& synthFor(const Voice& voice) noexcept { return (*synthStorage)[static_cast<std::size_t>(&voice - voices.data())]; }
@@ -520,7 +528,7 @@ private:
         Voice* started = start(snap.channels[static_cast<std::size_t>(c)], c, clip, velocity, stepPan, pitch, false, instance);
         if (started == nullptr) return;
         Voice& v = *started;
-        v.gateLeft = (v.synthPreset >= 0 || v.plugin) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate; v.pattern = pattern; v.sequence = sequence; v.instance = instance;
+        v.gateLeft = (v.synthPreset >= 0 || v.plugin || v.granular) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate; v.pattern = pattern; v.sequence = sequence; v.instance = instance;
         v.patternClip = pattern >= 0 && pattern < maxPatterns ? snap.clips[static_cast<std::size_t>(pattern)] : 0;
     }
 
@@ -565,7 +573,22 @@ private:
             synth.prepare(sampleRate);
             synth.setPatch(alien::presets[static_cast<std::size_t>(std::clamp(chosen->synthPreset, 0, alien::presetCount - 1))]);
             synth.noteOn(chosen->note, 1.0f); // Velocity is applied once, by the rack's stereo gains.
-        } else chosen->rate = clip->sampleRate / sampleRate * (semitones == 0 ? 1.0 : std::exp2(semitones / 12.0));
+        } else {
+            chosen->rate = clip->sampleRate / sampleRate * (semitones == 0 ? 1.0 : std::exp2(semitones / 12.0));
+            if (const auto& g = channel.granular; g.on && clip->frames > 0) {
+                // Grains of `grainMs`, `density` a second; their windows overlap by length / spacing on average, and
+                // the gain keeps that sum near one grain's level.
+                chosen->granular = true;
+                const auto frames = static_cast<double>(clip->frames);
+                chosen->grainCentre = std::clamp(static_cast<double>(g.position), 0.0, 1.0) * (frames - 1.0);
+                chosen->grainSpray = static_cast<double>(g.spray) * frames;
+                chosen->grainLength = std::max(1, static_cast<int>(sampleRate * g.grainMs / 1000.0));
+                chosen->grainEvery = std::max(1, static_cast<int>(sampleRate / std::max(1.0f, g.density)));
+                const float overlap = 0.5f * static_cast<float>(chosen->grainLength) / static_cast<float>(chosen->grainEvery);
+                chosen->grainGain = overlap > 1.0f ? 1.0f / std::sqrt(overlap) : 1.0f;
+                chosen->untilGrain = 0;
+            }
+        }
         chosen->velocity = velocity; chosen->stepPan = stepPan;
         chosen->channel = index; chosen->choke = channel.chokeGroup;
         chosen->bus = busFor(channel.output, tracksInUse);
@@ -605,6 +628,32 @@ private:
                 auto& synth = synthFor(v);
                 l = r = synth.nextSample();
                 if (synth.activeVoices() == 0) { v.active = false; continue; }
+            } else if (v.granular) {
+                const SessionAudioClip& clip = *v.clip;
+                const SessionAudioClip& pcm = clip.sliceSource ? *clip.sliceSource : clip;
+                const std::size_t offset = clip.sliceSource ? clip.sliceOffset : 0;
+                const float* leftPcm = pcm.left.data() + offset;
+                const float* rightPcm = clip.channels == 2 ? pcm.right.data() + offset : leftPcm;
+                if (--v.untilGrain <= 0) {
+                    v.untilGrain = v.grainEvery;
+                    for (auto& g : v.grains) if (!g.on) {
+                        // Up to half the spray either side of the centre, at random.
+                        const double jitter = v.grainSpray * (static_cast<double>(nextRandom(v.instance) & 0xffff) / 65535.0 - 0.5);
+                        g = {std::clamp(v.grainCentre + jitter, 0.0, static_cast<double>(clip.frames - 1)), 0, v.grainLength, true};
+                        break;
+                    }
+                }
+                for (auto& g : v.grains) {
+                    if (!g.on) continue;
+                    const auto i = static_cast<std::size_t>(g.position);
+                    if (i >= clip.frames || g.age >= g.length) { g.on = false; continue; }
+                    const float f = static_cast<float>(g.position - static_cast<double>(i));
+                    const float window = 0.5f - 0.5f * std::cos(6.28318530717958647692f * static_cast<float>(g.age) / static_cast<float>(g.length));
+                    l += window * hermite(leftPcm, clip.frames, i, f);
+                    r += window * hermite(rightPcm, clip.frames, i, f);
+                    ++g.age; g.position += v.rate;
+                }
+                l *= v.grainGain; r *= v.grainGain;
             } else {
                 // A slice is a view of its source's PCM, from its offset: frame 0 and the interpolation limits are the view's.
                 const SessionAudioClip& clip = *v.clip;

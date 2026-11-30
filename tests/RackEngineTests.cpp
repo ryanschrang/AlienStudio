@@ -755,6 +755,55 @@ static void keyZoneTests() {
     near(preview.master()[200], 0.500 * kCenter, 1e-5, "auditioning a key plays its zone");
 }
 
+// Granular (T2-01): while a note is held, windowed grains are read from around the position, at the note's pitch, so
+// a short sample sounds for as long as the note does; nothing is allocated on the way.
+static void granularTests() {
+    const auto ramp = makeClip(1000, 48000.0, [](std::size_t i) { return static_cast<float>(i) / 1000.0f; });
+    const auto play = [&](const Granular& g, int samples) {
+        auto rig = std::make_unique<Rig>();
+        rig->setClip(0, ramp);
+        auto channel = rig->project.channels[0]; channel.granular = g;
+        check(rig->project.setChannel(0, channel) || !g.on, "the channel takes the granular settings");
+        rig->on(0, 0);
+        rig->run(samples, true);
+        return rig;
+    };
+    {
+        Granular g; g.on = true; g.position = 0.5f; g.grainMs = 10.0f; g.density = 100.0f; g.spray = 0.0f;
+        const auto rig = play(g, 30000);
+        // The first grain starts at frame 499.5 (half of the last frame) and reaches the top of its window after 240 samples.
+        near(rig->master()[240], 0.7395 * kCenter, 1e-3, "a grain reads from the position, at full level mid-window");
+        near(rig->master()[0], 0.0, 1e-6, "a grain fades in from silence");
+        check(peakOf(rig->master(), 3000, 5000) > 0.2, "grains keep a 1000-frame sample sounding while the note is held");
+        near(peakOf(rig->master(), 20000, 30000), 0.0, 1e-3, "the note's end releases the grains");
+    }
+    {
+        Granular off; off.on = false;
+        const auto rig = play(off, 3000);
+        near(peakOf(rig->master(), 1100, 3000), 0.0, 1e-6, "off, the sample plays once and stops at its end");
+    }
+    {   // Dense, long, sprayed grains through many blocks allocate nothing.
+        Granular g; g.on = true; g.position = 0.3f; g.grainMs = 500.0f; g.density = 100.0f; g.spray = 1.0f;
+        Rig rig; rig.setClip(0, ramp);
+        auto channel = rig.project.channels[0]; channel.granular = g; rig.project.setChannel(0, channel);
+        for (int s = 0; s < 16; ++s) rig.on(0, s);
+        rig.publish();
+        std::array<std::vector<float>, RackPlayer::busCount> bl, br; std::array<float*, RackPlayer::busCount> pl{}, pr{};
+        for (std::size_t b = 0; b < bl.size(); ++b) { bl[b].assign(512, 0.0f); br[b].assign(512, 0.0f); pl[b] = bl[b].data(); pr[b] = br[b].data(); }
+        const auto before = allocations;
+        double peak = 0;
+        for (int block = 0; block < 200; ++block) {
+            const auto was = allocations;
+            rig.player.process(*rig.snap, rig.clips, true, 120.0, 4, 512, pl.data(), pr.data());
+            if (allocations != was) std::printf("granular block %d allocated %zu\n", block, allocations - was);
+            for (int i = 0; i < 512; ++i) peak = std::max(peak, static_cast<double>(std::abs(bl[RackPlayer::masterBus][static_cast<std::size_t>(i)])));
+        }
+        const auto made = allocations - before;   // read before check() builds its message
+        check(made == 0, "granular playback makes no heap allocations");
+        check(std::isfinite(peak) && peak > 0.05 && peak < 4.0, "overlapping grains stay near one grain's level");
+    }
+}
+
 static void realTimeSafetyTests() {
     Rig rig; rig.setClip(0, dc(48000)); rig.setClip(1, makeClip(2000, 44100.0, [](std::size_t i) { return std::sin(0.1f * static_cast<float>(i)); }));
     for (int s = 0; s < 16; ++s) { rig.on(0, s); rig.on(1, s); rig.project.setStepField(0, 1, s, StepField::pitch, s - 8); rig.project.setStepField(0, 1, s, StepField::probability, 60);
@@ -994,6 +1043,7 @@ int main() {
     realTimeSafetyTests();
     sliceTests();
     keyZoneTests();
+    granularTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     std::puts("PASS: channel rack engine (clock, swing, voices, pitch, pan, probability, gate, nudge, ratchets, choke, routing)");
     return 0;

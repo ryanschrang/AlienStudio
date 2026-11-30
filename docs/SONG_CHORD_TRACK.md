@@ -46,6 +46,14 @@ Apply in a gap or outside the placement leaves notes and history intact. A stamp
 creates ordinary MIDI notes in one Undo step, and shared placements still share
 those notes.
 
+**Fit notes to the chord track** (Song clip menu, T2-04) moves each note of a
+Song-owned MIDI clip to the nearest tone of the chord it is heard under, down on
+a tie, read through the placement's offset and loop like Chord stamp. Notes in a
+gap keep their pitch; notes the fit lands on the same pitch and start become one
+note with the longer length. It is one Undo step through `SetPlacementClipNotes`,
+shared placements hear the change, and a placement of a Session clip is refused
+until it is made unique, so the Session clip stays as it is.
+
 Creation requires an empty range on the destination track and supports up to
 256 sixteenth notes. Recording, busy or frozen targets refuse the operation.
 The menu resolves the chosen track by identity, including after track reorder.
