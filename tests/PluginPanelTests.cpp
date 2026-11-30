@@ -2,6 +2,7 @@
 // Driven through the real buttons and callbacks. The pop-up menu itself needs a window and is not shown here.
 #include "PluginPanel.h"
 #include <algorithm>
+#include <tuple>
 #include <iostream>
 #include <vector>
 
@@ -140,9 +141,75 @@ static void browserTests() {
 
 #include "PluginPresetTests.h"
 
+// Instrument racks part 2 (T2-02): a track's layers are rows of their own; Add as layer adds the chosen instrument; a
+// layer opens, is given keys and a level, or is removed; it is not bypassed, moved, keyed or browsed for presets.
+static void layerPanelTests() {
+    juce::KnownPluginList known;
+    known.addType(described("Pad Synth", "Synth Co", "Instrument|Synth", true));
+    known.addType(described("Space Verb", "Acme Audio", "Fx|Reverb", false));
+    PluginPanel panel; panel.setSize(1400, 640);
+    std::vector<int> addedLayers, removedLayers; std::vector<std::pair<int, int>> actions;
+    std::vector<std::tuple<int, int, int, double>> settings;
+    panel.onAddLayer = [&](int choice) { addedLayers.push_back(choice); };
+    panel.onRemoveLayer = [&](int layer) { removedLayers.push_back(layer); };
+    panel.onAction = [&](int op, int slot) { actions.push_back({op, slot}); };
+    panel.onLayerSettings = [&](int layer, int low, int high, double gain) { settings.push_back({layer, low, high, gain}); };
+    PluginRackState rack;
+    rack.instrument = vst3("Lead");
+    rack.layers = {InstrumentLayer{vst3("Pad"), 48, 72, 0.5f}};
+    rack.effects = {vst3("Echo")};
+    panel.refresh({"Track 1"}, rack, known);
+    auto& slots = panel.slotList();
+    const auto texts = slotTexts(slots);
+    check(texts.size() == 3 && texts[0].startsWith("Instrument: Lead") && texts[1] == "Layer 1 (keys C2 to C4, level 50%): Pad" && texts[2].startsWith("FX 1: Echo"),
+          "the layer has its own row with its keys and level, between the instrument and the FX: " + texts.joinIntoString(" | "));
+
+    auto& browser = panel.pluginBrowser(); auto& add = panel.addLayerButton();
+    browser.setQuery("pad");
+    check(add.isVisible() && add.isEnabled(), "Add as layer is offered for an instrument on a track");
+    add.onClick();
+    check(addedLayers.size() == 1 && addedLayers[0] == browser.selectedChoice(), "Add as layer asks for the chosen instrument");
+    browser.setQuery("space");
+    check(!add.isEnabled(), "an effect cannot be added as a layer");
+    browser.setQuery("pad");
+    combos(panel)[0]->setSelectedId(maxSessionTracks + 1, juce::dontSendNotification); combos(panel)[0]->onChange();
+    check(!add.isVisible() && !add.isEnabled(), "Master FX has no layers");
+    combos(panel)[0]->setSelectedId(1, juce::dontSendNotification); combos(panel)[0]->onChange();
+    panel.refresh({"Track 1"}, rack, known);
+
+    // Selecting the layer: open, keys, remove; no bypass, move, sidechain or presets.
+    slots.setSelectedId(PluginPanel::layerIdBase, juce::dontSendNotification); slots.onChange();
+    check(panel.selectedLayer() == 0 && panel.layerKeysButton().isVisible() && !button(panel, "Move FX up")->isVisible()
+          && !button(panel, "Bypass / enable")->isEnabled() && !panel.presetsButton().isEnabled() && !button(panel, "Sidechain...")->isEnabled(),
+          "a selected layer offers its own controls only");
+    button(panel, "Open editor")->onClick();
+    button(panel, "Bypass / enable")->onClick();
+    button(panel, "Remove")->onClick();
+    check(actions.size() == 1 && actions[0] == std::make_pair(0, PluginPanel::layerSlot) && removedLayers == std::vector<int>{0},
+          "Open editor opens the layer's slot and Remove removes the layer; bypass does nothing");
+    panel.refresh({"Track 1"}, rack, known);
+    check(panel.selectedLayer() == 0, "a refresh keeps the layer selected");
+
+    // Layer keys...: the dialog's answer, checked before it is sent.
+    std::function<void(int, int, double)> answer; InstrumentLayer shown;
+    panel.layerPrompt = [&](int, const InstrumentLayer& current, std::function<void(int, int, double)> apply) { shown = current; answer = std::move(apply); };
+    panel.layerKeysButton().onClick();
+    check(answer != nullptr && shown.lowKey == 48 && shown.highKey == 72, "Layer keys... shows the layer's keys");
+    answer(36, 60, 1.5);
+    check(settings.size() == 1 && settings[0] == std::make_tuple(0, 36, 60, 1.5), "valid keys and level are sent for the layer");
+    answer(70, 60, 1.0); answer(0, 127, 5.0);
+    check(settings.size() == 1 && statusText(panel).contains("level"), "a backwards range or too high a level is refused with a reason");
+
+    // Three layers: Add as layer is off.
+    rack.layers.push_back({vst3("Two"), 0, 127, 1.0f}); rack.layers.push_back({vst3("Three"), 0, 127, 1.0f});
+    panel.refresh({"Track 1"}, rack, known);
+    check(!add.isEnabled(), "a track with three layers takes no more");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juceInit;
     pluginPresetTests();
+    layerPanelTests();
     {
         PluginPanel responsePanel; responsePanel.setSize(900, 500);
         juce::KnownPluginList known;

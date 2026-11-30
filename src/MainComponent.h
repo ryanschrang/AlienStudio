@@ -168,6 +168,11 @@ public:
         pluginPanel.onTarget = [this](int) { refreshPlugins(); };
         pluginPanel.onAdd = [this](bool instrument, int choice) { addPlugin(instrument,choice); };
         pluginPanel.onAction = [this](int op,int slot) { pluginAction(op,slot); };
+        pluginPanel.onAddLayer = [this](int choice) { addLayer(choice); };
+        pluginPanel.onRemoveLayer = [this](int layer) { runPluginCommand(alien::command::RemoveInstrumentLayer{pluginTarget(), layer}); };
+        pluginPanel.onLayerSettings = [this](int layer, int low, int high, double gain) {
+            runPluginCommand(alien::command::SetInstrumentLayer{pluginTarget(), layer, low, high, gain});
+        };
         pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
         pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
         pluginPanel.onRackPreset = [this] { showRackPresetMenu(); };
@@ -1819,17 +1824,30 @@ private:
         refreshPlugins();
         timelineView.trackAutomation().refresh();   // the plugins whose parameters can be automated
     }
+    // The browser's choice: a stock effect or a scanned plugin.
+    std::optional<juce::PluginDescription> browserChoice(int choice) const {
+        if(choice>=alien::PluginPanel::stockBase) {
+            const int stockIndex=choice-alien::PluginPanel::stockBase; if(stockIndex<0 || stockIndex>=static_cast<int>(alien::stock::catalog.size()))return std::nullopt;
+            return alien::stock::describe(alien::stock::catalog[static_cast<std::size_t>(stockIndex)]);
+        }
+        auto types=knownPlugins.getTypes(); const int index=choice-1; if(index<0 || index>=types.size())return std::nullopt;
+        return types[index];
+    }
+    // Instrument racks part 2 (T2-02): the chosen instrument as a new layer on the shown track, playing every key at full level.
+    void addLayer(int choice) {
+        const int t=pluginTarget();
+        if(t>=alien::maxSessionTracks)return;
+        const auto chosen=browserChoice(choice);
+        if(!chosen)return;
+        if(!chosen->isInstrument){pluginPanel.setStatus("A layer is an instrument; effects go in FX slots.");return;}
+        runPluginCommand(alien::command::AddInstrumentLayer{t,alien::PluginState{chosen->createXml()->toString(),{},false},0,127,1.0});
+    }
     void addPlugin(bool instrument,int choice) {
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before editing its instrument or effects.");return;}
         if(projectBusy || controller.isBusy()) return;
-        juce::PluginDescription chosen;
-        if(choice>=alien::PluginPanel::stockBase) {
-            const int stockIndex=choice-alien::PluginPanel::stockBase; if(stockIndex<0 || stockIndex>=static_cast<int>(alien::stock::catalog.size()))return;
-            chosen=alien::stock::describe(alien::stock::catalog[static_cast<std::size_t>(stockIndex)]);
-        } else {
-            auto types=knownPlugins.getTypes(); const int index=choice-1; if(index<0 || index>=types.size())return;
-            chosen=types[index];
-        }
+        const auto found=browserChoice(choice);
+        if(!found)return;
+        const auto& chosen=*found;
         if(chosen.isInstrument!=instrument) { pluginPanel.setStatus("Select an instrument for the instrument slot, or an FX plugin for Add FX.");return; }
         const int t=pluginTarget(); if(instrument && t>=alien::maxSessionTracks)return;
         const auto [stage,rack]=pluginRackAddress();
