@@ -193,9 +193,11 @@ static void busLayoutChecks() {
     require(!runtime.racks[0].effects[0].faulted.get() && !runtime.racks[2].instrument.faulted.get(), "nothing was switched off");
     std::puts("PASS: mono effects and instruments with extra buses are hosted");
 }
+#include "InstrumentLayerRuntimeTests.h"
 int main(){
     presetPreparationChecks();
     busLayoutChecks();
+    instrumentLayerRuntimeChecks();
     auto engine=std::make_unique<ToneEngine>();engine->prepare(48000);engine->patternMode.store(1);engine->launchQuantizationSteps.store(4);
     auto& rack=engine->plugins->racks[0];rack.instrumentAssigned=true;
     auto instrument=std::make_unique<TestProcessor>(true);auto* raw=instrument.get();rack.instrument.processor=std::move(instrument);engine->plugins->prepareSlot(rack.instrument);

@@ -462,6 +462,42 @@ static void macroEngine() {
     std::puts("PASS: a Song macro lane sweeps its mapped parameter while the song plays");
 }
 
+// Instrument racks part 2 (T2-02): the host loads a track's layers into slots of their own, with their keys and level;
+// automation and the editor's choices find a layer's parameters by identity; master racks never load layers.
+static void layerHost() {
+    auto rt = std::make_unique<PluginRuntime>();
+    rt->prepare(48000);
+    PluginHost host(*rt, {}, factory());
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].instrument = instrument("lead", 501);
+    racks[0].layers = {InstrumentLayer{instrument("pad", 502), 48, 72, 0.5f}};
+    master.layers = {InstrumentLayer{instrument("stray", 503), 0, 127, 1.0f}};
+    require(host.restore(racks, master, 48000).isEmpty(), "an instrument and a layer load");
+    auto& rack = rt->racks[0];
+    require(rack.layerCount == 1 && rack.layers[0].processor != nullptr && rack.layers[0].instanceId == 502
+            && rack.layerSettings[0].lowKey == 48 && rack.layerSettings[0].highKey == 72 && rack.layerSettings[0].gain == 0.5f,
+            "the layer loads into its own slot with its keys and level");
+    require(rt->racks[PluginRuntime::masterIndex].layerCount == 0 && rt->racks[PluginRuntime::masterIndex].layers[0].processor == nullptr,
+            "the master never loads layers");
+    std::vector<automation::ParameterLane> lanes{ramp(502, "cutoff", 1000)};
+    const auto before = allocations;
+    require(rt->applyParameterAutomation(lanes, 250.0) == 1 && allocations == before, "a layer's parameter is automated without allocating");
+    auto& pad = *dynamic_cast<TestEffect*>(rack.layers[0].processor.get());
+    require(std::abs(pad.cutoff->get() - 0.25f) < 1e-6f, "the lane drives the layer's parameter, found by identity");
+    const auto choices = host.parameterChoices(0);
+    require(std::any_of(choices.begin(), choices.end(), [](const auto& c) { return c.target.instance == 502 && c.plugin.startsWith("Layer 1: "); }),
+            "the automation editor offers the layer's parameters, named as the layer");
+    std::vector<PluginRackState> saved = racks; PluginRackState savedMaster;
+    host.snapshot(saved, savedMaster);
+    require(saved[0].layers.size() == 1 && saved[0].layers[0].instrument.instanceId == 502 && saved[0].layers[0].lowKey == 48,
+            "a snapshot keeps the layer, its identity and its keys");
+    racks[0].layers.clear();
+    host.restore(racks, master, 48000);
+    require(rack.layerCount == 0 && rack.layers[0].processor == nullptr && rt->parameterBindings.size() == 2,
+            "a removed layer is unloaded and its parameters are no longer bound");
+    std::puts("PASS: the host loads, automates and snapshots instrument layers");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     lookups();
@@ -472,5 +508,6 @@ int main() {
     engine();
     rackAndMaster();
     editor();
+    layerHost();
     return 0;
 }

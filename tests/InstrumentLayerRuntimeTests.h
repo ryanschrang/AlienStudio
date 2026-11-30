@@ -1,0 +1,97 @@
+#pragma once
+// Instrument racks part 2 (T2-02): a track's instrument layers in the plugin runtime. Each layer hears only the notes
+// in its key range, is mixed in at its level with the track's instrument, and waits with it for the slowest of them,
+// so they stay in time. A layer that fails goes silent on its own. No allocation in the callback.
+// Uses TestProcessor (PluginRuntimeTests.cpp): an instrument plays 0.2 * gain while a note is held.
+static void instrumentLayerRuntimeChecks() {
+    using R = alien::PluginRuntime;
+    const auto block = [](R& rt, int samples) { rt.begin(samples, 120, true, 0); };
+    const auto at = [](R& rt, int i) { return rt.tracks[0].getSample(0, i); };
+
+    // An instrument and one layer on keys 60 to 72 at half level.
+    {
+        auto rt = std::make_unique<R>();
+        auto& rack = rt->racks[0];
+        rack.instrumentAssigned = true;
+        rack.instrument.processor = std::make_unique<TestProcessor>(true);
+        rack.layerCount = 1;
+        rack.layers[0].processor = std::make_unique<TestProcessor>(true);
+        rack.layerSettings[0] = {60, 72, 0.5f};
+        auto* layer = dynamic_cast<TestProcessor*>(rack.layers[0].processor.get());
+        rt->prepare(48000);
+        require(rt->hasInstrument(0) && rt->reportedLatency(0) == 0, "a layered track plays through its plugins, with no latency");
+
+        block(*rt, 16); rt->note(0, 48, 0.8f, true);
+        auto before = allocations; rt->instruments(16);
+        require(allocations == before, "layers allocate nothing in the callback");
+        require(std::abs(at(*rt, 8) - 0.2f) < 1e-6f && !layer->active, "a note below the layer's range plays only the instrument");
+
+        block(*rt, 16); rt->note(0, 64, 0.8f, true);
+        before = allocations; rt->instruments(16);
+        require(allocations == before, "a note in range allocates nothing either");
+        require(std::abs(at(*rt, 8) - 0.3f) < 1e-6f && layer->active, "a note in range plays the layer too, at its level");
+
+        block(*rt, 16); rt->note(0, 64, 0.0f, false); rt->instruments(16);
+        require(!layer->active, "the note-off in range reaches the layer, so no note is left held");
+
+        // A panic (all notes off) reaches every layer, whatever its range.
+        block(*rt, 16); rt->note(0, 66, 0.8f, true); rt->instruments(16);
+        require(layer->active, "fixture: a held layer note");
+        block(*rt, 16); rt->silence(0); rt->instruments(16);
+        require(!layer->active, "all notes off reaches the layer");
+    }
+
+    // A layer with no instrument: the built-in sound gives way to it, as it does to an instrument.
+    {
+        auto rt = std::make_unique<R>();
+        auto& rack = rt->racks[0];
+        rack.layerCount = 1;
+        rack.layers[0].processor = std::make_unique<TestProcessor>(true);
+        rack.layerSettings[0] = {0, 127, 1.0f};
+        rt->prepare(48000);
+        require(rt->hasInstrument(0), "a track with only layers plays its notes through them");
+        block(*rt, 16);
+        for (int i = 0; i < 16; ++i) { rt->tracks[0].setSample(0, i, 1.0f); rt->tracks[0].setSample(1, i, 1.0f); }   // the built-in sound
+        rt->note(0, 60, 0.8f, true); rt->instruments(16);
+        require(std::abs(at(*rt, 8) - 0.2f) < 1e-6f, "the layer replaces the built-in sound");
+    }
+
+    // Latency: a layer that is 4 samples late; the instrument waits for it, so both arrive at sample 4.
+    {
+        auto rt = std::make_unique<R>();
+        auto& rack = rt->racks[0];
+        rack.instrumentAssigned = true;
+        rack.instrument.processor = std::make_unique<TestProcessor>(true);
+        rack.layerCount = 1;
+        rack.layers[0].processor = std::make_unique<TestProcessor>(true, 1.0f, 4);
+        rack.layerSettings[0] = {0, 127, 1.0f};
+        rt->prepare(48000);
+        require(rt->reportedLatency(0) == 4 && rt->latencySamples() == 4, "the instrument stage is as late as its slowest layer");
+        require(rt->alignmentCapacity(R::layerAlignment) == R::alignmentGranule, "the layer stage holds one granule for a 4-sample layer");
+        block(*rt, 16); rt->note(0, 60, 0.8f, true);
+        const auto before = allocations; rt->instruments(16);
+        require(allocations == before, "aligning layers allocates nothing");
+        require(at(*rt, 3) == 0.0f && std::abs(at(*rt, 4) - 0.4f) < 1e-6f, "the instrument waits for the layer, so they start together");
+        require(rt->alignmentShortfalls() == 0, "the layer line was long enough");
+    }
+
+    // A layer that produces invalid audio is switched off and reported as that layer; the instrument plays on.
+    {
+        auto rt = std::make_unique<R>();
+        auto& rack = rt->racks[0];
+        rack.instrumentAssigned = true;
+        rack.instrument.processor = std::make_unique<TestProcessor>(true);
+        rack.layerCount = 1;
+        rack.layers[0].processor = std::make_unique<TestProcessor>(true, std::numeric_limits<float>::quiet_NaN());
+        rack.layerSettings[0] = {0, 127, 1.0f};
+        rt->prepare(48000);
+        block(*rt, 16); rt->note(0, 60, 0.8f, true); rt->instruments(16);
+        alien::PluginFault fault; bool reported = false;
+        while (rt->faults.pop(fault)) reported = reported || (fault.rack == 0 && fault.slot == R::layerSlotBase && fault.nonFiniteOutput);
+        require(reported && rack.layers[0].faulted.get(), "the failing layer is reported as layer 1 of track 1");
+        require(std::abs(at(*rt, 8) - 0.2f) < 1e-6f, "the failed layer is silent, and the instrument still plays");
+        block(*rt, 16); rt->instruments(16);
+        require(std::abs(at(*rt, 8) - 0.2f) < 1e-6f, "and it stays off");
+    }
+    std::cout << "PASS: instrument layers play their key ranges in time, at their levels, without allocating" << std::endl;
+}

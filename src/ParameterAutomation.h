@@ -90,6 +90,9 @@ struct MacroPlayback {
     std::vector<Target> targets;
     bool operator==(const MacroPlayback&) const = default;
 };
+// A binding's slot: -1 for an instrument, 0 to 7 for an FX slot, 8 to 10 for a track's instrument layers
+// (PluginRuntime::layerSlotBase); anything else binds nothing.
+inline constexpr int maxBoundSlot = 11;
 // Rebuilt off the audio thread. Own IDs so snapshots survive metadata reloads.
 struct ParameterBinding {
     std::uint64_t instance{};
@@ -113,7 +116,7 @@ inline const ParameterBinding* findSorted(const ParameterTarget& target, const s
     if (at == sorted.end() || at->instance != target.instance || at->parameterId != target.parameterId) return nullptr;
     const auto next = at + 1;
     if (next != sorted.end() && next->instance == target.instance && next->parameterId == target.parameterId) return nullptr;
-    if (at->rack < 0 || at->slot < -1 || at->slot >= 8 || at->parameter < 0) return nullptr;
+    if (at->rack < 0 || at->slot < -1 || at->slot >= maxBoundSlot || at->parameter < 0) return nullptr;
     return &*at;
 }
 inline const ParameterBinding* resolve(const ParameterTarget& target,
@@ -122,7 +125,7 @@ inline const ParameterBinding* resolve(const ParameterTarget& target,
     const ParameterBinding* result = nullptr;
     for (const auto& b : bindings) {
         if (b.instance != target.instance || b.parameterId != target.parameterId) continue;
-        if (result != nullptr || b.rack < 0 || b.slot < -1 || b.slot >= 8 || b.parameter < 0) return nullptr;
+        if (result != nullptr || b.rack < 0 || b.slot < -1 || b.slot >= maxBoundSlot || b.parameter < 0) return nullptr;
         result = &b;
     }
     return result;

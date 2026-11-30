@@ -1711,7 +1711,7 @@ private:
         for (const auto& r : d.returns) assigned = assigned || !r.plugins.effects.empty();
         for (const auto& b : d.buses) assigned = assigned || !b.plugins.effects.empty();
 
-        for (const auto& t : d.tracks) assigned = assigned || !t.plugins.instrument.descriptionXml.isEmpty() || !t.plugins.effects.empty();
+        for (const auto& t : d.tracks) assigned = assigned || !t.plugins.instrument.descriptionXml.isEmpty() || !t.plugins.effects.empty() || !t.plugins.layers.empty();
         for (int c = 0; c < d.channelRack.channelCount; ++c) assigned = assigned || d.channelRack.info[static_cast<std::size_t>(c)].hasPlugin();
         return assigned;
     }

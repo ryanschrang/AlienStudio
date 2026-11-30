@@ -188,6 +188,8 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     engine->recording.metronome.store(false);
     for (auto& rack : engine->plugins->racks) {
         if (rack.instrument.processor) rack.instrument.processor->setNonRealtime(true);
+        for (auto& slot : rack.layers)
+            if (slot.processor) slot.processor->setNonRealtime(true);
         for (auto& slot : rack.effects)
             if (slot.processor) slot.processor->setNonRealtime(true);
     }
