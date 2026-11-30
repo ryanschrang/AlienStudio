@@ -144,4 +144,26 @@ static void harmonicMidiCommandChecks() {
     require(!commands.execute(cmd::PlaceHarmonicMidi{before.identityScope, target, source}).ok
         && controller.canRedo(), "stale section chord data refuses and preserves Redo");
     require(commands.redo() && controller.timeline().regions.front() == region, "Redo restores the exact placement");
+
+    // Styles (T2-04): the same section as a rising sixteenth-note arpeggio, or as its roots held low as a bass line.
+    require(commands.undo() && controller.timeline().regions.empty(), "clear the destination for the styles");
+    source.chords = before.timeline.chordsOverlapping(section.start, section.end);
+    const auto pitchesOf = [&] {
+        const auto& r = controller.timeline().regions.front();
+        const auto clip = controller.document().contentOf(alien::library::ClipId{r.clip}).pattern;
+        std::vector<std::pair<double, int>> at;
+        for (std::size_t i = 0; i < clip->count; ++i) at.emplace_back(clip->notes[i].startStep, clip->notes[i].pitch);
+        std::sort(at.begin(), at.end());
+        return at;
+    };
+    require(commands.execute(cmd::PlaceHarmonicMidi{before.identityScope, target, source, alien::song_placement::HarmonicStyle::arpeggio}).changed,
+            "an arpeggio places");
+    require(pitchesOf() == std::vector<std::pair<double, int>>{{0, 60}, {1, 64}, {2, 67}, {3, 60}, {8, 67}, {9, 71}, {10, 74}, {11, 67}},
+            "the arpeggio rises through each chord's tones a sixteenth at a time, and keeps the gap");
+    require(controller.document().library.clip(alien::library::ClipId{controller.timeline().regions.front().clip})->info.name.find("arpeggio") != std::string::npos,
+            "the clip is named for its style");
+    require(commands.undo() && commands.execute(cmd::PlaceHarmonicMidi{before.identityScope, target, source, alien::song_placement::HarmonicStyle::bass}).changed,
+            "a bass line places");
+    require(pitchesOf() == std::vector<std::pair<double, int>>{{0, 36}, {8, 43}}, "the bass line holds each chord's root two octaves below middle C");
+    require(commands.undo() && controller.timeline().regions.empty(), "each style is one Undo step");
 }

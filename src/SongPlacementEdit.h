@@ -130,10 +130,17 @@ struct SectionProgression {
     std::vector<timeline::SongChord> chords;
 };
 
+// How a chord becomes notes (T2-04): held chords, a rising sixteenth-note arpeggio through its tones, or its root held
+// two octaves below middle C as a bass line.
+enum class HarmonicStyle { chords, arpeggio, bass };
+inline const char* harmonicStyleName(HarmonicStyle style) noexcept {
+    return style == HarmonicStyle::arpeggio ? "arpeggio" : style == HarmonicStyle::bass ? "bass line" : "chords";
+}
 struct HarmonicMidi {
     std::uint32_t scope{};
     TrackId track;
     std::variant<timeline::SongChord, SectionProgression> source;
+    HarmonicStyle style{HarmonicStyle::chords};
 };
 
 inline std::int64_t startOf(const HarmonicMidi& edit) {
@@ -143,7 +150,7 @@ inline std::int64_t startOf(const HarmonicMidi& edit) {
 
 inline juce::String placeHarmonicMidi(ProjectDocument& doc, std::int64_t start, std::int64_t end,
                                       std::span<const timeline::SongChord> chords, TrackId track,
-                                      const juce::String& name) {
+                                      const juce::String& name, HarmonicStyle style = HarmonicStyle::chords) {
     const int row = doc.trackSlot(track, TrackRole::session);
     if (row < 0) return "The destination track changed.";
     if (chords.empty()) return "There are no chords in this section.";
@@ -165,6 +172,25 @@ inline juce::String placeHarmonicMidi(ProjectDocument& doc, std::int64_t start, 
         stamp.type = chord.quality;
         stamp.lengthSteps = PianoRollPattern::fromTicks(static_cast<int>(noteEnd - noteStart));
         const auto offset = PianoRollPattern::fromTicks(static_cast<int>(noteStart - start));
+        if (style == HarmonicStyle::bass) {
+            // The root, two octaves below the chord voicing, held for the chord.
+            if (pattern.add(36 + chord.root, offset, stamp.lengthSteps) == 0) return "The progression exceeds the clip's note limit.";
+            continue;
+        }
+        if (style == HarmonicStyle::arpeggio) {
+            // A sixteenth note on each step of the chord, rising through its tones and starting again at the root.
+            const auto pitches = chordPitches(stamp);
+            if (pitches.count == 0) return "The progression could not be voiced.";
+            const auto step = static_cast<std::int64_t>(PianoRollPattern::ticksPerStep);
+            std::size_t tone = 0;
+            for (auto at = noteStart; at < noteEnd; at += step, tone = (tone + 1) % pitches.count) {
+                const auto length = std::min(step, noteEnd - at);
+                if (pattern.add(pitches.values[tone], PianoRollPattern::fromTicks(static_cast<int>(at - start)),
+                                PianoRollPattern::fromTicks(static_cast<int>(length))) == 0)
+                    return "The progression exceeds the clip's note limit.";
+            }
+            continue;
+        }
         if (!stampChord(pattern, offset, stamp).changed()) return "The progression exceeds the clip's note limit or could not be voiced.";
     }
 
@@ -190,15 +216,17 @@ inline juce::String applyHarmonicMidi(ProjectDocument& doc, const HarmonicMidi& 
     if (const auto* expected = std::get_if<timeline::SongChord>(&edit.source)) {
         const auto* chord = doc.timeline.findChord(expected->id);
         if (!chord || *chord != *expected) return "The chord changed.";
-        const auto name = juce::String(timeline::chordRootName(chord->root)) + " " + timeline::chordQualityName(chord->quality);
-        return placeHarmonicMidi(doc, chord->start, chord->end, std::span{chord, 1u}, edit.track, name);
+        auto name = juce::String(timeline::chordRootName(chord->root)) + " " + timeline::chordQualityName(chord->quality);
+        if (edit.style != HarmonicStyle::chords) name << " " << harmonicStyleName(edit.style);
+        return placeHarmonicMidi(doc, chord->start, chord->end, std::span{chord, 1u}, edit.track, name, edit.style);
     }
     const auto& expected = std::get<SectionProgression>(edit.source);
     const auto* section = doc.timeline.findSection(expected.section.id);
     if (!section || *section != expected.section) return "The section changed.";
     const auto chords = doc.timeline.chordsOverlapping(section->start, section->end);
     if (chords != expected.chords) return "The section's chords changed.";
-    return placeHarmonicMidi(doc, section->start, section->end, chords, edit.track,
-                             juce::String::fromUTF8(section->name.c_str()));
+    auto name = juce::String::fromUTF8(section->name.c_str());
+    if (edit.style != HarmonicStyle::chords) name << " " << harmonicStyleName(edit.style);
+    return placeHarmonicMidi(doc, section->start, section->end, chords, edit.track, name, edit.style);
 }
 } // namespace alien::song_placement
