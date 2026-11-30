@@ -185,5 +185,13 @@ static void harmonicMidiCommandChecks() {
             && actual.velocity == expected.velocity, "Preview predicts each sixteenth-note pulse");
     }
     require(commands.undo() && controller.timeline().regions.empty(), "Undo removes the entire pulse clip");
+    const cmd::PlaceHarmonicMidi descending{before.identityScope, target, source,
+        alien::song_placement::HarmonicStyle::descendingArpeggio};
+    require(commands.execute(descending).changed, "descending arpeggio places");
+    require(pitchesOf() == std::vector<std::pair<double, int>>{
+        {0, 67}, {1, 64}, {2, 60}, {3, 67}, {8, 74}, {9, 71}, {10, 67}, {11, 74}},
+        "descending arpeggio starts high, wraps low to high, and preserves gaps");
+    require(commands.undo() && controller.timeline().regions.empty(), "one Undo removes the descending arpeggio");
+
 
 }
