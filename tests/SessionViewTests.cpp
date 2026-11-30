@@ -1038,6 +1038,23 @@ static void sliceSessionAudioMenu() {
     require(c.document().tracks[0].drumAssets[7] &&
             c.document().tracks[0].drumAssets[7]->sliceSource == current &&
             c.undoLabel() == "Slice sample to 8 pads", "Session menu publishes the current sample as one kit edit");
+    const int channel = c.document().channelRack.channelCount;
+    const auto bytes = c.availableAudioBytes();
+    rig.view.linkMenuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
+            if (it.getItem().itemID == 9 && it.getItem().isEnabled) { choose = std::move(done); return; }
+        }
+        require(false, "quick sample is enabled for decoded Session audio");
+    };
+    rig.view.showLinkMenu();
+    choose(9);
+    require(c.document().channelRack.channelCount == channel + 1
+        && c.rackChannelAudio(channel) == current.get() && c.availableAudioBytes() == bytes
+        && c.undoLabel() == "Quick sample", "quick sample shares audio and creates one Undo step");
+    require(c.undo() && c.document().channelRack.channelCount == channel
+        && c.document().clip(0, 0).audio == current, "Undo removes the sampler while preserving the source clip");
+    require(c.redo() && c.rackChannelAudio(channel) == current.get(), "Redo restores the shared sampler");
+
 }
 
 static void linkMenu() {

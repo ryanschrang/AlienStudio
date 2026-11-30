@@ -1756,8 +1756,21 @@ bool ProjectController::applyRackPatternCommand(const rack_pattern::Edit& e) {
     return true;
 }
 
-bool ProjectController::applyRackSampleCommand(const rack_channel::Edit& e, const std::shared_ptr<SessionAudioClip>& clip) {
-    if (busy || clip == nullptr || rack_channel::refusal(doc, e).isNotEmpty() || !retain(clip)) return false;
+juce::String ProjectController::sharedRackSampleRefusal(const juce::String& path,
+    const std::shared_ptr<const SessionAudioClip>& clip) const {
+    if (!clip || clip->streamed() || clip->sliceSource || path.isEmpty())
+        return "Quick sample needs decoded audio with a file reference.";
+    if (std::find(retained.begin(), retained.end(), clip) == retained.end())
+        return "The source audio is no longer available.";
+    const auto cached = rackAudio.find(path.toStdString());
+    if (cached != rackAudio.end() && cached->second != clip)
+        return "This file is already loaded in the rack from a different decode.";
+    return {};
+}
+
+bool ProjectController::applyRackSampleCommand(const rack_channel::Edit& e, const std::shared_ptr<const SessionAudioClip>& clip, bool share) {
+    if (busy || clip == nullptr || rack_channel::refusal(doc, e).isNotEmpty()) return false;
+    if (share ? sharedRackSampleRefusal(e.description, clip).isNotEmpty() : !retain(clip)) return false;
     if (rack_channel::apply(doc, e).isNotEmpty()) return false;
     rackAudio[e.description.toStdString()] = clip;
     pushRackToEngine();
@@ -2010,7 +2023,7 @@ void ProjectController::pushRackToEngine() {
     rackPublished.known = true; rackPublished.clips = clips; rackPublished.project = doc.channelRack;
 }
 
-bool ProjectController::retain(const std::shared_ptr<SessionAudioClip>& clip) {
+bool ProjectController::retain(const std::shared_ptr<const SessionAudioClip>& clip) {
     const auto bytes = clip->decodedBytes();
     if (bytes > maxSessionAudioBytes - retainedBytes) return false;
     if (clip->streamed() && !engine.retainDiskAudioSource(clip->streamSource)) return false;
