@@ -27,7 +27,7 @@ static void importClipAudioCommandChecks() {
     c.pushDocumentToEngine();
     const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("import-command.wav");
     const auto audio = importFixtureClip();
-    c.setClipPattern(0, 0, patternWith(60), false); c.markAsNewBaseline();
+    alien::test::setNotes(c, 0, 0, patternWith(60)); c.markAsNewBaseline();
 
     // Preview is pure: no retention, publication or history.
     const auto before = c.document(); const auto history = historyOf(c); const auto bytes = c.availableAudioBytes();
@@ -49,7 +49,7 @@ static void importClipAudioCommandChecks() {
 
     // A result captured before an edit is stale.
     const auto stale = cmd::ImportClipAudio{preparedImport(c, file, 1, 0, audio)};
-    c.setClipPattern(1, 0, patternWith(64), false); c.commit("Changed while decoding");
+    alien::test::setNotes(c, 1, 0, patternWith(64), "Changed while decoding");
     const auto changed = c.document(); const auto label = c.undoLabel(); const auto free = c.availableAudioBytes();
     const auto refused = commands.execute(stale);
     require(!refused.ok && refused.error.contains("changed while") && alien::sameContent(changed, c.document()) && c.undoLabel() == label && c.availableAudioBytes() == free, "a stale result changes nothing");
@@ -83,7 +83,7 @@ static void importClipAudioCommandChecks() {
     c.setExternalBusy(false);
 
     // A linked cell shares the audio, and is one undo step.
-    c.setClipPattern(1, 2, patternWith(67), false); c.commit("Linked source");
+    alien::test::setNotes(c, 1, 2, patternWith(67), "Linked source");
     require(c.copyCell(1, 2) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{2, 2}).changed, "linked fixture");
     require(commands.execute(cmd::ImportClipAudio{preparedImport(c, file, 1, 2, audio)}).changed && c.document().clip(2, 2).audio == audio, "linked cells share the audio");
     require(c.undo() && !c.document().clip(2, 2).isAudioClip() && !c.document().clip(1, 2).isAudioClip(), "and one Undo takes it from both");
@@ -148,7 +148,7 @@ static void importEntryPointChecks() {
     };
 
     // The Import audio button replaces audio in place, and may hold notes beside it.
-    c.setClipPattern(1, 1, patternWith(60), false);
+    alien::test::setNotes(c, 1, 1, patternWith(60));
     cmd::importAudioFile(c, wav, 1, 1);
     require(c.isBusy() && shown.startsWith("Loading"), "the decode runs in the background and says so");
     c.selectClip(0, 3);

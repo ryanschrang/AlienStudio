@@ -37,7 +37,7 @@ static void structureTests() {
     for (const auto& scene : d.cells) require(static_cast<int>(scene.size()) == d.trackCount(), "every scene has a clip per track");
 
     // Delete a middle track: later tracks shift left and keep their content.
-    c.setClipPattern(5, 0, patternWith(65), false);
+    alien::test::setNotes(c, 5, 0, patternWith(65));
     c.selectClip(5, 2);
     require(c.deleteTrack(2), "delete a middle track");
     require(d.trackCount() == alien::maxSessionTracks - 1 && d.tracks[4].name == "Track 6" && d.clip(4, 0).notes().count == 1
@@ -53,11 +53,11 @@ static void structureTests() {
     require(!c.renameTrack(1, "   "), "blank names are rejected");
 
     // Scenes.
-    c.setClipPattern(0, 1, patternWith(72), false);
+    alien::test::setNotes(c, 0, 1, patternWith(72));
     require(c.duplicateScene(1) && d.sceneCount() == 5 && d.scenes[2].name == "Scene 2 copy"
             && d.clip(0, 2).notes().notes[0].pitch == 72, "duplicate scene copies its clips after it");
     // Shared immutable patterns: editing the copy must not change the original.
-    c.setClipPattern(0, 2, patternWith(40), false);
+    alien::test::setNotes(c, 0, 2, patternWith(40));
     require(d.clip(0, 1).notes().notes[0].pitch == 72, "duplicated clips are independent");
     require(c.moveScene(2, -1) && d.scenes[1].name == "Scene 2 copy", "scenes reorder");
     require(c.deleteScene(1) && d.sceneCount() == 4, "delete scene");
@@ -139,8 +139,7 @@ static void undoTests() {
     c.commit("Nothing changed");
     require(c.undoLabel() == "Turn on step", "commits that change nothing are ignored");
 
-    c.setClipPattern(1, 2, patternWith(64), false);
-    c.commit("Edit notes", 1, 2);
+    alien::test::setNotes(c, 1, 2, patternWith(64), "Edit notes");
     c.selectClip(3, 3);
     require(c.addTrack(), "add track");
     c.commit("Add track");
@@ -156,7 +155,7 @@ static void undoTests() {
     require(c.redo() && c.redo() && d.clip(1, 2).notes().notes[0].pitch == 64 && c.isDirty(), "redo re-applies edits");
     const auto unchanged = d.clip(1, 2).pattern;
     const auto copy = d.clip(1, 2).notes();
-    c.setClipPattern(1, 2, copy, false);
+    alien::test::setNotes(c, 1, 2, copy);
     require(d.clip(1, 2).pattern == unchanged, "re-loading identical notes is not treated as an edit");
     alien::command::CommandEngine(c).execute(alien::command::SetTempo{130});
     require(!c.canRedo(), "a new edit clears redo");
@@ -310,7 +309,7 @@ static void arrangementPublishTests() {
     c.trackSettingsEdited(0); c.commit("Change mix");
     require(published() == base, "renames, tempo and mixer edits leave the song snapshot alone");
 
-    c.setClipPattern(0, 0, patternWith(65), false); c.commit("Edit notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(65), "Edit notes");
     require(published() == base + 1, "changing clip contents publishes once");
     c.commit("No-op");
     require(published() == base + 1, "a commit with no change does not publish");
@@ -422,7 +421,7 @@ static void missingAudioTests() {
         require(alien::command::installDecodedAudio(c,loop, 1, 2, makeClip(0.2f)).ok, "install clip");
         c.loadDrum(kick, 2, 3); waitIdle(c);
         require(c.document().tracks[2].drumAssets[3] != nullptr, "drum pad loaded");
-        c.setClipPattern(0, 0, patternWith(65), false); alien::command::CommandEngine(c).execute(alien::command::SetTempo{133});
+        alien::test::setNotes(c, 0, 0, patternWith(65)); alien::command::CommandEngine(c).execute(alien::command::SetTempo{133});
         bool done = false, ok = false;
         c.writeProject(song, false, [&](bool r) { ok = r; done = true; });
         for (int i = 0; i < 200 && !done; ++i) pump(10);
@@ -572,8 +571,8 @@ static void timelineIntegrationTests() {
         require(alien::writeClipWav(wav, *makeClip(8000, 80), cancel, error), "write a sample");
         {
             ToneEngine engine; alien::ProjectController c(engine);
-            c.setClipPattern(0, 0, patternWith(65), false);
-            c.setClipPattern(1, 1, patternWith(67), false);
+            alien::test::setNotes(c, 0, 0, patternWith(65));
+            alien::test::setNotes(c, 1, 1, patternWith(67));
             require(alien::command::installDecodedAudio(c,wav, 0, 0, makeClip(8000, 80)).ok, "install the audio on a clip that has notes");
             c.commit("Edit");
             bool done = false, ok = false;
@@ -656,24 +655,24 @@ static void clipLibraryOwnershipTests() {
     // The only clip in a new project is the Channel Rack's empty pattern (T1-03 increment C).
     require(d.library.clipCount() == 1 && !d.cellClip(0, 0) && d.clip(0, 0).isEmpty(), "a new project has empty cells and no Session clips");
     // A cell gets a clip when it gets content; later edits are new revisions of the same clip.
-    c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     const auto first = d.cellClip(0, 0);
     const auto pattern = d.library.clip(first)->pattern;
     require(first && d.library.clipCount() == 2 && d.clip(0, 0).notes().notes[0].pitch == 60, "the cell's notes live in the library");
-    c.setClipPattern(0, 0, patternWith(62), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(62), "Notes");
     require(d.cellClip(0, 0) == first && d.library.clip(first)->pattern == pattern && d.library.pattern(pattern)->revision == 2
             && d.clip(0, 0).notes().notes[0].pitch == 62, "an edit is a new revision of the same clip, not a new clip");
     // Undo and redo restore the revision.
     require(c.undo() && d.clip(0, 0).notes().notes[0].pitch == 60 && d.library.pattern(pattern)->revision == 1, "undo restores the earlier revision");
     require(c.redo() && d.clip(0, 0).notes().notes[0].pitch == 62, "redo the later one");
     // Duplicating a scene copies its clips independently.
-    c.setClipPattern(1, 0, patternWith(48), false); c.commit("Notes", 1, 0);
+    alien::test::setNotes(c, 1, 0, patternWith(48), "Notes");
     require(c.duplicateScene(0), "duplicate the scene");
     c.commit("Duplicate scene");
     const auto copy = d.cellClip(0, 1);
     require(copy && copy != first && !d.library.linked(first, copy) && d.clip(0, 1).notes().notes[0].pitch == 62 && d.cellClip(2, 1) == alien::library::ClipId{},
             "the copied scene has clips of its own with the same notes, and empty cells stay empty");
-    c.setClipPattern(0, 1, patternWith(70), false); c.commit("Notes", 0, 1);
+    alien::test::setNotes(c, 0, 1, patternWith(70), "Notes");
     require(d.clip(0, 0).notes().notes[0].pitch == 62 && d.clip(0, 1).notes().notes[0].pitch == 70, "editing the copy leaves the original alone");
     // Moving scenes and tracks moves clips with their cells; deleting a scene drops its clips.
     require(c.moveScene(1, -1) && d.cellClip(0, 0) == copy && d.cellClip(0, 1) == first, "moving a scene moves its clips");
@@ -687,9 +686,9 @@ static void clipLibraryOwnershipTests() {
     require(c.undo() && d.library.clip(copy) != nullptr && d.cellClip(1, 0) == copy, "undo brings them back with the same ids");
     // Clearing a cell drops its clip; an empty clip with its own loop length is kept.
     alien::PianoRollPattern longLoop; longLoop.loopSteps = 32;
-    c.setClipPattern(3, 0, longLoop, false);
+    alien::test::setNotes(c, 3, 0, longLoop);
     require(d.cellClip(3, 0) && d.clip(3, 0).notes().loopSteps == 32 && d.clip(3, 0).isEmpty(), "an empty 32-step clip is still a clip");
-    c.setClipPattern(3, 0, alien::PianoRollPattern{}, false);
+    alien::test::setNotes(c, 3, 0, alien::PianoRollPattern{});
     require(!d.cellClip(3, 0) && d.library.valid(), "a default empty clip empties the cell");
     // Audio: one media entry per file a clip plays, dropped with the last clip that plays it.
     auto audio = std::make_shared<alien::SessionAudioClip>();
@@ -699,7 +698,7 @@ static void clipLibraryOwnershipTests() {
             && d.media.size() == 1, "imported audio is a media entry its clip plays");
     require(alien::command::CommandEngine(c).execute(alien::command::RemoveClipAudio{2, 0}).changed && d.media.empty() && !d.clip(2, 0).isAudioClip(), "removing it drops the media entry");
     // Saving writes each cell's content; opening gives every non-empty cell its own clip.
-    c.setClipPattern(2, 1, patternWith(62), false);
+    alien::test::setNotes(c, 2, 1, patternWith(62));
     auto reopened = alien::fromProjectData(alien::toProjectData(d));
     require(alien::sameContent(reopened, d) || [&] {
                 for (int s = 0; s < d.sceneCount(); ++s) for (int t = 0; t < d.trackCount(); ++t)
@@ -717,32 +716,32 @@ static void linkedClipTests() {
     alien::ProjectController c(engine);
     const auto& d = c.document();
     const auto pitch = [&](int t, int s) { return d.clip(t, s).notes().count != 0 ? d.clip(t, s).notes().notes[0].pitch : -1; };
-    c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     require(!c.canPasteLinked() && !alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 1}).changed && c.copyCell(0, 0) && c.canPasteLinked(), "Copy enables the pastes");
     // Paste linked: a new clip sharing the content.
     require(alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 1}).changed && c.undoLabel() == "Paste linked clip", "Paste linked is one undo step");
     require(d.cellClip(1, 1) && d.cellClip(1, 1) != d.cellClip(0, 0) && d.linkOf(1, 1) == d.linkOf(0, 0) && d.linkedCells(0, 0) == 2 && pitch(1, 1) == 60,
             "the pasted cell has a clip of its own that shares the content");
     require(!alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 1}).changed, "pasting the same link again changes nothing");
-    c.setClipPattern(1, 1, patternWith(64), false); c.commit("Notes", 1, 1);
+    alien::test::setNotes(c, 1, 1, patternWith(64), "Notes");
     require(pitch(0, 0) == 64 && pitch(1, 1) == 64 && d.linkedCells(0, 0) == 2, "editing either cell edits both");
     // Paste a copy: independent.
     require(alien::command::CommandEngine(c).execute(alien::command::PasteClip{2, 0}).changed && c.undoLabel() == "Paste clip" && pitch(2, 0) == 60 && d.linkOf(2, 0) != d.linkOf(0, 0),
             "Paste is an independent copy of what was copied (as it was when copied)");
-    c.setClipPattern(2, 0, patternWith(48), false); c.commit("Notes", 2, 0);
+    alien::test::setNotes(c, 2, 0, patternWith(48), "Notes");
     require(pitch(0, 0) == 64 && pitch(2, 0) == 48, "editing the copy leaves the original alone");
     // A third link, then Make unique forks just one cell.
     require(alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{3, 3}).changed && d.linkedCells(0, 0) == 3, "three cells linked");
     require(alien::command::CommandEngine(c).execute(alien::command::MakeClipUnique{1, 1}).changed && c.undoLabel() == "Make clip independent" && d.linkedCells(1, 1) == 1 && d.linkedCells(0, 0) == 2 && pitch(1, 1) == 64,
             "Make unique gives one cell its own copy; the others stay linked");
     require(!alien::command::CommandEngine(c).execute(alien::command::MakeClipUnique{1, 1}).changed, "a cell that shares nothing is already unique");
-    c.setClipPattern(1, 1, patternWith(72), false); c.commit("Notes", 1, 1);
+    alien::test::setNotes(c, 1, 1, patternWith(72), "Notes");
     require(pitch(0, 0) == 64 && pitch(3, 3) == 64, "its edits are its own");
     // Clearing a linked cell leaves the others their content.
     require(alien::command::CommandEngine(c).execute(alien::command::DeleteClip{3, 3}).changed && !d.cellClip(3, 3) && pitch(0, 0) == 64 && d.linkedCells(0, 0) == 1, "clearing one linked cell empties only that cell");
     require(c.undo() && d.linkedCells(0, 0) == 2 && pitch(3, 3) == 64, "undo brings the link back");
     // Linking two cells that already hold equal notes is still an edit.
-    c.setClipPattern(2, 3, patternWith(64), false); c.commit("Notes", 2, 3);
+    alien::test::setNotes(c, 2, 3, patternWith(64), "Notes");
     require(c.copyCell(0, 0) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{2, 3}).changed && c.undoLabel() == "Paste linked clip" && d.linkedCells(0, 0) == 3,
             "linking equal content is an undoable edit");
     // Saving: links survive, written only where content is shared, from format 22.
@@ -778,7 +777,7 @@ static void placementUniqueTests() {
     alien::ProjectController c(engine);
     const auto& d = c.document();
     using alien::timeline::ticksPerBar;
-    c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     std::uint32_t first = 0, second = 0;
     require(alien::test::placeSongClip(c,0, 0, 0, &first) && alien::test::placeSongClip(c,0, 0, 4 * ticksPerBar, &second), "two placements of one cell");
     require(c.placementShared(first) && c.placementShared(second), "they share what they play");
@@ -807,7 +806,7 @@ static void placementClipTests() {
     alien::ProjectController c(engine);
     const auto& d = c.document();
     using alien::timeline::ticksPerBar;
-    c.setClipPattern(1, 0, patternWith(48), false); c.commit("Notes", 1, 0);
+    alien::test::setNotes(c, 1, 0, patternWith(48), "Notes");
     std::uint32_t a = 0, b = 0;
     require(alien::test::placeSongClip(c,1, 0, 0, &a) && alien::test::placeSongClip(c,1, 0, 2 * ticksPerBar, &b) && alien::command::CommandEngine(c).execute(alien::command::MakeSongClipUnique{a}).changed, "a placement clip");
     const auto clip = d.timeline.find(a)->clip;
@@ -852,7 +851,7 @@ static void placementClipFileTests() {
     alien::ProjectController c(engine);
     const auto& d = c.document();
     using alien::timeline::ticksPerBar;
-    c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     std::uint32_t a = 0, b = 0;
     require(alien::test::placeSongClip(c,0, 0, 0, &a) && alien::test::placeSongClip(c,0, 0, ticksPerBar, &b) && alien::command::CommandEngine(c).execute(alien::command::MakeSongClipUnique{a}).changed, "a placement clip");
     require(alien::command::CommandEngine(c).batch({alien::command::DuplicateSongClips{{a}}}, "Duplicate").changed, "and a copy of it");
@@ -951,7 +950,7 @@ static void rackLibraryTests() {
             && reopened.channelRack.clips[0] != 0 && reopened.channelRack.clips[0] != reopened.channelRack.clips[1], "reopens as independent library clips");
 
     // Ids from another document never name a clip here.
-    c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     auto withCell = c.document();
     auto stray = withCell.channelRack; stray.clips[0] = withCell.cellClip(0, 0).value;
     stray.clips[1] = 0;
@@ -1016,7 +1015,7 @@ static void savedRackBindingTests() {
     require(independent != source && rack_cmd::CommandEngine(c).batch({rack_cmd::SetRackStep{1, 0, 1, false}}, "Independent edit").changed
         && c.channelRack().pattern(0).steps[0][1].on && !c.channelRack().pattern(1).steps[0][1].on,
         "an independent copy changes only its own content");
-    c.setClipPattern(2, 0, patternWith(66), false); c.commit("Ordinary notes");
+    alien::test::setNotes(c, 2, 0, patternWith(66), "Ordinary notes");
     require(c.duplicateScene(0), "duplicate scene with a composite assignment"); c.commit("Duplicate scene");
     const auto sceneCopy = d.clip(0, 1).rackClip;
     require(sceneCopy != source && c.rackPatternForClip(sceneCopy) >= 0 && d.clip(2, 1).notes().count == 1
@@ -1081,7 +1080,7 @@ static void universalTrackIdentityTests() {
     const int bus = c.addBus("Group"); require(bus >= 0, "add universal bus stage");
     const auto busId = d.trackId(TrackRole::bus, bus);
     require(c.setTrackOutput(2, bus), "route Session stage through group"); c.commit("Route group");
-    c.setClipPattern(2, 0, patternWith(64), false);
+    alien::test::setNotes(c, 2, 0, patternWith(64));
     require(alien::test::placeSongClip(c,2, 0, 0), "Song region retains its universal track owner");
     c.commit("Prepare identity fixture");
     const auto json = alien::serializeSessionProject(alien::toProjectData(d));
@@ -1156,7 +1155,7 @@ static void browserImportTests() {
     require(alien::writeClipWav(wav, clip, cancel, error), "browser import fixture");
     ToneEngine engine; alien::ProjectController c(engine); c.pushDocumentToEngine();
     auto wait = [&] { for (int i = 0; i < 400 && c.isBusy(); ++i) pump(10); require(!c.isBusy(), "browser import completes"); };
-    c.setClipPattern(0, 0, patternWith(62), false); c.commit("Fixture");
+    alien::test::setNotes(c, 0, 0, patternWith(62), "Fixture");
     const auto before = c.undoLabel(); alien::command::importSampleToCell(c, wav, 0, 0); require(!c.isBusy() && c.undoLabel() == before && !c.document().clip(0, 0).isAudioClip(), "browser refuses occupied Session destination");
     alien::command::importSampleToCell(c, wav, 0, 1); require(c.isBusy(), "browser decode runs asynchronously"); wait();
     require(c.document().clip(0, 1).isAudioClip(), "browser imports into empty cell");

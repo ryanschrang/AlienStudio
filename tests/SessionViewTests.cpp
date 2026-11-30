@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "PlaceSongClipFixture.h"
 
 namespace rack_cmd = alien::command;
 // The Session (clip launcher) page driven through its real controls: the FL Studio-style layout (a row per
@@ -61,7 +62,7 @@ struct Rig {
         view.rebuildGrid();
     }
     // Makes a clip with one note in a cell (the tile then shows as a clip, not an empty slot).
-    void fillClip(int track, int scene) { controller.setClipPattern(track, scene, oneNote(), false); view.rebuildGrid(); }
+    void fillClip(int track, int scene) { alien::test::setNotes(controller, track, scene, oneNote()); view.rebuildGrid(); }
     SessionTrackStrip& strip() { return view.tracks(); }
     void press(juce::Component& c, juce::Point<int> p, juce::ModifierKeys mods = leftButton, int clicks = 1) {
         c.mouseDown(mouse(c, p, mods, clicks)); c.mouseUp(mouse(c, p, mods, clicks));
@@ -1038,6 +1039,23 @@ static void sliceSessionAudioMenu() {
     require(c.document().tracks[0].drumAssets[7] &&
             c.document().tracks[0].drumAssets[7]->sliceSource == current &&
             c.undoLabel() == "Slice sample to 8 pads", "Session menu publishes the current sample as one kit edit");
+    const int channel = c.document().channelRack.channelCount;
+    const auto bytes = c.availableAudioBytes();
+    rig.view.linkMenuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
+            if (it.getItem().itemID == 9 && it.getItem().isEnabled) { choose = std::move(done); return; }
+        }
+        require(false, "quick sample is enabled for decoded Session audio");
+    };
+    rig.view.showLinkMenu();
+    choose(9);
+    require(c.document().channelRack.channelCount == channel + 1
+        && c.rackChannelAudio(channel) == current.get() && c.availableAudioBytes() == bytes
+        && c.undoLabel() == "Quick sample", "quick sample shares audio and creates one Undo step");
+    require(c.undo() && c.document().channelRack.channelCount == channel
+        && c.document().clip(0, 0).audio == current, "Undo removes the sampler while preserving the source clip");
+    require(c.redo() && c.rackChannelAudio(channel) == current.get(), "Redo restores the shared sampler");
+
 }
 
 static void linkMenu() {

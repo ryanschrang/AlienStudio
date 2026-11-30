@@ -4,7 +4,7 @@ static void removeClipAudioChecks() {
     auto audio = std::make_shared<alien::SessionAudioClip>(); audio->sampleRate=8000; audio->channels=1; audio->frames=80;
     audio->left.assign(80,.2f); audio->buildWaveform();
     const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("remove-command.wav");
-    require(alien::command::installDecodedAudio(c,file,0,0,audio).ok,"remove audio fixture"); c.setClipPattern(0,0,patternWith(65),false);
+    require(alien::command::installDecodedAudio(c,file,0,0,audio).ok,"remove audio fixture"); alien::test::setNotes(c, 0,0,patternWith(65));
     require(c.copyCell(0,0) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 0}).changed,"linked note/audio fixture"); c.markAsNewBaseline();
     const auto before=c.document(); const auto history=historyOf(c);
     const std::vector<cmd::Command> edits{cmd::RemoveClipAudio{0,0},cmd::SetTrackPan{0,.27}};

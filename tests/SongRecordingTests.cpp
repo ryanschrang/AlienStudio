@@ -1,5 +1,6 @@
 #include "ProjectController.h"
 #include "CommandEngine.h"
+#include "PlaceSongClipFixture.h"
 #include "SongRecording.h"
 #include "ViewModes.h"
 #include <algorithm>
@@ -592,8 +593,9 @@ void fullProjectTests(const juce::File& root) {
     const auto fillTrack = [](alien::ProjectController& c, int track) {
         alien::PianoRollPattern notes;
         notes.add(60, 0.0, 1.0);
-        for (int s = 0; s < c.document().sceneCount(); ++s) c.setClipPattern(track, s, notes, false);
-        c.commit("Fill");
+        std::vector<alien::command::Command> fill;
+        for (int s = 0; s < c.document().sceneCount(); ++s) fill.push_back(alien::test::notes(track, s, notes));
+        require(alien::test::run(c, fill, "Fill"), "fixture: fill the track");
     };
     const int last = alien::maxSessionTracks - 1;
     {
@@ -606,8 +608,7 @@ void fullProjectTests(const juce::File& root) {
         noCountIn(c);
         alien::PianoRollPattern notes;
         notes.add(60, 0.0, 1.0);
-        c.setClipPattern(last, 0, notes, false);
-        c.commit("Add notes");
+        alien::test::setNotes(c, last, 0, notes, "Add notes");
         rig.render(256);
         rig.arm(last);
         require(c.startSongTake(root.getChildFile("full"), rate, 2).started && c.songTakeTracks() == std::vector<int>({last}),

@@ -11,7 +11,7 @@ static void clipNotesCommandChecks() {
     const auto& d = c.document();
     const auto notes = [](int pitch) { return std::make_shared<const alien::PianoRollPattern>(patternWith(pitch)); };
     const auto pitchAt = [&](int track, int scene) { return d.clip(track, scene).notes().count > 0 ? d.clip(track, scene).notes().notes[0].pitch : -1; };
-    c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     require(c.copyCell(0, 0) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 0}).changed, "a linked copy of the clip");
     c.markAsNewBaseline();
 
@@ -53,7 +53,7 @@ static void clipNotesCommandChecks() {
 
     // Several clips edited together (multi-clip editing) are one batch and one Undo step.
     {
-        c.setClipPattern(2, 0, patternWith(48), false); c.commit("Notes", 2, 0);
+        alien::test::setNotes(c, 2, 0, patternWith(48), "Notes");
         const auto before = c.document();
         const auto both = commands.batch({cmd::SetClipNotes{0, 0, notes(67)}, cmd::SetClipNotes{2, 0, notes(50)}}, "Edit notes", "roll-notes-9");
         require(both.ok && both.changed && pitchAt(0, 0) == 67 && pitchAt(2, 0) == 50, "a multi-clip edit changes every clip");
@@ -70,7 +70,7 @@ static void clipNotesCommandChecks() {
     // A Song placement clip: every Song clip playing it hears the new notes.
     {
         std::uint32_t a = 0, b = 0;
-        c.setClipPattern(2, 1, patternWith(55), false); c.commit("Notes", 2, 1);
+        alien::test::setNotes(c, 2, 1, patternWith(55), "Notes");
         require(alien::test::placeSongClip(c,2, 1, 0, &a) && alien::test::placeSongClip(c,2, 1, 8 * alien::timeline::ticksPerBar, &b) && alien::command::CommandEngine(c).execute(alien::command::MakeSongClipUnique{a}).changed, "a placement clip");
         require(commands.execute(cmd::DuplicateSongClips{{a}}).changed, "a second Song clip playing it");
         const auto placement = d.timeline.find(a)->clip;
