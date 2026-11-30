@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cmath>
 #include <complex>
+#include <memory>
 #include <cstdint>
 #include <vector>
 
@@ -14,13 +15,15 @@ namespace alien::spectrum {
 inline constexpr int fftSize = 4096;
 inline constexpr float floorDb = -120.0f;
 
-// One writer (the audio thread), any reader. Mono: the mean of left and right. Fixed storage, no allocation.
+// One writer (the audio thread), any reader. Mono: the mean of left and right. The ring is allocated once, when the
+// Tap is made (so an engine that holds one stays small enough to live on a test's stack); push never allocates.
 class Tap {
 public:
+    Tap() : ring(std::make_unique<std::array<float, capacity>>()) { ring->fill(0.0f); }
     static constexpr int capacity = 2 * fftSize;
     static_assert((capacity & (capacity - 1)) == 0, "the ring wraps with a mask");
     void push(float left, float right) noexcept {
-        ring[static_cast<std::size_t>(written & (capacity - 1))] = 0.5f * (left + right);
+        (*ring)[static_cast<std::size_t>(written & (capacity - 1))] = 0.5f * (left + right);
         ++written;
         published.store(written, std::memory_order_release);
     }
@@ -30,11 +33,11 @@ public:
         const auto end = published.load(std::memory_order_acquire);
         if (count <= 0 || count > capacity || end < static_cast<std::uint64_t>(count)) return false;
         for (int i = 0; i < count; ++i)
-            out[i] = ring[static_cast<std::size_t>((end - static_cast<std::uint64_t>(count) + static_cast<std::uint64_t>(i)) & (capacity - 1))];
+            out[i] = (*ring)[static_cast<std::size_t>((end - static_cast<std::uint64_t>(count) + static_cast<std::uint64_t>(i)) & (capacity - 1))];
         return true;
     }
 private:
-    std::array<float, capacity> ring{};
+    std::unique_ptr<std::array<float, capacity>> ring;
     std::uint64_t written{};
     std::atomic<std::uint64_t> published{0};
 };
