@@ -174,7 +174,6 @@ public:
     juce::ComboBox& slotList() noexcept { return slot; }
     // A layer's row: its number, keys, level and plugin.
     static juce::String layerKeyName(int key) { return juce::MidiMessage::getMidiNoteName(key,true,true,3)+" ("+juce::String(key)+")"; }
-    juce::TextButton& masteringChainButton() noexcept { return mastering; }
     std::function<void()> onMasteringChain;   // T2-03: add the gentle mastering chain to Master FX
     std::function<void()> onMasteringAssistant;   // FINISH-02: analyse the mix and add a chain set from it
     // T2-03: the reference track menu, and switching between hearing the mix (false) and the reference (true).
