@@ -2413,6 +2413,28 @@ static void rackPlacementUniqueMenuChecks() {
 
 // Fade shapes (T1-08): the audio clip menu offers a shape for each fade, applies it to every selected audio clip as one
 // undo step, and the shape is saved from format 27.
+static void songQuickSampleChecks() {
+    auto fixture = std::make_unique<Rig>();
+    auto& rig = *fixture;
+    rig.song();
+    auto& c = rig.controller;
+    const int channel = c.document().channelRack.channelCount;
+    const auto source = c.document().placementContent(rig.reg(rig.id.au));
+    const auto bytes = c.availableAudioBytes();
+    rig.rightClick(rig.at(bar / 2, 2));
+    const auto items = rig.menu.items();
+    const auto* action = entry(items, TimelineCanvas::cmdQuickSampleSource);
+    require(action && action->enabled, "the Song audio menu offers Quick Sample");
+    rig.menu.done(TimelineCanvas::cmdQuickSampleSource);
+    require(c.document().channelRack.channelCount == channel + 1
+        && c.rackChannelAudio(channel) == source.audio.get() && c.availableAudioBytes() == bytes,
+        "Song Quick Sample shares source audio with the new sampler");
+    require(c.undoLabel() == "Quick sample" && c.undo()
+        && c.document().channelRack.channelCount == channel
+        && c.document().placementContent(rig.reg(rig.id.au)).audio == source.audio,
+        "one Undo removes the sampler and keeps the Song placement");
+}
+
 static void fadeShapeChecks() {
     Rig rig; rig.song();
     const auto has = [&](const juce::String& text) {
@@ -2523,6 +2545,7 @@ int main() {
     placementClipChecks();
     rackPlacementUniqueMenuChecks();
     fadeShapeChecks();
+    songQuickSampleChecks();
     sendAutomationEditorChecks();
     takeCompChecks();
     takeLaneChecks();

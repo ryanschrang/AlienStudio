@@ -348,8 +348,7 @@ public:
                     return;
                 }
                 const auto name = juce::File::createFileWithoutCheckingPath(path).getFileNameWithoutExtension();
-                const auto result = command::CommandEngine(c).batch({command::AddRackChannel{},
-                    command::LoadRackSample{document.channelRack.channelCount, path, name, audio, true}}, "Quick sample");
+                const auto result = command::quickSampleToRack(c, clip);
                 safe->setImportStatus(result.ok ? juce::String("Added sampler channel: ") + name : result.error, {});
                 if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
                 return;
