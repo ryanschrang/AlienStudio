@@ -125,6 +125,8 @@ public:
     std::array<alien::BusControls, alien::maxBuses> buses;   // group buses; `active` says which exist
     std::unique_ptr<alien::StemCapture> stemCapture; // Idle offline engine only; never set on live engine.
     alien::MasterControls masterControls;
+    // Live crossfader position: -1 is A, 0 is centre, +1 is B.
+    std::atomic<float> crossfadePosition{0.0f};
     // Record, count-in and metronome state shared with the GUI, and the delay the
     // audio device reports between rendering a sample and hearing it.
     alien::RecordControls recording;
@@ -459,9 +461,12 @@ private:
         // T1-04 D23: each track's controls are read once per block, here, and the mix below uses this
         // copy instead of reading every atomic again for every sample.
         std::array<alien::TrackSettings, sessionTracks> blockSettings;
+        const float crossfade = crossfadePosition.load(std::memory_order_relaxed);
         for (std::size_t t = 0; t < blockTracks; ++t) {
             auto& settings = blockSettings[t];
             settings = tracks[t].snapshot();
+            if (modeNow == 1)
+                settings.gain *= alien::crossfadeGain(tracks[t].crossfadeSide.load(std::memory_order_relaxed), crossfade);
             settings.solo = soloState.trackHeard(trackOutputs[t], settings.solo);
             auto& rack=plugins->racks[t];
             if(rack.frozen!=settings.frozen()) {
