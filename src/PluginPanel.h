@@ -1,6 +1,7 @@
 #pragma once
 #include "MasteringTargets.h"
 #include <charconv>
+#include <cmath>
 #include "PluginBrowser.h"
 #include "PluginState.h"
 #include "SessionCapacity.h"
@@ -45,6 +46,13 @@ public:
         addChildComponent(assistant); assistant.setButtonText("Analyse and master"); assistant.setName("Analyse and master");
         assistant.setTooltip("Listen to the Song before Master FX, then add Alien EQ, Alien Compressor and Alien Limiter set from what it hears: small EQ moves toward the chosen target's broad balance and limiter gain toward its loudness. A starting point to adjust by ear. One Undo removes the chain.");
         assistant.onClick=[this]{if(onMasteringAssistant)onMasteringAssistant();};
+        // T2-03: the Master output's loudness while it plays, on Master FX.
+        addChildComponent(loudness); loudness.setName("Master loudness");
+        loudness.setTooltip("The Master output's loudness (ITU-R BS.1770): momentary over 400 ms, short-term over 3 s, and integrated since the last reset. Streaming services aim for about -14 LUFS integrated.");
+        addChildComponent(resetLoudness); resetLoudness.setButtonText("Reset"); resetLoudness.setName("Reset loudness");
+        resetLoudness.setTooltip("Start the integrated loudness again, for example before playing the whole song.");
+        resetLoudness.onClick=[this]{if(onResetLoudness)onResetLoudness();};
+        setLoudness(LiveLoudnessValues{});
         // T2-03: a reference track to compare the mix with, offered on Master FX. Kept for the session.
         addChildComponent(reference); reference.setButtonText("Reference..."); reference.setName("Reference track");
         reference.setTooltip("Load a finished song to compare your mix with, match its loudness to the target, or remove it. Not saved with the project.");
@@ -176,6 +184,16 @@ public:
     static juce::String layerKeyName(int key) { return juce::MidiMessage::getMidiNoteName(key,true,true,3)+" ("+juce::String(key)+")"; }
     std::function<void()> onMasteringChain;   // T2-03: add the gentle mastering chain to Master FX
     std::function<void()> onMasteringAssistant;   // FINISH-02: analyse the mix and add a chain set from it
+    // T2-03: the Master output's loudness, shown on Master FX, and what Reset asks for.
+    struct LiveLoudnessValues { float momentary{-INFINITY}, shortTerm{-INFINITY}, integrated{-INFINITY}; };
+    std::function<void()> onResetLoudness;
+    static juce::String lufsText(float value) { return std::isfinite(value) ? juce::String(value, 1) : juce::String("--"); }
+    void setLoudness(const LiveLoudnessValues& v) {
+        loudness.setText("Loudness   M " + lufsText(v.momentary) + "   S " + lufsText(v.shortTerm) + "   I " + lufsText(v.integrated) + " LUFS",
+                         juce::dontSendNotification);
+    }
+    juce::String loudnessText() const { return loudness.getText(); }
+    juce::Button& resetLoudnessButton() noexcept { return resetLoudness; }
     // T2-03: the reference track menu, and switching between hearing the mix (false) and the reference (true).
     std::function<void()> onReferenceMenu;
     std::function<void(bool)> onReferenceListen;
@@ -434,7 +452,11 @@ public:
             macroNames[static_cast<std::size_t>(m)].setBounds(cell.removeFromBottom(22));
             macroKnobs[static_cast<std::size_t>(m)].setBounds(cell);
         }
-        r.removeFromTop(16);status.setBounds(r.removeFromTop(110));
+        r.removeFromTop(16);
+        if(destination()==maxSessionTracks){
+            row=r.removeFromTop(24);resetLoudness.setBounds(row.removeFromRight(70));row.removeFromRight(8);loudness.setBounds(row);r.removeFromTop(6);
+        }
+        status.setBounds(r.removeFromTop(110));
     }
 private:
     static constexpr int customMasteringTargetId = 100;
@@ -573,6 +595,8 @@ private:
         addEffect.setEnabled(usable && !chosen->instrument
             && (group<0 || (group<static_cast<int>(layers.size()) && static_cast<int>(layers[static_cast<std::size_t>(group)].effects.size())<maxLayerEffects)));
         mastering.setVisible(destination()==maxSessionTracks);
+        loudness.setVisible(destination()==maxSessionTracks);
+        resetLoudness.setVisible(destination()==maxSessionTracks);
         reference.setVisible(destination()==maxSessionTracks);
         hearReference.setVisible(destination()==maxSessionTracks);
         assistant.setVisible(destination()==maxSessionTracks);
@@ -584,6 +608,8 @@ private:
     static constexpr int macroRowHeight=86;
     static constexpr int belowStackedBrowser=12+32+20+30+12+32+14+macroRowHeight+16+72;
     juce::ComboBox target,slot,liveInput,masteringTarget;
+    juce::Label loudness;
+    juce::TextButton resetLoudness;
     juce::TextButton addLayer,layerKeys,reference,hearReference;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     PluginBrowser browser;

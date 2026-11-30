@@ -5,6 +5,7 @@
 #include "NoteQueue.h"
 #include "FactoryPresetPreview.h"
 #include "SamplePreview.h"
+#include "LiveLoudness.h"
 #include "ReferenceTrack.h"
 #include "RetiringMailbox.h"
 #include "StepClock.h"
@@ -155,6 +156,9 @@ public:
     std::atomic<std::int64_t> timelineEnd{-1};
     NoteQueue notes;
     alien::SamplePreview samplePreview;
+    // T2-03: the loudness of what the Master output plays (after the master volume, before the output's safety
+    // limiter), measured in the callback with fixed storage. The interface reads it and may ask for a reset.
+    alien::LiveLoudness masterLoudness;
     // T2-03: a mastering reference. The message thread publishes it; while referenceListening is on, the Master
     // output plays it instead of the mix (both at the master volume), so the two can be switched while playing.
     alien::RetiringMailbox<alien::reference::Audio> referenceMailbox{std::make_shared<const alien::reference::Audio>()};
@@ -314,7 +318,7 @@ public:
         stopClipPlayers();
         audioClipMode.fill(false);
         synth.prepare(sampleRate);
-        factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate);
+        factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate); masterLoudness.prepare(sampleRate);
         for (auto& voice : trackSynths) voice.prepare(sampleRate);
         for (auto& sampler : drumSamplers) sampler.prepare(sampleRate);
         rackPlayer.prepare(sampleRate); rackStep.store(-1);
@@ -888,7 +892,10 @@ private:
             const float mixLeft = hearReference ? reference[0] : plugins->master.getSample(0,i);
             const float mixRight = hearReference ? reference[1] : plugins->master.getSample(1,i);
             const float left = mixLeft * masterRamp + preview + sampleAudition[0] * masterRamp, right = mixRight * masterRamp + preview + sampleAudition[1] * masterRamp;
-            if (std::isfinite(left) && std::isfinite(right)) masterPeak = std::max(masterPeak, std::max(std::abs(left), std::abs(right)));
+            if (std::isfinite(left) && std::isfinite(right)) {
+                masterPeak = std::max(masterPeak, std::max(std::abs(left), std::abs(right)));
+                masterLoudness.push(left, right);
+            }
             for (int c = 0; c < channels; ++c) if (outputs[c]) {
                 const float sample = (c == 0 ? left : c == 1 ? right : (left + right) * 0.5f) + clickBuffer[static_cast<std::size_t>(i)];
                 outputs[c][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;

@@ -935,8 +935,10 @@ static void lateNoteSlotTests() {
 }
 
 #include "ReferenceTrackTests.h"
+#include "LiveLoudnessTests.h"
 int main() {
     lateNoteSlotTests();
+    liveLoudnessTests();
     referenceTrackTests();
     samplePreviewTests();
     factoryPresetPreviewTests();

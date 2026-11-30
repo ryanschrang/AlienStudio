@@ -179,6 +179,7 @@ public:
         };
         pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
         pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
+        pluginPanel.onResetLoudness = [this] { engine.masterLoudness.requestReset(); };
         pluginPanel.onReferenceMenu = [this] { showReferenceMenu(); };
         pluginPanel.onMasteringTargetChanged = [this] { if (referenceAudio) publishReference(); };
         pluginPanel.onReferenceListen = [this](bool on) { engine.referenceListening.store(on && referenceAudio != nullptr); updateReferenceControls(); };
@@ -1256,6 +1257,7 @@ private:
             !projectBusy && !controller.isBusy() && !controller.isRecording() && !activeCapture && !controller.isTrackFrozen(sampleDestination.selectedTrack));
         devicesView.presets().setApplyEnabled(!projectBusy && !controller.isBusy() && !controller.isRecording() && !activeCapture);
         applicationToolbar.refreshState();
+        pluginPanel.setLoudness({engine.masterLoudness.momentary(), engine.masterLoudness.shortTerm(), engine.masterLoudness.integrated()});
         controller.pollRecording();
         controller.releaseReplacedAudio();   // audio of a replaced project, once the engine has let go of it
         controller.releaseUnreachableAudio();   // audio no edit can bring back, while stopped (T1-04 D16)

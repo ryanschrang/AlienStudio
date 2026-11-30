@@ -1,0 +1,4 @@
+roadmap-id: T2-03
+roadmap: a live loudness meter on Master FX showing the Master output's momentary, short-term and integrated LUFS (BS.1770 at any device rate) with Reset (no format change, Windows listening pending)
+checklist-id: FINISH-02
+checklist: Live loudness (T2-03): the engine meters the Master output after the master volume with BS.1770 K-weighting designed for the device rate; momentary (400 ms), short-term (3 s) and gated integrated loudness, integrated kept as a fixed 0.1 LU histogram so the callback never allocates; Master FX shows the three values with Reset. ToneEngineTests check the 48 kHz coefficients against the standard, -20 LUFS for a -20 dBFS 1 kHz sine at 44.1, 48 and 96 kHz, agreement with the offline meter, relative gating, reset and no allocation; not checked against a hardware meter or listened to in the app.

@@ -25,7 +25,7 @@ static PluginState vst3(const juce::String& name, bool bypass = false) {
 static juce::StringArray slotTexts(juce::ComboBox& box) { juce::StringArray t; for (int i = 0; i < box.getNumItems(); ++i) t.add(box.getItemText(i)); return t; }
 
 static juce::String statusText(juce::Component& panel) {
-    juce::String text; for (auto* c : panel.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(c)) text = l->getText(); return text;
+    juce::String text; for (auto* c : panel.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(c); l != nullptr && l->getName() != "Master loudness") text = l->getText(); return text;
 }
 static juce::PluginDescription described(const juce::String& name, const juce::String& maker, const juce::String& category, bool instrument) {
     juce::PluginDescription d; d.name = name; d.manufacturerName = maker; d.category = category; d.isInstrument = instrument;
@@ -230,6 +230,19 @@ static void layerPanelTests() {
     slots.setSelectedId(1, juce::dontSendNotification); slots.onChange();
     check(addFx->isEnabled() && !addFx->getTooltip().contains("layer"), "with the instrument selected, Add FX adds to the track again");
     browser.setQuery("pad");
+
+    // T2-03: Master FX shows the Master output's loudness, with Reset.
+    {
+        int resets = 0; panel.onResetLoudness = [&] { ++resets; };
+        combos(panel)[0]->setSelectedId(maxSessionTracks + 1, juce::dontSendNotification); combos(panel)[0]->onChange();
+        panel.setLoudness({-12.34f, -13.0f, -INFINITY});
+        check(panel.resetLoudnessButton().isVisible() && panel.loudnessText() == "Loudness   M -12.3   S -13.0   I -- LUFS", "Master FX shows the loudness: " + panel.loudnessText());
+        panel.resetLoudnessButton().onClick();
+        check(resets == 1, "Reset asks for the integrated loudness to start again");
+        combos(panel)[0]->setSelectedId(1, juce::dontSendNotification); combos(panel)[0]->onChange();
+        check(!panel.resetLoudnessButton().isVisible(), "a track does not show the Master loudness");
+        panel.refresh({"Track 1"}, rack, known);
+    }
 
     // Three layers: Add as layer is off.
     rack.layers.push_back({vst3("Two"), 0, 127, 1.0f}); rack.layers.push_back({vst3("Three"), 0, 127, 1.0f});
