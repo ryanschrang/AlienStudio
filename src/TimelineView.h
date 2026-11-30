@@ -106,6 +106,7 @@ public:
     std::function<void(std::uint32_t region)> onOpenPlacement; // Open the notes with this occurrence as context.
     std::function<void(int track, int scene, bool sceneAdded)> onClipCreated;   // a new empty clip was made for a track (a scene is added when none was free)
     std::function<void(const juce::String&)> onMessage;
+    std::function<void()> onRackSampleCreated;
     std::function<void()> onViewChanged;                       // zoom or scroll changed
     std::function<void()> onStateChanged;                      // selection, cursor, loop or length changed
     std::function<void()> onTakesChanged;                      // a take was comped or forgotten from its lane
@@ -1091,7 +1092,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdQuickSampleSource,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400 };
     juce::PopupMenu placeMenu(int row) const {
@@ -1837,6 +1838,8 @@ private:
             if (!isSelected(hit.region)) setSelection({hit.region});
             setCursor(tick, false);
             const auto* r = committed().find(hit.region);
+            const auto& doc = controller.document();
+            const auto source = r != nullptr ? doc.placementContent(*r) : SessionClip{};
             const bool anyGrouped = std::any_of(selected.begin(), selected.end(), [&](std::uint32_t id) { const auto* x = committed().find(id); return x != nullptr && x->group != 0; });
             bool allMuted = true;
             for (const auto id : selected) { const auto* x = committed().find(id); allMuted = allMuted && x != nullptr && x->muted; }
@@ -1848,6 +1851,10 @@ private:
                 menu.addItem(cmdSlipLeft, "Slip source left"); menu.addItem(cmdSlipRight, "Slip source right");
                 menu.addItem(cmdSourceLoop, "Loop source"); menu.addItem(cmdReverse, "Reverse"); menu.addItem(cmdNormalize, "Normalize");
                 if (isAudioRegion(*r)) {   // fades act on audio only
+                    menu.addItem(cmdQuickSampleSource, "Quick sample source to Channel Rack",
+                        controller.canEditMidiClips() && doc.channelRack.channelCount < rack::maxChannels
+                        && !controller.isTrackFrozen(r->row)
+                        && controller.sharedRackSampleRefusal(source.audioFilePath, source.audio).isEmpty());
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     menu.addItem(cmdAddWarp,"Add warp marker here",!r->warp.empty());
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
@@ -1883,8 +1890,30 @@ private:
                 menu.addItem(cmdDetectChords, "Detect chords into the chord track");
                 menu.addItem(cmdFitChords, "Fit notes to the chord track", r->ownsClip() && !committed().chordsOverlapping(r->start, r->end()).empty());
             }
-            launch(std::move(menu), area, [this, region = hit.region, warpIndex = hit.warp, tick](int id) {
+            launch(std::move(menu), area, [this, region = hit.region, warpIndex = hit.warp, tick, scope = doc.identityScope,
+                                           audio = source.audio, path = source.audioFilePath](int id) {
                 switch (id) {
+                case cmdQuickSampleSource: {
+                    const auto& current = controller.document();
+                    const auto* placement = committed().find(region);
+                    if (scope != current.identityScope || placement == nullptr || placement->isPattern()) {
+                        say("That Song clip changed while the menu was open.");
+                        break;
+                    }
+                    const auto clip = current.placementContent(*placement);
+                    if (!audio || clip.audio != audio || clip.audioFilePath != path) {
+                        say("That Song clip's audio changed while the menu was open.");
+                        break;
+                    }
+                    if (controller.isTrackFrozen(placement->row)) {
+                        say("Unfreeze the track before creating a sampler.");
+                        break;
+                    }
+                    const auto result = command::quickSampleToRack(controller, clip);
+                    if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                    say(result.ok ? juce::String("Added the source audio to Channel Rack.") : result.error);
+                    break;
+                }
                 case cmdWarp: enableWarp(region); break;
                 case cmdAddWarp: if (const auto* r = committed().find(region)) clipCommand(command::AddSongWarpMarker{region, r->offset + tick - r->start}); break;
                 case cmdRemoveWarp: clipCommand(command::RemoveSongWarpMarker{region, warpIndex}); break;

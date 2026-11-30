@@ -552,6 +552,7 @@ private:
         canvas.onPlayToggle = [this] { togglePlay(); };
         canvas.onOpenSource = [this](int row, int source) { openTimelineSource(row, source); };
         canvas.onOpenPlacement = [this](std::uint32_t region) { openPlacementClip(region); };
+        canvas.onRackSampleCreated = [this] { rackView.refresh(); };
         // A double-click on an empty lane made a new clip (and a Session scene for it when every cell of the track was taken).
         canvas.onClipCreated = [this](int, int, bool sceneAdded) {
             if (sceneAdded) sessionView.rebuildGrid();

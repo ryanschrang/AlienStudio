@@ -2361,6 +2361,15 @@ inline void routeDrumPadEdits(ProjectController& controller) {
 
 // Gives a rack channel a finished decode and tells the person what happened. The same file loaded
 // again changes nothing in the project, so it makes no Undo step, but the new decode still plays.
+inline Result quickSampleToRack(ProjectController& controller, const SessionClip& source) {
+    if (!controller.canEditMidiClips())
+        return {false, "Finish the current operation before creating a sampler."};
+    const auto name = juce::File::createFileWithoutCheckingPath(source.audioFilePath).getFileNameWithoutExtension();
+    return CommandEngine(controller).batch({AddRackChannel{},
+        LoadRackSample{controller.document().channelRack.channelCount, source.audioFilePath, name, source.audio, true}},
+        "Quick sample");
+}
+
 inline Result loadDecodedRackSample(ProjectController& controller, const juce::File& file, int channel, std::shared_ptr<SessionAudioClip> clip) {
     const auto path = file.getFullPathName();
     auto result = CommandEngine(controller).execute(LoadRackSample{channel, path, file.getFileNameWithoutExtension(), clip});
