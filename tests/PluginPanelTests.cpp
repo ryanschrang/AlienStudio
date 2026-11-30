@@ -186,10 +186,10 @@ int main() {
         // The assistant's target (T2-03): one entry per target, the default first, shown beside the assistant.
         auto* chooser = combos(masterPanel)[3];
         check(chooser->getName() == "Mastering target" && chooser->isVisible() && chooser->getWidth() > 0
-              && chooser->getNumItems() == static_cast<int>(alien::mastering::targets.size()) && masterPanel.masteringTargetIndex() == 0
+              && chooser->getNumItems() == static_cast<int>(alien::mastering::targets.size()) + 1 && masterPanel.masteringAnalysisTarget().lufs == -14.0
               && chooser->getItemText(0).contains("-14 LUFS"), "Master FX offers the assistant's targets, the balanced one first");
         chooser->setSelectedId(3, juce::dontSendNotification);
-        check(masterPanel.masteringTargetIndex() == 2, "the chosen target is what the assistant uses");
+        check(masterPanel.masteringAnalysisTarget().lufs == -10.0, "the chosen target is what the assistant uses");
         destination->setSelectedId(maxSessionTracks + 2, juce::dontSendNotification); destination->onChange();
         check(chain != nullptr && !chain->isVisible() && !chooser->isVisible(), "a return's rack does not offer it");
     }
