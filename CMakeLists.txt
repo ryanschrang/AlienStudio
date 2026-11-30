@@ -217,6 +217,8 @@ if(BUILD_TESTING)
         ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
     target_link_libraries(ChannelRackViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
+    # Debug rack view fixtures and command snapshots can exceed the default MSVC stack.
+    target_link_options(ChannelRackViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME ChannelRackViewTests COMMAND ChannelRackViewTests)
     set_tests_properties(ChannelRackViewTests PROPERTIES TIMEOUT 120)
     add_executable(SongFlowTests tests/SongFlowTests.cpp)
