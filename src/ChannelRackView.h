@@ -301,7 +301,14 @@ public:
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
                   synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
-                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, starterBase = 50000 };
+                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, starterBase = 50000 };
+    // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
+    static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
+                         granularDensity = granularBase + 300, granularSpray = granularBase + 400;
+    static constexpr std::array<float, 10> granularPositions{0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f};
+    static constexpr std::array<float, 6> granularLengths{20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
+    static constexpr std::array<float, 6> granularDensities{5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
+    static constexpr std::array<float, 6> granularSprays{0.0f, 0.02f, 0.05f, 0.1f, 0.25f, 0.5f};
 
     // The name in a plugin channel's saved description (what the instrument list shows).
     static juce::String pluginName(const rack::ChannelInfo& info) {
@@ -357,6 +364,27 @@ public:
         keys.addItem(cmdKeysClear, "Play the whole sample on every key", info.hasZones(), !info.hasZones() && sliceable);
         menu.addSubMenu("Slices on keys", keys, sliceable || info.hasZones(), nullptr, info.hasZones());
         menu.addItem(cmdEditZones, "Edit key zones...", info.hasZones());   // each zone's keys and root, or remove it (T2-01)
+        // Granular playback (T2-01): grains from around a position in the sample while a note is held.
+        {
+            const auto& g = channel.granular;
+            const bool canGrain = info.isFile() && !channel.isInstrument();
+            juce::PopupMenu grains, position, length, density, spray;
+            grains.addItem(cmdGranular, "Play as grains", canGrain, g.on);
+            for (std::size_t i = 0; i < granularPositions.size(); ++i)
+                position.addItem(granularPosition + static_cast<int>(i), juce::String(juce::roundToInt(granularPositions[i] * 100.0f)) + "%", true, g.position == granularPositions[i]);
+            for (std::size_t i = 0; i < granularLengths.size(); ++i)
+                length.addItem(granularLength + static_cast<int>(i), juce::String(granularLengths[i], 0) + " ms", true, g.grainMs == granularLengths[i]);
+            for (std::size_t i = 0; i < granularDensities.size(); ++i)
+                density.addItem(granularDensity + static_cast<int>(i), juce::String(granularDensities[i], 0) + " a second", true, g.density == granularDensities[i]);
+            for (std::size_t i = 0; i < granularSprays.size(); ++i)
+                spray.addItem(granularSpray + static_cast<int>(i), juce::String(juce::roundToInt(granularSprays[i] * 100.0f)) + "%", true, g.spray == granularSprays[i]);
+            grains.addSeparator();
+            grains.addSubMenu("Position in sample", position, canGrain);
+            grains.addSubMenu("Grain length", length, canGrain);
+            grains.addSubMenu("Grains a second", density, canGrain);
+            grains.addSubMenu("Spray", spray, canGrain);
+            menu.addSubMenu("Granular", grains, canGrain, nullptr, g.on);
+        }
         juce::PopupMenu output;
         output.addItem(outputMaster, "Master", true, channel.output == rack::masterOutput);
         const auto& doc = controller.document();
@@ -448,6 +476,20 @@ public:
                 safe->runCommands({command::SetRackChannelKeySlices{row, bounds}}, "Slices on keys");
                 safe->changed();
             }, false);
+            return;
+        }
+        if (id >= granularBase && id < granularBase + 500) {
+            auto g = project().channels[static_cast<std::size_t>(row)].granular;
+            const auto pick = [&](int base, const auto& list, float& field) {
+                const auto i = static_cast<std::size_t>(id - base);
+                if (id >= base && i < list.size()) { field = list[i]; g.on = true; }
+            };
+            if (id == cmdGranular) g.on = !g.on;
+            pick(granularPosition, granularPositions, g.position);
+            pick(granularLength, granularLengths, g.grainMs);
+            pick(granularDensity, granularDensities, g.density);
+            pick(granularSpray, granularSprays, g.spray);
+            if (runCommands({command::SetRackChannelGranular{row, g.on, g.position, g.grainMs, g.density, g.spray}}, "Change granular")) changed();
             return;
         }
         if (id == cmdEditZones) {
