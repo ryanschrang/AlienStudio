@@ -1043,9 +1043,11 @@ static void sliceSessionAudioMenu() {
     const auto bytes = c.availableAudioBytes();
     rig.view.linkMenuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
         for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
-            if (it.getItem().itemID == 9 && it.getItem().isEnabled) { choose = std::move(done); return; }
+            const auto& item = it.getItem();
+            if (item.itemID == 9 || item.itemID == 10)
+                require(item.isEnabled, "both Quick Sample options are enabled for decoded Session audio");
         }
-        require(false, "quick sample is enabled for decoded Session audio");
+        choose = std::move(done);
     };
     rig.view.showLinkMenu();
     choose(9);
@@ -1055,6 +1057,16 @@ static void sliceSessionAudioMenu() {
     require(c.undo() && c.document().channelRack.channelCount == channel
         && c.document().clip(0, 0).audio == current, "Undo removes the sampler while preserving the source clip");
     require(c.redo() && c.rackChannelAudio(channel) == current.get(), "Redo restores the shared sampler");
+    require(c.undo(), "remove the regular sampler before creating a granular sampler");
+    rig.view.showLinkMenu();
+    choose(10);
+    require(c.document().channelRack.channelCount == channel + 1
+        && c.document().channelRack.channels[static_cast<std::size_t>(channel)].granular.on
+        && c.rackChannelAudio(channel) == current.get() && c.availableAudioBytes() == bytes,
+        "Session Quick Granular Sample reuses decoded audio and enables grains");
+    require(c.undoLabel() == "Quick granular sample" && c.undo()
+        && c.document().channelRack.channelCount == channel && c.document().clip(0, 0).audio == current,
+        "one Undo removes the granular sampler and keeps the Session clip");
 
 }
 

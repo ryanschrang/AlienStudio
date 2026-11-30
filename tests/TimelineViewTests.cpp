@@ -2433,6 +2433,22 @@ static void songQuickSampleChecks() {
         && c.document().channelRack.channelCount == channel
         && c.document().placementContent(rig.reg(rig.id.au)).audio == source.audio,
         "one Undo removes the sampler and keeps the Song placement");
+
+    rig.rightClick(rig.at(bar / 2, 2));
+    const auto granularItems = rig.menu.items();
+    const auto* granular = entry(granularItems, TimelineCanvas::cmdQuickGranularSource);
+    require(granular && granular->enabled, "the Song audio menu offers Quick Granular Sample");
+    rig.menu.done(TimelineCanvas::cmdQuickGranularSource);
+    auto expected = alien::rack::Granular{};
+    expected.on = true;
+    require(c.document().channelRack.channelCount == channel + 1
+        && c.document().channelRack.channels[static_cast<std::size_t>(channel)].granular == expected
+        && c.rackChannelAudio(channel) == source.audio.get() && c.availableAudioBytes() == bytes,
+        "granular Quick Sample enables default grains and shares the source audio");
+    require(c.undoLabel() == "Quick granular sample" && c.undo()
+        && c.document().channelRack.channelCount == channel
+        && c.document().placementContent(rig.reg(rig.id.au)).audio == source.audio,
+        "one Undo removes the granular sampler and keeps the Song placement");
 }
 
 static void fadeShapeChecks() {
