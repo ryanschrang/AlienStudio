@@ -11,6 +11,7 @@ Alien Studio is an original, free/open-source Windows 11 DAW written in C++20 wi
 - Do not claim runtime functionality solely from a passing compilation.
 - Keep all branding, artwork, and code original; check JUCE and other dependency licenses before releases.
 - Never commit credentials, tokens, or generated build artifacts.
+- Do not edit `docs/ROADMAP.md` or `docs/FEATURE_CHECKLIST.md` in a feature pull request. Add one new note file in `docs/changes/` instead (format in `docs/changes/README.md`); a separate docs-only pull request folds the notes in with `tools/fold_change_notes.py`. This keeps parallel pull requests from conflicting over the same table rows.
 
 ## Implementation order
 1. Polyphonic synth engine: oscillators, velocity, voice stealing, ADSR, filter, and preset scaffolding.
