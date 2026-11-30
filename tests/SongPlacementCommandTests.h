@@ -116,11 +116,9 @@ static void harmonicMidiCommandChecks() {
     alien::ProjectController controller(*engine);
     cmd::CommandEngine commands(controller);
     constexpr auto beat = alien::PianoRollPattern::ticksPerStep * 4;
-    require(controller.editTimeline("Harmony", [](auto& song) {
-        return song.addChord(0, 2 * beat, 0, alien::ChordType::major)
-            && song.addChord(3 * beat, 5 * beat, 7, alien::ChordType::major)
-            && song.addSection(beat, 4 * beat, "Verse");
-    }), "prepare harmonic surfaces");
+    require(alien::test::run(controller, {cmd::AddSongChord{0, 2 * beat, 0, alien::ChordType::major},
+                                     cmd::AddSongChord{3 * beat, 5 * beat, 7, alien::ChordType::major},
+                                     cmd::AddSongSection{beat, 4 * beat, "Verse"}}, "Harmony"), "prepare harmonic surfaces");
     controller.markAsNewBaseline();
     const auto before = controller.document();
     const auto target = before.trackId(alien::TrackRole::session, 0);

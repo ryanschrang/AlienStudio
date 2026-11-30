@@ -63,11 +63,7 @@ static void sceneReductionBoundaryChecks() {
     alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
     c.setClipPattern(0, 0, patternWith(64), false);
     c.selectClip(0, 0);
-    require(c.editTimeline("Scene source", [](auto& timeline) {
-        alien::timeline::Region region; region.row = 0; region.source = 0;
-        region.length = alien::PianoRollPattern::ticksPerStep * 4;
-        return timeline.place(region);
-    }), "scene move Song fixture");
+    require(alien::test::placeSongClip(c, 0, 0, 0, nullptr, alien::PianoRollPattern::ticksPerStep * 4), "scene move Song fixture");
     c.markAsNewBaseline(); c.pushDocumentToEngine(); c.launchClip(0, 0);
     const auto before = c.document();
     const auto queued = engine->requestedPianoRollClip[0].load();

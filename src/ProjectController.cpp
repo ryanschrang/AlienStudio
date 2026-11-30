@@ -1445,47 +1445,6 @@ std::optional<std::vector<timeline::WarpMarker>> ProjectController::fittedWarp(s
     return std::vector<timeline::WarpMarker>{{r->offset,r->audioOffset},{r->offset+r->length,end}};
 }
 
-bool ProjectController::editTimeline(const juce::String& label, const std::function<bool(alien::timeline::Timeline&)>& edit, const juce::String& coalesceKey) {
-    if (busy) return false;
-    auto next = doc.timeline;
-    next.tempo = doc.bpm;
-    if (!edit(next)) return false;
-    const bool hasWarp=std::any_of(next.regions.begin(),next.regions.end(),[](const auto& r){return !r.warp.empty();})
-        || std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty();});
-    if(hasWarp && (isRecording() || engine.recording.phase.load()!=RecordControls::idle) && !next.playbackEquals(doc.timeline)) return false;
-    for (auto& r : next.regions) {
-        if (r.ownsClip() && doc.library.clip(alien::library::ClipId{r.clip}) == nullptr) return false;
-        if (r.isPattern()) {
-            // Existing references own an ID. Only a newly placed, index-only
-            // region crosses the UI compatibility boundary here.
-            if (r.rackClip != 0) {
-                r.source = doc.rackPatternForClip(r.rackClip);
-                if (r.source < 0) return false;
-            } else {
-                if (const auto* existing = doc.timeline.find(r.id); existing != nullptr && existing->isPattern()) return false;
-                if (!doc.channelRack.validPattern(r.source)) return false;
-                r.rackClip = doc.channelRack.clips[static_cast<std::size_t>(r.source)];
-            }
-        }
-    }
-    if (!next.valid(doc.trackCount(), doc.sceneCount(), doc.channelRack.patternCount) || next == doc.timeline) return false;
-    if(next.frozenOriginals!=doc.timeline.frozenOriginals)return false;
-    // Send automation only for a return that exists.
-    for(const auto& lane:next.automationLanes)
-        if(const int send=automation::sendIndex(lane.parameter);send>=0&&!doc.returns[static_cast<std::size_t>(send)].used)return false;
-    for(int track=0;track<doc.trackCount();++track)if(isTrackFrozen(track)) {
-        std::vector<timeline::Region> before,after;
-        for(const auto& region:doc.timeline.regions)if(region.row==track)before.push_back(region);
-        for(const auto& region:next.regions)if(region.row==track)after.push_back(region);
-        if(before!=after)return false;
-    }
-    if(anyFrozenTrack() && next.lengthBars!=doc.timeline.lengthBars)next.freezeBaseLengthBars=next.lengthBars;
-    doc.timeline = std::move(next);
-    doc.prune();   // a placement clip no region plays any more is gone (undo keeps it)
-    commit(label, -1, -1, coalesceKey);
-    return true;
-}
-
 std::int64_t ProjectController::naturalLength(int row, int source, std::int64_t start) const {
     return song_clip::naturalLength(doc, row, source, start);
 }

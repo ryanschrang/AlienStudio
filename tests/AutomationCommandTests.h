@@ -108,7 +108,7 @@ static void automationCommandChecks() {
         audio->sampleRate = 8000; audio->channels = 1; audio->frames = 32000;
         audio->left.assign(32000, .2f); audio->buildWaveform();
         require(alien::command::installDecodedAudio(c,juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("automation-command-fixture.wav"), 2, 0, audio).ok, "audio fixture");
-        require(c.editTimeline("Place clip", [](tl::Timeline& t) { return t.placeBars(2, 0, 0, 2); }), "place an audio clip");
+        require(alien::test::placeSongBars(c, 2, 0, 0, 2), "place an audio clip");
         std::uint32_t id = 0;
         for (const auto& r : song.regions) if (r.row == 2) id = r.id;
         require(commands.execute(cmd::SetSongClipWarp{id, *c.fittedWarp(id)}).ok, "warp the clip");

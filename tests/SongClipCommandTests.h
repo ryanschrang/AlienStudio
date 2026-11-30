@@ -10,7 +10,7 @@ static void songClipCommandChecks() {
     const auto bar = tl::ticksPerBar;
     const auto& song = c.timeline();
     // Two touching clips on track 1 and one on track 2.
-    require(c.editTimeline("Place clips", [](tl::Timeline& t) { return t.placeBars(0, 0, 0, 1) && t.placeBars(0, 0, 1, 1) && t.placeBars(1, 0, 0, 1); }), "place Song clip fixture");
+    require(alien::test::placeSongBars(c, 0, 0, 0, 1) && alien::test::placeSongBars(c, 0, 0, 1, 1) && alien::test::placeSongBars(c, 1, 0, 0, 1), "place Song clip fixture");
     c.markAsNewBaseline();
     std::uint32_t a = 0, b = 0, x = 0;
     for (const auto& r : song.regions) {

@@ -137,7 +137,7 @@ Exact build/test results belong in the PR; listening remains a manual check.
 | MakeClipUnique | Implemented for MIDI/audio/offline/rack Session content | Song placement command wrappers remain |
 | SetTrackVolume, SetTrackPan | Implemented: command setters write document then the addressed engine control | Session and Mixer track UI adopted; other parameter targets remain |
 | SetParameter (other targets) | Track and master volume use dedicated commands; other mixer targets still use controller readback/commit | Remaining targets need command wrappers |
-| AutomateParameter | `editTimeline` on `parameterLanes`, plugin automation targets | Command wrapper over lane edits |
+| AutomateParameter | `AddAutomationPoint`, `MoveAutomationPoint`, `RemoveAutomationPoint`, `SetAutomationRead` on track, send, plugin and macro lanes | Implemented |
 | CreateSend | Up to eight dynamic returns with per-track send level and pre/post (`TrackSettings`) | Command wrappers for return creation and send settings |
 | CreateBus, RouteTrack, CreateGroup, AddToGroup | Existing group buses and track output routing (T1-05) | Pure Preview and noncommitting command/controller adapters; UI adoption |
 | InsertDevice, MoveDevice, RemoveDevice | `setPluginRacks` records rack edits after `PluginHost` changes the live instances | Plugin instances are runtime state; needs a host-side command path |
@@ -1105,6 +1105,6 @@ Offline file references are explicit test document snapshots, rather than user e
 Busy and late-invalid rack batches are checked for unchanged content, redo,
 dirty state, history/host notifications and no engine publication. No project
 format, CMake or audio callback change. Generic `editTimeline` retirement and
-cross-family host failure acceptance remain separate work; CMD-01 stays partial.
+cross-family host failure acceptance were completed separately (see below).
 
-Timeline fixture migration has started. Common loop, length, clip and warp edits now use named commands. Remaining fixtures still use the generic timeline route.
+Timeline fixture migration is complete, and the generic `ProjectController::editTimeline` route is removed: no production or test code can replace the Song timeline outside a named command. The last fixtures now submit `PlaceSongClip` (with an explicit length for bar placements), `AddAutomationPoint` (track, send and plugin lanes), `AddSongChord`/`EditSongChord`, `AddSongSection`/`EditSongSection`, `SetMeterChange`, `AddSongMarker`, `SetSongLoop`, `SetSongClipsMuted` and `RecordAudioTakes` (recorded passes, with their audio in the row's first free cell as a real recording's is). Checks that only exercised the generic route's own validation of hand-built timelines (a region naming a missing clip, an unknown or discarded rack identity, a stale rack source cache) are retired with it; those timelines cannot be produced through a command, and document-level rack ownership checks remain. The frozen-cache check now asks `DeleteSongClips` to remove the frozen track's clips and confirms the refusal.
