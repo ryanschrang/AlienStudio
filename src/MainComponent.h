@@ -173,6 +173,10 @@ public:
         pluginPanel.onLayerSettings = [this](int layer, int low, int high, double gain) {
             runPluginCommand(alien::command::SetInstrumentLayer{pluginTarget(), layer, low, high, gain});
         };
+        pluginPanel.onAddLayerEffect = [this](int layer, int choice) { addLayerEffect(layer, choice); };
+        pluginPanel.onRemoveLayerEffect = [this](int layer, int effect) {
+            runPluginCommand(alien::command::RemoveLayerEffect{pluginTarget(), layer, effect});
+        };
         pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
         pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
         pluginPanel.onRackPreset = [this] { showRackPresetMenu(); };
@@ -1842,6 +1846,15 @@ private:
         if(!chosen)return;
         if(!chosen->isInstrument){pluginPanel.setStatus("A layer is an instrument; effects go in FX slots.");return;}
         runPluginCommand(alien::command::AddInstrumentLayer{t,alien::PluginState{chosen->createXml()->toString(),{},false},0,127,1.0});
+    }
+    // Instrument racks part 3: the chosen effect at the end of a layer's own FX.
+    void addLayerEffect(int layer, int choice) {
+        const int t=pluginTarget();
+        if(t>=alien::maxSessionTracks)return;
+        const auto chosen=browserChoice(choice);
+        if(!chosen)return;
+        if(chosen->isInstrument){pluginPanel.setStatus("A layer's FX are effects; add an instrument as a layer of its own.");return;}
+        runPluginCommand(alien::command::AddLayerEffect{t,layer,alien::PluginState{chosen->createXml()->toString(),{},false}});
     }
     void addPlugin(bool instrument,int choice) {
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before editing its instrument or effects.");return;}
