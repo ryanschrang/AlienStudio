@@ -132,12 +132,13 @@ struct SectionProgression {
 
 // How a chord becomes notes (T2-04): held chords, a rising sixteenth-note arpeggio through its tones, or its root held
 // two octaves below middle C as a bass line.
-enum class HarmonicStyle { chords, arpeggio, bass, pulses, descendingArpeggio };
+enum class HarmonicStyle { chords, arpeggio, bass, pulses, descendingArpeggio, octaveBass };
 inline const char* harmonicStyleName(HarmonicStyle style) noexcept {
     switch (style) {
     case HarmonicStyle::arpeggio: return "arpeggio";
     case HarmonicStyle::descendingArpeggio: return "descending arpeggio";
     case HarmonicStyle::bass: return "bass line";
+    case HarmonicStyle::octaveBass: return "octave bass";
     case HarmonicStyle::pulses: return "chord pulses";
     case HarmonicStyle::chords: return "chords";
     }
@@ -184,11 +185,16 @@ inline juce::String placeHarmonicMidi(ProjectDocument& doc, std::int64_t start, 
             if (pattern.add(36 + chord.root, offset, stamp.lengthSteps) == 0) return "The progression exceeds the clip's note limit.";
             continue;
         }
-        if (style == HarmonicStyle::arpeggio || style == HarmonicStyle::descendingArpeggio) {
+        if (style == HarmonicStyle::arpeggio || style == HarmonicStyle::descendingArpeggio || style == HarmonicStyle::octaveBass) {
             // Start at the low or high end of each voicing and wrap after its last tone.
-            const auto pitches = chordPitches(stamp);
+            const bool octaves = style == HarmonicStyle::octaveBass;
+            auto pitches = chordPitches(stamp);
+            if (octaves) {
+                pitches.values = {36 + chord.root, 48 + chord.root};
+                pitches.count = 2;
+            }
             if (pitches.count == 0) return "The progression could not be voiced.";
-            const auto step = static_cast<std::int64_t>(PianoRollPattern::ticksPerStep);
+            const auto step = static_cast<std::int64_t>(PianoRollPattern::ticksPerStep) * (octaves ? 2 : 1);
             std::size_t tone = 0;
             for (auto at = noteStart; at < noteEnd; at += step, tone = (tone + 1) % pitches.count) {
                 const auto length = std::min(step, noteEnd - at);
