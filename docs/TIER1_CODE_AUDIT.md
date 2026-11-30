@@ -2,10 +2,10 @@
 
 ## Decision
 
-**Tier 1 is not yet complete in code.** The four queue items below are now done
-(2026-11-30). One T1-02 boundary from the completion audit remains: the obsolete
-`setClipPattern` setter and its paired fixture commits (see
-[T1_02_COMPLETION.md](T1_02_COMPLETION.md#code-audit-2026-11-28)). Listening, hardware and physical
+**Tier 1's audited code work is done (2026-11-30).** The four queue items below and
+the last T1-02 boundary from the completion audit (the obsolete `setClipPattern`
+setter, see [T1_02_COMPLETION.md](T1_02_COMPLETION.md#code-audit-2026-11-28)) are
+complete. Listening, hardware and physical display acceptance remain separate. Listening, hardware and physical
 display acceptance are separate; they are not the reason this code gate is open.
 Do not unlock Tier 2 by relabelling these implementation gaps as manual testing.
 

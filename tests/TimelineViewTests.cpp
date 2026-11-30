@@ -157,9 +157,9 @@ struct Rig {
     // ---- the clips the song is made of ----
     void sources() {
         PianoRollPattern one; one.loopSteps = 16; one.add(60, 0, 1); one.add(64, 4, 2); one.add(67, 8, 1);
-        controller.setClipPattern(0, 0, one, false);
+        alien::test::setNotes(controller, 0, 0, one);
         PianoRollPattern two; two.loopSteps = 32; two.add(48, 0, 4); two.add(55, 16, 4);
-        controller.setClipPattern(1, 1, two, false);
+        alien::test::setNotes(controller, 1, 1, two);
         auto audio = std::make_shared<SessionAudioClip>();
         audio->sampleRate = 8000; audio->channels = 1; audio->frames = 32000;   // 4 s: two bars at 120 BPM
         audio->left.resize(32000);
@@ -465,9 +465,9 @@ static void newClipChecks() {
     const int aSource = a->source, bSource = b->source;
     // Editing one clip's notes leaves the other empty.
     PianoRollPattern notes; notes.add(60, 0, 4);
-    d.setClipPattern(3, aSource, notes, false);
+    alien::test::setNotes(d, 3, aSource, notes);
     require(d.document().clip(3, aSource).notes().count == 1 && d.document().clip(3, bSource).isEmpty(), "writing notes into one does not touch the other");
-    d.setClipPattern(3, aSource, PianoRollPattern{}, false);
+    alien::test::setNotes(d, 3, aSource, PianoRollPattern{});
 
     // Double-click on the new clip opens it.
     rig.opened.clear();
@@ -581,10 +581,10 @@ static void clipListChecks() {
     // The list is read again when the Song is shown.
     rig.view.setVisible(false);
     PianoRollPattern more; more.add(60, 0, 1);
-    rig.controller.setClipPattern(3, 0, more, false);
+    alien::test::setNotes(rig.controller, 3, 0, more);
     rig.view.setVisible(true);
     require(bin.indexOf({Item::Kind::clip, 3, 0}) >= 0, "a clip written while the Song was hidden is listed when it comes back");
-    rig.controller.setClipPattern(3, 0, PianoRollPattern{}, false);
+    alien::test::setNotes(rig.controller, 3, 0, PianoRollPattern{});
     rig.view.refresh();
     require(bin.indexOf({Item::Kind::clip, 3, 0}) < 0, "and a clip that was emptied is not");
 

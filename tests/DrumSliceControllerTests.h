@@ -204,7 +204,7 @@ static void drumSliceBoundaryTests() {
         ToneEngine engine; alien::ProjectController frozen(engine);
         frozen.loadDrum(file, 0, 0); for (int i = 0; i < 400 && frozen.isBusy(); ++i) pump(10);
         require(!frozen.isBusy(), "freeze fixture sample loaded");
-        frozen.setClipPattern(0, 0, patternWith(36), false);
+        alien::test::setNotes(frozen, 0, 0, patternWith(36));
         require(alien::test::placeSongBars(frozen, 0, 0, 0, 1), "place freeze fixture");
         const auto before = frozen.drumSliceTarget(0, 0);
         require(alien::command::CommandEngine(frozen).execute(alien::command::FreezeTrack{alien::freeze_edit::capture(frozen.document(), 0), file, audio}).changed, "freeze sampler track");

@@ -4,7 +4,7 @@
 static void projectScaleTests() {
     using alien::ScaleType;
     ToneEngine engine; alien::ProjectController c(engine); alien::PianoRollEditor roll; roll.setSize(1000, 600);
-    c.setClipPattern(0, 0, patternWith(60), false); roll.setPattern(patternWith(60));
+    alien::test::setNotes(c, 0, 0, patternWith(60)); roll.setPattern(patternWith(60));
     int edits = 0, restored = 0, changes = 0;
     roll.onChange = [&] { ++edits; };
     const auto refresh = [&] { roll.setProjectScaleContext(c.document().musicalScale, c.document().identityScope); };

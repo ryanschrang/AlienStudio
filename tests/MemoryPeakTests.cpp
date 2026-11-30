@@ -195,9 +195,11 @@ static void projectPeakTests(bool report) {
             while (c->document().trackCount() < alien::maxSessionTracks) require(c->addTrack(), "add a track");
             while (c->document().sceneCount() < std::min(scenes, alien::maxSessionScenes)) require(c->addScene(), "add a scene");
             const int sceneCount = c->document().sceneCount();
+            std::vector<alien::command::Command> fill;
             for (int t = 0; t < alien::maxSessionTracks; ++t)
                 for (int s = 0; s < sceneCount; ++s)
-                    if (t < alien::maxSessionTracks - audioTracks || s != 1) c->setClipPattern(t, s, clipNotes(t, s), false);
+                    if (t < alien::maxSessionTracks - audioTracks || s != 1) fill.push_back(alien::test::notes(t, s, clipNotes(t, s)));
+            require(alien::test::run(*c, fill, "Fill notes"), "fill every MIDI cell");
             for (int a = 0; a < audioTracks; ++a) {
                 const int t = alien::maxSessionTracks - audioTracks + a;
                 const auto file = root.getChildFile("tone" + juce::String(a) + ".wav");
@@ -219,7 +221,7 @@ static void projectPeakTests(bool report) {
         builtProject = liveBytes.load();
         phases.push_back(measure("Save the project", [&] { require(writeProject(*c, song), "save the full project"); }));
         phases.push_back(measure("20 edits, then 20 undo and 20 redo", [&] {
-            for (int i = 0; i < 20; ++i) { c->setClipPattern(i % alien::maxSessionTracks, 2, clipNotes(i, 99), true); c->commit("Edit"); }
+            for (int i = 0; i < 20; ++i) { alien::test::setNotes(*c, i % alien::maxSessionTracks, 2, clipNotes(i, 99), "Edit"); }
             for (int i = 0; i < 20; ++i) require(c->undo(), "undo an edit");
             for (int i = 0; i < 20; ++i) require(c->redo(), "redo an edit");
         }));
@@ -407,7 +409,7 @@ static void unreachableAudioTests() {
     require(sweep() == 0 && !imported.expired(), "audio a redo can bring back was freed");
     require(c->redo() && c->document().clip(0, 0).audio.get() == imported.lock().get(), "redo brings the import back");
     require(c->undo(), "undo the import again");
-    c->setClipPattern(1, 0, clipNotes(1, 0), true); c->commit("Edit");   // the redo step is gone
+    alien::test::setNotes(*c, 1, 0, clipNotes(1, 0), "Edit");   // the redo step is gone
     // Not while playing: no sweep starts, and a sweep in progress waits for the stop.
     engine->playing.store(true);
     now += 1500;
@@ -432,7 +434,7 @@ static void unreachableAudioTests() {
     // On the clipboard: kept, and it still pastes.
     auto copied = install(2, 0);
     require(c->copyCell(2, 0) && c->undo(), "copy, then undo the import");
-    c->setClipPattern(1, 0, clipNotes(1, 1), true); c->commit("Edit");
+    alien::test::setNotes(*c, 1, 0, clipNotes(1, 1), "Edit");
     require(sweep() == 0 && !copied.expired() && c->unreachableAudioBytes() == 0, "a clip on the clipboard was freed");
     require(alien::command::CommandEngine(*c).execute(alien::command::PasteClip{3, 0}).changed && c->document().clip(3, 0).audio.get() == copied.lock().get(), "the copied clip still pastes");
 
@@ -442,7 +444,7 @@ static void unreachableAudioTests() {
     require(c->document().clip(4, 0).audio == nullptr, "the clip is deleted");
     require(sweep() == 0 && !deleted.expired(), "audio an undo can bring back was freed");
     for (int i = 0; i <= static_cast<int>(alien::DocumentHistory::limit); ++i) {
-        c->setClipPattern(5, 0, clipNotes(5, i), true); c->commit("Edit");
+        alien::test::setNotes(*c, 5, 0, clipNotes(5, i), "Edit");
     }
     sweep();
     require(deleted.expired() && !copied.expired(), "audio whose last undo step fell off the history was not freed");
@@ -483,7 +485,7 @@ static void unreachableAudioTests() {
     require(sweep() == 0 && !firstFile.expired() && c->rackChannelAudio(0) == firstFile.lock().get(), "the file in use was freed");
     require(c->redo() && c->rackChannelAudio(0) == otherDecode, "redo plays the other file again");
     for (int i = 0; i <= static_cast<int>(alien::DocumentHistory::limit); ++i) {
-        c->setClipPattern(5, 0, clipNotes(5, i + 1000), true); c->commit("Edit");
+        alien::test::setNotes(*c, 5, 0, clipNotes(5, i + 1000), "Edit");
     }
     const auto switchedBefore = liveBytes.load();
     require(sweep() == firstBytes && firstFile.expired(), "a rack file no undo step names was not freed");

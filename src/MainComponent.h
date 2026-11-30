@@ -196,7 +196,7 @@ public:
         workspace.onViewChanged = [this](bool) { releaseNotes(); syncViewButtons(); };
 
         // The first clip starts out holding the piano roll's (empty) pattern and queued.
-        controller.setClipPattern(0, 0, pianoRoll.getPattern(), false);
+        controller.initializeStartupClip(0, 0, pianoRoll.getPattern());
         controller.pushDocumentToEngine();
         controller.publishClip(0, 0);
         controller.markAsNewBaseline();
@@ -2362,7 +2362,7 @@ private:
     alien::StepSequencerView stepsView{controller};
     alien::PianoRollEditor pianoRoll;
     alien::SessionView sessionView{controller, engine};
-    alien::TrackMixerPanel mixerPanel{controller, engine.tracks, engine.returns, engine.masterControls, engine.buses};
+    alien::TrackMixerPanel mixerPanel{controller, engine.tracks, engine.returns, engine.masterControls, engine.buses, &engine.crossfadePosition};
 
     alien::DevicesView devicesView{engine.midi};
     juce::TabbedComponent tabs{juce::TabbedButtonBar::TabsAtTop};

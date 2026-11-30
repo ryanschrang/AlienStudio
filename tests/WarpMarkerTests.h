@@ -132,10 +132,13 @@ static void warpEditorChecks() {
     require(alien::command::CommandEngine(c).execute(alien::command::SetTempo{120}).changed,"restore base tempo");waitForWarp(c);
     const auto publications=rig->engine.arrangementMailbox.publishedCount();
     require(c.retryWarpPreparation(),"prepare concurrent-edit fixture");
-    auto notes=c.document().clip(0,0).notes();notes.add(77,12,1);c.setClipPattern(0,0,notes,false);c.commit("Concurrent note gesture");
+    // A note edit while warp is being prepared waits like every other command, so the prepared song cannot go stale.
+    const auto kept=c.document().clip(0,0).notes();auto notes=kept;notes.add(77,12,1);
+    const auto during=alien::command::CommandEngine(c).execute(alien::test::notes(0,0,notes));
+    require(!during.ok && during.error.contains("busy") && alien::samePianoRollPattern(c.document().clip(0,0).notes(),kept),"a note edit during warp preparation is refused");
     waitForWarp(c);rig->engine.arrangementMailbox.consume();
-    require(rig->engine.arrangementMailbox.publishedCount()==publications+1 && rig->engine.arrangementMailbox.current()->clips[0][0].pattern->count==notes.count,
-        "a stale worker result is discarded and only the latest committed song is published");
+    require(rig->engine.arrangementMailbox.publishedCount()==publications+1 && rig->engine.arrangementMailbox.current()->clips[0][0].pattern->count==kept.count,
+        "the prepared song is published once, with the notes it was prepared from");
     rig->engine.recording.phase.store(RecordControls::recording);
     require(!alien::command::CommandEngine(c).batch({alien::command::AddSongWarpMarker{id,bar/2}}, "Recording warp edit").changed,"warp edits refuse during count-in or recording");
     rig->engine.recording.phase.store(RecordControls::idle);

@@ -44,7 +44,21 @@ struct TrackSettings {
 static_assert(std::atomic<float>::is_always_lock_free, "Track audio controls require lock-free floats");
 static_assert(std::atomic<int>::is_always_lock_free, "Track audio controls require lock-free integers");
 
+enum class CrossfadeSide { off, a, b };
+
+// At the centre both sides play at unity. Unassigned tracks always play at unity.
+inline float crossfadeGain(CrossfadeSide side, float position) noexcept {
+    const float x = std::isfinite(position) ? std::clamp(position, -1.0f, 1.0f) : 0.0f;
+    switch (side) {
+    case CrossfadeSide::a: return 1.0f - std::max(0.0f, x);
+    case CrossfadeSide::b: return 1.0f + std::min(0.0f, x);
+    case CrossfadeSide::off: return 1.0f;
+    }
+    return 1.0f;
+}
+
 struct TrackControls {
+    std::atomic<CrossfadeSide> crossfadeSide{CrossfadeSide::off};
     std::atomic<int> preset{0}, instrument{0}, input{0}, monitor{0}, freezeScene{-1}, output{-1};
     std::atomic<float> gain{1.0f}, pan{0.0f}, peak{0.0f};
     std::atomic<float> inputPeak{0.0f};   // loudest input sample since the GUI last read it (armed or monitoring tracks)
