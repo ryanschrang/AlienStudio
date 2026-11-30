@@ -231,7 +231,10 @@ struct SessionProjectData {
                 identities.push_back(plugin.instanceId); return true;
             };
             if (!unique(rack.instrument)) return false;
-            for (const auto& layer : rack.layers) if (!unique(layer.instrument)) return false;
+            for (const auto& layer : rack.layers) {
+                if (!unique(layer.instrument)) return false;
+                for (const auto& effect : layer.effects) if (!unique(effect)) return false;
+            }
             for (const auto& effect : rack.effects) if (!unique(effect)) return false;
             return true;
         };

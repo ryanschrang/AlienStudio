@@ -190,6 +190,8 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         if (rack.instrument.processor) rack.instrument.processor->setNonRealtime(true);
         for (auto& slot : rack.layers)
             if (slot.processor) slot.processor->setNonRealtime(true);
+        for (auto& chain : rack.layerEffects)
+            for (auto& slot : chain) if (slot.processor) slot.processor->setNonRealtime(true);
         for (auto& slot : rack.effects)
             if (slot.processor) slot.processor->setNonRealtime(true);
     }

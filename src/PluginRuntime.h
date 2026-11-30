@@ -69,7 +69,11 @@ public:
     // past the eight FX slots; -1 stays the instrument.
     static constexpr int layerSlotBase = 8;
     static constexpr bool isLayerSlot(int index) noexcept { return index >= layerSlotBase && index < layerSlotBase + maxInstrumentLayers; }
-    static_assert(layerSlotBase + maxInstrumentLayers == automation::maxBoundSlot, "automation binds every layer slot");
+    // A layer's own FX (part 3): slot layerEffectSlotBase + layer * maxLayerEffects + effect.
+    static constexpr int layerEffectSlotBase = layerSlotBase + maxInstrumentLayers;
+    static constexpr int layerEffectSlot(int layer, int effect) noexcept { return layerEffectSlotBase + layer * maxLayerEffects + effect; }
+    static constexpr bool isLayerEffectSlot(int index) noexcept { return index >= layerEffectSlotBase && index < layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects; }
+    static_assert(layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects == automation::maxBoundSlot, "automation binds every layer slot");
     struct LayerSettings { int lowKey{0}, highKey{127}; float gain{1.0f}; };
     struct Rack {
         Slot instrument;
@@ -79,6 +83,17 @@ public:
         std::array<Slot,maxInstrumentLayers> layers;   // a track's extra instruments, set by the host while detached
         std::array<LayerSettings,maxInstrumentLayers> layerSettings;
         int layerCount{};
+        std::array<std::array<Slot,maxLayerEffects>,maxInstrumentLayers> layerEffects;   // each layer's own FX
+        std::array<int,maxInstrumentLayers> layerEffectCount{};
+        Slot& slotAt(int index) noexcept {   // the instrument, an FX slot, a layer or a layer's effect
+            if (index < 0) return instrument;
+            if (isLayerSlot(index)) return layers[static_cast<std::size_t>(index - layerSlotBase)];
+            if (isLayerEffectSlot(index)) {
+                const int at = index - layerEffectSlotBase;
+                return layerEffects[static_cast<std::size_t>(at / maxLayerEffects)][static_cast<std::size_t>(at % maxLayerEffects)];
+            }
+            return effects[static_cast<std::size_t>(index)];
+        }
     };
     std::array<Rack, rackCount> racks;
     std::array<Slot, maxRackChannels> rackChannels;   // the rack's plugin instruments, by channel
@@ -114,6 +129,8 @@ public:
             destroy(racks[static_cast<std::size_t>(r)].instrument,r,-1);
             for (int i=0;i<static_cast<int>(racks[static_cast<std::size_t>(r)].effects.size());++i) destroy(racks[static_cast<std::size_t>(r)].effects[static_cast<std::size_t>(i)],r,i);
             for (int l=0;l<maxInstrumentLayers;++l) destroy(racks[static_cast<std::size_t>(r)].layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
+            for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
+                destroy(racks[static_cast<std::size_t>(r)].layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],r,layerEffectSlot(l,e));
         }
         for (int c=0;c<maxRackChannels;++c) destroy(rackChannels[static_cast<std::size_t>(c)],channelBase+c,-1);
     }
@@ -174,6 +191,8 @@ public:
             prepareSlot(rack.instrument,r,-1);
             for (int i=0;i<static_cast<int>(rack.effects.size());++i) prepareSlot(rack.effects[static_cast<std::size_t>(i)],r,i);
             for (int l=0;l<maxInstrumentLayers;++l) prepareSlot(rack.layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
+            for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
+                prepareSlot(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],r,layerEffectSlot(l,e));
         }
         for (int c=0;c<maxRackChannels;++c) prepareSlot(rackChannels[static_cast<std::size_t>(c)],channelBase+c,-1);
         // Every stage starts empty at its new size; the callback is detached, so adopt it now.
@@ -284,7 +303,11 @@ public:
         const auto& chain = racks[static_cast<std::size_t>(rack)];
         if (chain.frozen) return 0;
         std::int64_t latency = raw(chain.instrument);
-        for (int l = 0; l < chain.layerCount; ++l) latency = std::max(latency, raw(chain.layers[static_cast<std::size_t>(l)]));
+        for (int l = 0; l < chain.layerCount; ++l) {
+            std::int64_t path = raw(chain.layers[static_cast<std::size_t>(l)]);
+            for (int e = 0; e < chain.layerEffectCount[static_cast<std::size_t>(l)]; ++e) path += raw(chain.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)]);
+            latency = std::max(latency, path);
+        }
         for (int i = 0; i < chain.effectCount; ++i) latency += raw(chain.effects[static_cast<std::size_t>(i)]);
         return latency;
     }
@@ -373,9 +396,7 @@ public:
         if (binding == nullptr || binding->rack < 0 || (binding->rack >= rackCount && !isRackChannel(binding->rack))) return 0;
         // A Channel Rack channel's instrument (T1-09) or a slot of a mixer rack.
         auto& slot = isRackChannel(binding->rack) ? rackChannels[static_cast<std::size_t>(binding->rack - channelBase)]
-                   : binding->slot < 0 ? racks[static_cast<std::size_t>(binding->rack)].instrument
-                   : isLayerSlot(binding->slot) ? racks[static_cast<std::size_t>(binding->rack)].layers[static_cast<std::size_t>(binding->slot - layerSlotBase)]
-                   : racks[static_cast<std::size_t>(binding->rack)].effects[static_cast<std::size_t>(binding->slot)];
+                   : racks[static_cast<std::size_t>(binding->rack)].slotAt(binding->slot);
         if (!slot.processor || slot.faulted.get() || slot.instanceId != binding->instance) return 0;
         int changed = 0;
         fault::Fault fault;
@@ -393,8 +414,15 @@ public:
     // The instrument stage of a track: its instrument and layers play side by side, so it lasts as long as the slowest.
     int instrumentLatency(const Rack& rack) const noexcept {
         int latency = slotLatency(rack.instrument);
-        for (int l = 0; l < rack.layerCount; ++l) latency = std::max(latency, slotLatency(rack.layers[static_cast<std::size_t>(l)]));
+        for (int l = 0; l < rack.layerCount; ++l) latency = std::max(latency, layerLatency(rack, l));
         return latency;
+    }
+    // A layer and its own FX, one after the other.
+    static int layerLatency(const Rack& rack, int layer) noexcept {
+        int latency = slotLatency(rack.layers[static_cast<std::size_t>(layer)]);
+        for (int e = 0; e < rack.layerEffectCount[static_cast<std::size_t>(layer)]; ++e)
+            latency += slotLatency(rack.layerEffects[static_cast<std::size_t>(layer)][static_cast<std::size_t>(e)]);
+        return std::clamp(latency, 0, maxDelay);
     }
     int rackLatency(const Rack& rack) const noexcept {
         if(rack.frozen)return 0;
@@ -523,7 +551,12 @@ public:
                     }
                     process(layer, static_cast<int>(t), layerSlotBase + l, layerScratch, layerMidi, samples);
                 }
-                align(lines[static_cast<std::size_t>(l + 1)], layerScratch, samples, slowest - slotLatency(layer));
+                // Its own FX run even while it is silent, so a reverb or delay rings out.
+                for (int e = 0; e < rack.layerEffectCount[static_cast<std::size_t>(l)]; ++e) {
+                    emptyMidi.clear();
+                    process(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)], static_cast<int>(t), layerEffectSlot(l, e), layerScratch, emptyMidi, samples);
+                }
+                align(lines[static_cast<std::size_t>(l + 1)], layerScratch, samples, slowest - layerLatency(rack, l));
                 for (int c = 0; c < 2; ++c) tracks[t].addFrom(c, 0, layerScratch, c, 0, samples, settings.gain);
             }
         }
@@ -637,7 +670,11 @@ public:
         for (const auto& rack : racks) {
             if (rack.frozen) continue;
             if (outside(rack.instrument)) return true;
-            for (int l = 0; l < rack.layerCount; ++l) if (outside(rack.layers[static_cast<std::size_t>(l)])) return true;
+            for (int l = 0; l < rack.layerCount; ++l) {
+                if (outside(rack.layers[static_cast<std::size_t>(l)])) return true;
+                for (int e = 0; e < rack.layerEffectCount[static_cast<std::size_t>(l)]; ++e)
+                    if (outside(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)])) return true;
+            }
             for (int i = 0; i < rack.effectCount; ++i) if (outside(rack.effects[static_cast<std::size_t>(i)])) return true;
         }
         for (const auto& slot : rackChannels) if (outside(slot)) return true;
@@ -655,7 +692,12 @@ public:
         auto rackTail = [&](Rack& rack,int rackIndex) {
             if(rack.frozen)return 0.0;
             double tail = slotTail(rack.instrument,rackIndex,-1);
-            for (int l=0;l<rack.layerCount;++l) tail = std::max(tail, slotTail(rack.layers[static_cast<std::size_t>(l)],rackIndex,layerSlotBase+l));
+            for (int l=0;l<rack.layerCount;++l) {
+                double path = slotTail(rack.layers[static_cast<std::size_t>(l)],rackIndex,layerSlotBase+l);
+                for (int e=0;e<rack.layerEffectCount[static_cast<std::size_t>(l)];++e)
+                    path += slotTail(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],rackIndex,layerEffectSlot(l,e));
+                tail = std::max(tail, path);
+            }
             for (int i=0;i<rack.effectCount;++i) tail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,i);
             return std::isfinite(tail) ? std::clamp(tail,0.0,30.0) : 30.0;
         };

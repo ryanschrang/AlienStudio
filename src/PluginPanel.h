@@ -85,7 +85,11 @@ public:
         target.onChange=[this]{updateAddButtons();resized();if(onTarget)onTarget(target.getSelectedId()-1);};
         scan.onClick=[this]{showScanMenu();}; cancelScan.onClick=[this]{if(onCancelScan)onCancelScan();};
         addInstrument.onClick=[this]{if(onAdd)onAdd(true,browser.selectedChoice());};
-        addEffect.onClick=[this]{if(onAdd)onAdd(false,browser.selectedChoice());};
+        // With a layer or one of its FX selected, Add FX adds to that layer's own chain (part 3).
+        addEffect.onClick=[this]{
+            if(const int layer=selectedLayerGroup();layer>=0){if(onAddLayerEffect)onAddLayerEffect(layer,browser.selectedChoice());return;}
+            if(onAdd)onAdd(false,browser.selectedChoice());
+        };
         // Double-click or Enter in the browser adds the row where it belongs, if the destination takes it.
         browser.onChoose=[this](int choice,bool instrument){
             if(!(instrument?addInstrument:addEffect).isEnabled()){
@@ -94,6 +98,7 @@ public:
                          :"Master FX, returns and buses take effects only. Choose a track to use an instrument.");
                 return;
             }
+            if(const int layer=selectedLayerGroup();!instrument && layer>=0){if(onAddLayerEffect)onAddLayerEffect(layer,choice);return;}
             if(onAdd)onAdd(instrument,choice);
         };
         browser.onSelectionChanged=[this]{updateAddButtons();};
@@ -103,7 +108,7 @@ public:
         sidechain.onClick=[this]{showSidechainMenu();};
         impulse.setButtonText("Impulse response…");
         impulse.onClick=[this]{showImpulseMenu();};
-        slot.onChange=[this]{updateSidechainButton();};
+        slot.onChange=[this]{updateSidechainButton();updateAddButtons();};
         // RACK-01: the rack's eight macros. A knob moves the parameters mapped to it; its name opens its menu.
         for(int m=0;m<rackMacroCount;++m){
             auto& knob=macroKnobs[static_cast<std::size_t>(m)]; auto& label=macroNames[static_cast<std::size_t>(m)];
@@ -147,12 +152,23 @@ public:
     std::function<void(int)> onAddLayer;
     std::function<void(int)> onRemoveLayer;
     std::function<void(int,int,int,double)> onLayerSettings;
+    // A layer's own FX (part 3): add the browser's choice to layer `l`; remove FX `e` of layer `l`.
+    std::function<void(int,int)> onAddLayerEffect;
+    std::function<void(int,int)> onRemoveLayerEffect;
     // Tests replace the dialog: they get the layer, its keys and level, and what to call with new ones.
     std::function<void(int,const InstrumentLayer&,std::function<void(int,int,double)>)> layerPrompt;
     // The open editor is asked for layer `l` as slot layerSlot + l (PluginRuntime::layerSlotBase).
-    static constexpr int layerSlot = 8, layerIdBase = 50;
+    // A layer's FX `e` is opened as slot layerEffectSlot + l * maxLayerEffects + e (PluginRuntime::layerEffectSlotBase).
+    static constexpr int layerSlot = 8, layerIdBase = 50, layerEffectSlot = 11, layerEffectIdBase = 60;
     // The layer the slot list has selected, or -1.
     int selectedLayer() const { const int id=slot.getSelectedId(); return id>=layerIdBase && id<layerIdBase+maxInstrumentLayers ? id-layerIdBase : -1; }
+    // The layer and effect of a selected layer FX row, or {-1, -1}.
+    std::pair<int,int> selectedLayerEffect() const {
+        const int id=slot.getSelectedId()-layerEffectIdBase;
+        return id>=0 && id<maxInstrumentLayers*maxLayerEffects ? std::pair<int,int>{id/maxLayerEffects,id%maxLayerEffects} : std::pair<int,int>{-1,-1};
+    }
+    // The layer a selected layer row or layer FX row belongs to, or -1.
+    int selectedLayerGroup() const { const int layer=selectedLayer(); return layer>=0 ? layer : selectedLayerEffect().first; }
     juce::Button& addLayerButton() noexcept { return addLayer; }
     juce::Button& layerKeysButton() noexcept { return layerKeys; }
     juce::ComboBox& slotList() noexcept { return slot; }
@@ -244,10 +260,16 @@ public:
             slot.addItem("Layer "+juce::String(static_cast<int>(l+1))+" (keys "+juce::MidiMessage::getMidiNoteName(layer.lowKey,true,true,3)+" to "
                          +juce::MidiMessage::getMidiNoteName(layer.highKey,true,true,3)+", level "+juce::String(juce::roundToInt(layer.gain*100.0f))+"%): "
                          +name(layer.instrument)+problem(where,layerSlot+static_cast<int>(l)),layerIdBase+static_cast<int>(l));
+            for(std::size_t e=0;e<layer.effects.size();++e){
+                const int index=static_cast<int>(l)*maxLayerEffects+static_cast<int>(e);
+                slot.addItem("    Layer "+juce::String(static_cast<int>(l+1))+" FX "+juce::String(static_cast<int>(e+1))+": "+name(layer.effects[e])
+                             +problem(where,layerEffectSlot+index),layerEffectIdBase+index);
+            }
         }
         for(std::size_t i=0;i<rack.effects.size();++i)slot.addItem("FX "+juce::String(static_cast<int>(i+1))+": "+name(rack.effects[i])+problem(where,static_cast<int>(i)),static_cast<int>(i+2));
         // A bus has no instrument row, so its first effect is id 2; a kept id of 1 would match no item.
-        const bool keptLayer=s>=layerIdBase && s<layerIdBase+static_cast<int>(layers.size());
+        const bool keptLayer=(s>=layerIdBase && s<layerIdBase+static_cast<int>(layers.size()))
+            || (s>=layerEffectIdBase && slot.indexOfItemId(s)>=0);
         slot.setSelectedId(keptLayer||(s>=(bus?2:1)&&s<=static_cast<int>(rack.effects.size()+1))?s:bus?(rack.effects.empty()?0:2):1,juce::dontSendNotification);
         updateAddButtons();
         trackNames=names; keyBusNames=busNames; keyReturnNames=returnNames;
@@ -464,9 +486,13 @@ private:
     }
     void updateSidechainButton(){
         // A layer is opened, given keys and a level, or removed; it is not bypassed, moved or keyed.
-        const bool layer=selectedLayer()>=0;
-        layerKeys.setVisible(layer); up.setVisible(!layer); down.setVisible(!layer);
+        const bool layerRow=selectedLayer()>=0, layer=selectedLayerGroup()>=0;
+        layerKeys.setVisible(layerRow); up.setVisible(!layerRow); down.setVisible(!layerRow);
+        up.setEnabled(!layer); down.setEnabled(!layer);
         bypass.setEnabled(!layer); presets.setEnabled(!layer);
+        const int group=selectedLayerGroup();
+        addEffect.setTooltip(group>=0?"Add the chosen effect to layer "+juce::String(group+1)+"'s own FX, which only that layer plays through."
+                                     :"Add the chosen effect at the end of this rack's FX.");
         const int index=layer?-1:slot.getSelectedId()-2;
         const bool convolution = index >= 0 && index < static_cast<int>(convolutionSlots.size()) && convolutionSlots[index] != 0;
         impulse.setVisible(convolution);
@@ -490,6 +516,11 @@ private:
         if(const int layer=selectedLayer();layer>=0){
             if(op==0&&onAction)onAction(0,layerSlot+layer);
             else if(op==2&&onRemoveLayer)onRemoveLayer(layer);
+            return;
+        }
+        if(const auto [layer,effect]=selectedLayerEffect();layer>=0){
+            if(op==0&&onAction)onAction(0,layerEffectSlot+layer*maxLayerEffects+effect);
+            else if(op==2&&onRemoveLayerEffect)onRemoveLayerEffect(layer,effect);
             return;
         }
         if(onAction && slot.getSelectedId()>0)onAction(op,slot.getSelectedId()-2);
@@ -538,7 +569,9 @@ private:
         addInstrument.setEnabled(usable && chosen->instrument && destination()<maxSessionTracks);
         addLayer.setEnabled(usable && chosen->instrument && destination()<maxSessionTracks && static_cast<int>(layers.size())<maxInstrumentLayers);
         addLayer.setVisible(destination()<maxSessionTracks);
-        addEffect.setEnabled(usable && !chosen->instrument);
+        const int group=selectedLayerGroup();
+        addEffect.setEnabled(usable && !chosen->instrument
+            && (group<0 || (group<static_cast<int>(layers.size()) && static_cast<int>(layers[static_cast<std::size_t>(group)].effects.size())<maxLayerEffects)));
         mastering.setVisible(destination()==maxSessionTracks);
         reference.setVisible(destination()==maxSessionTracks);
         hearReference.setVisible(destination()==maxSessionTracks);
