@@ -2510,11 +2510,12 @@ static void recordingCommandViewChecks() {
 #include "SongSectionViewTests.h"
 #include "SongChordViewTests.h"
 #include "SongChordDetectViewTests.h"
-
+#include "SongChordFitViewTests.h"
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
     chordDetectViewChecks();
+    chordFitViewChecks();
     sectionViewChecks();
     sectionMoveChecks();
     sectionCopyChecks();

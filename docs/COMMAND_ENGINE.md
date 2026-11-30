@@ -867,6 +867,12 @@ or given twice, fewer than 2 or more than 16 files, two files on one note, and a
 "Sound > Multisample from files..." decodes the chosen files on a worker and runs it, under the Undo name
 "Load multisample".
 
+`SetRackChannelGranular {channel, on, position, grainMs, density, spray}` (index 173, Undo name "Change granular",
+T2-01) sets a sample channel's granular playback: while a note is held, grains of `grainMs` (10 to 500) are read
+`density` times a second (1 to 100) from around `position` (0 to 1 of the sample), each up to half of `spray` (0 to 1
+of the sample) either side at random. Refused: a channel that is not there, a value out of range, and turning it on for
+an instrument channel. Saved in format 42.
+
 `SetRackChannelKeyZone {channel, zone, low, high, root}` gives key zone `zone` (from 0) of a channel with key zones
 new lowest and highest keys and a new root, keeping its file or slice (T2-01 zone editor). Optional `start` and `end`
 (given together, T2-01) set the source frames the zone plays, end exclusive, with `0` and `0` for the whole file; left
