@@ -2,7 +2,7 @@
 #pragma once
 static void moveClipCommandChecks() {
     auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
-    c.pushDocumentToEngine(); c.setClipPattern(0, 0, patternWith(64), false);
+    c.pushDocumentToEngine(); alien::test::setNotes(c, 0, 0, patternWith(64));
     require(c.copyCell(0, 0) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 0}).changed, "move link fixture");
     auto audio = std::make_shared<alien::SessionAudioClip>(); audio->sampleRate = 8000; audio->channels = 1;
     audio->frames = 80; audio->left.assign(80, .2f); audio->buildWaveform();

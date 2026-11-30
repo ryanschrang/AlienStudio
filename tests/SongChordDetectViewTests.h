@@ -12,7 +12,7 @@ static void chordDetectViewChecks() {
     progression.loopSteps = 64;
     const auto hold = [&](double at, std::initializer_list<int> pitches) { for (const int p : pitches) progression.add(p, at, 16); };
     hold(0, {36, 60, 64, 67}); hold(16, {45, 60, 64, 69}); hold(32, {41, 60, 65, 69}); hold(48, {43, 59, 62, 65, 67});
-    rig.controller.setClipPattern(0, 0, progression, false);
+    alien::test::setNotes(rig.controller, 0, 0, progression);
     std::uint32_t region = 0;
     require(alien::test::placeSongClip(rig.controller,0, 0, 0, &region), "place the progression on the Song");
     require(rig.reg(region).start == 0 && rig.reg(region).length == 4 * bar, "the placed region is as long as its four-bar clip");
@@ -49,7 +49,7 @@ static void chordDetectViewChecks() {
     rig.controller.setExternalBusy(false);
 
     // An empty clip says why nothing happened.
-    rig.controller.setClipPattern(0, 0, PianoRollPattern{}, false);
+    alien::test::setNotes(rig.controller, 0, 0, PianoRollPattern{});
     rig.view.refresh();
     require(!rig.c.detectChords(region) && rig.messages.back().contains("no notes"), "an empty clip has no chords to detect");
 }

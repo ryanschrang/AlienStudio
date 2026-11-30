@@ -11,7 +11,7 @@ static void songPasteCommandChecks() {
     const auto bar = tl::ticksPerBar;
     const auto& song = c.timeline();
     const auto& d = c.document();
-    c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     std::uint32_t a = 0, other = 0;
     // Only a shared placement can be made unique, so the cell is placed twice.
     require(alien::test::placeSongClip(c,0, 0, 0, &a) && alien::test::placeSongClip(c,0, 0, 8 * bar, &other) && alien::command::CommandEngine(c).execute(alien::command::MakeSongClipUnique{a}).changed, "a placement clip to copy");

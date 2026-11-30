@@ -33,7 +33,7 @@ static void songPlacementCommandChecks() {
     }
 
     // A MIDI cell placed twice: one placement gets a placement clip, and the other keeps the cell.
-    c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     std::uint32_t a = 0, b = 0;
     require(alien::test::placeSongClip(c,0, 0, 0, &a) && alien::test::placeSongClip(c,0, 0, 8 * bar, &b), "fixture: a cell placed twice");
     const auto shared = c.document();

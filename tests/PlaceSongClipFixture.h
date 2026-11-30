@@ -13,6 +13,14 @@ inline bool placeSongClip(ProjectController& controller, int row, int source, st
     if (placed) *placed = song_clip::placedClip(controller.document(),before,controller.timeline(),row,source,start);
     return true;
 }
+// A Session clip's notes, as the Piano Roll writes them.
+inline command::Command notes(int track, int scene, const PianoRollPattern& pattern) {
+    return command::SetClipNotes{track, scene, std::make_shared<const PianoRollPattern>(pattern)};
+}
+// Writes a Session clip's notes through SetClipNotes as one Undo step; true when accepted (a no-op included).
+inline bool setNotes(ProjectController& controller, int track, int scene, const PianoRollPattern& pattern, const juce::String& label = "Edit notes") {
+    return command::CommandEngine(controller).batch({notes(track, scene, pattern)}, label).ok;
+}
 // A whole-bar placement (the old Timeline::placeBars fixture shape) through the same command.
 inline bool placeSongBars(ProjectController& controller, int row, int source, int startBar, int bars,
                           std::uint32_t* placed = nullptr) {

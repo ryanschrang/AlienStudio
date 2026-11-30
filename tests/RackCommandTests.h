@@ -2,7 +2,7 @@
 #pragma once
 static void rackCommandChecks() {
     auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
-    c.pushDocumentToEngine(); c.setClipPattern(0,0,patternWith(60),false); require(c.copyCell(0,0), "rack command clipboard fixture");
+    c.pushDocumentToEngine(); alien::test::setNotes(c, 0,0,patternWith(60)); require(c.copyCell(0,0), "rack command clipboard fixture");
     c.markAsNewBaseline(); const auto before = c.document(); const auto history = historyOf(c);
     const auto created = commands.preview(cmd::CreateRackPattern{});
     require(created.ok && created.after.channelRack.patternCount == before.channelRack.patternCount + 1

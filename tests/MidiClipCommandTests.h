@@ -20,9 +20,9 @@ static void midiClipCommandChecks() {
     require(c.copyCell(0,0) && alien::command::CommandEngine(c).execute(alien::command::PasteClip{3, 3}).changed && c.document().cellClip(3,3)
         && c.document().linkOf(3,3)!=c.document().linkOf(0,0),"existing clipboard paste preserves explicitly empty MIDI clips as independent copies");
     require(c.undo() && !c.document().cellClip(3,3),"empty clipboard paste remains one undo step");
-    c.setClipPattern(0,0,patternWith(60),false);c.commit("Source notes");
+    alien::test::setNotes(c, 0,0,patternWith(60), "Source notes");
     require(commands.execute(cmd::DuplicateClip{0,0,2,1}).changed,"duplicate populated MIDI clip");
-    c.setClipPattern(2,1,patternWith(77),false);c.commit("Copy notes");
+    alien::test::setNotes(c, 2,1,patternWith(77), "Copy notes");
     require(c.document().clip(0,0).notes().notes[0].pitch==60 && c.document().clip(2,1).notes().notes[0].pitch==77,"editing duplicate leaves source unchanged");
     require(c.copyCell(0,0) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 2}).changed,"linked fixture");c.markAsNewBaseline();
     const auto linked=c.document();engine->activePianoRollClip[1].store(2);engine->requestedPianoRollClip[1].store(2);engine->playing.store(true);
@@ -31,7 +31,7 @@ static void midiClipCommandChecks() {
     require(engine->playing.load() && engine->activePianoRollClip[1].load()==2 && engine->requestedPianoRollClip[1].load()==2,"independence preserves transport and queued playback");
     require(c.undo() && alien::sameContent(c.document(),linked) && !c.canUndo(),"one undo restores clip sharing");
     require(c.redo(),"redo independence");
-    c.setClipPattern(1,2,patternWith(79),false);c.commit("Independent edit");
+    alien::test::setNotes(c, 1,2,patternWith(79), "Independent edit");
     require(c.document().clip(0,0).notes().notes[0].pitch==60,"unique clip edits do not modify its former link");
     require(c.undo(),"prepare no-op redo fixture");const auto noOpHistory=historyOf(c);
     require(commands.execute(cmd::MakeClipUnique{1,2}).ok && !commands.preview(cmd::MakeClipUnique{1,2}).changed
