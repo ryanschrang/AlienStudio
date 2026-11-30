@@ -24,9 +24,16 @@ public:
         for (auto* c:std::array<juce::Component*,16>{&target,&browser,&slot,&liveInput,&scan,&cancelScan,&addInstrument,&addEffect,&open,&bypass,&sidechain,&impulse,&up,&down,&remove,&status}) addAndMakeVisible(c);
         impulse.setVisible(false);
         cancelScan.setVisible(false);
+        // Instrument racks part 2 (T2-02): add the chosen instrument as a layer on the track, and set a layer's keys and level.
+        addAndMakeVisible(addLayer); addLayer.setButtonText("Add as layer"); addLayer.setName("Add instrument layer");
+        addLayer.setTooltip("Add the chosen instrument as a layer on this track: it plays the notes in its key range along with the track's instrument, before the FX. A track has up to three layers.");
+        addLayer.onClick=[this]{if(onAddLayer)onAddLayer(browser.selectedChoice());};
+        addChildComponent(layerKeys); layerKeys.setButtonText("Layer keys..."); layerKeys.setName("Layer keys and level");
+        layerKeys.setTooltip("Choose which keys this layer plays and how loud it is. One Undo step.");
+        layerKeys.onClick=[this]{editLayer();};
         addAndMakeVisible(presets); presets.setButtonText("Presets..."); presets.setName("Plugin presets");
         presets.setTooltip("Browse and load the selected VST3 plugin's presets: its programs and .vstpreset files.");
-        presets.onClick=[this]{if(onPresets && slot.getSelectedId()>0)onPresets(slot.getSelectedId()-2);};
+        presets.onClick=[this]{if(onPresets && slot.getSelectedId()>0 && selectedLayer()<0)onPresets(slot.getSelectedId()-2);};
         // RACK-01: save the shown rack's effects and macros to a file, or load one in their place.
         addAndMakeVisible(rackPreset); rackPreset.setButtonText("Rack preset..."); rackPreset.setName("FX rack preset");
         rackPreset.setTooltip("Save this rack's effects and its eight macros as a preset file, or load one in their place. The instrument stays; loading is one Undo step.");
@@ -126,6 +133,22 @@ public:
         liveInput.setSelectedId(rackChosen?liveRackBase+selectedRack:selected>=0 && selected<names.size()?selected+2:1,juce::dontSendNotification);
     }
     std::function<void(bool,int)> onAdd;
+    // Instrument layers (T2-02): add the browser's choice as a layer; remove a layer; set a layer's keys and level
+    // (layer, lowest key, highest key, level 0 to 4).
+    std::function<void(int)> onAddLayer;
+    std::function<void(int)> onRemoveLayer;
+    std::function<void(int,int,int,double)> onLayerSettings;
+    // Tests replace the dialog: they get the layer, its keys and level, and what to call with new ones.
+    std::function<void(int,const InstrumentLayer&,std::function<void(int,int,double)>)> layerPrompt;
+    // The open editor is asked for layer `l` as slot layerSlot + l (PluginRuntime::layerSlotBase).
+    static constexpr int layerSlot = 8, layerIdBase = 50;
+    // The layer the slot list has selected, or -1.
+    int selectedLayer() const { const int id=slot.getSelectedId(); return id>=layerIdBase && id<layerIdBase+maxInstrumentLayers ? id-layerIdBase : -1; }
+    juce::Button& addLayerButton() noexcept { return addLayer; }
+    juce::Button& layerKeysButton() noexcept { return layerKeys; }
+    juce::ComboBox& slotList() noexcept { return slot; }
+    // A layer's row: its number, keys, level and plugin.
+    static juce::String layerKeyName(int key) { return juce::MidiMessage::getMidiNoteName(key,true,true,3)+" ("+juce::String(key)+")"; }
     std::function<void()> onMasteringChain;   // T2-03: add the gentle mastering chain to Master FX
     std::function<void()> onMasteringAssistant;   // FINISH-02: analyse the mix and add a chain set from it
     juce::Component& masteringChainButton() noexcept { return mastering; }
@@ -192,9 +215,17 @@ public:
         // The master and the returns are effects only: no instrument row.
         const bool bus=where>=maxSessionTracks;
         if(!bus)slot.addItem("Instrument: "+name(rack.instrument)+problem(where,-1),1);
+        layers=bus?std::vector<InstrumentLayer>{}:rack.layers;
+        for(std::size_t l=0;l<layers.size();++l){
+            const auto& layer=layers[l];
+            slot.addItem("Layer "+juce::String(static_cast<int>(l+1))+" (keys "+juce::MidiMessage::getMidiNoteName(layer.lowKey,true,true,3)+" to "
+                         +juce::MidiMessage::getMidiNoteName(layer.highKey,true,true,3)+", level "+juce::String(juce::roundToInt(layer.gain*100.0f))+"%): "
+                         +name(layer.instrument)+problem(where,layerSlot+static_cast<int>(l)),layerIdBase+static_cast<int>(l));
+        }
         for(std::size_t i=0;i<rack.effects.size();++i)slot.addItem("FX "+juce::String(static_cast<int>(i+1))+": "+name(rack.effects[i])+problem(where,static_cast<int>(i)),static_cast<int>(i+2));
         // A bus has no instrument row, so its first effect is id 2; a kept id of 1 would match no item.
-        slot.setSelectedId(s>=(bus?2:1)&&s<=static_cast<int>(rack.effects.size()+1)?s:bus?(rack.effects.empty()?0:2):1,juce::dontSendNotification);
+        const bool keptLayer=s>=layerIdBase && s<layerIdBase+static_cast<int>(layers.size());
+        slot.setSelectedId(keptLayer||(s>=(bus?2:1)&&s<=static_cast<int>(rack.effects.size()+1))?s:bus?(rack.effects.empty()?0:2):1,juce::dontSendNotification);
         updateAddButtons();
         trackNames=names; keyBusNames=busNames; keyReturnNames=returnNames;
         keyOf.clear(); for(const auto& effect:rack.effects) keyOf.push_back({effect.sidechainFrom,effect.sidechain});
@@ -337,12 +368,14 @@ public:
         if(!beside){r.removeFromTop(12);browser.setBounds(r.removeFromTop(juce::jmax(120,r.getHeight()-belowStackedBrowser)));}
         r.removeFromTop(12);row=r.removeFromTop(32);
         addInstrument.setBounds(row.removeFromLeft(150));row.removeFromLeft(10);addEffect.setBounds(row.removeFromLeft(120));
+        row.removeFromLeft(10);addLayer.setBounds(destination()<maxSessionTracks?row.removeFromLeft(130):juce::Rectangle<int>{});
         row.removeFromLeft(10);mastering.setBounds(row.removeFromLeft(170));row.removeFromLeft(6);assistant.setBounds(row.removeFromLeft(150));
         row.removeFromLeft(6);masteringTarget.setBounds(row.removeFromLeft(juce::jmin(260,juce::jmax(150,row.getWidth()))));
         r.removeFromTop(20);row=r.removeFromTop(30);presets.setBounds(row.removeFromRight(118));row.removeFromRight(8);slot.setBounds(row);
         r.removeFromTop(12);row=r.removeFromTop(32);
         for(auto* b:{&open,&bypass,&sidechain,&up,&down,&remove}){b->setBounds(row.removeFromLeft(118));row.removeFromLeft(8);}
         impulse.setBounds(sidechain.getBounds());
+        layerKeys.setBounds(up.getBounds());
         r.removeFromTop(14);row=r.removeFromTop(macroRowHeight);
         rackPreset.setBounds(row.removeFromRight(112).withSizeKeepingCentre(112,28));row.removeFromRight(6);
         const int macroWidth=juce::jmin(92,row.getWidth()/rackMacroCount);
@@ -401,7 +434,11 @@ private:
         return text;
     }
     void updateSidechainButton(){
-        const int index=slot.getSelectedId()-2;
+        // A layer is opened, given keys and a level, or removed; it is not bypassed, moved or keyed.
+        const bool layer=selectedLayer()>=0;
+        layerKeys.setVisible(layer); up.setVisible(!layer); down.setVisible(!layer);
+        bypass.setEnabled(!layer); presets.setEnabled(!layer);
+        const int index=layer?-1:slot.getSelectedId()-2;
         const bool convolution = index >= 0 && index < static_cast<int>(convolutionSlots.size()) && convolutionSlots[index] != 0;
         impulse.setVisible(convolution);
         sidechain.setVisible(!convolution);
@@ -420,12 +457,58 @@ private:
                 safe->onImpulseResponse(index, instance, choice == 2);
         });
     }
-    void action(int op){if(onAction && slot.getSelectedId()>0)onAction(op,slot.getSelectedId()-2);}
+    void action(int op){
+        if(const int layer=selectedLayer();layer>=0){
+            if(op==0&&onAction)onAction(0,layerSlot+layer);
+            else if(op==2&&onRemoveLayer)onRemoveLayer(layer);
+            return;
+        }
+        if(onAction && slot.getSelectedId()>0)onAction(op,slot.getSelectedId()-2);
+    }
+public:
+    // Opens the keys-and-level dialog for the selected layer (Layer keys...). Keys are MIDI notes 0 to 127; the level
+    // is a percentage, 0 to 400 (+12 dB). Invalid input says why and changes nothing.
+    void editLayer(){
+        const int layer=selectedLayer();
+        if(layer<0||layer>=static_cast<int>(layers.size()))return;
+        juce::Component::SafePointer<PluginPanel> safe(this);
+        auto apply=[safe,layer](int low,int high,double gain){
+            if(!safe)return;
+            if(low<0||high>127||low>high){safe->setStatus("A layer plays MIDI notes 0 to 127, its lowest key first.");return;}
+            if(!(gain>=0.0&&gain<=InstrumentLayer::maxGain)){safe->setStatus("A layer's level is from 0 to 400%.");return;}
+            if(safe->onLayerSettings)safe->onLayerSettings(layer,low,high,gain);
+        };
+        const auto& current=layers[static_cast<std::size_t>(layer)];
+        if(layerPrompt){layerPrompt(layer,current,apply);return;}
+        auto* dialog=new juce::AlertWindow("Layer "+juce::String(layer+1)+" keys and level",
+            "Which MIDI notes this layer plays (0 to 127; middle C is 60) and its level (100% is as loud as it plays alone).",
+            juce::MessageBoxIconType::NoIcon,this);
+        dialog->addTextEditor("low",juce::String(current.lowKey),"Lowest key");
+        dialog->addTextEditor("high",juce::String(current.highKey),"Highest key");
+        dialog->addTextEditor("level",juce::String(juce::roundToInt(current.gain*100.0f)),"Level (%)");
+        dialog->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<juce::AlertWindow> window(dialog);
+        dialog->enterModalState(true,juce::ModalCallbackFunction::create([window,apply](int result){
+            if(result!=1||!window)return;
+            const auto whole=[&](const char* field,int& out){
+                const auto text=window->getTextEditorContents(field).trim();
+                if(text.isEmpty()||!text.containsOnly("0123456789"))return false;
+                out=text.getIntValue(); return true;
+            };
+            int low=0,high=0,level=0;
+            if(!whole("low",low)||!whole("high",high)||!whole("level",level)){apply(-1,-1,1.0);return;}
+            apply(low,high,level/100.0);
+        }),true);
+    }
+private:
     // Use instrument takes an instrument on a track; Add FX takes an effect anywhere. A blocked plugin takes neither.
     void updateAddButtons(){
         const auto* chosen=browser.selected();
         const bool usable=chosen!=nullptr && !chosen->blocked;
         addInstrument.setEnabled(usable && chosen->instrument && destination()<maxSessionTracks);
+        addLayer.setEnabled(usable && chosen->instrument && destination()<maxSessionTracks && static_cast<int>(layers.size())<maxInstrumentLayers);
+        addLayer.setVisible(destination()<maxSessionTracks);
         addEffect.setEnabled(usable && !chosen->instrument);
         mastering.setVisible(destination()==maxSessionTracks);
         assistant.setVisible(destination()==maxSessionTracks);
@@ -437,6 +520,8 @@ private:
     static constexpr int macroRowHeight=86;
     static constexpr int belowStackedBrowser=12+32+20+30+12+32+14+macroRowHeight+16+72;
     juce::ComboBox target,slot,liveInput,masteringTarget;
+    juce::TextButton addLayer,layerKeys;
+    std::vector<InstrumentLayer> layers;   // the shown track's layers
     PluginBrowser browser;
     juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset;
     std::vector<std::uint64_t> convolutionSlots;
