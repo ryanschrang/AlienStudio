@@ -47,11 +47,9 @@ implementation gap was established in those rows by this source audit.
    current state. Failed preparation leaves the live sound and document intact;
    successful choices have one preset Undo/Redo step. Plugin-owned controls and
    save-time capture remain lifecycle operations. Native qualification is pending.
-3. **Retire public generic edit fallbacks.** `editRack` and `editTimeline` have no
-   production UI callers, but remain generic mutation/commit APIs used by tests;
-   `setClipPattern` remains startup/fixture setup. Migrate valid edit fixtures to
-   the existing named commands, keep invalid snapshot setup explicit, and remove
-   the obsolete public routes without losing their regression coverage.
+3. **Retire public generic edit fallbacks.** The controller rack edit API is retired.
+   Common timeline fixtures now use named commands. Remaining timeline fixtures
+   still need migration before the generic timeline API can be removed.
 4. **Close cross-family runtime acceptance.** Verify dirty-state capture and an
    accepted device load failure alongside another family, with one-step Undo/Redo;
    late document refusal must preserve redo and precede capture/rebuild. Existing

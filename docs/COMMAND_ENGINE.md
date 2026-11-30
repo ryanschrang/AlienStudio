@@ -501,7 +501,10 @@ never creates or calls a plugin, and checks only the saved description.
 The Plugins page's Add, Bypass, Remove and Move buttons and the browser's double click run
 these commands. `CommandEngine::executeWithPlugins` gives them and the sidechain menu one
 host flow: refuse first, capture live plugin state only for an edit that changes something,
-execute, then rebuild the racks. Undo rebuilds them through `onDocumentRestored`. Live
+execute, then rebuild the racks. Undo rebuilds them through `onDocumentRestored`. `CommandEngine::batchWithPlugins` does the same for a batch
+that mixes plugin edits with other families (T1-02): it predicts the whole batch, captures once, runs it as one Undo
+step and rebuilds once, and a late refusal anywhere in it captures and rebuilds nothing; the mastering chain and FX rack
+presets use it. Live
 settings captured first form their own "Change plugins" step when they differ from the
 saved ones, as they did before, so one Undo reverts the edit and leaves those settings. A
 script running these commands directly has no capture or rebuild step. A lane automating a
@@ -1088,3 +1091,20 @@ identity resolution and loop-pass capacity. `SongRecordingTests` exercises the r
 recording completion adapter, missing-route refusal and retained WAV recovery, in
 addition to its existing multitrack, punch, latency and loop recording checks.
 Physical Windows input devices and listening remain manual acceptance checks.
+
+## Retired generic Channel Rack edit route
+
+The public `ProjectController::editRack` callback/commit API and its private
+plugin-instance repair helpers are removed. It had no production callers.
+Rack, controller, view, media and capacity fixtures now submit the same named
+commands as the application, using batches where an edit spans several fields.
+The migrated tests retain grouped history, no-op/refusal behavior, playback and
+immutable publication, independent pattern bindings and sample lifetime checks.
+
+Offline file references are explicit test document snapshots, rather than user edits or a replacement generic mutation helper.
+Busy and late-invalid rack batches are checked for unchanged content, redo,
+dirty state, history/host notifications and no engine publication. No project
+format, CMake or audio callback change. Generic `editTimeline` retirement and
+cross-family host failure acceptance remain separate work; CMD-01 stays partial.
+
+Timeline fixture migration has started. Common loop, length, clip and warp edits now use named commands. Remaining fixtures still use the generic timeline route.

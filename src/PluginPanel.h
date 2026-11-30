@@ -1,5 +1,6 @@
 #pragma once
 #include "MasteringTargets.h"
+#include <charconv>
 #include "PluginBrowser.h"
 #include "PluginState.h"
 #include "SessionCapacity.h"
@@ -43,6 +44,16 @@ public:
             const auto& t=alien::mastering::targets[i];
             masteringTarget.addItem(juce::String(t.name)+" ("+juce::String(t.lufs,0)+" LUFS)",static_cast<int>(i)+1);
         }
+        masteringTarget.addItem("Custom loudness...", editMasteringTargetId);
+        masteringTarget.onChange = [this] {
+            const int selected = masteringTarget.getSelectedId();
+            if (selected == editMasteringTargetId) {
+                masteringTarget.setSelectedId(selectedMasteringTargetId, juce::dontSendNotification);
+                editMasteringLoudness();
+            } else if (selected > 0) {
+                selectedMasteringTargetId = selected;
+            }
+        };
         masteringTarget.setSelectedId(1,juce::dontSendNotification);
         masteringTarget.setTooltip("What Analyse and master leans toward: the loudness the limiter's gain aims for and the broad tonal balance the EQ moves toward. These are starting points, not measured genre curves.");
         scan.setButtonText("Scan VST3..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
@@ -120,7 +131,12 @@ public:
     juce::Component& masteringChainButton() noexcept { return mastering; }
     juce::Component& masteringAssistantButton() noexcept { return assistant; }
     // The chosen assistant target, an index into alien::mastering::targets.
-    int masteringTargetIndex() const noexcept { return juce::jmax(0,masteringTarget.getSelectedId()-1); }
+    alien::mastering::Target masteringAnalysisTarget() const {
+        const int selected = masteringTarget.getSelectedId();
+        const int targetId = selected == editMasteringTargetId ? selectedMasteringTargetId : selected;
+        return targetId == customMasteringTargetId
+            ? customMasteringTarget : alien::mastering::targetAt(targetId - 1);
+    }
     // Whether a scanned plugin is blocked after crashing while hosted (T1-09); the browser marks it and it cannot be added.
     std::function<bool(const juce::PluginDescription&)> isBlocked;
     PluginBrowser& pluginBrowser() noexcept { return browser; }
@@ -338,6 +354,45 @@ public:
         r.removeFromTop(16);status.setBounds(r.removeFromTop(110));
     }
 private:
+    static constexpr int customMasteringTargetId = 100;
+    static constexpr int editMasteringTargetId = 101;
+    int selectedMasteringTargetId = 1;
+    bool hasCustomMasteringTarget = false;
+    alien::mastering::Target customMasteringTarget = alien::mastering::targets.front();
+
+    void editMasteringLoudness() {
+        auto* dialog = new juce::AlertWindow("Custom mastering loudness",
+            "Enter a target between -30 and -6 LUFS. The current tonal balance is kept.",
+            juce::MessageBoxIconType::NoIcon, this);
+        const auto balance = masteringAnalysisTarget();
+        dialog->addTextEditor("lufs", juce::String(balance.lufs, 1), "Integrated LUFS");
+        dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<PluginPanel> panel(this);
+        juce::Component::SafePointer<juce::AlertWindow> window(dialog);
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([panel, window, balance](int result) {
+            if (result != 1 || !panel || !window) return;
+            const auto input = window->getTextEditorContents("lufs").trim().toStdString();
+            double lufs{};
+            const auto parsed = std::from_chars(input.data(), input.data() + input.size(), lufs);
+            if (parsed.ec != std::errc{} || parsed.ptr != input.data() + input.size()
+                || !std::isfinite(lufs) || lufs < -30.0 || lufs > -6.0) {
+                panel->setStatus("Enter a loudness target between -30 and -6 LUFS.");
+                return;
+            }
+            panel->customMasteringTarget = {"Custom loudness", lufs, balance.tiltDbPerOctave, balance.lowDb};
+            const auto label = "Custom (" + juce::String(lufs, 2) + " LUFS)";
+            auto& chooser = panel->masteringTarget;
+            if (!panel->hasCustomMasteringTarget)
+                chooser.addItem(label, customMasteringTargetId);
+            else
+                chooser.changeItemText(customMasteringTargetId, label);
+            panel->hasCustomMasteringTarget = true;
+            panel->selectedMasteringTargetId = customMasteringTargetId;
+            chooser.setSelectedId(customMasteringTargetId, juce::dontSendNotification);
+        }), true);
+    }
+
     juce::String problem(int where,int index) const{if(!health)return {};const auto text=health(where,index);return text.isEmpty()?juce::String():"  ["+text+"]";}
     juce::String name(const PluginState& p) const {
         auto xml=juce::parseXML(p.descriptionXml);

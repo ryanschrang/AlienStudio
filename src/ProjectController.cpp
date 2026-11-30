@@ -1729,23 +1729,6 @@ std::array<const SessionAudioClip*, rack::maxChannels> ProjectController::rackCl
     return clips;
 }
 
-bool ProjectController::editRack(const juce::String& label, const std::function<bool(rack::Project&)>& edit, const juce::String& coalesceKey) {
-    if (busy) return false; // Refuse before invoking a caller-owned mutation callback.
-    auto next = doc.channelRack;
-    if (!edit(next)) return false;
-    freshPluginInstances(next);
-    if (!next.valid() || next == doc.channelRack) return false;
-    for(int c=0;c<next.channelCount;++c)if(isTrackFrozen(next.channels[static_cast<std::size_t>(c)].output))return false;
-    const bool content = !next.sameContent(doc.channelRack);
-    const bool fewerPatterns = next.patternCount < doc.channelRack.patternCount;
-    if (!doc.setRack(std::move(next))) return false;   // the library takes the new content
-    if (fewerPatterns) doc.timeline.prune(doc.trackCount(), doc.sceneCount(), doc.channelRack.patternCount);
-    pushRackToEngine();
-    if (content) commit(label, -1, -1, coalesceKey);
-    notifyRackPlugins();
-    return true;
-}
-
 juce::String ProjectController::rackSliceRefusal(const rack_channel::Edit& e) const {
     const bool keys = e.kind == rack_channel::Kind::keys && !e.bounds.empty();
     if ((e.kind != rack_channel::Kind::slice && !keys) || !doc.channelRack.validChannel(e.channel)) return {};
@@ -2040,21 +2023,6 @@ std::shared_ptr<const SessionAudioClip> ProjectController::rackRangeAsset(const 
     rackSliceViews[key] = view;
     retainedSliceViews.push_back(view);   // a replaced view may still be playing
     return view;
-}
-
-std::uint64_t ProjectController::freshInstanceId() {
-    std::uint64_t id = 0;
-    while (id == 0) id = static_cast<std::uint64_t>(juce::Random::getSystemRandom().nextInt64());
-    return id;
-}
-
-void ProjectController::freshPluginInstances(rack::Project& p) {
-    for (int c = 0; c < p.channelCount; ++c) {
-        const auto& info = p.info[static_cast<std::size_t>(c)];
-        if (!info.hasPlugin()) continue;
-        for (int d = 0; d < c; ++d)
-            if (p.info[static_cast<std::size_t>(d)].pluginInstance() == info.pluginInstance()) { p.renewPluginInstance(c, freshInstanceId()); break; }
-    }
 }
 
 void ProjectController::notifyRackPlugins() {

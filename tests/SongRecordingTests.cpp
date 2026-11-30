@@ -487,7 +487,7 @@ void controllerTests(const juce::File& root) {
         auto settings = c.document().recording;
         settings.countInBars = 0; settings.punch = true;
         alien::command::CommandEngine(c).execute(alien::command::SetRecordSettings{settings}, "recordSettings");
-        require(c.editTimeline("Loop", [](alien::timeline::Timeline& t) { return t.setLoop(3840, 7680); }), "fixture: a loop range");
+        require(alien::command::CommandEngine(c).batch({alien::command::SetSongLoop{3840, 7680, c.timeline().loopEnabled}}, "Loop").changed, "fixture: a loop range");
         rig.render(256);
         rig.arm(1);
         rig.engine.timelineSeek.store(1920);
@@ -556,7 +556,7 @@ void controllerTests(const juce::File& root) {
         auto settings = c.document().recording;
         settings.countInBars = 0; settings.audioLatencyOffsetMs = 10;
         alien::command::CommandEngine(c).execute(alien::command::SetRecordSettings{settings}, "recordSettings");
-        require(c.editTimeline("Loop", [](alien::timeline::Timeline& t) { return t.setLoop(0, 3840) && t.setLoopEnabled(true); }), "fixture: loop a bar");
+        require(alien::command::CommandEngine(c).batch({alien::command::SetSongLoop{0, 3840, true}}, "Loop").changed, "fixture: loop a bar");
         rig.render(256);
         rig.arm(0);
         const auto takesBefore = c.timeline().takes.size();

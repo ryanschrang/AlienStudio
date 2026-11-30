@@ -51,6 +51,17 @@ remains the explicit final route-cleanup work promised by this audit.
    cover a runtime load failure as status after an accepted document edit, and verify
    late document refusal does not capture/rebuild plugins or destroy redo. Existing
    standalone fault/host tests do not by themselves establish that transaction contract.
+   **Delivered (code and tests):** `CommandEngine::batchWithPlugins` is the batch form of
+   `executeWithPlugins`. The whole batch is predicted first; live plugin state is captured once,
+   only for a batch that will be accepted and changes something, and the racks are rebuilt once,
+   only after it did. The mastering chain and FX rack presets now use it instead of their own copies.
+   `CrossFamilyPluginTests.h` (in CommandEngineTests) combines a device insert with track volume,
+   output routing, a Session clip and a macro mapping in one Undo step; checks that a late refusal,
+   and a device refused first, capture and rebuild nothing and keep the document, history, Redo and
+   live routing; that a no-op batch touches no plugins; that busy and count-in refuse before
+   capturing; and that a plugin load failure during the rebuild is status while the accepted edit
+   stays and one Undo removes it. The load failure is the host's callback in the test, not a real
+   VST3 failing; PluginRuntimeTests and the fault guard cover real host failures on their own.
 
 The audit found a concrete interim safety defect: `editRack` invoked its callback and
 could mutate/history-commit while the project was busy. The new `RackProjectTests`
@@ -366,3 +377,20 @@ program mutation failure. PluginEndToEndTests uses the real test VST3 for file
 preparation, restored output, invalid files and isolated preparation crashes.
 Physical Windows interaction, listening and commercial plugin compatibility
 remain separate acceptance checks.
+
+## Retired generic Channel Rack edit route
+
+The public `ProjectController::editRack` callback/commit API and its private
+plugin-instance repair helpers are removed. It had no production callers.
+Rack, controller, view, media and capacity fixtures now submit the same named
+commands as the application, using batches where an edit spans several fields.
+The migrated tests retain grouped history, no-op/refusal behavior, playback and
+immutable publication, independent pattern bindings and sample lifetime checks.
+
+Offline file references are explicit test document snapshots, rather than user edits or a replacement generic mutation helper.
+Busy and late-invalid rack batches are checked for unchanged content, redo,
+dirty state, history/host notifications and no engine publication. No project
+format, CMake or audio callback change. Generic `editTimeline` retirement and
+cross-family host failure acceptance remain separate work; CMD-01 stays partial.
+
+Timeline fixture migration has started. Common loop, length, clip and warp edits now use named commands. Remaining fixtures still use the generic timeline route.
