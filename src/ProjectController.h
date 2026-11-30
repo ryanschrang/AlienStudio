@@ -596,7 +596,8 @@ public:
     // Live side of the rack step and pattern commands. CommandEngine owns the history entry.
     bool applyRackPatternCommand(const rack_pattern::Edit& e);
     // Live side of LoadRackSample. The file's decoded audio becomes available as the channel starts naming it.
-    bool applyRackSampleCommand(const rack_channel::Edit& e, const std::shared_ptr<SessionAudioClip>& clip);
+    juce::String sharedRackSampleRefusal(const juce::String& path, const std::shared_ptr<const SessionAudioClip>& clip) const;
+    bool applyRackSampleCommand(const rack_channel::Edit& e, const std::shared_ptr<const SessionAudioClip>& clip, bool share = false);
     // Live side of LoadRackMultisample (T2-01): `clips` are the decoded `e.files`, in the same order.
     bool applyRackMultisampleCommand(const rack_channel::Edit& e, const std::vector<std::shared_ptr<SessionAudioClip>>& clips);
     // A new decode of a file the channel already names: no edit and no Undo step, but it is what plays from now on.
@@ -677,7 +678,7 @@ private:
     std::uint64_t notifiedRackPlugins{1469598103934665603ull};
     // Hands the engine the rack and sound for each channel only when they changed.
     void pushRackToEngine();
-    bool retain(const std::shared_ptr<SessionAudioClip>& clip);
+    bool retain(const std::shared_ptr<const SessionAudioClip>& clip);
     // T1-04 D5. Opening a project used to keep the audio of the one it replaced for the controller's
     // lifetime, so every open over an open project grew memory until maxSessionAudioBytes refused the next.
     // Called once the new project, its history and its published Song are in place: a clip that only

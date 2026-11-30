@@ -193,7 +193,7 @@ struct PasteRackSteps { int pattern{-1}, channel{-1}; std::shared_ptr<const rack
 // Edits that carry their content as data, so like PasteRackSteps none has a script form.
 struct SetRackChannelNotes { int pattern{-1}, channel{-1}; std::shared_ptr<const PianoRollPattern> notes; };
 struct ImportRackGroove { std::shared_ptr<const midi_import::ImportedClip> groove; juce::String name; };
-struct LoadRackSample { int channel{-1}; juce::String path, name; std::shared_ptr<SessionAudioClip> clip; };
+struct LoadRackSample { int channel{-1}; juce::String path, name; std::shared_ptr<const SessionAudioClip> clip; bool share{}; };
 // A multisample (T2-01): several decoded files on one channel's keys, laid out by rack_channel::multisampleLayout
 // (each file on the note its name says, the keys between split halfway; or one key each from C4 when a name says
 // none). `clips` are the decoded `paths`, in the same order.
@@ -2100,7 +2100,11 @@ public:
         std::size_t audioBytes = 0;
         for (const auto& command : commands)
             if (const auto* c = std::get_if<ImportClipAudio>(&command)) audioBytes += c->prepared->decoded.clip->decodedBytes();
-            else if (const auto* s = std::get_if<LoadRackSample>(&command)) audioBytes += s->clip->decodedBytes();
+            else if (const auto* s = std::get_if<LoadRackSample>(&command)) {
+                if (s->share) {
+                    if (const auto why = controller.sharedRackSampleRefusal(s->path, s->clip); why.isNotEmpty()) return refused(why);
+                } else audioBytes += s->clip->decodedBytes();
+            }
             else if (const auto* m = std::get_if<LoadRackMultisample>(&command)) { for (const auto& clip : m->clips) audioBytes += clip->decodedBytes(); }
             else if (const auto* k = std::get_if<LoadDrumSample>(&command)) audioBytes += k->clip->decodedBytes();
             else if (const auto* a = std::get_if<ImportSongAudio>(&command)) audioBytes += a->request.clip->decodedBytes();
@@ -2197,7 +2201,7 @@ private:
         if (const auto edit = songEdit(command)) return controller.applySongCommand(*edit);
         if (const auto edit = songClipEdit(command)) return controller.applySongClipCommand(*edit);
         if (const auto edit = automationEdit(command)) return controller.applyAutomationCommand(*edit);
-        if (const auto* c = std::get_if<LoadRackSample>(&command)) return controller.applyRackSampleCommand(*rackChannelEdit(command), c->clip);
+        if (const auto* c = std::get_if<LoadRackSample>(&command)) return controller.applyRackSampleCommand(*rackChannelEdit(command), c->clip, c->share);
         if (const auto* c = std::get_if<LoadRackMultisample>(&command)) return controller.applyRackMultisampleCommand(*rackChannelEdit(command), c->clips);
         if (const auto edit = rackChannelEdit(command)) return controller.applyRackChannelCommand(*edit);
         if (const auto edit = rackPatternEdit(command)) return controller.applyRackPatternCommand(*edit);
