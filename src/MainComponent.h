@@ -179,6 +179,9 @@ public:
         };
         pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
         pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
+        pluginPanel.onReferenceMenu = [this] { showReferenceMenu(); };
+        pluginPanel.onMasteringTargetChanged = [this] { if (referenceAudio) publishReference(); };
+        pluginPanel.onReferenceListen = [this](bool on) { engine.referenceListening.store(on && referenceAudio != nullptr); updateReferenceControls(); };
         pluginPanel.onRackPreset = [this] { showRackPresetMenu(); };
         pluginPanel.onPresets = [this](int slot) { showPluginPresets(slot); };
         pluginPanel.onMacroValue = [this](int macro, double value, const juce::String& gesture) { setMacro(macro, value, gesture); };
@@ -2029,6 +2032,74 @@ private:
         exportWav(file,0,-1,false,true);
     }
     alien::mastering::Target masteringTarget=alien::mastering::targets.front();   // T2-03: the assistant target for the analysis in progress
+    // T2-03: the mastering reference for this session: the decoded file, its measured loudness and whether its level is
+    // matched to the chosen target. Not saved with the project.
+    std::shared_ptr<const alien::SessionAudioClip> referenceAudio;
+    std::optional<double> referenceLufs;
+    juce::String referenceName;
+    bool referenceMatched=true;
+    std::unique_ptr<juce::FileChooser> referenceChooser;
+    int referenceRequest=0;
+    float referenceGain() const {
+        return referenceMatched && referenceLufs ? alien::reference::matchGain(*referenceLufs, pluginPanel.masteringAnalysisTarget().lufs) : 1.0f;
+    }
+    void publishReference() {
+        auto audio=std::make_shared<alien::reference::Audio>();
+        audio->clip=referenceAudio; audio->gain=referenceGain();
+        engine.referenceMailbox.publish(std::move(audio));
+        if(!referenceAudio) engine.referenceListening.store(false);
+        updateReferenceControls();
+    }
+    void updateReferenceControls() {
+        juce::String description;
+        if(referenceAudio){
+            description=referenceName+(referenceLufs?", "+juce::String(*referenceLufs,1)+" LUFS":juce::String(", silent"));
+            if(referenceMatched && referenceLufs)
+                description+=", played "+juce::String(juce::Decibels::gainToDecibels(referenceGain()),1)+" dB to match "+juce::String(pluginPanel.masteringAnalysisTarget().lufs,1)+" LUFS";
+            else description+=", played as it is";
+        }
+        pluginPanel.setReference(referenceAudio!=nullptr,engine.referenceListening.load(),description);
+    }
+    void showReferenceMenu() {
+        juce::PopupMenu menu;
+        menu.addItem(1,referenceAudio?"Load another reference track...":"Load reference track...");
+        menu.addItem(2,"Match its loudness to the mastering target",referenceAudio!=nullptr,referenceMatched);
+        menu.addItem(3,"Remove reference",referenceAudio!=nullptr);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.referenceButton()),[safe](int id){
+            if(safe==nullptr)return;
+            if(id==1)safe->chooseReference();
+            else if(id==2){safe->referenceMatched=!safe->referenceMatched;safe->publishReference();}
+            else if(id==3){safe->referenceAudio.reset();safe->referenceLufs.reset();safe->referenceName.clear();safe->publishReference();
+                           safe->pluginPanel.setStatus("Reference removed.");}
+        });
+    }
+    // Decodes and measures the file on a worker thread; the engine gets it as one immutable snapshot.
+    void chooseReference() {
+        referenceChooser=std::make_unique<juce::FileChooser>("Load a reference track",juce::File{},"*.wav;*.mp3");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        const int request=++referenceRequest;
+        referenceChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe,request](const juce::FileChooser& chooser){
+            const auto file=chooser.getResult();
+            if(!safe||safe->referenceRequest!=request||file==juce::File{})return;
+            safe->pluginPanel.setStatus("Reading and measuring "+file.getFileName()+"...");
+            std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,request,file]{
+                auto decoded=alien::decodeSessionAudioClip(file,false);
+                std::optional<double> lufs;
+                if(decoded.clip) lufs=alien::reference::loudness(*decoded.clip);
+                juce::MessageManager::callAsync([safe,request,file,decoded=std::move(decoded),lufs]()mutable{
+                    if(!safe||safe->referenceRequest!=request)return;
+                    if(!decoded.clip){safe->pluginPanel.setStatus("Reference not loaded: "+decoded.error);return;}
+                    safe->referenceAudio=std::move(decoded.clip); safe->referenceLufs=lufs; safe->referenceName=file.getFileNameWithoutExtension();
+                    safe->publishReference();
+                    safe->pluginPanel.setStatus("Reference loaded. Play, then use Hear reference to switch between it and your mix.");
+                });
+                return juce::ThreadPoolJob::jobHasFinished;
+            };
+            safe->audioWorkPool.addJob(std::move(job));
+        });
+    }
+
     void finishMasteringAnalysis(bool ok, const juce::String& error, const std::optional<alien::MasterExportLevels>& levels, const juce::String& pluginFailures) {
         const auto tell=[this](const juce::String& text){pluginPanel.setStatus(text);timelineView.setStatus(text);};
         if(!ok){tell("Mastering analysis stopped: "+error);return;}

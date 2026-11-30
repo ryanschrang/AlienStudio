@@ -934,8 +934,10 @@ static void lateNoteSlotTests() {
     require(engine.reservedNoteSlots() == ToneEngine::sessionTracks, "a smaller project keeps the note state already reserved");
 }
 
+#include "ReferenceTrackTests.h"
 int main() {
     lateNoteSlotTests();
+    referenceTrackTests();
     samplePreviewTests();
     factoryPresetPreviewTests();
     inputMonitoringTests();

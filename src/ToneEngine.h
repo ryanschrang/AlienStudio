@@ -5,6 +5,8 @@
 #include "NoteQueue.h"
 #include "FactoryPresetPreview.h"
 #include "SamplePreview.h"
+#include "ReferenceTrack.h"
+#include "RetiringMailbox.h"
 #include "StepClock.h"
 #include "PianoRollSequence.h"
 #include "MidiInputEngine.h"
@@ -153,6 +155,11 @@ public:
     std::atomic<std::int64_t> timelineEnd{-1};
     NoteQueue notes;
     alien::SamplePreview samplePreview;
+    // T2-03: a mastering reference. The message thread publishes it; while referenceListening is on, the Master
+    // output plays it instead of the mix (both at the master volume), so the two can be switched while playing.
+    alien::RetiringMailbox<alien::reference::Audio> referenceMailbox{std::make_shared<const alien::reference::Audio>()};
+    std::atomic<bool> referenceListening{false};
+    alien::reference::Player referencePlayer;   // audio thread
     alien::FactoryPresetPreview factoryPresetPreview; // isolated monitor preview; never a project instrument
     alien::MidiInputPipe midi;
     alien::MidiControllerMappings controllerMappings;
@@ -377,6 +384,8 @@ private:
         bool playNow = playing.load();
         if (arrangementPreparing.load(std::memory_order_acquire)) { playing.store(false); playNow = false; }
         const int modeNow = patternMode.load();
+        referenceMailbox.consume();
+        referencePlayer.begin(referenceMailbox.current(), playNow, modeNow == 2 ? songTempo().secondsBetween(0.0, timelineTick) : -1.0, sampleRate);
         if (modeNow == 2) {
             const auto bar = song->timeline.meterMap().barAt(timelineTick);
             plugins->begin(samples, songTempo().tempoAt(timelineTick), playNow, timelineTick / alien::timeline::ticksPerBeat,
@@ -861,6 +870,7 @@ private:
         plugins->processMaster(samples);
         const float masterTarget = alien::sanitizedMasterGain(masterControls.gain.load(std::memory_order_relaxed));
         float masterPeak = 0.0f;
+        const bool hearReference = referenceListening.load(std::memory_order_relaxed);
         for (int i = 0; i < samples; ++i) {
             masterRamp += masterRampCoefficient * (masterTarget - masterRamp);
             if (std::abs(masterRamp - masterTarget) < 1.0e-6f) masterRamp = masterTarget;
@@ -873,7 +883,11 @@ private:
                     modeNow == 2 ? auditionTick / alien::timeline::ticksPerBeat : transportBeat + i * beatsPerSample,
                     modeNow == 2 && auditionTick >= 0.0 ? songRate(auditionTick) / alien::timeline::ticksPerBeat : beatsPerSample)
                 : samplePreview.nextSample();
-            const float left = plugins->master.getSample(0,i) * masterRamp + preview + sampleAudition[0] * masterRamp, right = plugins->master.getSample(1,i) * masterRamp + preview + sampleAudition[1] * masterRamp;
+            // The reference advances every sample, heard or not, so switching to it lands on the same moment.
+            const auto reference = referencePlayer.next();
+            const float mixLeft = hearReference ? reference[0] : plugins->master.getSample(0,i);
+            const float mixRight = hearReference ? reference[1] : plugins->master.getSample(1,i);
+            const float left = mixLeft * masterRamp + preview + sampleAudition[0] * masterRamp, right = mixRight * masterRamp + preview + sampleAudition[1] * masterRamp;
             if (std::isfinite(left) && std::isfinite(right)) masterPeak = std::max(masterPeak, std::max(std::abs(left), std::abs(right)));
             for (int c = 0; c < channels; ++c) if (outputs[c]) {
                 const float sample = (c == 0 ? left : c == 1 ? right : (left + right) * 0.5f) + clickBuffer[static_cast<std::size_t>(i)];

@@ -45,6 +45,14 @@ public:
         addChildComponent(assistant); assistant.setButtonText("Analyse and master"); assistant.setName("Analyse and master");
         assistant.setTooltip("Listen to the Song before Master FX, then add Alien EQ, Alien Compressor and Alien Limiter set from what it hears: small EQ moves toward the chosen target's broad balance and limiter gain toward its loudness. A starting point to adjust by ear. One Undo removes the chain.");
         assistant.onClick=[this]{if(onMasteringAssistant)onMasteringAssistant();};
+        // T2-03: a reference track to compare the mix with, offered on Master FX. Kept for the session.
+        addChildComponent(reference); reference.setButtonText("Reference..."); reference.setName("Reference track");
+        reference.setTooltip("Load a finished song to compare your mix with, match its loudness to the target, or remove it. Not saved with the project.");
+        reference.onClick=[this]{if(onReferenceMenu)onReferenceMenu();};
+        addChildComponent(hearReference); hearReference.setButtonText("Hear reference"); hearReference.setName("Hear reference");
+        hearReference.setClickingTogglesState(true);
+        hearReference.setTooltip("While the transport plays, hear the reference instead of your mix, at the same moment of the song. Click again to hear the mix.");
+        hearReference.onClick=[this]{if(onReferenceListen)onReferenceListen(hearReference.getToggleState());};
         // The assistant's target (T2-03): a loudness and balance for the kind of music. Kept for the session, not saved.
         addChildComponent(masteringTarget); masteringTarget.setName("Mastering target");
         for(std::size_t i=0;i<alien::mastering::targets.size();++i){
@@ -59,6 +67,7 @@ public:
                 editMasteringLoudness();
             } else if (selected > 0) {
                 selectedMasteringTargetId = selected;
+                if (onMasteringTargetChanged) onMasteringTargetChanged();
             }
         };
         masteringTarget.setSelectedId(1,juce::dontSendNotification);
@@ -73,7 +82,7 @@ public:
             if(id>=liveRackBase){if(onLiveRackInput)onLiveRackInput(id-liveRackBase);}
             else if(onLiveInput)onLiveInput(id-2);
         };
-        target.onChange=[this]{updateAddButtons();if(onTarget)onTarget(target.getSelectedId()-1);};
+        target.onChange=[this]{updateAddButtons();resized();if(onTarget)onTarget(target.getSelectedId()-1);};
         scan.onClick=[this]{showScanMenu();}; cancelScan.onClick=[this]{if(onCancelScan)onCancelScan();};
         addInstrument.onClick=[this]{if(onAdd)onAdd(true,browser.selectedChoice());};
         // With a layer or one of its FX selected, Add FX adds to that layer's own chain (part 3).
@@ -167,6 +176,20 @@ public:
     static juce::String layerKeyName(int key) { return juce::MidiMessage::getMidiNoteName(key,true,true,3)+" ("+juce::String(key)+")"; }
     std::function<void()> onMasteringChain;   // T2-03: add the gentle mastering chain to Master FX
     std::function<void()> onMasteringAssistant;   // FINISH-02: analyse the mix and add a chain set from it
+    // T2-03: the reference track menu, and switching between hearing the mix (false) and the reference (true).
+    std::function<void()> onReferenceMenu;
+    std::function<void(bool)> onReferenceListen;
+    std::function<void()> onMasteringTargetChanged;   // the reference's matched level follows the target
+    juce::Button& referenceButton() noexcept { return reference; }
+    juce::Button& hearReferenceButton() noexcept { return hearReference; }
+    // What the reference controls show: whether one is loaded, whether it is being heard, and a description of it.
+    void setReference(bool loaded, bool listening, const juce::String& description) {
+        hearReference.setEnabled(loaded);
+        hearReference.setToggleState(loaded && listening, juce::dontSendNotification);
+        reference.setButtonText(loaded ? "Reference (loaded)..." : "Reference...");
+        hearReference.setTooltip(loaded ? "Hearing " + juce::String(listening ? "the reference: " : "the mix. Reference: ") + description
+                                        : "Load a reference first, from Reference...");
+    }
     juce::Component& masteringChainButton() noexcept { return mastering; }
     juce::Component& masteringAssistantButton() noexcept { return assistant; }
     // The chosen assistant target, an index into alien::mastering::targets.
@@ -393,7 +416,12 @@ public:
         row.removeFromLeft(10);addLayer.setBounds(destination()<maxSessionTracks?row.removeFromLeft(130):juce::Rectangle<int>{});
         row.removeFromLeft(10);mastering.setBounds(row.removeFromLeft(170));row.removeFromLeft(6);assistant.setBounds(row.removeFromLeft(150));
         row.removeFromLeft(6);masteringTarget.setBounds(row.removeFromLeft(juce::jmin(260,juce::jmax(150,row.getWidth()))));
-        r.removeFromTop(20);row=r.removeFromTop(30);presets.setBounds(row.removeFromRight(118));row.removeFromRight(8);slot.setBounds(row);
+        r.removeFromTop(20);row=r.removeFromTop(30);presets.setBounds(row.removeFromRight(118));row.removeFromRight(8);
+        if(destination()==maxSessionTracks){
+            reference.setBounds(row.removeFromRight(150));row.removeFromRight(6);
+            hearReference.setBounds(row.removeFromRight(124));row.removeFromRight(8);
+        }
+        slot.setBounds(row);
         r.removeFromTop(12);row=r.removeFromTop(32);
         for(auto* b:{&open,&bypass,&sidechain,&up,&down,&remove}){b->setBounds(row.removeFromLeft(118));row.removeFromLeft(8);}
         impulse.setBounds(sidechain.getBounds());
@@ -445,6 +473,7 @@ private:
             panel->hasCustomMasteringTarget = true;
             panel->selectedMasteringTargetId = customMasteringTargetId;
             chooser.setSelectedId(customMasteringTargetId, juce::dontSendNotification);
+            if (panel->onMasteringTargetChanged) panel->onMasteringTargetChanged();
         }), true);
     }
 
@@ -544,6 +573,8 @@ private:
         addEffect.setEnabled(usable && !chosen->instrument
             && (group<0 || (group<static_cast<int>(layers.size()) && static_cast<int>(layers[static_cast<std::size_t>(group)].effects.size())<maxLayerEffects)));
         mastering.setVisible(destination()==maxSessionTracks);
+        reference.setVisible(destination()==maxSessionTracks);
+        hearReference.setVisible(destination()==maxSessionTracks);
         assistant.setVisible(destination()==maxSessionTracks);
         masteringTarget.setVisible(destination()==maxSessionTracks);
     }
@@ -553,7 +584,7 @@ private:
     static constexpr int macroRowHeight=86;
     static constexpr int belowStackedBrowser=12+32+20+30+12+32+14+macroRowHeight+16+72;
     juce::ComboBox target,slot,liveInput,masteringTarget;
-    juce::TextButton addLayer,layerKeys;
+    juce::TextButton addLayer,layerKeys,reference,hearReference;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     PluginBrowser browser;
     juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset;
