@@ -132,9 +132,15 @@ struct SectionProgression {
 
 // How a chord becomes notes (T2-04): held chords, a rising sixteenth-note arpeggio through its tones, or its root held
 // two octaves below middle C as a bass line.
-enum class HarmonicStyle { chords, arpeggio, bass };
+enum class HarmonicStyle { chords, arpeggio, bass, pulses };
 inline const char* harmonicStyleName(HarmonicStyle style) noexcept {
-    return style == HarmonicStyle::arpeggio ? "arpeggio" : style == HarmonicStyle::bass ? "bass line" : "chords";
+    switch (style) {
+    case HarmonicStyle::arpeggio: return "arpeggio";
+    case HarmonicStyle::bass: return "bass line";
+    case HarmonicStyle::pulses: return "chord pulses";
+    case HarmonicStyle::chords: return "chords";
+    }
+    return "chords";
 }
 struct HarmonicMidi {
     std::uint32_t scope{};
@@ -188,6 +194,16 @@ inline juce::String placeHarmonicMidi(ProjectDocument& doc, std::int64_t start, 
                 if (pattern.add(pitches.values[tone], PianoRollPattern::fromTicks(static_cast<int>(at - start)),
                                 PianoRollPattern::fromTicks(static_cast<int>(length))) == 0)
                     return "The progression exceeds the clip's note limit.";
+            }
+            continue;
+        }
+        if (style == HarmonicStyle::pulses) {
+            constexpr auto sixteenth = static_cast<std::int64_t>(PianoRollPattern::ticksPerStep);
+            for (auto at = noteStart; at < noteEnd; at += 2 * sixteenth) {
+                stamp.lengthSteps = PianoRollPattern::fromTicks(static_cast<int>(std::min(sixteenth, noteEnd - at)));
+                const auto pulseStart = PianoRollPattern::fromTicks(static_cast<int>(at - start));
+                if (!stampChord(pattern, pulseStart, stamp).changed())
+                    return "The progression exceeds the clip's note limit or could not be voiced.";
             }
             continue;
         }

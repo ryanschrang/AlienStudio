@@ -1933,7 +1933,7 @@ private:
                 else if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
             });
         } else if (hit.zone == Zone::chordStrip) {
-            enum { add = 8001, jump, loop, resize, remove, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700 };
+            enum { add = 8001, jump, loop, resize, remove, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900 };
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findChord(hit.chord);
             const auto expected = found ? *found : timeline::SongChord{};
@@ -1955,6 +1955,7 @@ private:
                 menu.addSubMenu("Create MIDI clip on", destinations);
                 menu.addSubMenu("Create arpeggio MIDI on", styledDestinations(arpeggioBase));
                 menu.addSubMenu("Create bass line MIDI on", styledDestinations(bassBase));
+                menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase));
                 menu.addItem(jump, "Go to chord start"); menu.addItem(loop, "Loop this chord");
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
@@ -1980,9 +1981,11 @@ private:
                     createHarmonicMidi({scope, tracks[id - arpeggioBase], expected, song_placement::HarmonicStyle::arpeggio});
                 else if (id >= bassBase && id - bassBase < static_cast<int>(tracks.size()))
                     createHarmonicMidi({scope, tracks[id - bassBase], expected, song_placement::HarmonicStyle::bass});
+                else if (id >= pulsesBase && id - pulsesBase < static_cast<int>(tracks.size()))
+                    createHarmonicMidi({scope, tracks[id - pulsesBase], expected, song_placement::HarmonicStyle::pulses});
             });
         } else if (hit.zone == Zone::sectionStrip) {
-            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500 };
+            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700 };
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -2018,6 +2021,7 @@ private:
                 menu.addSubMenu("Create progression MIDI on", destinations, !chords.empty());
                 menu.addSubMenu("Create arpeggio MIDI on", styledDestinations(arpeggioBase), !chords.empty());
                 menu.addSubMenu("Create bass line MIDI on", styledDestinations(bassBase), !chords.empty());
+                menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase), !chords.empty());
             }
             launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
@@ -2042,6 +2046,8 @@ private:
                     createHarmonicMidi({scope, tracks[id - arpeggioBase], song_placement::SectionProgression{expected, chords}, song_placement::HarmonicStyle::arpeggio});
                 else if (id >= bassBase && id - bassBase < static_cast<int>(tracks.size()))
                     createHarmonicMidi({scope, tracks[id - bassBase], song_placement::SectionProgression{expected, chords}, song_placement::HarmonicStyle::bass});
+                else if (id >= pulsesBase && id - pulsesBase < static_cast<int>(tracks.size()))
+                    createHarmonicMidi({scope, tracks[id - pulsesBase], song_placement::SectionProgression{expected, chords}, song_placement::HarmonicStyle::pulses});
                 else if (id == resize && committed().loopStart == start && committed().loopEnd == end) { next.start = start; next.end = end; updateSection(expected, next, scope); }
                 else if (id >= cmdColourBase && id < cmdColourBase + 8) { next.colour = static_cast<std::uint8_t>(id - cmdColourBase); updateSection(expected, next, scope); }
                 else if (id == rename) askForName("Rename section", juce::String::fromUTF8(expected.name.c_str()), [this, expected, scope](const juce::String& text) {
