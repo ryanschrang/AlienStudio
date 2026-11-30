@@ -449,9 +449,10 @@ public:
     bool setLivePreset(int preset);
     bool setLaunchQuantization(int steps);
 
-    // Called by the piano roll as notes change. Editing a clip that is not
-    // playing queues it to launch, so changes are heard straight away.
-    void setClipPattern(int track, int scene, const PianoRollPattern& pattern, bool publishToEngine);
+    // Startup only, before markAsNewBaseline: gives an empty Session cell the notes a new project starts with. It is
+    // not an edit and records no history; every user edit of a clip's notes is SetClipNotes. Refuses a cell that
+    // already holds anything, so it cannot replace content.
+    bool initializeStartupClip(int track, int scene, const PianoRollPattern& pattern);
 
     // Why the project's state refuses a clip notes command: the take recording into a clip owns it until it ends.
     juce::String clipNotesRefusal(const clip_notes::Edit& e) const;

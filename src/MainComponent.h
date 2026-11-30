@@ -196,7 +196,7 @@ public:
         workspace.onViewChanged = [this](bool) { releaseNotes(); syncViewButtons(); };
 
         // The first clip starts out holding the piano roll's (empty) pattern and queued.
-        controller.setClipPattern(0, 0, pianoRoll.getPattern(), false);
+        controller.initializeStartupClip(0, 0, pianoRoll.getPattern());
         controller.pushDocumentToEngine();
         controller.publishClip(0, 0);
         controller.markAsNewBaseline();

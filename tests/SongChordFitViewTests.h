@@ -19,7 +19,7 @@ static void chordFitViewChecks() {
     part.add(61, 0, 4); part.add(62, 0, 8); part.add(64, 0, 4);
     part.add(64, 16, 4); part.add(66, 16, 4); part.add(71, 16, 4);
     part.add(61, 32, 4);
-    rig.controller.setClipPattern(0, 0, part, false);
+    alien::test::setNotes(rig.controller, 0, 0, part);
     std::uint32_t region = 0, cellRegion = 0;
     require(alien::test::placeSongClip(rig.controller, 0, 0, 0, &region), "place the part on the Song");
     require(alien::test::placeSongClip(rig.controller, 0, 0, 4 * bar, &cellRegion), "and the same Session clip again from bar 5");

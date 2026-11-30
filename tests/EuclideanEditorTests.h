@@ -5,10 +5,12 @@ static void euclideanEditorTests() {
     using namespace alien;
     ToneEngine engine; ProjectController c(engine); PianoRollEditor roll; roll.setSize(960, 500);
     PianoRollPattern initial; initial.add(42, 1, 2, .4f);
-    c.setClipPattern(0, 0, initial, false); c.commit("Fixture notes"); roll.setPattern(initial);
+    alien::test::setNotes(c, 0, 0, initial, "Fixture notes"); roll.setPattern(initial);
     bool loading = false; int changes = 0, commits = 0;
-    roll.onChange = [&] { if (!loading) { ++changes; c.setClipPattern(0, 0, roll.getPattern(), true); } };
-    roll.onEditCommitted = [&] { ++commits; c.commit("Edit notes", 0, 0); };
+    // As the application does: each change is a note command under its gesture's key, so a gesture is one Undo step.
+    int gesture = 0;
+    roll.onChange = [&] { if (!loading) { ++changes; alien::command::CommandEngine(c).execute(alien::test::notes(0, 0, roll.getPattern()), "roll-" + juce::String(gesture)); } };
+    roll.onEditCommitted = [&] { ++commits; ++gesture; };
     const auto context = [&] { roll.setProjectScaleContext(c.document().musicalScale, c.document().identityScope); };
     c.onMusicalScaleChanged = context;
     c.onDocumentRestored = [&] { loading = true; roll.setPattern(*c.document().clip(0, 0).pattern); loading = false; context(); };

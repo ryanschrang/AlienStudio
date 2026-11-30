@@ -353,7 +353,7 @@ static void freezeWorkflow() {
     auto engine=std::make_unique<ToneEngine>();engine->prepare(48000);
     alien::ProjectController c(*engine);c.pushDocumentToEngine();
     alien::PianoRollPattern notes;notes.loopSteps=16;notes.add(60,0,16,1);
-    c.setClipPattern(0,0,notes,false);c.commit("Notes");
+    alien::test::setNotes(c, 0,0,notes, "Notes");
     require(alien::command::CommandEngine(c).batch({alien::command::SetSongLength{1}}, "Length").changed,"short freeze song");
     require(alien::test::placeSongClip(c,0,0,0),"freeze source region");
     auto project = alien::toProjectData(c.document());
@@ -382,7 +382,7 @@ static void freezeWorkflow() {
         require(!all.empty() && !alien::command::CommandEngine(c).execute(alien::command::DeleteSongClips{all}).ok && c.timeline()==frozen,"frozen cache is read-only");
     }
     require(!alien::command::CommandEngine(c).execute(alien::command::RemoveClipAudio{0,c.document().tracks[0].settings.freezeScene}).ok && !c.deleteScene(0),"original and cache source cells protected");
-    alien::PianoRollPattern changed;changed.add(80,0,1);c.setClipPattern(0,0,changed,false);
+    alien::PianoRollPattern changed;changed.add(80,0,1);alien::test::setNotes(c, 0,0,changed);
     require(c.document().clip(0,0).notes().notes[0].pitch==60,"original MIDI is read-only while frozen");
     require(c.undo() && !c.isTrackFrozen(0) && c.timeline()==original && file.existsAsFile(),"undo freeze restores original without deleting file");
     require(c.redo() && c.isTrackFrozen(0) && c.timeline()==frozen,"redo freeze restores cache");
@@ -499,7 +499,7 @@ static void freezeAudioAndSuspension() {
     require(approx(probe.getSample(0,200),2.4f) && approx(probe.getSample(1,200),2.4f),"cache includes FX but ignores fader/pan and preserves values above full scale");
     reader.reset();auto imported=alien::importSessionAudioClip(file);require(imported.clip!=nullptr,"import frozen WAV");
     auto live=std::make_unique<ToneEngine>();live->prepare(48000);alien::ProjectController c(*live);c.pushDocumentToEngine();
-    c.setClipPattern(0,0,notes,false);c.commit("Notes");require(alien::test::placeSongClip(c,0,0,0),"place original notes");
+    alien::test::setNotes(c, 0,0,notes, "Notes");require(alien::test::placeSongClip(c,0,0,0),"place original notes");
     auto& liveRack=live->plugins->racks[0];liveRack.instrumentAssigned=true;
     auto instrument=std::make_unique<TestProcessor>(true);auto* instrumentRaw=instrument.get();liveRack.instrument.processor=std::move(instrument);
     auto effect=std::make_unique<TestProcessor>(false,12.0f,4);auto* effectRaw=effect.get();liveRack.effects[0].processor=std::move(effect);liveRack.effectCount=1;

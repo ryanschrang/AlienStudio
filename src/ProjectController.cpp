@@ -1055,22 +1055,13 @@ bool ProjectController::setLaunchQuantization(int steps) {
     return true;
 }
 
-void ProjectController::setClipPattern(int track, int scene, const PianoRollPattern& pattern, bool publishToEngine) {
-    if (doc.isValidCell(track, scene) && doc.clip(track, scene).rackClip != 0) return;
-    if (!doc.isValidCell(track, scene) || isTrackFrozen(track)) return;
-    if (take.active && track == take.track && scene == take.scene) return; // the take owns this clip until it ends
+bool ProjectController::initializeStartupClip(int track, int scene, const PianoRollPattern& pattern) {
+    if (busy || !doc.isValidCell(track, scene) || doc.cellClip(track, scene)) return false;
     auto clip = doc.clip(track, scene);
-    // Re-loading a clip into the editor reports identical notes; keep the
-    // existing object so it does not look like an edit.
-    if (samePianoRollPattern(*clip.pattern, pattern)) return;
+    if (samePianoRollPattern(*clip.pattern, pattern)) return true;
     clip.pattern = std::make_shared<const PianoRollPattern>(pattern);
     doc.setClip(track, scene, clip);
-    republishLinked(track, scene);   // cells linked to this one now play the new notes too
-    if (!publishToEngine || clip.isAudioClip()) return;
-    const auto index = static_cast<std::size_t>(track);
-    engine.requestedPianoRollClip[index].store(scene);
-    if (engine.activePianoRollClip[index].load() == scene) engine.pianoRollNotes[index].publish(pattern);
-    else publishClip(track, scene);
+    return true;
 }
 
 juce::String ProjectController::clipNotesRefusal(const clip_notes::Edit& e) const {

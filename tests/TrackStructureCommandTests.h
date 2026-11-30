@@ -2,7 +2,7 @@
 static void trackStructureBoundaryChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
-    c.setClipPattern(0,0,patternWith(64),false);
+    alien::test::setNotes(c, 0,0,patternWith(64));
     require(commands.execute(cmd::SetRackChannelOutput{0,0}).ok, "route rack channel to track fixture");
     require(commands.execute(cmd::SetTrackVolume{0,.5}).ok, "set track control fixture");
     require(alien::test::placeSongClip(c, 0, 0, 0, nullptr, alien::PianoRollPattern::ticksPerStep*4), "place track move source");
