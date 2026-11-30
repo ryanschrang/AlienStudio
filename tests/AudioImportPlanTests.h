@@ -3,7 +3,7 @@ static void audioImportPlanChecks() {
     auto engine=std::make_unique<ToneEngine>();alien::ProjectController c(*engine);c.pushDocumentToEngine();
     auto audio=std::make_shared<alien::SessionAudioClip>();audio->sampleRate=8000;audio->channels=1;audio->frames=80;audio->left.assign(80,.2f);audio->buildWaveform();
     const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("prepared-import",".wav",false);
-    c.setClipPattern(0,0,patternWith(60),false);c.markAsNewBaseline();
+    alien::test::setNotes(c, 0,0,patternWith(60));c.markAsNewBaseline();
     const auto plan=c.prepareAudioImport(file,0,0);require(plan.has_value(),"prepare captures editable destination without decoding");
     const alien::session_audio_import::Prepared prepared{*plan,{audio,{}}};const auto before=c.document();const auto available=c.availableAudioBytes();
     auto preview=before;
@@ -12,7 +12,7 @@ static void audioImportPlanChecks() {
     require(alien::command::importPreparedAudio(c,prepared).ok && alien::sameContent(preview,c.document()) && c.undoLabel()=="Import audio", "validated prepared installation matches pure candidate");
     require(c.undo() && !c.canUndo() && alien::sameContent(before,c.document()) && c.redo() && c.document().clip(0,0).audio==audio,"prepared import owns exactly one Undo/Redo step");
     require(c.undo(),"stale prepared fixture");
-    c.setClipPattern(0,0,patternWith(72),false);c.commit("Changed while decoding");const auto changed=c.document();const auto bytes=c.availableAudioBytes();const auto label=c.undoLabel();
+    alien::test::setNotes(c, 0,0,patternWith(72), "Changed while decoding");const auto changed=c.document();const auto bytes=c.availableAudioBytes();const auto label=c.undoLabel();
     require(!alien::command::importPreparedAudio(c,prepared).ok && alien::sameContent(changed,c.document()) && c.availableAudioBytes()==bytes && c.undoLabel()==label,"changed destination content refuses before retention/history");
     const auto follows=c.prepareAudioImport(file,0,0);require(follows.has_value() && c.moveTrack(0,1) && c.moveScene(0,1),"reordered destination fixture");c.markAsNewBaseline();c.selectClip(3,3);
     require(alien::command::importPreparedAudio(c,{*follows,{audio,{}}}).ok && c.document().clip(1,1).audio==audio && !c.document().clip(0,0).audio
@@ -33,7 +33,7 @@ static void audioImportPlanChecks() {
     auto frozen=c.document();frozen.tracks[0].settings.freezeScene=0;
     require(!alien::session_audio_import::prepare(frozen,file,0,0),"frozen destination refuses before decoding");
     require(alien::command::CommandEngine(c).execute(alien::command::AssignRackClip{0,0,c.channelRack().clips[0]}).changed && !c.prepareAudioImport(file,0,0),"rack assignments refuse rather than reporting a lost audio import as successful");
-    c.setClipPattern(1,0,patternWith(65),false);require(c.copyCell(1,0) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{2, 0}).changed,"frozen alias fixture");frozen=c.document();frozen.tracks[2].settings.freezeScene=0;
+    alien::test::setNotes(c, 1,0,patternWith(65));require(c.copyCell(1,0) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{2, 0}).changed,"frozen alias fixture");frozen=c.document();frozen.tracks[2].settings.freezeScene=0;
     require(!alien::session_audio_import::prepare(frozen,file,1,0),"frozen linked content refuses planning");
     // Real worker completion: selection changes while decode runs do not redirect it.
     std::atomic<bool> cancel{false};juce::String error;require(alien::writeClipWav(file,*audio,cancel,error),"write async import fixture");

@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "PlaceSongClipFixture.h"
 #include "ProjectController.h"
 #include "MidiRecording.h"
 #include <algorithm>
@@ -875,8 +876,7 @@ PianoRollPattern twoNotes() {
 void overdubTests() {
     ControllerRig rig;
     auto& c = rig.controller;
-    c.setClipPattern(0, 0, twoNotes(), false);
-    c.commit("Add notes");
+    alien::test::setNotes(c, 0, 0, twoNotes(), "Add notes");
     const auto labelBefore = c.undoLabel();
     const auto submit = c.recordMidiNotes;
     bool submitted = false;
@@ -932,8 +932,7 @@ void recordingAtTheLimitsTests() {
     const int track = alien::maxSessionTracks - 1, scene = alien::maxSessionScenes - 1;
     require(c.document().trackCount() == alien::maxSessionTracks && c.document().sceneCount() == alien::maxSessionScenes,
             "fixture: every track and scene");
-    c.setClipPattern(track, scene, twoNotes(), false);
-    c.commit("Add notes", track, scene);
+    alien::test::setNotes(c, track, scene, twoNotes(), "Add notes");
     c.selectClip(track, scene);
     c.launchClip(track, scene);
     rig.engine.playing.store(true);
@@ -958,8 +957,7 @@ void recordingAtTheLimitsTests() {
 void recordingCommandBoundaryTests() {
     ControllerRig rig;
     auto& c = rig.controller;
-    c.setClipPattern(0, 0, twoNotes(), false);
-    c.commit("Add notes");
+    alien::test::setNotes(c, 0, 0, twoNotes(), "Add notes");
     const auto submit = c.recordMidiNotes;
     require(c.undo() && c.canRedo(), "fixture: redo exists before a no-op");
     require(submit(0, 0, c.document().clip(0, 0).notes()).isEmpty() && c.canRedo(),
@@ -998,8 +996,7 @@ void replaceTests() {
     oldNotes.add(60, 0.0, 8.0);
     oldNotes.add(67, 8.0, 1.0);
     ControllerRig overdub; // reference: an overdub take keeps hearing the old notes
-    overdub.controller.setClipPattern(0, 0, oldNotes, false);
-    overdub.controller.commit("Add notes");
+    alien::test::setNotes(overdub.controller, 0, 0, oldNotes, "Add notes");
     overdub.playClip();
     require(overdub.controller.startRecording().started, "fixture: an overdub take");
     overdub.render(12000);
@@ -1009,8 +1006,7 @@ void replaceTests() {
     for (const bool recordNotes : {true, false}) {
         ControllerRig rig;
         auto& c = rig.controller;
-        c.setClipPattern(0, 0, oldNotes, false);
-        c.commit("Add notes");
+        alien::test::setNotes(c, 0, 0, oldNotes, "Add notes");
         RecordSettings s = c.document().recording;
         s.replace = true;
         alien::command::CommandEngine(c).execute(alien::command::SetRecordSettings{s}, "recordSettings");
@@ -1091,16 +1087,15 @@ void refusalAndGuardTests() {
     {
         ControllerRig rig; // undo, redo and edits to the clip wait until the take ends
         auto& c = rig.controller;
-        c.setClipPattern(0, 0, twoNotes(), false);
-        c.commit("Add notes");
+        alien::test::setNotes(c, 0, 0, twoNotes(), "Add notes");
         rig.playClip();
         require(c.startRecording().started, "start");
         rig.render(512);
         PianoRollPattern other;
         other.add(40, 0.0, 1.0);
-        c.setClipPattern(0, 0, other, true);
+        alien::test::setNotes(c, 0, 0, other);
         require(rig.count() == 2 && rig.find(60) != nullptr, "the clip being recorded cannot be edited under the take");
-        c.setClipPattern(0, 1, other, false);
+        alien::test::setNotes(c, 0, 1, other);
         require(rig.count(0, 1) == 1, "other clips can");
         require(!c.undo() && !c.redo() && c.isRecording(), "undo and redo wait until the take ends");
         c.stopRecording();
@@ -1191,8 +1186,7 @@ void refusalAndGuardTests() {
         auto& c = rig.controller;
         PianoRollPattern full;
         for (int i = 0; i < 1024; ++i) full.add(60 + i % 12, i % 64, 0.5);
-        c.setClipPattern(0, 0, full, false);
-        c.commit("Fill");
+        alien::test::setNotes(c, 0, 0, full, "Fill");
         const auto label = c.undoLabel();
         rig.playClip();
         require(c.startRecording().started, "start");

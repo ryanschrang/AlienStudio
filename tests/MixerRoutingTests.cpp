@@ -78,6 +78,27 @@ struct Rig {
     alien::ReturnControls& ret(int r = 0) { return engine->returns[static_cast<std::size_t>(r)]; }
 };
 
+static void sessionCrossfade() {
+    Rig rig;
+    const auto heard = [&] { return rig.settled().first; };
+    const auto position = [&](float x) { rig.engine->crossfadePosition.store(x); };
+    const float unity = heard();
+    require(unity > 0.1f, "crossfader fixture plays a steady Session note");
+    position(1);
+    require(approx(heard(), unity), "unassigned track ignores the crossfader");
+    rig.track().crossfadeSide.store(alien::CrossfadeSide::a);
+    require(approx(heard(), 0), "side A goes silent at the B end");
+    position(.5f);
+    require(approx(heard(), unity * .5f), "side A attenuates halfway to B");
+    position(0);
+    require(approx(heard(), unity), "centre restores unity");
+    rig.track().crossfadeSide.store(alien::CrossfadeSide::b);
+    position(-1);
+    require(approx(heard(), 0), "side B goes silent at the A end");
+    position(1);
+    require(approx(heard(), unity), "side B goes to unity at its end");
+}
+
 static void sendLevels() {
     {
         Rig rig;
@@ -353,16 +374,18 @@ static void freezeWorkflow() {
     auto engine=std::make_unique<ToneEngine>();engine->prepare(48000);
     alien::ProjectController c(*engine);c.pushDocumentToEngine();
     alien::PianoRollPattern notes;notes.loopSteps=16;notes.add(60,0,16,1);
-    c.setClipPattern(0,0,notes,false);c.commit("Notes");
+    alien::test::setNotes(c, 0,0,notes, "Notes");
     require(alien::command::CommandEngine(c).batch({alien::command::SetSongLength{1}}, "Length").changed,"short freeze song");
     require(alien::test::placeSongClip(c,0,0,0),"freeze source region");
     auto project = alien::toProjectData(c.document());
     project.plugins[0].effects.push_back({"<PLUGIN name=\"Original FX\"/>", {}, false});
     const auto instance = project.plugins[0].effects[0].instanceId;
     c.setPluginRacks(project.plugins, project.masterPlugins);
-    require(c.editTimeline("Parameter automation", [=](alien::timeline::Timeline& t) {
-        t.parameterLanes.push_back({{instance, "cutoff"}, true, {{0, 0.25f}, {960, 0.75f}}}); return true;
-    }), "parameter lane added before freeze");
+    {
+        alien::automation_edit::LaneRef lane; lane.plugin = {instance, "cutoff"};
+        require(alien::test::run(c, {alien::command::AddAutomationPoint{lane, 0, 0.25f}, alien::command::AddAutomationPoint{lane, 960, 0.75f}}, "Parameter automation"),
+                "parameter lane added before freeze");
+    }
     const auto original=c.timeline();
     auto cached=std::make_shared<alien::SessionAudioClip>();cached->sampleRate=48000;cached->channels=1;cached->frames=144000;
     cached->left.assign(cached->frames,0.4f);cached->buildWaveform();
@@ -375,9 +398,12 @@ static void freezeWorkflow() {
     require(frozen.parameterLanes == original.parameterLanes
         && c.document().tracks[0].plugins.effects[0].instanceId == instance,
         "freezing retains saved parameter target and original plugin identity");
-    require(!c.editTimeline("Delete cache",[](alien::timeline::Timeline& t){t.regions.clear();return true;}),"frozen cache is read-only");
+    {
+        alien::timeline::Ids all; for (const auto& r : c.timeline().regions) all.push_back(r.id);
+        require(!all.empty() && !alien::command::CommandEngine(c).execute(alien::command::DeleteSongClips{all}).ok && c.timeline()==frozen,"frozen cache is read-only");
+    }
     require(!alien::command::CommandEngine(c).execute(alien::command::RemoveClipAudio{0,c.document().tracks[0].settings.freezeScene}).ok && !c.deleteScene(0),"original and cache source cells protected");
-    alien::PianoRollPattern changed;changed.add(80,0,1);c.setClipPattern(0,0,changed,false);
+    alien::PianoRollPattern changed;changed.add(80,0,1);alien::test::setNotes(c, 0,0,changed);
     require(c.document().clip(0,0).notes().notes[0].pitch==60,"original MIDI is read-only while frozen");
     require(c.undo() && !c.isTrackFrozen(0) && c.timeline()==original && file.existsAsFile(),"undo freeze restores original without deleting file");
     require(c.redo() && c.isTrackFrozen(0) && c.timeline()==frozen,"redo freeze restores cache");
@@ -494,7 +520,7 @@ static void freezeAudioAndSuspension() {
     require(approx(probe.getSample(0,200),2.4f) && approx(probe.getSample(1,200),2.4f),"cache includes FX but ignores fader/pan and preserves values above full scale");
     reader.reset();auto imported=alien::importSessionAudioClip(file);require(imported.clip!=nullptr,"import frozen WAV");
     auto live=std::make_unique<ToneEngine>();live->prepare(48000);alien::ProjectController c(*live);c.pushDocumentToEngine();
-    c.setClipPattern(0,0,notes,false);c.commit("Notes");require(alien::test::placeSongClip(c,0,0,0),"place original notes");
+    alien::test::setNotes(c, 0,0,notes, "Notes");require(alien::test::placeSongClip(c,0,0,0),"place original notes");
     auto& liveRack=live->plugins->racks[0];liveRack.instrumentAssigned=true;
     auto instrument=std::make_unique<TestProcessor>(true);auto* instrumentRaw=instrument.get();liveRack.instrument.processor=std::move(instrument);
     auto effect=std::make_unique<TestProcessor>(false,12.0f,4);auto* effectRaw=effect.get();liveRack.effects[0].processor=std::move(effect);liveRack.effectCount=1;
@@ -508,7 +534,7 @@ static void freezeAudioAndSuspension() {
     require(approx(l[400],0.12f) && approx(right[400],0.24f),"cache gain compensation preserves audible track level");
     const auto before=allocations;live->audioDeviceIOCallbackWithContext(nullptr,0,outputs,2,512,{});
     require(before==allocations,"frozen playback allocates nothing in callback");
-    require(c.editTimeline("Frozen automation",[](alien::timeline::Timeline& t){alien::automation::Lane lane{0,alien::automation::Parameter::volume};lane.put({0,0.2f});t.automationLanes.push_back(lane);return true;}),"automation remains editable");
+    require(alien::command::CommandEngine(c).execute(alien::command::AddAutomationPoint{{0,alien::automation::Parameter::volume},0,0.2f}).changed,"automation remains editable");
     live->audioDeviceIOCallbackWithContext(nullptr,0,outputs,2,512,{});
     require(approx(l[400],0.24f) && approx(right[400],0.48f),"automation applies once after frozen cache");
     require(alien::command::CommandEngine(c).execute(alien::command::UnfreezeTrack{0}).changed,"restore original DSP");live->timelineSeek.store(0);
@@ -585,6 +611,7 @@ int main() {
     stemPluginFailure();
     stemCaptureTiming();
     sendLevels();
+    sessionCrossfade();
     returnStrips();
     delayCompensation();
     realTimeSafety();

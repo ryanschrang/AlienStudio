@@ -2,8 +2,10 @@
 
 ## Decision
 
-**Tier 1 is not yet complete in code.** The confirmed remaining work is in
-T1-02's Command Engine boundaries, listed below. Listening, hardware and physical
+**Tier 1's audited code work is done (2026-11-30).** The four queue items below and
+the last T1-02 boundary from the completion audit (the obsolete `setClipPattern`
+setter, see [T1_02_COMPLETION.md](T1_02_COMPLETION.md#code-audit-2026-11-28)) are
+complete. Listening, hardware and physical display acceptance remain separate. Listening, hardware and physical
 display acceptance are separate; they are not the reason this code gate is open.
 Do not unlock Tier 2 by relabelling these implementation gaps as manual testing.
 
@@ -36,21 +38,18 @@ implementation gap was established in those rows by this source audit.
 
 ## Ordered code closure queue
 
-1. **Prepared finished-audio-take command.** `finishSongTake` still invokes
-   `addRecordedTakes`, which retains audio, installs cells/loop passes and commits
-   history itself. Add the named command with a shared Preview reducer and an
-   explicit prepared result/retention boundary. Keep all-or-nothing refusal,
-   original-file recovery, scene limits, track identities and one-step Undo/Redo.
+1. **Prepared finished-audio-take command — done.** `finishSongTake` submits the
+   prepared `RecordAudioTakes` command; `addRecordedTakes` is removed.
 2. **Undoable application-owned plugin preset selection — implemented in this branch.**
    `showPluginPresets` prepares program/file state on an isolated instance, then
    submits `SetPluginPreset` with project/owner/device identity and the captured
    current state. Failed preparation leaves the live sound and document intact;
    successful choices have one preset Undo/Redo step. Plugin-owned controls and
    save-time capture remain lifecycle operations. Native qualification is pending.
-3. **Retire public generic edit fallbacks.** The controller rack edit API is retired.
-   Common timeline fixtures now use named commands. Remaining timeline fixtures
-   still need migration before the generic timeline API can be removed.
-4. **Close cross-family runtime acceptance.** Verify dirty-state capture and an
+3. **Retire public generic edit fallbacks — done.** The controller rack edit API
+   and the generic `editTimeline` route are both removed; every timeline fixture
+   submits named commands.
+4. **Close cross-family runtime acceptance — done (`batchWithPlugins`, CrossFamilyPluginTests).** Verify dirty-state capture and an
    accepted device load failure alongside another family, with one-step Undo/Redo;
    late document refusal must preserve redo and precede capture/rebuild. Existing
    independent host/fault tests do not alone prove the combined transaction.

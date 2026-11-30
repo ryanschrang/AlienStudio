@@ -176,14 +176,14 @@ static void controllerAndUndo() {
     engine.tracks[0].send[1].store(0.3f); engine.tracks[0].send[3].store(0.6f); engine.tracks[0].sendPre[3].store(true);
     engine.tracks[0].send[5].store(0.9f); engine.tracks[2].send[1].store(0.4f); engine.tracks[2].sendPre[1].store(true);
     c.trackSettingsEdited(0); c.trackSettingsEdited(2); c.commit("Sends");
-    require(c.editTimeline("Automate", [](alien::timeline::Timeline& t) {
-        t.automationLanes.push_back({0, alien::automation::Parameter::sendB, true, {{0, 0.5f}}});
-        t.automationLanes.push_back({0, alien::automation::Parameter::sendD, true, {{0, 0.25f}}});
-        t.automationLanes.push_back({1, alien::automation::Parameter::sendF, true, {{0, 0.75f}}});
-        return true; }), "send automation for existing returns, including F");
-    require(!c.editTimeline("Automate", [](alien::timeline::Timeline& t) {
-        t.automationLanes.push_back({0, alien::automation::Parameter::sendH, true, {{0, 0.5f}}}); return true; }),
-            "send automation for a return that does not exist is refused");
+    {
+        namespace command = alien::command;
+        using P = alien::automation::Parameter;
+        const auto point = [](int track, P parameter, float value) { return command::AddAutomationPoint{{track, parameter}, 0, value}; };
+        require(command::CommandEngine(c).batch({point(0, P::sendB, 0.5f), point(0, P::sendD, 0.25f), point(1, P::sendF, 0.75f)}, "Automate").changed,
+                "send automation for existing returns, including F");
+        require(!command::CommandEngine(c).execute(point(0, P::sendH, 0.5f)).ok, "send automation for a return that does not exist is refused");
+    }
     engine.returns[5].gain.store(0.5f); c.returnSettingsEdited(5); c.commit("Return F mix");
     require(d.returns[5].settings.gain == 0.5f, "the new return's strip reaches the document");
     engine.returns[6].gain.store(0.5f); c.returnSettingsEdited(6);

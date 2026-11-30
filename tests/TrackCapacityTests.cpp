@@ -99,7 +99,11 @@ static void everyTrackAndSceneLaunches() {
     const auto& d = c.document();
     require(d.trackCount() == tracks && d.sceneCount() == scenes, "the document reaches the compiled limits");
     require(rig.engine->activeTracks.load() == tracks, "the engine follows every track");
-    for (int t = 0; t < tracks; ++t) c.setClipPattern(t, scenes - 1, heldChord(48 + t % 24), false);
+    {
+        std::vector<alien::command::Command> chords;
+        for (int t = 0; t < tracks; ++t) chords.push_back(alien::test::notes(t, scenes - 1, heldChord(48 + t % 24)));
+        require(alien::test::run(c, chords, "Chords"), "fixture: a held chord on every track");
+    }
     rig.engine->patternMode.store(alien::sessionMode);
     rig.engine->playing.store(true);
     rig.render(4);
@@ -211,8 +215,7 @@ static void structureEditsAtTheLimits() {
     require(rig.engine->activeTracks.load() == tracks, "the engine follows every created track");
 
     const int lastTrack = tracks - 1, lastScene = scenes - 1;
-    c.setClipPattern(lastTrack, lastScene, heldChord(60), false);
-    c.commit("Edit notes", lastTrack, lastScene);
+    alien::test::setNotes(c, lastTrack, lastScene, heldChord(60), "Edit notes");
     const auto full = saved();
     const auto label = c.undoLabel();
     for (const alien::command::Command& refused : {alien::command::Command{alien::command::CreateTrack{}},
@@ -281,8 +284,7 @@ static void clipboardAtTheLimits() {
     const int lastTrack = tracks - 1, lastScene = scenes - 1;
 
     // Session: copy, linked copy, make unique and duplicate into the last cell.
-    c.setClipPattern(lastTrack - 1, 0, heldChord(48), false);
-    c.commit("Edit notes", lastTrack - 1, 0);
+    alien::test::setNotes(c, lastTrack - 1, 0, heldChord(48), "Edit notes");
     c.selectClip(lastTrack - 1, 0);   // undoing an edit of this clip selects it
     const auto before = saved();
     require(c.copyCell(lastTrack - 1, 0), "fixture: copy a clip");
@@ -291,8 +293,7 @@ static void clipboardAtTheLimits() {
     require(c.undo() && saved() == before, "undo empties the last cell again");
     require(commands.execute(alien::command::PasteLinkedClip{lastTrack, lastScene}).changed
             && d.linkOf(lastTrack, lastScene) == d.linkOf(lastTrack - 1, 0), "a linked copy pastes into the last cell");
-    c.setClipPattern(lastTrack - 1, 0, heldChord(60), false);
-    c.commit("Edit notes", lastTrack - 1, 0);
+    alien::test::setNotes(c, lastTrack - 1, 0, heldChord(60), "Edit notes");
     require(d.clip(lastTrack, lastScene).notes().notes[0].pitch == 60, "an edit of the source reaches the linked last cell");
     require(commands.execute(alien::command::MakeClipUnique{lastTrack, lastScene}).changed
             && d.linkOf(lastTrack, lastScene) != d.linkOf(lastTrack - 1, 0), "the last cell is made unique");
@@ -313,8 +314,11 @@ static void clipboardAtTheLimits() {
     audio->left.assign(4800, 0.2f); audio->buildWaveform();
     const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("capacity-clipboard.wav");
     require(alien::command::installDecodedAudio(c, file, lastTrack, 0, audio).ok, "fixture: audio in the last track's first cell");
-    for (int s = 1; s < scenes; ++s) c.setClipPattern(lastTrack, s, heldChord(36), false);
-    c.commit("Fill the last track");
+    {
+        std::vector<alien::command::Command> fill;
+        for (int s = 1; s < scenes; ++s) fill.push_back(alien::test::notes(lastTrack, s, heldChord(36)));
+        require(alien::test::run(c, fill, "Fill the last track"), "fixture: fill the last track");
+    }
     std::uint32_t placed = 0;
     require(alien::test::placeSongClip(c, lastTrack, 0, 0, &placed) && placed != 0
             && alien::test::placeSongClip(c, lastTrack, 0, 4 * 3840), "fixture: the audio clip placed twice on the Song");

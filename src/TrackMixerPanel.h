@@ -11,6 +11,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <map>
 #include <vector>
 
 namespace alien {
@@ -216,6 +217,7 @@ public:
         title.setBounds(r.removeFromBottom(26));
         r.removeFromBottom(8);
         preset.setBounds(r.removeFromTop(26));
+        if (crossfade.isVisible()) crossfade.setBounds(r.removeFromTop(22));
         r.removeFromTop(4);
         outputLabel.setBounds(r.removeFromTop(12));
         output.setBounds(r.removeFromTop(24));
@@ -273,6 +275,19 @@ public:
     // Geometry and controls shared with the tests.
     juce::Slider& sendKnob(int r) { return sends[static_cast<std::size_t>(r)]; }
     juce::TextButton& sendMode(int r) { return sendModes[static_cast<std::size_t>(r)]; }
+    void configureCrossfade(CrossfadeSide side, std::function<void(CrossfadeSide)> changed) {
+        addAndMakeVisible(crossfade);
+        crossfade.setName("Track crossfader assignment");
+        crossfade.setTooltip("Assign this Session track to crossfader side A or B.");
+        crossfade.addItem("XF: Off", 1);
+        crossfade.addItem("XF: A", 2);
+        crossfade.addItem("XF: B", 3);
+        crossfade.setSelectedId(static_cast<int>(side) + 1, juce::dontSendNotification);
+        crossfade.onChange = [this, changed = std::move(changed)] {
+            const int id = crossfade.getSelectedId();
+            if (id >= 1 && id <= 3) changed(static_cast<CrossfadeSide>(id - 1));
+        };
+    }
     juce::ComboBox& outputBox() { return output; }
 
 
@@ -315,7 +330,7 @@ private:
 
     TrackControls& controls;
     juce::Label title, gainLabel, panLabel, sendsLabel, outputLabel;
-    juce::ComboBox preset, output;
+    juce::ComboBox preset, output, crossfade;
 
     juce::Slider gain, pan;
     static constexpr int sendsPerRow = 4;
@@ -682,10 +697,29 @@ public:
                     std::array<TrackControls, ToneEngine::sessionTracks>& engineControls,
                     std::array<ReturnControls, maxReturns>& engineReturnControls,
                     MasterControls& masterControls,
-                    std::array<BusControls, maxBuses>& engineBusControls)
-        : controller(projectController), controls(engineControls), returnControls(engineReturnControls), busControls(engineBusControls),
+                    std::array<BusControls, maxBuses>& engineBusControls,
+                    std::atomic<float>* liveCrossfade = nullptr)
+        : controller(projectController), controls(engineControls), returnControls(engineReturnControls), busControls(engineBusControls), crossfadePosition(liveCrossfade),
 
           masterStrip(projectController, masterControls, [this] { if (onMasterCommandExecuted) onMasterCommandExecuted(); }), routingGraph(projectController), sidechainGraph(projectController) {
+        if (crossfadePosition) {
+            addAndMakeVisible(crossfadeLabel);
+            crossfadeLabel.setText("Crossfader", juce::dontSendNotification);
+            addAndMakeVisible(crossfadeA);
+            crossfadeA.setText("A", juce::dontSendNotification);
+            addAndMakeVisible(crossfadeB);
+            crossfadeB.setText("B", juce::dontSendNotification);
+            addAndMakeVisible(crossfader);
+            crossfader.setName("Session crossfader");
+            crossfader.setTooltip("Blend Session tracks assigned to A and B. Double-click to centre.");
+            crossfader.setRange(-1, 1, 0.01);
+            crossfader.setSliderStyle(juce::Slider::LinearHorizontal);
+            crossfader.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            crossfader.setDoubleClickReturnValue(true, 0);
+            crossfader.onValueChange = [this] {
+                crossfadePosition->store(static_cast<float>(crossfader.getValue()), std::memory_order_relaxed);
+            };
+        }
         addAndMakeVisible(masterStrip);
         addAndMakeVisible(help);
         help.setText("Independent instrument, level, balance and sends for each Session track. Output sends a track to the master "
@@ -748,10 +782,36 @@ public:
     void rebuild() {
         strips.clear();
         const auto& d = controller.document();
+        if (crossfadePosition) {
+            if (crossfadeScope != d.identityScope) {
+                crossfadeScope = d.identityScope;
+                crossfadeAssignments.clear();
+                crossfader.setValue(0, juce::dontSendNotification);
+                crossfadePosition->store(0, std::memory_order_relaxed);
+            }
+            for (auto& control : controls)
+                control.crossfadeSide.store(CrossfadeSide::off, std::memory_order_relaxed);
+        }
         for (int t = 0; t < d.trackCount() && t < static_cast<int>(controls.size()); ++t) {
             auto strip = std::make_unique<MixerChannelStrip>(controller, t, controls[static_cast<std::size_t>(t)]);
             strip->onMixCommandExecuted = [this, t] { if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(t); };
             strip->onOutputChosen = [this, t](int output) { chooseOutput(t, output); };
+            if (crossfadePosition) {
+                const auto id = d.tracks[static_cast<std::size_t>(t)].id;
+                const auto scope = d.identityScope;
+                const auto side = crossfadeAssignments[id];
+                controls[static_cast<std::size_t>(t)].crossfadeSide.store(side, std::memory_order_relaxed);
+                strip->configureCrossfade(side, [this, id, scope](CrossfadeSide value) {
+                    const auto& current = controller.document();
+                    if (scope != current.identityScope) return;
+                    for (std::size_t i = 0; i < current.tracks.size(); ++i) {
+                        if (current.tracks[i].id != id) continue;
+                        crossfadeAssignments[id] = value;
+                        controls[i].crossfadeSide.store(value, std::memory_order_relaxed);
+                        return;
+                    }
+                });
+            }
             content.addAndMakeVisible(*strip);
             strips.push_back(std::move(strip));
         }
@@ -898,6 +958,16 @@ public:
         if (addReturnButton.isVisible()) {
             addReturnButton.setBounds(header.removeFromRight(100));
             header.removeFromRight(gap);
+        }
+        crossfader.setVisible(crossfadePosition && !routingShown);
+        for (auto* label : {&crossfadeLabel, &crossfadeA, &crossfadeB})
+            label->setVisible(crossfader.isVisible());
+        if (crossfader.isVisible()) {
+            auto row = area.removeFromTop(26);
+            crossfadeLabel.setBounds(row.removeFromLeft(82));
+            crossfadeA.setBounds(row.removeFromLeft(20));
+            crossfader.setBounds(row.removeFromLeft(220));
+            crossfadeB.setBounds(row.removeFromLeft(20));
         }
         help.setBounds(header);
         area.removeFromTop(10);
@@ -1058,6 +1128,11 @@ private:
     std::array<ReturnControls, maxReturns>& returnControls;
     std::array<BusControls, maxBuses>& busControls;
 
+    std::atomic<float>* crossfadePosition{};
+    std::uint32_t crossfadeScope{};
+    std::map<std::uint32_t, CrossfadeSide> crossfadeAssignments;
+    juce::Slider crossfader;
+    juce::Label crossfadeLabel, crossfadeA, crossfadeB;
     MasterChannelStrip masterStrip;
     OutputRoutingView routingGraph;
     TrackSidechainView sidechainGraph;

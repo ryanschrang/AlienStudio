@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "PlaceSongClipFixture.h"
 
 namespace rack_cmd = alien::command;
 // The Session (clip launcher) page driven through its real controls: the FL Studio-style layout (a row per
@@ -61,7 +62,7 @@ struct Rig {
         view.rebuildGrid();
     }
     // Makes a clip with one note in a cell (the tile then shows as a clip, not an empty slot).
-    void fillClip(int track, int scene) { controller.setClipPattern(track, scene, oneNote(), false); view.rebuildGrid(); }
+    void fillClip(int track, int scene) { alien::test::setNotes(controller, track, scene, oneNote()); view.rebuildGrid(); }
     SessionTrackStrip& strip() { return view.tracks(); }
     void press(juce::Component& c, juce::Point<int> p, juce::ModifierKeys mods = leftButton, int clicks = 1) {
         c.mouseDown(mouse(c, p, mods, clicks)); c.mouseUp(mouse(c, p, mods, clicks));

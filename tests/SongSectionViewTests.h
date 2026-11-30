@@ -1,11 +1,10 @@
 #pragma once
 static void sectionProgressionChecks() {
     Rig rig;
-    require(rig.controller.editTimeline("Set up progression", [](tl::Timeline& t) {
-        return t.addSection(bar, 4 * bar, "Verse")
-            && t.addChord(0, 3 * bar / 2, 0, alien::ChordType::major)
-            && t.addChord(2 * bar, 5 * bar, 7, alien::ChordType::minor7);
-    }), "prepare a section with two clipped chords and a gap");
+    require(alien::test::run(rig.controller, {alien::command::AddSongSection{bar, 4 * bar, "Verse"},
+                                              alien::command::AddSongChord{0, 3 * bar / 2, 0, alien::ChordType::major},
+                                              alien::command::AddSongChord{2 * bar, 5 * bar, 7, alien::ChordType::minor7}}, "Set up progression"),
+            "prepare a section with two clipped chords and a gap");
     const auto point = juce::Point<int>{juce::roundToInt(rig.c.xForTick(2 * bar)), TimelineCanvas::sectionTop + 8};
     const auto destination = "1. " + rig.controller.document().tracks[0].name;
     const auto chooseTrack = [&] {
@@ -37,11 +36,11 @@ static void sectionProgressionChecks() {
     require(rig.t().regions.size() == 1 && rig.t().regions[0] == region, "Redo restores the progression placement");
     rig.controller.undo(); rig.view.refresh();
     rig.rightClick(point);
-    require(rig.controller.editTimeline("Change chord", [](tl::Timeline& t) {
-        auto chord = t.chords[0];
-        chord.root = 2;
-        return t.setChord(chord);
-    }), "change the progression while the menu is open");
+    {
+        const auto chord = rig.t().chords[0];
+        require(alien::test::run(rig.controller, {alien::command::EditSongChord{chord.id, chord.start, chord.end, 2, chord.quality}}, "Change chord"),
+                "change the progression while the menu is open");
+    }
     chooseTrack();
     require(rig.t().regions.empty(), "stale progression menu refuses changed chord context");
 }
@@ -56,9 +55,9 @@ static void sectionMoveChecks() {
         require(false, "section menu offers the move");
         return rig.menu.items().front();
     };
-    require(rig.controller.editTimeline("Set up section", [](tl::Timeline& t) {
-        return t.addSection(bar, 3 * bar, "Verse") && t.placeBars(0, 0, 1, 1) && t.placeBars(1, 0, 2, 1) && t.placeBars(0, 0, 5, 1);
-    }), "prepare a section with two clips and one outside it");
+    require(alien::test::run(rig.controller, {alien::command::AddSongSection{bar, 3 * bar, "Verse"}}, "Set up section")
+            && alien::test::placeSongBars(rig.controller, 0, 0, 1, 1) && alien::test::placeSongBars(rig.controller, 1, 0, 2, 1)
+            && alien::test::placeSongBars(rig.controller, 0, 0, 5, 1), "prepare a section with two clips and one outside it");
     rig.view.refresh();
     const auto section = rig.t().sections[0];
     const auto before = rig.t();
@@ -87,7 +86,7 @@ static void sectionMoveChecks() {
     c.setCursor(8 * bar, false);
     rig.rightClick(at(2 * bar));
     const auto pending = rig.menu.done; const int id = item().id;
-    require(rig.controller.editTimeline("External section edit", [=](tl::Timeline& t) { auto changed = section; changed.name = "Changed"; return t.setSection(changed); }), "change the section while the menu is open");
+    require(alien::test::run(rig.controller, {alien::command::EditSongSection{section.id, section.start, section.end, "Changed", section.colour}}), "change the section while the menu is open");
     pending(id);
     require(rig.t().sections[0].start == bar && startOf(0, bar) && startOf(1, 2 * bar), "a stale section menu moves nothing");
 }
@@ -102,9 +101,9 @@ static void sectionCopyChecks() {
         require(false, "section menu offers the copy");
         return rig.menu.items().front();
     };
-    require(rig.controller.editTimeline("Set up section", [](tl::Timeline& t) {
-        return t.addSection(bar, 3 * bar, "Verse") && t.placeBars(0, 0, 1, 1) && t.placeBars(1, 0, 2, 1) && t.placeBars(0, 0, 5, 1);
-    }), "prepare a section with two clips and one outside it");
+    require(alien::test::run(rig.controller, {alien::command::AddSongSection{bar, 3 * bar, "Verse"}}, "Set up section")
+            && alien::test::placeSongBars(rig.controller, 0, 0, 1, 1) && alien::test::placeSongBars(rig.controller, 1, 0, 2, 1)
+            && alien::test::placeSongBars(rig.controller, 0, 0, 5, 1), "prepare a section with two clips and one outside it");
     rig.view.refresh();
     const auto before = rig.t();
     const auto startOf = [&](int row, std::int64_t tick) {
@@ -138,9 +137,9 @@ static void sectionSwapChecks() {
         require(false, "section menu offers the swap");
         return rig.menu.items().front();
     };
-    require(rig.controller.editTimeline("Set up sections", [](tl::Timeline& t) {
-        return t.addSection(bar, 3 * bar, "Verse") && t.addSection(4 * bar, 5 * bar, "Chorus") && t.placeBars(0, 0, 1, 1) && t.placeBars(1, 0, 4, 1);
-    }), "prepare two sections with a clip each");
+    require(alien::test::run(rig.controller, {alien::command::AddSongSection{bar, 3 * bar, "Verse"}, alien::command::AddSongSection{4 * bar, 5 * bar, "Chorus"}}, "Set up sections")
+            && alien::test::placeSongBars(rig.controller, 0, 0, 1, 1) && alien::test::placeSongBars(rig.controller, 1, 0, 4, 1),
+            "prepare two sections with a clip each");
     rig.view.refresh();
     const auto before = rig.t();
     const auto startOf = [&](int row, std::int64_t tick) {
@@ -194,7 +193,7 @@ static void sectionViewChecks() {
     require(rig.t().sections[0] == restored && rig.controller.redoLabel() == redo && rig.messages.size() > messageCount,
         "blank section rename reports refusal and preserves content and redo");
     rig.rightClick(at(5 * bar)); rig.asked = false;
-    require(rig.controller.editTimeline("External section edit", [=](tl::Timeline& t) { auto changed = restored; changed.name = "Changed"; return t.setSection(changed); }), "change target while menu open");
+    require(alien::test::run(rig.controller, {alien::command::EditSongSection{restored.id, restored.start, restored.end, "Changed", restored.colour}}), "change target while menu open");
     choose("Rename section..."); require(!rig.asked && rig.t().sections[0].name == "Changed", "stale section menu refuses changed content");
     rig.rightClick(at(5 * bar)); choose("Rename section..."); const auto answer = rig.answer;
     rig.controller.newProject(); rig.view.refresh(); answer("Late rename");

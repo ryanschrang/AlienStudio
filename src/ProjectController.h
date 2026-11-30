@@ -449,9 +449,10 @@ public:
     bool setLivePreset(int preset);
     bool setLaunchQuantization(int steps);
 
-    // Called by the piano roll as notes change. Editing a clip that is not
-    // playing queues it to launch, so changes are heard straight away.
-    void setClipPattern(int track, int scene, const PianoRollPattern& pattern, bool publishToEngine);
+    // Startup only, before markAsNewBaseline: gives an empty Session cell the notes a new project starts with. It is
+    // not an edit and records no history; every user edit of a clip's notes is SetClipNotes. Refuses a cell that
+    // already holds anything, so it cannot replace content.
+    bool initializeStartupClip(int track, int scene, const PianoRollPattern& pattern);
 
     // Why the project's state refuses a clip notes command: the take recording into a clip owns it until it ends.
     juce::String clipNotesRefusal(const clip_notes::Edit& e) const;
@@ -529,12 +530,6 @@ public:
     // The Arrangement timeline ------------------------------------------------------
     const alien::timeline::Timeline& timeline() const noexcept { return doc.timeline; }
 
-    // Applies `edit` to a copy of the timeline. When it changes something valid for
-    // this project the copy becomes the timeline and the change is one undo step
-    // (edits with the same coalesceKey made in quick succession merge). Playback
-    // follows without restarting. Returns whether anything changed.
-    bool editTimeline(const juce::String& label, const std::function<bool(alien::timeline::Timeline&)>& edit,
-                      const juce::String& coalesceKey = {});
     // How long a clip or pattern naturally lasts on the timeline, in ticks: its loop
     // for MIDI and rack patterns, its running time at the current tempo for audio
     // (rounded up to a sixteenth so it ends on the grid).

@@ -4,7 +4,7 @@ static void deleteClipCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
     c.pushDocumentToEngine();
-    c.setClipPattern(0, 0, patternWith(65), false);
+    alien::test::setNotes(c, 0, 0, patternWith(65));
     require(c.copyCell(0, 0) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 0}).changed, "linked delete fixture");
     auto audio = std::make_shared<alien::SessionAudioClip>();
     audio->sampleRate = 8000; audio->channels = 1; audio->frames = 80;

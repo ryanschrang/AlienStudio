@@ -12,13 +12,11 @@ static void songTakeCommandChecks() {
     auto audio = std::make_shared<alien::SessionAudioClip>();
     audio->sampleRate = 8000; audio->channels = 1; audio->frames = 32000;   // 4 s: two bars at 120 BPM
     audio->left.assign(32000, .2f); audio->buildWaveform();
-    require(alien::command::installDecodedAudio(c,juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("take-command-fixture.wav"), 2, 0, audio).ok, "audio take fixture");
     tl::Ids takeIds;
-    require(c.editTimeline("Take fixture", [&](tl::Timeline& t) {
-        tl::Region pass; pass.row = 2; pass.source = 0; pass.length = 2 * bar;
-        auto later = pass; later.audioOffset = 0.5;   // a different stretch of the file, so the passes can be told apart
-        return t.recordTakes({pass, later}, 1, &takeIds);
-    }) && takeIds.size() == 2, "two recorded passes");
+    // Two passes of one recording on track 3; the later uses a different stretch of the file, so they can be told apart.
+    const alien::TakePlacement pass{true, 0, 2 * bar, 0.0}, later{true, 0, 2 * bar, 0.5};
+    require(alien::test::recordTakes(c, 2, audio, juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("take-command-fixture.wav"),
+                                     {pass, later}, &takeIds) && takeIds.size() == 2, "two recorded passes");
     c.markAsNewBaseline();
     const auto first = takeIds[0], second = takeIds[1];
     const auto regionsOn = [&](int row) { int n = 0; for (const auto& r : song.regions) n += r.row == row ? 1 : 0; return n; };

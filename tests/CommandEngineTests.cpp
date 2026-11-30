@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "PlaceSongClipFixture.h"
 #include "RackPreset.h"
 #include <cstdlib>
 #include <iostream>
@@ -73,8 +74,7 @@ static void singleCommandTests() {
     require(commands.redo() && d.tracks[1].colour == 6, "redo ColorTrack");
 
     // MoveTrack moves (not swaps) a track to its new index, as one undo step.
-    c.setClipPattern(0, 0, patternWith(60), false);
-    c.commit("Edit clip");
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Edit clip");
     const auto ids = trackIds(d);
     r = commands.execute(cmd::MoveTrack{0, 3});
     const std::vector<std::uint32_t> moved{ids[1], ids[2], ids[3], ids[0], ids[4]};
@@ -596,14 +596,8 @@ static void freezeCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController controller(*engine);
     cmd::CommandEngine commands(controller);
-    controller.setClipPattern(0, 0, patternWith(60), false);
-    require(controller.editTimeline("Place source", [](auto& timeline) {
-        alien::timeline::Region region;
-        region.row = 0;
-        region.source = 0;
-        region.length = alien::PianoRollPattern::ticksPerStep * 4;
-        return timeline.place(region);
-    }), "place original for freeze");
+    alien::test::setNotes(controller, 0, 0, patternWith(60));
+    require(alien::test::placeSongClip(controller, 0, 0, 0, nullptr, alien::PianoRollPattern::ticksPerStep * 4), "place original for freeze");
     controller.markAsNewBaseline();
     const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("freeze-command.wav");
     const auto before = controller.document();

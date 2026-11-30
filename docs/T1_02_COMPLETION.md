@@ -25,10 +25,10 @@ callers of the old generic edit routes. It found:
 | --- | --- | --- |
 | `CommandEngine::batch` | Owns normal named edits and the prepared relink transaction | Retain; cross-family tests already cover atomic late refusal and Undo/Redo |
 | `setPluginRacks` -> `commit("Change plugins")` | `MainComponent::snapshotPlugins` captures plugin-owned runtime changes for saving/history | Retain the capture lifecycle; do not confuse it with a command for an application-owned preset action |
-| `addRecordedTakes` -> `commit` | `finishSongTake` installs finished audio takes directly, including loop passes; unlike finished MIDI takes, this has no named command/Preview adapter | **Next implementation:** a prepared audio-take command/reducer, preserving all-or-nothing retention, placement, Undo/Redo and kept-file reporting |
+| `addRecordedTakes` -> `commit` | `finishSongTake` installs finished audio takes directly, including loop passes; unlike finished MIDI takes, this has no named command/Preview adapter | **Done:** `RecordAudioTakes` is the prepared command; `addRecordedTakes` is removed |
 | `editRack` -> `commit` | No production callers; 74 test call sites, including the new busy regression | Retire the public generic mutation/commit path after migrating fixtures to named commands; busy refusal fixed in this PR |
-| `editTimeline` -> `commit` | No production callers; 56 test call sites | Retire the public generic mutation/commit path after migrating valid fixtures; keep deliberately invalid document setup explicit in tests |
-| `setClipPattern` | One production call initializes the startup baseline; 95 test call sites. Normal editor edits use `SetClipNotes` | Replace the obsolete setter/paired fixture commits; preserve non-user startup initialization as a baseline lifecycle action |
+| `editTimeline` -> `commit` | No production callers; 56 test call sites | **Retired:** every fixture uses named commands, and the public generic timeline route is removed |
+| `setClipPattern` | One production call initializes the startup baseline; 95 test call sites. Normal editor edits use `SetClipNotes` | **Retired:** every fixture writes notes through `SetClipNotes` (batched where a fixture filled many cells); the setter is replaced by `initializeStartupClip`, a startup-only baseline step that refuses a cell holding anything and records no history |
 | `MainComponent::showPluginPresets` | Program/file selection calls `PluginHost::loadPreset`, then `runtimePluginEdited`; the source explicitly says it is not an Undo step | **Implementation gap:** route the application-owned preset action through an identity-safe undoable boundary; validate refusal before host effects and preserve plugin state on failure |
 
 Counts describe this audited source tree and count invocation lines, not functions.
@@ -391,6 +391,6 @@ Offline file references are explicit test document snapshots, rather than user e
 Busy and late-invalid rack batches are checked for unchanged content, redo,
 dirty state, history/host notifications and no engine publication. No project
 format, CMake or audio callback change. Generic `editTimeline` retirement and
-cross-family host failure acceptance remain separate work; CMD-01 stays partial.
+cross-family host failure acceptance were completed separately (see below).
 
-Timeline fixture migration has started. Common loop, length, clip and warp edits now use named commands. Remaining fixtures still use the generic timeline route.
+Timeline fixture migration is complete, and the generic `ProjectController::editTimeline` route is removed: no production or test code can replace the Song timeline outside a named command. The last fixtures now submit `PlaceSongClip` (with an explicit length for bar placements), `AddAutomationPoint` (track, send and plugin lanes), `AddSongChord`/`EditSongChord`, `AddSongSection`/`EditSongSection`, `SetMeterChange`, `AddSongMarker`, `SetSongLoop`, `SetSongClipsMuted` and `RecordAudioTakes` (recorded passes, with their audio in the row's first free cell as a real recording's is). Checks that only exercised the generic route's own validation of hand-built timelines (a region naming a missing clip, an unknown or discarded rack identity, a stale rack source cache) are retired with it; those timelines cannot be produced through a command, and document-level rack ownership checks remain. The frozen-cache check now asks `DeleteSongClips` to remove the frozen track's clips and confirms the refusal.

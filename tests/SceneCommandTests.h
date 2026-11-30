@@ -1,7 +1,7 @@
 #pragma once
 static void sceneCommandChecks() {
     ToneEngine engine; alien::ProjectController c(engine); cmd::CommandEngine commands(c); c.pushDocumentToEngine();
-    c.setClipPattern(0, 0, patternWith(64), false); c.commit("Fixture");
+    alien::test::setNotes(c, 0, 0, patternWith(64), "Fixture");
     auto audio = std::make_shared<alien::SessionAudioClip>(); audio->sampleRate = 8000; audio->channels = 1; audio->frames = 80; audio->left.assign(80, .2f); audio->buildWaveform();
     require(alien::command::installDecodedAudio(c,juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("scene-copy-fixture.wav"), 1, 0, audio).ok, "audio scene fixture");
     const auto before = c.document(); const auto history = historyOf(c);
@@ -61,13 +61,9 @@ static void sceneCommandChecks() {
 static void sceneReductionBoundaryChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
-    c.setClipPattern(0, 0, patternWith(64), false);
+    alien::test::setNotes(c, 0, 0, patternWith(64));
     c.selectClip(0, 0);
-    require(c.editTimeline("Scene source", [](auto& timeline) {
-        alien::timeline::Region region; region.row = 0; region.source = 0;
-        region.length = alien::PianoRollPattern::ticksPerStep * 4;
-        return timeline.place(region);
-    }), "scene move Song fixture");
+    require(alien::test::placeSongClip(c, 0, 0, 0, nullptr, alien::PianoRollPattern::ticksPerStep * 4), "scene move Song fixture");
     c.markAsNewBaseline(); c.pushDocumentToEngine(); c.launchClip(0, 0);
     const auto before = c.document();
     const auto queued = engine->requestedPianoRollClip[0].load();

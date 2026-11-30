@@ -2,7 +2,7 @@
 #pragma once
 static void allClipDuplicateChecks() {
     auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
-    c.pushDocumentToEngine(); c.setClipPattern(0,0,patternWith(60),false); require(c.copyCell(0,0), "unrelated clipboard fixture");
+    c.pushDocumentToEngine(); alien::test::setNotes(c, 0,0,patternWith(60)); require(c.copyCell(0,0), "unrelated clipboard fixture");
     auto audio = std::make_shared<alien::SessionAudioClip>(); audio->sampleRate = 8000; audio->channels = 1;
     audio->frames = 80; audio->left.assign(80,.2f); audio->buildWaveform();
     require(alien::command::installDecodedAudio(c,juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("duplicate-audio.wav"),1,0,audio).ok, "audio duplicate fixture");

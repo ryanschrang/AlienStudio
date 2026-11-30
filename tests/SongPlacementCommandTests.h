@@ -33,7 +33,7 @@ static void songPlacementCommandChecks() {
     }
 
     // A MIDI cell placed twice: one placement gets a placement clip, and the other keeps the cell.
-    c.setClipPattern(0, 0, patternWith(60), false); c.commit("Notes", 0, 0);
+    alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     std::uint32_t a = 0, b = 0;
     require(alien::test::placeSongClip(c,0, 0, 0, &a) && alien::test::placeSongClip(c,0, 0, 8 * bar, &b), "fixture: a cell placed twice");
     const auto shared = c.document();
@@ -116,11 +116,9 @@ static void harmonicMidiCommandChecks() {
     alien::ProjectController controller(*engine);
     cmd::CommandEngine commands(controller);
     constexpr auto beat = alien::PianoRollPattern::ticksPerStep * 4;
-    require(controller.editTimeline("Harmony", [](auto& song) {
-        return song.addChord(0, 2 * beat, 0, alien::ChordType::major)
-            && song.addChord(3 * beat, 5 * beat, 7, alien::ChordType::major)
-            && song.addSection(beat, 4 * beat, "Verse");
-    }), "prepare harmonic surfaces");
+    require(alien::test::run(controller, {cmd::AddSongChord{0, 2 * beat, 0, alien::ChordType::major},
+                                     cmd::AddSongChord{3 * beat, 5 * beat, 7, alien::ChordType::major},
+                                     cmd::AddSongSection{beat, 4 * beat, "Verse"}}, "Harmony"), "prepare harmonic surfaces");
     controller.markAsNewBaseline();
     const auto before = controller.document();
     const auto target = before.trackId(alien::TrackRole::session, 0);

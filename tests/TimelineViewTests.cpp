@@ -157,9 +157,9 @@ struct Rig {
     // ---- the clips the song is made of ----
     void sources() {
         PianoRollPattern one; one.loopSteps = 16; one.add(60, 0, 1); one.add(64, 4, 2); one.add(67, 8, 1);
-        controller.setClipPattern(0, 0, one, false);
+        alien::test::setNotes(controller, 0, 0, one);
         PianoRollPattern two; two.loopSteps = 32; two.add(48, 0, 4); two.add(55, 16, 4);
-        controller.setClipPattern(1, 1, two, false);
+        alien::test::setNotes(controller, 1, 1, two);
         auto audio = std::make_shared<SessionAudioClip>();
         audio->sampleRate = 8000; audio->channels = 1; audio->frames = 32000;   // 4 s: two bars at 120 BPM
         audio->left.resize(32000);
@@ -281,7 +281,7 @@ static void geometryChecks() {
     require(c.hitTest(rig.at(bar / 2, 1)).zone == Zone::lane, "the lane before a clip");
     // A clip too narrow to have grab handles still selects.
     std::uint32_t thin = 0;
-    require(rig.controller.editTimeline("thin", [&](tl::Timeline& tlm) { tl::Region r; r.row = 3; r.source = 0; r.start = 20 * bar; r.length = tl::ticksPerStep; const bool ok = tlm.place(r, &thin); return ok; }), "place a one-step clip");
+    require(alien::test::placeSongClip(rig.controller, 3, 0, 20 * bar, &thin, tl::ticksPerStep), "place a one-step clip");
     rig.view.refresh();
     hit = c.hitTest(rig.at(20 * bar + 100, 3));
     require(hit.zone == Zone::region && hit.region == thin && hit.edge == Edge::none, "a clip narrower than its handles has no edges but can be hit");
@@ -465,9 +465,9 @@ static void newClipChecks() {
     const int aSource = a->source, bSource = b->source;
     // Editing one clip's notes leaves the other empty.
     PianoRollPattern notes; notes.add(60, 0, 4);
-    d.setClipPattern(3, aSource, notes, false);
+    alien::test::setNotes(d, 3, aSource, notes);
     require(d.document().clip(3, aSource).notes().count == 1 && d.document().clip(3, bSource).isEmpty(), "writing notes into one does not touch the other");
-    d.setClipPattern(3, aSource, PianoRollPattern{}, false);
+    alien::test::setNotes(d, 3, aSource, PianoRollPattern{});
 
     // Double-click on the new clip opens it.
     rig.opened.clear();
@@ -581,10 +581,10 @@ static void clipListChecks() {
     // The list is read again when the Song is shown.
     rig.view.setVisible(false);
     PianoRollPattern more; more.add(60, 0, 1);
-    rig.controller.setClipPattern(3, 0, more, false);
+    alien::test::setNotes(rig.controller, 3, 0, more);
     rig.view.setVisible(true);
     require(bin.indexOf({Item::Kind::clip, 3, 0}) >= 0, "a clip written while the Song was hidden is listed when it comes back");
-    rig.controller.setClipPattern(3, 0, PianoRollPattern{}, false);
+    alien::test::setNotes(rig.controller, 3, 0, PianoRollPattern{});
     rig.view.refresh();
     require(bin.indexOf({Item::Kind::clip, 3, 0}) < 0, "and a clip that was emptied is not");
 
@@ -1638,7 +1638,7 @@ static void meterChecks() {
     rig.doubleClick(label);
     rig.answer("3/4");
     // The grid's bar lines and beats follow the time signatures (bar 5 in 3/4, 6/8 from bar 7), at any zoom.
-    require(rig.controller.editTimeline("6/8", [](tl::Timeline& t) { return t.setMeterChange(6, 6, 8); }), "fixture: 6/8 from bar 7");
+    require(alien::test::run(rig.controller, {alien::command::SetMeterChange{6, 6, 8}}, "6/8"), "fixture: 6/8 from bar 7");
     std::vector<std::int64_t> bars, beats;
     c.forEachGridLine(rig.t(), 3.5 * bar, 4 * bar + 4 * threeFour, 240, [&](std::int64_t tick, int kind, std::int64_t, std::int64_t) {
         if (kind == 2) bars.push_back(tick); else if (kind == 1) beats.push_back(tick);
@@ -1933,7 +1933,7 @@ static void robustnessChecks() {
     alien::command::CommandEngine(rig.controller).batch({alien::command::SetSongLength{tl::maxBars}}, "long").changed;
     rig.view.refresh();
     require(c.place(0, 0, static_cast<std::int64_t>(tl::maxBars - 100) * bar) && rig.valid(), "a clip targetColour the end of an 18-hour song");
-    rig.controller.editTimeline("big", [](tl::Timeline& tlm) { tl::Region r; r.row = 1; r.source = 1; r.start = 0; r.length = 500 * bar; return tlm.place(r); });
+    require(alien::test::placeSongClip(rig.controller, 1, 1, 0, nullptr, 500 * bar), "a 500-bar clip");
     rig.view.refresh();
     // How long nine ordinary paints of this view take on this machine right now: the yardstick, so a busy machine
     // (other builds, other test runs) slows both sides of the comparison instead of failing it.
@@ -1993,14 +1993,16 @@ static void snapshots() {
     {
         Rig rig(1280, 640);
         rig.song();
-        rig.controller.editTimeline("more", [&](tl::Timeline& tlm) {
+        {
+            namespace command = alien::command;
             std::uint32_t extra = 0;
-            tl::Region r; r.row = 0; r.source = 0; r.start = 4 * bar; r.length = 3 * bar; tlm.place(r, &extra);
-            r.row = tl::rackRowBase; r.source = 0; r.start = 5 * bar; r.length = 2 * bar; tlm.place(r, &extra);
-            tlm.setMuted({extra}, true);
-            tlm.addMarker(0, "Intro", 0); tlm.addMarker(4 * bar, "Verse", 2); tlm.addMarker(8 * bar, "Chorus", 5);
-            tlm.setLoop(2 * bar, 6 * bar); tlm.setLoopEnabled(true);
-            return true; });
+            require(alien::test::placeSongClip(rig.controller, 0, 0, 4 * bar, nullptr, 3 * bar)
+                    && alien::test::placeSongClip(rig.controller, tl::rackRowBase, 0, 5 * bar, &extra, 2 * bar)
+                    && alien::test::run(rig.controller, {command::SetSongClipsMuted{{extra}, true}, command::AddSongMarker{0, "Intro", 0},
+                                                         command::AddSongMarker{4 * bar, "Verse", 2}, command::AddSongMarker{8 * bar, "Chorus", 5},
+                                                         command::SetSongLoop{2 * bar, 6 * bar, true}}, "more"),
+                    "fixture: more clips, markers and a loop");
+        }
         rig.view.refresh();
         rig.c.setCursor(3 * bar + 960, false);
         rig.c.setSelection({rig.id.b, rig.id.au});
@@ -2042,13 +2044,19 @@ static void snapshots() {
     std::cout << "PASS: the timeline renders\n";
 }
 
+static std::shared_ptr<SessionAudioClip> toneClip(int seconds, float level) {
+    auto audio = std::make_shared<SessionAudioClip>();
+    audio->sampleRate = 8000; audio->channels = 1; audio->frames = static_cast<std::size_t>(seconds) * 8000;
+    audio->left.resize(audio->frames);
+    for (std::size_t i = 0; i < audio->left.size(); ++i) audio->left[i] = level * std::sin(static_cast<float>(i) * 0.2f);
+    audio->buildWaveform();
+    return audio;
+}
 static void takeCompChecks() {
     auto rig = std::make_unique<Rig>();
     rig->sources();
-    require(rig->controller.editTimeline("Take fixture", [](tl::Timeline& t) {
-        tl::Region take; take.row = 2; take.source = 0; take.length = 2 * bar;
-        return t.recordTake(take);
-    }), "fixture: recorded pass");
+    require(alien::test::recordTakes(rig->controller, 2, toneClip(4, 0.4f), juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("timeline-view-comp-take.wav"),
+                                     {{true, 0, 2 * bar, 0.0}}), "fixture: recorded pass");
     rig->view.refresh();
     auto* toggle = childNamed<juce::TextButton>(rig->view, "Show recording takes");
     require(toggle != nullptr, "takes toggle available"); clickButton(*toggle);
@@ -2080,14 +2088,6 @@ static void takeCompChecks() {
 }
 
 // ---- take lanes ------------------------------------------------------------------------------------------------------
-static std::shared_ptr<SessionAudioClip> toneClip(int seconds, float level) {
-    auto audio = std::make_shared<SessionAudioClip>();
-    audio->sampleRate = 8000; audio->channels = 1; audio->frames = static_cast<std::size_t>(seconds) * 8000;
-    audio->left.resize(audio->frames);
-    for (std::size_t i = 0; i < audio->left.size(); ++i) audio->left[i] = level * std::sin(static_cast<float>(i) * 0.2f);
-    audio->buildWaveform();
-    return audio;
-}
 static std::vector<std::pair<std::int64_t, std::int64_t>> plays(const Rig& rig, std::uint32_t take) {
     return rig.t().takePlays(take, rig.controller.songTempo());
 }
@@ -2112,14 +2112,11 @@ static void takeLaneChecks() {
     const auto* showItem = entry(headerItems, TimelineCanvas::cmdTakeLanes);
     require(showItem != nullptr && !showItem->enabled, "the track menu cannot show the lanes of a track without takes");
 
-    // Two single passes on track 3, from two recorded files (scenes 0 and 1); the later one plays.
-    require(alien::command::installDecodedAudio(rig->controller,juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("timeline-view-take-2.wav"), 2, 1, toneClip(4, 0.8f)).ok,
-            "install a second take's audio");
-    for (const int scene : {0, 1})
-        require(rig->controller.editTimeline("Take fixture", [=](tl::Timeline& t) {
-            tl::Region take; take.row = 2; take.source = scene; take.length = 2 * bar;
-            return t.recordTake(take);
-        }), "fixture: a recorded pass");
+    // Two single passes on track 3, from two recorded files (each in its own free scene); the later one plays.
+    for (const int pass : {1, 2})
+        require(alien::test::recordTakes(rig->controller, 2, toneClip(4, 0.4f * static_cast<float>(pass)),
+                                         juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("timeline-view-take-" + juce::String(pass) + ".wav"),
+                                         {{true, 0, 2 * bar, 0.0}}), "fixture: a recorded pass");
     rig->view.refresh();
     const auto first = rig->t().takes[0].id, second = rig->t().takes[1].id;
     require(plays(*rig, first).empty() && plays(*rig, second) == Parts{{0, 2 * bar}}, "only the last pass plays");
@@ -2163,7 +2160,7 @@ static void takeLaneChecks() {
     rig->drag(lane(bar / 2, 2, 0), {lane(bar, 2, 0), lane(3 * bar / 2, 2, 0)});
     require(rig->controller.undoLabel() == "Comp recording take" && rig->t().takes == takes, "a drag comps through the take path and keeps the takes");
     const auto* comped = rig->t().regionAt(2, bar);
-    require(comped != nullptr && comped->source == 0 && comped->start == bar / 2 && comped->length == bar, "the dragged range now plays the first take");
+    require(comped != nullptr && comped->source == takes[0].source && comped->start == bar / 2 && comped->length == bar, "the dragged range now plays the first take");
     require(std::abs(comped->audioOffset - 1.0) < 1e-9, "the comp starts one second into the take's file (half a bar at 120 BPM)");
     require(comped->fadeIn > 0 && comped->fadeOut > 0, "the comp's edges get short fades");
     require(plays(*rig, first) == Parts{{bar / 2, 3 * bar / 2}} && plays(*rig, second) == Parts{{0, bar / 2}, {3 * bar / 2, 2 * bar}},
@@ -2247,17 +2244,13 @@ static void loopPassLaneChecks() {
     rig->sources();
     c.setSnap(Snap::sixteenth);
     // One loop recording of three one-bar passes from one 6-second file; the last pass plays.
-    require(alien::command::installDecodedAudio(rig->controller,juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("timeline-view-loop-take.wav"), 1, 0, toneClip(6, 0.6f)).ok,
-            "install the loop recording");
     tl::Ids ids;
-    require(rig->controller.editTimeline("Loop take fixture", [&](tl::Timeline& t) {
-        std::vector<tl::Region> passes;
-        for (int pass = 0; pass < 3; ++pass) {
-            tl::Region r; r.row = 1; r.source = 0; r.start = bar; r.length = bar; r.audioOffset = 2.0 * pass;
-            passes.push_back(r);
-        }
-        return t.recordTakes(passes, 2, &ids);
-    }), "fixture: three loop passes");
+    {
+        std::vector<alien::TakePlacement> passes;
+        for (int pass = 0; pass < 3; ++pass) passes.push_back({true, bar, bar, 2.0 * pass});
+        require(alien::test::recordTakes(rig->controller, 1, toneClip(6, 0.6f), juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("timeline-view-loop-take.wav"),
+                                         passes, &ids), "fixture: three loop passes");
+    }
     rig->view.refresh();
     require(ids.size() == 3 && c.toggleTakeLanes(1) && c.takeLaneCount(1) == 3, "a loop recording opens one lane per pass");
     for (int pass = 0; pass < 3; ++pass) {
