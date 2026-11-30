@@ -501,7 +501,10 @@ never creates or calls a plugin, and checks only the saved description.
 The Plugins page's Add, Bypass, Remove and Move buttons and the browser's double click run
 these commands. `CommandEngine::executeWithPlugins` gives them and the sidechain menu one
 host flow: refuse first, capture live plugin state only for an edit that changes something,
-execute, then rebuild the racks. Undo rebuilds them through `onDocumentRestored`. Live
+execute, then rebuild the racks. Undo rebuilds them through `onDocumentRestored`. `CommandEngine::batchWithPlugins` does the same for a batch
+that mixes plugin edits with other families (T1-02): it predicts the whole batch, captures once, runs it as one Undo
+step and rebuilds once, and a late refusal anywhere in it captures and rebuilds nothing; the mastering chain and FX rack
+presets use it. Live
 settings captured first form their own "Change plugins" step when they differ from the
 saved ones, as they did before, so one Undo reverts the edit and leaves those settings. A
 script running these commands directly has no capture or rebuild step. A lane automating a

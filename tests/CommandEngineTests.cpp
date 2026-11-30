@@ -555,6 +555,7 @@ static void relinkAudioCommandChecks() {
 #include "RackMacroAutomationTests.h"
 #include "RackPresetTests.h"
 #include "MasteringChainTests.h"
+#include "CrossFamilyPluginTests.h"
 #include "MasterVolumeCommandTests.h"
 #include "TempoCommandTests.h"
 #include "RackChannelCommandTests.h"
@@ -696,6 +697,7 @@ int main() {
     singleCommandTests();
     batchTests();
     crossFamilyBatchTests();
+    crossFamilyPluginTransactionChecks();
     previewTests();
     invalidArgumentTests();
     parseTests();
