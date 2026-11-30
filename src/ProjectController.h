@@ -529,12 +529,6 @@ public:
     // The Arrangement timeline ------------------------------------------------------
     const alien::timeline::Timeline& timeline() const noexcept { return doc.timeline; }
 
-    // Applies `edit` to a copy of the timeline. When it changes something valid for
-    // this project the copy becomes the timeline and the change is one undo step
-    // (edits with the same coalesceKey made in quick succession merge). Playback
-    // follows without restarting. Returns whether anything changed.
-    bool editTimeline(const juce::String& label, const std::function<bool(alien::timeline::Timeline&)>& edit,
-                      const juce::String& coalesceKey = {});
     // How long a clip or pattern naturally lasts on the timeline, in ticks: its loop
     // for MIDI and rack patterns, its running time at the current tempo for audio
     // (rounded up to a sixteenth so it ends on the grid).

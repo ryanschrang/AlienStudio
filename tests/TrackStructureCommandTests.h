@@ -5,11 +5,7 @@ static void trackStructureBoundaryChecks() {
     c.setClipPattern(0,0,patternWith(64),false);
     require(commands.execute(cmd::SetRackChannelOutput{0,0}).ok, "route rack channel to track fixture");
     require(commands.execute(cmd::SetTrackVolume{0,.5}).ok, "set track control fixture");
-    require(c.editTimeline("Place source", [](auto& timeline) {
-        alien::timeline::Region region; region.row=0; region.source=0;
-        region.length=alien::PianoRollPattern::ticksPerStep*4;
-        return timeline.place(region);
-    }), "place track move source");
+    require(alien::test::placeSongClip(c, 0, 0, 0, nullptr, alien::PianoRollPattern::ticksPerStep*4), "place track move source");
     c.selectClip(0,0); c.markAsNewBaseline(); c.pushDocumentToEngine(); c.launchClip(0,0);
     engine->liveDrumTrack.store(0);
     const auto before=c.document();

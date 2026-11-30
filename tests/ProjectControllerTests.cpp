@@ -523,7 +523,8 @@ static void timelineIntegrationTests() {
         require(!alien::test::placeSongClip(c,0, 9, 0), "no clip from a scene the project does not have");
         require(!alien::test::placeSongClip(c,rackRowBase, 3, 0), "no pattern the rack does not have");
         require(c.timeline().regions.empty() && c.undoLabel() == label, "and nothing was recorded");
-        require(!c.editTimeline("Nothing", [](Timeline&) { return true; }), "an edit that leaves the timeline as it was reports no change");
+        const auto same = alien::command::CommandEngine(c).execute(alien::command::SetSongLength{c.timeline().lengthBars});
+        require(same.ok && !same.changed && c.undoLabel() == label, "an edit that leaves the timeline as it was reports no change");
     }
     {   // Audio lasts as long as the project tempo says, rounded up to the next sixteenth, and trims by that tempo too.
         const auto wav = root.getChildFile("tempo.wav");
@@ -602,10 +603,12 @@ static void timelineIntegrationTests() {
 static void automationUndoTests() {
     auto engine = std::make_unique<ToneEngine>(); alien::ProjectController controller(*engine);
     controller.pushDocumentToEngine();
-    require(controller.editTimeline("Automation point", [](alien::timeline::Timeline& t) {
-        t.automationLanes.push_back({0, alien::automation::Parameter::volume, true, {{0, 0.25f}, {960, 1.0f}}});
-        return true;
-    }), "automation is an undoable timeline edit");
+    {
+        namespace command = alien::command;
+        const alien::automation_edit::LaneRef volume{0, alien::automation::Parameter::volume};
+        require(command::CommandEngine(controller).batch({command::AddAutomationPoint{volume, 0, 0.25f}, command::AddAutomationPoint{volume, 960, 1.0f}}, "Automation point").changed,
+                "automation is an undoable timeline edit");
+    }
     require(controller.captureArrangement()->timeline.automationLanes.size() == 1, "automation reaches playback snapshot");
     require(controller.undo() && controller.timeline().automationLanes.empty(), "undo removes the automation lane");
     require(controller.redo() && controller.timeline().automationLanes.size() == 1, "redo restores the automation lane");
@@ -613,7 +616,7 @@ static void automationUndoTests() {
     const int tracks = controller.document().trackCount();
     require(controller.deleteTrack(0) && controller.timeline().automationLanes.empty(), "track deletion removes automation");
     // Structural controller methods mutate the document; their caller commits
-    // the completed operation, unlike editTimeline which commits internally.
+    // the completed operation, unlike a command, which owns its history entry.
     controller.commit("Delete track");
     require(controller.undo() && controller.document().trackCount() == tracks
         && controller.timeline().automationLanes == lanes, "undo track deletion restores exact automation");
@@ -628,9 +631,12 @@ static void parameterAutomationUndoTests() {
     data.plugins[0].effects = {{"<PLUGIN name=\"Effect\"/>", {}, false}};
     c.setPluginRacks(data.plugins, data.masterPlugins);
     const auto id = c.document().tracks[0].plugins.effects[0].instanceId;
-    require(c.editTimeline("Parameter lane", [=](alien::timeline::Timeline& t) {
-        t.parameterLanes.push_back({{id, "cutoff"}, true, {{0, 0.25f}, {960, 0.75f}}}); return true;
-    }), "parameter lanes use document undo history");
+    {
+        namespace command = alien::command;
+        alien::automation_edit::LaneRef lane; lane.plugin = {id, "cutoff"};
+        require(command::CommandEngine(c).batch({command::AddAutomationPoint{lane, 0, 0.25f}, command::AddAutomationPoint{lane, 960, 0.75f}}, "Parameter lane").changed,
+                "parameter lanes use document undo history");
+    }
     const auto lanes = c.timeline().parameterLanes;
     require(c.captureArrangement()->timeline.parameterLanes == lanes, "parameter lanes reach arrangement snapshots");
     require(c.undo() && c.timeline().parameterLanes.empty(), "undo removes parameter lane");
@@ -838,8 +844,6 @@ static void placementClipTests() {
             "a placement clip nothing plays is dropped");
     require(c.undo() && d.library.clip(alien::library::ClipId{clip}) != nullptr && d.placementContent(*d.timeline.find(a)).notes().notes[0].pitch == 55,
             "undo restores it with its notes");
-    require(!c.editTimeline("Bad", [&](alien::timeline::Timeline& t) { t.regions[0].clip = 0x7777; t.regions[0].source = -1; return true; }),
-            "a region naming a clip the project does not have is refused");
     std::puts("PASS: placement clips (copies, engine, scenes, pruning)");
 }
 
@@ -990,18 +994,10 @@ static void savedRackBindingTests() {
     std::uint32_t region{};
     require(alien::test::placeSongClip(c,0, 0, 0, &region) && d.timeline.find(region)->isPattern() && d.timeline.find(region)->rackClip == source,
             "placing a rack cell creates an explicit rack-lane Song reference");
-    require(c.editTimeline("Edit with stale rack cache", [&](auto& song) {
-        auto* r = song.find(region); r->source = -1; r->gain = 0.7f; return true;
-    }) && d.timeline.find(region)->source == 1 && d.timeline.find(region)->rackClip == source,
-        "timeline edits derive the source cache from identity, even when the cache is out of range");
-    const auto beforeInvalidReference = d;
-    require(!c.editTimeline("Unknown rack identity", [&](auto& song) {
-        song.find(region)->rackClip = 0xffffffffffffffffULL; return true;
-    }) && alien::sameContent(beforeInvalidReference, d), "unknown rack identity refuses the whole edit without index fallback");
-    require(!c.editTimeline("Missing rack identity", [&](auto& song) {
-        song.find(region)->rackClip = 0; return true;
-    }) && alien::sameContent(beforeInvalidReference, d), "existing placements cannot discard ownership and rebind by cache");
-    require(c.undo() && c.redo(), "identity-normalized timeline edits support undo and redo");
+    require(alien::command::CommandEngine(c).execute(alien::command::SetSongClipsMuted{{region}, true}).changed
+        && d.timeline.find(region)->source == 1 && d.timeline.find(region)->rackClip == source,
+        "a Song edit of a rack reference keeps its identity and source");
+    require(c.undo() && c.redo(), "rack reference edits support undo and redo");
     {
         auto malformed = d;
         malformed.timeline.find(region)->rackClip = 0;

@@ -54,7 +54,7 @@ static void chordViewChecks() {
     require(!canvas.addChordFromLoop(7, alien::ChordType::major) && rig.controller.redoLabel() == redo, "overlap refusal preserves chord content and redo");
     rig.controller.setExternalBusy(true); require(!canvas.removeChord(restored, rig.controller.document().identityScope), "busy chord deletion refuses"); rig.controller.setExternalBusy(false);
     rig.rightClick(at(5 * bar));
-    require(rig.controller.editTimeline("External chord edit", [=](tl::Timeline& t) { auto next = restored; next.root = 7; return t.setChord(next); }), "change chord while menu is open");
+    require(alien::test::run(rig.controller, {alien::command::EditSongChord{restored.id, restored.start, restored.end, 7, restored.quality}}), "change chord while menu is open");
     choose("Major"); require(rig.t().chords[0].root == 7 && rig.t().chords[0].quality == alien::ChordType::minor7, "stale quality menu refuses changed target");
     rig.rightClick(at(5 * bar)); auto pendingDelete = rig.menu.done;
     int remove = 0; for (const auto& item : rig.menu.items()) if (item.text == "Delete chord") remove = item.id;

@@ -360,9 +360,11 @@ static void freezeWorkflow() {
     project.plugins[0].effects.push_back({"<PLUGIN name=\"Original FX\"/>", {}, false});
     const auto instance = project.plugins[0].effects[0].instanceId;
     c.setPluginRacks(project.plugins, project.masterPlugins);
-    require(c.editTimeline("Parameter automation", [=](alien::timeline::Timeline& t) {
-        t.parameterLanes.push_back({{instance, "cutoff"}, true, {{0, 0.25f}, {960, 0.75f}}}); return true;
-    }), "parameter lane added before freeze");
+    {
+        alien::automation_edit::LaneRef lane; lane.plugin = {instance, "cutoff"};
+        require(alien::test::run(c, {alien::command::AddAutomationPoint{lane, 0, 0.25f}, alien::command::AddAutomationPoint{lane, 960, 0.75f}}, "Parameter automation"),
+                "parameter lane added before freeze");
+    }
     const auto original=c.timeline();
     auto cached=std::make_shared<alien::SessionAudioClip>();cached->sampleRate=48000;cached->channels=1;cached->frames=144000;
     cached->left.assign(cached->frames,0.4f);cached->buildWaveform();
@@ -375,7 +377,10 @@ static void freezeWorkflow() {
     require(frozen.parameterLanes == original.parameterLanes
         && c.document().tracks[0].plugins.effects[0].instanceId == instance,
         "freezing retains saved parameter target and original plugin identity");
-    require(!c.editTimeline("Delete cache",[](alien::timeline::Timeline& t){t.regions.clear();return true;}),"frozen cache is read-only");
+    {
+        alien::timeline::Ids all; for (const auto& r : c.timeline().regions) all.push_back(r.id);
+        require(!all.empty() && !alien::command::CommandEngine(c).execute(alien::command::DeleteSongClips{all}).ok && c.timeline()==frozen,"frozen cache is read-only");
+    }
     require(!alien::command::CommandEngine(c).execute(alien::command::RemoveClipAudio{0,c.document().tracks[0].settings.freezeScene}).ok && !c.deleteScene(0),"original and cache source cells protected");
     alien::PianoRollPattern changed;changed.add(80,0,1);c.setClipPattern(0,0,changed,false);
     require(c.document().clip(0,0).notes().notes[0].pitch==60,"original MIDI is read-only while frozen");
@@ -508,7 +513,7 @@ static void freezeAudioAndSuspension() {
     require(approx(l[400],0.12f) && approx(right[400],0.24f),"cache gain compensation preserves audible track level");
     const auto before=allocations;live->audioDeviceIOCallbackWithContext(nullptr,0,outputs,2,512,{});
     require(before==allocations,"frozen playback allocates nothing in callback");
-    require(c.editTimeline("Frozen automation",[](alien::timeline::Timeline& t){alien::automation::Lane lane{0,alien::automation::Parameter::volume};lane.put({0,0.2f});t.automationLanes.push_back(lane);return true;}),"automation remains editable");
+    require(alien::command::CommandEngine(c).execute(alien::command::AddAutomationPoint{{0,alien::automation::Parameter::volume},0,0.2f}).changed,"automation remains editable");
     live->audioDeviceIOCallbackWithContext(nullptr,0,outputs,2,512,{});
     require(approx(l[400],0.24f) && approx(right[400],0.48f),"automation applies once after frozen cache");
     require(alien::command::CommandEngine(c).execute(alien::command::UnfreezeTrack{0}).changed,"restore original DSP");live->timelineSeek.store(0);

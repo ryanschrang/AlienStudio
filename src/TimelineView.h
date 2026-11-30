@@ -2,10 +2,10 @@
 // The Arrangement screen: a horizontal timeline where Session clips (MIDI and
 // audio) and Channel Rack patterns are placed, moved, trimmed, split, copied and
 // grouped. It also shows the loop range and named markers, and starts playback
-// from wherever you click. Everything the user does goes through
-// ProjectController::editTimeline, so undo, saving and the audio engine need
-// nothing from this file; a drag is previewed on a copy and committed once, so
-// each gesture is one undo step.
+// from wherever you click. Everything the user does goes through a named
+// CommandEngine command, so undo, saving and the audio engine need nothing from
+// this file; a drag is previewed on a copy and committed once, so each gesture is
+// one undo step.
 #include "ClipBin.h"
 #include "ChordDetect.h"
 #include "ChordFit.h"

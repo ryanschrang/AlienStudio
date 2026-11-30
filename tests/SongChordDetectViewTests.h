@@ -17,9 +17,8 @@ static void chordDetectViewChecks() {
     require(alien::test::placeSongClip(rig.controller,0, 0, 0, &region), "place the progression on the Song");
     require(rig.reg(region).start == 0 && rig.reg(region).length == 4 * bar, "the placed region is as long as its four-bar clip");
     // Chords already on the track: E major inside the clip's span, D minor across its right edge.
-    require(rig.controller.editTimeline("Chords", [](tl::Timeline& t) {
-        return t.addChord(bar, 2 * bar, 4, alien::ChordType::major) != 0 && t.addChord(3 * bar, 6 * bar, 2, alien::ChordType::minor) != 0;
-    }), "put chords on the chord track");
+    require(alien::test::run(rig.controller, {alien::command::AddSongChord{bar, 2 * bar, 4, alien::ChordType::major}, alien::command::AddSongChord{3 * bar, 6 * bar, 2, alien::ChordType::minor}}, "Chords"),
+            "put chords on the chord track");
     rig.view.refresh();
     const auto before = rig.t().chords;
     const auto crossing = before[1];

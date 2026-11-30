@@ -597,13 +597,7 @@ static void freezeCommandChecks() {
     alien::ProjectController controller(*engine);
     cmd::CommandEngine commands(controller);
     controller.setClipPattern(0, 0, patternWith(60), false);
-    require(controller.editTimeline("Place source", [](auto& timeline) {
-        alien::timeline::Region region;
-        region.row = 0;
-        region.source = 0;
-        region.length = alien::PianoRollPattern::ticksPerStep * 4;
-        return timeline.place(region);
-    }), "place original for freeze");
+    require(alien::test::placeSongClip(controller, 0, 0, 0, nullptr, alien::PianoRollPattern::ticksPerStep * 4), "place original for freeze");
     controller.markAsNewBaseline();
     const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("freeze-command.wav");
     const auto before = controller.document();
