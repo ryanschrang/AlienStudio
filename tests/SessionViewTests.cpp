@@ -1398,8 +1398,41 @@ static void clearClipCommandButton() {
         "button clears rack assignment without deleting rack pattern");
 }
 
+static void captureSceneChecks() {
+    auto rig = std::make_unique<Rig>();
+    auto& controller = rig->controller;
+    rig->fillClip(0, 0);
+    rig->fillClip(1, 1);
+    rig->fillClip(2, 0);
+    controller.markAsNewBaseline();
+    juce::TextButton* capture = nullptr;
+    for (auto* child : rig->view.getChildren())
+        if (auto* button = dynamic_cast<juce::TextButton*>(child); button && button->getButtonText() == "Capture scene")
+            capture = button;
+    require(capture != nullptr && !capture->getBounds().isEmpty(), "Session exposes scene capture");
+    const int destination = controller.document().sceneCount();
+    clickButton(*capture);
+    require(controller.document().sceneCount() == destination && !controller.canUndo(), "stopped capture adds no scene");
+    rig->engine.patternMode.store(sessionMode);
+    rig->engine.playing.store(true);
+    rig->engine.activePianoRollClip[0].store(0);
+    rig->engine.activePianoRollClip[1].store(1);
+    rig->engine.requestedPianoRollClip[2].store(0);
+    const auto before = controller.document();
+    clickButton(*capture);
+    const auto& after = controller.document();
+    require(after.sceneCount() == destination + 1 && controller.undoLabel() == "Capture scene",
+        "scene capture appends one scene in one Undo step");
+    require(after.cellClip(0, destination) && after.cellClip(0, destination) != before.cellClip(0, 0)
+        && after.cellClip(1, destination) && after.cellClip(1, destination) != before.cellClip(1, 1)
+        && !after.cellClip(2, destination), "capture copies active clips and skips the queued clip");
+    require(controller.undo() && sameContent(before, controller.document()) && !controller.canUndo(),
+        "one Undo removes the entire captured scene");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    captureSceneChecks();
     masterFaderCommandHistory();
     removeAudioCommandButton();
     rackAssignmentCommandMenu();

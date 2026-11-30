@@ -70,6 +70,10 @@ public:
         addSceneButton.setName("Add scene");
         addSceneButton.setTooltip("Add a scene (up to " + juce::String(maxSessionScenes) + ")");
         addSceneButton.onClick = [this] { executeTrackCommand(command::CreateScene{}); };
+        addAndMakeVisible(captureSceneButton);
+        captureSceneButton.setButtonText("Capture scene");
+        captureSceneButton.setTooltip("Copy the clips currently playing in Session into a new scene.");
+        captureSceneButton.onClick = [this] { capturePlayingScene(); };
         addAndMakeVisible(rackClipsButton);
         rackClipsButton.setButtonText("Rack clips...");
         rackClipsButton.setName("Launch or edit a Channel Rack clip");
@@ -586,6 +590,8 @@ public:
         launchTiming.setBounds(header.removeFromRight(96).reduced(0, 2));
         launchTimingLabel.setBounds(header.removeFromRight(70));
         header.removeFromRight(12);
+        captureSceneButton.setBounds(header.removeFromRight(110).reduced(0, 1));
+        header.removeFromRight(4);
         addSceneButton.setBounds(header.removeFromRight(84).reduced(0, 1));
         header.removeFromRight(4);
         addTrackButton.setBounds(header.removeFromRight(84).reduced(0, 1));
@@ -862,6 +868,48 @@ private:
             }), true);
     }
 
+    void capturePlayingScene() {
+        const auto report = [this](const juce::String& message) { setImportStatus(message, message); };
+        if (!controller.canEditMidiClips()) {
+            report("Finish the current operation before capturing a scene.");
+            return;
+        }
+        if (!engine.playing.load() || engine.patternMode.load() != sessionMode) {
+            report("Play a Session clip before capturing a scene.");
+            return;
+        }
+        const auto& document = controller.document();
+        const int destination = document.sceneCount();
+        std::vector<command::Command> edits{command::CreateScene{}};
+        for (int track = 0; track < document.trackCount(); ++track) {
+            const auto index = static_cast<std::size_t>(track);
+            const auto rackClip = engine.activeTrackRackClip[index].load();
+            int source = engine.activePianoRollClip[index].load();
+            if (rackClip != 0) {
+                source = -1;
+                for (int scene = 0; scene < destination; ++scene) {
+                    if (document.clip(track, scene).rackClip == rackClip) {
+                        source = scene;
+                        break;
+                    }
+                }
+            }
+            if (document.isValidCell(track, source) && document.cellClip(track, source))
+                edits.emplace_back(command::DuplicateClip{track, source, track, destination});
+        }
+        if (edits.size() == 1) {
+            report("There are no playing Session clips to capture.");
+            return;
+        }
+        const auto result = command::CommandEngine(controller).batch(edits, "Capture scene");
+        if (!result.ok) {
+            report(result.error);
+            return;
+        }
+        if (result.changed) structureChanged(true);
+        report("Captured the playing clips in a new scene.");
+    }
+
     void executeTrackCommand(const command::Command& edit) {
         const auto result = command::CommandEngine(controller).execute(edit);
         if (result.ok && result.changed) structureChanged(true);
@@ -916,6 +964,7 @@ private:
     juce::Label sessionHelp, launchTimingLabel, controllerMappingLabel, audioImportStatus;
     juce::ComboBox launchTiming, controllerTarget;
     ui::GlyphButton addTrackButton, addSceneButton, learnController;
+    juce::TextButton captureSceneButton;
     juce::TextButton clearController;
     juce::TextButton rackClipsButton;
     SessionTrackStrip trackStrip{controller, engine};
