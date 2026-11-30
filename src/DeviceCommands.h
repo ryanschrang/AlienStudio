@@ -10,7 +10,8 @@ inline constexpr int instrumentSlot = -1;
 inline constexpr int maxEffects = 8;
 
 // addLayer, removeLayer and setLayer edit a track's instrument layers (instrument racks part 2): `slot` is the layer.
-enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer };
+// addLayerEffect and removeLayerEffect edit a layer's own FX (part 3): `slot` is the layer, `to` the effect removed.
+enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer, addLayerEffect, removeLayerEffect };
 struct Edit {
     Kind kind{Kind::remove};
     RackStage stage{RackStage::track};
@@ -22,12 +23,14 @@ struct Edit {
     int lowKey{0}, highKey{127};  // addLayer, setLayer
     float gain{1.0f};             // addLayer, setLayer
 };
-inline bool layerKind(Kind k) noexcept { return k == Kind::addLayer || k == Kind::removeLayer || k == Kind::setLayer; }
+inline bool layerKind(Kind k) noexcept {
+    return k == Kind::addLayer || k == Kind::removeLayer || k == Kind::setLayer || k == Kind::addLayerEffect || k == Kind::removeLayerEffect;
+}
 
 inline bool identityUsed(const ProjectDocument& d, std::uint64_t id) {
     const auto inRack = [id](const PluginRackState& rack) {
         if (rack.instrument.instanceId == id) return true;
-        if (std::any_of(rack.layers.begin(), rack.layers.end(), [id](const InstrumentLayer& l) { return l.instrument.instanceId == id; })) return true;
+        if (std::any_of(rack.layers.begin(), rack.layers.end(), [id](const InstrumentLayer& l) { return l.has(id); })) return true;
         return std::any_of(rack.effects.begin(), rack.effects.end(), [id](const PluginState& effect) { return effect.instanceId == id; });
     };
     if (inRack(d.masterPlugins)) return true;
@@ -52,12 +55,23 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     if (layerKind(e.kind)) {
         if (e.stage != RackStage::track) return "Only a track has instrument layers.";
         const int layers = static_cast<int>(rack->layers.size());
+        if (e.kind == Kind::addLayerEffect || e.kind == Kind::removeLayerEffect) {
+            if (e.slot < 0 || e.slot >= layers) return "This track has no layer " + juce::String(e.slot + 1) + ".";
+            const auto& fx = rack->layers[static_cast<std::size_t>(e.slot)].effects;
+            if (e.kind == Kind::removeLayerEffect)
+                return e.to >= 0 && e.to < static_cast<int>(fx.size()) ? juce::String{} : "Layer " + juce::String(e.slot + 1) + " has no FX " + juce::String(e.to + 1) + ".";
+            const auto xml = e.device.descriptionXml.isEmpty() ? nullptr : juce::parseXML(e.device.descriptionXml);
+            if (xml == nullptr || !xml->hasTagName("PLUGIN") || !e.device.valid() || e.device.sidechain != -1) return "That is not a usable plugin description.";
+            if (xml->getBoolAttribute("isInstrument")) return "A layer's FX are effects; add an instrument as a layer of its own.";
+            if (static_cast<int>(fx.size()) >= maxLayerEffects) return "A layer has at most " + juce::String(maxLayerEffects) + " FX.";
+            return identityUsed(d, e.device.instanceId) ? "That device is already in the project." : juce::String{};
+        }
         if (e.kind != Kind::removeLayer) {
             if (e.lowKey < 0 || e.highKey > 127 || e.lowKey > e.highKey) return "A layer plays a key range from 0 to 127, its lowest key first.";
             if (!std::isfinite(e.gain) || e.gain < 0.0f || e.gain > InstrumentLayer::maxGain) return "A layer's level is from 0 to 4 (+12 dB).";
             if (e.kind == Kind::addLayer) {
                 const auto xml = e.device.descriptionXml.isEmpty() ? nullptr : juce::parseXML(e.device.descriptionXml);
-                if (xml == nullptr || !xml->hasTagName("PLUGIN") || !InstrumentLayer{e.device, e.lowKey, e.highKey, e.gain}.valid()) return "That is not a usable plugin description.";
+                if (xml == nullptr || !xml->hasTagName("PLUGIN") || !InstrumentLayer{e.device, e.lowKey, e.highKey, e.gain, {}}.valid()) return "That is not a usable plugin description.";
                 if (!xml->getBoolAttribute("isInstrument")) return "A layer is an instrument; effects go in FX slots.";
                 if (layers >= maxInstrumentLayers) return "A track has at most " + juce::String(maxInstrumentLayers) + " instrument layers.";
                 return identityUsed(d, e.device.instanceId) ? "That device is already in the project." : juce::String{};
@@ -110,7 +124,13 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::bypass:
         (e.slot == instrumentSlot ? rack.instrument : rack.effects[static_cast<std::size_t>(e.slot)]).bypass = e.bypassed;
         break;
-    case Kind::addLayer: rack.layers.push_back({e.device, e.lowKey, e.highKey, e.gain}); break;
+    case Kind::addLayer: rack.layers.push_back({e.device, e.lowKey, e.highKey, e.gain, {}}); break;
+    case Kind::addLayerEffect: rack.layers[static_cast<std::size_t>(e.slot)].effects.push_back(e.device); break;
+    case Kind::removeLayerEffect: {
+        auto& fx = rack.layers[static_cast<std::size_t>(e.slot)].effects;
+        fx.erase(fx.begin() + e.to);
+        break;
+    }
     case Kind::removeLayer: rack.layers.erase(rack.layers.begin() + e.slot); break;
     case Kind::setLayer: {
         auto& layer = rack.layers[static_cast<std::size_t>(e.slot)];
