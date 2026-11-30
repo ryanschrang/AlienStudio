@@ -88,6 +88,38 @@ static void instrumentLayerCommandChecks() {
     require(parsedRemove && std::get_if<cmd::RemoveInstrumentLayer>(&*parsedRemove)->layer == 1, "RemoveInstrumentLayer arguments round-trip");
     require(!cmd::parse("RemoveInstrumentLayer", juce::JSON::parse("{\"track\":0}"), error), "a missing layer number refuses");
 
+    // Part 3: a layer's own FX.
+    {
+        const auto echo = deviceEffect("Echo"), drive = deviceEffect("Drive");
+        auto& fx = d.tracks[0].plugins.layers[0].effects;
+        captured = rebuilt = 0;
+        require(commands.batchWithPlugins({cmd::AddLayerEffect{0, 0, echo}, cmd::AddLayerEffect{0, 0, drive}}, "Layer FX", capture, rebuild).changed
+                && captured == 1 && rebuilt == 1 && fx.size() == 2 && fx[0].instanceId == echo.instanceId && fx[1].instanceId == drive.instanceId,
+                "two FX go on the layer in order, as one step through the plugin path");
+        require(commands.executeWithPlugins(cmd::RemoveLayerEffect{0, 0, 0}, capture, rebuild).changed && fx.size() == 1 && fx[0].instanceId == drive.instanceId,
+                "removing a layer FX keeps the others");
+        require(c.undo() && fx.size() == 2 && fx[0].instanceId == echo.instanceId, "Undo brings it back with its identity");
+        const auto fxHistory = historyOf(c);
+        const auto fxBefore = d;
+        const auto fxRefused = [&](const cmd::Command& command, const char* text, const char* what) {
+            const auto result = commands.execute(command);
+            require(!result.ok && result.error.contains(text) && alien::sameContent(fxBefore, d) && historyOf(c) == fxHistory, what);
+        };
+        fxRefused(cmd::AddLayerEffect{0, 0, layerSynth("Synth FX")}, "are effects", "an instrument is not a layer FX");
+        fxRefused(cmd::AddLayerEffect{0, 5, deviceEffect("Lost")}, "no layer 6", "a layer that does not exist takes no FX");
+        fxRefused(cmd::AddLayerEffect{0, 0, echo}, "already in the project", "a device already in the project is refused");
+        fxRefused(cmd::RemoveLayerEffect{0, 0, 4}, "has no FX 5", "a layer FX that does not exist is refused");
+        require(commands.execute(cmd::AddLayerEffect{0, 0, deviceEffect("Three")}).changed && commands.execute(cmd::AddLayerEffect{0, 0, deviceEffect("Four")}).changed,
+                "fixture: four layer FX");
+        const auto full = commands.execute(cmd::AddLayerEffect{0, 0, deviceEffect("Five")});
+        require(!full.ok && full.error.contains("at most 4") && fx.size() == 4, "a fifth layer FX is refused");
+        const auto parsed = cmd::parse("AddLayerEffect", cmd::arguments(cmd::AddLayerEffect{1, 2, echo}), error);
+        const auto* add = parsed ? std::get_if<cmd::AddLayerEffect>(&*parsed) : nullptr;
+        require(add && add->track == 1 && add->layer == 2 && add->device.descriptionXml == echo.descriptionXml, "AddLayerEffect arguments round-trip");
+        const auto removed = cmd::parse("RemoveLayerEffect", cmd::arguments(cmd::RemoveLayerEffect{1, 2, 3}), error);
+        require(removed && std::get_if<cmd::RemoveLayerEffect>(&*removed)->effect == 3, "RemoveLayerEffect arguments round-trip");
+    }
+
     // A rack with layers saves and loads; a damaged layer refuses the rack.
     {
         const auto& rack = d.tracks[0].plugins;
@@ -100,6 +132,12 @@ static void instrumentLayerCommandChecks() {
         damaged.getDynamicObject()->getProperty("layers").getArray()->getReference(0).getDynamicObject()->setProperty("high", 200);
         alien::PluginRackState refused;
         require(!alien::rackFromVar(damaged, refused), "a layer key past 127 refuses the rack");
+        require(rack.layers[0].effects.size() == 4 && loaded.layers[0].effects == rack.layers[0].effects, "a layer's FX save and load with it");
+        auto keyed = alien::rackToVar(rack);
+        keyed.getDynamicObject()->getProperty("layers").getArray()->getReference(0).getDynamicObject()->getProperty("effects").getArray()
+            ->getReference(0).getDynamicObject()->setProperty("sidechain", 1);
+        alien::PluginRackState sidechained;
+        require(!alien::rackFromVar(keyed, sidechained), "a layer FX with a sidechain key refuses the rack");
     }
     std::cout << "PASS: instrument layers are named, undoable device commands that save and load" << std::endl;
 }

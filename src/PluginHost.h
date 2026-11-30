@@ -199,6 +199,7 @@ public:
             runtime.destroy(rack.instrument,t,-1);
             for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,i);
             for (int l=0;l<maxInstrumentLayers;++l) runtime.destroy(rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l);
+            destroyLayerEffects(rack,t);
             rack={};
             const PluginRackState empty;
             const auto& state=PluginRuntime::isBus(t)?buses[static_cast<std::size_t>(t-PluginRuntime::busBase)]
@@ -214,21 +215,32 @@ public:
                 const auto& layer=state.layers[static_cast<std::size_t>(l)];
                 rack.layerSettings[static_cast<std::size_t>(l)]={layer.lowKey,layer.highKey,layer.gain};
                 loadSlot(rack.layers[static_cast<std::size_t>(l)],layer.instrument,true,rate,errors,t,PluginRuntime::layerSlotBase+l);
+                // Its own FX (part 3), in order.
+                rack.layerEffectCount[static_cast<std::size_t>(l)]=juce::jmin(static_cast<int>(layer.effects.size()),maxLayerEffects);
+                for (int e=0;e<rack.layerEffectCount[static_cast<std::size_t>(l)];++e)
+                    loadSlot(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],layer.effects[static_cast<std::size_t>(e)],false,rate,errors,t,PluginRuntime::layerEffectSlot(l,e));
             }
             rack.effectCount=juce::jmin(static_cast<int>(state.effects.size()),static_cast<int>(rack.effects.size()));
             for (int i=0;i<rack.effectCount;++i) loadSlot(rack.effects[static_cast<std::size_t>(i)],state.effects[static_cast<std::size_t>(i)],false,rate,errors,t,i);
             int latency = rack.instrument.processor ? rack.instrument.processor->getLatencySamples() : 0;
-            for (int l=0;l<rack.layerCount;++l)
-                if (const auto& layer=rack.layers[static_cast<std::size_t>(l)]; layer.processor) latency=std::max(latency,layer.processor->getLatencySamples());
+            for (int l=0;l<rack.layerCount;++l) {
+                int path=0;
+                if (const auto& layer=rack.layers[static_cast<std::size_t>(l)]; layer.processor) path=layer.processor->getLatencySamples();
+                for (int e=0;e<rack.layerEffectCount[static_cast<std::size_t>(l)];++e)
+                    if (const auto& fx=rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)]; fx.processor) path+=fx.processor->getLatencySamples();
+                latency=std::max(latency,path);
+            }
             for (int i=0;i<rack.effectCount;++i) if (rack.effects[static_cast<std::size_t>(i)].processor) latency += rack.effects[static_cast<std::size_t>(i)].processor->getLatencySamples();
             if (latency > PluginRuntime::maxDelay) {
                 errors += "Rack latency exceeds 96,000 samples; processors left unloaded\n";
                 if (rack.instrument.processor) rack.instrument.processor->removeListener(this);
                 for (auto& slot:rack.effects) if(slot.processor) slot.processor->removeListener(this);
                 for (auto& slot:rack.layers) if(slot.processor) slot.processor->removeListener(this);
+                for (auto& chain:rack.layerEffects) for (auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
                 runtime.destroy(rack.instrument,t,-1);
                 for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,i);
                 for (int l=0;l<maxInstrumentLayers;++l) runtime.destroy(rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l);
+                destroyLayerEffects(rack,t);
             }
         }
         brokenEditors.clear();   // those processors are gone (or parked), and their addresses may be reused
@@ -253,6 +265,8 @@ public:
             const auto plugin = (at >= 0 ? "Channel " + juce::String(at + 1) + ": "
                                  : index < 0 ? juce::String("Instrument: ")
                                  : PluginRuntime::isLayerSlot(index) ? "Layer " + juce::String(index - PluginRuntime::layerSlotBase + 1) + ": "
+                                 : PluginRuntime::isLayerEffectSlot(index) ? "Layer " + juce::String((index - PluginRuntime::layerEffectSlotBase) / maxLayerEffects + 1)
+                                     + " FX " + juce::String((index - PluginRuntime::layerEffectSlotBase) % maxLayerEffects + 1) + ": "
                                  : "FX " + juce::String(index + 1) + ": ") + slot.name;
             std::vector<ParameterChoice> found;
             fault::Fault fault;
@@ -272,7 +286,11 @@ public:
         }
         auto& r = runtime.racks[static_cast<std::size_t>(rack)];
         collect(r.instrument, -1);
-        for (int l = 0; l < r.layerCount; ++l) collect(r.layers[static_cast<std::size_t>(l)], PluginRuntime::layerSlotBase + l);
+        for (int l = 0; l < r.layerCount; ++l) {
+            collect(r.layers[static_cast<std::size_t>(l)], PluginRuntime::layerSlotBase + l);
+            for (int e = 0; e < r.layerEffectCount[static_cast<std::size_t>(l)]; ++e)
+                collect(r.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)], PluginRuntime::layerEffectSlot(l, e));
+        }
         for (int i = 0; i < r.effectCount; ++i) collect(r.effects[static_cast<std::size_t>(i)], i);
         return choices;
     }
@@ -301,7 +319,11 @@ public:
         };
         auto& r = runtime.racks[static_cast<std::size_t>(rack)];
         apply(r.instrument, -1);
-        for (int l = 0; l < r.layerCount; ++l) apply(r.layers[static_cast<std::size_t>(l)], PluginRuntime::layerSlotBase + l);
+        for (int l = 0; l < r.layerCount; ++l) {
+            apply(r.layers[static_cast<std::size_t>(l)], PluginRuntime::layerSlotBase + l);
+            for (int e = 0; e < r.layerEffectCount[static_cast<std::size_t>(l)]; ++e)
+                apply(r.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)], PluginRuntime::layerEffectSlot(l, e));
+        }
         for (int i = 0; i < r.effectCount; ++i) apply(r.effects[static_cast<std::size_t>(i)], i);
         return set;
     }
@@ -319,7 +341,11 @@ public:
             }, fault)) runtime.markFaulted(slot, rack, index, PluginPhase::query, fault);
         };
         read(r.instrument, -1);
-        for (int l = 0; l < r.layerCount; ++l) read(r.layers[static_cast<std::size_t>(l)], PluginRuntime::layerSlotBase + l);
+        for (int l = 0; l < r.layerCount; ++l) {
+            read(r.layers[static_cast<std::size_t>(l)], PluginRuntime::layerSlotBase + l);
+            for (int e = 0; e < r.layerEffectCount[static_cast<std::size_t>(l)]; ++e)
+                read(r.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)], PluginRuntime::layerEffectSlot(l, e));
+        }
         for (int i = 0; i < r.effectCount; ++i) read(r.effects[static_cast<std::size_t>(i)], i);
         return value;
     }
@@ -359,7 +385,11 @@ public:
         for (int r = 0; r < PluginRuntime::rackCount; ++r) {
             auto& rack = runtime.racks[static_cast<std::size_t>(r)];
             collect(rack.instrument, r, -1);
-            for (int l = 0; l < rack.layerCount; ++l) collect(rack.layers[static_cast<std::size_t>(l)], r, PluginRuntime::layerSlotBase + l);
+            for (int l = 0; l < rack.layerCount; ++l) {
+                collect(rack.layers[static_cast<std::size_t>(l)], r, PluginRuntime::layerSlotBase + l);
+                for (int e = 0; e < rack.layerEffectCount[static_cast<std::size_t>(l)]; ++e)
+                    collect(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)], r, PluginRuntime::layerEffectSlot(l, e));
+            }
             for (int i = 0; i < rack.effectCount; ++i) collect(rack.effects[static_cast<std::size_t>(i)], r, i);
         }
         for (int c = 0; c < PluginRuntime::maxRackChannels; ++c)
@@ -411,8 +441,12 @@ public:
                        :t==maxSessionTracks?master:tracks[static_cast<std::size_t>(t)];
             auto& rack=runtime.racks[static_cast<std::size_t>(t)];
             capture(rack.instrument,state.instrument,t,-1);
-            for (std::size_t l=0;l<state.layers.size() && l<static_cast<std::size_t>(rack.layerCount);++l)
+            for (std::size_t l=0;l<state.layers.size() && l<static_cast<std::size_t>(rack.layerCount);++l) {
                 capture(rack.layers[l],state.layers[l].instrument,t,PluginRuntime::layerSlotBase+static_cast<int>(l));
+                auto& fx=state.layers[l].effects;
+                for (std::size_t e=0;e<fx.size() && e<static_cast<std::size_t>(rack.layerEffectCount[l]);++e)
+                    capture(rack.layerEffects[l][e],fx[e],t,PluginRuntime::layerEffectSlot(static_cast<int>(l),static_cast<int>(e)));
+            }
             for (std::size_t i=0;i<state.effects.size() && i<rack.effects.size();++i) capture(rack.effects[i],state.effects[i],t,static_cast<int>(i));
         }
     }
@@ -420,7 +454,7 @@ public:
     // VST3 effect with a sidechain input). An effect without one, or one that refuses, stays unkeyed.
     static void applySidechain(PluginRuntime::Slot& slot,const PluginState& state,int index) {
         slot.keyIndex=-1; slot.keyFrom=KeySource::track;
-        if (index<0 || PluginRuntime::isLayerSlot(index) || !slot.processor || slot.processor->getBusCount(true)<2) return;
+        if (index<0 || PluginRuntime::isLayerSlot(index) || PluginRuntime::isLayerEffectSlot(index) || !slot.processor || slot.processor->getBusCount(true)<2) return;
         auto layout=slot.processor->getBusesLayout();
         layout.inputBuses.getReference(1)=state.sidechain>=0?juce::AudioChannelSet::stereo():juce::AudioChannelSet::disabled();
         if (slot.processor->setBusesLayout(layout) && state.sidechain>=0) { slot.keyIndex=state.sidechain; slot.keyFrom=state.sidechainFrom; }
@@ -646,7 +680,7 @@ private:
         if (PluginRuntime::isRackChannel(rack)) return slot==-1 ? &runtime.rackChannels[static_cast<std::size_t>(rack-PluginRuntime::channelBase)] : nullptr;
         if (rack<0 || rack>=PluginRuntime::rackCount) return nullptr;
         auto& r=runtime.racks[static_cast<std::size_t>(rack)];
-        if (PluginRuntime::isLayerSlot(slot)) return &r.layers[static_cast<std::size_t>(slot-PluginRuntime::layerSlotBase)];
+        if (PluginRuntime::isLayerSlot(slot) || PluginRuntime::isLayerEffectSlot(slot)) return &r.slotAt(slot);
         if (slot<-1 || slot>=static_cast<int>(r.effects.size())) return nullptr;
         return slot<0 ? &r.instrument : &r.effects[static_cast<std::size_t>(slot)];
     }
@@ -658,6 +692,8 @@ private:
             if (rack.instrument.processor.get()==processor) return Found{&rack.instrument,t,-1};
             for (int l=0;l<maxInstrumentLayers;++l)
                 if (rack.layers[static_cast<std::size_t>(l)].processor.get()==processor) return Found{&rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l};
+            for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
+                if (auto& fx=rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)]; fx.processor.get()==processor) return Found{&fx,t,PluginRuntime::layerEffectSlot(l,e)};
             for (int i=0;i<static_cast<int>(rack.effects.size());++i)
                 if (rack.effects[static_cast<std::size_t>(i)].processor.get()==processor) return Found{&rack.effects[static_cast<std::size_t>(i)],t,i};
         }
@@ -666,6 +702,8 @@ private:
     static juce::String where(int rack,int index) {
         if (PluginRuntime::isRackChannel(rack)) return place(rack);
         if (PluginRuntime::isLayerSlot(index)) return place(rack)+" layer "+juce::String(index-PluginRuntime::layerSlotBase+1);
+        if (PluginRuntime::isLayerEffectSlot(index)) return place(rack)+" layer "+juce::String((index-PluginRuntime::layerEffectSlotBase)/maxLayerEffects+1)
+            +" FX "+juce::String((index-PluginRuntime::layerEffectSlotBase)%maxLayerEffects+1);
         return place(rack)+(index<0?(rack<0?"":" instrument"):" FX "+juce::String(index+1));
     }
     // The chain itself: "track 2", "master", "return A", "bus 1" or "Channel Rack channel 3".
@@ -712,8 +750,13 @@ private:
             if(rack.instrument.processor) rack.instrument.processor->removeListener(this);
             for(auto& slot:rack.effects) if(slot.processor) slot.processor->removeListener(this);
             for(auto& slot:rack.layers) if(slot.processor) slot.processor->removeListener(this);
+            for(auto& chain:rack.layerEffects) for(auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
         }
         for(auto& slot:runtime.rackChannels) if(slot.processor) slot.processor->removeListener(this);
+    }
+    void destroyLayerEffects(PluginRuntime::Rack& rack,int t) {
+        for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
+            runtime.destroy(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],t,PluginRuntime::layerEffectSlot(l,e));
     }
     void loadSlot(PluginRuntime::Slot& slot,const PluginState& state,bool instrument,double rate,juce::String& errors,int rack,int index) {
         if(state.descriptionXml.isEmpty()) return;

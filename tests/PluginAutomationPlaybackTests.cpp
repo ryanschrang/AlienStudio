@@ -491,10 +491,24 @@ static void layerHost() {
     host.snapshot(saved, savedMaster);
     require(saved[0].layers.size() == 1 && saved[0].layers[0].instrument.instanceId == 502 && saved[0].layers[0].lowKey == 48,
             "a snapshot keeps the layer, its identity and its keys");
+    // Part 3: a layer's own FX load into slots of their own and are automated by identity.
+    racks[0].layers[0].effects = {effect("layer fx")};
+    const auto layerFx = racks[0].layers[0].effects[0].instanceId;
+    require(host.restore(racks, master, 48000).isEmpty() && rack.layerEffectCount[0] == 1 && rack.layerEffects[0][0].processor != nullptr
+            && rack.layerEffects[0][0].instanceId == layerFx, "a layer's FX load into the layer's own chain");
+    std::vector<automation::ParameterLane> fxLanes{ramp(layerFx, "cutoff", 1000)};
+    require(rt->applyParameterAutomation(fxLanes, 750.0) == 1, "a layer FX's parameter is automated");
+    auto& fxProcessor = *dynamic_cast<TestEffect*>(rack.layerEffects[0][0].processor.get());
+    require(std::abs(fxProcessor.cutoff->get() - 0.75f) < 1e-6f, "by its identity");
+    const auto fxChoices = host.parameterChoices(0);
+    require(std::any_of(fxChoices.begin(), fxChoices.end(), [&](const auto& c) { return c.target.instance == layerFx && c.plugin.startsWith("Layer 1 FX 1: "); }),
+            "the editor offers the layer FX's parameters, named as that layer's FX");
+    saved = racks; host.snapshot(saved, savedMaster);
+    require(saved[0].layers[0].effects.size() == 1 && saved[0].layers[0].effects[0].instanceId == layerFx, "a snapshot keeps the layer's FX");
     racks[0].layers.clear();
     host.restore(racks, master, 48000);
-    require(rack.layerCount == 0 && rack.layers[0].processor == nullptr && rt->parameterBindings.size() == 2,
-            "a removed layer is unloaded and its parameters are no longer bound");
+    require(rack.layerCount == 0 && rack.layers[0].processor == nullptr && rack.layerEffects[0][0].processor == nullptr && rt->parameterBindings.size() == 2,
+            "a removed layer is unloaded with its FX and their parameters are no longer bound");
     std::puts("PASS: the host loads, automates and snapshots instrument layers");
 }
 

@@ -200,6 +200,37 @@ static void layerPanelTests() {
     answer(70, 60, 1.0); answer(0, 127, 5.0);
     check(settings.size() == 1 && statusText(panel).contains("level"), "a backwards range or too high a level is refused with a reason");
 
+    // Part 3: a layer's own FX are rows under it; with the layer selected, Add FX adds to its chain.
+    std::vector<std::pair<int, int>> layerFxAdded, layerFxRemoved;
+    panel.onAddLayerEffect = [&](int layer, int choice) { layerFxAdded.push_back({layer, choice}); };
+    panel.onRemoveLayerEffect = [&](int layer, int effect) { layerFxRemoved.push_back({layer, effect}); };
+    rack.layers[0].effects = {vst3("Layer Echo")};
+    panel.refresh({"Track 1"}, rack, known);
+    const auto withFx = slotTexts(slots);
+    check(withFx.size() == 4 && withFx[2].trim() == "Layer 1 FX 1: Layer Echo" && withFx[3].startsWith("FX 1: Echo"),
+          "a layer's FX are listed under it, before the track's FX: " + withFx.joinIntoString(" | "));
+    browser.setQuery("space");
+    slots.setSelectedId(PluginPanel::layerIdBase, juce::dontSendNotification); slots.onChange();
+    auto* addFx = button(panel, "Add FX");
+    check(addFx->isEnabled() && addFx->getTooltip().contains("layer 1"), "with a layer selected, Add FX offers its own chain");
+    addFx->onClick();
+    check(layerFxAdded.size() == 1 && layerFxAdded[0].first == 0 && layerFxAdded[0].second == browser.selectedChoice(), "Add FX adds to the selected layer");
+    slots.setSelectedId(PluginPanel::layerEffectIdBase, juce::dontSendNotification); slots.onChange();
+    actions.clear();
+    button(panel, "Open editor")->onClick(); button(panel, "Remove")->onClick();
+    check(actions.size() == 1 && actions[0] == std::make_pair(0, PluginPanel::layerEffectSlot) && layerFxRemoved == std::vector<std::pair<int, int>>{{0, 0}}
+          && !button(panel, "Bypass / enable")->isEnabled() && !button(panel, "Move FX up")->isEnabled(),
+          "a layer FX row opens and removes that FX, and is not bypassed or moved");
+    addFx->onClick();
+    check(layerFxAdded.size() == 2 && layerFxAdded[1].first == 0, "with a layer FX selected, Add FX adds to the same layer");
+    rack.layers[0].effects = {vst3("A"), vst3("B"), vst3("C"), vst3("D")};
+    panel.refresh({"Track 1"}, rack, known);
+    slots.setSelectedId(PluginPanel::layerIdBase, juce::dontSendNotification); slots.onChange();
+    check(!addFx->isEnabled(), "a layer with four FX takes no more");
+    slots.setSelectedId(1, juce::dontSendNotification); slots.onChange();
+    check(addFx->isEnabled() && !addFx->getTooltip().contains("layer"), "with the instrument selected, Add FX adds to the track again");
+    browser.setQuery("pad");
+
     // Three layers: Add as layer is off.
     rack.layers.push_back({vst3("Two"), 0, 127, 1.0f}); rack.layers.push_back({vst3("Three"), 0, 127, 1.0f});
     panel.refresh({"Track 1"}, rack, known);
