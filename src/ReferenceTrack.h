@@ -47,6 +47,21 @@ inline float matchGain(double referenceLufs, double targetLufs) noexcept {
     return static_cast<float>(std::pow(10.0, db / 20.0));
 }
 
+// What the reference's level is matched to: the mix's integrated loudness as the Master meter measured it, the
+// mastering target, or nothing (played as it was mastered).
+enum class Match { mix, target, asIs };
+struct Matched {
+    float gain{1.0f};
+    double toLufs{};       // the loudness it is matched to (unused for asIs)
+    Match basis{Match::asIs};   // what was used: mix falls back to target until the mix has been measured
+};
+inline Matched chooseMatch(Match wanted, std::optional<double> referenceLufs, float mixIntegratedLufs, double targetLufs) noexcept {
+    if (wanted == Match::asIs || !referenceLufs) return {};
+    if (wanted == Match::mix && std::isfinite(mixIntegratedLufs))
+        return {matchGain(*referenceLufs, mixIntegratedLufs), static_cast<double>(mixIntegratedLufs), Match::mix};
+    return {matchGain(*referenceLufs, targetLufs), targetLufs, Match::target};
+}
+
 // Audio thread. Plays the reference while the transport plays: from the Song position in Song mode (jumping to it
 // after a seek or a loop), from its start otherwise. Silent when stopped, past its end, or with no reference.
 // No allocation, no lock.
