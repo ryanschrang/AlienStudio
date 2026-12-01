@@ -892,6 +892,14 @@ public:
 
 // ---- Registration ----------------------------------------------------------------------
 
+class PitchCorrectEditor final : public EffectEditor {
+public:
+    explicit PitchCorrectEditor(PitchCorrectEffect& e) : EffectEditor(e, ui::colours::accent, 520, 220) {
+        addKnob(pitchcorrect::key, "Key"); addKnob(pitchcorrect::scale, "Scale"); addKnob(pitchcorrect::speed, "Speed"); addKnob(pitchcorrect::mix, "Mix"); finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+};
+
 inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     const juce::String id(effect.effectInfo().id);
     if (id == catalog[0].id) return new EqEditor(static_cast<EqEffect&>(effect));
@@ -911,6 +919,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[14].id) return new DeEsserEditor(static_cast<DeEsserEffect&>(effect));
     if (id == catalog[15].id) return new MultibandEditor(static_cast<MultibandEffect&>(effect));
     if (id == catalog[16].id) return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
+    if (id == catalog[17].id) return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
     return nullptr;
 }
 // Including this header installs the editors; without it the host shows its generic one.

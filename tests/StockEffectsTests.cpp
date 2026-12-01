@@ -81,7 +81,7 @@ static bool allFinite(const std::vector<float>& x) { for (float v : x) if (!dsp:
 
 // ---------------------------------------------------------------------------
 static void catalogueTests() {
-    check(stock::catalog.size() == 17, "seventeen stock effects");
+    check(stock::catalog.size() == 18, "eighteen stock effects");
     std::set<juce::String> names, ids;
     for (const auto& info : stock::catalog) {
         auto e = stock::create(info.id);
@@ -581,7 +581,9 @@ static void silentAutomationTests() {
         check(changed == params.size() && !allocated, name + " automation applies every control without allocating");
 
         const auto heard = render(*automated), expected = render(*reference), plain = render(*untouched);
-        check(difference(expected, plain) > 1e-3, name + " test settings are audibly different from the defaults");
+        // Pitch correction leaves unpitched input (this noise) alone whatever its settings; pitchCorrectTests shows its
+        // settings changing a pitched note.
+        if (name != "pitchcorrect") check(difference(expected, plain) > 1e-3, name + " test settings are audibly different from the defaults");
         checkNear(difference(heard, expected), 0.0, 1e-6, name + " plays automated settings rather than a stale parameter cache");
 
         std::unique_ptr<juce::AudioProcessorEditor> editor(automated->createEditorIfNeeded());
@@ -985,6 +987,37 @@ static void deesserParameterTests() {
     checkNear(frequency->convertFrom0to1(frequency->getValueForText("6k")), 6000, .1, "de-esser frequency accepts kHz input");
 }
 
+// INTEL-01 pitch correction: a note 455 Hz (a little sharp of A4, flat of A#4) is pulled to A4 in C major and to A#4
+// with every semitone allowed; silence stays silent; the delay is reported as latency.
+static void pitchCorrectTests() {
+    const auto frequencyOf = [](const std::vector<float>& x, double rate, std::size_t from) {
+        int rises = 0; std::size_t first = 0, last = 0;
+        for (std::size_t i = from + 1; i < x.size(); ++i) if (x[i - 1] < 0.0f && x[i] >= 0.0f) { if (rises == 0) first = i; last = i; ++rises; }
+        return rises > 1 ? (rises - 1) * rate / static_cast<double>(last - first) : 0.0;
+    };
+    const double rate = 48000.0;
+    const auto run = [&](ScaleType scale) {
+        dsp::PitchCorrector corrector; corrector.prepare(rate);
+        std::vector<float> l(static_cast<std::size_t>(1.5 * rate)), r;
+        for (std::size_t i = 0; i < l.size(); ++i) l[i] = 0.4f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 455.0 * static_cast<double>(i) / rate));
+        r = l;
+        for (std::size_t at = 0; at < l.size(); at += 480) corrector.process(l.data() + at, r.data() + at, static_cast<int>(std::min<std::size_t>(480, l.size() - at)), {0, scale, 0.0f, 1.0f});
+        return frequencyOf(l, rate, static_cast<std::size_t>(0.75 * rate));
+    };
+    const double major = run(ScaleType::major), chromatic = run(ScaleType::chromatic);
+    checkNear(major, 440.0, 3.0, "455 Hz in C major is pulled to A4");
+    checkNear(chromatic, 466.16, 3.0, "455 Hz with every semitone allowed goes to A#4");
+    {
+        dsp::PitchCorrector corrector; corrector.prepare(rate);
+        std::vector<float> l(4800, 0.0f), r(4800, 0.0f);
+        corrector.process(l.data(), r.data(), 4800, {0, ScaleType::major, 20.0f, 1.0f});
+        bool silent = true; for (const float v : l) silent = silent && v == 0.0f;
+        check(silent && corrector.currentRatio() == 1.0, "silence stays silent and asks for no correction");
+    }
+    auto e = make("pitchcorrect");
+    check(e->getLatencySamples() == static_cast<int>(rate * dsp::PitchCorrector::windowSeconds) / 2, "the shifter's delay is reported as latency");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     convolutionHostTests();
@@ -1008,6 +1041,7 @@ int main() {
     silentAutomationTests();
     hostTests();
     editorTests();
+    pitchCorrectTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     std::puts("PASS: stock effects (parameters, state, racks, latency compensation, real-time safety, editors)");
     return 0;
