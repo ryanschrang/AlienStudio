@@ -1914,9 +1914,9 @@ static void zoneEditorChecks() {
         require(toggle != nullptr && toggle->enabled && !toggle->ticked, "a sample channel offers granular, off");
         grid.runChannelCommand(1, ChannelRackGrid::cmdGranular);
         require(granular().on && c.undoLabel() == "Change granular" && entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdGranular)->ticked, "Play as grains turns it on");
-        grid.runChannelCommand(1, ChannelRackGrid::granularLength + 4);
+        grid.runChannelCommand(1, ChannelRackGrid::granularLength + 5);
         grid.runChannelCommand(1, ChannelRackGrid::granularPosition + 5);
-        require(granular().grainMs == 320.0f && granular().position == 0.5f && entry(entries(grid.channelMenu(1)), ChannelRackGrid::granularLength + 4)->ticked,
+        require(granular().grainMs == 320.0f && granular().position == 0.5f && entry(entries(grid.channelMenu(1)), ChannelRackGrid::granularLength + 5)->ticked,
                 "the submenus set a grain length and a position, ticked in the menu");
         require(c.undo() && c.undo() && c.undo() && !granular().on && granular().grainMs == 80.0f, "each choice is undone on its own");
         require(!entry(entries(grid.channelMenu(0)), ChannelRackGrid::cmdGranular)->enabled, "a channel without a sample file has no grains to play");
@@ -1934,6 +1934,22 @@ static void zoneEditorChecks() {
         const auto* applied = entry(appliedItems, softCloud);
         require(applied && applied->ticked, "the menu ticks the applied preset");
         require(c.undo() && granular() == beforePreset, "Undo restores the previous granular settings");
+
+        grid.runChannelCommand(1, ChannelRackGrid::granularPosition + 10);
+        grid.runChannelCommand(1, ChannelRackGrid::granularLength);
+        grid.runChannelCommand(1, ChannelRackGrid::granularDensity);
+        grid.runChannelCommand(1, ChannelRackGrid::granularSpray + 6);
+        require(granular() == alien::rack::Granular{true, 1.0f, 10.0f, 1.0f, 1.0f},
+            "the grain menus reach the supported endpoints");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdGranular);
+        const auto beforeReset = granular();
+        grid.runChannelCommand(1, ChannelRackGrid::cmdResetGranular);
+        require(granular().isDefault() && c.undoLabel() == "Reset grain controls",
+            "one reset restores default values and keeps granular disabled");
+        const auto defaultsMenu = entries(grid.channelMenu(1));
+        const auto* reset = entry(defaultsMenu, ChannelRackGrid::cmdResetGranular);
+        require(reset && !reset->enabled, "reset is disabled at defaults");
+        require(c.undo() && granular() == beforeReset, "one Undo restores the edited settings and playback mode");
 
         const auto noSampleItems = entries(grid.channelMenu(0));
         const auto* noSample = entry(noSampleItems, softCloud);
