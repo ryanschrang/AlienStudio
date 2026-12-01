@@ -8,6 +8,7 @@
 // one undo step.
 #include "ClipBin.h"
 #include "ChordDetect.h"
+#include "ChordDetectAudio.h"
 #include "ChordFit.h"
 #include "CommandEngine.h"
 #include "ExternalFileDrop.h"
@@ -821,13 +822,22 @@ public:
         const auto* r = committed().find(region);
         if (r == nullptr || r->isPattern()) return false;
         const auto content = controller.document().placementContent(*r);
-        if (content.isAudioClip()) { say("Chords can only be read from a MIDI clip."); return false; }
         const auto from = r->start, to = std::min(r->end(), committed().length());
-        const auto notes = chord_detect::regionNotes(*r, content.notes());
-        if (notes.empty()) {
-            say(content.notes().count == 0 ? "This clip has no notes to read chords from."
-                                           : "This clip repeats too many notes to read; shorten it or detect a part of it.");
-            return false;
+        std::vector<chord_detect::TimedNote> notes;
+        if (content.isAudioClip()) {
+            // CONV-03 part 2: the pitches the audio plays, every sixteenth (ChordDetectAudio.h).
+            if (!content.audio || content.audio->streamed()) { say("Chords can be read from audio that is decoded in memory; this clip streams from disk."); return false; }
+            if (r->reversed || !r->warp.empty()) { say("Chords are read from audio that plays forward and unwarped."); return false; }
+            const auto heard = chord_detect::audioRegionNotes(*r, *content.audio, committed());
+            if (!heard) { say("Nothing clear enough was heard in this audio to read chords from."); return false; }
+            notes = *heard;
+        } else {
+            notes = chord_detect::regionNotes(*r, content.notes());
+            if (notes.empty()) {
+                say(content.notes().count == 0 ? "This clip has no notes to read chords from."
+                                               : "This clip repeats too many notes to read; shorten it or detect a part of it.");
+                return false;
+            }
         }
         const auto chords = chord_detect::detectRange(notes, from, to, committed().meterMap());
         if (chords.empty()) { say("No chords found: in no bar do this clip's notes clearly name a chord."); return false; }
@@ -1912,6 +1922,8 @@ private:
                 menu.addItem(cmdDetectChords, "Detect chords into the chord track");
                 menu.addItem(cmdFitChords, "Fit notes to the chord track", r->ownsClip() && !committed().chordsOverlapping(r->start, r->end()).empty());
             }
+            else if (r != nullptr && !r->isPattern())   // CONV-03 part 2: an audio clip's chords
+                menu.addItem(cmdDetectChords, "Detect chords from the audio into the chord track", !r->reversed && r->warp.empty());
             launch(std::move(menu), area, [this, region = hit.region, warpIndex = hit.warp, tick, scope = doc.identityScope,
                                            audio = source.audio, path = source.audioFilePath](int id) {
                 switch (id) {

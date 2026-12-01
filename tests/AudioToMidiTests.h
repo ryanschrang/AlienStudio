@@ -1,4 +1,5 @@
 #pragma once
+#include "ChordDetectAudio.h"
 // Audio to MIDI, melody (CONV-01 part 1): a monophonic recording's pitch becomes MIDI notes; the command writes them
 // as a MIDI clip in the next empty cell of the track, as one Undo step.
 static std::shared_ptr<alien::SessionAudioClip> melodyClip(double rate, const std::vector<std::tuple<double, double, double>>& parts, double vibratoCents = 0.0) {
@@ -87,6 +88,37 @@ static void audioToMidiChecks() {
         require(close(snares, {0.5, 1.5}), "the snares, on time (not mistaken for hi-hats)");
         require(close(hats, {0.0, 0.25, 0.75, 1.0, 1.25, 1.75}), "the hi-hats, including those with a kick");
         require(a2m::detectDrums(*melodyClip(48000.0, {{0.0, 0.0, 1.0}})).empty(), "silence has no hits");
+    }
+
+    // Chords from audio (CONV-03 part 2): two bars of C major over a low C, then two of A minor over a low A, at 120 BPM.
+    {
+        const double rate = 48000.0;
+        auto chords = std::make_shared<alien::SessionAudioClip>();
+        chords->sampleRate = rate; chords->channels = 1; chords->frames = static_cast<std::size_t>(8.0 * rate); chords->left.assign(chords->frames, 0.0f);
+        const auto tone = [](int midi) { return 440.0 * std::exp2((midi - 69) / 12.0); };
+        for (std::size_t i = 0; i < chords->frames; ++i) {
+            const double t = static_cast<double>(i) / rate;
+            double v = 0.0;
+            for (const int p : t < 4.0 ? std::vector<int>{48, 60, 64, 67} : std::vector<int>{45, 57, 60, 64})
+                v += 0.12 * std::sin(2.0 * 3.141592653589793 * tone(p) * t);
+            chords->left[i] = static_cast<float>(v);
+        }
+        chords->buildWaveform();
+        alien::timeline::Timeline song;
+        require(song.setLengthBars(8), "an eight-bar song");
+        alien::timeline::Region region;
+        region.start = 0; region.length = 4 * alien::timeline::ticksPerBar;
+        const auto heard = alien::chord_detect::audioRegionNotes(region, *chords, song);
+        require(heard.has_value() && !heard->empty(), "the audio's pitches are heard");
+        const auto found = heard ? alien::chord_detect::detectRange(*heard, 0, 4 * alien::timeline::ticksPerBar, song.meterMap())
+                                 : std::vector<alien::chord_detect::Chord>{};
+        if (found.size() != 2) for (const auto& c : found) std::cout << "chord " << c.root << " " << static_cast<int>(c.quality) << " " << c.start << "-" << c.end << std::endl;
+        require(found.size() == 2 && found[0].root == 0 && found[0].quality == alien::ChordType::major && found[0].start == 0 && found[0].end == 2 * alien::timeline::ticksPerBar
+                && found[1].root == 9 && found[1].quality == alien::ChordType::minor && found[1].end == 4 * alien::timeline::ticksPerBar,
+                "C major for two bars, then A minor");
+        auto reversed = region; reversed.reversed = true;
+        require(!alien::chord_detect::audioRegionNotes(reversed, *chords, song), "a reversed region is not read");
+        require(!alien::chord_detect::audioRegionNotes(region, *melodyClip(48000.0, {{0.0, 0.0, 8.0}}), song), "silence names nothing");
     }
 
     // The command: the melody of the audio clip in track 1, scene 1 goes to the next empty cell.
