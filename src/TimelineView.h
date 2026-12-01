@@ -476,6 +476,12 @@ public:
         if (seek && onSeek) onSeek(tick);
         if (moved) { repaint(); stateChanged(); }
     }
+    void seekAndReveal(std::int64_t tick) {
+        setCursor(tick);
+        const auto position = static_cast<double>(cursor);
+        if (position < scrollX || position >= scrollX + visibleTicks())
+            setScrollTicks(position - visibleTicks() * 0.1);
+    }
     int focusRow() const noexcept { return focus; }   // a timeline row
     void setFocusRow(int row) {
         const int d = displayRowOf(row);
@@ -921,6 +927,19 @@ public:
     void moveFocus(int direction) {
         const int d = std::clamp(displayRowOf(focus) + direction, 0, displayRowCount() - 1);
         setFocusRow(timelineRow(d)); scrollRowIntoView(focus);
+    }
+    void jumpToAdjacentSection(bool forward) {
+        const auto& sections = committed().sections;
+        if (forward) {
+            const auto next = std::upper_bound(sections.begin(), sections.end(), cursor,
+                [](auto tick, const auto& section) { return tick < section.start; });
+            if (next != sections.end()) { seekAndReveal(next->start); return; }
+        } else {
+            const auto current = std::lower_bound(sections.begin(), sections.end(), cursor,
+                [](const auto& section, auto tick) { return section.start < tick; });
+            if (current != sections.begin()) { seekAndReveal(std::prev(current)->start); return; }
+        }
+        say(forward ? "No section start after the play position." : "No section start before the play position.");
     }
     void jumpToMarker(bool forward) {
         const auto* m = forward ? committed().markerAfter(cursor) : committed().markerBefore(cursor);
@@ -1684,6 +1703,7 @@ public:
         if (code == juce::KeyPress::endKey) { setCursor(committed().length()); return true; }
         if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey) {
             const int dir = code == juce::KeyPress::rightKey ? 1 : -1;
+            if (command && shift) { jumpToAdjacentSection(dir > 0); return true; }
             if (command) { jumpToMarker(dir > 0); return true; }
             nudge(dir, shift); return true;
         }
@@ -3259,7 +3279,7 @@ public:
         addAndMakeVisible(sectionsButton);
         sectionsButton.setButtonText("Sections...");
         sectionsButton.setName("Go to Song section");
-        sectionsButton.setTooltip("Jump to the start of a Song section");
+        sectionsButton.setTooltip("Jump to a Song section. On the Song canvas, use Ctrl+Shift+Left or Right to jump between section starts.");
         sectionsButton.onClick = [this] { showSectionsMenu(); };
         addChildComponent(takesPanel);
         addAndMakeVisible(takesButton);
@@ -3435,12 +3455,7 @@ private:
             const auto& expected = sections[static_cast<std::size_t>(id - 1)];
             const auto* section = current.timeline.findSection(expected.id);
             if (section == nullptr || *section != expected) return;
-            const auto start = section->start;
-            auto& canvas = safe->canvas;
-            canvas.setCursor(start);
-            const double tick = static_cast<double>(start);
-            if (tick < canvas.scrollTicks() || tick >= canvas.scrollTicks() + canvas.visibleTicks())
-                canvas.setScrollTicks(tick - canvas.visibleTicks() * 0.1);
+            safe->canvas.seekAndReveal(section->start);
         };
         if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sectionsButton), std::move(done));

@@ -1855,6 +1855,17 @@ static void sectionNavigationChecks() {
         require(c.cursorTick() == 16 * bar && rig.seeks == std::vector<std::int64_t>{16 * bar}
             && c.scrollTicks() > 0 && c.scrollTicks() + c.visibleTicks() > 16 * bar
             && rig.controller.undoLabel() == undo, "jump seeks and reveals the section without changing Undo history");
+        const int shortcut = juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier;
+        rig.seeks.clear();
+        require(rig.key(juce::KeyPress::rightKey, shortcut) && rig.seeks.empty(),
+            "section shortcuts stop at the final section start");
+        c.setCursor(16 * bar + bar / 2, false);
+        require(rig.key(juce::KeyPress::leftKey, shortcut) && c.cursorTick() == 16 * bar,
+            "the previous section start from inside a section is its own start");
+        require(rig.key(juce::KeyPress::leftKey, shortcut) && c.cursorTick() == 0 && c.scrollTicks() == 0,
+            "from a section start, the shortcut jumps back and reveals the preceding section");
+        require(rig.key(juce::KeyPress::rightKey, shortcut) && c.cursorTick() == 16 * bar && c.scrollTicks() > 0
+            && rig.controller.undoLabel() == undo, "the next section shortcut reveals the section without editing the Song");
         clickButton(*sections);
         rig.controller.undo();
         rig.seeks.clear();
