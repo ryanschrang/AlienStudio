@@ -130,13 +130,13 @@ struct SectionProgression {
     std::vector<timeline::SongChord> chords;
 };
 
-// How a chord becomes notes (T2-04): held chords, a rising sixteenth-note arpeggio through its tones, or its root held
-// two octaves below middle C as a bass line.
-enum class HarmonicStyle { chords, arpeggio, bass, pulses, descendingArpeggio, octaveBass };
+// How a chord becomes MIDI notes (T2-04).
+enum class HarmonicStyle { chords, arpeggio, bass, pulses, descendingArpeggio, octaveBass, upDownArpeggio };
 inline const char* harmonicStyleName(HarmonicStyle style) noexcept {
     switch (style) {
     case HarmonicStyle::arpeggio: return "arpeggio";
     case HarmonicStyle::descendingArpeggio: return "descending arpeggio";
+    case HarmonicStyle::upDownArpeggio: return "up-down arpeggio";
     case HarmonicStyle::bass: return "bass line";
     case HarmonicStyle::octaveBass: return "octave bass";
     case HarmonicStyle::pulses: return "chord pulses";
@@ -185,8 +185,9 @@ inline juce::String placeHarmonicMidi(ProjectDocument& doc, std::int64_t start, 
             if (pattern.add(36 + chord.root, offset, stamp.lengthSteps) == 0) return "The progression exceeds the clip's note limit.";
             continue;
         }
-        if (style == HarmonicStyle::arpeggio || style == HarmonicStyle::descendingArpeggio || style == HarmonicStyle::octaveBass) {
-            // Start at the low or high end of each voicing and wrap after its last tone.
+        const bool upDown = style == HarmonicStyle::upDownArpeggio;
+        if (style == HarmonicStyle::arpeggio || style == HarmonicStyle::descendingArpeggio
+            || style == HarmonicStyle::octaveBass || upDown) {
             const bool octaves = style == HarmonicStyle::octaveBass;
             auto pitches = chordPitches(stamp);
             if (octaves) {
@@ -195,10 +196,14 @@ inline juce::String placeHarmonicMidi(ProjectDocument& doc, std::int64_t start, 
             }
             if (pitches.count == 0) return "The progression could not be voiced.";
             const auto step = static_cast<std::int64_t>(PianoRollPattern::ticksPerStep) * (octaves ? 2 : 1);
+            // Up-down walks back through the inner tones before restarting at the root.
+            const auto cycle = upDown && pitches.count > 1 ? 2 * (pitches.count - 1) : pitches.count;
             std::size_t tone = 0;
-            for (auto at = noteStart; at < noteEnd; at += step, tone = (tone + 1) % pitches.count) {
+            for (auto at = noteStart; at < noteEnd; at += step, tone = (tone + 1) % cycle) {
                 const auto length = std::min(step, noteEnd - at);
-                const auto pitchIndex = style == HarmonicStyle::descendingArpeggio ? pitches.count - 1 - tone : tone;
+                auto pitchIndex = tone;
+                if (style == HarmonicStyle::descendingArpeggio) pitchIndex = pitches.count - 1 - tone;
+                else if (tone >= pitches.count) pitchIndex = cycle - tone;
                 if (pattern.add(pitches.values[pitchIndex], PianoRollPattern::fromTicks(static_cast<int>(at - start)),
                                 PianoRollPattern::fromTicks(static_cast<int>(length))) == 0)
                     return "The progression exceeds the clip's note limit.";
