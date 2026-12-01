@@ -3,6 +3,7 @@
 #include "PianoRollScale.h"
 #include <bit>
 #include <optional>
+#include <vector>
 
 namespace alien {
 
@@ -13,6 +14,34 @@ struct ProgressionSettings {
     double chordSteps { 16.0 }; // One 4/4 bar, on the sixteenth-note grid.
     float velocity { 0.8f };
 };
+
+// INTEL-01: a chord the chord track holds over part of a clip's loop (steps).
+struct ClipChord { double start{}, length{}; int root{}; ChordType quality{ChordType::major}; };
+
+// Writes each chord as a root-position block chord, its root in the octave of `registerBase` (the C at or below it),
+// for as long as it lasts. Built on a copy: nothing changes unless every chord fits.
+inline ChordStampResult insertClipChords(PianoRollPattern& pattern, const std::vector<ClipChord>& chords, int registerBase, float velocity) noexcept {
+    ChordStampResult result;
+    if (!pattern.valid() || chords.empty() || registerBase < 0 || registerBase > 127 || !std::isfinite(velocity)) return result;
+    auto candidate = pattern;
+    const int octave = registerBase - registerBase % 12;
+    for (const auto& c : chords) {
+        if (!(c.length >= PianoRollPattern::minLength) || c.start < 0 || c.start + c.length > pattern.loopSteps + 1e-9) { result.status = ChordStampStatus::outOfBounds; return result; }
+        ChordStampSettings voicing; voicing.root = octave + c.root; voicing.type = c.quality;
+        const auto pitches = chordPitches(voicing);
+        if (voicing.root > 127 || pitches.count == 0) { result.status = ChordStampStatus::outOfBounds; return result; }
+        for (std::size_t i = 0; i < pitches.count; ++i) {
+            // Every note above the root and within the MIDI range (the chord helper folds notes that would not fit).
+            if (voicing.root > 127 || pitches.values[i] < voicing.root || pitches.values[i] > 127) { result.status = ChordStampStatus::outOfBounds; return result; }
+            const auto id = candidate.add(pitches.values[i], c.start, c.length, std::clamp(velocity, 1.0f / 127.0f, 1.0f));
+            if (id == 0) { result.status = ChordStampStatus::capacityExceeded; return result; }
+            result.selection.add(id);
+        }
+    }
+    pattern = candidate;
+    result.status = ChordStampStatus::stamped;
+    return result;
+}
 
 inline bool supportsProgressionScale(ProjectMusicalScale scale) noexcept {
     return scale.defined && scale.valid() && std::popcount(scaleMask(scale.type)) == 7;
