@@ -73,7 +73,11 @@ public:
         addAndMakeVisible(captureSceneButton);
         captureSceneButton.setButtonText("Capture scene");
         captureSceneButton.setTooltip("Copy the clips currently playing in Session into a new scene.");
-        captureSceneButton.onClick = [this] { capturePlayingScene(); };
+        captureSceneButton.onClick = [this] { capturePlayingScene(false); };
+        addAndMakeVisible(captureLinkedSceneButton);
+        captureLinkedSceneButton.setButtonText("Capture linked");
+        captureLinkedSceneButton.setTooltip("Capture the playing clips in a new scene that shares their sources.");
+        captureLinkedSceneButton.onClick = [this] { capturePlayingScene(true); };
         addAndMakeVisible(rackClipsButton);
         rackClipsButton.setButtonText("Rack clips...");
         rackClipsButton.setName("Launch or edit a Channel Rack clip");
@@ -594,6 +598,8 @@ public:
         launchTiming.setBounds(header.removeFromRight(96).reduced(0, 2));
         launchTimingLabel.setBounds(header.removeFromRight(70));
         header.removeFromRight(12);
+        captureLinkedSceneButton.setBounds(header.removeFromRight(110).reduced(0, 1));
+        header.removeFromRight(4);
         captureSceneButton.setBounds(header.removeFromRight(110).reduced(0, 1));
         header.removeFromRight(4);
         addSceneButton.setBounds(header.removeFromRight(84).reduced(0, 1));
@@ -872,7 +878,7 @@ private:
             }), true);
     }
 
-    void capturePlayingScene() {
+    void capturePlayingScene(bool linked) {
         const auto report = [this](const juce::String& message) { setImportStatus(message, message); };
         if (!controller.canEditMidiClips()) {
             report("Finish the current operation before capturing a scene.");
@@ -899,19 +905,19 @@ private:
                 }
             }
             if (document.isValidCell(track, source) && document.cellClip(track, source))
-                edits.emplace_back(command::DuplicateClip{track, source, track, destination});
+                edits.emplace_back(command::DuplicateClip{track, source, track, destination, linked});
         }
         if (edits.size() == 1) {
             report("There are no playing Session clips to capture.");
             return;
         }
-        const auto result = command::CommandEngine(controller).batch(edits, "Capture scene");
+        const auto result = command::CommandEngine(controller).batch(edits, linked ? "Capture linked scene" : "Capture scene");
         if (!result.ok) {
             report(result.error);
             return;
         }
         if (result.changed) structureChanged(true);
-        report("Captured the playing clips in a new scene.");
+        report(linked ? "Captured linked clips in a new scene." : "Captured the playing clips in a new scene.");
     }
 
     void executeTrackCommand(const command::Command& edit) {
@@ -968,7 +974,7 @@ private:
     juce::Label sessionHelp, launchTimingLabel, controllerMappingLabel, audioImportStatus;
     juce::ComboBox launchTiming, controllerTarget;
     ui::GlyphButton addTrackButton, addSceneButton, learnController;
-    juce::TextButton captureSceneButton;
+    juce::TextButton captureSceneButton, captureLinkedSceneButton;
     juce::TextButton clearController;
     juce::TextButton rackClipsButton;
     SessionTrackStrip trackStrip{controller, engine};
