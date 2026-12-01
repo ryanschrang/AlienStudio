@@ -74,6 +74,7 @@ public:
         alien::command::routeMidiRecordingEdits(controller);
         alien::command::routeAudioLoopRecording(controller);
         // T2-05: recording an audio loop into a Session cell.
+        sessionView.generatedAudioFolder = [this] { return songTakeFolder(); };   // PITCH-01
         sessionView.onRecordAudioLoop = [this](int track, int scene, int bars) {
             if (projectBusy || controller.isBusy()) return;
             auto* device = audio.getCurrentAudioDevice();

@@ -94,9 +94,9 @@ private:
         for (int i = 0; i < 12; ++i) if ((mask >> i) & 1u) classes |= static_cast<std::uint16_t>(1u << ((i + s.root % 12 + 12) % 12));
         return classes;
     }
-    // A delayed sample, `delay` samples back (linear interpolation).
+    // A delayed sample, `delay` samples back from the one just written (linear interpolation; 0 is the current sample).
     float read(const std::vector<float>& line, double delay) const noexcept {
-        const double at = static_cast<double>(write) - delay - 1.0 + static_cast<double>(delaySize);
+        const double at = static_cast<double>(write) - delay + static_cast<double>(delaySize);
         const auto first = static_cast<std::size_t>(at) % delaySize;
         const auto second = (first + 1) % delaySize;
         const float f = static_cast<float>(at - std::floor(at));

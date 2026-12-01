@@ -256,6 +256,8 @@ public:
     static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100;
     // T2-05: record the track's audio input into an empty cell as a loop of so many bars, or cancel that recording.
     std::function<void(int, int, int)> onRecordAudioLoop;
+    // PITCH-01: where audio made from a clip (a pitch-corrected copy) is saved; the app's takes folder.
+    std::function<juce::File()> generatedAudioFolder;
     std::function<void()> onCancelAudioLoop;
     static constexpr int recordAudioLoopBase = 3000, cancelAudioLoopId = 3100;
     std::function<void(std::uint64_t)> onEditRackClip;
@@ -305,7 +307,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -372,6 +374,10 @@ public:
             menu.addItem(drumsToMidi, "Drums to MIDI (kick, snare, hi-hat) in the next empty cell", canEdit && sourceClip.audio != nullptr);
         if (sourceClip.isAudioClip())
             menu.addItem(chordsToMidi, "Chords to MIDI in the next empty cell", canEdit && sourceClip.audio != nullptr);
+        if (sourceClip.isAudioClip())   // PITCH-01
+            menu.addItem(pitchCorrect, d.musicalScale.defined ? "Pitch-correct to the project scale (new clip in the next empty cell)"
+                                                             : "Pitch-correct to the project scale (set a project scale first)",
+                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && d.musicalScale.defined && generatedAudioFolder != nullptr);
         if (sourceClip.isAudioClip())
             menu.addItem(loopAudio, "Loop audio (play over and over)", canEdit && !d.tracks[static_cast<std::size_t>(track)].settings.frozen(), sourceClip.audioLoop);
         if (sourceClip.isAudioClip())
@@ -391,7 +397,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis;
-            if (moving || choice == loopAudio || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == loopAudio || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -447,6 +453,14 @@ public:
                 safe->setImportStatus(made.result.ok ? "Wrote " + juce::String(made.notes) + (made.notes == 1 ? " note" : " notes") + " to scene "
                                                          + juce::String(made.scene + 1) + (made.truncated ? " (the first 16 bars)." : ".") + " One Undo removes the clip."
                                                      : made.result.error, {});
+                if (made.result.changed) safe->structureChanged(false);
+                return;
+            }
+            if (choice == pitchCorrect) {
+                if (!safe->generatedAudioFolder) return;
+                const auto made = command::pitchCorrectClip(c, track, scene, safe->generatedAudioFolder());
+                safe->setImportStatus(made.result.ok ? "Pitch-corrected copy in scene " + juce::String(made.scene + 1) + ". One Undo removes it."
+                                                     : made.result.error, made.result.ok ? made.file.getFullPathName() : juce::String{});
                 if (made.result.changed) safe->structureChanged(false);
                 return;
             }
