@@ -520,6 +520,19 @@ static void checkPianoRollProcessing() {
         juce::Image image(juce::Image::RGB, juce::jmax(1, roll.getWidth()), juce::jmax(1, roll.getHeight()), true);
         juce::Graphics g(image);
         roll.paintEntireComponent(g, false);   // the chord bands paint with the grid
+        // Snap to Song chords: placing and moving notes lands them on the chord's tones where there is one.
+        require(!roll.songChordPitch(61, 1.0), "chord snapping is off by default");
+        roll.grabKeyboardFocus();
+        shortcut('l', juce::ModifierKeys::altModifier);
+        auto* chordSnap = dynamic_cast<juce::Button*>(control("Snap piano roll notes to Song chords"));
+        require(chordSnap && chordSnap->isShowing() && chordSnap->isEnabled(), "the Scale panel offers Snap to Song chords in a Song clip");
+        chordSnap->setToggleState(true, juce::dontSendNotification);
+        require(roll.songChordPitch(61, 1.0) == 62 && roll.songChordPitch(63, 2.0, 1) == 65 && roll.songChordPitch(63, 2.0, -1) == 62
+                && roll.songChordPitch(67, 3.0) == 67, "under G7: C sharp places on D; moving up from E flat lands on F, down on D; G stays");
+        require(!roll.songChordPitch(61, 6.0), "where there is no Song chord, the scale snap (or none) applies");
+        require(alien::music::nextIn(61, alien::music::chordClasses(0, alien::ChordType::major), 1) == 64
+                && alien::music::nextIn(61, alien::music::chordClasses(0, alien::ChordType::major), -1) == 60, "the next chord tone each way");
+        chordSnap->setToggleState(false, juce::dontSendNotification);
     }
     roll.grabKeyboardFocus();
     shortcut('c', juce::ModifierKeys::altModifier);
