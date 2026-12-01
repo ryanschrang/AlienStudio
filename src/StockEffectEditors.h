@@ -894,10 +894,11 @@ public:
 
 class PitchCorrectEditor final : public EffectEditor {
 public:
-    explicit PitchCorrectEditor(PitchCorrectEffect& e) : EffectEditor(e, ui::colours::accent, 520, 220) {
-        addKnob(pitchcorrect::key, "Key"); addKnob(pitchcorrect::scale, "Scale"); addKnob(pitchcorrect::speed, "Speed"); addKnob(pitchcorrect::mix, "Mix"); finishSetup();
+    explicit PitchCorrectEditor(PitchCorrectEffect& e) : EffectEditor(e, ui::colours::accent, 640, 220) {
+        addKnob(pitchcorrect::source, "Source"); addKnob(pitchcorrect::key, "Key"); addKnob(pitchcorrect::scale, "Scale");
+        addKnob(pitchcorrect::speed, "Speed"); addKnob(pitchcorrect::mix, "Mix"); finishSetup();
     }
-    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 5, area.getWidth() / 5); }
 };
 
 inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {

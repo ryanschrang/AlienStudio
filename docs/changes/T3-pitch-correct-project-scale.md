@@ -1,0 +1,2 @@
+checklist-id: INTEL-01
+checklist: Pitch Correct follows the project scale: a Source control (Key and scale, or Project scale) makes it use the project's scale from the shared musical context, which the app publishes whenever the scale changes; with no project scale it falls back to its own Key and Scale. StockEffectsTests (C major from the project pulls 455 Hz to A4 where the effect's own chromatic scale would give A#4; the fallback); not listened to.
