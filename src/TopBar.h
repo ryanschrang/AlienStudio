@@ -158,6 +158,11 @@ public:
     std::function<void()> onRecordToggled;
     std::function<void(bool)> onMetronomeToggled;
     std::function<void(const RecordSettings&)> onRecordSettingsChanged;
+    // Loop recording length in bars (0: until stopped), kept for the session (T2-05).
+    std::function<void(int)> onLoopRecordBars;
+    static constexpr int loopRecordBase = 900;
+    static constexpr std::array<int, 5> loopRecordChoices{1, 2, 4, 8, 16};
+    int loopRecordLength() const noexcept { return loopRecordBars; }
     std::function<void()> onPlayToggled, onTempoCommitted, onNew, onOpen, onSave, onSavePortable, onUndo, onRedo;
     std::function<void(bool)> onSongModeToggled;   // the "Song mode" switch was clicked (true: on)
     std::function<void(int)> onTempoChanged;
@@ -297,6 +302,16 @@ private:
         namespace rm = recordmenu;
         const auto& current = recordSettings;
         juce::PopupMenu menu;
+        // Loop recording (T2-05): a Session MIDI take that ends by itself after a length and plays on.
+        {
+            juce::PopupMenu loop;
+            loop.addItem(loopRecordBase, "Off (record until stopped)", true, loopRecordBars == 0);
+            for (const int bars : loopRecordChoices)
+                loop.addItem(loopRecordBase + bars, juce::String(bars) + (bars == 1 ? " bar" : " bars"), true, loopRecordBars == bars);
+            menu.addSubMenu(loopRecordBars > 0 ? "Loop record: " + juce::String(loopRecordBars) + (loopRecordBars == 1 ? " bar" : " bars")
+                                               : juce::String("Loop record length"), loop);
+            menu.addSeparator();
+        }
         menu.addSectionHeader("Count-in");
         for (int bars = 0; bars <= RecordSettings::maxCountInBars; ++bars)
             menu.addItem(rm::countInBase + bars, bars == 0 ? juce::String("Off") : juce::String(bars) + (bars == 1 ? " bar" : " bars"),
@@ -352,6 +367,11 @@ private:
         juce::Component::SafePointer<TopBar> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&recordOptions), [safe](int id) {
             if (safe == nullptr || id <= 0) return;
+            if (id >= loopRecordBase && id <= loopRecordBase + 16) {
+                safe->loopRecordBars = id - loopRecordBase;
+                if (safe->onLoopRecordBars) safe->onLoopRecordBars(safe->loopRecordBars);
+                return;
+            }
             const auto updated = recordmenu::apply(safe->recordSettings, id);
             if (updated == safe->recordSettings) return;
             safe->recordSettings = updated;
@@ -371,6 +391,7 @@ private:
     ui::GlyphButton songMode;
     ui::GlyphButton play, record, metronome, recordOptions, newButton, openButton, saveButton, portableButton, undoButton, redoButton;
     RecordSettings recordSettings;
+    int loopRecordBars{};
     int recordPhase{RecordControls::idle};
     juce::Slider tempo{juce::Slider::LinearBarVertical, juce::Slider::NoTextBox};
     ui::TransportDisplay transportDisplay{tempo};

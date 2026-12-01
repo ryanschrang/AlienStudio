@@ -749,7 +749,14 @@ ProjectController::RecordStart ProjectController::startRecording() {
     take.track = track; take.scene = scene;
     take.replace = doc.recording.replace;
     take.id = ++lastTakeId;
-    take.assembler.reset(clip.notes().loopSteps);
+    // Loop recording: an empty clip takes the length as its loop; a clip with notes records as many passes as fill it.
+    int passes = 0;
+    if (loopRecordBars > 0) {
+        const int steps = loopRecordBars * 16;
+        if (clip.notes().count == 0) { take.fixedSteps = steps; passes = 1; }
+        else passes = std::max(1, (steps + clip.notes().loopSteps - 1) / clip.notes().loopSteps);
+    }
+    take.assembler.reset(take.fixedSteps > 0 ? take.fixedSteps : clip.notes().loopSteps);
     take.droppedAtStart = engine.recording.events.droppedCount();
     for (RecordEvent stale; engine.recording.events.pop(stale);) {}
 
@@ -757,6 +764,8 @@ ProjectController::RecordStart ProjectController::startRecording() {
     engine.recording.targetTrack.store(track);
     engine.recording.targetScene.store(scene);
     engine.recording.take.store(take.id);
+    engine.recording.passes.store(passes);
+    engine.recording.firstCycle.store(-1);
     prepareClipForTake(track, scene, take.replace);
     engine.recording.stopRequested.store(false);
     engine.recording.startRequested.store(true);
@@ -2638,11 +2647,11 @@ juce::String ProjectController::describeInvalidSession(const ProjectDocument& d)
 void ProjectController::prepareClipForTake(int track, int scene, bool replace) {
     const auto index = static_cast<std::size_t>(track);
     const bool live = engine.playing.load() && engine.activePianoRollClip[index].load() == scene;
-    if (!replace) {
+    if (!replace && take.fixedSteps == 0) {
         if (!live) publishClip(track, scene);
         return;
     }
-    auto silent = doc.clip(track, scene).notes();
+    auto silent = takeBase();   // a loop recording length plays from the take's start
     silent.clear();
     if (live) {
         engine.pianoRollNotes[index].publish(silent);
@@ -2669,7 +2678,7 @@ void ProjectController::previewTake() {
     if (engine.activePianoRollClip[index].load() != take.scene) return;
     if (doc.clip(take.track, take.scene).isAudioClip()) return;
     bool truncated = false;
-    engine.pianoRollNotes[index].publish(take.assembler.mergeInto(doc.clip(take.track, take.scene).notes(), take.replace, truncated));
+    engine.pianoRollNotes[index].publish(take.assembler.mergeInto(takeBase(), take.replace, truncated));
     take.previewedNotes = take.assembler.notes().size();
 }
 
@@ -2682,6 +2691,7 @@ void ProjectController::finishTake() {
     const int track = take.track, scene = take.scene;
     const auto recorded = take.assembler.notes().size();
     const auto assembler = take.assembler;
+    const auto takeClip = doc.isValidCell(track, scene) && !doc.clip(track, scene).isAudioClip() ? takeBase() : PianoRollPattern{};
     take.active = false; // before the clip is written: the take no longer owns it
     auto announce = [&] { if (onRecordingFinished) onRecordingFinished(outcome); };
 
@@ -2697,7 +2707,7 @@ void ProjectController::finishTake() {
     }
     const auto& base = doc.clip(track, scene).notes();
     bool truncated = false;
-    const auto merged = assembler.mergeInto(base, take.replace, truncated);
+    const auto merged = assembler.mergeInto(takeClip, take.replace, truncated);   // with a loop recording length, the clip takes it
     outcome.noteLimitReached = outcome.noteLimitReached || truncated;
     outcome.notesAdded = static_cast<int>(merged.count) - (take.replace ? 0 : static_cast<int>(base.count));
     const bool changes = !samePianoRollPattern(base, merged);

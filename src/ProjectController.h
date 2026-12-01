@@ -362,6 +362,14 @@ public:
     // engine; the take becomes one undo step when it ends.
     RecordStart startRecording();
 
+    // Loop recording (T2-05, kept for the session): with a length of 1 to 16 bars, a MIDI take into a Session clip
+    // ends by itself after that long and the clip plays on. Into an empty clip, the clip's loop becomes that length
+    // (saved with the take, as one Undo step); into a clip with notes, the take lasts as many passes of its loop as
+    // make up the length. 0 records until stopped, as before.
+    static constexpr std::array<int, 5> loopRecordChoices{1, 2, 4, 8, 16};
+    void setLoopRecordBars(int bars) noexcept { loopRecordBars = std::find(loopRecordChoices.begin(), loopRecordChoices.end(), bars) != loopRecordChoices.end() ? bars : 0; }
+    int loopRecordLength() const noexcept { return loopRecordBars; }
+
     // Ask the engine to end the take; its notes arrive through pollRecording().
     void stopRecording();
 
@@ -840,8 +848,16 @@ private:
         std::uint32_t id{};
         std::uint64_t droppedAtStart{};
         std::size_t previewedNotes{};
+        int fixedSteps{};   // loop recording into an empty clip: its loop for the take, in steps (0: the clip's own)
         RecordingAssembler assembler;
     };
+    int loopRecordBars{};
+    // The clip as the take records over it: its notes, with the loop recording length when it sets one.
+    PianoRollPattern takeBase() const {
+        auto base = doc.clip(take.track, take.scene).notes();
+        if (take.fixedSteps > 0) base.loopSteps = take.fixedSteps;
+        return base;
+    }
     Take take;
     struct SongTake {
         bool active{}, abandoned{};

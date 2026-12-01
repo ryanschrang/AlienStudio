@@ -299,7 +299,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, loopAudio = 12;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -343,6 +343,7 @@ public:
                 && controller.sharedRackSampleRefusal(sourceClip.audioFilePath, sourceClip.audio).isEmpty();
             menu.addItem(quickSample, "Quick sample to Channel Rack", canSample);
             menu.addItem(quickGranular, "Quick granular sample to Channel Rack", canSample);
+            menu.addItem(quickResynthesis, "Quick resynthesis to Channel Rack", canSample && sourceClip.audio != nullptr);
         }
         juce::Component::SafePointer<SessionView> safe(this);
         auto done = [safe, track, scene, ownerTrack, ownerScene, ownerClip, scope = d.identityScope, audio = sourceClip.audio, path = sourceClip.audioFilePath,
@@ -351,7 +352,7 @@ public:
             auto& c = safe->controller;
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
-            const bool sampling = choice == quickSample || choice == quickGranular;
+            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis;
             if (moving || choice == loopAudio || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
@@ -371,6 +372,12 @@ public:
                     return;
                 }
                 const auto name = juce::File::createFileWithoutCheckingPath(path).getFileNameWithoutExtension();
+                if (choice == quickResynthesis) {
+                    const auto result = command::quickResynthesisToRack(c, clip);
+                    safe->setImportStatus(result.ok ? "Added a resynthesis channel: " + name : result.error, {});
+                    if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                    return;
+                }
                 const bool granular = choice == quickGranular;
                 const auto result = command::quickSampleToRack(c, clip, granular);
                 const auto status = granular ? "Added granular sampler channel: " : "Added sampler channel: ";

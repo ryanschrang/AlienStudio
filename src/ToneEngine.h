@@ -1677,6 +1677,11 @@ private:
         if (!validRecordingTarget(target, scene)) return;
         const auto& roll = rolls[static_cast<std::size_t>(target)];
         if (!roll.isRunning() || roll.activeClipIndex() != scene) return;
+        // Loop recording: a note struck after the last pass is not kept (its note-off still goes, to close a held note).
+        if (velocity > 0) {
+            const int passes = recording.passes.load(std::memory_order_relaxed), first = recording.firstCycle.load(std::memory_order_relaxed);
+            if (passes > 0 && (first < 0 || recordPositionNow(static_cast<std::size_t>(target)).cycle >= first + passes)) return;
+        }
         pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity);
     }
     void endRecording() noexcept {
@@ -1685,6 +1690,7 @@ private:
             songTake->ended.store(alien::SongTakeCapture::stopped, std::memory_order_relaxed);
         pushRecordEvent(alien::RecordEventKind::end, 0, 0.0f);
         recording.phase.store(alien::RecordControls::idle);
+        recording.firstCycle.store(-1, std::memory_order_relaxed);
         recording.targetTrack.store(-1, std::memory_order_relaxed);
         recording.targetScene.store(-1, std::memory_order_relaxed);
     }
@@ -1704,6 +1710,7 @@ private:
     }
     void beginRecording() noexcept {
         if (recording.phase.load() != alien::RecordControls::idle) return; // a take is already running
+        recording.firstCycle.store(-1, std::memory_order_relaxed);
         const int track = recording.targetTrack.load(), scene = recording.targetScene.load();
         const bool audio = recording.audioTake.load();
         if (audio) {
@@ -1751,7 +1758,25 @@ private:
             endRecording(); // the view changed to one that does not play what the take records over
         } else if (phase == alien::RecordControls::recording && !playing.load()) {
             endRecording(); // playback was stopped
+        } else if (phase == alien::RecordControls::recording && !recording.audioTake.load(std::memory_order_relaxed)) {
+            loopRecordingPass();
         }
+    }
+    // Loop recording (T2-05): once the clip is looping, note the first pass that starts at its loop's start (the one
+    // now, if the clip has only just begun), and end the take when `passes` passes have played.
+    void loopRecordingPass() noexcept {
+        const int passes = recording.passes.load(std::memory_order_relaxed);
+        const int target = recording.targetTrack.load(std::memory_order_relaxed), scene = recording.targetScene.load(std::memory_order_relaxed);
+        if (passes <= 0 || !validRecordingTarget(target, scene)) return;
+        const auto& roll = rolls[static_cast<std::size_t>(target)];
+        if (!roll.isRunning() || roll.activeClipIndex() != scene) return;
+        const int cycle = static_cast<int>(roll.cycleCount());
+        int first = recording.firstCycle.load(std::memory_order_relaxed);
+        if (first < 0) {
+            first = roll.positionStep() < 1.0 ? cycle : cycle + 1;
+            recording.firstCycle.store(first, std::memory_order_relaxed);
+        }
+        if (cycle >= first + passes) endRecording();
     }
     int samplesUntilCountInEnds() const noexcept {
         if (recording.phase.load(std::memory_order_relaxed) != alien::RecordControls::countIn) return std::numeric_limits<int>::max();
