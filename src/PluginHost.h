@@ -213,7 +213,7 @@ public:
             rack.layerCount = t < maxSessionTracks ? juce::jmin(static_cast<int>(state.layers.size()),maxInstrumentLayers) : 0;
             for (int l=0;l<rack.layerCount;++l) {
                 const auto& layer=state.layers[static_cast<std::size_t>(l)];
-                rack.layerSettings[static_cast<std::size_t>(l)]={layer.lowKey,layer.highKey,layer.gain,layer.lowVelocity,layer.highVelocity};
+                rack.layerSettings[static_cast<std::size_t>(l)]={layer.lowKey,layer.highKey,layer.gain,layer.lowVelocity,layer.highVelocity,layer.transpose};
                 loadSlot(rack.layers[static_cast<std::size_t>(l)],layer.instrument,true,rate,errors,t,PluginRuntime::layerSlotBase+l);
                 // Its own FX (part 3), in order.
                 rack.layerEffectCount[static_cast<std::size_t>(l)]=juce::jmin(static_cast<int>(layer.effects.size()),maxLayerEffects);

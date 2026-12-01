@@ -74,7 +74,7 @@ public:
     static constexpr int layerEffectSlot(int layer, int effect) noexcept { return layerEffectSlotBase + layer * maxLayerEffects + effect; }
     static constexpr bool isLayerEffectSlot(int index) noexcept { return index >= layerEffectSlotBase && index < layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects; }
     static_assert(layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects == automation::maxBoundSlot, "automation binds every layer slot");
-    struct LayerSettings { int lowKey{0}, highKey{127}; float gain{1.0f}; int lowVelocity{1}, highVelocity{127}; };
+    struct LayerSettings { int lowKey{0}, highKey{127}; float gain{1.0f}; int lowVelocity{1}, highVelocity{127}, transpose{0}; };
     struct Rack {
         Slot instrument;
         bool instrumentAssigned{}, frozen{};
@@ -551,6 +551,15 @@ public:
                         // so its note-off reaches a layer that never started it, which ends nothing.
                         if (status == 0x90 && metadata.numBytes >= 3 && metadata.data[2] != 0
                             && (metadata.data[2] < settings.lowVelocity || metadata.data[2] > settings.highVelocity)) continue;
+                        // Transposed notes: the same shift on and off, so each note-off finds its note; a note shifted past
+                        // 0 or 127 is skipped both times.
+                        if ((status == 0x90 || status == 0x80) && settings.transpose != 0 && metadata.numBytes >= 3) {
+                            const int shifted = metadata.data[1] + settings.transpose;
+                            if (shifted < 0 || shifted > 127) continue;
+                            const juce::uint8 bytes[3]{metadata.data[0], static_cast<juce::uint8>(shifted), metadata.data[2]};
+                            layerMidi.addEvent(bytes, 3, metadata.samplePosition);
+                            continue;
+                        }
                         layerMidi.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
                     }
                     process(layer, static_cast<int>(t), layerSlotBase + l, layerScratch, layerMidi, samples);

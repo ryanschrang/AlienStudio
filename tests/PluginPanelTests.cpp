@@ -195,15 +195,16 @@ static void layerPanelTests() {
     panel.layerPrompt = [&](int, const InstrumentLayer& current, std::function<void(const PluginPanel::LayerEdit&)> apply) { shown = current; answer = std::move(apply); };
     panel.layerKeysButton().onClick();
     check(answer != nullptr && shown.lowKey == 48 && shown.highKey == 72, "Layer keys... shows the layer's keys");
-    answer({36, 60, 1.5, 64, 127});
-    check(settings.size() == 1 && settings[0].first == 0 && settings[0].second == PluginPanel::LayerEdit{36, 60, 1.5, 64, 127},
+    answer({36, 60, 1.5, 64, 127, 12});
+    check(settings.size() == 1 && settings[0].first == 0 && settings[0].second == PluginPanel::LayerEdit{36, 60, 1.5, 64, 127, 12},
           "valid keys, level and velocities are sent for the layer");
-    answer({70, 60, 1.0, 1, 127}); answer({0, 127, 1.0, 90, 40}); answer({0, 127, 5.0, 1, 127});
+    answer({70, 60, 1.0, 1, 127}); answer({0, 127, 1.0, 90, 40}); answer({0, 127, 1.0, 1, 127, 30}); answer({0, 127, 5.0, 1, 127});
     check(settings.size() == 1 && statusText(panel).contains("level"), "a backwards range, backwards velocities or too high a level is refused with a reason");
-    rack.layers[0].lowVelocity = 64;
+    rack.layers[0].lowVelocity = 64; rack.layers[0].transpose = 12;
     panel.refresh({"Track 1"}, rack, known);
-    check(slotTexts(slots)[1] == "Layer 1 (keys C2 to C4, velocity 64 to 127, level 50%): Pad", "a layer row shows its velocities when it does not play them all: " + slotTexts(slots)[1]);
-    rack.layers[0].lowVelocity = 1;
+    check(slotTexts(slots)[1] == "Layer 1 (keys C2 to C4, velocity 64 to 127, +12 st, level 50%): Pad",
+          "a layer row shows its velocities and transpose when they are not the defaults: " + slotTexts(slots)[1]);
+    rack.layers[0].lowVelocity = 1; rack.layers[0].transpose = 0;
     panel.refresh({"Track 1"}, rack, known);
 
     // Part 3: a layer's own FX are rows under it; with the layer selected, Add FX adds to its chain.
