@@ -1,0 +1,4 @@
+roadmap-id: T2-02
+roadmap: Instrument rack presets: a track's whole rack (instrument, layers with keys, velocities, transpose, level and FX, effects and macros) saved to a file and loaded in place of another track's rack in one Undo step (no format change, Windows check pending)
+checklist-id: RACK-01
+checklist: Rack preset... > Save instrument rack as preset... saves a track's instrument, instrument layers (their keys, velocities, transpose, level and own FX), effects and eight macros; Load preset... recognises the file and replaces the selected track's whole rack, every device with a new identity and every macro target following it, in one Undo step built from the device, layer and macro commands (no new command, no format change). CommandEngineTests cover capture, the file, refusals and loading; Windows check with real plugins pending.

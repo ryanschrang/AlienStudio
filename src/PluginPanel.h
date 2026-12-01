@@ -38,7 +38,7 @@ public:
         presets.onClick=[this]{if(onPresets && slot.getSelectedId()>0 && selectedLayer()<0)onPresets(slot.getSelectedId()-2);};
         // RACK-01: save the shown rack's effects and macros to a file, or load one in their place.
         addAndMakeVisible(rackPreset); rackPreset.setButtonText("Rack preset..."); rackPreset.setName("FX rack preset");
-        rackPreset.setTooltip("Save this rack's effects and its eight macros as a preset file, or load one in their place. The instrument stays; loading is one Undo step.");
+        rackPreset.setTooltip("Save this rack's effects and its eight macros as a preset file, or a track's whole rack with its instrument and layers; load either in place, as one Undo step.");
         rackPreset.onClick=[this]{if(onRackPreset)onRackPreset();};
         // T2-03: offered only while Master FX is the destination.
         addChildComponent(mastering); mastering.setButtonText("Add mastering chain"); mastering.setName("Add mastering chain");

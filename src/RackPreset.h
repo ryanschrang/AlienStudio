@@ -114,3 +114,131 @@ inline command::Result load(ProjectController& controller, RackStage stage, int 
     return command::CommandEngine(controller).batchWithPlugins(commands(controller.document(), stage, rack, preset), undoLabel, capture, rebuild);
 }
 } // namespace alien::rack_preset
+
+
+// Instrument rack presets (RACK-01, T2-02): a track's whole rack - its instrument, its instrument layers with their keys,
+// velocities, transpose, level and own FX, its effects and its eight macros - saved to a file and loaded in place of
+// another track's rack. Sidechain keys are not kept (they name tracks of one project). The same rack form as a project
+// is used, so the file is read with the same checks; loading is one Undo step built from the ordinary device, layer
+// and macro commands: no new command and no format change.
+namespace alien::instrument_preset {
+inline constexpr const char* kind = "Alien Studio instrument rack preset";
+inline constexpr int version = 1;
+inline constexpr const char* extension = rack_preset::extension;   // one kind of file in the preset folder; `kind` tells them apart
+inline constexpr const char* undoLabel = "Load instrument rack preset";
+// An instrument, three layers with four FX each and eight effects, each at the per-plugin state limit.
+inline constexpr juce::int64 maxFileBytes = 24LL * maxPluginStateChars + 4 * 1024 * 1024;
+
+// Whether `json` names itself an instrument rack preset (so the loader knows which reader to use).
+inline bool isInstrumentPreset(const juce::String& json) {
+    const auto value = juce::JSON::parse(json);
+    const auto* o = value.getDynamicObject();
+    return o != nullptr && o->getProperty("kind").toString() == kind;
+}
+
+// What a preset keeps of a track's rack: everything but the sidechain keys.
+inline PluginRackState capture(const PluginRackState& rack) {
+    PluginRackState preset = rack;
+    preset.instrument.sidechain = -1; preset.instrument.sidechainFrom = KeySource::track;
+    for (auto& e : preset.effects) { e.sidechain = -1; e.sidechainFrom = KeySource::track; }
+    return preset;
+}
+
+inline juce::String toJson(const PluginRackState& preset) {
+    auto value = juce::var(new juce::DynamicObject());
+    value.getDynamicObject()->setProperty("kind", kind);
+    value.getDynamicObject()->setProperty("version", version);
+    value.getDynamicObject()->setProperty("rack", rackToVar(preset));
+    return juce::JSON::toString(value);
+}
+
+// The preset in `json`, every device given an identity of its own (so it can be loaded into several tracks), the
+// macro targets following them, or why it cannot be used.
+inline std::optional<PluginRackState> fromJson(const juce::String& json, juce::String& error) {
+    const auto value = juce::JSON::parse(json);
+    const auto* o = value.getDynamicObject();
+    if (o == nullptr || o->getProperty("kind").toString() != kind) { error = "That file is not an Alien Studio instrument rack preset."; return std::nullopt; }
+    if (!o->getProperty("version").isInt() || static_cast<int>(o->getProperty("version")) > version) {
+        error = "That instrument rack preset was saved by a newer Alien Studio."; return std::nullopt;
+    }
+    PluginRackState saved;
+    if (!rackFromVar(o->getProperty("rack"), saved)) { error = "That instrument rack preset is damaged."; return std::nullopt; }
+    const auto isInstrument = [](const PluginState& p) {
+        const auto xml = juce::parseXML(p.descriptionXml);
+        return xml != nullptr && xml->hasTagName("PLUGIN") && xml->getBoolAttribute("isInstrument");
+    };
+    if (saved.instrument.descriptionXml.isEmpty() && saved.layers.empty()) { error = "An instrument rack preset needs an instrument."; return std::nullopt; }
+    std::map<std::uint64_t, std::uint64_t> renamed;
+    bool sound = true;
+    const auto fresh = [&](const PluginState& p, bool instrument) {
+        if (isInstrument(p) != instrument || p.sidechain != -1) sound = false;
+        PluginState made(p.descriptionXml, p.stateBase64, p.bypass);   // a new identity
+        renamed[p.instanceId] = made.instanceId;
+        return made;
+    };
+    PluginRackState preset;
+    if (!saved.instrument.descriptionXml.isEmpty()) preset.instrument = fresh(saved.instrument, true);
+    for (const auto& l : saved.layers) {
+        InstrumentLayer layer = l;
+        layer.instrument = fresh(l.instrument, true);
+        for (auto& e : layer.effects) e = fresh(e, false);
+        preset.layers.push_back(std::move(layer));
+    }
+    for (const auto& e : saved.effects) preset.effects.push_back(fresh(e, false));
+    if (!sound) { error = "That instrument rack preset has an effect where an instrument goes, or the other way round."; return std::nullopt; }
+    for (int m = 0; m < rackMacroCount; ++m) {
+        const auto& from = saved.macros[static_cast<std::size_t>(m)];
+        if (from.isDefault()) continue;
+        auto& to = preset.macros[static_cast<std::size_t>(m)];
+        to.name = from.name; to.value = from.value;
+        for (auto t : from.targets) {
+            const auto found = renamed.find(t.instance);
+            if (found == renamed.end()) { error = "That instrument rack preset is damaged."; return std::nullopt; }
+            t.instance = found->second;
+            to.targets.push_back(std::move(t));
+        }
+    }
+    if (!preset.valid()) { error = "That instrument rack preset is damaged."; return std::nullopt; }
+    return preset;
+}
+
+// The commands that make track `track` hold the preset: every macro target unmapped, the effects and layers removed,
+// the instrument replaced (or removed when the preset plays only layers), the layers added with their FX, the effects
+// added in order, then each macro named, mapped and set.
+inline std::vector<command::Command> commands(const ProjectDocument& d, int track, const PluginRackState& preset) {
+    std::vector<command::Command> list;
+    if (track < 0 || track >= d.trackCount()) return list;
+    const auto& current = d.tracks[static_cast<std::size_t>(track)].plugins;
+    for (int m = 0; m < rackMacroCount; ++m)
+        for (const auto& t : current.macros[static_cast<std::size_t>(m)].targets)
+            list.push_back(command::UnmapRackMacro{RackStage::track, track, m, t.instance, t.parameterId});
+    for (int slot = static_cast<int>(current.effects.size()) - 1; slot >= 0; --slot) list.push_back(command::RemoveDevice{RackStage::track, track, slot});
+    for (int layer = static_cast<int>(current.layers.size()) - 1; layer >= 0; --layer) list.push_back(command::RemoveInstrumentLayer{track, layer});
+    if (!preset.instrument.descriptionXml.isEmpty()) list.push_back(command::InsertDevice{RackStage::track, track, -1, preset.instrument});
+    else if (!current.instrument.descriptionXml.isEmpty()) list.push_back(command::RemoveDevice{RackStage::track, track, -1});
+    for (std::size_t l = 0; l < preset.layers.size(); ++l) {
+        const auto& layer = preset.layers[l];
+        list.push_back(command::AddInstrumentLayer{track, layer.instrument, layer.lowKey, layer.highKey, layer.gain,
+                                                   layer.lowVelocity, layer.highVelocity, layer.transpose});
+        for (const auto& e : layer.effects) list.push_back(command::AddLayerEffect{track, static_cast<int>(l), e});
+    }
+    for (std::size_t i = 0; i < preset.effects.size(); ++i) list.push_back(command::InsertDevice{RackStage::track, track, static_cast<int>(i), preset.effects[i]});
+    for (int m = 0; m < rackMacroCount; ++m) {
+        const auto& macro = preset.macros[static_cast<std::size_t>(m)];
+        list.push_back(command::RenameRackMacro{RackStage::track, track, m, macro.name});
+        for (const auto& t : macro.targets) list.push_back(command::MapRackMacro{RackStage::track, track, m, t.instance, t.parameterId, t.from, t.to});
+        list.push_back(command::SetRackMacro{RackStage::track, track, m, macro.value});
+    }
+    return list;
+}
+
+// Loads the preset into track `track` as one Undo step (see rack_preset::load).
+template <class Capture, class Rebuild>
+inline command::Result load(ProjectController& controller, int track, const PluginRackState& preset, Capture&& capture, Rebuild&& rebuild) {
+    const auto refused = [](const juce::String& why) { command::Result r; r.error = why; return r; };
+    if (controller.isBusy()) return refused("The project is busy; try again when it has finished.");
+    if (!controller.canEditMidiClips()) return refused("Stop recording before changing plugins.");
+    if (track < 0 || track >= controller.document().trackCount()) return refused("An instrument rack preset loads into a track.");
+    return command::CommandEngine(controller).batchWithPlugins(commands(controller.document(), track, preset), undoLabel, capture, rebuild);
+}
+} // namespace alien::instrument_preset
