@@ -196,6 +196,7 @@ public:
         pluginPanel.onPresets = [this](int slot) { showPluginPresets(slot); };
         pluginPanel.onMacroValue = [this](int macro, double value, const juce::String& gesture) { setMacro(macro, value, gesture); };
         pluginPanel.onMacroMenu = [this](int macro) { showMacroMenu(macro); };
+        pluginPanel.onMacroVariations = [this] { showMacroVariationsMenu(); };
         pluginPanel.onImpulseResponse = [this](int slot, std::uint64_t instance, bool chamber) {
             chooseConvolutionResponse(slot, instance, chamber);
         };
@@ -1927,6 +1928,57 @@ private:
         if (!result.ok) pluginPanel.setStatus(result.error);
         applyMacros(false);
         refreshPlugins();
+    }
+    // T2-02: macro variations. Store the macros' values under a name, recall one (a batch of SetRackMacro, one Undo
+    // step), forget one, or randomize the macros that move something.
+    void showMacroVariationsMenu() {
+        if (projectBusy || controller.isBusy()) return;
+        const auto [stage, rack] = pluginRackAddress();
+        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
+        if (state == nullptr) return;
+        const auto variations = state->macroVariations;
+        const bool anyMapped = std::any_of(state->macros.begin(), state->macros.end(), [](const alien::RackMacro& m) { return !m.targets.empty(); });
+        juce::PopupMenu menu, remove;
+        menu.addItem(1, "Keep the macros as a variation...", variations.size() < static_cast<std::size_t>(alien::maxMacroVariations));
+        if (!variations.empty()) {
+            menu.addSeparator();
+            for (std::size_t i = 0; i < variations.size(); ++i) {
+                const bool current = std::equal(variations[i].values.begin(), variations[i].values.end(), state->macros.begin(),
+                                                [](float v, const alien::RackMacro& m) { return v == m.value; });
+                menu.addItem(100 + static_cast<int>(i), "Recall \"" + variations[i].name + "\"", true, current);
+                remove.addItem(200 + static_cast<int>(i), variations[i].name);
+            }
+            menu.addSubMenu("Forget a variation", remove);
+        }
+        menu.addSeparator();
+        menu.addItem(2, "Randomize the macros that move something", anyMapped);
+        const int where = pluginTarget();
+        juce::Component::SafePointer<MainComponent> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.macroVariationsButton()),
+            [safe, stage, rack, where, variations](int id) {
+            if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
+            namespace cmd = alien::command;
+            if (id == 1) {
+                auto* window = new juce::AlertWindow("Keep macro variation", "", juce::MessageBoxIconType::NoIcon, safe.getComponent());
+                window->addTextEditor("name", "Variation " + juce::String(static_cast<int>(variations.size()) + 1));
+                window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+                window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+                window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, stage, rack](int ok) {
+                    if (safe != nullptr && ok == 1) safe->runMacroCommands({cmd::StoreMacroVariation{stage, rack, window->getTextEditorContents("name")}}, "Store macro variation");
+                }), true);
+                return;
+            }
+            const auto* state = alien::sidechain_edit::rackOf(safe->controller.document(), stage, rack);
+            if (state == nullptr) return;
+            const auto setAll = [&](const std::array<float, alien::rackMacroCount>& values, const juce::String& label) {
+                std::vector<cmd::Command> edits;
+                for (int m = 0; m < alien::rackMacroCount; ++m) edits.push_back(cmd::SetRackMacro{stage, rack, m, values[static_cast<std::size_t>(m)]});
+                safe->runMacroCommands(edits, label);
+            };
+            if (id >= 200) safe->runMacroCommands({cmd::RemoveMacroVariation{stage, rack, id - 200}}, "Remove macro variation");
+            else if (id >= 100) { if (const auto values = alien::macro_edit::variationValues(*state, id - 100)) setAll(*values, "Recall macro variation"); }
+            else if (id == 2) setAll(alien::macro_edit::randomValues(*state, static_cast<std::uint32_t>(juce::Random::getSystemRandom().nextInt())), "Randomize macros");
+        });
     }
     // A macro's menu: rename it, and choose the rack's parameters it moves (each over its whole range, or reversed).
     // The first parameter a macro takes keeps its sound: the macro starts at that parameter's current value.

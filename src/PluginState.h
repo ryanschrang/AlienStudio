@@ -133,6 +133,19 @@ private:
     std::shared_ptr<RackMacros> macros;
 };
 
+// A macro variation (RACK-01, T2-02, format 48): the eight macro values of a rack, kept under a name so the rack's
+// sound can be stored and recalled (and the recall undone). A rack keeps at most eight.
+inline constexpr int maxMacroVariations = 8;
+struct MacroVariation {
+    juce::String name;
+    std::array<float, rackMacroCount> values{};
+    bool operator==(const MacroVariation&) const = default;
+    bool valid() const {
+        if (name.isEmpty() || name.length() > maxMacroNameChars) return false;
+        return std::all_of(values.begin(), values.end(), [](float v) { return std::isfinite(v) && v >= 0.0f && v <= 1.0f; });
+    }
+};
+
 inline constexpr int maxInstrumentLayers = 3;
 inline constexpr int maxLayerEffects = 4;
 // One more instrument on a track (instrument racks part 2, format 44): it plays the track's notes from lowKey to
@@ -169,6 +182,7 @@ struct PluginRackState {
     std::vector<PluginState> effects;
     RackMacroSet macros;
     std::vector<InstrumentLayer> layers;   // a track's extra instruments; empty on the master, returns and buses
+    std::vector<MacroVariation> macroVariations;   // stored macro values (format 48), oldest first
     bool operator==(const PluginRackState&) const = default;
     bool hasDevice(std::uint64_t instance) const {
         if (instance == 0) return false;
@@ -201,7 +215,8 @@ struct PluginRackState {
                 for (const auto& a : macros[static_cast<std::size_t>(n)].targets)
                     for (const auto& b : macro.targets) if (a.instance == b.instance && a.parameterId == b.parameterId) return false;
         }
-        return true;
+        if (macroVariations.size() > static_cast<std::size_t>(maxMacroVariations)) return false;
+        return std::all_of(macroVariations.begin(), macroVariations.end(), [](const MacroVariation& v) { return v.valid(); });
     }
 };
 // Name of the first plugin in the rack whose saved state exceeds the limit, or
@@ -276,6 +291,19 @@ inline juce::var rackToVar(const PluginRackState& rack) {
             macros.add(macro);
         }
         o->setProperty("macros", macros);
+    }
+    // Format 48: written only when the rack keeps a variation.
+    if (!rack.macroVariations.empty()) {
+        juce::Array<juce::var> variations;
+        for (const auto& v : rack.macroVariations) {
+            auto variation = juce::var(new juce::DynamicObject());
+            variation.getDynamicObject()->setProperty("name", v.name);
+            juce::Array<juce::var> values;
+            for (const float x : v.values) values.add(static_cast<double>(x));
+            variation.getDynamicObject()->setProperty("values", values);
+            variations.add(variation);
+        }
+        o->setProperty("macroVariations", variations);
     }
     return value;
 }
@@ -363,6 +391,22 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 t.parameterId = to->getProperty("parameter").toString();
                 macro.targets.push_back(std::move(t));
             }
+        }
+    }
+    if (o->hasProperty("macroVariations")) {   // format 48
+        const auto* saved = o->getProperty("macroVariations").getArray();
+        if (!saved || saved->size() > maxMacroVariations) return false;
+        for (const auto& entry : *saved) {
+            const auto* vo = entry.getDynamicObject();
+            const auto* values = vo != nullptr ? vo->getProperty("values").getArray() : nullptr;
+            if (!vo || !vo->getProperty("name").isString() || !values || values->size() != rackMacroCount) return false;
+            MacroVariation v; v.name = vo->getProperty("name").toString();
+            for (int m = 0; m < rackMacroCount; ++m) {
+                const auto& x = (*values)[m];
+                if (!(x.isDouble() || x.isInt() || x.isInt64())) return false;
+                v.values[static_cast<std::size_t>(m)] = static_cast<float>(static_cast<double>(x));
+            }
+            rack.macroVariations.push_back(std::move(v));
         }
     }
     return rack.valid();

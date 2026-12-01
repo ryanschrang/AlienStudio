@@ -1,11 +1,12 @@
 #pragma once
 #include "SidechainCommands.h"
+#include <optional>
 
 // Pure document edits for a plugin rack's eight macros (RACK-01, T2-02). The controller and command Preview share
 // them, so what Preview predicts is what the live edit does. They change only the document: the host then sets the
 // mapped parameters of the loaded plugins from the macros (PluginHost::applyMacros).
 namespace alien::macro_edit {
-enum class Kind { value, rename, map, unmap };
+enum class Kind { value, rename, map, unmap, storeVariation, removeVariation };
 struct Edit {
     Kind kind{Kind::value};
     RackStage stage{RackStage::track};
@@ -14,13 +15,25 @@ struct Edit {
     double value{};        // value: 0 to 1
     juce::String name;     // rename: empty gives the macro its default name again
     MacroTarget target;    // map: the parameter and its range; unmap: the parameter (its range is ignored)
+    int variation{-1};     // removeVariation: which, from 0 (storeVariation keeps the macros' values under `name`)
 };
 
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     const auto* rack = sidechain_edit::rackOf(d, e.stage, e.rack);
     if (rack == nullptr) return "There is no plugin rack " + juce::String(e.rack) + " of that kind.";
-    if (e.macro < 0 || e.macro >= rackMacroCount) return "Macros are numbered 0 to " + juce::String(rackMacroCount - 1) + ".";
     if (e.stage == RackStage::track && d.tracks[static_cast<std::size_t>(e.rack)].settings.frozen()) return "Unfreeze the track before changing its macros.";
+    if (e.kind == Kind::storeVariation) {
+        const auto name = e.name.trim();
+        if (name.isEmpty() || name.length() > maxMacroNameChars) return "A variation needs a name of 1 to " + juce::String(maxMacroNameChars) + " characters.";
+        if (rack->macroVariations.size() >= static_cast<std::size_t>(maxMacroVariations))
+            return "A rack keeps at most " + juce::String(maxMacroVariations) + " variations; remove one first.";
+        return {};
+    }
+    if (e.kind == Kind::removeVariation) {
+        if (e.variation < 0 || e.variation >= static_cast<int>(rack->macroVariations.size())) return "That rack has no variation " + juce::String(e.variation + 1) + ".";
+        return {};
+    }
+    if (e.macro < 0 || e.macro >= rackMacroCount) return "Macros are numbered 0 to " + juce::String(rackMacroCount - 1) + ".";
     const auto& macro = rack->macros[static_cast<std::size_t>(e.macro)];
     switch (e.kind) {
     case Kind::value:
@@ -51,7 +64,15 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
 // Changes `d` (an edit that changes nothing is accepted), or says why it cannot.
 inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (const auto why = refusal(d, e); why.isNotEmpty()) return why;
-    auto& macro = sidechain_edit::rackOf(d, e.stage, e.rack)->macros[static_cast<std::size_t>(e.macro)];
+    auto& rack = *sidechain_edit::rackOf(d, e.stage, e.rack);
+    if (e.kind == Kind::storeVariation) {
+        MacroVariation v; v.name = e.name.trim();
+        for (int m = 0; m < rackMacroCount; ++m) v.values[static_cast<std::size_t>(m)] = std::as_const(rack.macros)[static_cast<std::size_t>(m)].value;
+        rack.macroVariations.push_back(std::move(v));
+        return {};
+    }
+    if (e.kind == Kind::removeVariation) { rack.macroVariations.erase(rack.macroVariations.begin() + e.variation); return {}; }
+    auto& macro = rack.macros[static_cast<std::size_t>(e.macro)];
     const auto same = [&](const MacroTarget& t) { return t.instance == e.target.instance && t.parameterId == e.target.parameterId; };
     switch (e.kind) {
     case Kind::value: macro.value = static_cast<float>(e.value); break;
@@ -61,7 +82,26 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         else macro.targets.push_back(e.target);
         break;
     case Kind::unmap: std::erase_if(macro.targets, same); break;
+    case Kind::storeVariation: case Kind::removeVariation: break;   // handled above
     }
     return {};
+}
+// The values recalling variation `index` gives the eight macros (as SetRackMacro commands make them), or nothing.
+inline std::optional<std::array<float, rackMacroCount>> variationValues(const PluginRackState& rack, int index) {
+    if (index < 0 || index >= static_cast<int>(rack.macroVariations.size())) return std::nullopt;
+    return rack.macroVariations[static_cast<std::size_t>(index)].values;
+}
+// New values for the macros that move something, at random from `seed` (the same seed gives the same values, so the
+// result can be previewed and repeated); macros that move nothing keep theirs.
+inline std::array<float, rackMacroCount> randomValues(const PluginRackState& rack, std::uint32_t seed) {
+    std::array<float, rackMacroCount> values{};
+    std::uint32_t state = seed != 0 ? seed : 0x9E3779B9u;
+    for (int m = 0; m < rackMacroCount; ++m) {
+        state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+        const auto& macro = std::as_const(rack.macros)[static_cast<std::size_t>(m)];
+        values[static_cast<std::size_t>(m)] = macro.targets.empty() ? macro.value
+            : std::round(static_cast<float>(state % 1001u) / 10.0f) / 100.0f;   // whole percent steps, like the knobs
+    }
+    return values;
 }
 } // namespace alien::macro_edit
