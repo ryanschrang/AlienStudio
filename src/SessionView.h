@@ -45,6 +45,9 @@ public:
 // the top while the clip grid scrolls in both directions, so any number of tracks and scenes fits the window.
 class SessionView final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget {
 public:
+    // Scene menu ids for follow actions (T2-05): an action each, then a bar count each.
+    static constexpr int followActionBase = 100, followBarsBase = 200;
+    static constexpr std::array<int, 6> followBarChoices{1, 2, 4, 8, 16, 32};
     // Layout, in pixels. The track column is as wide as SessionTrackStrip; clip columns grow with the window up to maxSceneWidth.
     static constexpr int headerWidth = SessionTrackStrip::width, gap = 6, sceneBarHeight = 30, rowHeight = 36,
                          minSceneWidth = 104, maxSceneWidth = 220;
@@ -823,6 +826,20 @@ private:
         menu.addItem(2, "Duplicate", idle && d.canAddScene());
         menu.addItem(3, "Move up", idle && scene > 0);
         menu.addItem(4, "Move down", idle && scene < d.sceneCount() - 1);
+        // Follow action (T2-05): what this scene launches by itself after playing a number of bars.
+        {
+            const auto& follow = d.scenes[static_cast<std::size_t>(scene)].follow;
+            juce::PopupMenu then, after;
+            for (std::size_t i = 0; i < followActions.size(); ++i)
+                then.addItem(followActionBase + static_cast<int>(i), followActionTitle(followActions[i]), true, follow.action == followActions[i]);
+            for (const int bars : followBarChoices)
+                after.addItem(followBarsBase + bars, juce::String(bars) + (bars == 1 ? " bar" : " bars"), true, follow.bars == bars);
+            then.addSeparator();
+            then.addSubMenu("After", after);
+            menu.addSubMenu(follow.action == FollowAction::none ? juce::String("Follow action")
+                            : "Follow action: " + juce::String(followActionTitle(follow.action)) + " after " + juce::String(follow.bars), then, idle, nullptr,
+                            follow.action != FollowAction::none);
+        }
         menu.addSeparator(); menu.addItem(5, "Delete scene", idle && scene_edit::refusal(d, {scene_edit::Kind::remove, scene}).isEmpty());
         juce::Component::SafePointer<SessionView> safe(this);
         std::function<void(int)> done = [safe, scene, id, scope](int result) {
@@ -834,6 +851,14 @@ private:
             else if (result == 3) safe->executeTrackCommand(command::MoveScene{scene, scene - 1});
             else if (result == 4) safe->executeTrackCommand(command::MoveScene{scene, scene + 1});
             else if (result == 5) safe->executeTrackCommand(command::DeleteScene{scene});
+            else if (result >= followActionBase && result < followActionBase + static_cast<int>(followActions.size())) {
+                const auto bars = current.scenes[static_cast<std::size_t>(scene)].follow.bars;
+                safe->executeTrackCommand(command::SetSceneFollowAction{scene, followActions[static_cast<std::size_t>(result - followActionBase)], bars});
+            } else if (result > followBarsBase && result <= followBarsBase + SceneFollow::maxBars) {
+                auto action = current.scenes[static_cast<std::size_t>(scene)].follow.action;
+                if (action == FollowAction::none) action = FollowAction::next;   // choosing a length means following on
+                safe->executeTrackCommand(command::SetSceneFollowAction{scene, action, result - followBarsBase});
+            }
         };
         if (sceneMenuLauncher) { sceneMenuLauncher(std::move(menu), std::move(done)); return; }
         menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), std::move(done));
@@ -916,7 +941,13 @@ private:
             report(result.error);
             return;
         }
-        if (result.changed) structureChanged(true);
+        if (result.changed) {
+            structureChanged(true);
+            const auto visible = viewport.getViewArea();
+            const int capturedRight = destination * (currentSceneWidth + gap) + currentSceneWidth;
+            if (capturedRight > visible.getRight())
+                viewport.setViewPosition(capturedRight - visible.getWidth(), visible.getY());
+        }
         report(linked ? "Captured linked clips in a new scene." : "Captured the playing clips in a new scene.");
     }
 

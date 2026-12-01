@@ -1259,6 +1259,7 @@ private:
     }
 
     void timerCallback() override {
+        if (!projectBusy) controller.runFollowActions();   // T2-05: scene follow actions
         const auto& sampleDestination = controller.document();
         devicesView.samples().setTransportTempo(samplePreviewTempoTarget());
         devicesView.samples().setImportEnabled(!projectBusy && !controller.isBusy() && !controller.isRecording() && !activeCapture
@@ -2119,7 +2120,7 @@ private:
                 safe->referenceMatch=id==2?alien::reference::Match::mix:id==4?alien::reference::Match::target:alien::reference::Match::asIs;
                 safe->publishReference();
             }
-            else if(id==3){safe->referenceAudio.reset();safe->referenceLufs.reset();safe->referenceName.clear();safe->publishReference();
+            else if(id==3){safe->referenceAudio.reset();safe->referenceLufs.reset();safe->referenceName.clear();safe->pluginPanel.setReferenceTarget(std::nullopt);safe->publishReference();
                            safe->pluginPanel.setStatus("Reference removed.");}
         });
     }
@@ -2136,16 +2137,19 @@ private:
                 auto decoded=alien::decodeSessionAudioClip(file,false);
                 std::optional<double> lufs;
                 alien::spectrum::Bands balance;
+                std::optional<std::array<double,alien::SpectralBalance48k::count>> tonal;   // T2-03: for Match the reference track
                 if(decoded.clip){
                     lufs=alien::reference::loudness(*decoded.clip);
+                    tonal=alien::reference::balance(*decoded.clip);
                     const auto& clip=*decoded.clip;
                     balance=alien::spectrum::averageOf(clip.left.data(),clip.channels==2&&clip.right.size()==clip.left.size()?clip.right.data():nullptr,clip.left.size(),clip.sampleRate);
                 }
-                juce::MessageManager::callAsync([safe,request,file,decoded=std::move(decoded),lufs,balance=std::move(balance)]()mutable{
+                juce::MessageManager::callAsync([safe,request,file,decoded=std::move(decoded),lufs,balance=std::move(balance),tonal]()mutable{
                     if(!safe||safe->referenceRequest!=request)return;
                     if(!decoded.clip){safe->pluginPanel.setStatus("Reference not loaded: "+decoded.error);return;}
                     safe->referenceAudio=std::move(decoded.clip); safe->referenceLufs=lufs; safe->referenceName=file.getFileNameWithoutExtension();
                     safe->referenceSpectrum=std::move(balance);
+                    safe->pluginPanel.setReferenceTarget(lufs&&tonal?std::optional(alien::mastering::referenceTarget(*lufs,*tonal)):std::nullopt);
                     safe->publishReference();
                     safe->pluginPanel.setStatus("Reference loaded. Play, then use Hear reference to switch between it and your mix.");
                 });
@@ -2177,11 +2181,15 @@ private:
         if (state == nullptr) return;
         juce::PopupMenu menu;
         menu.addItem(1, "Save FX and macros as preset...", !state->effects.empty());
-        menu.addItem(2, "Load preset in place of these FX and macros...", !controller.isTrackFrozen(pluginTarget()));
+        // T2-02: a track's whole rack - instrument, layers, FX and macros - as one preset.
+        if (stage == alien::RackStage::track)
+            menu.addItem(3, "Save instrument rack as preset...", !state->instrument.descriptionXml.isEmpty() || !state->layers.empty());
+        menu.addItem(2, "Load preset...", !controller.isTrackFrozen(pluginTarget()));
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.rackPresetButton()), [safe](int id) {
             if (safe == nullptr) return;
             if (id == 1) safe->saveRackPreset();
+            else if (id == 3) safe->saveInstrumentRackPreset();
             else if (id == 2) safe->chooseRackPreset();
         });
     }
@@ -2203,6 +2211,26 @@ private:
                 safe->pluginPanel.setStatus(ok ? "Saved the FX rack preset " + file.getFileNameWithoutExtension() + "." : "Could not write " + file.getFullPathName() + ".");
             });
     }
+    void saveInstrumentRackPreset() {
+        snapshotPlugins(SnapshotReason::save);
+        const auto [stage, rack] = pluginRackAddress();
+        const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
+        if (stage != alien::RackStage::track || state == nullptr || (state->instrument.descriptionXml.isEmpty() && state->layers.empty())) {
+            pluginPanel.setStatus("This track has no instrument to save."); return;
+        }
+        const auto json = alien::instrument_preset::toJson(alien::instrument_preset::capture(*state));
+        const auto folder = rackPresetFolder(); folder.createDirectory();
+        rackPresetChooser = std::make_unique<juce::FileChooser>("Save instrument rack preset", folder.getNonexistentChildFile("Instrument rack", alien::instrument_preset::extension, false),
+                                                                juce::String("*") + alien::instrument_preset::extension);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        rackPresetChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe, json](const juce::FileChooser& chooser) {
+                if (safe == nullptr || chooser.getResult() == juce::File{}) return;
+                const auto file = chooser.getResult().withFileExtension(alien::instrument_preset::extension);
+                const bool ok = file.replaceWithText(json, false, false, nullptr);
+                safe->pluginPanel.setStatus(ok ? "Saved the instrument rack preset " + file.getFileNameWithoutExtension() + "." : "Could not write " + file.getFullPathName() + ".");
+            });
+    }
     void chooseRackPreset() {
         const auto folder = rackPresetFolder();
         rackPresetChooser = std::make_unique<juce::FileChooser>("Load FX rack preset", folder.isDirectory() ? folder : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
@@ -2215,9 +2243,12 @@ private:
     void loadRackPreset(const juce::File& file) {
         if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before changing its instrument or effects.");return;}
+        if (file.getSize() > alien::instrument_preset::maxFileBytes) { pluginPanel.setStatus("That rack preset is too large to load."); return; }
+        const auto text = file.loadFileAsString();
+        if (alien::instrument_preset::isInstrumentPreset(text)) { loadInstrumentRackPreset(file, text); return; }
         if (file.getSize() > alien::rack_preset::maxFileBytes) { pluginPanel.setStatus("That FX rack preset is too large to load."); return; }
         juce::String error;
-        const auto preset = alien::rack_preset::fromJson(file.loadFileAsString(), error);
+        const auto preset = alien::rack_preset::fromJson(text, error);
         if (!preset) { pluginPanel.setStatus(error); return; }
         const auto [stage, rack] = pluginRackAddress();
         const auto result = alien::rack_preset::load(controller, stage, rack, *preset, [this]{snapshotPlugins(SnapshotReason::always);}, [this]{restorePlugins();});
@@ -2225,6 +2256,21 @@ private:
         refreshPlugins();
         pluginPanel.setStatus(result.ok ? "Loaded the FX rack preset " + file.getFileNameWithoutExtension() + ": " + juce::String(preset->effects.size())
                                               + (preset->effects.size() == 1 ? " effect" : " effects") + " and its macros. One Undo puts the rack back." : result.error);
+    }
+    // T2-02: an instrument rack preset replaces the whole track rack, as one Undo step.
+    void loadInstrumentRackPreset(const juce::File& file, const juce::String& text) {
+        const auto [stage, rack] = pluginRackAddress();
+        if (stage != alien::RackStage::track) { pluginPanel.setStatus("An instrument rack preset loads into a track; choose a track first."); return; }
+        juce::String error;
+        const auto preset = alien::instrument_preset::fromJson(text, error);
+        if (!preset) { pluginPanel.setStatus(error); return; }
+        const auto result = alien::instrument_preset::load(controller, rack, *preset, [this]{snapshotPlugins(SnapshotReason::always);}, [this]{restorePlugins();});
+        if (result.ok) applyMacros(false);
+        refreshPlugins();
+        const auto layers = static_cast<int>(preset->layers.size());
+        pluginPanel.setStatus(result.ok ? "Loaded the instrument rack preset " + file.getFileNameWithoutExtension()
+                                              + (layers > 0 ? " with " + juce::String(layers) + (layers == 1 ? " layer" : " layers") : juce::String())
+                                              + ". One Undo puts the track's rack back." : result.error);
     }
     // T2-03: EQ, compressor and limiter after what Master FX already holds, as one Undo step.
     void addMasteringChain() {

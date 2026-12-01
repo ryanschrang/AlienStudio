@@ -5,6 +5,7 @@
 // Its level can be matched to a loudness target, so the louder one does not simply sound better. Kept for the session;
 // nothing is saved with the project.
 #include "IntegratedLoudness48k.h"
+#include "SpectralBalance48k.h"
 #include "SessionAudioClip.h"
 #include <algorithm>
 #include <array>
@@ -38,6 +39,24 @@ inline std::optional<double> loudness(const SessionAudioClip& clip) {
         meter.push(l, r);
     }
     return meter.lufs();
+}
+
+// The four-band tonal balance (SpectralBalance48k, relative to 500 Hz to 4 kHz) of a decoded clip, resampled to
+// 48 kHz like the loudness, or nothing for silence. The mastering assistant can lean the mix toward it.
+inline std::optional<std::array<double, SpectralBalance48k::count>> balance(const SessionAudioClip& clip) {
+    if (!clip.valid() || clip.left.size() < 2 || clip.sampleRate <= 0.0) return std::nullopt;
+    auto meter = std::make_unique<SpectralBalance48k>();
+    const auto frames = clip.left.size();
+    const bool stereo = clip.channels == 2 && clip.right.size() == frames;
+    const double step = clip.sampleRate / 48000.0;
+    for (double at = 0.0; at < static_cast<double>(frames - 1); at += step) {
+        const auto i = static_cast<std::size_t>(at);
+        const double f = at - static_cast<double>(i);
+        const double l = clip.left[i] + (clip.left[i + 1] - clip.left[i]) * f;
+        const double r = stereo ? clip.right[i] + (clip.right[i + 1] - clip.right[i]) * f : l;
+        meter->push(l, r);
+    }
+    return meter->levels();
 }
 
 // The gain that brings a reference measured at `referenceLufs` to `targetLufs`, kept between -24 and +12 dB.

@@ -1,6 +1,7 @@
 #pragma once
 #include <span>
 #include "ProjectDocument.h"
+#include "Resynthesis.h"
 #include "SceneCommands.h"
 #include "RecordedTakeCommands.h"
 #include "TrackStructureCommands.h"
@@ -307,6 +308,14 @@ public:
 
     void stopAllTracks();
 
+    // Scene follow actions (T2-05): call often while playing (the UI timer does). When the scene playing has a follow
+    // action, its next scene (or a stop) is asked for in the last launch window before it is due, so the launch
+    // quantization starts it exactly `bars` after the scene began. Launching another scene, or stopping, replaces
+    // what is followed. Returns the scene launched, follow::stopAll, or follow::nothing.
+    int runFollowActions();
+    // The scene whose follow action is being timed, or -1.
+    int followedScene() const noexcept;
+
     // A launch is transport state, not an edit or a change of the pattern being edited.
     int rackPatternForClip(std::uint64_t clip) const noexcept;
     bool rackPatternInUse(int pattern) const;
@@ -592,6 +601,9 @@ public:
     // the recording state changed meanwhile; the status line says which.
     // `addsChannels` false is for slices that stay on the channel's keys: sixteen at most, whatever room the rack has.
     bool findRackAttacks(int channel, std::function<void(const std::vector<std::int64_t>&)> found, bool addsChannels = true);
+    // Measures a sample channel's pitch and harmonics at `position` (0-1) on a worker (T2-01 resynthesis); `found` runs
+    // later on the message thread with what was found, if the channel is still what was measured and a pitch was.
+    bool measureRackResynthesis(int channel, double position, std::function<void(const resynthesis::Analysis&)> found);
     bool applyRackChannelCommand(const rack_channel::Edit& e);
     // Live side of the rack step and pattern commands. CommandEngine owns the history entry.
     bool applyRackPatternCommand(const rack_pattern::Edit& e);
@@ -899,6 +911,13 @@ private:
     std::atomic<std::uint64_t> recoveryGeneration{};
     juce::File recoveringFrom;
     std::shared_ptr<int> alive = std::make_shared<int>(0);
+    // Scene follow actions: the scene launch waiting to start (by scene identity; 0 a stop), the scene being timed
+    // from where the engine says it started, and the engine's count of scene starts last seen.
+    bool followPending{};
+    std::uint32_t followPendingId{}, followSceneId{}, followRandom{0x2545F491u};
+    double followStart{};
+    bool followRequested{};
+    std::uint64_t seenSceneStarts{};
 };
 
 } // namespace alien

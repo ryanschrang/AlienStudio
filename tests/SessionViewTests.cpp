@@ -1260,6 +1260,18 @@ static void sceneMenuCommands() {
     for (juce::PopupMenu::MenuItemIterator item(menu); item.next();) if (item.getItem().itemID > 0) require(!item.getItem().isEnabled, "scene menu actions disabled while busy");
     const auto label = c.undoLabel(); choose(2); require(c.undoLabel() == label && c.document().sceneCount() == original, "busy scene menu refuses queued action");
     c.setExternalBusy(false);
+    // Follow action (T2-05): choosing a bar count on a scene with none follows on to the next scene; an action keeps the bars.
+    view.rebuildGrid(); open(0); choose(SessionView::followBarsBase + 8);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::next, 8} && c.undoLabel() == "Set scene follow action",
+            "After > 8 bars on a scene without a follow action follows on to the next scene");
+    open(0); choose(SessionView::followActionBase + 6);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::stop, 8}, "Stop all clips keeps the bars");
+    bool ticked = false;
+    open(0);
+    for (juce::PopupMenu::MenuItemIterator item(menu, true); item.next();)
+        if (item.getItem().itemID == SessionView::followActionBase + 6) ticked = item.getItem().isTicked;
+    require(ticked, "the menu ticks the scene's follow action");
+    require(c.undo() && c.undo() && c.document().scenes[0].follow.isDefault(), "each choice is one Undo step");
 }
 
 static void masterFaderCommandHistory() {
@@ -1416,6 +1428,21 @@ static void captureSceneChecks() {
     rig->fillClip(0, 0);
     rig->fillClip(1, 1);
     rig->fillClip(2, 0);
+    const int moreScenes = std::max(0, 12 - controller.document().sceneCount());
+    if (moreScenes > 0)
+        require(alien::test::run(controller, std::vector<alien::command::Command>(
+            static_cast<std::size_t>(moreScenes), alien::command::CreateScene{})), "add enough scenes for horizontal scrolling");
+    rig->view.rebuildGrid();
+    rig->view.setVisible(true);
+    auto& viewport = rig->view.clipViewport();
+    viewport.setViewPosition(0, viewport.getViewPositionY());
+    const int initialY = viewport.getViewPositionY();
+    const auto capturedSceneIsVisible = [&](int scene) {
+        const auto bounds = rig->view.sceneArea(scene);
+        return !bounds.isEmpty() && bounds.getX() >= viewport.getX()
+            && bounds.getRight() <= viewport.getX() + viewport.getViewArea().getWidth()
+            && rig->view.getComponentAt(bounds.getCentre()) == rig->view.sceneLauncher(scene);
+    };
     controller.markAsNewBaseline();
     juce::TextButton* capture = nullptr;
     juce::TextButton* captureLinked = nullptr;
@@ -1441,13 +1468,19 @@ static void captureSceneChecks() {
     const auto& after = controller.document();
     require(after.sceneCount() == destination + 1 && controller.undoLabel() == "Capture scene",
         "scene capture appends one scene in one Undo step");
+    require(viewport.getViewPositionX() > 0 && viewport.getViewPositionY() == initialY
+        && capturedSceneIsVisible(destination), "capture reveals the new scene without vertical scrolling");
     require(after.cellClip(0, destination) && after.cellClip(0, destination) != before.cellClip(0, 0)
         && after.cellClip(1, destination) && after.cellClip(1, destination) != before.cellClip(1, 1)
         && !after.cellClip(2, destination), "capture copies active clips and skips the queued clip");
     require(controller.undo() && sameContent(before, controller.document()) && !controller.canUndo(),
         "one Undo removes the entire captured scene");
 
+    rig->view.rebuildGrid();
+    viewport.setViewPosition(0, initialY);
     clickButton(*captureLinked);
+    require(viewport.getViewPositionX() > 0 && viewport.getViewPositionY() == initialY
+        && capturedSceneIsVisible(destination), "linked capture also reveals the new scene");
     require(after.sceneCount() == destination + 1 && controller.undoLabel() == "Capture linked scene",
         "linked capture appends a scene in one Undo step");
     require(after.cellClip(0, destination) && after.linkOf(0, destination) == before.linkOf(0, 0)

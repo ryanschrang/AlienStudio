@@ -202,17 +202,17 @@ public:
         const int note = stepPitchBaseNote + std::clamp(pitch, -stepPitchBaseNote, 127 - stepPitchBaseNote);
         if (velocity <= 0) {
             for (auto& v : voices) if (v.active && v.preview && v.channel == channel && v.note == note) {
-                if (v.plugin || v.granular) releaseVoice(v);
+                if (v.plugin || v.granular || v.resynth) releaseVoice(v);
                 else if (v.synthPreset >= 0) synthFor(v).noteOff(v.note);
             }
             return;
         }
         if (clip == nullptr && !settings.isInstrument()) return;
         int semitones = note - stepPitchBaseNote;
-        if (clip != nullptr && clip->keyZones) { clip = zoneFor(*clip, semitones); if (clip == nullptr) return; }
+        if (clip != nullptr && clip->keyZones && !settings.resynthesis.on) { clip = zoneFor(*clip, semitones); if (clip == nullptr) return; }
         auto* voice = start(settings, channel, clip, std::clamp(velocity, 0.0f, 1.0f), 0.0f, semitones, true);
         // Clicking a channel name must not leave a sustaining instrument held.
-        if (voice != nullptr && (voice->synthPreset >= 0 || voice->plugin || voice->granular) && !held) voice->gateLeft = static_cast<std::int64_t>(sampleRate * 0.5) + 1;
+        if (voice != nullptr && (voice->synthPreset >= 0 || voice->plugin || voice->granular || voice->resynth) && !held) voice->gateLeft = static_cast<std::int64_t>(sampleRate * 0.5) + 1;
     }
 
     // Renders `samples` samples and ADDS them to the per-bus output pointers.
@@ -343,6 +343,12 @@ private:
         double grainCentre{}, grainSpray{};
         int grainLength{}, grainEvery{1}, untilGrain{};
         float grainGain{1.0f};
+        // Resynthesis (T2-01): a sine per partial, each a unit phasor turned by its own step every sample.
+        static constexpr int maxPartials = Resynthesis::maxPartials;
+        bool resynth{false};
+        int partialCount{}, partialTick{};
+        float partialRamp{};
+        std::array<float, maxPartials> partialLevel{}, phaseX{}, phaseY{}, turnX{}, turnY{};
     };
 
     SynthEngine& synthFor(const Voice& voice) noexcept { return (*synthStorage)[static_cast<std::size_t>(&voice - voices.data())]; }
@@ -530,11 +536,11 @@ private:
         }
         const SessionAudioClip* clip = clips[static_cast<std::size_t>(c)].load(std::memory_order_relaxed);
         if (clip == nullptr && !snap.channels[static_cast<std::size_t>(c)].isInstrument()) return;
-        if (clip != nullptr && clip->keyZones) { clip = zoneFor(*clip, pitch); if (clip == nullptr) return; }
+        if (clip != nullptr && clip->keyZones && !snap.channels[static_cast<std::size_t>(c)].resynthesis.on) { clip = zoneFor(*clip, pitch); if (clip == nullptr) return; }
         Voice* started = start(snap.channels[static_cast<std::size_t>(c)], c, clip, velocity, stepPan, pitch, false, instance);
         if (started == nullptr) return;
         Voice& v = *started;
-        v.gateLeft = (v.synthPreset >= 0 || v.plugin || v.granular) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate; v.pattern = pattern; v.sequence = sequence; v.instance = instance;
+        v.gateLeft = (v.synthPreset >= 0 || v.plugin || v.granular || v.resynth) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate; v.pattern = pattern; v.sequence = sequence; v.instance = instance;
         v.patternClip = pattern >= 0 && pattern < maxPatterns ? snap.clips[static_cast<std::size_t>(pattern)] : 0;
     }
 
@@ -593,6 +599,21 @@ private:
                 const float overlap = 0.5f * static_cast<float>(chosen->grainLength) / static_cast<float>(chosen->grainEvery);
                 chosen->grainGain = overlap > 1.0f ? 1.0f / std::sqrt(overlap) : 1.0f;
                 chosen->untilGrain = 0;
+            } else if (const auto& rs = channel.resynthesis; rs.on && rs.measured()) {
+                // The measured harmonics, from the note's pitch; any at or above 0.45 of the output rate are left out.
+                chosen->resynth = true;
+                const double fundamental = static_cast<double>(rs.fundamental()) * (semitones == 0 ? 1.0 : std::exp2(semitones / 12.0));
+                for (int k = 0; k < Resynthesis::maxPartials; ++k) {
+                    const double frequency = fundamental * (k + 1);
+                    if (frequency >= 0.45 * sampleRate) break;
+                    const float level = rs.partial(k);
+                    if (level <= 0.0f) continue;
+                    const auto n = static_cast<std::size_t>(chosen->partialCount++);
+                    const double step = 6.283185307179586 * frequency / sampleRate;
+                    chosen->partialLevel[n] = level;
+                    chosen->phaseX[n] = 1.0f; chosen->phaseY[n] = 0.0f;
+                    chosen->turnX[n] = static_cast<float>(std::cos(step)); chosen->turnY[n] = static_cast<float>(std::sin(step));
+                }
             }
         }
         chosen->velocity = velocity; chosen->stepPan = stepPan;
@@ -634,6 +655,27 @@ private:
                 auto& synth = synthFor(v);
                 l = r = synth.nextSample();
                 if (synth.activeVoices() == 0) { v.active = false; continue; }
+            } else if (v.resynth) {
+                float sum = 0.0f;
+                for (int k = 0; k < v.partialCount; ++k) {
+                    const auto n = static_cast<std::size_t>(k);
+                    const float x = v.phaseX[n], y = v.phaseY[n];
+                    v.phaseX[n] = x * v.turnX[n] - y * v.turnY[n];
+                    v.phaseY[n] = x * v.turnY[n] + y * v.turnX[n];
+                    sum += v.partialLevel[n] * v.phaseY[n];
+                }
+                // Rounding slowly changes each phasor's length: it is set back to one now and then.
+                if (++v.partialTick >= 256) {
+                    v.partialTick = 0;
+                    for (int k = 0; k < v.partialCount; ++k) {
+                        const auto n = static_cast<std::size_t>(k);
+                        const float g = 1.5f - 0.5f * (v.phaseX[n] * v.phaseX[n] + v.phaseY[n] * v.phaseY[n]);
+                        v.phaseX[n] *= g; v.phaseY[n] *= g;
+                    }
+                }
+                // A 2 ms fade in, so the note starts without a click.
+                if (v.partialRamp < 1.0f) v.partialRamp = std::min(1.0f, v.partialRamp + static_cast<float>(500.0 / sampleRate));
+                l = r = sum * v.partialRamp;
             } else if (v.granular) {
                 const SessionAudioClip& clip = *v.clip;
                 const SessionAudioClip& pcm = clip.sliceSource ? *clip.sliceSource : clip;

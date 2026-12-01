@@ -280,7 +280,7 @@ bool ProjectController::applySceneCommand(const scene_edit::Edit& edit) {
         if (scene_edit::apply(candidate, edit).isNotEmpty()) return false;
         if (sameContent(candidate, doc)) return true;
     }
-    const bool structural = edit.kind != scene_edit::Kind::rename;
+    const bool structural = edit.kind != scene_edit::Kind::rename && edit.kind != scene_edit::Kind::follow;
     const bool renumbers = edit.kind == scene_edit::Kind::move || edit.kind == scene_edit::Kind::remove
         || (edit.kind == scene_edit::Kind::duplicate && edit.scene + 1 < doc.sceneCount());
     if (structural && beforeStructureEdit) beforeStructureEdit();
@@ -596,6 +596,7 @@ void ProjectController::launchScene(int scene) {
         if (rack != 0) publishStop(static_cast<std::size_t>(track));
         else publishClip(track, scene);
     }
+    followPending = true; followPendingId = doc.scenes[static_cast<std::size_t>(scene)].id;
 }
 
 void ProjectController::stopAllTracks() {
@@ -604,6 +605,36 @@ void ProjectController::stopAllTracks() {
     engine.synchronizedSceneLaunch.store(true);
     for (int track = 0; track < doc.trackCount(); ++track) publishStop(static_cast<std::size_t>(track));
     stopRackClip();
+    followPending = true; followPendingId = 0;
+}
+
+int ProjectController::followedScene() const noexcept {
+    if (followSceneId != 0)
+        for (int s = 0; s < doc.sceneCount(); ++s) if (doc.scenes[static_cast<std::size_t>(s)].id == followSceneId) return s;
+    return -1;
+}
+
+int ProjectController::runFollowActions() {
+    const double now = engine.sessionBeat.load(std::memory_order_relaxed);
+    if (now < 0.0 || engine.patternMode.load() != sessionMode) { followSceneId = 0; return follow::nothing; }   // a waiting launch is kept
+    if (const auto starts = engine.sceneStarts.load(std::memory_order_acquire); starts != seenSceneStarts) {
+        seenSceneStarts = starts;
+        if (followPending) {
+            followPending = false; followSceneId = followPendingId; followRequested = false;
+            followStart = engine.sceneStartBeat.load(std::memory_order_relaxed);
+        }
+    }
+    if (followPending || followRequested) return follow::nothing;   // a launch is already waiting for its boundary
+    const int scene = followedScene();
+    if (scene < 0) { followSceneId = 0; return follow::nothing; }   // the scene was deleted
+    const auto& f = doc.scenes[static_cast<std::size_t>(scene)].follow;
+    if (f.action == FollowAction::none || !follow::due(followStart, now, f.bars, doc.launchQuantizationSteps)) return follow::nothing;
+    followRequested = true;
+    followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
+    const int target = follow::target(f.action, scene, doc.sceneCount(), followRandom);
+    if (target == follow::stopAll) stopAllTracks();
+    else if (target >= 0) launchScene(target);
+    return target;
 }
 
 int ProjectController::rackPatternForClip(std::uint64_t clip) const noexcept {
@@ -1727,6 +1758,41 @@ bool ProjectController::findRackAttacks(int channel, std::function<void(const st
             }
             importStatus("Found " + juce::String(static_cast<int>(bounds.size()) - 1) + " slices at attacks.", {});
             found(bounds);
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(std::move(job));
+    return true;
+}
+
+bool ProjectController::measureRackResynthesis(int channel, double position, std::function<void(const resynthesis::Analysis&)> found) {
+    if (busy || isRecording() || engine.recording.active() || !found || !doc.channelRack.validChannel(channel)) return false;
+    if (!std::isfinite(position) || position < 0.0 || position > 1.0) return false;
+    const auto info = doc.channelRack.info[static_cast<std::size_t>(channel)];
+    if (!info.isFile() || doc.channelRack.channels[static_cast<std::size_t>(channel)].isInstrument()) return false;
+    const auto asset = rackRangeAsset(info);
+    if (!asset) { importStatus("Load the channel's sample before resynthesizing it.", {}); return false; }
+    if (asset->streamed() || asset->frames / asset->sampleRate > 60) {
+        importStatus("Resynthesis needs a decoded sample range of at most one minute.", {}); return false;
+    }
+    const auto scope = doc.identityScope;
+    setBusy(true); importStatus("Measuring the sample's pitch...", {});
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, channel, info, asset, position, scope, found] {
+        const auto analysis = resynthesis::analyse(*asset, position);
+        juce::MessageManager::callAsync([this, token, channel, info, asset, scope, found, analysis] {
+            if (!token.lock()) return;
+            setBusy(false);
+            if (scope != doc.identityScope || isRecording() || engine.recording.active()) {
+                importStatus("Resynthesis discarded: project or recording state changed.", {}); return;
+            }
+            const auto& rack = doc.channelRack;
+            if (!rack.validChannel(channel) || !(rack.info[static_cast<std::size_t>(channel)] == info) || rackRangeAsset(info) != asset) {
+                importStatus("Resynthesis discarded: the channel changed.", {}); return;
+            }
+            if (!analysis.found()) { importStatus("No clear pitch there: the channel is unchanged. Try another position.", {}); return; }
+            importStatus("Found a pitch of " + juce::String(analysis.fundamental, 1) + " Hz.", {});
+            found(analysis);
         });
         return juce::ThreadPoolJob::jobHasFinished;
     };
