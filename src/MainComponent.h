@@ -1263,6 +1263,7 @@ private:
         devicesView.presets().setApplyEnabled(!projectBusy && !controller.isBusy() && !controller.isRecording() && !activeCapture);
         applicationToolbar.refreshState();
         pluginPanel.setLoudness({engine.masterLoudness.momentary(), engine.masterLoudness.shortTerm(), engine.masterLoudness.integrated()});
+        pluginPanel.setStereo({engine.masterStereo.correlation(), engine.masterStereo.width(), engine.masterStereo.balanceDb()});
         // T2-03: the Master spectrum, only while Master FX is on screen (the FFT runs here, not in the callback).
         if (pluginPanel.showsMaster()) {
             spectrumSamples.resize(alien::spectrum::fftSize);
