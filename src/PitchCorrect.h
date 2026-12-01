@@ -22,7 +22,8 @@ namespace alien::dsp {
 
 class PitchCorrector {
 public:
-    struct Settings { int root{}; ScaleType scale{ScaleType::chromatic}; float speedMs{}; float mix{1.0f}; };
+    // `classes`, when not 0, is the set of allowed pitch classes (bit 0 is C) in place of root and scale: the project scale.
+    struct Settings { int root{}; ScaleType scale{ScaleType::chromatic}; float speedMs{}; float mix{1.0f}; std::uint16_t classes{}; };
     static constexpr double windowSeconds = 0.04, lowestHz = 70.0, highestHz = 1000.0;
     static constexpr int hop = 64;   // tracking hop in reduced samples
 
@@ -86,6 +87,7 @@ public:
 
 private:
     static std::uint16_t classesOf(const Settings& s) noexcept {
+        if ((s.classes & 0x0fff) != 0) return static_cast<std::uint16_t>(s.classes & 0x0fff);
         std::uint16_t mask = scaleMask(s.scale);
         if (mask == 0) mask = 0x0fff;
         std::uint16_t classes = 0;

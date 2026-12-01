@@ -1016,6 +1016,23 @@ static void pitchCorrectTests() {
     }
     auto e = make("pitchcorrect");
     check(e->getLatencySamples() == static_cast<int>(rate * dsp::PitchCorrector::windowSeconds) / 2, "the shifter's delay is reported as latency");
+    // Source Project: the project scale (C major here) in place of the effect's own Key and Scale (chromatic here).
+    const auto hosted = [&](bool project) {
+        auto fx = make("pitchcorrect");
+        setParam(*fx, stock::pitchcorrect::scale, 9);   // chromatic
+        setParam(*fx, stock::pitchcorrect::speed, 0);
+        setParam(*fx, stock::pitchcorrect::source, project ? 1.0f : 0.0f);
+        std::vector<float> l(static_cast<std::size_t>(1.5 * rate)), r;
+        for (std::size_t i = 0; i < l.size(); ++i) l[i] = 0.4f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 455.0 * static_cast<double>(i) / rate));
+        r = l;
+        process(*fx, l, r);
+        return frequencyOf(l, rate, static_cast<std::size_t>(0.75 * rate));
+    };
+    stock::projectScaleClasses.store(static_cast<std::uint16_t>(0b101010110101));   // C major: C D E F G A B
+    checkNear(hosted(true), 440.0, 3.0, "with the Project source, the project's C major pulls 455 Hz to A4");
+    checkNear(hosted(false), 466.16, 3.0, "with its own chromatic scale it goes to A#4");
+    stock::projectScaleClasses.store(0);
+    checkNear(hosted(true), 466.16, 3.0, "with no project scale, Project falls back to the effect's own scale");
 }
 
 int main() {

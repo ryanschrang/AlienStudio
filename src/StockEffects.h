@@ -66,8 +66,11 @@ namespace imager {
 inline constexpr const char *width = "width", *mix = "mix", *output = "output";
 }
 namespace pitchcorrect {
-inline constexpr const char *key = "key", *scale = "scale", *speed = "speed", *mix = "mix";
+inline constexpr const char *key = "key", *scale = "scale", *speed = "speed", *mix = "mix", *source = "source";
 }
+// INTEL-01: the project scale's pitch classes (bit 0 is C), set by the app when the scale changes, for effects that can
+// follow it (Pitch Correct's Project source). 0 while the project has no scale.
+inline std::atomic<std::uint16_t> projectScaleClasses{0};
 namespace crusher {
 inline constexpr const char *bits = "bits", *reduction = "reduction", *mix = "mix";
 }
@@ -961,14 +964,17 @@ public:
                                                             "Mixolydian", "Major pentatonic", "Minor pentatonic", "Blues", "Chromatic"};
     PitchCorrectEffect() : Effect(catalog[17], layout()) {
         key = parameter(pitchcorrect::key); scale = parameter(pitchcorrect::scale); speed = parameter(pitchcorrect::speed); mix = parameter(pitchcorrect::mix);
+        source = parameter(pitchcorrect::source);
     }
     void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); setLatencySamples(engine.latencySamples()); prepared = true; }
     void reset() override { engine.reset(); }
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
         if (!prepared || buffer.getNumChannels() < 2) return;
+        // Source Project: the project scale (when the project has one) in place of Key and Scale.
+        const auto project = source->get() >= 0.5f ? projectScaleClasses.load(std::memory_order_relaxed) : std::uint16_t{0};
         const dsp::PitchCorrector::Settings settings{juce::roundToInt(key->get()), static_cast<ScaleType>(juce::jlimit(0, 9, juce::roundToInt(scale->get()))),
-                                                     speed->get(), mix->get()};
+                                                     speed->get(), mix->get(), project};
         engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings);
     }
     double getTailLengthSeconds() const override { return dsp::PitchCorrector::windowSeconds; }
@@ -988,9 +994,11 @@ private:
         l.add(floatParameter(pitchcorrect::scale, "Scale", {0, 9, 0}, 0, namesFormat(scaleNames.data(), 10)));
         l.add(floatParameter(pitchcorrect::speed, "Speed", {0, 200, 40}, 20, millisecondsFormat()));
         l.add(floatParameter(pitchcorrect::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(pitchcorrect::source, "Source", {0, 1, 0}, 0, namesFormat(sourceNames.data(), 2)));
         return l;
     }
-    juce::AudioParameterFloat *key{}, *scale{}, *speed{}, *mix{};
+    static constexpr std::array<const char*, 2> sourceNames{"Key and scale", "Project scale"};
+    juce::AudioParameterFloat *key{}, *scale{}, *speed{}, *mix{}, *source{};
     dsp::PitchCorrector engine;
 };
 
