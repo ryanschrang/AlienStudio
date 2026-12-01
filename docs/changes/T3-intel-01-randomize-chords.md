@@ -1,0 +1,2 @@
+checklist-id: INTEL-01
+checklist: Part 4: Randomize in the Piano Roll gains Song chords (a Song clip only): each randomized pitch keeps to the tones of the Song chord where its note starts, the nearest within the chosen range (ties going down), from the shared musical context; a note under no chord keeps to the project scale if that is on, and is free otherwise. Seeded and repeatable as before. PianoRollProcessingTests; Windows check pending.

@@ -2,6 +2,7 @@
 #include "PianoRollProcessing.h"
 #include "PianoRollScale.h"
 #include <optional>
+#include <vector>
 
 namespace alien {
 struct EuclideanScaleDegree {
@@ -34,11 +35,23 @@ inline std::optional<int> euclideanDegreePitch(const ProjectMusicalScale& contex
     return std::nullopt;
 }
 
+// The pitch nearest `pitch` whose class is in `classes` (ties going down), or `pitch` when the set is empty.
+inline int euclideanNearestIn(int pitch, std::uint16_t classes) noexcept {
+    if ((classes & 0x0fff) == 0) return pitch;
+    for (int distance = 0; distance < 12; ++distance)
+        for (const int candidate : {pitch - distance, pitch + distance})
+            if (candidate >= 0 && candidate <= 127 && ((classes >> (candidate % 12)) & 1u)) return candidate;
+    return pitch;
+}
+
 // One sixteenth per cell, half-cell gates, velocity 102/127 and chance 100%.
 // Integer modular distribution is deterministic without any random seed. A
 // positive rotation moves the rhythm right; rotation zero begins with a hit.
+// INTEL-01: with `stepClasses` (the Song chord's pitch classes at each whole step of the loop, 0 where there is none),
+// each hit moves to the nearest tone of the chord at its step.
 inline EuclideanResult insertEuclidean(PianoRollPattern& pattern, double start,
-    const EuclideanSettings& settings, const ProjectMusicalScale& context = {}) noexcept {
+    const EuclideanSettings& settings, const ProjectMusicalScale& context = {},
+    const std::vector<std::uint16_t>* stepClasses = nullptr) noexcept {
     EuclideanResult result;
     if (!pattern.valid() || !std::isfinite(start) || start < 0 || start > pattern.loopSteps
         || settings.steps < 1 || settings.steps > 64 || settings.hits < 0 || settings.hits > settings.steps
@@ -65,7 +78,10 @@ inline EuclideanResult insertEuclidean(PianoRollPattern& pattern, double start,
     for (int cell = 0; cell < settings.steps; ++cell) {
         const int unrotated = (cell - settings.rotation + settings.steps) % settings.steps;
         if ((unrotated * settings.hits) % settings.steps >= settings.hits) continue;
-        const auto id = candidate.add(pitch, PianoRollPattern::fromTicks(firstTick + cell * PianoRollPattern::ticksPerStep), .5, 102.f / 127.f);
+        const int tick = firstTick + cell * PianoRollPattern::ticksPerStep;
+        const auto step = static_cast<std::size_t>(tick / PianoRollPattern::ticksPerStep);
+        const int hitPitch = stepClasses != nullptr && step < stepClasses->size() ? euclideanNearestIn(pitch, (*stepClasses)[step]) : pitch;
+        const auto id = candidate.add(hitPitch, PianoRollPattern::fromTicks(tick), .5, 102.f / 127.f);
         if (!id || !result.selection.add(id)) return {};
     }
     if (!candidate.valid()) return {};

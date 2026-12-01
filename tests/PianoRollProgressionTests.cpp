@@ -17,6 +17,18 @@ int main() {
     for (std::size_t i = 0; i < expected.size(); ++i)
         require(pattern.notes[i].pitch == expected[i] && pattern.notes[i].startStep == (i / 3) * 16
                 && pattern.notes[i].lengthSteps == 16, "major I V vi IV has diatonic quality and contiguous bars");
+    {   // INTEL-01: the Song chords over a clip, as block chords in the tonic's octave.
+        PianoRollPattern written;
+        const std::vector<ClipChord> chords{{0, 8, 0, ChordType::major}, {8, 8, 9, ChordType::minor}};
+        const auto made = insertClipChords(written, chords, 50, 0.7f);
+        require(made.changed() && written.count == 6 && made.selection.count == 6, "two chords, six notes, selected");
+        require(written.notes[0].pitch == 48 && written.notes[1].pitch == 52 && written.notes[2].pitch == 55 && written.notes[0].lengthSteps == 8
+                && written.notes[3].pitch == 57 && written.notes[4].pitch == 60 && written.notes[5].pitch == 64 && written.notes[3].startStep == 8,
+                "C major then A minor, from the C at or below the tonic, for as long as each lasts");
+        PianoRollPattern high;
+        require(!insertClipChords(high, {{0, 4, 11, ChordType::major7}}, 124, 0.7f).changed() && high.count == 0, "a chord that leaves the MIDI range changes nothing");
+        require(!insertClipChords(high, {}, 60, 0.7f).changed(), "no chords, no change");
+    }
     pattern = {};
     settings.minor = true;
     settings.degrees = {1, 6, 3, 7};
