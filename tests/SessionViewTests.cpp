@@ -1416,6 +1416,21 @@ static void captureSceneChecks() {
     rig->fillClip(0, 0);
     rig->fillClip(1, 1);
     rig->fillClip(2, 0);
+    const int moreScenes = std::max(0, 12 - controller.document().sceneCount());
+    if (moreScenes > 0)
+        require(alien::test::run(controller, std::vector<alien::command::Command>(
+            static_cast<std::size_t>(moreScenes), alien::command::CreateScene{})), "add enough scenes for horizontal scrolling");
+    rig->view.rebuildGrid();
+    rig->view.setVisible(true);
+    auto& viewport = rig->view.clipViewport();
+    viewport.setViewPosition(0, viewport.getViewPositionY());
+    const int initialY = viewport.getViewPositionY();
+    const auto capturedSceneIsVisible = [&](int scene) {
+        const auto bounds = rig->view.sceneArea(scene);
+        return !bounds.isEmpty() && bounds.getX() >= viewport.getX()
+            && bounds.getRight() <= viewport.getX() + viewport.getViewArea().getWidth()
+            && rig->view.getComponentAt(bounds.getCentre()) == rig->view.sceneLauncher(scene);
+    };
     controller.markAsNewBaseline();
     juce::TextButton* capture = nullptr;
     juce::TextButton* captureLinked = nullptr;
@@ -1441,13 +1456,19 @@ static void captureSceneChecks() {
     const auto& after = controller.document();
     require(after.sceneCount() == destination + 1 && controller.undoLabel() == "Capture scene",
         "scene capture appends one scene in one Undo step");
+    require(viewport.getViewPositionX() > 0 && viewport.getViewPositionY() == initialY
+        && capturedSceneIsVisible(destination), "capture reveals the new scene without vertical scrolling");
     require(after.cellClip(0, destination) && after.cellClip(0, destination) != before.cellClip(0, 0)
         && after.cellClip(1, destination) && after.cellClip(1, destination) != before.cellClip(1, 1)
         && !after.cellClip(2, destination), "capture copies active clips and skips the queued clip");
     require(controller.undo() && sameContent(before, controller.document()) && !controller.canUndo(),
         "one Undo removes the entire captured scene");
 
+    rig->view.rebuildGrid();
+    viewport.setViewPosition(0, initialY);
     clickButton(*captureLinked);
+    require(viewport.getViewPositionX() > 0 && viewport.getViewPositionY() == initialY
+        && capturedSceneIsVisible(destination), "linked capture also reveals the new scene");
     require(after.sceneCount() == destination + 1 && controller.undoLabel() == "Capture linked scene",
         "linked capture appends a scene in one Undo step");
     require(after.cellClip(0, destination) && after.linkOf(0, destination) == before.linkOf(0, 0)

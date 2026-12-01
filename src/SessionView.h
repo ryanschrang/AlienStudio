@@ -916,7 +916,13 @@ private:
             report(result.error);
             return;
         }
-        if (result.changed) structureChanged(true);
+        if (result.changed) {
+            structureChanged(true);
+            const auto visible = viewport.getViewArea();
+            const int capturedRight = destination * (currentSceneWidth + gap) + currentSceneWidth;
+            if (capturedRight > visible.getRight())
+                viewport.setViewPosition(capturedRight - visible.getWidth(), visible.getY());
+        }
         report(linked ? "Captured linked clips in a new scene." : "Captured the playing clips in a new scene.");
     }
 
