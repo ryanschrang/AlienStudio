@@ -163,7 +163,7 @@ inline std::vector<Note> detectDrums(const SessionAudioClip& clip) {
             last = n; any = true;
         }
     }
-    const auto near = [&](const std::vector<Onset>& list, std::size_t at) {
+    const auto coincident = [&](const std::vector<Onset>& list, std::size_t at) {
         for (const auto& o : list) if ((o.at > at ? o.at - at : at - o.at) <= ahead) return &o;
         return static_cast<const Onset*>(nullptr);
     };
@@ -173,12 +173,12 @@ inline std::vector<Note> detectDrums(const SessionAudioClip& clip) {
     for (const auto& o : onsets[1]) {
         // With a kick, a middle-band jump is the kick's click (and a hi-hat's edge) unless it is at least half as
         // strong as the loudest snare.
-        if (o.strength < (near(onsets[0], o.at) != nullptr ? 0.5 : 0.2)) continue;
+        if (o.strength < (coincident(onsets[0], o.at) != nullptr ? 0.5 : 0.2)) continue;
         snares.push_back(o);
         hits.push_back({static_cast<double>(o.at * hop) / rate, 0.1, snareNote, velocity(o.strength)});
     }
     for (const auto& o : onsets[2]) {
-        if (near(snares, o.at) != nullptr) continue;   // the snare's noise
+        if (coincident(snares, o.at) != nullptr) continue;   // the snare's noise
         hits.push_back({static_cast<double>(o.at * hop) / rate, 0.1, hatNote, velocity(o.strength)});
     }
     std::sort(hits.begin(), hits.end(), [](const Note& a, const Note& b) { return a.start < b.start || (a.start == b.start && a.pitch < b.pitch); });
