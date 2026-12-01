@@ -66,6 +66,11 @@ public:
         hearReference.setClickingTogglesState(true);
         hearReference.setTooltip("While the transport plays, hear the reference instead of your mix, at the same moment of the song. Click again to hear the mix.");
         hearReference.onClick=[this]{if(onReferenceListen)onReferenceListen(hearReference.getToggleState());};
+        // T2-03: hear the mix before Master FX at the loudness after them, to judge the chain's sound, not its level.
+        addChildComponent(compareMaster); compareMaster.setButtonText("Compare without FX"); compareMaster.setName("Compare without Master FX");
+        compareMaster.setClickingTogglesState(true);
+        compareMaster.setTooltip("While the transport plays, hear the mix before Master FX, turned to the same loudness as after them, so you hear what the chain does to the sound rather than to the level. Click again to hear Master FX.");
+        compareMaster.onClick=[this]{if(onCompareMaster)onCompareMaster(compareMaster.getToggleState());};
         // The assistant's target (T2-03): a loudness and balance for the kind of music. Kept for the session, not saved.
         addChildComponent(masteringTarget); masteringTarget.setName("Mastering target");
         for(std::size_t i=0;i<alien::mastering::targets.size();++i){
@@ -224,6 +229,13 @@ public:
     // T2-03: the reference track menu, and switching between hearing the mix (false) and the reference (true).
     std::function<void()> onReferenceMenu;
     std::function<void(bool)> onReferenceListen;
+    std::function<void(bool)> onCompareMaster;   // T2-03: compare without Master FX at matched loudness
+    juce::Button& compareMasterButton() noexcept { return compareMaster; }
+    // What the compare button shows: whether comparing, and the level change it applies.
+    void setCompareMaster(bool on, float matchDb) {
+        compareMaster.setToggleState(on, juce::dontSendNotification);
+        compareMaster.setButtonText(on ? "Comparing (" + juce::String(matchDb > 0 ? "+" : "") + juce::String(matchDb, 1) + " dB)" : juce::String("Compare without FX"));
+    }
     std::function<void()> onMasteringTargetChanged;   // the reference's matched level follows the target
     juce::Button& referenceButton() noexcept { return reference; }
     juce::Button& hearReferenceButton() noexcept { return hearReference; }
@@ -479,6 +491,7 @@ public:
         if(destination()==maxSessionTracks){
             reference.setBounds(row.removeFromRight(150));row.removeFromRight(6);
             hearReference.setBounds(row.removeFromRight(124));row.removeFromRight(8);
+            compareMaster.setBounds(row.removeFromRight(150));row.removeFromRight(8);
         }
         slot.setBounds(row);
         r.removeFromTop(12);row=r.removeFromTop(32);
@@ -659,6 +672,7 @@ private:
         stereo.setVisible(destination()==maxSessionTracks);
         reference.setVisible(destination()==maxSessionTracks);
         hearReference.setVisible(destination()==maxSessionTracks);
+        compareMaster.setVisible(destination()==maxSessionTracks);
         assistant.setVisible(destination()==maxSessionTracks);
         masteringTarget.setVisible(destination()==maxSessionTracks);
     }
@@ -671,7 +685,7 @@ private:
     juce::Label loudness, stereo;
     juce::TextButton resetLoudness;
     spectrum::SpectrumView spectrumDisplay;
-    juce::TextButton addLayer,layerKeys,reference,hearReference;
+    juce::TextButton addLayer,layerKeys,reference,hearReference,compareMaster;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     PluginBrowser browser;
     juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset;

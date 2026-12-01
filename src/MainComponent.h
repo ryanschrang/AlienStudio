@@ -182,6 +182,10 @@ public:
         pluginPanel.onResetLoudness = [this] { engine.masterLoudness.requestReset(); mixSpectrumAverage.clear(); };
         pluginPanel.onReferenceMenu = [this] { showReferenceMenu(); };
         pluginPanel.onMasteringTargetChanged = [this] { if (referenceAudio) publishReference(); };
+        pluginPanel.onCompareMaster = [this](bool on) {
+            engine.masterCompare.comparing.store(on);
+            pluginPanel.setCompareMaster(on, engine.masterCompare.matchDbNow());
+        };
         pluginPanel.onReferenceListen = [this](bool on) {
             // Switching to the reference matches it to the mix as measured so far.
             if (on && referenceAudio != nullptr) publishReference();
@@ -1264,6 +1268,12 @@ private:
         devicesView.presets().setApplyEnabled(!projectBusy && !controller.isBusy() && !controller.isRecording() && !activeCapture);
         applicationToolbar.refreshState();
         pluginPanel.setLoudness({engine.masterLoudness.momentary(), engine.masterLoudness.shortTerm(), engine.masterLoudness.integrated()});
+        // T2-03: keep the compare level matched to the difference Master FX make, short-term, as the music changes.
+        {
+            const float match = alien::MasterCompare::matchFor(engine.masterLoudness.shortTerm(), engine.masterCompare.before().shortTerm());
+            if (engine.playing.load() && std::isfinite(engine.masterLoudness.shortTerm())) engine.masterCompare.setMatchDb(match);
+            if (engine.masterCompare.comparing.load()) pluginPanel.setCompareMaster(true, engine.masterCompare.matchDbNow());
+        }
         pluginPanel.setStereo({engine.masterStereo.correlation(), engine.masterStereo.width(), engine.masterStereo.balanceDb()});
         // T2-03: the Master spectrum, only while Master FX is on screen (the FFT runs here, not in the callback).
         if (pluginPanel.showsMaster()) {
