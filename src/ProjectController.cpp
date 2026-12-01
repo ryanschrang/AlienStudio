@@ -555,12 +555,16 @@ void ProjectController::selectClip(int track, int scene) {
 
 void ProjectController::launchClip(int track, int scene) {
     selectClip(track, scene);
+    launchCell(doc.selectedTrack, doc.selectedScene);
+}
+
+void ProjectController::launchCell(int track, int scene) {
     if (doc.isValidCell(track, scene) && doc.clip(track, scene).rackClip != 0) {
         if (launchRackClip(doc.clip(track, scene).rackClip, track)) publishStop(static_cast<std::size_t>(track));
         return;
     }
     if (doc.isValidCell(track, scene)) stopRackOnTrack(track);
-    publishClip(doc.selectedTrack, doc.selectedScene);
+    publishClip(track, scene);
 }
 
 bool ProjectController::startTransportForLaunch() {
@@ -609,10 +613,7 @@ void ProjectController::stopAllTracks() {
     followPending = true; followPendingId = 0;
 }
 
-void ProjectController::observePerformance() {
-    if (!performance.active() || engine.patternMode.load() != sessionMode) return;
-    const double beat = engine.sessionBeat.load(std::memory_order_relaxed);
-    if (beat < 0.0) return;
+std::vector<int> ProjectController::playingScenes() const {
     // Each track's scene: the cell holding the rack clip it plays, or the scene of its MIDI or audio clip.
     std::vector<int> playing(static_cast<std::size_t>(std::min<int>(doc.trackCount(), static_cast<int>(ToneEngine::sessionTracks))), -1);
     for (std::size_t t = 0; t < playing.size(); ++t) {
@@ -623,6 +624,42 @@ void ProjectController::observePerformance() {
         const int scene = engine.activePianoRollClip[t].load(std::memory_order_relaxed);
         playing[t] = scene >= 0 && scene < doc.sceneCount() ? scene : -1;
     }
+    return playing;
+}
+
+int ProjectController::runClipFollowActions() {
+    const double beat = engine.sessionBeat.load(std::memory_order_relaxed);
+    if (beat < 0.0 || engine.patternMode.load() != sessionMode) { clipFollow.fill({}); return 0; }
+    const auto playing = playingScenes();
+    const int quantization = doc.launchQuantizationSteps;
+    const double quantum = quantization > 0 ? quantization / 4.0 : follow::beatsPerBar;
+    int asked = 0;
+    for (std::size_t t = 0; t < playing.size() && t < clipFollow.size(); ++t) {
+        auto& state = clipFollow[t];
+        if (state.scene != playing[t]) {
+            // A clip starts on a launch boundary: the one just passed.
+            state = {playing[t], std::floor(beat / quantum + 1e-9) * quantum, false};
+        }
+        if (state.scene < 0 || state.requested) continue;
+        const auto f = doc.clipFollow(static_cast<int>(t), state.scene);
+        if (f.action == FollowAction::none || !follow::due(state.start, beat, f.bars, quantization)) continue;
+        std::vector<int> filled;
+        for (int s = 0; s < doc.sceneCount(); ++s) if (doc.cellClip(static_cast<int>(t), s)) filled.push_back(s);
+        followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
+        const int target = follow::targetAmong(f.action, state.scene, filled, followRandom);
+        if (target == state.scene) { state.start += f.bars * follow::beatsPerBar; continue; }   // it is the only clip: it plays on
+        state.requested = true;
+        if (target == follow::stopAll) { stopTrack(static_cast<int>(t)); ++asked; }
+        else if (target >= 0) { launchCell(static_cast<int>(t), target); ++asked; }
+    }
+    return asked;
+}
+
+void ProjectController::observePerformance() {
+    if (!performance.active() || engine.patternMode.load() != sessionMode) return;
+    const double beat = engine.sessionBeat.load(std::memory_order_relaxed);
+    if (beat < 0.0) return;
+    const auto playing = playingScenes();
     performance.observe(playing, beat, doc.launchQuantizationSteps);
     performanceBeat = std::max(performanceBeat, beat);
 }

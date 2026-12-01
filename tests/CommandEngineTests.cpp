@@ -557,6 +557,7 @@ static void relinkAudioCommandChecks() {
 #include "InstrumentRackPresetTests.h"
 #include "MacroVariationTests.h"
 #include "ClipAudioLoopTests.h"
+#include "ClipFollowTests.h"
 #include "AudioLoopRecordingTests.h"
 #include "MasteringChainTests.h"
 #include "CrossFamilyPluginTests.h"
@@ -684,6 +685,7 @@ int main() {
     instrumentRackPresetChecks();
     macroVariationChecks();
     clipAudioLoopChecks();
+    clipFollowChecks();
     audioLoopRecordingChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();

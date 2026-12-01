@@ -260,6 +260,22 @@ struct ProjectDocument {
         return view;
     }
     SessionClip selectedClip() const { return clip(selectedTrack, selectedScene); }
+    // T2-05: a Session clip's follow action (none for an empty cell). It belongs to the cell's clip, so it moves and
+    // duplicates with it and survives edits of its notes or audio.
+    SceneFollow clipFollow(int track, int scene) const {
+        if (!isValidCell(track, scene)) return {};
+        const auto* c = library.clip(cellClip(track, scene));
+        return c != nullptr ? c->info.follow : SceneFollow{};
+    }
+    bool setClipFollow(int track, int scene, const SceneFollow& follow) {
+        if (!isValidCell(track, scene) || !follow.valid()) return false;
+        const auto id = cellClip(track, scene);
+        const auto* c = library.clip(id);
+        if (c == nullptr) return false;
+        auto info = c->info; info.follow = follow;
+        library.setClipInfo(id, std::move(info));
+        return true;
+    }
     // What a Song region on a track plays: its placement clip, or its cell (empty if that is gone).
     SessionClip placementContent(const alien::timeline::Region& r) const {
         if (r.ownsClip()) return contentOf(library::ClipId{r.clip});
@@ -556,6 +572,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             // Audio paths are excluded: they only change with the audio itself, or
             // when a portable save re-points them at collected copies.
             if (x.pattern != y.pattern || x.audio != y.audio || x.audioLoop != y.audioLoop) return false;
+            if (a.clipFollow(t, s) != b.clipFollow(t, s)) return false;
             // Which cells share content is part of the song: linking two equal cells is an edit.
             if (a.linkOf(t, s) != b.linkOf(t, s)) return false;
         }
@@ -626,6 +643,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
             destination.pattern = doc.clip(t, s).pattern;   // shared, not copied
             destination.audioFilePath = doc.clip(t, s).audioFilePath;
             destination.audioLoop = doc.clip(t, s).isAudioClip() && doc.clip(t, s).audioLoop;
+            destination.follow = doc.clipFollow(t, s);
             destination.rackClip = doc.clip(t, s).rackClip;
             if (const auto link = doc.linkOf(t, s); destination.rackClip == 0 && link != 0
                 && (uses[link] > 1 || (doc.cellClip(t,s) && !doc.clip(t,s).isAudioClip() && destination.pattern->count==0
@@ -709,6 +727,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
             clip.audioLoop = source.audioLoop;
             // Nonzero saved identity distinguishes an explicit empty clip.
             doc.setClip(t, s, clip, source.link != 0);
+            if (!source.follow.isDefault()) doc.setClipFollow(t, s, source.follow);
             if (source.link != 0 && doc.cellClip(t, s)) links[source.link] = doc.cellClip(t, s);
         }
     // Placement clips get new ids in this library; the regions follow.

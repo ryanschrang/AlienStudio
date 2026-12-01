@@ -314,6 +314,14 @@ public:
     // quantization starts it exactly `bars` after the scene began. Launching another scene, or stopping, replaces
     // what is followed. Returns the scene launched, follow::stopAll, or follow::nothing.
     int runFollowActions();
+    // Clip follow actions (T2-05): call often while playing, like runFollowActions. For each track playing a clip with
+    // a follow action, the clip it names on that track (or a stop) is asked for in the last launch window before it is
+    // due. Returns how many launches or stops it asked for.
+    int runClipFollowActions();
+    // Each Session track's playing clip, as its scene (-1: none): MIDI and audio cells, and rack cells by their clip.
+    std::vector<int> playingScenes() const;
+    // Launches a cell without selecting it (follow actions launch while the user edits something else).
+    void launchCell(int track, int scene);
 
     // Record to Song (T2-05): while recording, call observePerformance often (the UI timer does) to note what each
     // Session track plays; finishPerformance stops and hands back the takes (CommandEngine's recordPerformanceToSong
@@ -508,6 +516,7 @@ public:
     int placementTrack(std::uint64_t clip) const;
 
     bool applyClipAudioLoopCommand(int track, int scene, bool loop);   // T2-05: SetClipAudioLoop
+    bool applyClipFollowCommand(int track, int scene, const SceneFollow& follow) { return !busy && canEditMidiClips() && doc.setClipFollow(track, scene, follow); }
     bool applyRemoveClipAudioCommand(int track, int scene);
 
     // Files -----------------------------------------------------------------
@@ -963,6 +972,8 @@ private:
     double followStart{};
     bool followRequested{};
     std::uint64_t seenSceneStarts{};
+    struct ClipFollowState { int scene{-1}; double start{}; bool requested{}; };
+    std::array<ClipFollowState, maxSessionTracks> clipFollow{};
     performance::Recorder performance;
     std::unique_ptr<SessionLoopCapture> loopCapture;
     juce::File loopFolder;

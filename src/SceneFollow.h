@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace alien {
 
@@ -69,6 +70,26 @@ inline int target(FollowAction action, int scene, int count, std::uint32_t rando
     case FollowAction::none: break;
     }
     return nothing;
+}
+
+// The clip a clip follow action launches after the one in scene `scene`, among the scenes whose cells on that track
+// hold a clip (`filled`, ascending): next and previous wrap around among them, "other" picks one of the others from
+// `random`. stopAll stops the track; nothing when there is nowhere to go. The clip itself when it is the only one.
+inline int targetAmong(FollowAction action, int scene, const std::vector<int>& filled, std::uint32_t random) noexcept {
+    if (filled.empty()) return nothing;
+    if (action == FollowAction::stop) return stopAll;
+    if (action == FollowAction::none) return nothing;
+    if (action == FollowAction::first) return filled.front();
+    if (action == FollowAction::last) return filled.back();
+    const int count = static_cast<int>(filled.size());
+    int at = -1;
+    for (int i = 0; i < count; ++i) if (filled[static_cast<std::size_t>(i)] == scene) at = i;
+    if (at < 0) return filled.front();
+    if (action == FollowAction::next) return filled[static_cast<std::size_t>((at + 1) % count)];
+    if (action == FollowAction::previous) return filled[static_cast<std::size_t>((at + count - 1) % count)];
+    if (count < 2) return scene;
+    const int pick = static_cast<int>(random % static_cast<std::uint32_t>(count - 1));
+    return filled[static_cast<std::size_t>(pick < at ? pick : pick + 1)];
 }
 
 // Whether to ask for the follow launch now. A launch waits for the next boundary of `quantizationSteps`
