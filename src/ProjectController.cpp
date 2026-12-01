@@ -1734,6 +1734,41 @@ bool ProjectController::findRackAttacks(int channel, std::function<void(const st
     return true;
 }
 
+bool ProjectController::measureRackResynthesis(int channel, double position, std::function<void(const resynthesis::Analysis&)> found) {
+    if (busy || isRecording() || engine.recording.active() || !found || !doc.channelRack.validChannel(channel)) return false;
+    if (!std::isfinite(position) || position < 0.0 || position > 1.0) return false;
+    const auto info = doc.channelRack.info[static_cast<std::size_t>(channel)];
+    if (!info.isFile() || doc.channelRack.channels[static_cast<std::size_t>(channel)].isInstrument()) return false;
+    const auto asset = rackRangeAsset(info);
+    if (!asset) { importStatus("Load the channel's sample before resynthesizing it.", {}); return false; }
+    if (asset->streamed() || asset->frames / asset->sampleRate > 60) {
+        importStatus("Resynthesis needs a decoded sample range of at most one minute.", {}); return false;
+    }
+    const auto scope = doc.identityScope;
+    setBusy(true); importStatus("Measuring the sample's pitch...", {});
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, channel, info, asset, position, scope, found] {
+        const auto analysis = resynthesis::analyse(*asset, position);
+        juce::MessageManager::callAsync([this, token, channel, info, asset, scope, found, analysis] {
+            if (!token.lock()) return;
+            setBusy(false);
+            if (scope != doc.identityScope || isRecording() || engine.recording.active()) {
+                importStatus("Resynthesis discarded: project or recording state changed.", {}); return;
+            }
+            const auto& rack = doc.channelRack;
+            if (!rack.validChannel(channel) || !(rack.info[static_cast<std::size_t>(channel)] == info) || rackRangeAsset(info) != asset) {
+                importStatus("Resynthesis discarded: the channel changed.", {}); return;
+            }
+            if (!analysis.found()) { importStatus("No clear pitch there: the channel is unchanged. Try another position.", {}); return; }
+            importStatus("Found a pitch of " + juce::String(analysis.fundamental, 1) + " Hz.", {});
+            found(analysis);
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(std::move(job));
+    return true;
+}
+
 bool ProjectController::applyRackChannelCommand(const rack_channel::Edit& e) {
     if (rackSliceRefusal(e).isNotEmpty()) return false;
     if (busy || rack_channel::apply(doc, e).isNotEmpty()) return false;

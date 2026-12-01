@@ -1957,6 +1957,26 @@ static void zoneEditorChecks() {
         grid.runChannelCommand(0, softCloud);
         require(!rig.rack().channels[0].granular.on, "an old menu command cannot apply a preset without a sample");
     }
+    // Resynthesis (T2-01): measured first (on a worker), then turned on and off from the menu, one Undo step each.
+    {
+        const auto resynthesis = [&] { return rig.rack().channels[1].resynthesis; };
+        const auto unmeasured = entries(grid.channelMenu(1));   // kept: entry() points into it
+        const auto* toggle = entry(unmeasured, ChannelRackGrid::cmdResynth);
+        require(toggle != nullptr && !toggle->enabled && !toggle->ticked, "before it is measured, resynthesis cannot be turned on");
+        require(entry(entries(grid.channelMenu(1)), ChannelRackGrid::resynthMeasure + 5)->enabled, "a sample channel can be measured");
+        require(!entry(entries(grid.channelMenu(0)), ChannelRackGrid::resynthMeasure + 5)->enabled, "a channel without a sample file cannot");
+        alien::resynthesis::Analysis found; found.fundamental = 110.0; found.partials[0] = 0.5f;
+        require(rack_cmd::CommandEngine(c).execute(rack_cmd::resynthesisOf(1, 0.5, found)).changed && resynthesis().on, "a measurement turns it on");
+        const auto measured = entries(grid.channelMenu(1));
+        const auto* on = entry(measured, ChannelRackGrid::cmdResynth);
+        require(on && on->enabled && on->ticked && on->text.contains("110.0 Hz") && entry(entries(grid.channelMenu(1)), ChannelRackGrid::resynthMeasure + 5)->ticked,
+                "the menu shows it on, with its pitch and where it was measured");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdResynth);
+        require(!resynthesis().on && resynthesis().fundamental() == 110.0f && c.undoLabel() == "Change resynthesis", "Play as resynthesis turns it off, keeping the measurement");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdResynth);
+        require(resynthesis().on, "and on again without measuring");
+        require(c.undo() && c.undo() && c.undo() && !resynthesis().measured(), "each step is undone on its own");
+    }
     // Layer channels (T2-02): ticking channels in the Layer menu makes this channel play them, one Undo step each.
     {
         grid.runChannelCommand(0, ChannelRackGrid::layerBase + 1);

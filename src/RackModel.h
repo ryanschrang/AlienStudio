@@ -169,6 +169,51 @@ struct Granular {
     }
 };
 
+// Resynthesis of a sample channel (T2-01, format 46): the sample's pitch around `position` (0 its start, 1 its end) and
+// the amplitude of each of its first 32 harmonics, measured once (Resynthesis.h) and saved, so the channel plays that
+// sound as a sum of sine waves at any note for as long as the note is held. `fundamental` is 0 until it is measured.
+// It plays from the channel's base note on every key, key zones aside. Off, the channel plays its sample.
+// The measurement is held once, immutable, and shared by every copy of the channel (projects, Undo states and
+// engine snapshots are copied often, and 64 channels of 32 partials inline would make each copy 8 KB larger); it is
+// compared by content. The audio thread only reads it.
+struct Resynthesis {
+    static constexpr int maxPartials = 32;
+    static constexpr float minFundamental = 20.0f, maxFundamental = 5000.0f;
+    struct Measurement {
+        float position{0.0f}, fundamental{0.0f};
+        std::array<float, maxPartials> partials{};
+        bool operator==(const Measurement&) const = default;
+    };
+    bool on{false};
+    std::shared_ptr<const Measurement> measurement;   // null until measured (or when all zero)
+
+    // A resynthesis with this measurement; an all-zero one is held as none, so it equals the default.
+    static Resynthesis of(bool on, const Measurement& m) {
+        Resynthesis r; r.on = on;
+        if (!(m == Measurement{})) r.measurement = std::make_shared<const Measurement>(m);
+        return r;
+    }
+    float position() const noexcept { return measurement ? measurement->position : 0.0f; }
+    float fundamental() const noexcept { return measurement ? measurement->fundamental : 0.0f; }
+    float partial(int k) const noexcept {
+        return measurement && k >= 0 && k < maxPartials ? measurement->partials[static_cast<std::size_t>(k)] : 0.0f;
+    }
+    bool operator==(const Resynthesis& o) const noexcept {
+        return on == o.on && (measurement == o.measurement || (measurement && o.measurement && *measurement == *o.measurement));
+    }
+    bool isDefault() const noexcept { return *this == Resynthesis{}; }
+    bool measured() const noexcept { return fundamental() > 0.0f; }
+    bool valid() const noexcept {
+        if (measurement) {
+            const auto& m = *measurement;
+            if (!std::isfinite(m.position) || m.position < 0.0f || m.position > 1.0f || !std::isfinite(m.fundamental)) return false;
+            if (m.fundamental != 0.0f && (m.fundamental < minFundamental || m.fundamental > maxFundamental)) return false;
+            for (const float a : m.partials) if (!std::isfinite(a) || a < 0.0f || a > 1.0f) return false;
+        }
+        return !on || measured();
+    }
+};
+
 struct Channel {
     float volume{defaultChannelVolume};  // 0..1
     float pan{0.0f};                     // -1..1
@@ -178,6 +223,7 @@ struct Channel {
     int instrumentPreset{-1}; // -1: sample, otherwise an index in alien::presets
     bool plugin{false};       // a VST3 instrument (T1-09) plays this channel; ChannelInfo says which
     Granular granular;        // a sample channel's granular playback (T2-01); off by default
+    Resynthesis resynthesis;  // a sample channel's resynthesis (T2-01); off by default, and never with granular
     bool isSynth() const noexcept { return instrumentPreset >= 0; }
     // Plays notes rather than a sample: the built-in synth or a plugin instrument.
     bool isInstrument() const noexcept { return isSynth() || plugin; }
@@ -187,7 +233,8 @@ struct Channel {
             && std::isfinite(pan) && pan >= -1.0f && pan <= 1.0f
             && output >= masterOutput && output <= maxOutputTrack && chokeGroup <= maxChokeGroup
             && instrumentPreset >= -1 && instrumentPreset < alien::presetCount && !(plugin && instrumentPreset >= 0)
-            && granular.valid() && !(granular.on && isInstrument());
+            && granular.valid() && !(granular.on && isInstrument())
+            && resynthesis.valid() && !(resynthesis.on && (isInstrument() || granular.on));
     }
 };
 
@@ -627,6 +674,7 @@ struct Project {
         clearPlugin(c);
         info[c].sample = std::move(sample);
         info[c].sliceStart = info[c].sliceEnd = 0;   // a new sound is played whole
+        channels[c].resynthesis = {};                 // and the old sound's measurement no longer describes it
         info[c].zones.reset();
         return true;
     }
@@ -677,7 +725,7 @@ struct Project {
         const auto c = static_cast<std::size_t>(index);
         if (channels[c].instrumentPreset == preset && info[c].sample.empty()) return false;
         clearPlugin(c);
-        channels[c].instrumentPreset = preset; channels[c].granular.on = false; info[c].sample.clear();
+        channels[c].instrumentPreset = preset; channels[c].granular.on = false; channels[c].resynthesis.on = false; info[c].sample.clear();
         info[c].sliceStart = info[c].sliceEnd = 0; info[c].zones.reset();   // an instrument has no sample to cut
         return true;
     }
@@ -687,7 +735,7 @@ struct Project {
     bool setPlugin(int index, std::string description, std::uint64_t instance) {
         if (!validChannel(index) || description.empty() || description.size() > maxPluginDescriptionBytes || instance == 0) return false;
         const auto c = static_cast<std::size_t>(index);
-        channels[c].instrumentPreset = -1; channels[c].plugin = true; channels[c].granular.on = false;
+        channels[c].instrumentPreset = -1; channels[c].plugin = true; channels[c].granular.on = false; channels[c].resynthesis.on = false;
         info[c].sample.clear();
         info[c].sliceStart = info[c].sliceEnd = 0; info[c].zones.reset();
         info[c].plugin = std::make_shared<const ChannelInfo::Plugin>(ChannelInfo::Plugin{std::move(description), {}, instance});

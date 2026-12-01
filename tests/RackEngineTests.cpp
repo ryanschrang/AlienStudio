@@ -3,6 +3,7 @@
 #include "RackEngine.h"
 #include "DrumSampler.h"
 #include "RackModel.h"
+#include "Resynthesis.h"
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -804,6 +805,100 @@ static void granularTests() {
     }
 }
 
+// Resynthesis (T2-01): the analysis finds a sample's pitch and harmonic levels; the player sums sines at the note's
+// pitch while it is held, from any key, without allocating.
+static void resynthesisTests() {
+    constexpr double twoPi = 6.283185307179586;
+    const auto tone = makeClip(48000, 48000.0, [&](std::size_t i) {
+        const double t = static_cast<double>(i) / 48000.0;
+        return static_cast<float>(0.5 * std::sin(twoPi * 220.0 * t) + 0.25 * std::sin(twoPi * 440.0 * t + 1.0) + 0.1 * std::sin(twoPi * 660.0 * t + 2.0));
+    });
+    {
+        const auto found = alien::resynthesis::analyse(*tone, 0.5);
+        check(found.found() && std::abs(found.fundamental - 220.0) < 0.5, "the analysis finds a 220 Hz pitch");
+        near(found.partials[0], 0.5, 0.01, "the first harmonic's level");
+        near(found.partials[1], 0.25, 0.01, "the second harmonic's level");
+        near(found.partials[2], 0.1, 0.01, "the third harmonic's level");
+        near(found.partials[3], 0.0, 0.01, "an absent harmonic is near silent");
+        const auto stereo = makeClip(48000, 48000.0, [](std::size_t i) { return static_cast<float>(0.4 * std::sin(twoPi * 110.0 * static_cast<double>(i) / 48000.0)); },
+                                     [](std::size_t i) { return static_cast<float>(0.4 * std::sin(twoPi * 110.0 * static_cast<double>(i) / 48000.0)); });
+        const auto low = alien::resynthesis::analyse(*stereo, 0.2);
+        check(low.found() && std::abs(low.fundamental - 110.0) < 0.3 && std::abs(low.partials[0] - 0.4f) < 0.01f, "a stereo sample is measured from both sides");
+        check(!alien::resynthesis::analyse(*dc(48000, 48000.0, 0.0f), 0.5).found(), "silence has no pitch");
+        std::mt19937 noise(7); std::uniform_real_distribution<float> spread(-0.5f, 0.5f);
+        const auto hiss = makeClip(48000, 48000.0, [&](std::size_t) { return spread(noise); });
+        check(!alien::resynthesis::analyse(*hiss, 0.5).found(), "noise has no clear pitch");
+        check(!alien::resynthesis::analyse(*dc(500, 48000.0, 0.5f), 0.5).found(), "a sample too short to measure finds nothing");
+    }
+    const auto play = [&](const Resynthesis& r, int pitch, int samples) {
+        auto rig = std::make_unique<Rig>();
+        rig->setClip(0, tone);
+        auto channel = rig->project.channels[0]; channel.resynthesis = r;
+        check(rig->project.setChannel(0, channel), "the channel takes the resynthesis");
+        rig->on(0, 0);
+        rig->project.setStepField(rig->project.selectedPattern, 0, 0, StepField::pitch, pitch);
+        rig->run(samples, true);
+        return rig;
+    };
+    // Crossings upward through zero in [from, to): a pure tone's frequency.
+    const auto rises = [](const std::vector<float>& x, std::size_t from, std::size_t to) {
+        int n = 0; for (std::size_t i = from + 1; i < to; ++i) if (x[i - 1] < 0.0f && x[i] >= 0.0f) ++n; return n;
+    };
+    const auto measured = [](float fundamental, float first, float rest) {
+        Resynthesis::Measurement m; m.position = 0.5f; m.fundamental = fundamental; m.partials.fill(rest); m.partials[0] = first;
+        return Resynthesis::of(true, m);
+    };
+    const Resynthesis sine = measured(480.0f, 0.5f, 0.0f);
+    {
+        const auto rig = play(sine, 0, 24000);
+        near(peakOf(rig->master(), 1000, 5000), 0.5 * kCenter, 0.01, "one partial plays at its measured level");
+        check(rises(rig->master(), 1000, 5800) == 48, "at the measured pitch on the base key (480 Hz: 48 cycles in 0.1 s)");
+        near(rig->master()[0], 0.0, 1e-3, "it starts from silence");
+        check(peakOf(rig->master(), 1, 24) < 0.5 * kCenter * 0.3, "and fades in over 2 ms, so it does not click");
+        near(peakOf(rig->master(), 12000, 24000), 0.0, 1e-3, "the note's end releases it");
+    }
+    {
+        const auto rig = play(sine, 12, 6000);
+        const int cycles = rises(rig->master(), 1000, 5800);
+        check(cycles >= 95 && cycles <= 97, "an octave up plays twice the pitch (960 Hz: 96 cycles in 0.1 s)");
+    }
+    {
+        const Resynthesis high = measured(5000.0f, 0.02f, 0.02f);
+        const auto rig = play(high, 0, 6000);
+        const double peak = peakOf(rig->master(), 0, 6000);
+        check(std::isfinite(peak) && peak > 0.0 && peak <= 4 * 0.02 * kCenter + 1e-3, "harmonics past 0.45 of the rate are left out (4 of 32 play)");
+    }
+    {
+        Resynthesis off = sine; off.on = false;
+        const auto rig = play(off, 0, 6000);
+        check(peakOf(rig->master(), 1000, 5000) > 0.3 * kCenter && rises(rig->master(), 1000, 5800) < 30, "off, the channel plays its 220 Hz sample as before");
+    }
+    {   // Every step, full partials, through many blocks: nothing is allocated.
+        const Resynthesis full = measured(100.0f, 0.02f, 0.02f);
+        Rig rig; rig.setClip(0, tone);
+        auto channel = rig.project.channels[0]; channel.resynthesis = full; rig.project.setChannel(0, channel);
+        for (int s = 0; s < 16; ++s) rig.on(0, s);
+        rig.publish();
+        std::array<std::vector<float>, RackPlayer::busCount> bl, br; std::array<float*, RackPlayer::busCount> pl{}, pr{};
+        for (std::size_t b = 0; b < bl.size(); ++b) { bl[b].assign(512, 0.0f); br[b].assign(512, 0.0f); pl[b] = bl[b].data(); pr[b] = br[b].data(); }
+        const auto before = allocations;
+        double peak = 0;
+        for (int block = 0; block < 400; ++block) {
+            rig.player.process(*rig.snap, rig.clips, true, 120.0, 4, 512, pl.data(), pr.data());
+            for (int i = 0; i < 512; ++i) peak = std::max(peak, static_cast<double>(std::abs(bl[RackPlayer::masterBus][static_cast<std::size_t>(i)])));
+            for (std::size_t b = 0; b < bl.size(); ++b) { std::fill(bl[b].begin(), bl[b].end(), 0.0f); std::fill(br[b].begin(), br[b].end(), 0.0f); }   // the player adds
+        }
+        const auto made = allocations - before;
+        check(made == 0, "resynthesis playback makes no heap allocations");
+        check(std::isfinite(peak) && peak < 32 * 0.02 * 2 + 0.01, "200 000 samples later the partials have kept their level");
+    }
+    {   // A granular channel cannot also resynthesize.
+        Project project = Project::createDefault();
+        auto channel = project.channels[0]; channel.resynthesis = sine; channel.granular.on = true;
+        check(!project.setChannel(0, channel), "granular and resynthesis together are refused");
+    }
+}
+
 // A layer channel (T2-02) plays its member channels, each with its own sound and level, and makes no sound itself.
 static void layerTests() {
     Rig rig;
@@ -1063,6 +1158,7 @@ int main() {
     sliceTests();
     keyZoneTests();
     granularTests();
+    resynthesisTests();
     layerTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     std::puts("PASS: channel rack engine (clock, swing, voices, pitch, pan, probability, gate, nudge, ratchets, choke, routing)");

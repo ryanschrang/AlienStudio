@@ -12,7 +12,7 @@
 // mixing them. The controller and command Preview share them, so what Preview predicts is
 // what the live edit does. They never touch a plugin; the host rebuilds after the commit.
 namespace alien::rack_channel {
-enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular, layers };
+enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular, layers, resynthesis };
 struct Edit {
     Kind kind{Kind::remove};
     int channel{-1};
@@ -28,6 +28,8 @@ struct Edit {
     int low{}, high{}, root{};          // zone: its new keys and root
     std::int64_t frameStart{-1}, frameEnd{-1};   // zone: its new source frames (end exclusive; {0, 0} the whole file), or -1 to keep them
     rack::Granular granular;            // granular (T2-01): the channel's new granular settings
+    rack::Resynthesis resynthesis;      // resynthesis (T2-01): the channel's new resynthesis
+    bool partialsFit{true};             // resynthesis: false when more partials were given than a channel holds
     std::vector<int> members;           // layers (T2-02): the rows the layer channel plays; none makes it ordinary again
 };
 
@@ -187,7 +189,9 @@ inline bool editRack(rack::Project& p, const Edit& e) {
     case Kind::solo: return with([&](rack::Channel& c) { c.solo = e.on; });
     case Kind::output: return with([&](rack::Channel& c) { c.output = static_cast<std::int8_t>(e.value); });
     case Kind::choke: return with([&](rack::Channel& c) { c.chokeGroup = static_cast<std::uint8_t>(e.value); });
-    case Kind::granular: return with([&](rack::Channel& c) { c.granular = e.granular; });
+    // Granular and resynthesis are two ways to play the sample: turning one on turns the other off.
+    case Kind::granular: return with([&](rack::Channel& c) { c.granular = e.granular; if (e.granular.on) c.resynthesis.on = false; });
+    case Kind::resynthesis: return with([&](rack::Channel& c) { c.resynthesis = e.resynthesis; if (e.resynthesis.on) c.granular.on = false; });
     case Kind::layers: return p.setLayers(e.channel, e.members);
     case Kind::sound: {
         const auto id = e.text.toStdString();
@@ -286,6 +290,19 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return "Grains come 1 to 100 times a second.";
         if (!std::isfinite(g.spray) || g.spray < 0 || g.spray > 1) return "Spray runs from 0 to 1 of the sample.";
         if (g.on && p.channels[static_cast<std::size_t>(e.channel)].isInstrument()) return "Granular plays a sample: this channel plays an instrument.";
+        break;
+    }
+    case Kind::resynthesis: {
+        const auto& r = e.resynthesis;
+        if (!e.partialsFit) return "A resynthesis has at most " + juce::String(rack::Resynthesis::maxPartials) + " partials.";
+        const float position = r.position(), fundamental = r.fundamental();
+        if (!std::isfinite(position) || position < 0 || position > 1) return "A resynthesis position runs from 0 (the sample's start) to 1 (its end).";
+        if (!std::isfinite(fundamental) || (fundamental != 0 && (fundamental < rack::Resynthesis::minFundamental || fundamental > rack::Resynthesis::maxFundamental)))
+            return "A resynthesis pitch is from 20 to 5000 Hz.";
+        for (int k = 0; k < rack::Resynthesis::maxPartials; ++k)
+            if (const float a = r.partial(k); !std::isfinite(a) || a < 0 || a > 1) return "A partial's level runs from 0 to 1.";
+        if (r.on && !r.measured()) return "Measure the sample's pitch before playing its resynthesis.";
+        if (r.on && p.channels[static_cast<std::size_t>(e.channel)].isInstrument()) return "Resynthesis plays a sample: this channel plays an instrument.";
         break;
     }
     case Kind::sound:
