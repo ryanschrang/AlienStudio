@@ -319,8 +319,20 @@ int main() {
               && chooser->getItemText(0).contains("-14 LUFS"), "Master FX offers the assistant's targets, the balanced one first");
         chooser->setSelectedId(3, juce::dontSendNotification);
         check(masterPanel.masteringAnalysisTarget().lufs == -10.0, "the chosen target is what the assistant uses");
+        // Compare without FX (T2-03): on Master FX, a toggle that reports its state and shows the level change.
+        {
+            auto& compare = masterPanel.compareMasterButton();
+            bool comparing = false; masterPanel.onCompareMaster = [&](bool on) { comparing = on; };
+            check(compare.isVisible() && compare.getWidth() > 0 && compare.getButtonText() == "Compare without FX", "Master FX offers Compare without FX");
+            compare.triggerClick(); juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+            check(comparing && compare.getToggleState(), "clicking it compares");
+            masterPanel.setCompareMaster(true, -4.5f);
+            check(compare.getButtonText() == "Comparing (-4.5 dB)", "and it shows the level change: " + compare.getButtonText());
+            masterPanel.setCompareMaster(false, 0.0f);
+            check(!compare.getToggleState() && compare.getButtonText() == "Compare without FX", "and its end");
+        }
         destination->setSelectedId(maxSessionTracks + 2, juce::dontSendNotification); destination->onChange();
-        check(chain != nullptr && !chain->isVisible() && !chooser->isVisible(), "a return's rack does not offer it");
+        check(chain != nullptr && !chain->isVisible() && !chooser->isVisible() && !masterPanel.compareMasterButton().isVisible(), "a return's rack does not offer it");
     }
     PluginPanel panel; panel.setSize(900, 400);
     auto boxes = combos(panel);

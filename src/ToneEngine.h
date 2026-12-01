@@ -6,6 +6,7 @@
 #include "FactoryPresetPreview.h"
 #include "SamplePreview.h"
 #include "LiveLoudness.h"
+#include "MasterCompare.h"
 #include "SpectrumAnalyser.h"
 #include "StereoMeter.h"
 #include "ReferenceTrack.h"
@@ -161,6 +162,7 @@ public:
     // T2-03: the loudness of what the Master output plays (after the master volume, before the output's safety
     // limiter), measured in the callback with fixed storage; paused while the reference is heard, so it is the mix's. The interface reads it and may ask for a reset.
     alien::LiveLoudness masterLoudness;
+    alien::MasterCompare masterCompare;   // T2-03: hear the mix before Master FX at the loudness after them
     // T2-03: what the Master output plays (the mix or the reference), for the spectrum display. Fixed ring.
     alien::spectrum::Tap masterSpectrum;
     alien::StereoMeter masterStereo;   // T2-03: correlation, width and balance of what the Master output plays
@@ -323,7 +325,7 @@ public:
         stopClipPlayers();
         audioClipMode.fill(false);
         synth.prepare(sampleRate);
-        factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate); masterLoudness.prepare(sampleRate); masterStereo.prepare(sampleRate);
+        factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate); masterLoudness.prepare(sampleRate); masterCompare.prepare(sampleRate); masterStereo.prepare(sampleRate);
         for (auto& voice : trackSynths) voice.prepare(sampleRate);
         for (auto& sampler : drumSamplers) sampler.prepare(sampleRate);
         rackPlayer.prepare(sampleRate); rackStep.store(-1);
@@ -876,6 +878,7 @@ private:
             }
         for (std::size_t k = 0; k < static_cast<std::size_t>(alien::maxReturns); ++k) returns[k].peak.store(returnPeaks[k], std::memory_order_relaxed);
         if (stemCapture) stemCapture->alignDry(samples,plugins->busLatency(),plugins->returnLatency());
+        masterCompare.capture(plugins->master.getReadPointer(0), plugins->master.getReadPointer(1), samples);
         plugins->processMaster(samples);
         const float masterTarget = alien::sanitizedMasterGain(masterControls.gain.load(std::memory_order_relaxed));
         float masterPeak = 0.0f;
@@ -894,13 +897,18 @@ private:
                 : samplePreview.nextSample();
             // The reference advances every sample, heard or not, so switching to it lands on the same moment.
             const auto reference = referencePlayer.next();
-            const float mixLeft = hearReference ? reference[0] : plugins->master.getSample(0,i);
-            const float mixRight = hearReference ? reference[1] : plugins->master.getSample(1,i);
-            const float left = mixLeft * masterRamp + preview + sampleAudition[0] * masterRamp, right = mixRight * masterRamp + preview + sampleAudition[1] * masterRamp;
+            const float afterLeft = plugins->master.getSample(0,i), afterRight = plugins->master.getSample(1,i);
+            // While comparing, the mix before Master FX at matched loudness is heard (MasterCompare).
+            const auto compared = masterCompare.heard(i, afterLeft, afterRight, masterRamp);
+            const float mixLeft = hearReference ? reference[0] : compared[0];
+            const float mixRight = hearReference ? reference[1] : compared[1];
+            const float extraLeft = preview + sampleAudition[0] * masterRamp, extraRight = preview + sampleAudition[1] * masterRamp;
+            const float left = mixLeft * masterRamp + extraLeft, right = mixRight * masterRamp + extraRight;
             if (std::isfinite(left) && std::isfinite(right)) {
                 masterPeak = std::max(masterPeak, std::max(std::abs(left), std::abs(right)));
-                // While the reference is heard, the meter pauses, so it keeps measuring the mix alone.
-                if (!hearReference) masterLoudness.push(left, right);
+                // While the reference is heard, the meter pauses, so it keeps measuring the mix alone. It measures the
+                // mix after Master FX even while the mix before them is compared.
+                if (!hearReference) masterLoudness.push(afterLeft * masterRamp + extraLeft, afterRight * masterRamp + extraRight);
                 masterSpectrum.push(left, right);
                 masterStereo.push(left, right);
             }
