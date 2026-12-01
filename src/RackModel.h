@@ -169,6 +169,27 @@ struct Granular {
     }
 };
 
+// Resynthesis of a sample channel (T2-01, format 46): the sample's pitch around `position` (0 its start, 1 its end) and
+// the amplitude of each of its first 32 harmonics, measured once (Resynthesis.h) and saved, so the channel plays that
+// sound as a sum of sine waves at any note for as long as the note is held. `fundamental` is 0 until it is measured.
+// It plays from the channel's base note on every key, key zones aside. Off, the channel plays its sample.
+struct Resynthesis {
+    static constexpr int maxPartials = 32;
+    static constexpr float minFundamental = 20.0f, maxFundamental = 5000.0f;
+    bool on{false};
+    float position{0.0f}, fundamental{0.0f};
+    std::array<float, maxPartials> partials{};
+    bool operator==(const Resynthesis&) const = default;
+    bool isDefault() const noexcept { return *this == Resynthesis{}; }
+    bool measured() const noexcept { return fundamental > 0.0f; }
+    bool valid() const noexcept {
+        if (!std::isfinite(position) || position < 0.0f || position > 1.0f || !std::isfinite(fundamental)) return false;
+        if (fundamental != 0.0f && (fundamental < minFundamental || fundamental > maxFundamental)) return false;
+        for (const float a : partials) if (!std::isfinite(a) || a < 0.0f || a > 1.0f) return false;
+        return !on || measured();
+    }
+};
+
 struct Channel {
     float volume{defaultChannelVolume};  // 0..1
     float pan{0.0f};                     // -1..1
@@ -178,6 +199,7 @@ struct Channel {
     int instrumentPreset{-1}; // -1: sample, otherwise an index in alien::presets
     bool plugin{false};       // a VST3 instrument (T1-09) plays this channel; ChannelInfo says which
     Granular granular;        // a sample channel's granular playback (T2-01); off by default
+    Resynthesis resynthesis;  // a sample channel's resynthesis (T2-01); off by default, and never with granular
     bool isSynth() const noexcept { return instrumentPreset >= 0; }
     // Plays notes rather than a sample: the built-in synth or a plugin instrument.
     bool isInstrument() const noexcept { return isSynth() || plugin; }
@@ -187,7 +209,8 @@ struct Channel {
             && std::isfinite(pan) && pan >= -1.0f && pan <= 1.0f
             && output >= masterOutput && output <= maxOutputTrack && chokeGroup <= maxChokeGroup
             && instrumentPreset >= -1 && instrumentPreset < alien::presetCount && !(plugin && instrumentPreset >= 0)
-            && granular.valid() && !(granular.on && isInstrument());
+            && granular.valid() && !(granular.on && isInstrument())
+            && resynthesis.valid() && !(resynthesis.on && (isInstrument() || granular.on));
     }
 };
 
@@ -627,6 +650,7 @@ struct Project {
         clearPlugin(c);
         info[c].sample = std::move(sample);
         info[c].sliceStart = info[c].sliceEnd = 0;   // a new sound is played whole
+        channels[c].resynthesis = {};                 // and the old sound's measurement no longer describes it
         info[c].zones.reset();
         return true;
     }
@@ -677,7 +701,7 @@ struct Project {
         const auto c = static_cast<std::size_t>(index);
         if (channels[c].instrumentPreset == preset && info[c].sample.empty()) return false;
         clearPlugin(c);
-        channels[c].instrumentPreset = preset; channels[c].granular.on = false; info[c].sample.clear();
+        channels[c].instrumentPreset = preset; channels[c].granular.on = false; channels[c].resynthesis.on = false; info[c].sample.clear();
         info[c].sliceStart = info[c].sliceEnd = 0; info[c].zones.reset();   // an instrument has no sample to cut
         return true;
     }
@@ -687,7 +711,7 @@ struct Project {
     bool setPlugin(int index, std::string description, std::uint64_t instance) {
         if (!validChannel(index) || description.empty() || description.size() > maxPluginDescriptionBytes || instance == 0) return false;
         const auto c = static_cast<std::size_t>(index);
-        channels[c].instrumentPreset = -1; channels[c].plugin = true; channels[c].granular.on = false;
+        channels[c].instrumentPreset = -1; channels[c].plugin = true; channels[c].granular.on = false; channels[c].resynthesis.on = false;
         info[c].sample.clear();
         info[c].sliceStart = info[c].sliceEnd = 0; info[c].zones.reset();
         info[c].plugin = std::make_shared<const ChannelInfo::Plugin>(ChannelInfo::Plugin{std::move(description), {}, instance});

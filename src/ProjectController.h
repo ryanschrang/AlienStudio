@@ -1,6 +1,7 @@
 #pragma once
 #include <span>
 #include "ProjectDocument.h"
+#include "Resynthesis.h"
 #include "SceneCommands.h"
 #include "RecordedTakeCommands.h"
 #include "TrackStructureCommands.h"
@@ -592,6 +593,9 @@ public:
     // the recording state changed meanwhile; the status line says which.
     // `addsChannels` false is for slices that stay on the channel's keys: sixteen at most, whatever room the rack has.
     bool findRackAttacks(int channel, std::function<void(const std::vector<std::int64_t>&)> found, bool addsChannels = true);
+    // Measures a sample channel's pitch and harmonics at `position` (0-1) on a worker (T2-01 resynthesis); `found` runs
+    // later on the message thread with what was found, if the channel is still what was measured and a pitch was.
+    bool measureRackResynthesis(int channel, double position, std::function<void(const resynthesis::Analysis&)> found);
     bool applyRackChannelCommand(const rack_channel::Edit& e);
     // Live side of the rack step and pattern commands. CommandEngine owns the history entry.
     bool applyRackPatternCommand(const rack_pattern::Edit& e);

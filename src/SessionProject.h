@@ -26,7 +26,7 @@ namespace alien {
 // Version 1-3 projects always contained exactly this grid.
 inline constexpr int sessionProjectTrackCount = 4;
 inline constexpr int sessionProjectSceneCount = 4;
-inline constexpr int sessionProjectFormatVersion = 45;   // 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
+inline constexpr int sessionProjectFormatVersion = 46;   // 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
 
 // A group bus slot. Slots keep their index while other buses come and go, so a track's output
 // (TrackSettings::output) and the bus's FX rack never need renumbering.
@@ -1313,6 +1313,8 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
             if (layer.lowVelocity != 1 || layer.highVelocity != 127 || layer.transpose != 0) { error="Invalid plugin state"; return false; }
     }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
+    if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
+        if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }
     for (const auto& scene : parsed.clips) for (const auto& clip : scene)
         if (clip.rackClip != 0 && formatVersion < 26) { error = "Rack bindings require format 26."; return false; }
     // Older files promised at most one distinct rack source per scene. Format 28

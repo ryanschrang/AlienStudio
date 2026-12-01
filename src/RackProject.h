@@ -90,6 +90,16 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
             go->setProperty("spray", static_cast<double>(g.spray));
             channel->setProperty("granular", granular);
         }
+        // Resynthesis (format 46), written only when it differs from the default.
+        if (const auto& r = project.channels[i].resynthesis; !r.isDefault()) {
+            auto resynthesis = juce::var(new juce::DynamicObject()); auto* ro = resynthesis.getDynamicObject();
+            ro->setProperty("on", r.on); ro->setProperty("position", static_cast<double>(r.position));
+            ro->setProperty("fundamental", static_cast<double>(r.fundamental));
+            juce::Array<juce::var> partials;
+            for (const float a : r.partials) partials.add(static_cast<double>(a));
+            ro->setProperty("partials", partials);
+            channel->setProperty("resynthesis", resynthesis);
+        }
         // A plugin instrument (format 31), saved like a track's instrument.
         if (project.info[i].hasPlugin()) {
             PluginState plugin;
@@ -198,6 +208,22 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
                 return fail("A Channel Rack channel's granular settings are invalid.");
             g.on = static_cast<bool>(go->getProperty("on"));
             if (g.on && settings.isSynth()) return fail("A synth channel cannot also play granular.");
+        }
+        if (channel->hasProperty("resynthesis")) {   // format 46
+            const auto* ro = channel->getProperty("resynthesis").getDynamicObject();
+            auto& r = settings.resynthesis;
+            const auto* partials = ro != nullptr ? ro->getProperty("partials").getArray() : nullptr;
+            const auto fundamental = ro != nullptr ? ro->getProperty("fundamental") : juce::var{};
+            if (ro == nullptr || !ro->getProperty("on").isBool() || partials == nullptr || partials->size() > Resynthesis::maxPartials
+                || !detail::floatIn(ro->getProperty("position"), 0.0f, 1.0f, r.position)
+                || !detail::floatIn(fundamental, 0.0f, Resynthesis::maxFundamental, r.fundamental))
+                return fail("A Channel Rack channel's resynthesis is invalid.");
+            for (int k = 0; k < partials->size(); ++k)
+                if (!detail::floatIn(partials->getReference(k), 0.0f, 1.0f, r.partials[static_cast<std::size_t>(k)]))
+                    return fail("A Channel Rack channel's resynthesis is invalid.");
+            r.on = static_cast<bool>(ro->getProperty("on"));
+            if (!r.valid()) return fail("A Channel Rack channel's resynthesis is invalid.");
+            if (r.on && (settings.isSynth() || settings.granular.on)) return fail("A synth or granular channel cannot also play resynthesis.");
         }
         PluginState plugin;
         if (channel->hasProperty("plugin")) {
