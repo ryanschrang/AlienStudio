@@ -138,13 +138,16 @@ inline constexpr int maxLayerEffects = 4;
 // One more instrument on a track (instrument racks part 2, format 44): it plays the track's notes from lowKey to
 // highKey and is mixed in with the track's instrument at `gain`, before the track's FX. Its own effects (part 3) run
 // on it alone, in order, before it is mixed in; they take no sidechain key. It plays only notes struck from lowVelocity
-// to highVelocity (format 45), so layers can split a track by how hard it is played.
+// to highVelocity (format 45), so layers can split a track by how hard it is played, and plays each note `transpose`
+// semitones away (format 45; -24 to +24), for example an octave above the track's instrument.
 struct InstrumentLayer {
     PluginState instrument;
     int lowKey{0}, highKey{127};
     float gain{1.0f};
     std::vector<PluginState> effects;
     int lowVelocity{1}, highVelocity{127};
+    int transpose{0};
+    static constexpr int maxTranspose = 24;
     static constexpr float maxGain = 4.0f;   // +12 dB
     bool operator==(const InstrumentLayer&) const = default;
     bool plays(int key) const noexcept { return key >= lowKey && key <= highKey; }
@@ -157,7 +160,7 @@ struct InstrumentLayer {
         for (const auto& e : effects) if (!e.valid() || e.descriptionXml.isEmpty() || e.sidechain != -1) return false;
         return instrument.valid() && !instrument.descriptionXml.isEmpty() && instrument.sidechain == -1
             && lowKey >= 0 && highKey <= 127 && lowKey <= highKey && std::isfinite(gain) && gain >= 0.0f && gain <= maxGain
-            && lowVelocity >= 1 && highVelocity <= 127 && lowVelocity <= highVelocity;
+            && lowVelocity >= 1 && highVelocity <= 127 && lowVelocity <= highVelocity && transpose >= -maxTranspose && transpose <= maxTranspose;
     }
 };
 
@@ -246,6 +249,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
             if (l.lowVelocity != 1 || l.highVelocity != 127) {   // format 45: written only when not every velocity
                 lo->setProperty("velocityLow", l.lowVelocity); lo->setProperty("velocityHigh", l.highVelocity);
             }
+            if (l.transpose != 0) lo->setProperty("transpose", l.transpose);   // format 45
             if (!l.effects.empty()) {   // written only when the layer has effects of its own
                 juce::Array<juce::var> fx; for (const auto& e : l.effects) fx.add(pluginToVar(e));
                 lo->setProperty("effects", fx);
@@ -318,6 +322,11 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 const auto vl = lo->getProperty("velocityLow"), vh = lo->getProperty("velocityHigh");
                 if (!vl.isInt() || !vh.isInt()) return false;
                 layer.lowVelocity = static_cast<int>(vl); layer.highVelocity = static_cast<int>(vh);
+            }
+            if (lo->hasProperty("transpose")) {
+                const auto t = lo->getProperty("transpose");
+                if (!t.isInt()) return false;
+                layer.transpose = static_cast<int>(t);
             }
             if (lo->hasProperty("effects")) {
                 const auto* fx = lo->getProperty("effects").getArray();

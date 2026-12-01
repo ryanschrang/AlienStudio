@@ -3,6 +3,30 @@
 // in its key range, is mixed in at its level with the track's instrument, and waits with it for the slowest of them,
 // so they stay in time. A layer that fails goes silent on its own. No allocation in the callback.
 // Uses TestProcessor (PluginRuntimeTests.cpp): an instrument plays 0.2 * gain while a note is held.
+// An instrument that records the note numbers it is given, to check what a layer passes on.
+class NoteRecorder final : public juce::AudioProcessor {
+public:
+    NoteRecorder() : juce::AudioProcessor(BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo(), true)) {}
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer& midi) override {
+        b.clear();
+        for (const auto m : midi) {
+            const auto message = m.getMessage();
+            if (message.isNoteOn()) ons.push_back(message.getNoteNumber());
+            else if (message.isNoteOff()) offs.push_back(message.getNoteNumber());
+        }
+    }
+    const juce::String getName() const override { return "Note recorder"; }
+    bool acceptsMidi() const override { return true; } bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0; }
+    int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; } void changeProgramName(int, const juce::String&) override {}
+    bool hasEditor() const override { return false; } juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    void getStateInformation(juce::MemoryBlock&) override {} void setStateInformation(const void*, int) override {}
+    std::vector<int> ons, offs;
+};
+
 static void instrumentLayerRuntimeChecks() {
     using R = alien::PluginRuntime;
     const auto block = [](R& rt, int samples) { rt.begin(samples, 120, true, 0); };
@@ -59,6 +83,25 @@ static void instrumentLayerRuntimeChecks() {
         require(hard->active && std::abs(at(*rt, 8) - 0.2f) < 1e-6f, "a hard note plays it");
         block(*rt, 16); rt->note(0, 62, 0.0f, false); rt->instruments(16);
         require(!hard->active, "and its note-off ends it, whatever the release velocity");
+    }
+
+    // Transpose (format 45): an octave up. The key range is the key played; on and off move together; a note shifted
+    // past 127 is skipped both times.
+    {
+        auto rt = std::make_unique<R>();
+        auto& rack = rt->racks[0];
+        rack.layerCount = 1;
+        auto recorder = std::make_unique<NoteRecorder>(); auto* heard = recorder.get();
+        rack.layers[0].processor = std::move(recorder);
+        rack.layerSettings[0] = {0, 120, 1.0f, 1, 127, 12};
+        rt->prepare(48000);
+        heard->ons.reserve(8); heard->offs.reserve(8);
+        block(*rt, 16); rt->note(0, 60, 0.8f, true); rt->note(0, 118, 0.8f, true); rt->note(0, 125, 0.8f, true);
+        const auto before = allocations; rt->instruments(16);
+        require(allocations == before, "transposing allocates nothing");
+        block(*rt, 16); rt->note(0, 60, 0.0f, false); rt->note(0, 118, 0.0f, false); rt->note(0, 125, 0.0f, false); rt->instruments(16);
+        require(heard->ons == std::vector<int>{72} && heard->offs == std::vector<int>{72},
+                "60 plays as 72 and its note-off ends 72; 118 would pass 127 and 125 is outside the keys, so neither reaches the layer");
     }
 
     // A layer with no instrument: the built-in sound gives way to it, as it does to an instrument.

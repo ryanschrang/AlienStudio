@@ -171,7 +171,7 @@ public:
         pluginPanel.onAddLayer = [this](int choice) { addLayer(choice); };
         pluginPanel.onRemoveLayer = [this](int layer) { runPluginCommand(alien::command::RemoveInstrumentLayer{pluginTarget(), layer}); };
         pluginPanel.onLayerSettings = [this](int layer, const alien::PluginPanel::LayerEdit& e) {
-            runPluginCommand(alien::command::SetInstrumentLayer{pluginTarget(), layer, e.lowKey, e.highKey, e.gain, e.lowVelocity, e.highVelocity});
+            runPluginCommand(alien::command::SetInstrumentLayer{pluginTarget(), layer, e.lowKey, e.highKey, e.gain, e.lowVelocity, e.highVelocity, e.transpose});
         };
         pluginPanel.onAddLayerEffect = [this](int layer, int choice) { addLayerEffect(layer, choice); };
         pluginPanel.onRemoveLayerEffect = [this](int layer, int effect) {

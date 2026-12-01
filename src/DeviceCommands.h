@@ -23,6 +23,7 @@ struct Edit {
     int lowKey{0}, highKey{127};  // addLayer, setLayer
     float gain{1.0f};             // addLayer, setLayer
     int lowVelocity{1}, highVelocity{127};   // addLayer, setLayer
+    int transpose{0};                        // addLayer, setLayer
 };
 inline bool layerKind(Kind k) noexcept {
     return k == Kind::addLayer || k == Kind::removeLayer || k == Kind::setLayer || k == Kind::addLayerEffect || k == Kind::removeLayerEffect;
@@ -71,9 +72,10 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             if (e.lowKey < 0 || e.highKey > 127 || e.lowKey > e.highKey) return "A layer plays a key range from 0 to 127, its lowest key first.";
             if (!std::isfinite(e.gain) || e.gain < 0.0f || e.gain > InstrumentLayer::maxGain) return "A layer's level is from 0 to 4 (+12 dB).";
             if (e.lowVelocity < 1 || e.highVelocity > 127 || e.lowVelocity > e.highVelocity) return "A layer plays velocities from 1 to 127, its lowest first.";
+            if (e.transpose < -InstrumentLayer::maxTranspose || e.transpose > InstrumentLayer::maxTranspose) return "A layer is transposed by -24 to +24 semitones.";
             if (e.kind == Kind::addLayer) {
                 const auto xml = e.device.descriptionXml.isEmpty() ? nullptr : juce::parseXML(e.device.descriptionXml);
-                if (xml == nullptr || !xml->hasTagName("PLUGIN") || !InstrumentLayer{e.device, e.lowKey, e.highKey, e.gain, {}, e.lowVelocity, e.highVelocity}.valid()) return "That is not a usable plugin description.";
+                if (xml == nullptr || !xml->hasTagName("PLUGIN") || !InstrumentLayer{e.device, e.lowKey, e.highKey, e.gain, {}, e.lowVelocity, e.highVelocity, e.transpose}.valid()) return "That is not a usable plugin description.";
                 if (!xml->getBoolAttribute("isInstrument")) return "A layer is an instrument; effects go in FX slots.";
                 if (layers >= maxInstrumentLayers) return "A track has at most " + juce::String(maxInstrumentLayers) + " instrument layers.";
                 return identityUsed(d, e.device.instanceId) ? "That device is already in the project." : juce::String{};
@@ -126,7 +128,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::bypass:
         (e.slot == instrumentSlot ? rack.instrument : rack.effects[static_cast<std::size_t>(e.slot)]).bypass = e.bypassed;
         break;
-    case Kind::addLayer: rack.layers.push_back({e.device, e.lowKey, e.highKey, e.gain, {}, e.lowVelocity, e.highVelocity}); break;
+    case Kind::addLayer: rack.layers.push_back({e.device, e.lowKey, e.highKey, e.gain, {}, e.lowVelocity, e.highVelocity, e.transpose}); break;
     case Kind::addLayerEffect: rack.layers[static_cast<std::size_t>(e.slot)].effects.push_back(e.device); break;
     case Kind::removeLayerEffect: {
         auto& fx = rack.layers[static_cast<std::size_t>(e.slot)].effects;
@@ -137,7 +139,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::setLayer: {
         auto& layer = rack.layers[static_cast<std::size_t>(e.slot)];
         layer.lowKey = e.lowKey; layer.highKey = e.highKey; layer.gain = e.gain;
-        layer.lowVelocity = e.lowVelocity; layer.highVelocity = e.highVelocity;
+        layer.lowVelocity = e.lowVelocity; layer.highVelocity = e.highVelocity; layer.transpose = e.transpose;
         break;
     }
     }

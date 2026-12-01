@@ -172,10 +172,11 @@ struct SetRackChannelGranular { int channel{-1}; bool on{}; double position{}, g
 struct SetRackChannelLayers { int channel{-1}; std::vector<int> members; };
 // A track's instrument layers (instrument racks part 2): up to three more instruments, each playing the track's notes
 // from `low` to `high` at `gain` (0 to 4), mixed with the track's instrument before its FX. A layer is numbered from 0.
-// A layer plays notes struck from velocityLow to velocityHigh (1 to 127; omitted, every velocity).
-struct AddInstrumentLayer { int track{-1}; PluginState device; int low{0}, high{127}; double gain{1.0}; int velocityLow{1}, velocityHigh{127}; };
+// A layer plays notes struck from velocityLow to velocityHigh (1 to 127; omitted, every velocity), `transpose`
+// semitones away (-24 to +24; omitted, 0).
+struct AddInstrumentLayer { int track{-1}; PluginState device; int low{0}, high{127}; double gain{1.0}; int velocityLow{1}, velocityHigh{127}, transpose{0}; };
 struct RemoveInstrumentLayer { int track{-1}, layer{-1}; };
-struct SetInstrumentLayer { int track{-1}, layer{-1}; int low{0}, high{127}; double gain{1.0}; int velocityLow{1}, velocityHigh{127}; };
+struct SetInstrumentLayer { int track{-1}, layer{-1}; int low{0}, high{127}; double gain{1.0}; int velocityLow{1}, velocityHigh{127}, transpose{0}; };
 // A layer's own FX (instrument racks part 3): up to four effects that run on that layer alone, in order, before it is
 // mixed in. Added at the end of the layer's chain; `effect` is numbered from 0.
 struct AddLayerEffect { int track{-1}, layer{-1}; PluginState device; };
@@ -419,10 +420,10 @@ inline std::optional<device_edit::Edit> deviceEdit(const Command& command) {
     if (const auto* c = std::get_if<MoveDevice>(&command)) return device_edit::Edit{Kind::move, c->stage, c->rack, c->slot, c->to};
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) return device_edit::Edit{Kind::bypass, c->stage, c->rack, c->slot, -1, c->bypassed};
     if (const auto* c = std::get_if<AddInstrumentLayer>(&command))
-        return device_edit::Edit{Kind::addLayer, RackStage::track, c->track, -1, -1, false, c->device, c->low, c->high, static_cast<float>(c->gain), c->velocityLow, c->velocityHigh};
+        return device_edit::Edit{Kind::addLayer, RackStage::track, c->track, -1, -1, false, c->device, c->low, c->high, static_cast<float>(c->gain), c->velocityLow, c->velocityHigh, c->transpose};
     if (const auto* c = std::get_if<RemoveInstrumentLayer>(&command)) return device_edit::Edit{Kind::removeLayer, RackStage::track, c->track, c->layer};
     if (const auto* c = std::get_if<SetInstrumentLayer>(&command))
-        return device_edit::Edit{Kind::setLayer, RackStage::track, c->track, c->layer, -1, false, {}, c->low, c->high, static_cast<float>(c->gain), c->velocityLow, c->velocityHigh};
+        return device_edit::Edit{Kind::setLayer, RackStage::track, c->track, c->layer, -1, false, {}, c->low, c->high, static_cast<float>(c->gain), c->velocityLow, c->velocityHigh, c->transpose};
     if (const auto* c = std::get_if<AddLayerEffect>(&command)) return device_edit::Edit{Kind::addLayerEffect, RackStage::track, c->track, c->layer, -1, false, c->device};
     if (const auto* c = std::get_if<RemoveLayerEffect>(&command)) return device_edit::Edit{Kind::removeLayerEffect, RackStage::track, c->track, c->layer, c->effect};
     return {};
@@ -1197,7 +1198,8 @@ inline juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<AddInstrumentLayer>(&command)) {
         object->setProperty("track", c->track); object->setProperty("description", c->device.descriptionXml);
         object->setProperty("low", c->low); object->setProperty("high", c->high); object->setProperty("gain", c->gain);
-        object->setProperty("velocityLow", c->velocityLow); object->setProperty("velocityHigh", c->velocityHigh); return result;
+        object->setProperty("velocityLow", c->velocityLow); object->setProperty("velocityHigh", c->velocityHigh);
+        object->setProperty("transpose", c->transpose); return result;
     }
     if (const auto* c = std::get_if<RemoveInstrumentLayer>(&command)) { object->setProperty("track", c->track); object->setProperty("layer", c->layer); return result; }
     if (const auto* c = std::get_if<AddLayerEffect>(&command)) {
@@ -1209,7 +1211,8 @@ inline juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetInstrumentLayer>(&command)) {
         object->setProperty("track", c->track); object->setProperty("layer", c->layer);
         object->setProperty("low", c->low); object->setProperty("high", c->high); object->setProperty("gain", c->gain);
-        object->setProperty("velocityLow", c->velocityLow); object->setProperty("velocityHigh", c->velocityHigh); return result;
+        object->setProperty("velocityLow", c->velocityLow); object->setProperty("velocityHigh", c->velocityHigh);
+        object->setProperty("transpose", c->transpose); return result;
     }
     if (const auto* c = std::get_if<SetRackChannelLayers>(&command)) {
         object->setProperty("channel", c->channel);
@@ -1585,8 +1588,8 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         juce::StringArray{"stage", "rack", "macro", "instance", "parameter", "from", "to"}, juce::StringArray{"stage", "rack", "macro", "instance", "parameter"},
         juce::StringArray{"channel", "zone", "low", "high", "root", "start", "end"}, juce::StringArray{"channel", "zone"}, juce::StringArray{"section", "start"}, juce::StringArray{}, juce::StringArray{"first", "second"}, juce::StringArray{},
         juce::StringArray{"channel", "on", "position", "grainMs", "density", "spray"}, juce::StringArray{"channel", "members"},
-        juce::StringArray{"track", "description", "low", "high", "gain", "velocityLow", "velocityHigh"}, juce::StringArray{"track", "layer"},
-        juce::StringArray{"track", "layer", "low", "high", "gain", "velocityLow", "velocityHigh"},
+        juce::StringArray{"track", "description", "low", "high", "gain", "velocityLow", "velocityHigh", "transpose"}, juce::StringArray{"track", "layer"},
+        juce::StringArray{"track", "layer", "low", "high", "gain", "velocityLow", "velocityHigh", "transpose"},
         juce::StringArray{"track", "layer", "description"}, juce::StringArray{"track", "layer", "effect"}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::names.size(), "every command lists its arguments");
@@ -1921,7 +1924,8 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
             const int low = integer("low"), high = integer("high"); const double gain = number("gain");
             const auto velocity = [&](const char* key, int fallback) { return object != nullptr && object->hasProperty(key) ? integer(key) : fallback; };
             const int velocityLow = velocity("velocityLow", 1), velocityHigh = velocity("velocityHigh", 127);
-            if (ok) command = AddInstrumentLayer{track, PluginState(description, {}), low, high, gain, velocityLow, velocityHigh};
+            const int transpose = velocity("transpose", 0);
+            if (ok) command = AddInstrumentLayer{track, PluginState(description, {}), low, high, gain, velocityLow, velocityHigh, transpose};
             break;
         }
         case 176: { const int track = integer("track"); command = RemoveInstrumentLayer{track, integer("layer")}; break; }
@@ -1929,7 +1933,8 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
             const int track = integer("track"), layer = integer("layer"), low = integer("low"), high = integer("high"); const double gain = number("gain");
             const auto velocity = [&](const char* key, int fallback) { return object != nullptr && object->hasProperty(key) ? integer(key) : fallback; };
             const int velocityLow = velocity("velocityLow", 1), velocityHigh = velocity("velocityHigh", 127);
-            command = SetInstrumentLayer{track, layer, low, high, gain, velocityLow, velocityHigh}; break;
+            const int transpose = velocity("transpose", 0);
+            command = SetInstrumentLayer{track, layer, low, high, gain, velocityLow, velocityHigh, transpose}; break;
         }
         case 178: {
             const int track = integer("track"), layer = integer("layer"); const auto description = text("description");

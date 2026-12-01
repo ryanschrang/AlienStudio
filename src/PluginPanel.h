@@ -162,7 +162,7 @@ public:
     std::function<void(int)> onAddLayer;
     std::function<void(int)> onRemoveLayer;
     // A layer's keys, level and velocities as the Layer keys dialog sets them.
-    struct LayerEdit { int lowKey{0}, highKey{127}; double gain{1.0}; int lowVelocity{1}, highVelocity{127}; bool operator==(const LayerEdit&) const = default; };
+    struct LayerEdit { int lowKey{0}, highKey{127}; double gain{1.0}; int lowVelocity{1}, highVelocity{127}, transpose{0}; bool operator==(const LayerEdit&) const = default; };
     std::function<void(int,const LayerEdit&)> onLayerSettings;
     // A layer's own FX (part 3): add the browser's choice to layer `l`; remove FX `e` of layer `l`.
     std::function<void(int,int)> onAddLayerEffect;
@@ -286,6 +286,7 @@ public:
             slot.addItem("Layer "+juce::String(static_cast<int>(l+1))+" (keys "+juce::MidiMessage::getMidiNoteName(layer.lowKey,true,true,3)+" to "
                          +juce::MidiMessage::getMidiNoteName(layer.highKey,true,true,3)
                          +(layer.lowVelocity!=1||layer.highVelocity!=127?", velocity "+juce::String(layer.lowVelocity)+" to "+juce::String(layer.highVelocity):juce::String())
+                         +(layer.transpose!=0?", "+(layer.transpose>0?juce::String("+"):juce::String())+juce::String(layer.transpose)+" st":juce::String())
                          +", level "+juce::String(juce::roundToInt(layer.gain*100.0f))+"%): "
                          +name(layer.instrument)+problem(where,layerSlot+static_cast<int>(l)),layerIdBase+static_cast<int>(l));
             for(std::size_t e=0;e<layer.effects.size();++e){
@@ -570,6 +571,7 @@ public:
             if(e.lowKey<0||e.highKey>127||e.lowKey>e.highKey){safe->setStatus("A layer plays MIDI notes 0 to 127, its lowest key first.");return;}
             if(e.lowVelocity<1||e.highVelocity>127||e.lowVelocity>e.highVelocity){safe->setStatus("A layer plays velocities 1 to 127, its lowest first.");return;}
             if(!(e.gain>=0.0&&e.gain<=InstrumentLayer::maxGain)){safe->setStatus("A layer's level is from 0 to 400%.");return;}
+            if(e.transpose<-InstrumentLayer::maxTranspose||e.transpose>InstrumentLayer::maxTranspose){safe->setStatus("A layer is transposed by -24 to +24 semitones.");return;}
             if(safe->onLayerSettings)safe->onLayerSettings(layer,e);
         };
         const auto& current=layers[static_cast<std::size_t>(layer)];
@@ -582,6 +584,7 @@ public:
         dialog->addTextEditor("velocityLow",juce::String(current.lowVelocity),"Lowest velocity");
         dialog->addTextEditor("velocityHigh",juce::String(current.highVelocity),"Highest velocity");
         dialog->addTextEditor("level",juce::String(juce::roundToInt(current.gain*100.0f)),"Level (%)");
+        dialog->addTextEditor("transpose",juce::String(current.transpose),"Transpose (semitones, -24 to +24)");
         dialog->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
         dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<juce::AlertWindow> window(dialog);
@@ -594,9 +597,13 @@ public:
             };
             int low=0,high=0,level=0,velocityLow=0,velocityHigh=0;
             if(!whole("low",low)||!whole("high",high)||!whole("level",level)||!whole("velocityLow",velocityLow)||!whole("velocityHigh",velocityHigh)){
-                apply({-1,-1,1.0,1,127});return;
+                apply({-1,-1,1.0,1,127,0});return;
             }
-            apply({low,high,level/100.0,velocityLow,velocityHigh});
+            // Transpose may be negative: an optional minus, then digits.
+            const auto shiftText=window->getTextEditorContents("transpose").trim();
+            const auto digits=shiftText.startsWithChar('-')||shiftText.startsWithChar('+')?shiftText.substring(1):shiftText;
+            if(digits.isEmpty()||!digits.containsOnly("0123456789")){apply({-1,-1,1.0,1,127,0});return;}
+            apply({low,high,level/100.0,velocityLow,velocityHigh,(shiftText.startsWithChar('-')?-1:1)*digits.getIntValue()});
         }),true);
     }
 private:

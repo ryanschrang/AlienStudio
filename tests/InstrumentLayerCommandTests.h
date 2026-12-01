@@ -99,16 +99,21 @@ static void instrumentLayerCommandChecks() {
         require(!backwards.ok && backwards.error.contains("velocities"), "backwards velocities are refused");
         const auto zero = commands.execute(cmd::SetInstrumentLayer{0, 0, 0, 127, 1.0, 0, 127});
         require(!zero.ok, "velocity 0 is a note-off, not a velocity a layer plays");
-        const auto parsed = cmd::parse("SetInstrumentLayer", cmd::arguments(cmd::SetInstrumentLayer{1, 2, 3, 4, 1.0, 20, 90}), error);
+        const auto parsed = cmd::parse("SetInstrumentLayer", cmd::arguments(cmd::SetInstrumentLayer{1, 2, 3, 4, 1.0, 20, 90, -12}), error);
         const auto* set = parsed ? std::get_if<cmd::SetInstrumentLayer>(&*parsed) : nullptr;
-        require(set && set->velocityLow == 20 && set->velocityHigh == 90, "velocities round-trip as arguments");
+        require(set && set->velocityLow == 20 && set->velocityHigh == 90 && set->transpose == -12, "velocities and transpose round-trip as arguments");
+        require(commands.execute(cmd::SetInstrumentLayer{0, 0, keep.lowKey, keep.highKey, keep.gain, 1, 127, 12}).changed && first.transpose == 12,
+                "a layer is transposed an octave up");
+        const auto tooFar = commands.execute(cmd::SetInstrumentLayer{0, 0, 0, 127, 1.0, 1, 127, 25});
+        require(!tooFar.ok && tooFar.error.contains("semitones") && first.transpose == 12, "more than two octaves is refused");
+        require(c.undo() && first.transpose == 0, "Undo restores the transpose");
         const auto plain = cmd::parse("SetInstrumentLayer", juce::JSON::parse("{\"track\":0,\"layer\":0,\"low\":0,\"high\":127,\"gain\":1}"), error);
         require(plain && std::get_if<cmd::SetInstrumentLayer>(&*plain)->velocityLow == 1 && std::get_if<cmd::SetInstrumentLayer>(&*plain)->velocityHigh == 127,
                 "without velocities a layer plays them all");
         alien::PluginRackState velocityRack = d.tracks[0].plugins, loaded;
-        velocityRack.layers[0].lowVelocity = 30; velocityRack.layers[0].highVelocity = 100;
-        require(alien::rackFromVar(alien::rackToVar(velocityRack), loaded) && loaded.layers[0].lowVelocity == 30 && loaded.layers[0].highVelocity == 100,
-                "a layer's velocities save and load");
+        velocityRack.layers[0].lowVelocity = 30; velocityRack.layers[0].highVelocity = 100; velocityRack.layers[0].transpose = -7;
+        require(alien::rackFromVar(alien::rackToVar(velocityRack), loaded) && loaded.layers[0].lowVelocity == 30 && loaded.layers[0].highVelocity == 100
+                && loaded.layers[0].transpose == -7, "a layer's velocities and transpose save and load");
         require(!alien::rackToVar(d.tracks[0].plugins).getDynamicObject()->getProperty("layers").getArray()->getReference(0).getDynamicObject()->hasProperty("velocityLow"),
                 "a layer that plays every velocity writes none");
     }
