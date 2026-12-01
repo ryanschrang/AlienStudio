@@ -268,7 +268,12 @@ public:
         addChildComponent(scaleSnap);
         scaleSnap.setButtonText("Snap note pitches");
         scaleSnap.setName("Snap piano roll notes to scale");
-        for (auto* control : std::initializer_list<juce::Component*> { &scaleRoot, &scaleType, &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale })
+        // INTEL-01: in a Song clip, new and moved notes can snap to the tones of the Song chord where they are.
+        addChildComponent(chordSnap);
+        chordSnap.setButtonText("Snap to Song chords");
+        chordSnap.setName("Snap piano roll notes to Song chords");
+        chordSnap.setTooltip("In a Song clip, new and moved notes land on the tones of the Song chord at their position (the scale snap, if on, where there is no chord).");
+        for (auto* control : std::initializer_list<juce::Component*> { &scaleRoot, &scaleType, &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale, &chordSnap })
             control->setWantsKeyboardFocus(true);
         scaleRoot.onChange = [this] { updateScaleSettings(); };
         scaleType.onChange = [this] { updateScaleSettings(); };
@@ -338,6 +343,7 @@ public:
     std::function<std::optional<timeline::SongChord>(std::int64_t, std::int64_t)> songChordAtCursor;
     void setSongChordAvailable(bool available) {
         songChordAvailable = available;
+        chordSnap.setEnabled(available);
         if (!available && useSongChord.getToggleState()) {
             useSongChord.setToggleState(false, juce::dontSendNotification);
             if (panelOpen && tools.getSelectedId() == 5) closeToolPanel();
@@ -443,6 +449,17 @@ public:
             else spans.push_back({step, step + 1, classes, chord->root});
         }
         return spans;
+    }
+    // INTEL-01: the pitch a note at `step` takes when Snap to Song chords is on and a Song chord is there (moving
+    // `direction`: +1 up, -1 down, 0 placing), or nothing so the scale snap (or no snap) applies.
+    std::optional<int> songChordPitch(int pitch, double step, int direction = 0) const {
+        if (!chordSnap.getToggleState() || !songChordAvailable || !songChordAtCursor) return std::nullopt;
+        const auto loop = static_cast<std::int64_t>(pattern.loopSteps) * PianoRollPattern::ticksPerStep;
+        const auto tick = static_cast<std::int64_t>(PianoRollPattern::toTicks(std::fmod(std::max(0.0, step), static_cast<double>(pattern.loopSteps))));
+        const auto chord = songChordAtCursor(tick, loop);
+        if (!chord) return std::nullopt;
+        const auto classes = music::chordClasses(chord->root, chord->quality);
+        return juce::jlimit(lowestPitch, highestPitch, music::nextIn(pitch, classes, direction));
     }
     // A key's and its row's place in the selected scale, shown when highlighting the scale or showing its rows.
     ScaleRole keyScale(int pitch) const {
@@ -700,6 +717,7 @@ public:
             scaleType.setBounds(238, 78, 170, 26);
             scaleHighlight.setBounds(424, 78, 140, 26);
             scaleSnap.setBounds(572, 78, 160, 26);
+            chordSnap.setBounds(740, 78, 170, 26);
             followProjectScale.setBounds(16, 113, 170, 26);
             useProjectScale.setBounds(194, 113, 170, 26);
             projectScaleSummary.setBounds(380, 113, juce::jmax(0, getWidth() - 580), 26);
@@ -966,7 +984,8 @@ public:
             beginEdit();
             setInsertionStep(snapStep(e.position.x, a));
             const auto clickedPitch = pitchAt(e.position.y, a);
-            const auto createdPitch = scaleSettings.snap ? snapPitchToScale(clickedPitch, scaleSettings) : clickedPitch;
+            const auto chordPitch = songChordPitch(clickedPitch, insertionStep);
+            const auto createdPitch = chordPitch ? *chordPitch : scaleSettings.snap ? snapPitchToScale(clickedPitch, scaleSettings) : clickedPitch;
             const auto created = pattern.add(createdPitch, insertionStep,
                                              rememberedLength > 0.0 ? rememberedLength : snapSteps(),
                                              rememberedVelocity, rememberedProbability);
@@ -1360,10 +1379,14 @@ private:
                 deltaTime = juce::jlimit(firstGrid, lastGrid, anchor->startStep + deltaTime) - anchor->startStep;
         }
         deltaPitch = juce::jlimit(minimumPitch, maximumPitch, deltaPitch);
-        if (scaleSettings.snap && deltaPitch != 0)
+        const bool chordSnapping = chordSnap.getToggleState() && songChordAvailable;
+        if ((scaleSettings.snap || chordSnapping) && deltaPitch != 0)
             if (const auto* anchor = original.find(activeId)) {
                 const auto target = juce::jlimit(lowestPitch, highestPitch, anchor->pitch + deltaPitch);
-                const auto snappedDelta = snapPitchToScale(target, scaleSettings, deltaPitch > 0 ? 1 : -1) - anchor->pitch;
+                const auto direction = deltaPitch > 0 ? 1 : -1;
+                const auto chordPitch = songChordPitch(target, anchor->startStep + deltaTime, direction);
+                const auto snapped = chordPitch ? *chordPitch : scaleSettings.snap ? snapPitchToScale(target, scaleSettings, direction) : target;
+                const auto snappedDelta = snapped - anchor->pitch;
                 deltaPitch = snappedDelta >= minimumPitch && snappedDelta <= maximumPitch ? snappedDelta : 0;
             }
         bool edited = false;
@@ -1657,6 +1680,8 @@ private:
         for (auto* control : std::initializer_list<juce::Component*> {
                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel, &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale, &projectScaleSummary })
             control->setVisible(tool == 6);
+        chordSnap.setVisible(tool == 6);
+        chordSnap.setEnabled(songChordAvailable);
         if (tool == 1) {
             descending.setButtonText("High to low");
             descending.setName("Strum from high pitch to low pitch");
@@ -1757,7 +1782,7 @@ private:
                                                                  &euclideanDegree, &euclideanOctave, &randomizeScale,
                                                                  &chordType, &chordTypeLabel, &previewChordButton, &useSongChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
-                                                                 &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale, &projectScaleSummary })
+                                                                 &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale, &projectScaleSummary, &chordSnap })
             child->setVisible(false);
         for (std::size_t i = 0; i < parameters.size(); ++i) {
             parameters[i].setVisible(false);
@@ -2073,7 +2098,7 @@ private:
     std::array<juce::Label, 3> parameterLabels;
     std::array<juce::Slider, 3> parameters;
     juce::Slider seed;
-    juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale;
+    juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap;
     bool songChordAvailable{};
     juce::ComboBox euclideanPitchMode, euclideanDegree;
     juce::Slider euclideanOctave;

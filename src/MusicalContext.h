@@ -75,6 +75,15 @@ inline int nearestIn(int pitch, std::uint16_t mask) noexcept {
     return pitch;
 }
 
+// The first pitch from `pitch` in `direction` (+1 up, -1 down) whose class is in `mask`, or the nearest either way when
+// there is none that way; `pitch` itself when it fits or the mask is empty. For moving notes: a drag up never lands lower.
+inline int nextIn(int pitch, std::uint16_t mask, int direction) noexcept {
+    if (pitch < 0 || pitch > 127 || (mask & allClasses) == 0 || direction == 0) return nearestIn(pitch, mask);
+    for (int candidate = pitch; candidate >= 0 && candidate <= 127 && std::abs(candidate - pitch) < 12; candidate += direction > 0 ? 1 : -1)
+        if ((mask >> (candidate % 12)) & 1u) return candidate;
+    return nearestIn(pitch, mask);
+}
+
 // Play in key: live notes snapped to the context. Off plays them as they are; scale snaps to the project scale; chord
 // snaps to the Song chord at the playhead (the scale where there is none).
 enum class KeyLock : int { off, scale, chord };
