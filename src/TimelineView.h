@@ -3256,6 +3256,11 @@ public:
         canvas.onFreezeTrack=[this](int track){if(onFreezeTrack)onFreezeTrack(track);};
         canvas.onUnfreezeTrack=[this](int track){if(onUnfreezeTrack)onUnfreezeTrack(track);};
         setName("Arrangement");
+        addAndMakeVisible(sectionsButton);
+        sectionsButton.setButtonText("Sections...");
+        sectionsButton.setName("Go to Song section");
+        sectionsButton.setTooltip("Jump to the start of a Song section");
+        sectionsButton.onClick = [this] { showSectionsMenu(); };
         addChildComponent(takesPanel);
         addAndMakeVisible(takesButton);
         takesButton.setButtonText("Takes"); takesButton.setName("Show recording takes");
@@ -3397,6 +3402,7 @@ public:
         automationButton.setBounds(helpRow.removeFromLeft(110)); helpRow.removeFromLeft(8);
         takesButton.setBounds(helpRow.removeFromLeft(68)); helpRow.removeFromLeft(8);
         clipsButton.setBounds(helpRow.removeFromRight(70)); helpRow.removeFromRight(8);
+        sectionsButton.setBounds(helpRow.removeFromRight(88)); helpRow.removeFromRight(8);
         help.setBounds(helpRow);
         if (takesPanel.isVisible()) takesPanel.setBounds(r.removeFromBottom(std::min(150, std::max(100, r.getHeight() / 3))));
         if (automationEditor.isVisible()) automationEditor.setBounds(r.removeFromBottom(std::min(180, std::max(80, r.getHeight() / 3))));
@@ -3409,6 +3415,37 @@ public:
     }
 
 private:
+    void showSectionsMenu() {
+        const auto& document = controller.document();
+        const auto& song = document.timeline;
+        if (song.sections.empty()) return;
+        const auto meter = song.meterMap();
+        juce::PopupMenu menu;
+        for (std::size_t i = 0; i < song.sections.size(); ++i) {
+            const auto& section = song.sections[i];
+            const int bar = meter.barAt(static_cast<double>(section.start)).index + 1;
+            menu.addItem(static_cast<int>(i) + 1, juce::String::fromUTF8(section.name.c_str()) + " (bar " + juce::String(bar) + ")",
+                         true, section.start <= canvas.cursorTick() && canvas.cursorTick() < section.end);
+        }
+        juce::Component::SafePointer<TimelineView> safe(this);
+        std::function<void(int)> done = [safe, scope = document.identityScope, sections = song.sections](int id) {
+            if (safe == nullptr || id <= 0 || static_cast<std::size_t>(id) > sections.size()) return;
+            const auto& current = safe->controller.document();
+            if (current.identityScope != scope) return;
+            const auto& expected = sections[static_cast<std::size_t>(id - 1)];
+            const auto* section = current.timeline.findSection(expected.id);
+            if (section == nullptr || *section != expected) return;
+            const auto start = section->start;
+            auto& canvas = safe->canvas;
+            canvas.setCursor(start);
+            const double tick = static_cast<double>(start);
+            if (tick < canvas.scrollTicks() || tick >= canvas.scrollTicks() + canvas.visibleTicks())
+                canvas.setScrollTicks(tick - canvas.visibleTicks() * 0.1);
+        };
+        if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sectionsButton), std::move(done));
+    }
+
     enum ExportId { exportSong = 1, exportLoop, exportStems, exportLoopStems };
     void showExportMenu() {
         const auto& t = controller.timeline();
@@ -3434,6 +3471,7 @@ private:
     }
     void updateControls() {
         const auto& t = controller.timeline();
+        sectionsButton.setEnabled(!t.sections.empty());
         loopButton.setToggleState(t.loopEnabled, juce::dontSendNotification);
         loopButton.setColour(juce::TextButton::buttonColourId, t.loopEnabled ? ui::colours::accent.withAlpha(0.35f) : ui::colours::control);
         const auto tick = canvas.cursorTick();
@@ -3469,7 +3507,7 @@ private:
     juce::ScrollBar hBar, vBar;
     TrackAutomationEditor automationEditor;
     RecordingTakesPanel takesPanel;
-    juce::TextButton automationButton, clipsButton, takesButton;
+    juce::TextButton automationButton, clipsButton, takesButton, sectionsButton;
     juce::Label snapLabel, lengthLabel, readout, help;
     juce::ComboBox snapBox;
     juce::TextButton zoomOutButton, zoomInButton, fitButton, loopButton, markerButton, placeButton, exportButton;
