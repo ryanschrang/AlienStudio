@@ -1966,7 +1966,7 @@ private:
                 else if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
             });
         } else if (hit.zone == Zone::chordStrip) {
-            enum { add = 8001, jump, loop, resize, remove, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300 };
+            enum { add = 8001, jump, loop, resize, remove, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findChord(hit.chord);
             const auto expected = found ? *found : timeline::SongChord{};
@@ -1988,6 +1988,7 @@ private:
                 menu.addSubMenu("Create MIDI clip on", destinations);
                 menu.addSubMenu("Create arpeggio MIDI on", styledDestinations(arpeggioBase));
                 menu.addSubMenu("Create descending arpeggio MIDI on", styledDestinations(descendingBase));
+                menu.addSubMenu("Create up-down arpeggio MIDI on", styledDestinations(upDownBase));
                 menu.addSubMenu("Create bass line MIDI on", styledDestinations(bassBase));
                 menu.addSubMenu("Create octave bass MIDI on", styledDestinations(octaveBassBase));
                 menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase));
@@ -2016,6 +2017,8 @@ private:
                     createHarmonicMidi({scope, tracks[id - arpeggioBase], expected, song_placement::HarmonicStyle::arpeggio});
                 else if (id >= descendingBase && id - descendingBase < static_cast<int>(tracks.size()))
                     createHarmonicMidi({scope, tracks[id - descendingBase], expected, song_placement::HarmonicStyle::descendingArpeggio});
+                else if (id >= upDownBase && id - upDownBase < static_cast<int>(tracks.size()))
+                    createHarmonicMidi({scope, tracks[id - upDownBase], expected, song_placement::HarmonicStyle::upDownArpeggio});
                 else if (id >= bassBase && id - bassBase < static_cast<int>(tracks.size()))
                     createHarmonicMidi({scope, tracks[id - bassBase], expected, song_placement::HarmonicStyle::bass});
                 else if (id >= octaveBassBase && id - octaveBassBase < static_cast<int>(tracks.size()))
@@ -2024,7 +2027,7 @@ private:
                     createHarmonicMidi({scope, tracks[id - pulsesBase], expected, song_placement::HarmonicStyle::pulses});
             });
         } else if (hit.zone == Zone::sectionStrip) {
-            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500 };
+            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -2060,6 +2063,7 @@ private:
                 menu.addSubMenu("Create progression MIDI on", destinations, !chords.empty());
                 menu.addSubMenu("Create arpeggio MIDI on", styledDestinations(arpeggioBase), !chords.empty());
                 menu.addSubMenu("Create descending arpeggio MIDI on", styledDestinations(descendingBase), !chords.empty());
+                menu.addSubMenu("Create up-down arpeggio MIDI on", styledDestinations(upDownBase), !chords.empty());
                 menu.addSubMenu("Create bass line MIDI on", styledDestinations(bassBase), !chords.empty());
                 menu.addSubMenu("Create octave bass MIDI on", styledDestinations(octaveBassBase), !chords.empty());
                 menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase), !chords.empty());
@@ -2087,6 +2091,8 @@ private:
                     createHarmonicMidi({scope, tracks[id - arpeggioBase], song_placement::SectionProgression{expected, chords}, song_placement::HarmonicStyle::arpeggio});
                 else if (id >= descendingBase && id - descendingBase < static_cast<int>(tracks.size()))
                     createHarmonicMidi({scope, tracks[id - descendingBase], song_placement::SectionProgression{expected, chords}, song_placement::HarmonicStyle::descendingArpeggio});
+                else if (id >= upDownBase && id - upDownBase < static_cast<int>(tracks.size()))
+                    createHarmonicMidi({scope, tracks[id - upDownBase], song_placement::SectionProgression{expected, chords}, song_placement::HarmonicStyle::upDownArpeggio});
                 else if (id >= bassBase && id - bassBase < static_cast<int>(tracks.size()))
                     createHarmonicMidi({scope, tracks[id - bassBase], song_placement::SectionProgression{expected, chords}, song_placement::HarmonicStyle::bass});
                 else if (id >= octaveBassBase && id - octaveBassBase < static_cast<int>(tracks.size()))
