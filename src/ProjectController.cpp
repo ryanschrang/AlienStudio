@@ -1,4 +1,5 @@
 #include "ProjectController.h"
+#include "AudioFileWrite.h"
 
 // Out-of-line members of ProjectController (moved from ProjectController.h so they compile once instead of in
 // every file that includes the header).
@@ -761,6 +762,78 @@ ProjectController::RecordStart ProjectController::startRecording() {
     engine.recording.stopRequested.store(false);
     engine.recording.startRequested.store(true);
     return {true, {}};
+}
+
+ProjectController::RecordStart ProjectController::startAudioLoop(int track, int scene, int bars, const juce::File& folder, double sampleRate, int deviceInputs) {
+    if (loopCapture) return {false, "An audio loop is already being recorded."};
+    if (take.active || songTake.active || engine.recording.active()) return {false, "Finish the current take first."};
+    if (busy) return {false, "Wait for the current operation to finish."};
+    if (engine.patternMode.load() != sessionMode) return {false, "Open the Session view to record an audio loop."};
+    if (!doc.isValidCell(track, scene) || track >= static_cast<int>(ToneEngine::sessionTracks)) return {false, "Choose a Session cell to record into."};
+    if (doc.cellClip(track, scene)) return {false, "Choose an empty Session cell to record an audio loop into."};
+    if (isTrackFrozen(track)) return {false, "Unfreeze the track before recording."};
+    if (std::find(audioLoopChoices.begin(), audioLoopChoices.end(), bars) == audioLoopChoices.end()) return {false, "A loop is 1, 2, 4, 8 or 16 bars long."};
+    if (!(sampleRate > 0.0)) return {false, "No audio device is open. Choose one in Audio settings."};
+    const auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    if (settings.input < 0 || settings.input + (settings.stereoInput ? 1 : 0) >= deviceInputs)
+        return {false, "This track's audio input is not enabled. Turn it on in Audio settings, or choose another input for the track."};
+    if (!folder.createDirectory().wasOk()) return {false, "Cannot create the folder for recordings: " + folder.getFullPathName()};
+    const double seconds = bars * 4.0 * 60.0 / std::max(1, doc.bpm);
+    const auto frames = static_cast<std::size_t>(std::llround(seconds * sampleRate));
+    auto capture = std::make_unique<SessionLoopCapture>();
+    auto clip = std::make_shared<SessionAudioClip>();
+    clip->sampleRate = sampleRate; clip->channels = settings.stereoInput ? 2 : 1; clip->frames = frames;
+    try {
+        clip->left.assign(frames, 0.0f);
+        if (settings.stereoInput) clip->right.assign(frames, 0.0f);
+    } catch (const std::bad_alloc&) { return {false, "There is not enough memory for a loop that long."}; }
+    capture->clip = std::move(clip);
+    capture->track = track; capture->scene = scene;
+    capture->input = settings.input; capture->stereo = settings.stereoInput;
+    capture->quantization = doc.launchQuantizationSteps;
+    capture->latency = engine.deviceInputLatencySamples.load() + engine.deviceLatencySamples.load();
+    loopCapture = std::move(capture);
+    loopFolder = folder;
+    publishStop(static_cast<std::size_t>(track));   // the track stops on the boundary the recording begins on
+    startTransportForLaunch();                       // the transport plays first, so the engine does not drop the take
+    engine.sessionLoop.store(loopCapture.get(), std::memory_order_release);
+    return {true, {}};
+}
+
+void ProjectController::cancelAudioLoop() {
+    if (!loopCapture) return;
+    if (engine.sessionLoop.exchange(nullptr, std::memory_order_acq_rel) == loopCapture.get()) {   // the engine never took it
+        AudioLoopOutcome outcome{loopCapture->track, loopCapture->scene, false, true};
+        loopCapture.reset();
+        if (onAudioLoopFinished) onAudioLoopFinished(outcome);
+        return;
+    }
+    loopCapture->cancelRequested.store(true, std::memory_order_relaxed);   // the engine ends it; pollAudioLoop reports
+}
+
+void ProjectController::pollAudioLoop() {
+    if (!loopCapture) return;
+    const int state = loopCapture->state.load(std::memory_order_acquire);
+    if (state != SessionLoopCapture::done && state != SessionLoopCapture::cancelled) return;
+    AudioLoopOutcome outcome{loopCapture->track, loopCapture->scene};
+    auto clip = loopCapture->clip;
+    loopCapture.reset();
+    if (state == SessionLoopCapture::cancelled) {
+        outcome.cancelled = true;
+        if (onAudioLoopFinished) onAudioLoopFinished(outcome);
+        return;
+    }
+    recordedLoops.push_back(clip);   // the engine is playing it
+    clip->buildWaveform();
+    const auto name = doc.isValidCell(outcome.track, outcome.scene) ? doc.tracks[static_cast<std::size_t>(outcome.track)].name : juce::String("Track");
+    outcome.file = loopFolder.getNonexistentChildFile(juce::File::createLegalFileName(name + " loop"), ".wav", false);
+    const std::atomic<bool> never{false};
+    if (!writeClipWav(outcome.file, *clip, never, outcome.error)) outcome.error = "The loop could not be saved: " + outcome.error;
+    else outcome.error = recordAudioLoop ? recordAudioLoop(outcome.track, outcome.scene, outcome.file, clip) : juce::String("Audio loop commands are not connected.");
+    outcome.recorded = outcome.error.isEmpty();
+    // A loop that could not be kept stops playing at the next boundary.
+    if (!outcome.recorded && doc.isValidCell(outcome.track, outcome.scene)) publishStop(static_cast<std::size_t>(outcome.track));
+    if (onAudioLoopFinished) onAudioLoopFinished(outcome);
 }
 
 void ProjectController::stopRecording() {

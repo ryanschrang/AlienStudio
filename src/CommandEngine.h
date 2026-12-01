@@ -2494,6 +2494,18 @@ inline void routeMidiRecordingEdits(ProjectController& controller) {
     };
 }
 
+// T2-05: a recorded audio loop goes into its Session cell, looping, as one Undo step (ProjectController::pollAudioLoop).
+inline void routeAudioLoopRecording(ProjectController& controller) {
+    controller.recordAudioLoop = [&controller](int track, int scene, const juce::File& file, std::shared_ptr<SessionAudioClip> clip) -> juce::String {
+        const auto plan = controller.prepareAudioImport(file, track, scene, true);
+        if (!plan) return "That Session cell is no longer free for the loop.";
+        const auto prepared = std::make_shared<const session_audio_import::Prepared>(session_audio_import::Prepared{*plan, {std::move(clip), {}}});
+        const auto result = CommandEngine(controller).batch({ImportClipAudio{prepared}, SetClipAudioLoop{track, scene, true}}, "Record audio loop");
+        controller.audioImportFinished(*prepared, result.error);
+        return result.error;
+    };
+}
+
 // Sends the controller's drum pad edits (the Drums page's load, clear, slice range and slice-to-pads actions, which
 // decode and detect off the message thread before they edit) through the command engine. Returns why not, or nothing.
 inline void routeDrumPadEdits(ProjectController& controller) {
