@@ -299,7 +299,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -335,6 +335,8 @@ public:
         menu.addSubMenu("Assign rack clip (linked)", rackMenu);
         menu.addItem(5, "Place rack clip at Song playhead", d.selectedClip().rackClip != 0);
         if (sourceClip.isAudioClip())
+            menu.addItem(loopAudio, "Loop audio (play over and over)", canEdit && !d.tracks[static_cast<std::size_t>(track)].settings.frozen(), sourceClip.audioLoop);
+        if (sourceClip.isAudioClip())
             menu.addItem(sliceToPads, "Slice audio to 8 drum pads (replace track kit)", controller.canSliceSessionAudio(track, scene));
         if (sourceClip.isAudioClip()) {
             const bool canSample = canEdit && d.channelRack.channelCount < rack::maxChannels
@@ -351,7 +353,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis;
-            if (moving || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == loopAudio || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -381,6 +383,11 @@ public:
                 const auto status = granular ? "Added granular sampler channel: " : "Added sampler channel: ";
                 safe->setImportStatus(result.ok ? juce::String(status) + name : result.error, {});
                 if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                return;
+            }
+            if (choice == loopAudio) {
+                const auto clip = c.document().clip(track, scene);
+                safe->executeTrackCommand(command::SetClipAudioLoop{track, scene, !clip.audioLoop});
                 return;
             }
             if (choice == sliceToPads) {

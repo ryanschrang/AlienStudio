@@ -725,6 +725,7 @@ void ProjectController::publishClip(int track, int scene) {
     SessionClipLaunch launch;
     launch.pattern = clip.isAudioClip() ? PianoRollPattern{} : clip.notes();
     launch.audio = clip.audio.get();
+    launch.loop = clip.audioLoop;
     launch.clipIndex = scene;
     engine.pianoRollLaunches[index].publish(launch);
 }
@@ -1145,6 +1146,17 @@ bool ProjectController::applyClipNotesCommand(const clip_notes::Edit& e) {
 int ProjectController::placementTrack(std::uint64_t clip) const {
     for (const auto& r : doc.timeline.regions) if (clip != 0 && r.clip == clip) return r.row;
     return -1;
+}
+
+bool ProjectController::applyClipAudioLoopCommand(int track, int scene, bool loop) {
+    if (!canEditMidiClips() || session_clip::audioLoopRefusal(doc, track, scene).isNotEmpty()) return false;
+    const auto link = doc.linkOf(track, scene);
+    if (!session_clip::setAudioLoop(doc, track, scene, loop)) return false;
+    // The cells playing it, or queued to, start again with the new setting at the next launch boundary.
+    for (int s = 0; s < doc.sceneCount(); ++s) for (int t = 0; t < doc.trackCount(); ++t)
+        if (((t == track && s == scene) || (link != 0 && doc.linkOf(t, s) == link))
+            && engine.requestedPianoRollClip[static_cast<std::size_t>(t)].load() == s) publishClip(t, s);
+    return true;
 }
 
 bool ProjectController::applyRemoveClipAudioCommand(int track, int scene) {

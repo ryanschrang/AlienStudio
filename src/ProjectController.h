@@ -490,6 +490,7 @@ public:
     // The track whose Song regions play placement clip `clip` (-1 when none does).
     int placementTrack(std::uint64_t clip) const;
 
+    bool applyClipAudioLoopCommand(int track, int scene, bool loop);   // T2-05: SetClipAudioLoop
     bool applyRemoveClipAudioCommand(int track, int scene);
 
     // Files -----------------------------------------------------------------

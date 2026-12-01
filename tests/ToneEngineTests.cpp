@@ -939,6 +939,7 @@ static void lateNoteSlotTests() {
 #include "SpectrumTests.h"
 #include "StereoMeterTests.h"
 #include "MasterCompareTests.h"
+#include "SessionAudioLoopEngineTests.h"
 int main() {
     lateNoteSlotTests();
     liveLoudnessTests();
@@ -946,6 +947,7 @@ int main() {
     stereoMeterTests();
     referenceTrackTests();
     masterCompareTests();
+    sessionAudioLoopEngineTests();
     samplePreviewTests();
     factoryPresetPreviewTests();
     inputMonitoringTests();
