@@ -295,10 +295,12 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     case Kind::resynthesis: {
         const auto& r = e.resynthesis;
         if (!e.partialsFit) return "A resynthesis has at most " + juce::String(rack::Resynthesis::maxPartials) + " partials.";
-        if (!std::isfinite(r.position) || r.position < 0 || r.position > 1) return "A resynthesis position runs from 0 (the sample's start) to 1 (its end).";
-        if (!std::isfinite(r.fundamental) || (r.fundamental != 0 && (r.fundamental < rack::Resynthesis::minFundamental || r.fundamental > rack::Resynthesis::maxFundamental)))
+        const float position = r.position(), fundamental = r.fundamental();
+        if (!std::isfinite(position) || position < 0 || position > 1) return "A resynthesis position runs from 0 (the sample's start) to 1 (its end).";
+        if (!std::isfinite(fundamental) || (fundamental != 0 && (fundamental < rack::Resynthesis::minFundamental || fundamental > rack::Resynthesis::maxFundamental)))
             return "A resynthesis pitch is from 20 to 5000 Hz.";
-        for (const float a : r.partials) if (!std::isfinite(a) || a < 0 || a > 1) return "A partial's level runs from 0 to 1.";
+        for (int k = 0; k < rack::Resynthesis::maxPartials; ++k)
+            if (const float a = r.partial(k); !std::isfinite(a) || a < 0 || a > 1) return "A partial's level runs from 0 to 1.";
         if (r.on && !r.measured()) return "Measure the sample's pitch before playing its resynthesis.";
         if (r.on && p.channels[static_cast<std::size_t>(e.channel)].isInstrument()) return "Resynthesis plays a sample: this channel plays an instrument.";
         break;

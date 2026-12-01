@@ -402,11 +402,11 @@ public:
             // Resynthesis (T2-01): the sample's pitch and harmonics, measured at a position, played as sine waves.
             const auto& rs = channel.resynthesis;
             juce::PopupMenu resynth, measure;
-            resynth.addItem(cmdResynth, rs.measured() ? "Play as resynthesis (" + juce::String(rs.fundamental, 1) + " Hz)" : juce::String("Play as resynthesis"),
+            resynth.addItem(cmdResynth, rs.measured() ? "Play as resynthesis (" + juce::String(rs.fundamental(), 1) + " Hz)" : juce::String("Play as resynthesis"),
                             canGrain && rs.measured(), rs.on);
             for (std::size_t i = 0; i < granularPositions.size(); ++i)
                 measure.addItem(resynthMeasure + static_cast<int>(i), juce::String(juce::roundToInt(granularPositions[i] * 100.0f)) + "%", canGrain,
-                                rs.measured() && rs.position == granularPositions[i]);
+                                rs.measured() && rs.position() == granularPositions[i]);
             resynth.addSubMenu("Measure at", measure, canGrain);
             menu.addSubMenu("Resynthesis", resynth, canGrain, nullptr, rs.on);
         }
@@ -532,8 +532,9 @@ public:
         }
         if (id == cmdResynth) {
             auto rs = project().channels[static_cast<std::size_t>(row)].resynthesis;
-            std::vector<double> partials(rs.partials.begin(), rs.partials.end());
-            if (runCommands({command::SetRackChannelResynthesis{row, !rs.on, rs.position, rs.fundamental, std::move(partials)}}, "Change resynthesis")) changed();
+            std::vector<double> partials;
+            for (int k = 0; k < rack::Resynthesis::maxPartials; ++k) partials.push_back(rs.partial(k));
+            if (runCommands({command::SetRackChannelResynthesis{row, !rs.on, rs.position(), rs.fundamental(), std::move(partials)}}, "Change resynthesis")) changed();
             return;
         }
         if (id >= resynthMeasure && id < resynthMeasure + static_cast<int>(granularPositions.size())) {

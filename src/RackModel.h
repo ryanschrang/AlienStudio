@@ -173,19 +173,43 @@ struct Granular {
 // the amplitude of each of its first 32 harmonics, measured once (Resynthesis.h) and saved, so the channel plays that
 // sound as a sum of sine waves at any note for as long as the note is held. `fundamental` is 0 until it is measured.
 // It plays from the channel's base note on every key, key zones aside. Off, the channel plays its sample.
+// The measurement is held once, immutable, and shared by every copy of the channel (projects, Undo states and
+// engine snapshots are copied often, and 64 channels of 32 partials inline would make each copy 8 KB larger); it is
+// compared by content. The audio thread only reads it.
 struct Resynthesis {
     static constexpr int maxPartials = 32;
     static constexpr float minFundamental = 20.0f, maxFundamental = 5000.0f;
+    struct Measurement {
+        float position{0.0f}, fundamental{0.0f};
+        std::array<float, maxPartials> partials{};
+        bool operator==(const Measurement&) const = default;
+    };
     bool on{false};
-    float position{0.0f}, fundamental{0.0f};
-    std::array<float, maxPartials> partials{};
-    bool operator==(const Resynthesis&) const = default;
+    std::shared_ptr<const Measurement> measurement;   // null until measured (or when all zero)
+
+    // A resynthesis with this measurement; an all-zero one is held as none, so it equals the default.
+    static Resynthesis of(bool on, const Measurement& m) {
+        Resynthesis r; r.on = on;
+        if (!(m == Measurement{})) r.measurement = std::make_shared<const Measurement>(m);
+        return r;
+    }
+    float position() const noexcept { return measurement ? measurement->position : 0.0f; }
+    float fundamental() const noexcept { return measurement ? measurement->fundamental : 0.0f; }
+    float partial(int k) const noexcept {
+        return measurement && k >= 0 && k < maxPartials ? measurement->partials[static_cast<std::size_t>(k)] : 0.0f;
+    }
+    bool operator==(const Resynthesis& o) const noexcept {
+        return on == o.on && (measurement == o.measurement || (measurement && o.measurement && *measurement == *o.measurement));
+    }
     bool isDefault() const noexcept { return *this == Resynthesis{}; }
-    bool measured() const noexcept { return fundamental > 0.0f; }
+    bool measured() const noexcept { return fundamental() > 0.0f; }
     bool valid() const noexcept {
-        if (!std::isfinite(position) || position < 0.0f || position > 1.0f || !std::isfinite(fundamental)) return false;
-        if (fundamental != 0.0f && (fundamental < minFundamental || fundamental > maxFundamental)) return false;
-        for (const float a : partials) if (!std::isfinite(a) || a < 0.0f || a > 1.0f) return false;
+        if (measurement) {
+            const auto& m = *measurement;
+            if (!std::isfinite(m.position) || m.position < 0.0f || m.position > 1.0f || !std::isfinite(m.fundamental)) return false;
+            if (m.fundamental != 0.0f && (m.fundamental < minFundamental || m.fundamental > maxFundamental)) return false;
+            for (const float a : m.partials) if (!std::isfinite(a) || a < 0.0f || a > 1.0f) return false;
+        }
         return !on || measured();
     }
 };

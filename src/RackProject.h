@@ -93,10 +93,10 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
         // Resynthesis (format 46), written only when it differs from the default.
         if (const auto& r = project.channels[i].resynthesis; !r.isDefault()) {
             auto resynthesis = juce::var(new juce::DynamicObject()); auto* ro = resynthesis.getDynamicObject();
-            ro->setProperty("on", r.on); ro->setProperty("position", static_cast<double>(r.position));
-            ro->setProperty("fundamental", static_cast<double>(r.fundamental));
+            ro->setProperty("on", r.on); ro->setProperty("position", static_cast<double>(r.position()));
+            ro->setProperty("fundamental", static_cast<double>(r.fundamental()));
             juce::Array<juce::var> partials;
-            for (const float a : r.partials) partials.add(static_cast<double>(a));
+            for (int k = 0; k < Resynthesis::maxPartials; ++k) partials.add(static_cast<double>(r.partial(k)));
             ro->setProperty("partials", partials);
             channel->setProperty("resynthesis", resynthesis);
         }
@@ -212,16 +212,17 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
         if (channel->hasProperty("resynthesis")) {   // format 46
             const auto* ro = channel->getProperty("resynthesis").getDynamicObject();
             auto& r = settings.resynthesis;
+            Resynthesis::Measurement m;
             const auto* partials = ro != nullptr ? ro->getProperty("partials").getArray() : nullptr;
             const auto fundamental = ro != nullptr ? ro->getProperty("fundamental") : juce::var{};
             if (ro == nullptr || !ro->getProperty("on").isBool() || partials == nullptr || partials->size() > Resynthesis::maxPartials
-                || !detail::floatIn(ro->getProperty("position"), 0.0f, 1.0f, r.position)
-                || !detail::floatIn(fundamental, 0.0f, Resynthesis::maxFundamental, r.fundamental))
+                || !detail::floatIn(ro->getProperty("position"), 0.0f, 1.0f, m.position)
+                || !detail::floatIn(fundamental, 0.0f, Resynthesis::maxFundamental, m.fundamental))
                 return fail("A Channel Rack channel's resynthesis is invalid.");
             for (int k = 0; k < partials->size(); ++k)
-                if (!detail::floatIn(partials->getReference(k), 0.0f, 1.0f, r.partials[static_cast<std::size_t>(k)]))
+                if (!detail::floatIn(partials->getReference(k), 0.0f, 1.0f, m.partials[static_cast<std::size_t>(k)]))
                     return fail("A Channel Rack channel's resynthesis is invalid.");
-            r.on = static_cast<bool>(ro->getProperty("on"));
+            r = Resynthesis::of(static_cast<bool>(ro->getProperty("on")), m);
             if (!r.valid()) return fail("A Channel Rack channel's resynthesis is invalid.");
             if (r.on && (settings.isSynth() || settings.granular.on)) return fail("A synth or granular channel cannot also play resynthesis.");
         }

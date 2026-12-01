@@ -504,9 +504,11 @@ inline std::optional<rack_channel::Edit> rackChannelEdit(const Command& command)
     }
     if (const auto* c = std::get_if<SetRackChannelResynthesis>(&command)) {
         e.kind = Kind::resynthesis; e.channel = c->channel;
-        e.resynthesis.on = c->on; e.resynthesis.position = static_cast<float>(c->position); e.resynthesis.fundamental = static_cast<float>(c->fundamental);
-        e.partialsFit = c->partials.size() <= e.resynthesis.partials.size();
-        for (std::size_t k = 0; k < c->partials.size() && k < e.resynthesis.partials.size(); ++k) e.resynthesis.partials[k] = static_cast<float>(c->partials[k]);
+        rack::Resynthesis::Measurement m;
+        m.position = static_cast<float>(c->position); m.fundamental = static_cast<float>(c->fundamental);
+        e.partialsFit = c->partials.size() <= m.partials.size();
+        for (std::size_t k = 0; k < c->partials.size() && k < m.partials.size(); ++k) m.partials[k] = static_cast<float>(c->partials[k]);
+        e.resynthesis = rack::Resynthesis::of(c->on, m);
         return e;
     }
     if (const auto* c = std::get_if<SetRackChannelSound>(&command)) { e.kind = Kind::sound; e.channel = c->channel; e.text = c->sound; return e; }
@@ -809,9 +811,9 @@ inline juce::String describe(const ProjectDocument& d, const Command& command) {
             const auto& r = edit->resynthesis;
             if (!r.on) return "Play " + channel + "'s sample normally (resynthesis off)";
             int partials = 0;
-            for (const float a : r.partials) if (a > 0) ++partials;
-            return "Play " + channel + " as resynthesis of " + juce::String(partials) + " partials of " + juce::String(r.fundamental, 1) + " Hz, measured at "
-                + juce::String(juce::roundToInt(r.position * 100.0f)) + "% of the sample";
+            for (int k = 0; k < rack::Resynthesis::maxPartials; ++k) if (r.partial(k) > 0) ++partials;
+            return "Play " + channel + " as resynthesis of " + juce::String(partials) + " partials of " + juce::String(r.fundamental(), 1) + " Hz, measured at "
+                + juce::String(juce::roundToInt(r.position() * 100.0f)) + "% of the sample";
         }
         case Kind::sound: return "Give " + channel + " the built-in sound \"" + edit->text + "\"";
         case Kind::silence: return "Silence " + channel;

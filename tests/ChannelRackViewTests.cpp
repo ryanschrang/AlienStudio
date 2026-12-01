@@ -1956,7 +1956,7 @@ static void zoneEditorChecks() {
         require(on && on->enabled && on->ticked && on->text.contains("110.0 Hz") && entry(entries(grid.channelMenu(1)), ChannelRackGrid::resynthMeasure + 5)->ticked,
                 "the menu shows it on, with its pitch and where it was measured");
         grid.runChannelCommand(1, ChannelRackGrid::cmdResynth);
-        require(!resynthesis().on && resynthesis().fundamental == 110.0f && c.undoLabel() == "Change resynthesis", "Play as resynthesis turns it off, keeping the measurement");
+        require(!resynthesis().on && resynthesis().fundamental() == 110.0f && c.undoLabel() == "Change resynthesis", "Play as resynthesis turns it off, keeping the measurement");
         grid.runChannelCommand(1, ChannelRackGrid::cmdResynth);
         require(resynthesis().on, "and on again without measuring");
         require(c.undo() && c.undo() && c.undo() && !resynthesis().measured(), "each step is undone on its own");

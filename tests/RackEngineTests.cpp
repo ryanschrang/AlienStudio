@@ -844,7 +844,11 @@ static void resynthesisTests() {
     const auto rises = [](const std::vector<float>& x, std::size_t from, std::size_t to) {
         int n = 0; for (std::size_t i = from + 1; i < to; ++i) if (x[i - 1] < 0.0f && x[i] >= 0.0f) ++n; return n;
     };
-    Resynthesis sine; sine.on = true; sine.position = 0.5f; sine.fundamental = 480.0f; sine.partials[0] = 0.5f;
+    const auto measured = [](float fundamental, float first, float rest) {
+        Resynthesis::Measurement m; m.position = 0.5f; m.fundamental = fundamental; m.partials.fill(rest); m.partials[0] = first;
+        return Resynthesis::of(true, m);
+    };
+    const Resynthesis sine = measured(480.0f, 0.5f, 0.0f);
     {
         const auto rig = play(sine, 0, 24000);
         near(peakOf(rig->master(), 1000, 5000), 0.5 * kCenter, 0.01, "one partial plays at its measured level");
@@ -859,7 +863,7 @@ static void resynthesisTests() {
         check(cycles >= 95 && cycles <= 97, "an octave up plays twice the pitch (960 Hz: 96 cycles in 0.1 s)");
     }
     {
-        Resynthesis high = sine; high.fundamental = 5000.0f; high.partials.fill(0.02f);
+        const Resynthesis high = measured(5000.0f, 0.02f, 0.02f);
         const auto rig = play(high, 0, 6000);
         const double peak = peakOf(rig->master(), 0, 6000);
         check(std::isfinite(peak) && peak > 0.0 && peak <= 4 * 0.02 * kCenter + 1e-3, "harmonics past 0.45 of the rate are left out (4 of 32 play)");
@@ -870,7 +874,7 @@ static void resynthesisTests() {
         check(peakOf(rig->master(), 1000, 5000) > 0.3 * kCenter && rises(rig->master(), 1000, 5800) < 30, "off, the channel plays its 220 Hz sample as before");
     }
     {   // Every step, full partials, through many blocks: nothing is allocated.
-        Resynthesis full = sine; full.fundamental = 100.0f; full.partials.fill(0.02f);
+        const Resynthesis full = measured(100.0f, 0.02f, 0.02f);
         Rig rig; rig.setClip(0, tone);
         auto channel = rig.project.channels[0]; channel.resynthesis = full; rig.project.setChannel(0, channel);
         for (int s = 0; s < 16; ++s) rig.on(0, s);

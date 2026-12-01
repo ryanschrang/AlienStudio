@@ -602,11 +602,11 @@ private:
             } else if (const auto& rs = channel.resynthesis; rs.on && rs.measured()) {
                 // The measured harmonics, from the note's pitch; any at or above 0.45 of the output rate are left out.
                 chosen->resynth = true;
-                const double fundamental = static_cast<double>(rs.fundamental) * (semitones == 0 ? 1.0 : std::exp2(semitones / 12.0));
+                const double fundamental = static_cast<double>(rs.fundamental()) * (semitones == 0 ? 1.0 : std::exp2(semitones / 12.0));
                 for (int k = 0; k < Resynthesis::maxPartials; ++k) {
                     const double frequency = fundamental * (k + 1);
                     if (frequency >= 0.45 * sampleRate) break;
-                    const float level = rs.partials[static_cast<std::size_t>(k)];
+                    const float level = rs.partial(k);
                     if (level <= 0.0f) continue;
                     const auto n = static_cast<std::size_t>(chosen->partialCount++);
                     const double step = 6.283185307179586 * frequency / sampleRate;

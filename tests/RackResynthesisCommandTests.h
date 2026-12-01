@@ -24,7 +24,7 @@ static void rackResynthesisCommandChecks() {
     const auto result = commands.execute(edit);
     require(result.ok && result.changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Change resynthesis",
             "SetRackChannelResynthesis does what Preview said, as one Undo step");
-    require(resynthesis().on && resynthesis().fundamental == 220.0f && resynthesis().position == 0.3f && resynthesis().partials[2] == 0.1f,
+    require(resynthesis().on && resynthesis().fundamental() == 220.0f && resynthesis().position() == 0.3f && resynthesis().partial(2) == 0.1f,
             "the channel holds the measurement");
     require(!commands.execute(edit).changed, "the same measurement again changes nothing");
 
@@ -80,7 +80,7 @@ static void rackResynthesisCommandChecks() {
     says(cmd::SetRackChannelResynthesis{channel, true, 0.5, 220.0, std::vector<double>(33, 0.1)}, "at most 32 partials");
     says(cmd::resynthesisOf(99, 0.3, found), "no rack channel");
     require(commands.execute(cmd::SetRackChannelResynthesis{channel, false, 0.3, 220.0, edit.partials}).changed && !resynthesis().on
-            && resynthesis().fundamental == 220.0f, "turned off, the measurement is kept for turning it on again");
+            && resynthesis().fundamental() == 220.0f, "turned off, the measurement is kept for turning it on again");
 
     juce::String error;
     const auto parsed = cmd::parse(cmd::name(cmd::Command{edit}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{edit}))), error);
