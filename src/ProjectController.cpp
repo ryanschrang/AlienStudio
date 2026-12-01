@@ -608,6 +608,24 @@ void ProjectController::stopAllTracks() {
     followPending = true; followPendingId = 0;
 }
 
+void ProjectController::observePerformance() {
+    if (!performance.active() || engine.patternMode.load() != sessionMode) return;
+    const double beat = engine.sessionBeat.load(std::memory_order_relaxed);
+    if (beat < 0.0) return;
+    // Each track's scene: the cell holding the rack clip it plays, or the scene of its MIDI or audio clip.
+    std::vector<int> playing(static_cast<std::size_t>(std::min<int>(doc.trackCount(), static_cast<int>(ToneEngine::sessionTracks))), -1);
+    for (std::size_t t = 0; t < playing.size(); ++t) {
+        if (const auto rack = engine.activeTrackRackClip[t].load(std::memory_order_relaxed); rack != 0) {
+            for (int s = 0; s < doc.sceneCount(); ++s) if (doc.clip(static_cast<int>(t), s).rackClip == rack) { playing[t] = s; break; }
+            continue;
+        }
+        const int scene = engine.activePianoRollClip[t].load(std::memory_order_relaxed);
+        playing[t] = scene >= 0 && scene < doc.sceneCount() ? scene : -1;
+    }
+    performance.observe(playing, beat, doc.launchQuantizationSteps);
+    performanceBeat = std::max(performanceBeat, beat);
+}
+
 int ProjectController::followedScene() const noexcept {
     if (followSceneId != 0)
         for (int s = 0; s < doc.sceneCount(); ++s) if (doc.scenes[static_cast<std::size_t>(s)].id == followSceneId) return s;

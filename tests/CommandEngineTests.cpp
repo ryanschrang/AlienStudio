@@ -578,6 +578,7 @@ static void relinkAudioCommandChecks() {
 #include "RackGranularCommandTests.h"
 #include "RackResynthesisCommandTests.h"
 #include "SceneFollowTests.h"
+#include "PerformanceRecordingTests.h"
 #include "RackLayerCommandTests.h"
 #include "ProjectSettingCommandTests.h"
 #include "StepCommandTests.h"
@@ -648,6 +649,7 @@ int main() {
     rackGranularCommandChecks();
     rackResynthesisCommandChecks();
     sceneFollowChecks();
+    performanceRecordingChecks();
     rackLayerCommandChecks();
     projectSettingCommandChecks();
     stepCommandChecks();

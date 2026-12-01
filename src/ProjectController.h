@@ -1,6 +1,7 @@
 #pragma once
 #include <span>
 #include "ProjectDocument.h"
+#include "PerformanceRecording.h"
 #include "Resynthesis.h"
 #include "SceneCommands.h"
 #include "RecordedTakeCommands.h"
@@ -313,6 +314,16 @@ public:
     // quantization starts it exactly `bars` after the scene began. Launching another scene, or stopping, replaces
     // what is followed. Returns the scene launched, follow::stopAll, or follow::nothing.
     int runFollowActions();
+
+    // Record to Song (T2-05): while recording, call observePerformance often (the UI timer does) to note what each
+    // Session track plays; finishPerformance stops and hands back the takes (CommandEngine's recordPerformanceToSong
+    // places them). Recording waits for the Session transport: it begins at the first bar it plays.
+    void startPerformance() { performance.begin(); performanceBeat = -1.0; }
+    bool performanceRecording() const noexcept { return performance.active(); }
+    // Whether the transport has played since recording began (so a stop ends the recording).
+    bool performanceHeard() const noexcept { return performanceBeat >= 0.0; }
+    void observePerformance();
+    std::vector<performance::Take> finishPerformance() { return performance.finish(performanceBeat); }
     // The scene whose follow action is being timed, or -1.
     int followedScene() const noexcept;
 
@@ -918,6 +929,8 @@ private:
     double followStart{};
     bool followRequested{};
     std::uint64_t seenSceneStarts{};
+    performance::Recorder performance;
+    double performanceBeat{-1.0};
 };
 
 } // namespace alien

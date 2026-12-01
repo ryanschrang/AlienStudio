@@ -2470,6 +2470,29 @@ inline void routeDrumPadEdits(ProjectController& controller) {
 
 // Gives a rack channel a finished decode and tells the person what happened. The same file loaded
 // again changes nothing in the project, so it makes no Undo step, but the new decode still plays.
+// Record to Song (T2-05): the takes of a Session performance as Song clips of their Session cells, after what the
+// Song already holds (from the next whole bar), as one Undo step.
+inline std::int64_t performanceStart(const ProjectDocument& d) {
+    std::int64_t end = 0;
+    for (const auto& r : d.timeline.regions) end = std::max(end, r.start + r.length);
+    return (end + timeline::ticksPerBar - 1) / timeline::ticksPerBar * timeline::ticksPerBar;
+}
+inline std::vector<Command> performanceCommands(const ProjectDocument& d, const std::vector<performance::Take>& takes) {
+    std::vector<Command> list;
+    const auto at = performanceStart(d);
+    for (const auto& take : takes) {
+        const auto start = at + static_cast<std::int64_t>(std::llround(take.start * static_cast<double>(timeline::ticksPerBeat)));
+        const auto length = static_cast<std::int64_t>(std::llround((take.end - take.start) * static_cast<double>(timeline::ticksPerBeat)));
+        if (length > 0) list.emplace_back(PlaceSongClip{take.track, take.scene, start, length});
+    }
+    return list;
+}
+inline Result recordPerformanceToSong(ProjectController& controller, const std::vector<performance::Take>& takes) {
+    const auto list = performanceCommands(controller.document(), takes);
+    if (list.empty()) { Result r; r.ok = true; return r; }
+    return CommandEngine(controller).batch(list, "Record performance to Song");
+}
+
 inline Result quickSampleToRack(ProjectController& controller, const SessionClip& source, bool granular = false) {
     if (!controller.canEditMidiClips())
         return {false, "Finish the current operation before creating a sampler."};

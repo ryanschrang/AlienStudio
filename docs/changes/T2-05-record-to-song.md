@@ -1,0 +1,4 @@
+roadmap-id: T2-05
+roadmap: Record performance to the Song: Record to Song in Session notes what each track plays and, when stopped, places each stretch as a Song clip of its Session cell after what the Song holds, in one Undo step (no format change, Windows live checks pending)
+checklist-id: LIVE-05
+checklist: Record to Song in the Session header records a performance: what each track plays (MIDI, audio and rack cells) is noted from the engine, each change on the launch boundary it started on, from the bar recording began; clicking again or stopping the transport places every stretch as a Song clip of that Session cell (PlaceSongClip), after the Song's last clip on the next bar, as one Undo step. Controller observation follows the UI timer, so a stall longer than a launch boundary can misplace a change. CommandEngineTests; Windows live checks pending.

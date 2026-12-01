@@ -1260,6 +1260,11 @@ private:
 
     void timerCallback() override {
         if (!projectBusy) controller.runFollowActions();   // T2-05: scene follow actions
+        // T2-05: Record to Song notes what each track plays; a stop after playing ends the recording.
+        if (controller.performanceRecording()) {
+            if (controller.performanceHeard() && engine.sessionBeat.load() < 0.0) sessionView.finishRecordingToSong();
+            else controller.observePerformance();
+        }
         const auto& sampleDestination = controller.document();
         devicesView.samples().setTransportTempo(samplePreviewTempoTarget());
         devicesView.samples().setImportEnabled(!projectBusy && !controller.isBusy() && !controller.isRecording() && !activeCapture
