@@ -2610,7 +2610,7 @@ inline Result quickResynthesisToRack(ProjectController& controller, const Sessio
 // its track (the first empty one above when none is below), at the project tempo, as one Undo step. Message thread:
 // at most a minute of audio is read.
 struct AudioToMidiResult { Result result; int scene{-1}; int notes{}; bool truncated{}; };
-inline AudioToMidiResult audioToMidi(ProjectController& controller, int track, int scene) {
+inline AudioToMidiResult audioToMidi(ProjectController& controller, int track, int scene, bool drums = false) {
     AudioToMidiResult out;
     const auto refuse = [&](const juce::String& why) { out.result.error = why; return out; };
     const auto& d = controller.document();
@@ -2624,11 +2624,11 @@ inline AudioToMidiResult audioToMidi(ProjectController& controller, int track, i
         if (!d.cellClip(track, s)) out.scene = s;
     }
     if (out.scene < 0) return refuse("There is no empty cell on this track for the MIDI clip. Add a scene first.");
-    const auto notes = audio_to_midi::detect(*clip.audio);
-    if (notes.empty()) return refuse("No melody was found in that audio (it needs one clear pitch at a time).");
+    const auto notes = drums ? audio_to_midi::detectDrums(*clip.audio) : audio_to_midi::detect(*clip.audio);
+    if (notes.empty()) return refuse(drums ? "No drum hits were found in that audio." : "No melody was found in that audio (it needs one clear pitch at a time).");
     auto pattern = std::make_shared<PianoRollPattern>(audio_to_midi::toPattern(notes, d.bpm, out.truncated));
     out.notes = static_cast<int>(pattern->count);
-    out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, "Audio to MIDI");
+    out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, drums ? "Drums to MIDI" : "Audio to MIDI");
     return out;
 }
 
