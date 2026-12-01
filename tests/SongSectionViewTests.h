@@ -157,6 +157,32 @@ static void sectionSwapChecks() {
     require(item("Swap with previous section").enabled && !item("Swap with next section").enabled, "the last section swaps only with the previous");
 }
 
+static void sectionClipSelectionChecks() {
+    auto fixture = std::make_unique<Rig>();
+    auto& rig = *fixture;
+    rig.song();
+    const auto at = [&](std::int64_t tick) {
+        return juce::Point<int>{juce::roundToInt(rig.c.xForTick(tick)), TimelineCanvas::sectionTop + 8};
+    };
+    require(alien::test::run(rig.controller, {alien::command::AddSongSection{bar, 2 * bar, "Verse"},
+        alien::command::AddSongSection{3 * bar, 4 * bar, "Empty"}}, "Set up sections"), "add a populated and an empty section");
+    rig.c.setSelection({rig.id.a});
+    rig.rightClick(at(bar + bar / 2));
+    const auto items = rig.menu.items();
+    const auto action = std::find_if(items.begin(), items.end(),
+        [](const auto& item) { return item.text == "Select clips in section"; });
+    require(action != items.end() && action->enabled, "the populated section offers clip selection");
+    const auto undo = rig.controller.undoLabel();
+    if (action != items.end()) rig.menu.done(action->id);
+    require(rig.selectionIs({rig.id.b, rig.id.au}) && rig.controller.undoLabel() == undo,
+        "section selection includes edge-crossing clips, skips adjacent clips and leaves Undo history intact");
+    rig.rightClick(at(3 * bar + bar / 2));
+    const auto emptyItems = rig.menu.items();
+    const auto emptyAction = std::find_if(emptyItems.begin(), emptyItems.end(),
+        [](const auto& item) { return item.text == "Select clips in section"; });
+    require(emptyAction != emptyItems.end() && !emptyAction->enabled, "the empty section disables clip selection");
+}
+
 static void sectionViewChecks() {
     Rig rig; auto& c = rig.c;
     const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(c.xForTick(tick)), TimelineCanvas::sectionTop + 8}; };

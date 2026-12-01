@@ -2593,6 +2593,7 @@ int main() {
     chordDetectViewChecks();
     chordFitViewChecks();
     sectionViewChecks();
+    sectionClipSelectionChecks();
     sectionMoveChecks();
     sectionCopyChecks();
     sectionSwapChecks();
