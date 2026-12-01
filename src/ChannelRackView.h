@@ -305,10 +305,11 @@ public:
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
                          granularDensity = granularBase + 300, granularSpray = granularBase + 400, granularPreset = granularBase + 500;
-    static constexpr std::array<float, 10> granularPositions{0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f};
-    static constexpr std::array<float, 6> granularLengths{20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
-    static constexpr std::array<float, 6> granularDensities{5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
-    static constexpr std::array<float, 6> granularSprays{0.0f, 0.02f, 0.05f, 0.1f, 0.25f, 0.5f};
+    static constexpr int cmdResetGranular = granularBase + 1;
+    static constexpr std::array<float, 11> granularPositions{0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f};
+    static constexpr std::array<float, 7> granularLengths{rack::Granular::minGrainMs, 20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
+    static constexpr std::array<float, 7> granularDensities{rack::Granular::minDensity, 5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
+    static constexpr std::array<float, 7> granularSprays{0.0f, 0.02f, 0.05f, 0.1f, 0.25f, 0.5f, 1.0f};
 
     struct GranularPreset { const char* name; float grainMs, density, spray; };
     static constexpr std::array<GranularPreset, 3> granularPresets{{
@@ -383,6 +384,9 @@ public:
                 presets.addItem(granularPreset + static_cast<int>(i), preset.name, canGrain, matches);
             }
             grains.addSubMenu("Presets", presets, canGrain);
+            rack::Granular defaults;
+            defaults.on = g.on;
+            grains.addItem(cmdResetGranular, "Reset grain controls", canGrain && g != defaults);
             for (std::size_t i = 0; i < granularPositions.size(); ++i)
                 position.addItem(granularPosition + static_cast<int>(i), juce::String(juce::roundToInt(granularPositions[i] * 100.0f)) + "%", true, g.position == granularPositions[i]);
             for (std::size_t i = 0; i < granularLengths.size(); ++i)
@@ -528,7 +532,17 @@ public:
             return;
         }
         if (id >= granularBase && id < granularPreset) {
-            auto g = project().channels[static_cast<std::size_t>(row)].granular;
+            const auto index = static_cast<std::size_t>(row);
+            const auto& channel = project().channels[index];
+            if (!project().info[index].isFile() || channel.isInstrument()) return;
+            auto g = channel.granular;
+            if (id == cmdResetGranular) {
+                rack::Granular defaults;
+                defaults.on = g.on;
+                if (runCommands({command::SetRackChannelGranular{row, defaults.on, defaults.position,
+                                  defaults.grainMs, defaults.density, defaults.spray}}, "Reset grain controls")) changed();
+                return;
+            }
             const auto pick = [&](int base, const auto& list, float& field) {
                 const auto i = static_cast<std::size_t>(id - base);
                 if (id >= base && i < list.size()) { field = list[i]; g.on = true; }
