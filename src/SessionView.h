@@ -77,6 +77,17 @@ public:
         captureSceneButton.setButtonText("Capture scene");
         captureSceneButton.setTooltip("Copy the clips currently playing in Session into a new scene.");
         captureSceneButton.onClick = [this] { capturePlayingScene(false); };
+        addAndMakeVisible(recordToSongButton);
+        recordToSongButton.setButtonText("Record to Song");
+        recordToSongButton.setClickingTogglesState(true);
+        recordToSongButton.setTooltip("Record what you launch in Session to the Song: click, play and launch clips and scenes, then click again "
+                                      "(or stop). Each clip played becomes a Song clip after what the Song holds, as one Undo step.");
+        recordToSongButton.onClick = [this] {
+            if (recordToSongButton.getToggleState()) {
+                controller.startPerformance();
+                setImportStatus("Recording to the Song: play and launch clips, then click Record to Song again.", {});
+            } else finishRecordingToSong();
+        };
         addAndMakeVisible(captureLinkedSceneButton);
         captureLinkedSceneButton.setButtonText("Capture linked");
         captureLinkedSceneButton.setTooltip("Capture the playing clips in a new scene that shares their sources.");
@@ -603,6 +614,8 @@ public:
         header.removeFromRight(12);
         captureLinkedSceneButton.setBounds(header.removeFromRight(110).reduced(0, 1));
         header.removeFromRight(4);
+        recordToSongButton.setBounds(header.removeFromRight(120).reduced(0, 1));
+        header.removeFromRight(4);
         captureSceneButton.setBounds(header.removeFromRight(110).reduced(0, 1));
         header.removeFromRight(4);
         addSceneButton.setBounds(header.removeFromRight(84).reduced(0, 1));
@@ -903,6 +916,22 @@ private:
             }), true);
     }
 
+public:
+    // Record to Song (T2-05): stop recording and place what was played; the UI timer also calls it when the
+    // transport stops while recording.
+    void finishRecordingToSong() {
+        recordToSongButton.setToggleState(false, juce::dontSendNotification);
+        if (!controller.performanceRecording()) return;
+        const auto takes = controller.finishPerformance();
+        if (takes.empty()) { setImportStatus("Nothing was played while recording to the Song.", {}); return; }
+        const auto result = command::recordPerformanceToSong(controller, takes);
+        if (!result.ok) { setImportStatus("Not recorded to the Song: " + result.error, {}); return; }
+        setImportStatus("Recorded " + juce::String(static_cast<int>(takes.size())) + (takes.size() == 1 ? " clip" : " clips")
+                        + " to the Song. One Undo removes them.", {});
+        structureChanged(false);
+    }
+    juce::Button& recordToSongToggle() noexcept { return recordToSongButton; }
+private:
     void capturePlayingScene(bool linked) {
         const auto report = [this](const juce::String& message) { setImportStatus(message, message); };
         if (!controller.canEditMidiClips()) {
@@ -1005,7 +1034,7 @@ private:
     juce::Label sessionHelp, launchTimingLabel, controllerMappingLabel, audioImportStatus;
     juce::ComboBox launchTiming, controllerTarget;
     ui::GlyphButton addTrackButton, addSceneButton, learnController;
-    juce::TextButton captureSceneButton, captureLinkedSceneButton;
+    juce::TextButton captureSceneButton, captureLinkedSceneButton, recordToSongButton;
     juce::TextButton clearController;
     juce::TextButton rackClipsButton;
     SessionTrackStrip trackStrip{controller, engine};
