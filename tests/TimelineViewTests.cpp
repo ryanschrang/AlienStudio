@@ -2522,6 +2522,20 @@ static void songQuickSampleChecks() {
         && c.document().channelRack.channelCount == channel
         && c.document().placementContent(rig.reg(rig.id.au)).audio == source.audio,
         "one Undo removes the granular sampler and keeps the Song placement");
+
+    // Quick resynthesis (T2-01): the fixture is a 254.6 Hz sine (0.2 radians a sample at 8 kHz).
+    rig.rightClick(rig.at(bar / 2, 2));
+    const auto resynthItems = rig.menu.items();
+    const auto* resynth = entry(resynthItems, TimelineCanvas::cmdQuickResynthesisSource);
+    require(resynth && resynth->enabled, "the Song audio menu offers Quick resynthesis");
+    rig.menu.done(TimelineCanvas::cmdQuickResynthesisSource);
+    const auto& made = c.document().channelRack.channels[static_cast<std::size_t>(channel)].resynthesis;
+    require(c.document().channelRack.channelCount == channel + 1 && made.on && std::abs(made.fundamental() - 254.65f) < 1.0f
+            && made.position() == 0.3f && made.partial(0) > 0.3f && c.rackChannelAudio(channel) == source.audio.get() && c.availableAudioBytes() == bytes,
+            "Quick resynthesis shares the source audio, measures its pitch at 30% and turns resynthesis on");
+    require(c.undoLabel() == "Quick resynthesis" && c.undo() && c.document().channelRack.channelCount == channel
+            && c.document().placementContent(rig.reg(rig.id.au)).audio == source.audio,
+            "one Undo removes the resynthesis channel and keeps the Song placement");
 }
 
 static void fadeShapeChecks() {

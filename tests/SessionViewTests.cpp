@@ -1067,6 +1067,29 @@ static void sliceSessionAudioMenu() {
     require(c.undoLabel() == "Quick granular sample" && c.undo()
         && c.document().channelRack.channelCount == channel && c.document().clip(0, 0).audio == current,
         "one Undo removes the granular sampler and keeps the Session clip");
+    // Quick resynthesis (T2-01): this fixture is 80 frames of a flat level, with no pitch, so nothing changes.
+    const auto label = c.undoLabel();
+    rig.view.showLinkMenu();
+    choose(11);
+    require(c.document().channelRack.channelCount == channel && c.undoLabel() == label,
+            "Quick resynthesis of audio without a pitch changes nothing");
+    {
+        auto tone = std::make_shared<SessionAudioClip>();
+        tone->sampleRate = 8000; tone->channels = 1; tone->frames = 16000; tone->left.resize(16000);
+        for (std::size_t i = 0; i < tone->left.size(); ++i) tone->left[i] = 0.4f * std::sin(static_cast<float>(i) * 0.2f);
+        tone->buildWaveform();
+        const auto tonePath = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("session-resynthesis-tone.wav");
+        require(alien::command::installDecodedAudio(c, tonePath, 1, 0, tone).ok, "install a tone in another Session cell");
+        const auto clip = c.document().clip(1, 0);
+        const auto result = command::quickResynthesisToRack(c, clip);
+        const auto& made = c.document().channelRack.channels[static_cast<std::size_t>(channel)].resynthesis;
+        require(result.ok && result.changed && made.on && std::abs(made.fundamental() - 254.65f) < 1.0f && c.undoLabel() == "Quick resynthesis",
+                "Quick resynthesis of a tone measures it and turns resynthesis on, as one Undo step");
+        require(c.undo() && c.document().channelRack.channelCount == channel, "and one Undo removes it");
+        require(c.undo(), "remove the tone's install");
+        SessionClip streamed; streamed.audioFilePath = "C:/tones/none.wav";
+        require(!command::quickResynthesisToRack(c, streamed).ok, "audio that is not decoded is refused");
+    }
 
 }
 

@@ -2504,6 +2504,29 @@ inline Result quickSampleToRack(ProjectController& controller, const SessionClip
     return CommandEngine(controller).batch(commands, granular ? "Quick granular sample" : "Quick sample");
 }
 
+// Quick resynthesis (T2-01): a new sampler channel sharing the clip's decoded audio, its pitch and harmonics measured
+// here and resynthesis turned on, as one Undo step. The pitch is looked for 30% into the audio, then in the middle,
+// then near the start; audio with no clear pitch changes nothing. Message thread: the measurement reads at most a
+// minute of audio, but only a few thousand frames around each position are analysed.
+inline constexpr std::array<double, 3> quickResynthesisPositions{0.3, 0.5, 0.1};
+inline Result quickResynthesisToRack(ProjectController& controller, const SessionClip& source) {
+    if (!controller.canEditMidiClips())
+        return {false, "Finish the current operation before creating a sampler."};
+    if (!source.audio || source.audio->streamed() || source.audio->frames == 0)
+        return {false, "Quick resynthesis needs the clip's audio decoded in memory."};
+    if (static_cast<double>(source.audio->frames) / source.audio->sampleRate > 60.0)
+        return {false, "Quick resynthesis measures at most one minute of audio; trim the clip or use Quick sample."};
+    for (const double position : quickResynthesisPositions) {
+        const auto found = resynthesis::analyse(*source.audio, position);
+        if (!found.found()) continue;
+        const auto name = juce::File::createFileWithoutCheckingPath(source.audioFilePath).getFileNameWithoutExtension();
+        const int channel = controller.document().channelRack.channelCount;
+        return CommandEngine(controller).batch({AddRackChannel{}, LoadRackSample{channel, source.audioFilePath, name, source.audio, true},
+                                                resynthesisOf(channel, position, found)}, "Quick resynthesis");
+    }
+    return {false, "There is no clear pitch in that audio to resynthesize. Quick sample or Quick granular sample suit it better."};
+}
+
 inline Result loadDecodedRackSample(ProjectController& controller, const juce::File& file, int channel, std::shared_ptr<SessionAudioClip> clip) {
     const auto path = file.getFullPathName();
     auto result = CommandEngine(controller).execute(LoadRackSample{channel, path, file.getFileNameWithoutExtension(), clip});
