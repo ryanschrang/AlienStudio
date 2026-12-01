@@ -252,6 +252,8 @@ public:
 
     // Notifications for the owner.
     std::function<void(int, int)> onEditClip;           // open a clip in its editor
+    // T2-05: a clip's follow action, ids in the cell menu (an action each, then a bar count each).
+    static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100;
     std::function<void(std::uint64_t)> onEditRackClip;
     std::function<void(juce::PopupMenu, std::function<void(int)>)> rackMenuLauncher;
     void showRackClipMenu() {
@@ -334,6 +336,24 @@ public:
         }
         menu.addSubMenu("Assign rack clip (linked)", rackMenu);
         menu.addItem(5, "Place rack clip at Song playhead", d.selectedClip().rackClip != 0);
+        // T2-05: what a clip launches on its track after playing.
+        if (d.cellClip(track, scene)) {
+            const auto follow = d.clipFollow(track, scene);
+            juce::PopupMenu then, after;
+            for (std::size_t i = 0; i < followActions.size(); ++i) {
+                const auto action = followActions[i];
+                const juce::String title = action == FollowAction::stop ? juce::String("Stop the track")
+                    : juce::String(followActionTitle(action)).replace("scene", "clip on this track");
+                then.addItem(clipFollowActionBase + static_cast<int>(i), title, true, follow.action == action);
+            }
+            for (const int bars : followBarChoices)
+                after.addItem(clipFollowBarsBase + bars, juce::String(bars) + (bars == 1 ? " bar" : " bars"), true, follow.bars == bars);
+            then.addSeparator();
+            then.addSubMenu("After", after);
+            menu.addSubMenu(follow.action == FollowAction::none ? juce::String("Follow action")
+                            : "Follow action: after " + juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars"), then, canEdit, nullptr,
+                            follow.action != FollowAction::none);
+        }
         if (sourceClip.isAudioClip())
             menu.addItem(loopAudio, "Loop audio (play over and over)", canEdit && !d.tracks[static_cast<std::size_t>(track)].settings.frozen(), sourceClip.audioLoop);
         if (sourceClip.isAudioClip())
@@ -383,6 +403,20 @@ public:
                 const auto status = granular ? "Added granular sampler channel: " : "Added sampler channel: ";
                 safe->setImportStatus(result.ok ? juce::String(status) + name : result.error, {});
                 if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                return;
+            }
+            if (choice >= clipFollowActionBase && choice <= clipFollowBarsBase + SceneFollow::maxBars) {
+                const auto& now = c.document();
+                if (now.identityScope != scope || !now.isValidCell(track, scene) || now.cellClip(track, scene) != ownerClip) {
+                    safe->setImportStatus("That cell changed while the menu was open. Open the menu again.", {}); return;
+                }
+                auto follow = now.clipFollow(track, scene);
+                if (choice < clipFollowActionBase + static_cast<int>(followActions.size())) follow.action = followActions[static_cast<std::size_t>(choice - clipFollowActionBase)];
+                else if (choice > clipFollowBarsBase) {
+                    follow.bars = choice - clipFollowBarsBase;
+                    if (follow.action == FollowAction::none) follow.action = FollowAction::next;   // choosing a length means following on
+                } else return;
+                safe->executeTrackCommand(command::SetClipFollowAction{track, scene, follow.action, follow.bars});
                 return;
             }
             if (choice == loopAudio) {

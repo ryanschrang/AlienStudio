@@ -1261,7 +1261,7 @@ private:
     }
 
     void timerCallback() override {
-        if (!projectBusy) controller.runFollowActions();   // T2-05: scene follow actions
+        if (!projectBusy) { controller.runFollowActions(); controller.runClipFollowActions(); }   // T2-05: scene and clip follow actions
         // T2-05: Record to Song notes what each track plays; a stop after playing ends the recording.
         if (controller.performanceRecording()) {
             if (controller.performanceHeard() && engine.sessionBeat.load() < 0.0) sessionView.finishRecordingToSong();

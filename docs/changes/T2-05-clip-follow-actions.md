@@ -1,0 +1,4 @@
+roadmap-id: T2-05
+roadmap: Clip follow actions: after 1 to 64 bars a Session clip launches the next, previous, first, last or any other clip on its track, or stops the track, starting on the launch boundary (format 50, Windows live checks pending)
+checklist-id: LIVE-05
+checklist: A Session clip's menu sets its follow action (none, next, previous, first, last or any other clip on its track, or stop the track) and after how many bars, one Undo step each (SetClipFollowAction). It belongs to the clip, so it moves and duplicates with it and survives edits of its content; saved with the clip in format 50. The controller notes when each track's clip started (on the launch boundary) and asks for the follow clip in the last launch window, without selecting it; a track's only clip plays on. CommandEngineTests; Windows live checks pending.
