@@ -54,6 +54,9 @@ public:
         resetLoudness.setTooltip("Start the integrated loudness again, for example before playing the whole song.");
         resetLoudness.onClick=[this]{if(onResetLoudness)onResetLoudness();};
         addChildComponent(spectrumDisplay);
+        addChildComponent(stereo); stereo.setName("Master stereo");
+        stereo.setTooltip("Correlation: +1 is mono, 0 unrelated, below 0 parts of the mix cancel when played in mono. Width: the side signal's share. Balance: how much louder the left is than the right.");
+        setStereo(StereoValues{});
         setLoudness(LiveLoudnessValues{});
         // T2-03: a reference track to compare the mix with, offered on Master FX. Kept for the session.
         addChildComponent(reference); reference.setButtonText("Reference..."); reference.setName("Reference track");
@@ -195,6 +198,19 @@ public:
                          juce::dontSendNotification);
     }
     juce::String loudnessText() const { return loudness.getText(); }
+    // T2-03: the Master output's stereo picture (NaN while silent).
+    struct StereoValues { float correlation{NAN}, width{NAN}, balanceDb{NAN}; };
+    void setStereo(const StereoValues& v) {
+        const auto known = [](float x) { return std::isfinite(x); };
+        juce::String balance = "--";
+        if (known(v.balanceDb)) balance = std::abs(v.balanceDb) < 0.05f ? juce::String("centre") : juce::String(std::abs(v.balanceDb), 1) + " dB " + (v.balanceDb > 0.0f ? "L" : "R");
+        stereo.setText("Stereo   correlation " + (known(v.correlation) ? (v.correlation >= 0.0f ? "+" : "") + juce::String(v.correlation, 2) : juce::String("--"))
+                       + "   width " + (known(v.width) ? juce::String(juce::roundToInt(v.width * 100.0f)) + "%" : juce::String("--"))
+                       + "   balance " + balance + (known(v.correlation) && v.correlation < 0.0f ? "   (cancels in mono)" : ""),
+                       juce::dontSendNotification);
+        stereo.setColour(juce::Label::textColourId, known(v.correlation) && v.correlation < 0.0f ? juce::Colours::orange : findColour(juce::Label::textColourId));
+    }
+    juce::String stereoText() const { return stereo.getText(); }
     // T2-03: the Master spectrum, shown under the loudness on Master FX.
     spectrum::SpectrumView& spectrumView() noexcept { return spectrumDisplay; }
     bool showsMaster() const { return destination()==maxSessionTracks && isShowing(); }
@@ -461,6 +477,7 @@ public:
         r.removeFromTop(16);
         if(destination()==maxSessionTracks){
             row=r.removeFromTop(24);resetLoudness.setBounds(row.removeFromRight(70));row.removeFromRight(8);loudness.setBounds(row);r.removeFromTop(6);
+            stereo.setBounds(r.removeFromTop(22));r.removeFromTop(4);
             spectrumDisplay.setBounds(r.removeFromTop(spectrumHeight));r.removeFromTop(6);
         }
         status.setBounds(r.removeFromTop(110));
@@ -605,6 +622,7 @@ private:
         loudness.setVisible(destination()==maxSessionTracks);
         resetLoudness.setVisible(destination()==maxSessionTracks);
         spectrumDisplay.setVisible(destination()==maxSessionTracks);
+        stereo.setVisible(destination()==maxSessionTracks);
         reference.setVisible(destination()==maxSessionTracks);
         hearReference.setVisible(destination()==maxSessionTracks);
         assistant.setVisible(destination()==maxSessionTracks);
@@ -616,7 +634,7 @@ private:
     static constexpr int macroRowHeight=86;
     static constexpr int belowStackedBrowser=12+32+20+30+12+32+14+macroRowHeight+16+72;
     juce::ComboBox target,slot,liveInput,masteringTarget;
-    juce::Label loudness;
+    juce::Label loudness, stereo;
     juce::TextButton resetLoudness;
     spectrum::SpectrumView spectrumDisplay;
     juce::TextButton addLayer,layerKeys,reference,hearReference;

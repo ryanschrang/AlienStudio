@@ -7,6 +7,7 @@
 #include "SamplePreview.h"
 #include "LiveLoudness.h"
 #include "SpectrumAnalyser.h"
+#include "StereoMeter.h"
 #include "ReferenceTrack.h"
 #include "RetiringMailbox.h"
 #include "StepClock.h"
@@ -162,6 +163,7 @@ public:
     alien::LiveLoudness masterLoudness;
     // T2-03: what the Master output plays (the mix or the reference), for the spectrum display. Fixed ring.
     alien::spectrum::Tap masterSpectrum;
+    alien::StereoMeter masterStereo;   // T2-03: correlation, width and balance of what the Master output plays
     // T2-03: a mastering reference. The message thread publishes it; while referenceListening is on, the Master
     // output plays it instead of the mix (both at the master volume), so the two can be switched while playing.
     alien::RetiringMailbox<alien::reference::Audio> referenceMailbox{std::make_shared<const alien::reference::Audio>()};
@@ -321,7 +323,7 @@ public:
         stopClipPlayers();
         audioClipMode.fill(false);
         synth.prepare(sampleRate);
-        factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate); masterLoudness.prepare(sampleRate);
+        factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate); masterLoudness.prepare(sampleRate); masterStereo.prepare(sampleRate);
         for (auto& voice : trackSynths) voice.prepare(sampleRate);
         for (auto& sampler : drumSamplers) sampler.prepare(sampleRate);
         rackPlayer.prepare(sampleRate); rackStep.store(-1);
@@ -900,6 +902,7 @@ private:
                 // While the reference is heard, the meter pauses, so it keeps measuring the mix alone.
                 if (!hearReference) masterLoudness.push(left, right);
                 masterSpectrum.push(left, right);
+                masterStereo.push(left, right);
             }
             for (int c = 0; c < channels; ++c) if (outputs[c]) {
                 const float sample = (c == 0 ? left : c == 1 ? right : (left + right) * 0.5f) + clickBuffer[static_cast<std::size_t>(i)];

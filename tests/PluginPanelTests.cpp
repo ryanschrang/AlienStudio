@@ -25,7 +25,7 @@ static PluginState vst3(const juce::String& name, bool bypass = false) {
 static juce::StringArray slotTexts(juce::ComboBox& box) { juce::StringArray t; for (int i = 0; i < box.getNumItems(); ++i) t.add(box.getItemText(i)); return t; }
 
 static juce::String statusText(juce::Component& panel) {
-    juce::String text; for (auto* c : panel.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(c); l != nullptr && l->getName() != "Master loudness") text = l->getText(); return text;
+    juce::String text; for (auto* c : panel.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(c); l != nullptr && l->getName() != "Master loudness" && l->getName() != "Master stereo") text = l->getText(); return text;
 }
 static juce::PluginDescription described(const juce::String& name, const juce::String& maker, const juce::String& category, bool instrument) {
     juce::PluginDescription d; d.name = name; d.manufacturerName = maker; d.category = category; d.isInstrument = instrument;
@@ -238,6 +238,10 @@ static void layerPanelTests() {
         panel.setLoudness({-12.34f, -13.0f, -INFINITY});
         check(panel.resetLoudnessButton().isVisible() && panel.loudnessText() == "Loudness   M -12.3   S -13.0   I -- LUFS", "Master FX shows the loudness: " + panel.loudnessText());
         check(panel.spectrumView().isVisible() && panel.spectrumView().getHeight() == PluginPanel::spectrumHeight, "Master FX shows the spectrum");
+        panel.setStereo({-0.25f, 0.6f, -3.0f});
+        check(panel.stereoText() == "Stereo   correlation -0.25   width 60%   balance 3.0 dB R   (cancels in mono)", "the stereo row warns of mono cancellation: " + panel.stereoText());
+        panel.setStereo({});
+        check(panel.stereoText() == "Stereo   correlation --   width --   balance --", "a silent Master shows no stereo values: " + panel.stereoText());
         panel.resetLoudnessButton().onClick();
         check(resets == 1, "Reset asks for the integrated loudness to start again");
         combos(panel)[0]->setSelectedId(1, juce::dontSendNotification); combos(panel)[0]->onChange();
