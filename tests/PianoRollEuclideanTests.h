@@ -2,6 +2,17 @@
 #include "PianoRollEuclidean.h"
 
 static void euclideanTests() {
+    {   // INTEL-01: Song chord tones. Four hits on every cell of four steps from pitch 62 (D); C major under steps 0-1,
+        // G major under 2-3: D is not in C major, so it moves to C (ties go down); D is in G major, so it stays.
+        PianoRollPattern chords;
+        std::vector<std::uint16_t> classes(static_cast<std::size_t>(chords.loopSteps), 0);
+        classes[0] = classes[1] = static_cast<std::uint16_t>((1u << 0) | (1u << 4) | (1u << 7));
+        classes[2] = classes[3] = static_cast<std::uint16_t>((1u << 7) | (1u << 11) | (1u << 2));
+        require(insertEuclidean(chords, 0, {4, 4, 0, 62, false}, {}, &classes).changed() && chords.count == 4
+                && chords.notes[0].pitch == 60 && chords.notes[1].pitch == 60 && chords.notes[2].pitch == 62 && chords.notes[3].pitch == 62,
+                "each hit takes the nearest tone of the Song chord at its step");
+        require(euclideanNearestIn(62, 0) == 62, "where there is no chord, a hit keeps its pitch");
+    }
     using namespace alien;
     for (int steps = 1; steps <= 64; ++steps) for (int hits = 0; hits <= steps; ++hits) {
         for (int rotation : {0, steps / 2, steps - 1}) {
