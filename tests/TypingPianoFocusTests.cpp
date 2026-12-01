@@ -511,6 +511,16 @@ static void checkPianoRollProcessing() {
         return std::nullopt;
     };
     roll.setSongChordAvailable(true);
+    // INTEL-01: the Song chords show in the Piano Roll as stretches of the loop with the chord's pitch classes.
+    {
+        const auto spans = roll.songChordSpans();
+        require(spans.size() == 1 && spans[0].start == 0 && spans[0].end == 4 && spans[0].root == 7
+                && spans[0].classes == alien::music::chordClasses(7, alien::ChordType::dominant7),
+                "a G7 over the first four steps is one span with G7's pitch classes");
+        juce::Image image(juce::Image::RGB, juce::jmax(1, roll.getWidth()), juce::jmax(1, roll.getHeight()), true);
+        juce::Graphics g(image);
+        roll.paintEntireComponent(g, false);   // the chord bands paint with the grid
+    }
     roll.grabKeyboardFocus();
     shortcut('c', juce::ModifierKeys::altModifier);
     auto* useSongChord = dynamic_cast<juce::ToggleButton*>(control("Use Song chord for stamp"));
@@ -533,6 +543,7 @@ static void checkPianoRollProcessing() {
     require(roll.getPattern().count == 0, "one undo removes the Song chord");
     roll.setSongChordAvailable(false);
     roll.songChordAtCursor = {};
+    require(roll.songChordSpans().empty(), "a Session clip shows no Song chords");
 
     // Scale guides change the background immediately and snap only new pitch
     // entry or deliberate pitch moves while the option is enabled.
