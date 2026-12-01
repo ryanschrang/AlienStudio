@@ -147,6 +147,7 @@ public:
         progressionMode.addItem("Major", 1);
         progressionMode.addItem("Natural minor", 2);
         progressionMode.addItem("Project scale", 3);
+        progressionMode.addItem("Song chords", 4);   // INTEL-01: the chord track's chords over the clip, as block chords
         progressionMode.setSelectedId(1, juce::dontSendNotification);
         progressionMode.setTooltip("Diatonic triads. Project scale uses the saved key and a seven-note scale. Tonic sets the octave in Project scale mode.");
         for (std::size_t i = 0; i < progressionDegrees.size(); ++i) {
@@ -349,6 +350,8 @@ public:
     void setSongChordAvailable(bool available) {
         songChordAvailable = available;
         chordSnap.setEnabled(available);
+        progressionMode.setItemEnabled(4, available);
+        if (!available && progressionMode.getSelectedId() == 4) progressionMode.setSelectedId(1, juce::dontSendNotification);
         randomizeChords.setEnabled(available);
         if (!available && useSongChord.getToggleState()) {
             useSongChord.setToggleState(false, juce::dontSendNotification);
@@ -442,7 +445,7 @@ public:
     }
     // INTEL-01: the Song chords a Song clip plays under, as stretches of its loop (steps) with the chord's pitch classes,
     // from the shared musical context. None for a Session clip, or a Song clip where the chord track is empty.
-    struct ChordSpan { int start{}, end{}; std::uint16_t classes{}; int root{}; bool operator==(const ChordSpan&) const = default; };
+    struct ChordSpan { int start{}, end{}; std::uint16_t classes{}; int root{}; ChordType quality{ChordType::major}; bool operator==(const ChordSpan&) const = default; };
     std::vector<ChordSpan> songChordSpans() const {
         std::vector<ChordSpan> spans;
         if (!songChordAtCursor) return spans;
@@ -451,8 +454,9 @@ public:
             const auto chord = songChordAtCursor(static_cast<std::int64_t>(step) * PianoRollPattern::ticksPerStep, loop);
             if (!chord) continue;
             const auto classes = music::chordClasses(chord->root, chord->quality);
-            if (!spans.empty() && spans.back().end == step && spans.back().classes == classes && spans.back().root == chord->root) ++spans.back().end;
-            else spans.push_back({step, step + 1, classes, chord->root});
+            if (!spans.empty() && spans.back().end == step && spans.back().classes == classes && spans.back().root == chord->root
+                && spans.back().quality == chord->quality) ++spans.back().end;
+            else spans.push_back({step, step + 1, classes, chord->root, chord->quality});
         }
         return spans;
     }
@@ -1835,6 +1839,23 @@ private:
                     : result.status == EuclideanStatus::invalidScaleDegree ? "No changes: define a project scale and choose a degree and octave within MIDI range."
                     : "No changes: Hits must be <= Steps and rotation must be < Steps.";
                 panelHelp.setText(statusMessage, juce::dontSendNotification); updateSelection();
+            }
+            return;
+        }
+        if (tools.getSelectedId() == 11 && progressionMode.getSelectedId() == 4) {
+            // INTEL-01: the Song chords over this clip, each a block chord in the tonic's octave for as long as it lasts.
+            std::vector<ClipChord> chords;
+            if (songChordAvailable)
+                for (const auto& span : songChordSpans())
+                    chords.push_back({static_cast<double>(span.start), static_cast<double>(span.end - span.start), span.root, span.quality});
+            const auto result = insertClipChords(pattern, chords, static_cast<int>(parameters[0].getValue()), static_cast<float>(parameters[2].getValue() / 127.0));
+            if (result.changed()) { selection = result.selection; activeId = selection.ids[0]; changed(); endEdit(); closeToolPanel(); }
+            else {
+                endEdit();
+                statusMessage = chords.empty() ? "No changes: there are no Song chords over this clip."
+                    : result.status == ChordStampStatus::capacityExceeded ? "No changes: the chords exceed the clip note limit."
+                    : "No changes: choose a lower tonic so every chord fits the MIDI range.";
+                panelHelp.setText(statusMessage, juce::dontSendNotification);
             }
             return;
         }

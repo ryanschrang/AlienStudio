@@ -1,0 +1,2 @@
+checklist-id: INTEL-01
+checklist: Part 6: the Piano Roll's Chord progression gains a Song chords mode (a Song clip only): it writes the chord track's chords over the clip as root-position block chords in the tonic's octave, each for as long as it lasts, as one edit, from the shared musical context; nothing changes if a chord would leave the MIDI range or there are no Song chords. PianoRollProgressionTests; Windows check pending.
