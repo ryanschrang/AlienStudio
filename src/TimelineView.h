@@ -1092,7 +1092,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdQuickSampleSource,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdQuickSampleSource, cmdQuickGranularSource,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400 };
     juce::PopupMenu placeMenu(int row) const {
@@ -1851,10 +1851,11 @@ private:
                 menu.addItem(cmdSlipLeft, "Slip source left"); menu.addItem(cmdSlipRight, "Slip source right");
                 menu.addItem(cmdSourceLoop, "Loop source"); menu.addItem(cmdReverse, "Reverse"); menu.addItem(cmdNormalize, "Normalize");
                 if (isAudioRegion(*r)) {   // fades act on audio only
-                    menu.addItem(cmdQuickSampleSource, "Quick sample source to Channel Rack",
-                        controller.canEditMidiClips() && doc.channelRack.channelCount < rack::maxChannels
+                    const bool canSample = controller.canEditMidiClips() && doc.channelRack.channelCount < rack::maxChannels
                         && !controller.isTrackFrozen(r->row)
-                        && controller.sharedRackSampleRefusal(source.audioFilePath, source.audio).isEmpty());
+                        && controller.sharedRackSampleRefusal(source.audioFilePath, source.audio).isEmpty();
+                    menu.addItem(cmdQuickSampleSource, "Quick sample source to Channel Rack", canSample);
+                    menu.addItem(cmdQuickGranularSource, "Quick granular sample source to Channel Rack", canSample);
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     menu.addItem(cmdAddWarp,"Add warp marker here",!r->warp.empty());
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
@@ -1893,7 +1894,8 @@ private:
             launch(std::move(menu), area, [this, region = hit.region, warpIndex = hit.warp, tick, scope = doc.identityScope,
                                            audio = source.audio, path = source.audioFilePath](int id) {
                 switch (id) {
-                case cmdQuickSampleSource: {
+                case cmdQuickSampleSource:
+                case cmdQuickGranularSource: {
                     const auto& current = controller.document();
                     const auto* placement = committed().find(region);
                     if (scope != current.identityScope || placement == nullptr || placement->isPattern()) {
@@ -1909,9 +1911,11 @@ private:
                         say("Unfreeze the track before creating a sampler.");
                         break;
                     }
-                    const auto result = command::quickSampleToRack(controller, clip);
+                    const bool granular = id == cmdQuickGranularSource;
+                    const auto result = command::quickSampleToRack(controller, clip, granular);
                     if (result.changed && onRackSampleCreated) onRackSampleCreated();
-                    say(result.ok ? juce::String("Added the source audio to Channel Rack.") : result.error);
+                    const auto status = granular ? "Added a granular sampler to Channel Rack." : "Added the source audio to Channel Rack.";
+                    say(result.ok ? juce::String(status) : result.error);
                     break;
                 }
                 case cmdWarp: enableWarp(region); break;
