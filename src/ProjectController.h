@@ -308,6 +308,14 @@ public:
 
     void stopAllTracks();
 
+    // Scene follow actions (T2-05): call often while playing (the UI timer does). When the scene playing has a follow
+    // action, its next scene (or a stop) is asked for in the last launch window before it is due, so the launch
+    // quantization starts it exactly `bars` after the scene began. Launching another scene, or stopping, replaces
+    // what is followed. Returns the scene launched, follow::stopAll, or follow::nothing.
+    int runFollowActions();
+    // The scene whose follow action is being timed, or -1.
+    int followedScene() const noexcept;
+
     // A launch is transport state, not an edit or a change of the pattern being edited.
     int rackPatternForClip(std::uint64_t clip) const noexcept;
     bool rackPatternInUse(int pattern) const;
@@ -903,6 +911,13 @@ private:
     std::atomic<std::uint64_t> recoveryGeneration{};
     juce::File recoveringFrom;
     std::shared_ptr<int> alive = std::make_shared<int>(0);
+    // Scene follow actions: the scene launch waiting to start (by scene identity; 0 a stop), the scene being timed
+    // from where the engine says it started, and the engine's count of scene starts last seen.
+    bool followPending{};
+    std::uint32_t followPendingId{}, followSceneId{}, followRandom{0x2545F491u};
+    double followStart{};
+    bool followRequested{};
+    std::uint64_t seenSceneStarts{};
 };
 
 } // namespace alien

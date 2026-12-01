@@ -237,6 +237,11 @@ public:
     // and Channel Rack voices), not synth notes being played live. While playing it waits.
     std::atomic<std::uint64_t> editedAudioRequest{0}, editedAudioDone{0};
     std::atomic<bool> synchronizedSceneLaunch{false};
+    // Scene follow actions (T2-05): each synchronized scene launch (or stop) counts here when it starts, at the
+    // Session beat it starts on; sessionBeat is the Session transport's beat at the end of the last block, or -1
+    // when the Session is not playing.
+    std::atomic<std::uint64_t> sceneStarts{0};
+    std::atomic<double> sceneStartBeat{0.0}, sessionBeat{-1.0};
     std::atomic<std::uint64_t> sceneRackClip{alien::rack::RackPlayer::noLaunchRequest};
     // Slot zero is the Rack menu; slots 1..16 belong to Session tracks.
     using RackSources = alien::rack::RackPlayer::LaunchSources;
@@ -710,6 +715,8 @@ private:
                     }
                     synchronizedScenePending = false;
                     synchronizedSceneTracksQueued = 0;
+                    sceneStartBeat.store(transportBeat + i * bpm.load() / (sampleRate * 60.0), std::memory_order_relaxed);
+                    sceneStarts.fetch_add(1, std::memory_order_release);
                 }
                 for (std::size_t track = 0; track < blockTracks; ++track) {
                     if (!synchronizedScenePending && audioPlayers[track].hasPending()
@@ -911,6 +918,7 @@ private:
         }
         masterControls.peak.store(masterPeak, std::memory_order_relaxed);
         if (playNow) transportBeat += samples * bpm.load() / (sampleRate * 60.0);
+        sessionBeat.store(playNow && modeNow == 1 ? transportBeat : -1.0, std::memory_order_relaxed);
         if (countingIn) countInBeats += samples * beatsPerSample;
         {
             // The playhead is shown where it will be: a loop wraps at the start of the next sample, so a block that

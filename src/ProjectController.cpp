@@ -280,7 +280,7 @@ bool ProjectController::applySceneCommand(const scene_edit::Edit& edit) {
         if (scene_edit::apply(candidate, edit).isNotEmpty()) return false;
         if (sameContent(candidate, doc)) return true;
     }
-    const bool structural = edit.kind != scene_edit::Kind::rename;
+    const bool structural = edit.kind != scene_edit::Kind::rename && edit.kind != scene_edit::Kind::follow;
     const bool renumbers = edit.kind == scene_edit::Kind::move || edit.kind == scene_edit::Kind::remove
         || (edit.kind == scene_edit::Kind::duplicate && edit.scene + 1 < doc.sceneCount());
     if (structural && beforeStructureEdit) beforeStructureEdit();
@@ -596,6 +596,7 @@ void ProjectController::launchScene(int scene) {
         if (rack != 0) publishStop(static_cast<std::size_t>(track));
         else publishClip(track, scene);
     }
+    followPending = true; followPendingId = doc.scenes[static_cast<std::size_t>(scene)].id;
 }
 
 void ProjectController::stopAllTracks() {
@@ -604,6 +605,36 @@ void ProjectController::stopAllTracks() {
     engine.synchronizedSceneLaunch.store(true);
     for (int track = 0; track < doc.trackCount(); ++track) publishStop(static_cast<std::size_t>(track));
     stopRackClip();
+    followPending = true; followPendingId = 0;
+}
+
+int ProjectController::followedScene() const noexcept {
+    if (followSceneId != 0)
+        for (int s = 0; s < doc.sceneCount(); ++s) if (doc.scenes[static_cast<std::size_t>(s)].id == followSceneId) return s;
+    return -1;
+}
+
+int ProjectController::runFollowActions() {
+    const double now = engine.sessionBeat.load(std::memory_order_relaxed);
+    if (now < 0.0 || engine.patternMode.load() != sessionMode) { followSceneId = 0; return follow::nothing; }   // a waiting launch is kept
+    if (const auto starts = engine.sceneStarts.load(std::memory_order_acquire); starts != seenSceneStarts) {
+        seenSceneStarts = starts;
+        if (followPending) {
+            followPending = false; followSceneId = followPendingId; followRequested = false;
+            followStart = engine.sceneStartBeat.load(std::memory_order_relaxed);
+        }
+    }
+    if (followPending || followRequested) return follow::nothing;   // a launch is already waiting for its boundary
+    const int scene = followedScene();
+    if (scene < 0) { followSceneId = 0; return follow::nothing; }   // the scene was deleted
+    const auto& f = doc.scenes[static_cast<std::size_t>(scene)].follow;
+    if (f.action == FollowAction::none || !follow::due(followStart, now, f.bars, doc.launchQuantizationSteps)) return follow::nothing;
+    followRequested = true;
+    followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
+    const int target = follow::target(f.action, scene, doc.sceneCount(), followRandom);
+    if (target == follow::stopAll) stopAllTracks();
+    else if (target >= 0) launchScene(target);
+    return target;
 }
 
 int ProjectController::rackPatternForClip(std::uint64_t clip) const noexcept {

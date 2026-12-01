@@ -3,14 +3,15 @@
 #include <map>
 
 namespace alien::scene_edit {
-enum class Kind { create, duplicate, move, rename, remove };
-struct Edit { Kind kind{}; int scene{-1}, to{-1}; juce::String name; };
+enum class Kind { create, duplicate, move, rename, remove, follow };
+struct Edit { Kind kind{}; int scene{-1}, to{-1}; juce::String name; SceneFollow follow{}; };
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     if (e.kind == Kind::create) return d.canAddScene() ? juce::String{} : "The Session has reached its scene limit.";
     if (e.scene < 0 || e.scene >= d.sceneCount()) return "That scene does not exist.";
     if (e.kind == Kind::duplicate && !d.canAddScene()) return "The Session has reached its scene limit.";
     if (e.kind == Kind::move && (e.to < 0 || e.to >= d.sceneCount())) return "The destination scene does not exist.";
     if (e.kind == Kind::rename && e.name.trim().isEmpty()) return "A scene name cannot be blank.";
+    if (e.kind == Kind::follow && !e.follow.valid()) return "A follow action waits 1 to 64 bars.";
     if (e.kind == Kind::remove) {
         if (d.sceneCount() <= 1) return "The last scene cannot be deleted.";
         for (const auto& track : d.tracks) if (track.settings.freezeScene == e.scene) return "Unfreeze the track before deleting its frozen scene.";
@@ -23,6 +24,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
 inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (const auto why = refusal(d, e); why.isNotEmpty()) return why;
     if (e.kind == Kind::rename) { d.scenes[static_cast<std::size_t>(e.scene)].name = e.name.trim().substring(0, 64); return {}; }
+    if (e.kind == Kind::follow) { d.scenes[static_cast<std::size_t>(e.scene)].follow = e.follow; return {}; }
     if (e.kind == Kind::move) {
         const int delta = e.to > e.scene ? 1 : -1;
         for (int s = e.scene; s != e.to; s += delta) {
@@ -66,7 +68,9 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     const auto name = copy ? d.scenes[static_cast<std::size_t>(e.scene)].name + " copy" : d.nextSceneName();
     d.timeline.sceneInserted(index);
     for (auto& track : d.tracks) if (track.settings.freezeScene >= index) ++track.settings.freezeScene;
-    d.scenes.insert(d.scenes.begin() + index, SessionScene{name}); d.cells.insert(d.cells.begin() + index, std::move(row));
+    SessionScene made{name};
+    if (copy) made.follow = d.scenes[static_cast<std::size_t>(e.scene)].follow;   // a copy follows on the same way
+    d.scenes.insert(d.scenes.begin() + index, std::move(made)); d.cells.insert(d.cells.begin() + index, std::move(row));
     if (d.selectedScene >= index && index < d.sceneCount() - 1) ++d.selectedScene;
     return {};
 }

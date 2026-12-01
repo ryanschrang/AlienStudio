@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PianoRollSequence.h"
+#include "SceneFollow.h"
 #include "PianoRollScale.h"
 #include "MidiRecording.h"
 #include "TrackMixer.h"
@@ -26,7 +27,7 @@ namespace alien {
 // Version 1-3 projects always contained exactly this grid.
 inline constexpr int sessionProjectTrackCount = 4;
 inline constexpr int sessionProjectSceneCount = 4;
-inline constexpr int sessionProjectFormatVersion = 46;   // 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
+inline constexpr int sessionProjectFormatVersion = 47;   // 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
 
 // A group bus slot. Slots keep their index while other buses come and go, so a track's output
 // (TrackSettings::output) and the bus's FX rack never need renumbering.
@@ -78,6 +79,7 @@ struct SessionProjectData {
     std::vector<juce::String> trackNames;  // Empty entry: use the default name.
     std::vector<int> trackColours;
     std::vector<juce::String> sceneNames;
+    std::vector<SceneFollow> sceneFollows;   // format 47
     std::vector<std::array<juce::String, drumPadCount>> drumPaths;
     std::vector<std::array<DrumSlice, drumPadCount>> drumSlices;
     alien::timeline::Timeline timeline;   // Absent before version 8: the old bar-based arrangement, converted on load.
@@ -129,6 +131,7 @@ struct SessionProjectData {
         trackColours.clear();
         for (int t = 0; t < tracks; ++t) trackColours.push_back(t);
         sceneNames.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), juce::String{});
+        sceneFollows.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), SceneFollow{});
     }
 
     int trackCount() const noexcept { return static_cast<int>(trackSettings.size()); }
@@ -156,7 +159,8 @@ struct SessionProjectData {
         const int tracks = trackCount(), scenes = sceneCount();
         if (tracks < 1 || tracks > maxSessionTracks || scenes < 1 || scenes > maxSessionScenes
             || static_cast<int>(trackNames.size()) != tracks || static_cast<int>(trackColours.size()) != tracks
-            || static_cast<int>(sceneNames.size()) != scenes)
+            || static_cast<int>(sceneNames.size()) != scenes || static_cast<int>(sceneFollows.size()) != scenes
+            || std::any_of(sceneFollows.begin(), sceneFollows.end(), [](const SceneFollow& f) { return !f.valid(); }))
             return false;
         if (!timeline.valid(tracks, scenes, channelRack.patternCount) || drumPaths.size() != trackSettings.size() || drumSlices.size() != trackSettings.size()) return false;
         for (std::size_t t = 0; t < drumSlices.size(); ++t)
@@ -511,6 +515,17 @@ inline juce::String serializeSessionProject(const SessionProjectData& source) {
     juce::Array<juce::var> sceneNames;
     for (const auto& name : project.sceneNames) sceneNames.add(name);
     rootObject->setProperty("sceneNames", juce::var(sceneNames));
+    // Scene follow actions (format 47), written only when a scene has one.
+    if (std::any_of(project.sceneFollows.begin(), project.sceneFollows.end(), [](const SceneFollow& f) { return !f.isDefault(); })) {
+        juce::Array<juce::var> follows;
+        for (const auto& f : project.sceneFollows) {
+            auto entry = juce::var(new juce::DynamicObject());
+            entry.getDynamicObject()->setProperty("action", followActionName(f.action));
+            entry.getDynamicObject()->setProperty("bars", f.bars);
+            follows.add(entry);
+        }
+        rootObject->setProperty("sceneFollows", juce::var(follows));
+    }
     juce::Array<juce::var> kits;
     for (const auto& kit : project.drumPaths) {
         juce::Array<juce::var> pads;
@@ -1184,6 +1199,19 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
     if (const auto* names = rootObject->getProperty("sceneNames").getArray())
         for (int i = 0; i < juce::jmin(sceneCount, names->size()); ++i)
             if ((*names)[i].isString()) parsed.sceneNames[static_cast<std::size_t>(i)] = (*names)[i].toString().substring(0, 64);
+    if (rootObject->hasProperty("sceneFollows")) {
+        const auto* follows = rootObject->getProperty("sceneFollows").getArray();
+        if (formatVersion < 47 || follows == nullptr || follows->size() != sceneCount) { error = "Scene follow actions are invalid."; return false; }
+        for (int i = 0; i < sceneCount; ++i) {
+            const auto* entry = (*follows)[i].getDynamicObject();
+            const auto action = entry != nullptr ? followActionNamed(entry->getProperty("action").toString().toStdString()) : std::nullopt;
+            const auto bars = entry != nullptr ? entry->getProperty("bars") : juce::var{};
+            if (!action || !entry->getProperty("action").isString() || !bars.isInt()) { error = "Scene follow actions are invalid."; return false; }
+            SceneFollow f{*action, static_cast<int>(bars)};
+            if (!f.valid()) { error = "Scene follow actions are invalid."; return false; }
+            parsed.sceneFollows[static_cast<std::size_t>(i)] = f;
+        }
+    }
     for (int i = 0; i < 16; ++i) {
         if (!(*steps)[i].isBool()) { error = "Project step pattern is invalid."; return false; }
         parsed.stepPattern[static_cast<std::size_t>(i)] = static_cast<bool>((*steps)[i]);
