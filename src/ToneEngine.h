@@ -7,6 +7,7 @@
 #include "SamplePreview.h"
 #include "LiveLoudness.h"
 #include "MasterCompare.h"
+#include "MusicalContext.h"
 #include "SessionAudioLoop.h"
 #include "SpectrumAnalyser.h"
 #include "StereoMeter.h"
@@ -244,6 +245,11 @@ public:
     // Session beat it starts on; sessionBeat is the Session transport's beat at the end of the last block, or -1
     // when the Session is not playing.
     std::atomic<std::uint64_t> sceneStarts{0};
+    // INTEL-01 Play in key: live notes (MIDI input and the typing keyboard) are snapped to the project scale, or to the
+    // Song chord at the playhead, before they are played or recorded. liveScaleMask is the project scale's pitch
+    // classes, set by the message thread when the scale changes.
+    std::atomic<int> liveKeyMode{static_cast<int>(alien::music::KeyLock::off)};
+    std::atomic<std::uint16_t> liveScaleMask{alien::music::allClasses};
     // T2-05: an audio loop being recorded into a Session clip (SessionAudioLoop.h). The controller stores it; the
     // engine takes it at the start of a block and lets go of it once it is done or cancelled.
     std::atomic<alien::SessionLoopCapture*> sessionLoop{nullptr};
@@ -1885,7 +1891,17 @@ private:
                             note < 0 ? 0.0f : std::max(0.0f, velocity), static_cast<std::int16_t>(note < 0 ? -1 : note),
                             static_cast<std::uint8_t>(source)});
     }
+    // INTEL-01: the pitch classes Play in key snaps to now (0: play notes as they are).
+    std::uint16_t liveKeyMask() const noexcept {
+        const auto mode = static_cast<alien::music::KeyLock>(liveKeyMode.load(std::memory_order_relaxed));
+        if (mode == alien::music::KeyLock::off) return 0;
+        if (mode == alien::music::KeyLock::chord && patternMode.load(std::memory_order_relaxed) == 2 && song != nullptr)
+            if (const auto* chord = song->timeline.chordAt(static_cast<std::int64_t>(timelineTick)))
+                return alien::music::chordClasses(chord->root, chord->quality);
+        return liveScaleMask.load(std::memory_order_relaxed);
+    }
     void keyboardNote(int note, float velocity) noexcept {
+        note = liveKeyLock->map(note, velocity, 0, liveKeyMask());   // INTEL-01 Play in key
         captureNote(note, velocity);
         captureLive(note, velocity, alien::capture::typingSource);
         if (monitorTrack >= 0) { routeToTrack(static_cast<std::size_t>(monitorTrack), note, velocity, 64); return; }
@@ -1896,6 +1912,7 @@ private:
     }
 
     void sendMidi(int note, float velocity, int channel) noexcept {
+        note = liveKeyLock->map(note, velocity, channel, liveKeyMask());   // INTEL-01 Play in key (releases end the snapped pitch)
         captureNote(note, velocity);
         captureLive(note, velocity, channel);
         if (monitorTrack >= 0) {
@@ -2065,6 +2082,7 @@ private:
     int currentLiveDrumTrack{-1};
     int currentLiveRackChannel{-1};   // audio thread: liveRackChannel as applied
     alien::MetronomeClick click;
+    std::unique_ptr<alien::music::LiveKeyLock> liveKeyLock = std::make_unique<alien::music::LiveKeyLock>();   // heap: 2 KB
     std::array<bool, sessionTracks> audioLoopPending{};   // T2-05: the queued Session audio clip loops
     std::array<int, sessionTracks> recordedLoopScene{};   // T2-05: the scene of a just-recorded loop playing on the track, or -1
     alien::SessionLoopCapture* loopTake{};               // T2-05: the audio loop being recorded (audio thread)

@@ -158,6 +158,10 @@ public:
     std::function<void()> onRecordToggled;
     std::function<void(bool)> onMetronomeToggled;
     std::function<void(const RecordSettings&)> onRecordSettingsChanged;
+    // INTEL-01 Play in key: 0 off, 1 project scale, 2 Song chords. Kept for the session.
+    std::function<void(int)> onPlayInKey;
+    static constexpr int playInKeyBase = 1100;
+    int playInKeyMode() const noexcept { return playInKey; }
     // Loop recording length in bars (0: until stopped), kept for the session (T2-05).
     std::function<void(int)> onLoopRecordBars;
     static constexpr int loopRecordBase = 900;
@@ -302,6 +306,16 @@ private:
         namespace rm = recordmenu;
         const auto& current = recordSettings;
         juce::PopupMenu menu;
+        // INTEL-01: Play in key snaps live notes to the project's musical context.
+        {
+            juce::PopupMenu key;
+            key.addItem(playInKeyBase + 0, "Off (play notes as they are)", true, playInKey == 0);
+            key.addItem(playInKeyBase + 1, "Project scale", true, playInKey == 1);
+            key.addItem(playInKeyBase + 2, "Song chords (the project scale outside the Song)", true, playInKey == 2);
+            menu.addSubMenu(playInKey == 0 ? juce::String("Play in key") : playInKey == 1 ? juce::String("Play in key: project scale")
+                                           : juce::String("Play in key: Song chords"), key, true, nullptr, playInKey != 0);
+            menu.addSeparator();
+        }
         // Loop recording (T2-05): a Session MIDI take that ends by itself after a length and plays on.
         {
             juce::PopupMenu loop;
@@ -367,6 +381,11 @@ private:
         juce::Component::SafePointer<TopBar> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&recordOptions), [safe](int id) {
             if (safe == nullptr || id <= 0) return;
+            if (id >= playInKeyBase && id <= playInKeyBase + 2) {
+                safe->playInKey = id - playInKeyBase;
+                if (safe->onPlayInKey) safe->onPlayInKey(safe->playInKey);
+                return;
+            }
             if (id >= loopRecordBase && id <= loopRecordBase + 16) {
                 safe->loopRecordBars = id - loopRecordBase;
                 if (safe->onLoopRecordBars) safe->onLoopRecordBars(safe->loopRecordBars);
@@ -391,6 +410,7 @@ private:
     ui::GlyphButton songMode;
     ui::GlyphButton play, record, metronome, recordOptions, newButton, openButton, saveButton, portableButton, undoButton, redoButton;
     RecordSettings recordSettings;
+    int playInKey{};
     int loopRecordBars{};
     int recordPhase{RecordControls::idle};
     juce::Slider tempo{juce::Slider::LinearBarVertical, juce::Slider::NoTextBox};

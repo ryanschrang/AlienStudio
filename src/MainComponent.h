@@ -507,6 +507,12 @@ private:
             changeRecordSettings(settings);
         };
         topBar.onRecordSettingsChanged = [this](const alien::RecordSettings& settings) { changeRecordSettings(settings); };
+        topBar.onPlayInKey = [this](int mode) {
+            engine.liveScaleMask.store(alien::music::scaleClasses(controller.document().musicalScale));
+            engine.liveKeyMode.store(mode);
+            if (mode != 0 && !controller.document().musicalScale.defined)
+                statusBar.setProjectStatus("Play in key: no project scale is set, so notes play as they are until you set one (or outside Song chords).", {});
+        };
         topBar.onLoopRecordBars = [this](int bars) { controller.setLoopRecordBars(bars); };
         topBar.onTempoChanged = [this](int bpm) {
             if (topBar.isTempoDragging()) controller.auditionTempo(bpm);
@@ -687,6 +693,7 @@ private:
         controller.onMusicalScaleChanged = [this] {
             const auto& d = controller.document();
             pianoRoll.setProjectScaleContext(d.musicalScale, d.identityScope);
+            engine.liveScaleMask.store(alien::music::scaleClasses(d.musicalScale));   // INTEL-01 Play in key
             devicesView.samples().setProjectScale(d.musicalScale);
             rackView.graphEditor().repaint();
             updateEditorTitle();
@@ -888,6 +895,7 @@ private:
 
     void loadSelectedClip(bool allowMultiClip = true) {
         pianoRoll.setProjectScaleContext(controller.document().musicalScale, controller.document().identityScope);
+        engine.liveScaleMask.store(alien::music::scaleClasses(controller.document().musicalScale));   // INTEL-01 Play in key
         devicesView.samples().setProjectScale(controller.document().musicalScale);
         if (rollTarget.rack && !controller.channelRack().validChannel(rollTarget.channel)) rollTarget = {};
         if (rollTarget.placement != 0 && controller.placementTrack(rollTarget.placement) < 0) rollTarget = {};   // no region plays it any more
