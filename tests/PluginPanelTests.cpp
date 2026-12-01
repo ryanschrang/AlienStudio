@@ -149,11 +149,11 @@ static void layerPanelTests() {
     known.addType(described("Space Verb", "Acme Audio", "Fx|Reverb", false));
     PluginPanel panel; panel.setSize(1400, 640);
     std::vector<int> addedLayers, removedLayers; std::vector<std::pair<int, int>> actions;
-    std::vector<std::tuple<int, int, int, double>> settings;
+    std::vector<std::pair<int, PluginPanel::LayerEdit>> settings;
     panel.onAddLayer = [&](int choice) { addedLayers.push_back(choice); };
     panel.onRemoveLayer = [&](int layer) { removedLayers.push_back(layer); };
     panel.onAction = [&](int op, int slot) { actions.push_back({op, slot}); };
-    panel.onLayerSettings = [&](int layer, int low, int high, double gain) { settings.push_back({layer, low, high, gain}); };
+    panel.onLayerSettings = [&](int layer, const PluginPanel::LayerEdit& e) { settings.push_back({layer, e}); };
     PluginRackState rack;
     rack.instrument = vst3("Lead");
     rack.layers = {InstrumentLayer{vst3("Pad"), 48, 72, 0.5f}};
@@ -191,14 +191,20 @@ static void layerPanelTests() {
     check(panel.selectedLayer() == 0, "a refresh keeps the layer selected");
 
     // Layer keys...: the dialog's answer, checked before it is sent.
-    std::function<void(int, int, double)> answer; InstrumentLayer shown;
-    panel.layerPrompt = [&](int, const InstrumentLayer& current, std::function<void(int, int, double)> apply) { shown = current; answer = std::move(apply); };
+    std::function<void(const PluginPanel::LayerEdit&)> answer; InstrumentLayer shown;
+    panel.layerPrompt = [&](int, const InstrumentLayer& current, std::function<void(const PluginPanel::LayerEdit&)> apply) { shown = current; answer = std::move(apply); };
     panel.layerKeysButton().onClick();
     check(answer != nullptr && shown.lowKey == 48 && shown.highKey == 72, "Layer keys... shows the layer's keys");
-    answer(36, 60, 1.5);
-    check(settings.size() == 1 && settings[0] == std::make_tuple(0, 36, 60, 1.5), "valid keys and level are sent for the layer");
-    answer(70, 60, 1.0); answer(0, 127, 5.0);
-    check(settings.size() == 1 && statusText(panel).contains("level"), "a backwards range or too high a level is refused with a reason");
+    answer({36, 60, 1.5, 64, 127});
+    check(settings.size() == 1 && settings[0].first == 0 && settings[0].second == PluginPanel::LayerEdit{36, 60, 1.5, 64, 127},
+          "valid keys, level and velocities are sent for the layer");
+    answer({70, 60, 1.0, 1, 127}); answer({0, 127, 1.0, 90, 40}); answer({0, 127, 5.0, 1, 127});
+    check(settings.size() == 1 && statusText(panel).contains("level"), "a backwards range, backwards velocities or too high a level is refused with a reason");
+    rack.layers[0].lowVelocity = 64;
+    panel.refresh({"Track 1"}, rack, known);
+    check(slotTexts(slots)[1] == "Layer 1 (keys C2 to C4, velocity 64 to 127, level 50%): Pad", "a layer row shows its velocities when it does not play them all: " + slotTexts(slots)[1]);
+    rack.layers[0].lowVelocity = 1;
+    panel.refresh({"Track 1"}, rack, known);
 
     // Part 3: a layer's own FX are rows under it; with the layer selected, Add FX adds to its chain.
     std::vector<std::pair<int, int>> layerFxAdded, layerFxRemoved;

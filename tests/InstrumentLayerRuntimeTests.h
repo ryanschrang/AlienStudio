@@ -41,6 +41,26 @@ static void instrumentLayerRuntimeChecks() {
         require(!layer->active, "all notes off reaches the layer");
     }
 
+    // Velocity ranges (format 45): a layer for hard notes only. A soft note skips it; a hard one plays it.
+    {
+        auto rt = std::make_unique<R>();
+        auto& rack = rt->racks[0];
+        rack.layerCount = 1;
+        rack.layers[0].processor = std::make_unique<TestProcessor>(true);
+        rack.layerSettings[0] = {0, 127, 1.0f, 64, 127};
+        auto* hard = dynamic_cast<TestProcessor*>(rack.layers[0].processor.get());
+        rt->prepare(48000);
+        block(*rt, 16); rt->note(0, 60, 0.3f, true);
+        const auto before = allocations; rt->instruments(16);
+        require(allocations == before && !hard->active && at(*rt, 8) == 0.0f, "a soft note does not play a layer for hard notes");
+        block(*rt, 16); rt->note(0, 60, 0.0f, false); rt->instruments(16);
+        require(!hard->active, "its note-off reaches the layer harmlessly");
+        block(*rt, 16); rt->note(0, 62, 0.9f, true); rt->instruments(16);
+        require(hard->active && std::abs(at(*rt, 8) - 0.2f) < 1e-6f, "a hard note plays it");
+        block(*rt, 16); rt->note(0, 62, 0.0f, false); rt->instruments(16);
+        require(!hard->active, "and its note-off ends it, whatever the release velocity");
+    }
+
     // A layer with no instrument: the built-in sound gives way to it, as it does to an instrument.
     {
         auto rt = std::make_unique<R>();
