@@ -136,6 +136,11 @@ struct RecordControls {
     // Set by the GUI before it asks to start: the take records audio from the armed tracks in
     // the Song view (see SongTakeCapture) instead of MIDI into a Session clip.
     std::atomic<bool> audioTake{false};
+    // Loop recording (T2-05): set by the GUI before it asks to start. With `passes` above 0 a Session MIDI take ends by
+    // itself after that many passes of the clip's loop, counted from the first pass that starts at the loop's start
+    // (`firstCycle`, set by the engine; -1 until then); notes after them are not kept.
+    std::atomic<int> passes{0};
+    std::atomic<int> firstCycle{-1};
     RecordEventRing events;
     static_assert(std::atomic<float>::is_always_lock_free && std::atomic<int>::is_always_lock_free
                   && std::atomic<std::uint32_t>::is_always_lock_free);

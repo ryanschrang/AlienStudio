@@ -1249,6 +1249,62 @@ void settingsPersistenceTests() {
 
 } // namespace
 
+// Loop recording (T2-05): a take with a length ends by itself after it, and the clip plays on. Into an empty clip the
+// loop becomes that length, saved with the notes as one Undo step; into a clip with notes, the take lasts as many
+// passes of its loop as make up the length. 120 BPM at 48 kHz: a step is 6000 samples, a bar 96000.
+void loopRecordingTests() {
+    {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        require(c.document().clip(0, 0).notes().count == 0 && c.document().clip(0, 0).notes().loopSteps == 64, "an empty four-bar clip");
+        c.setLoopRecordBars(3);
+        require(c.loopRecordLength() == 0, "only the offered lengths are taken");
+        c.setLoopRecordBars(1);
+        rig.playClip();
+        const auto labelBefore = c.undoLabel();
+        require(c.startRecording().started && c.isRecording(), "a one-bar loop recording starts");
+        rig.render(25000 - rig.total);      // the clip began 1000 samples in (playClip)
+        rig.tap(64, 12000);                 // step 4, two steps long
+        rig.render(90000 - rig.total);
+        require(c.isRecording(), "still recording inside the bar");
+        rig.render(100000 - rig.total);
+        require(!c.isRecording() && rig.outcomes.size() == 1 && rig.outcomes[0].notesAdded == 1, "the take ends by itself after one bar");
+        const auto& clip = c.document().clip(0, 0).notes();
+        const auto* played = rig.find(64);
+        require(clip.loopSteps == 16 && played != nullptr && closeTo(played->startStep, 4.0, 0.01), "the clip is one bar long, with the note where it was played");
+        require(c.undoLabel() == "Record MIDI", "the length and the notes are one Undo step");
+        rig.tap(72, 6000);                  // after the take: not recorded
+        require(rig.find(72) == nullptr && rig.count() == 1, "a note after the take is not kept");
+        require(rig.engine.playing.load() && rig.render(96000) > 0.0005, "the clip plays on, with the recorded note");
+        require(c.undo() && c.document().clip(0, 0).notes().loopSteps == 64 && rig.count() == 0 && c.undoLabel() == labelBefore,
+                "one Undo puts back the four-bar empty clip");
+    }
+    {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        PianoRollPattern oneBar; oneBar.loopSteps = 16; oneBar.add(60, 0.0, 1.0);
+        alien::test::setNotes(c, 0, 0, oneBar, "Add notes");
+        c.setLoopRecordBars(2);
+        rig.playClip();
+        require(c.startRecording().started, "a two-bar loop recording over a one-bar clip starts");
+        rig.render(150000 - rig.total);
+        require(c.isRecording(), "it is still recording in the second pass");
+        rig.render(200000 - rig.total);
+        require(!c.isRecording() && c.document().clip(0, 0).notes().loopSteps == 16, "it ends after two passes; the clip keeps its own length");
+    }
+    {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        rig.playClip();
+        require(c.startRecording().started, "without a length a take records until stopped");
+        rig.render(500000);
+        require(c.isRecording(), "past several bars it is still recording");
+        c.stopRecording(); rig.render(512);
+        require(!c.isRecording(), "until it is stopped");
+    }
+    std::cout << "PASS: loop recording\n";
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     alien::ProjectController::recoveryDirectoryOverride() =
@@ -1266,6 +1322,7 @@ int main() {
     monitoringTests();
     realTimeSafetyTests();
     overdubTests();
+    loopRecordingTests();
     recordingAtTheLimitsTests();
     recordingCommandBoundaryTests();
     replaceTests();

@@ -1,0 +1,4 @@
+roadmap-id: T2-05
+roadmap: Live looping: a loop record length (1 to 16 bars) ends a Session MIDI take by itself and the clip plays on; into an empty clip the clip takes that length, as one Undo step with the notes (kept for the session, no format change, Windows live checks pending)
+checklist-id: LIVE-05
+checklist: Record options > Loop record length (Off, 1, 2, 4, 8 or 16 bars): the engine notes the clip's first pass from its loop start and ends the take after the passes that make up the length; a note struck after them is not kept, and the clip plays on. Into an empty clip the clip's loop becomes the length, saved with the recorded notes as one Undo step; into a clip with notes the take lasts as many passes of its own loop as fill the length. The end is checked once per audio block (at most 512 samples). MidiRecordingTests; Windows live checks pending.
