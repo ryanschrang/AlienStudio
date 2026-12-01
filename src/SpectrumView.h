@@ -16,6 +16,11 @@ public:
         repaint();
     }
     void clear() { shown = {}; repaint(); }
+    // The long-term curves: the mix's running average and the reference's average at its playback level. Either may
+    // be empty (not measured yet, or no reference).
+    void setAverages(const Bands& mix, const Bands& reference) { mixAverage = mix; referenceAverage = reference; repaint(); }
+    const Bands& mixAverageShown() const noexcept { return mixAverage; }
+    const Bands& referenceAverageShown() const noexcept { return referenceAverage; }
     const Bands& displayed() const noexcept { return shown; }
     float xFor(float hz) const { return static_cast<float>(getWidth()) * std::log(hz / 20.0f) / std::log(1000.0f); }
     float yFor(float db) const { return static_cast<float>(getHeight()) * (topDb - std::clamp(db, bottomDb, topDb)) / (topDb - bottomDb); }
@@ -30,7 +35,7 @@ public:
         for (const float db : {-30.0f, -60.0f}) {
             g.setColour(juce::Colours::white.withAlpha(0.1f)); g.drawHorizontalLine(juce::roundToInt(yFor(db)), 0.0f, static_cast<float>(getWidth()));
         }
-        if (shown.db.empty()) return;
+        if (shown.db.empty()) { drawAverages(g); return; }
         juce::Path curve;
         curve.startNewSubPath(0.0f, static_cast<float>(getHeight()));
         for (std::size_t i = 0; i < shown.db.size(); ++i) curve.lineTo(xFor(shown.frequency[i]), yFor(shown.db[i]));
@@ -38,8 +43,30 @@ public:
         curve.closeSubPath();
         g.setColour(juce::Colour(0xff4fc3f7).withAlpha(0.35f)); g.fillPath(curve);
         g.setColour(juce::Colour(0xff4fc3f7)); g.strokePath(curve, juce::PathStrokeType(1.2f));
+        drawAverages(g);
     }
 private:
-    Bands shown;
+    void drawAverages(juce::Graphics& g) const {
+        const auto line = [&](const Bands& b, juce::Colour colour, bool dashed) {
+            if (b.db.empty()) return;
+            juce::Path p;
+            for (std::size_t i = 0; i < b.db.size(); ++i) {
+                const juce::Point<float> at{xFor(b.frequency[i]), yFor(b.db[i])};
+                if (i == 0) p.startNewSubPath(at); else p.lineTo(at);
+            }
+            g.setColour(colour);
+            if (!dashed) { g.strokePath(p, juce::PathStrokeType(1.6f)); return; }
+            juce::Path dashes; const float lengths[]{5.0f, 4.0f};
+            juce::PathStrokeType(1.6f).createDashedStroke(dashes, p, lengths, 2);
+            g.fillPath(dashes);
+        };
+        line(mixAverage, juce::Colours::white.withAlpha(0.85f), false);
+        line(referenceAverage, juce::Colour(0xffffb74d), true);
+        g.setFont(10.0f);
+        const int x = getWidth() - 150;
+        if (!mixAverage.db.empty()) { g.setColour(juce::Colours::white.withAlpha(0.85f)); g.drawText("Mix average", x, 2, 70, 12, juce::Justification::left); }
+        if (!referenceAverage.db.empty()) { g.setColour(juce::Colour(0xffffb74d)); g.drawText("Reference", x + 75, 2, 70, 12, juce::Justification::left); }
+    }
+    Bands shown, mixAverage, referenceAverage;
 };
 } // namespace alien::spectrum
