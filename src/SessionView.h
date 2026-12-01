@@ -254,6 +254,10 @@ public:
     std::function<void(int, int)> onEditClip;           // open a clip in its editor
     // T2-05: a clip's follow action, ids in the cell menu (an action each, then a bar count each).
     static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100;
+    // T2-05: record the track's audio input into an empty cell as a loop of so many bars, or cancel that recording.
+    std::function<void(int, int, int)> onRecordAudioLoop;
+    std::function<void()> onCancelAudioLoop;
+    static constexpr int recordAudioLoopBase = 3000, cancelAudioLoopId = 3100;
     std::function<void(std::uint64_t)> onEditRackClip;
     std::function<void(juce::PopupMenu, std::function<void(int)>)> rackMenuLauncher;
     void showRackClipMenu() {
@@ -354,6 +358,14 @@ public:
                             : "Follow action: after " + juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars"), then, canEdit, nullptr,
                             follow.action != FollowAction::none);
         }
+        // T2-05: an empty cell can record a loop of the track's audio input.
+        if (!d.cellClip(track, scene)) {
+            juce::PopupMenu loop;
+            for (const int bars : ProjectController::audioLoopChoices)
+                loop.addItem(recordAudioLoopBase + bars, juce::String(bars) + (bars == 1 ? " bar" : " bars"), canEdit && !controller.audioLoopActive());
+            menu.addSubMenu("Record audio loop here", loop, canEdit && !controller.audioLoopActive());
+        }
+        if (controller.audioLoopActive()) menu.addItem(cancelAudioLoopId, "Cancel the audio loop recording");
         if (sourceClip.isAudioClip())
             menu.addItem(loopAudio, "Loop audio (play over and over)", canEdit && !d.tracks[static_cast<std::size_t>(track)].settings.frozen(), sourceClip.audioLoop);
         if (sourceClip.isAudioClip())
@@ -417,6 +429,11 @@ public:
                     if (follow.action == FollowAction::none) follow.action = FollowAction::next;   // choosing a length means following on
                 } else return;
                 safe->executeTrackCommand(command::SetClipFollowAction{track, scene, follow.action, follow.bars});
+                return;
+            }
+            if (choice == cancelAudioLoopId) { if (safe->onCancelAudioLoop) safe->onCancelAudioLoop(); return; }
+            if (choice > recordAudioLoopBase && choice <= recordAudioLoopBase + 16) {
+                if (safe->onRecordAudioLoop) safe->onRecordAudioLoop(track, scene, choice - recordAudioLoopBase);
                 return;
             }
             if (choice == loopAudio) {

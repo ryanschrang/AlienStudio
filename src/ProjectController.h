@@ -362,6 +362,23 @@ public:
     };
     struct RecordStart { bool started{}; juce::String reason; };
     std::function<void(const RecordingOutcome&)> onRecordingFinished;
+
+    // Audio loops (T2-05, live looping part 2): records the track's audio input into an empty Session cell for `bars`
+    // bars, from the next launch boundary; the clip then plays on as a loop, and once it is full it is saved as a WAV
+    // in `folder` and put in the cell, looping, as one Undo step. The track stops at the boundary recording begins on.
+    // Stopping the transport (or cancelAudioLoop) before the loop is full keeps nothing.
+    static constexpr std::array<int, 5> audioLoopChoices{1, 2, 4, 8, 16};
+    struct AudioLoopOutcome { int track{-1}, scene{-1}; bool recorded{}, cancelled{}; juce::File file; juce::String error; };
+    RecordStart startAudioLoop(int track, int scene, int bars, const juce::File& folder, double sampleRate, int deviceInputs);
+    bool audioLoopActive() const noexcept { return loopCapture != nullptr; }
+    bool audioLoopRecording() const noexcept { return loopCapture && loopCapture->state.load() == SessionLoopCapture::recording; }
+    void cancelAudioLoop();
+    // Message-thread timer: finishes a loop the engine has filled, or forgets one it cancelled.
+    void pollAudioLoop();
+    std::function<void(const AudioLoopOutcome&)> onAudioLoopFinished;
+    // Installed by the command adapter (routeAudioLoopRecording): puts the recorded file and clip in the cell, looping,
+    // as one Undo step. Returns why not, or nothing.
+    std::function<juce::String(int, int, const juce::File&, std::shared_ptr<SessionAudioClip>)> recordAudioLoop;
     // Installed by the command adapter. A completed take is one SetClipNotes transaction.
     std::function<juce::String(int, int, const PianoRollPattern&)> recordMidiNotes;
 
@@ -958,6 +975,10 @@ private:
     struct ClipFollowState { int scene{-1}; double start{}; bool requested{}; };
     std::array<ClipFollowState, maxSessionTracks> clipFollow{};
     performance::Recorder performance;
+    std::unique_ptr<SessionLoopCapture> loopCapture;
+    juce::File loopFolder;
+    // Recorded loops the engine may still be playing, kept for as long as the controller lives.
+    std::vector<std::shared_ptr<SessionAudioClip>> recordedLoops;
     double performanceBeat{-1.0};
 };
 

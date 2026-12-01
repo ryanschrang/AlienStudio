@@ -72,6 +72,24 @@ public:
         // The Drums page's edits run as commands (ClearDrumPad, SetDrumPadSlice, LoadDrumSample, SliceDrumPad).
         alien::command::routeDrumPadEdits(controller);
         alien::command::routeMidiRecordingEdits(controller);
+        alien::command::routeAudioLoopRecording(controller);
+        // T2-05: recording an audio loop into a Session cell.
+        sessionView.onRecordAudioLoop = [this](int track, int scene, int bars) {
+            if (projectBusy || controller.isBusy()) return;
+            auto* device = audio.getCurrentAudioDevice();
+            if (device == nullptr) { statusBar.setProjectStatus("No audio device is open. Choose one in Audio settings.", {}); return; }
+            const auto start = controller.startAudioLoop(track, scene, bars, songTakeFolder(), device->getCurrentSampleRate(),
+                                                         device->getActiveInputChannels().countNumberOfSetBits());
+            statusBar.setProjectStatus(start.started ? "Recording a " + juce::String(bars) + "-bar audio loop from the next launch boundary. Stop to cancel."
+                                                     : start.reason, start.reason);
+        };
+        sessionView.onCancelAudioLoop = [this] { controller.cancelAudioLoop(); };
+        controller.onAudioLoopFinished = [this](const alien::ProjectController::AudioLoopOutcome& outcome) {
+            if (outcome.cancelled) statusBar.setProjectStatus("The audio loop was not kept: it was stopped before it was full.", {});
+            else if (outcome.recorded) statusBar.setProjectStatus("Recorded an audio loop; it plays on. One Undo removes it.", "Saved as " + outcome.file.getFullPathName());
+            else statusBar.setProjectStatus("The audio loop was not kept: " + outcome.error, outcome.error);
+            sessionView.rebuildGrid();
+        };
         alien::command::routeAudioRecordingEdits(controller);
         drumPanel.onLoad = [this](int t, int p, const juce::File& f) { controller.loadDrum(f, t, p); };
         drumPanel.onApplySlice = [this](const alien::DrumSliceTarget& target, alien::DrumSlice range) { return controller.editDrumSlice(target, range); };
@@ -1298,6 +1316,7 @@ private:
             }
         }
         controller.pollRecording();
+        controller.pollAudioLoop();   // T2-05
         controller.releaseReplacedAudio();   // audio of a replaced project, once the engine has let go of it
         controller.releaseUnreachableAudio();   // audio no edit can bring back, while stopped (T1-04 D16)
         // Channel Rack hits and track MIDI the engine had no room for (T1-04 D10, D11), then streamed audio that
