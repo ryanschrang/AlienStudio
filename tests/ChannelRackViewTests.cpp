@@ -1920,6 +1920,26 @@ static void zoneEditorChecks() {
                 "the submenus set a grain length and a position, ticked in the menu");
         require(c.undo() && c.undo() && c.undo() && !granular().on && granular().grainMs == 80.0f, "each choice is undone on its own");
         require(!entry(entries(grid.channelMenu(0)), ChannelRackGrid::cmdGranular)->enabled, "a channel without a sample file has no grains to play");
+
+        grid.runChannelCommand(1, ChannelRackGrid::granularPosition + 5);
+        const auto beforePreset = granular();
+        const int softCloud = ChannelRackGrid::granularPreset + 1;
+        const auto presetItems = entries(grid.channelMenu(1));
+        const auto* preset = entry(presetItems, softCloud);
+        require(preset && preset->enabled && !preset->ticked, "the sample menu offers Soft cloud");
+        grid.runChannelCommand(1, softCloud);
+        require(granular() == alien::rack::Granular{true, 0.5f, 160.0f, 20.0f, 0.25f}
+            && c.undoLabel() == "Apply granular preset", "one preset sets the grain controls and keeps the position");
+        const auto appliedItems = entries(grid.channelMenu(1));
+        const auto* applied = entry(appliedItems, softCloud);
+        require(applied && applied->ticked, "the menu ticks the applied preset");
+        require(c.undo() && granular() == beforePreset, "Undo restores the previous granular settings");
+
+        const auto noSampleItems = entries(grid.channelMenu(0));
+        const auto* noSample = entry(noSampleItems, softCloud);
+        require(noSample && !noSample->enabled, "preset is disabled without a sample");
+        grid.runChannelCommand(0, softCloud);
+        require(!rig.rack().channels[0].granular.on, "an old menu command cannot apply a preset without a sample");
     }
     // Layer channels (T2-02): ticking channels in the Layer menu makes this channel play them, one Undo step each.
     {

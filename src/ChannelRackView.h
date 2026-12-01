@@ -304,11 +304,18 @@ public:
                   cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, starterBase = 50000 };
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
-                         granularDensity = granularBase + 300, granularSpray = granularBase + 400;
+                         granularDensity = granularBase + 300, granularSpray = granularBase + 400, granularPreset = granularBase + 500;
     static constexpr std::array<float, 10> granularPositions{0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f};
     static constexpr std::array<float, 6> granularLengths{20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
     static constexpr std::array<float, 6> granularDensities{5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
     static constexpr std::array<float, 6> granularSprays{0.0f, 0.02f, 0.05f, 0.1f, 0.25f, 0.5f};
+
+    struct GranularPreset { const char* name; float grainMs, density, spray; };
+    static constexpr std::array<GranularPreset, 3> granularPresets{{
+        {"Tight grains", 40.0f, 40.0f, 0.02f},
+        {"Soft cloud", 160.0f, 20.0f, 0.25f},
+        {"Scattered grains", 80.0f, 10.0f, 0.5f},
+    }};
 
     // The name in a plugin channel's saved description (what the instrument list shows).
     static juce::String pluginName(const rack::ChannelInfo& info) {
@@ -368,8 +375,14 @@ public:
         {
             const auto& g = channel.granular;
             const bool canGrain = info.isFile() && !channel.isInstrument();
-            juce::PopupMenu grains, position, length, density, spray;
+            juce::PopupMenu grains, presets, position, length, density, spray;
             grains.addItem(cmdGranular, "Play as grains", canGrain, g.on);
+            for (std::size_t i = 0; i < granularPresets.size(); ++i) {
+                const auto& preset = granularPresets[i];
+                const bool matches = g.on && g.grainMs == preset.grainMs && g.density == preset.density && g.spray == preset.spray;
+                presets.addItem(granularPreset + static_cast<int>(i), preset.name, canGrain, matches);
+            }
+            grains.addSubMenu("Presets", presets, canGrain);
             for (std::size_t i = 0; i < granularPositions.size(); ++i)
                 position.addItem(granularPosition + static_cast<int>(i), juce::String(juce::roundToInt(granularPositions[i] * 100.0f)) + "%", true, g.position == granularPositions[i]);
             for (std::size_t i = 0; i < granularLengths.size(); ++i)
@@ -505,7 +518,16 @@ public:
             if (runCommands({command::SetRackChannelLayers{row, std::move(members)}}, "Change layer")) changed();
             return;
         }
-        if (id >= granularBase && id < granularBase + 500) {
+        if (id >= granularPreset && id < granularPreset + static_cast<int>(granularPresets.size())) {
+            const auto index = static_cast<std::size_t>(row);
+            const auto& channel = project().channels[index];
+            if (!project().info[index].isFile() || channel.isInstrument()) return;
+            const auto& preset = granularPresets[static_cast<std::size_t>(id - granularPreset)];
+            if (runCommands({command::SetRackChannelGranular{row, true, channel.granular.position,
+                              preset.grainMs, preset.density, preset.spray}}, "Apply granular preset")) changed();
+            return;
+        }
+        if (id >= granularBase && id < granularPreset) {
             auto g = project().channels[static_cast<std::size_t>(row)].granular;
             const auto pick = [&](int base, const auto& list, float& field) {
                 const auto i = static_cast<std::size_t>(id - base);
