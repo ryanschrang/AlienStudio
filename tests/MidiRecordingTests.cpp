@@ -1305,6 +1305,50 @@ void loopRecordingTests() {
     std::cout << "PASS: loop recording\n";
 }
 
+// INTEL-01: the project's musical context (MusicalContext.h), and Play in key snapping live notes to it.
+void musicalContextTests() {
+    namespace music = alien::music;
+    const auto classes = [](std::initializer_list<int> pcs) { std::uint16_t m = 0; for (const int pc : pcs) m |= static_cast<std::uint16_t>(1u << pc); return m; };
+    const alien::ProjectMusicalScale cMajor{true, 0, alien::ScaleType::major}, aMinor{true, 9, alien::ScaleType::naturalMinor};
+    require(music::scaleClasses(cMajor) == classes({0, 2, 4, 5, 7, 9, 11}) && music::scaleClasses(aMinor) == music::scaleClasses(cMajor),
+            "C major and A minor hold the same pitch classes");
+    require(music::scaleClasses({}) == music::allClasses, "no project scale allows every pitch class");
+    require(music::chordClasses(7, alien::ChordType::dominant7) == classes({7, 11, 2, 5}) && music::chordClasses(9, alien::ChordType::minor) == classes({9, 0, 4}),
+            "chord pitch classes from the Piano Roll's chord vocabulary");
+    require(music::nearestIn(61, music::scaleClasses(cMajor)) == 60 && music::nearestIn(66, music::scaleClasses(cMajor)) == 65
+            && music::nearestIn(63, classes({0, 4, 7})) == 64 && music::nearestIn(62, music::scaleClasses(cMajor)) == 62 && music::nearestIn(61, 0) == 61,
+            "the nearest pitch that fits, ties going down");
+    require(music::nearestIn(127, classes({0})) == 120 && music::nearestIn(0, classes({11})) == 11, "within the MIDI range");
+    alien::timeline::Timeline song;
+    song.setLengthBars(8);
+    require(song.addChord(0, 2 * alien::timeline::ticksPerBar, 7, alien::ChordType::major) != 0, "a G chord for two bars");
+    const auto inChord = music::contextAt(cMajor, song, alien::timeline::ticksPerBar);
+    const auto inGap = music::contextAt(cMajor, song, 4 * alien::timeline::ticksPerBar);
+    require(inChord.chord && inChord.chord->root == 7 && !inGap.chord && inGap.preferred() == music::scaleClasses(cMajor), "the chord where there is one, the scale in a gap");
+    using Role = music::Context::Role;
+    require(inChord.roleOf(71) == Role::chordTone && inChord.roleOf(69) == Role::scaleTone && inChord.roleOf(70) == Role::outside,
+            "a note is a chord tone, a scale tone or outside");
+    music::LiveKeyLock lock;
+    require(lock.map(61, 0.8f, 1, music::scaleClasses(cMajor)) == 60, "a held key plays the pitch that fits");
+    require(lock.map(61, 0.0f, 1, music::allClasses) == 60 && lock.map(61, 0.0f, 1, music::allClasses) == 61, "its release ends that pitch, even after the context changed");
+    require(lock.map(-1, 0.0f, 1, 0) == -1 && lock.map(61, 0.8f, 2, 0) == 61, "a silence passes through; an empty mask plays notes as they are");
+
+    // Through the engine: a take with Play in key on records what was snapped, from the typing keyboard.
+    for (const int mode : {1, 2}) {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        rig.engine.liveScaleMask.store(music::scaleClasses(cMajor));
+        rig.engine.liveKeyMode.store(mode);   // Song chords outside the Song follow the project scale
+        rig.playClip();
+        require(c.startRecording().started, "a take with Play in key on");
+        rig.render(25000 - rig.total);
+        rig.tap(61, 6000);
+        c.stopRecording(); rig.render(512);
+        require(rig.find(60) != nullptr && rig.find(61) == nullptr, "C sharp is recorded as C, which fits the scale");
+    }
+    std::cout << "PASS: musical context and Play in key\n";
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     alien::ProjectController::recoveryDirectoryOverride() =
@@ -1323,6 +1367,7 @@ int main() {
     realTimeSafetyTests();
     overdubTests();
     loopRecordingTests();
+    musicalContextTests();
     recordingAtTheLimitsTests();
     recordingCommandBoundaryTests();
     replaceTests();
