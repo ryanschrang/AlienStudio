@@ -607,6 +607,7 @@ private:
                 rolls[track].queuePattern(requestedClip.pattern, clipIndex,
                     synchronizedScenePending, quantization);
                 audioPlayers[track].queue(requestedClip.audio, quantization);
+                audioLoopPending[track] = requestedClip.audio != nullptr && requestedClip.loop;
                 if (synchronizedScenePending)
                     synchronizedSceneTracksQueued |= std::uint64_t{1} << track;
             }
@@ -712,7 +713,7 @@ private:
                         });
                     for (std::size_t track = 0; track < blockTracks; ++track) {
                         const bool isAudioClip = audioPlayers[track].pendingIsAudio();
-                        if (audioPlayers[track].launchPendingNow(sampleRate))
+                        if (audioPlayers[track].launchPendingNow(sampleRate, 0.0, 0, false, audioLoopPending[track]))
                             audioClipMode[track] = isAudioClip;
                     }
                     synchronizedScenePending = false;
@@ -724,7 +725,7 @@ private:
                     if (!synchronizedScenePending && audioPlayers[track].hasPending()
                         && rolls[track].launchBoundaryDue(audioPlayers[track].pendingQuantizationSteps())) {
                         const bool isAudioClip = audioPlayers[track].pendingIsAudio();
-                        if (audioPlayers[track].launchPendingNow(sampleRate)) audioClipMode[track] = isAudioClip;
+                        if (audioPlayers[track].launchPendingNow(sampleRate, 0.0, 0, false, audioLoopPending[track])) audioClipMode[track] = isAudioClip;
                     }
                     const int tick = rolls[track].nextSample([this, track](int n, float v, bool on) {
                         sendPattern(track, n, v, on);
@@ -1982,6 +1983,7 @@ private:
     int currentLiveDrumTrack{-1};
     int currentLiveRackChannel{-1};   // audio thread: liveRackChannel as applied
     alien::MetronomeClick click;
+    std::array<bool, sessionTracks> audioLoopPending{};   // T2-05: the queued Session audio clip loops
     std::array<float, alien::PluginRuntime::blockSize> clickBuffer{};
     std::array<double, alien::PluginRuntime::blockSize> automationTicks{};
     std::array<std::array<float, 2>, alien::PluginRuntime::maxRackChannels> rackPluginGains{};   // each rack plugin's last gains

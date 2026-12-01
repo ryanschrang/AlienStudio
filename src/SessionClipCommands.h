@@ -24,6 +24,23 @@ inline bool removeAudio(ProjectDocument& d, int track, int scene) {
     clip.audio.reset(); clip.audioFileName.clear(); clip.audioFilePath.clear();
     d.setClip(track, scene, clip); return true;
 }
+// T2-05: whether a Session audio clip plays over and over (linked cells share it).
+inline juce::String audioLoopRefusal(const ProjectDocument& d, int track, int scene) {
+    if (!d.isValidCell(track, scene)) return "The Session cell does not exist.";
+    if (!d.clip(track, scene).isAudioClip()) return "Only an audio clip loops its audio.";
+    for (int s = 0; s < d.sceneCount(); ++s) for (int t = 0; t < d.trackCount(); ++t)
+        if ((t == track && s == scene) || (d.linkOf(track, scene) != 0 && d.linkOf(t, s) == d.linkOf(track, scene)))
+            if (d.tracks[static_cast<std::size_t>(t)].settings.frozen()) return "Unfreeze the track before changing its clip.";
+    return {};
+}
+inline bool setAudioLoop(ProjectDocument& d, int track, int scene, bool loop) {
+    if (audioLoopRefusal(d, track, scene).isNotEmpty()) return false;
+    auto clip = d.clip(track, scene);
+    if (clip.audioLoop == loop) return true;
+    clip.audioLoop = loop;
+    d.setClip(track, scene, clip);
+    return true;
+}
 struct Duplicate { int track{-1}, scene{-1}, toTrack{-1}, toScene{-1}; bool linked{}; };
 inline juce::String duplicateRefusal(const ProjectDocument& d, const Duplicate& e) {
     if (!d.isValidCell(e.track, e.scene) || !d.isValidCell(e.toTrack, e.toScene)) return "The source or destination Session cell does not exist.";
