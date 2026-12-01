@@ -1,4 +1,5 @@
 #pragma once
+#include "AudioToMidi.h"
 #include "ProjectController.h"
 #include "SceneCommands.h"
 #include "DeviceCommands.h"
@@ -2603,6 +2604,32 @@ inline Result quickResynthesisToRack(ProjectController& controller, const Sessio
                                                 resynthesisOf(channel, position, found)}, "Quick resynthesis");
     }
     return {false, "There is no clear pitch in that audio to resynthesize. Quick sample or Quick granular sample suit it better."};
+}
+
+// Audio to MIDI, melody (CONV-01): the melody of a Session audio clip as a MIDI clip in the next empty cell below it on
+// its track (the first empty one above when none is below), at the project tempo, as one Undo step. Message thread:
+// at most a minute of audio is read.
+struct AudioToMidiResult { Result result; int scene{-1}; int notes{}; bool truncated{}; };
+inline AudioToMidiResult audioToMidi(ProjectController& controller, int track, int scene) {
+    AudioToMidiResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed()) return refuse("Audio to MIDI needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > 60.0) return refuse("Audio to MIDI reads at most one minute of audio.");
+    for (int n = 1; n < d.sceneCount() && out.scene < 0; ++n) {
+        const int s = (scene + n) % d.sceneCount();
+        if (!d.cellClip(track, s)) out.scene = s;
+    }
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the MIDI clip. Add a scene first.");
+    const auto notes = audio_to_midi::detect(*clip.audio);
+    if (notes.empty()) return refuse("No melody was found in that audio (it needs one clear pitch at a time).");
+    auto pattern = std::make_shared<PianoRollPattern>(audio_to_midi::toPattern(notes, d.bpm, out.truncated));
+    out.notes = static_cast<int>(pattern->count);
+    out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, "Audio to MIDI");
+    return out;
 }
 
 inline Result loadDecodedRackSample(ProjectController& controller, const juce::File& file, int channel, std::shared_ptr<SessionAudioClip> clip) {
