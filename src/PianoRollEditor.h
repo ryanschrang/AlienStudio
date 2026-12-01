@@ -200,6 +200,7 @@ public:
         euclideanPitchMode.addItem("MIDI pitch", 1);
         euclideanPitchMode.addItem("Snap to project scale", 2);
         euclideanPitchMode.addItem("Scale degree", 3);
+        euclideanPitchMode.addItem("Song chord tones", 4);   // INTEL-01: each hit on the Song chord at its step
         euclideanPitchMode.onChange = [this] { updateEuclideanPitchControls(); };
         addChildComponent(euclideanDegree);
         euclideanDegree.setName("Euclidean scale degree");
@@ -1778,6 +1779,8 @@ private:
     }
     void updateEuclideanPitchControls() {
         const bool active = panelOpen && tools.getSelectedId() == 12;
+        euclideanPitchMode.setItemEnabled(4, songChordAvailable);
+        if (!songChordAvailable && euclideanPitchMode.getSelectedId() == 4) euclideanPitchMode.setSelectedId(1, juce::dontSendNotification);
         const bool useDegree = active && euclideanPitchMode.getSelectedId() == 3;
         euclideanDegree.setVisible(useDegree);
         euclideanOctave.setVisible(useDegree);
@@ -1819,7 +1822,8 @@ private:
                 static_cast<int>(parameters[2].getValue()), static_cast<int>(seed.getValue()), euclideanPitchMode.getSelectedId() == 2};
             if (euclideanPitchMode.getSelectedId() == 3)
                 euclideanSettings.scaleDegree = EuclideanScaleDegree{euclideanDegree.getSelectedId(), static_cast<int>(euclideanOctave.getValue())};
-            const auto result = insertEuclidean(pattern, insertionStep, euclideanSettings, projectMusicalScale);
+            const auto chords = euclideanPitchMode.getSelectedId() == 4 && songChordAvailable ? songChordClassesByStep() : std::vector<std::uint16_t>{};
+            const auto result = insertEuclidean(pattern, insertionStep, euclideanSettings, projectMusicalScale, chords.empty() ? nullptr : &chords);
             if (result.changed()) {
                 selection = result.selection; activeId = selection.ids[0]; changed(); endEdit(); closeToolPanel();
             } else {
