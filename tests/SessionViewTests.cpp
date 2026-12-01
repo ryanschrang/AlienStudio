@@ -1418,10 +1418,16 @@ static void captureSceneChecks() {
     rig->fillClip(2, 0);
     controller.markAsNewBaseline();
     juce::TextButton* capture = nullptr;
-    for (auto* child : rig->view.getChildren())
-        if (auto* button = dynamic_cast<juce::TextButton*>(child); button && button->getButtonText() == "Capture scene")
-            capture = button;
+    juce::TextButton* captureLinked = nullptr;
+    for (auto* child : rig->view.getChildren()) {
+        if (auto* button = dynamic_cast<juce::TextButton*>(child)) {
+            if (button->getButtonText() == "Capture scene") capture = button;
+            if (button->getButtonText() == "Capture linked") captureLinked = button;
+        }
+    }
     require(capture != nullptr && !capture->getBounds().isEmpty(), "Session exposes scene capture");
+    require(captureLinked != nullptr && !captureLinked->getBounds().isEmpty(), "Session exposes linked capture");
+    if (capture == nullptr || captureLinked == nullptr) return;
     const int destination = controller.document().sceneCount();
     clickButton(*capture);
     require(controller.document().sceneCount() == destination && !controller.canUndo(), "stopped capture adds no scene");
@@ -1440,6 +1446,15 @@ static void captureSceneChecks() {
         && !after.cellClip(2, destination), "capture copies active clips and skips the queued clip");
     require(controller.undo() && sameContent(before, controller.document()) && !controller.canUndo(),
         "one Undo removes the entire captured scene");
+
+    clickButton(*captureLinked);
+    require(after.sceneCount() == destination + 1 && controller.undoLabel() == "Capture linked scene",
+        "linked capture appends a scene in one Undo step");
+    require(after.cellClip(0, destination) && after.linkOf(0, destination) == before.linkOf(0, 0)
+        && after.cellClip(1, destination) && after.linkOf(1, destination) == before.linkOf(1, 1)
+        && !after.cellClip(2, destination), "linked capture shares the active sources and skips the queued clip");
+    require(controller.undo() && sameContent(before, controller.document()) && !controller.canUndo(),
+        "one Undo removes the linked scene and preserves its sources");
 }
 
 int main() {

@@ -122,7 +122,7 @@ struct UnmapRackMacro { RackStage stage{RackStage::track}; int rack{-1}, macro{-
 
 // Session cells, zero-based. CreateClip is MIDI-only; duplication supports all types.
 struct CreateClip { int track{-1}, scene{-1}; };
-struct DuplicateClip { int track{-1}, scene{-1}, toTrack{-1}, toScene{-1}; };
+struct DuplicateClip { int track{-1}, scene{-1}, toTrack{-1}, toScene{-1}; bool linked{}; };
 struct MakeClipUnique { int track{-1}, scene{-1}; };
 
 struct RemoveClipAudio { int track{-1}, scene{-1}; };
@@ -378,7 +378,7 @@ inline std::optional<rack_command::Edit> rackEdit(const Command& command) {
 }
 
 inline std::optional<session_clip::Duplicate> duplicateEdit(const Command& command) {
-    if (const auto* c = std::get_if<DuplicateClip>(&command)) return session_clip::Duplicate{c->track, c->scene, c->toTrack, c->toScene};
+    if (const auto* c = std::get_if<DuplicateClip>(&command)) return session_clip::Duplicate{c->track, c->scene, c->toTrack, c->toScene, c->linked};
     return {};
 }
 
@@ -1463,7 +1463,9 @@ inline juce::var arguments(const Command& command) {
     }
     if (const auto edit = duplicateEdit(command)) {
         object->setProperty("track", edit->track); object->setProperty("scene", edit->scene);
-        object->setProperty("toTrack", edit->toTrack); object->setProperty("toScene", edit->toScene); return result;
+        object->setProperty("toTrack", edit->toTrack); object->setProperty("toScene", edit->toScene);
+        if (edit->linked) object->setProperty("linked", true);
+        return result;
     }
     if (const auto edit = moveEdit(command)) {
         object->setProperty("track", edit->track); object->setProperty("scene", edit->scene);
@@ -1847,7 +1849,12 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         case 7: { const int track = integer("track"); command = SetTrackMute{track, boolean("muted")}; break; }
         case 8: { const int track = integer("track"); command = SetTrackSolo{track, boolean("soloed")}; break; }
         case 9: {const int t=integer("track"),s=integer("scene");command=CreateClip{t,s};break;}
-        case 10: {const int t=integer("track"),s=integer("scene"),to=integer("toTrack"),scene=integer("toScene");command=DuplicateClip{t,s,to,scene};break;}
+        case 10: {
+            const int track = integer("track"), scene = integer("scene");
+            const int toTrack = integer("toTrack"), toScene = integer("toScene");
+            const bool linked = object != nullptr && object->hasProperty("linked") && boolean("linked");
+            command = DuplicateClip{track, scene, toTrack, toScene, linked}; break;
+        }
         case 11: {const int t=integer("track"),s=integer("scene");command=MakeClipUnique{t,s};break;}
         case 18: { const int t = integer("track"), s = integer("scene"); command = PasteClip{t, s}; break; }
         case 19: { const int t = integer("track"), s = integer("scene"); command = PasteLinkedClip{t, s}; break; }
