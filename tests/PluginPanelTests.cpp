@@ -240,6 +240,12 @@ static void layerPanelTests() {
         check(panel.spectrumView().isVisible() && panel.spectrumView().getHeight() == PluginPanel::spectrumHeight, "Master FX shows the spectrum");
         panel.setStereo({-0.25f, 0.6f, -3.0f});
         check(panel.stereoText() == "Stereo   correlation -0.25   width 60%   balance 3.0 dB R   (cancels in mono)", "the stereo row warns of mono cancellation: " + panel.stereoText());
+        {
+            spectrum::Bands mix{{100.0f, 1000.0f}, {-20.0f, -30.0f}}, reference{{100.0f, 1000.0f}, {-18.0f, -33.0f}};
+            panel.spectrumView().setAverages(mix, reference);
+            check(panel.spectrumView().mixAverageShown().db == mix.db && panel.spectrumView().referenceAverageShown().db == reference.db,
+                  "the spectrum keeps the mix and reference averages to draw");
+        }
         panel.setStereo({});
         check(panel.stereoText() == "Stereo   correlation --   width --   balance --", "a silent Master shows no stereo values: " + panel.stereoText());
         panel.resetLoudnessButton().onClick();

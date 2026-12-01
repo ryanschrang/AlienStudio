@@ -179,7 +179,7 @@ public:
         };
         pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
         pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
-        pluginPanel.onResetLoudness = [this] { engine.masterLoudness.requestReset(); };
+        pluginPanel.onResetLoudness = [this] { engine.masterLoudness.requestReset(); mixSpectrumAverage.clear(); };
         pluginPanel.onReferenceMenu = [this] { showReferenceMenu(); };
         pluginPanel.onMasteringTargetChanged = [this] { if (referenceAudio) publishReference(); };
         pluginPanel.onReferenceListen = [this](bool on) {
@@ -1268,7 +1268,16 @@ private:
         if (pluginPanel.showsMaster()) {
             spectrumSamples.resize(alien::spectrum::fftSize);
             if (engine.masterSpectrum.latest(spectrumSamples.data(), alien::spectrum::fftSize))
-                pluginPanel.spectrumView().setSpectrum(alien::spectrum::analyse(spectrumSamples.data(), deviceRate()));
+            {
+                const auto frame = alien::spectrum::analyse(spectrumSamples.data(), deviceRate());
+                pluginPanel.spectrumView().setSpectrum(frame);
+                // The mix's long-term balance: only while the mix itself plays and is not silent.
+                const bool sounding = std::any_of(frame.db.begin(), frame.db.end(), [](float db) { return db > -100.0f; });
+                if (engine.playing.load() && !engine.referenceListening.load() && sounding) mixSpectrumAverage.add(frame);
+                pluginPanel.spectrumView().setAverages(mixSpectrumAverage.empty() ? alien::spectrum::Bands{} : mixSpectrumAverage.result(),
+                    referenceAudio && !referenceSpectrum.db.empty()
+                        ? alien::spectrum::shifted(referenceSpectrum, juce::Decibels::gainToDecibels(referenceGain())) : alien::spectrum::Bands{});
+            }
         }
         controller.pollRecording();
         controller.releaseReplacedAudio();   // audio of a replaced project, once the engine has let go of it
@@ -2053,6 +2062,8 @@ private:
     juce::String referenceName;
     alien::reference::Match referenceMatch=alien::reference::Match::mix;
     std::vector<float> spectrumSamples;   // T2-03: the latest Master samples for the spectrum (message thread)
+    alien::spectrum::Average mixSpectrumAverage;   // the mix's tonal balance since the last Reset
+    alien::spectrum::Bands referenceSpectrum;      // the reference's average spectrum, measured when it loads
     std::unique_ptr<juce::FileChooser> referenceChooser;
     int referenceRequest=0;
     alien::reference::Matched referenceLevel() const {
@@ -2114,11 +2125,17 @@ private:
             std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,request,file]{
                 auto decoded=alien::decodeSessionAudioClip(file,false);
                 std::optional<double> lufs;
-                if(decoded.clip) lufs=alien::reference::loudness(*decoded.clip);
-                juce::MessageManager::callAsync([safe,request,file,decoded=std::move(decoded),lufs]()mutable{
+                alien::spectrum::Bands balance;
+                if(decoded.clip){
+                    lufs=alien::reference::loudness(*decoded.clip);
+                    const auto& clip=*decoded.clip;
+                    balance=alien::spectrum::averageOf(clip.left.data(),clip.channels==2&&clip.right.size()==clip.left.size()?clip.right.data():nullptr,clip.left.size(),clip.sampleRate);
+                }
+                juce::MessageManager::callAsync([safe,request,file,decoded=std::move(decoded),lufs,balance=std::move(balance)]()mutable{
                     if(!safe||safe->referenceRequest!=request)return;
                     if(!decoded.clip){safe->pluginPanel.setStatus("Reference not loaded: "+decoded.error);return;}
                     safe->referenceAudio=std::move(decoded.clip); safe->referenceLufs=lufs; safe->referenceName=file.getFileNameWithoutExtension();
+                    safe->referenceSpectrum=std::move(balance);
                     safe->publishReference();
                     safe->pluginPanel.setStatus("Reference loaded. Play, then use Hear reference to switch between it and your mix.");
                 });

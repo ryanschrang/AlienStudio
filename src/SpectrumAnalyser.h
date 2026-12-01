@@ -111,4 +111,47 @@ inline Bands analyse(const float* samples, double rate) {
     return bands;
 }
 
+// The average of many spectra, band by band, by power (so loud moments count as loud): the tonal balance of a song
+// rather than one instant of it. Interface thread.
+class Average {
+public:
+    void add(const Bands& frame) {
+        if (frame.db.empty()) return;
+        if (power.size() != frame.db.size()) { power.assign(frame.db.size(), 0.0); frequency = frame.frequency; frames = 0; }
+        for (std::size_t i = 0; i < frame.db.size(); ++i) power[i] += std::pow(10.0, frame.db[i] / 10.0);
+        ++frames;
+    }
+    void clear() { power.clear(); frequency.clear(); frames = 0; }
+    bool empty() const noexcept { return frames == 0; }
+    int count() const noexcept { return frames; }
+    Bands result() const {
+        Bands bands; bands.frequency = frequency;
+        for (const double p : power) bands.db.push_back(std::max(floorDb, static_cast<float>(10.0 * std::log10(p / std::max(1, frames)))));
+        return bands;
+    }
+private:
+    std::vector<double> power;
+    std::vector<float> frequency;
+    int frames{};
+};
+
+// The average spectrum of a whole recording (the mean of left and right), from windows half a window apart. Off
+// the audio thread: a reference track is measured once, when it loads.
+inline Bands averageOf(const float* left, const float* right, std::size_t frames, double rate) {
+    Average average;
+    std::vector<float> window(static_cast<std::size_t>(fftSize));
+    for (std::size_t start = 0; start + fftSize <= frames; start += fftSize / 2) {
+        for (int i = 0; i < fftSize; ++i) {
+            const auto at = start + static_cast<std::size_t>(i);
+            window[static_cast<std::size_t>(i)] = right != nullptr ? 0.5f * (left[at] + right[at]) : left[at];
+        }
+        average.add(analyse(window.data(), rate));
+    }
+    return average.empty() ? Bands{} : average.result();
+}
+// The same spectrum moved by `db` (a reference heard at its matching gain).
+inline Bands shifted(Bands bands, float db) {
+    for (auto& v : bands.db) v = v <= floorDb ? floorDb : v + db;
+    return bands;
+}
 } // namespace alien::spectrum
