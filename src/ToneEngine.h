@@ -8,6 +8,7 @@
 #include "LiveLoudness.h"
 #include "MasterCompare.h"
 #include "MusicalContext.h"
+#include "SessionAudioLoop.h"
 #include "SpectrumAnalyser.h"
 #include "StereoMeter.h"
 #include "ReferenceTrack.h"
@@ -249,6 +250,9 @@ public:
     // classes, set by the message thread when the scale changes.
     std::atomic<int> liveKeyMode{static_cast<int>(alien::music::KeyLock::off)};
     std::atomic<std::uint16_t> liveScaleMask{alien::music::allClasses};
+    // T2-05: an audio loop being recorded into a Session clip (SessionAudioLoop.h). The controller stores it; the
+    // engine takes it at the start of a block and lets go of it once it is done or cancelled.
+    std::atomic<alien::SessionLoopCapture*> sessionLoop{nullptr};
     std::atomic<double> sceneStartBeat{0.0}, sessionBeat{-1.0};
     std::atomic<std::uint64_t> sceneRackClip{alien::rack::RackPlayer::noLaunchRequest};
     // Slot zero is the Rack menu; slots 1..16 belong to Session tracks.
@@ -294,6 +298,7 @@ public:
             sessionTrackPositions[t].store(-1000, std::memory_order_relaxed);
             requestedPianoRollClip[t].store(-1, std::memory_order_relaxed);
             activePianoRollClip[t].store(-1, std::memory_order_relaxed);
+            recordedLoopScene[t] = -1;
         }
         // Like a new project: returns A-D.
         for (int r = 0; r < alien::defaultReturns; ++r) returns[static_cast<std::size_t>(r)].active.store(true, std::memory_order_relaxed);
@@ -395,6 +400,7 @@ private:
         if (sampleRate > 0.0 && samples > 0) captureClock += samples / sampleRate;
         captureClockNow.store(captureClock, std::memory_order_relaxed);
         handleRecording();
+        adoptSessionLoop();
         // Track slots this block (T1-04 C): the project's tracks, not the compiled limit. A slot leaving use plays
         // one more block with its notes ended and its clips stopped, and is then skipped; one coming into use
         // starts from silence. Everything per track below runs for blockTracks slots.
@@ -613,6 +619,8 @@ private:
                 rolls[track].queuePattern(requestedClip.pattern, clipIndex,
                     synchronizedScenePending, quantization);
                 audioPlayers[track].queue(requestedClip.audio, quantization);
+                audioLoopPending[track] = requestedClip.audio != nullptr && requestedClip.loop;
+                recordedLoopScene[track] = -1;
                 if (synchronizedScenePending)
                     synchronizedSceneTracksQueued |= std::uint64_t{1} << track;
             }
@@ -699,6 +707,7 @@ private:
                 }
             }
             if (playNow && modeNow == 1) {
+                if (loopTake != nullptr) recordSessionLoop(i, outputOffset);
                 const std::uint64_t allSessionTracks = inUse >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << inUse) - 1u;
                 bool synchronizedAudioReady = true;
                 if (synchronizedScenePending)
@@ -718,7 +727,7 @@ private:
                         });
                     for (std::size_t track = 0; track < blockTracks; ++track) {
                         const bool isAudioClip = audioPlayers[track].pendingIsAudio();
-                        if (audioPlayers[track].launchPendingNow(sampleRate))
+                        if (audioPlayers[track].launchPendingNow(sampleRate, 0.0, 0, false, audioLoopPending[track]))
                             audioClipMode[track] = isAudioClip;
                     }
                     synchronizedScenePending = false;
@@ -730,7 +739,7 @@ private:
                     if (!synchronizedScenePending && audioPlayers[track].hasPending()
                         && rolls[track].launchBoundaryDue(audioPlayers[track].pendingQuantizationSteps())) {
                         const bool isAudioClip = audioPlayers[track].pendingIsAudio();
-                        if (audioPlayers[track].launchPendingNow(sampleRate)) audioClipMode[track] = isAudioClip;
+                        if (audioPlayers[track].launchPendingNow(sampleRate, 0.0, 0, false, audioLoopPending[track])) audioClipMode[track] = isAudioClip;
                     }
                     const int tick = rolls[track].nextSample([this, track](int n, float v, bool on) {
                         sendPattern(track, n, v, on);
@@ -947,8 +956,10 @@ private:
         for (std::size_t track = 0; track < blockTracks; ++track) {
             tracks[track].peak.store(peaks[track]);
             sessionTrackPositions[track].store(static_cast<int>(rolls[track].positionStep() * 1000.0));
-            activePianoRollClip[track].store(audioClipMode[track] && !audioPlayers[track].isPlaying()
-                ? -1 : rolls[track].activeClipIndex());
+            const bool loopPlaying = recordedLoopScene[track] >= 0 && audioClipMode[track] && audioPlayers[track].isPlaying();
+            if (recordedLoopScene[track] >= 0 && !loopPlaying) recordedLoopScene[track] = -1;
+            activePianoRollClip[track].store(loopPlaying ? recordedLoopScene[track]
+                : audioClipMode[track] && !audioPlayers[track].isPlaying() ? -1 : rolls[track].activeClipIndex());
         }
     }
 private:
@@ -1322,6 +1333,53 @@ private:
         }
         if (upcoming != nullptr) *upcoming = next;
         return found;
+    }
+    // T2-05: takes an audio loop capture the controller has stored, and ends one whose transport stopped, whose view
+    // changed or that the controller cancelled.
+    void adoptSessionLoop() noexcept {
+        if (loopTake == nullptr) {
+            loopTake = sessionLoop.exchange(nullptr, std::memory_order_acq_rel);
+            if (loopTake != nullptr) { loopTake->sinceStart = 0; loopTake->written = 0; loopTake->playing = false; }
+        }
+        if (loopTake == nullptr) return;
+        const bool valid = loopTake->clip != nullptr && loopTake->track >= 0 && static_cast<std::size_t>(loopTake->track) < boundSlots;
+        if (!valid || loopTake->cancelRequested.load(std::memory_order_relaxed) || !playing.load(std::memory_order_relaxed) || patternMode.load() != 1) {
+            // A loop already playing keeps playing; only the recording ends.
+            loopTake->state.store(loopTake->playing && loopTake->written >= loopTake->clip->frames ? alien::SessionLoopCapture::done
+                                                                                                    : alien::SessionLoopCapture::cancelled, std::memory_order_release);
+            loopTake = nullptr;
+        }
+    }
+    // T2-05: one sample of an audio loop recording: it begins on a launch boundary, writes the track's input (after the
+    // latency) until the loop is full, and on the boundary where the loop ends starts playing the clip as a loop.
+    void recordSessionLoop(int i, int offset) noexcept {
+        auto& take = *loopTake;
+        auto& clip = *take.clip;
+        if (take.state.load(std::memory_order_relaxed) == alien::SessionLoopCapture::waiting) {
+            if (!rolls[0].launchBoundaryDue(take.quantization)) return;
+            take.state.store(alien::SessionLoopCapture::recording, std::memory_order_relaxed);
+        }
+        if (take.sinceStart >= take.latency && take.written < clip.frames) {
+            const float* left = inputChannel(take.input);
+            const float* right = take.stereo ? inputChannel(take.input + 1) : nullptr;
+            const float l = left != nullptr ? left[offset + i] : 0.0f;
+            clip.left[take.written] = std::isfinite(l) ? l : 0.0f;
+            if (take.stereo) { const float r = right != nullptr ? right[offset + i] : l; clip.right[take.written] = std::isfinite(r) ? r : 0.0f; }
+            ++take.written;
+        }
+        ++take.sinceStart;
+        const auto track = static_cast<std::size_t>(take.track);
+        if (!take.playing && take.sinceStart >= static_cast<std::int64_t>(clip.frames)) {
+            // The loop is as long as it should be: it plays on from here, while the last few frames are still written.
+            audioPlayers[track].queue(&clip, take.quantization);
+            if (audioPlayers[track].launchPendingNow(sampleRate, 0.0, 0, false, true)) audioClipMode[track] = true;
+            recordedLoopScene[track] = take.scene;
+            take.playing = true;
+        }
+        if (take.playing && take.written >= clip.frames) {
+            take.state.store(alien::SessionLoopCapture::done, std::memory_order_release);
+            loopTake = nullptr;
+        }
     }
     // Stops everything a track is playing for the timeline. A hard cut also silences
     // the voices' release tails, as when the playhead jumps somewhere else.
@@ -2025,6 +2083,9 @@ private:
     int currentLiveRackChannel{-1};   // audio thread: liveRackChannel as applied
     alien::MetronomeClick click;
     std::unique_ptr<alien::music::LiveKeyLock> liveKeyLock = std::make_unique<alien::music::LiveKeyLock>();   // heap: 2 KB
+    std::array<bool, sessionTracks> audioLoopPending{};   // T2-05: the queued Session audio clip loops
+    std::array<int, sessionTracks> recordedLoopScene{};   // T2-05: the scene of a just-recorded loop playing on the track, or -1
+    alien::SessionLoopCapture* loopTake{};               // T2-05: the audio loop being recorded (audio thread)
     std::array<float, alien::PluginRuntime::blockSize> clickBuffer{};
     std::array<double, alien::PluginRuntime::blockSize> automationTicks{};
     std::array<std::array<float, 2>, alien::PluginRuntime::maxRackChannels> rackPluginGains{};   // each rack plugin's last gains

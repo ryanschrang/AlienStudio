@@ -80,6 +80,7 @@ struct StepLane {
 // Recorded or imported audio. Where in the file a use starts is a placement property, not content.
 struct AudioLane {
     MediaId media;
+    bool loop{};   // a Session clip plays its audio over and over (T2-05, format 49), not once
 };
 struct PatternLane {
     LaneId id;

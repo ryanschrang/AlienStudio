@@ -101,6 +101,7 @@ struct SessionClipLaunch {
     PianoRollPattern pattern{};
     const SessionAudioClip* audio{};
     int clipIndex{-1};
+    bool loop{};   // the audio plays over and over (T2-05)
     SessionClipLaunch() = default;
     SessionClipLaunch(const PianoRollPattern& midiPattern) : pattern(midiPattern), clipIndex(-2) {}
 };
