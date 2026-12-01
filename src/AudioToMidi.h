@@ -7,6 +7,8 @@
 #include "PianoRollSequence.h"
 #include "Resynthesis.h"
 #include "SessionAudioClip.h"
+#include "StockDsp.h"
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -106,6 +108,81 @@ inline PianoRollPattern toPattern(const std::vector<Note>& notes, double bpm, bo
         if (pattern.add(n.pitch, start, length, n.velocity) == 0) { truncated = true; break; }
     }
     return pattern;
+}
+
+// ---- Drums (CONV-01 part 2) -----------------------------------------------------------------------------------
+// The hits of a drum recording as General MIDI drum notes: kick (36) from the low band (below about 120 Hz), snare (38)
+// from the middle band (around 1.8 kHz) and closed hi-hat (42) from the top band (above about 7 kHz). Each band's level
+// is measured every 5 ms; a hit is a level that jumps well above the band's recent level and stands out against the
+// band's loudest hit. A middle-band jump with a kick is a snare only if it is at least half as strong as the loudest
+// snare (otherwise it is the kick's click and a hi-hat's edge); a top-band hit with a snare is the snare's noise.
+inline constexpr int kickNote = 36, snareNote = 38, hatNote = 42;
+inline constexpr double drumHopSeconds = 0.005, drumGapSeconds = 0.05, drumTogetherSeconds = 0.03;
+
+inline std::vector<Note> detectDrums(const SessionAudioClip& clip) {
+    std::vector<Note> hits;
+    if (clip.streamed() || clip.frames < 1024 || !(clip.sampleRate > 0.0)) return hits;
+    const double rate = clip.sampleRate;
+    using dsp::FilterMode;
+    const auto lowPass = dsp::designFilter(FilterMode::lowPass, 120.0, 0.7071, rate);
+    const auto midPass = dsp::designFilter(FilterMode::bandPass, 1800.0, 0.7, rate);
+    const auto highPass = dsp::designFilter(FilterMode::highPass, 7000.0, 0.7071, rate);
+    std::array<dsp::BiquadState, 2> low{}, high{};
+    dsp::BiquadState mid{};
+    const auto hop = std::max<std::size_t>(1, static_cast<std::size_t>(rate * drumHopSeconds));
+    std::array<std::vector<double>, 3> energy;   // low, middle, top: mean square per hop
+    std::array<double, 3> sum{};
+    for (std::size_t i = 0; i < clip.frames; ++i) {
+        const double x = clip.channels == 2 ? 0.5 * (clip.sampleAt(0, i) + clip.sampleAt(1, i)) : clip.sampleAt(0, i);
+        const double l = low[1].process(lowPass, low[0].process(lowPass, x));
+        const double m = mid.process(midPass, x);
+        const double h = high[1].process(highPass, high[0].process(highPass, x));
+        sum[0] += l * l; sum[1] += m * m; sum[2] += h * h;
+        if ((i + 1) % hop == 0) { for (int b = 0; b < 3; ++b) { energy[static_cast<std::size_t>(b)].push_back(sum[static_cast<std::size_t>(b)] / hop); sum[static_cast<std::size_t>(b)] = 0.0; } }
+    }
+    // Each band's onsets: a hop at least six times the mean of the four before, and at least a thirtieth of the band's
+    // loudest hop, no closer than 50 ms to the last. Its strength is the loudest hop in the next 30 ms.
+    struct Onset { std::size_t at; double strength; };
+    std::array<std::vector<Onset>, 3> onsets;
+    const auto gap = static_cast<std::size_t>(drumGapSeconds / drumHopSeconds);
+    const auto ahead = static_cast<std::size_t>(drumTogetherSeconds / drumHopSeconds);
+    for (std::size_t b = 0; b < 3; ++b) {
+        const auto& e = energy[b];
+        double loudest = 0.0;
+        for (const double v : e) loudest = std::max(loudest, v);
+        if (!(loudest > 1e-10)) continue;
+        std::size_t last = 0; bool any = false;
+        for (std::size_t n = 0; n < e.size(); ++n) {   // a hit on the very first hop counts too (nothing before it)
+            double before = 0.0; int count = 0;
+            for (std::size_t k = n >= 4 ? n - 4 : 0; k < n; ++k) { before += e[k]; ++count; }
+            before /= std::max(1, count);
+            if (e[n] < loudest / 30.0 || e[n] < 6.0 * before + 1e-12 || (any && n - last < gap)) continue;
+            double strength = 0.0;
+            for (std::size_t k = n; k < std::min(e.size(), n + ahead); ++k) strength = std::max(strength, e[k]);
+            onsets[b].push_back({n, strength / loudest});
+            last = n; any = true;
+        }
+    }
+    const auto coincident = [&](const std::vector<Onset>& list, std::size_t at) {
+        for (const auto& o : list) if ((o.at > at ? o.at - at : at - o.at) <= ahead) return &o;
+        return static_cast<const Onset*>(nullptr);
+    };
+    const auto velocity = [](double strength) { return static_cast<float>(std::clamp(0.35 + 0.65 * std::sqrt(strength), 0.1, 1.0)); };
+    for (const auto& o : onsets[0]) hits.push_back({static_cast<double>(o.at * hop) / rate, 0.1, kickNote, velocity(o.strength)});
+    std::vector<Onset> snares;
+    for (const auto& o : onsets[1]) {
+        // With a kick, a middle-band jump is the kick's click (and a hi-hat's edge) unless it is at least half as
+        // strong as the loudest snare.
+        if (o.strength < (coincident(onsets[0], o.at) != nullptr ? 0.5 : 0.2)) continue;
+        snares.push_back(o);
+        hits.push_back({static_cast<double>(o.at * hop) / rate, 0.1, snareNote, velocity(o.strength)});
+    }
+    for (const auto& o : onsets[2]) {
+        if (coincident(snares, o.at) != nullptr) continue;   // the snare's noise
+        hits.push_back({static_cast<double>(o.at * hop) / rate, 0.1, hatNote, velocity(o.strength)});
+    }
+    std::sort(hits.begin(), hits.end(), [](const Note& a, const Note& b) { return a.start < b.start || (a.start == b.start && a.pitch < b.pitch); });
+    return hits;
 }
 
 } // namespace alien::audio_to_midi

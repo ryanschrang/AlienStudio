@@ -21,6 +21,31 @@ static std::shared_ptr<alien::SessionAudioClip> melodyClip(double rate, const st
     return clip;
 }
 
+// A synthesized drum loop at 48 kHz: kicks on 0 and 1 s, snares on 0.5 and 1.5 s, closed hi-hats every quarter second.
+static std::shared_ptr<alien::SessionAudioClip> drumLoop() {
+    const double rate = 48000.0;
+    auto clip = std::make_shared<alien::SessionAudioClip>();
+    clip->sampleRate = rate; clip->channels = 1; clip->frames = static_cast<std::size_t>(2.0 * rate); clip->left.assign(clip->frames, 0.0f);
+    std::uint32_t seed = 99;
+    const auto noise = [&] { seed = seed * 1664525u + 1013904223u; return static_cast<double>(seed >> 8) / 8388608.0 - 1.0; };
+    const auto add = [&](double at, double seconds, const std::function<double(double)>& voice) {
+        for (std::size_t i = static_cast<std::size_t>(at * rate); i < clip->frames && i < static_cast<std::size_t>((at + seconds) * rate); ++i)
+            clip->left[i] += static_cast<float>(voice(static_cast<double>(i) / rate - at));
+    };
+    for (const double t : {0.0, 1.0}) {   // kick: a sine falling from 150 to 50 Hz
+        double phase = 0.0;
+        add(t, 0.3, [&](double x) { phase += 2.0 * 3.141592653589793 * (50.0 + 100.0 * std::exp(-x / 0.03)) / rate; return 0.8 * std::exp(-x / 0.15) * std::sin(phase); });
+    }
+    for (const double t : {0.5, 1.5})   // snare: a noise burst and a 200 Hz body
+        add(t, 0.25, [&](double x) { return std::exp(-x / 0.08) * (0.45 * noise() + 0.3 * std::sin(2.0 * 3.141592653589793 * 200.0 * x)); });
+    for (int k = 0; k < 8; ++k) {   // hi-hat: twice-differenced noise (all highs), very short
+        double a = 0.0, b = 0.0;
+        add(k * 0.25, 0.06, [&](double x) { const double n = noise(); const double d1 = n - a; a = n; const double d2 = d1 - b; b = d1; return 0.12 * std::exp(-x / 0.02) * d2; });
+    }
+    clip->buildWaveform();
+    return clip;
+}
+
 static void audioToMidiChecks() {
     namespace a2m = alien::audio_to_midi;
     // A4 for half a second, C5 for half a second, a quarter second of silence, then E4 with a gentle vibrato.
@@ -44,6 +69,24 @@ static void audioToMidiChecks() {
                 && pattern.notes[1].startStep == 10.0, "notes land on steps at the project tempo, in a one-bar clip");
         const auto longOne = a2m::toPattern({{0.0, 0.5, 69, 0.8f}, {40.0, 0.5, 64, 0.8f}}, 120.0, truncated);
         require(truncated && longOne.loopSteps == 256 && longOne.count == 1, "past 16 bars notes are left out, and it says so");
+    }
+
+    // Drums: two kicks, two snares, and the six hi-hats not hidden under a snare's noise, each within 15 ms.
+    {
+        const auto hits = a2m::detectDrums(*drumLoop());
+        const auto at = [&](int pitch) { std::vector<double> t; for (const auto& h : hits) if (h.pitch == pitch) t.push_back(h.start); return t; };
+        const auto close = [](const std::vector<double>& got, const std::vector<double>& want) {
+            if (got.size() != want.size()) return false;
+            for (std::size_t i = 0; i < got.size(); ++i) if (std::abs(got[i] - want[i]) > 0.015) return false;
+            return true;
+        };
+        const auto kicks = at(a2m::kickNote), snares = at(a2m::snareNote), hats = at(a2m::hatNote);
+        if (!close(kicks, {0.0, 1.0}) || !close(snares, {0.5, 1.5}) || !close(hats, {0.0, 0.25, 0.75, 1.0, 1.25, 1.75}))
+            for (const auto& h : hits) std::cout << "hit " << h.pitch << " at " << h.start << " v " << h.velocity << std::endl;
+        require(close(kicks, {0.0, 1.0}), "the kicks, on time");
+        require(close(snares, {0.5, 1.5}), "the snares, on time (not mistaken for hi-hats)");
+        require(close(hats, {0.0, 0.25, 0.75, 1.0, 1.25, 1.75}), "the hi-hats, including those with a kick");
+        require(a2m::detectDrums(*melodyClip(48000.0, {{0.0, 0.0, 1.0}})).empty(), "silence has no hits");
     }
 
     // The command: the melody of the audio clip in track 1, scene 1 goes to the next empty cell.
