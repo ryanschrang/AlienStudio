@@ -88,6 +88,31 @@ static void instrumentLayerCommandChecks() {
     require(parsedRemove && std::get_if<cmd::RemoveInstrumentLayer>(&*parsedRemove)->layer == 1, "RemoveInstrumentLayer arguments round-trip");
     require(!cmd::parse("RemoveInstrumentLayer", juce::JSON::parse("{\"track\":0}"), error), "a missing layer number refuses");
 
+    // Velocity ranges (format 45).
+    {
+        auto& first = d.tracks[0].plugins.layers[0];
+        const auto keep = first;
+        require(commands.execute(cmd::SetInstrumentLayer{0, 0, keep.lowKey, keep.highKey, keep.gain, 64, 127}).changed
+                && first.lowVelocity == 64 && first.highVelocity == 127 && first.lowKey == keep.lowKey, "a layer's velocities change with its keys and level");
+        require(c.undo() && first.lowVelocity == 1, "Undo restores every velocity");
+        const auto backwards = commands.execute(cmd::SetInstrumentLayer{0, 0, 0, 127, 1.0, 100, 40});
+        require(!backwards.ok && backwards.error.contains("velocities"), "backwards velocities are refused");
+        const auto zero = commands.execute(cmd::SetInstrumentLayer{0, 0, 0, 127, 1.0, 0, 127});
+        require(!zero.ok, "velocity 0 is a note-off, not a velocity a layer plays");
+        const auto parsed = cmd::parse("SetInstrumentLayer", cmd::arguments(cmd::SetInstrumentLayer{1, 2, 3, 4, 1.0, 20, 90}), error);
+        const auto* set = parsed ? std::get_if<cmd::SetInstrumentLayer>(&*parsed) : nullptr;
+        require(set && set->velocityLow == 20 && set->velocityHigh == 90, "velocities round-trip as arguments");
+        const auto plain = cmd::parse("SetInstrumentLayer", juce::JSON::parse("{\"track\":0,\"layer\":0,\"low\":0,\"high\":127,\"gain\":1}"), error);
+        require(plain && std::get_if<cmd::SetInstrumentLayer>(&*plain)->velocityLow == 1 && std::get_if<cmd::SetInstrumentLayer>(&*plain)->velocityHigh == 127,
+                "without velocities a layer plays them all");
+        alien::PluginRackState velocityRack = d.tracks[0].plugins, loaded;
+        velocityRack.layers[0].lowVelocity = 30; velocityRack.layers[0].highVelocity = 100;
+        require(alien::rackFromVar(alien::rackToVar(velocityRack), loaded) && loaded.layers[0].lowVelocity == 30 && loaded.layers[0].highVelocity == 100,
+                "a layer's velocities save and load");
+        require(!alien::rackToVar(d.tracks[0].plugins).getDynamicObject()->getProperty("layers").getArray()->getReference(0).getDynamicObject()->hasProperty("velocityLow"),
+                "a layer that plays every velocity writes none");
+    }
+
     // Part 3: a layer's own FX.
     {
         const auto echo = deviceEffect("Echo"), drive = deviceEffect("Drive");

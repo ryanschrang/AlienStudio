@@ -164,12 +164,14 @@ public:
     // (layer, lowest key, highest key, level 0 to 4).
     std::function<void(int)> onAddLayer;
     std::function<void(int)> onRemoveLayer;
-    std::function<void(int,int,int,double)> onLayerSettings;
+    // A layer's keys, level and velocities as the Layer keys dialog sets them.
+    struct LayerEdit { int lowKey{0}, highKey{127}; double gain{1.0}; int lowVelocity{1}, highVelocity{127}; bool operator==(const LayerEdit&) const = default; };
+    std::function<void(int,const LayerEdit&)> onLayerSettings;
     // A layer's own FX (part 3): add the browser's choice to layer `l`; remove FX `e` of layer `l`.
     std::function<void(int,int)> onAddLayerEffect;
     std::function<void(int,int)> onRemoveLayerEffect;
     // Tests replace the dialog: they get the layer, its keys and level, and what to call with new ones.
-    std::function<void(int,const InstrumentLayer&,std::function<void(int,int,double)>)> layerPrompt;
+    std::function<void(int,const InstrumentLayer&,std::function<void(const LayerEdit&)>)> layerPrompt;
     // The open editor is asked for layer `l` as slot layerSlot + l (PluginRuntime::layerSlotBase).
     // A layer's FX `e` is opened as slot layerEffectSlot + l * maxLayerEffects + e (PluginRuntime::layerEffectSlotBase).
     static constexpr int layerSlot = 8, layerIdBase = 50, layerEffectSlot = 11, layerEffectIdBase = 60;
@@ -298,7 +300,9 @@ public:
         for(std::size_t l=0;l<layers.size();++l){
             const auto& layer=layers[l];
             slot.addItem("Layer "+juce::String(static_cast<int>(l+1))+" (keys "+juce::MidiMessage::getMidiNoteName(layer.lowKey,true,true,3)+" to "
-                         +juce::MidiMessage::getMidiNoteName(layer.highKey,true,true,3)+", level "+juce::String(juce::roundToInt(layer.gain*100.0f))+"%): "
+                         +juce::MidiMessage::getMidiNoteName(layer.highKey,true,true,3)
+                         +(layer.lowVelocity!=1||layer.highVelocity!=127?", velocity "+juce::String(layer.lowVelocity)+" to "+juce::String(layer.highVelocity):juce::String())
+                         +", level "+juce::String(juce::roundToInt(layer.gain*100.0f))+"%): "
                          +name(layer.instrument)+problem(where,layerSlot+static_cast<int>(l)),layerIdBase+static_cast<int>(l));
             for(std::size_t e=0;e<layer.effects.size();++e){
                 const int index=static_cast<int>(l)*maxLayerEffects+static_cast<int>(e);
@@ -572,25 +576,28 @@ private:
         if(onAction && slot.getSelectedId()>0)onAction(op,slot.getSelectedId()-2);
     }
 public:
-    // Opens the keys-and-level dialog for the selected layer (Layer keys...). Keys are MIDI notes 0 to 127; the level
-    // is a percentage, 0 to 400 (+12 dB). Invalid input says why and changes nothing.
+    // Opens the keys-and-level dialog for the selected layer (Layer keys...). Keys are MIDI notes 0 to 127; velocities
+    // 1 to 127; the level is a percentage, 0 to 400 (+12 dB). Invalid input says why and changes nothing.
     void editLayer(){
         const int layer=selectedLayer();
         if(layer<0||layer>=static_cast<int>(layers.size()))return;
         juce::Component::SafePointer<PluginPanel> safe(this);
-        auto apply=[safe,layer](int low,int high,double gain){
+        auto apply=[safe,layer](const LayerEdit& e){
             if(!safe)return;
-            if(low<0||high>127||low>high){safe->setStatus("A layer plays MIDI notes 0 to 127, its lowest key first.");return;}
-            if(!(gain>=0.0&&gain<=InstrumentLayer::maxGain)){safe->setStatus("A layer's level is from 0 to 400%.");return;}
-            if(safe->onLayerSettings)safe->onLayerSettings(layer,low,high,gain);
+            if(e.lowKey<0||e.highKey>127||e.lowKey>e.highKey){safe->setStatus("A layer plays MIDI notes 0 to 127, its lowest key first.");return;}
+            if(e.lowVelocity<1||e.highVelocity>127||e.lowVelocity>e.highVelocity){safe->setStatus("A layer plays velocities 1 to 127, its lowest first.");return;}
+            if(!(e.gain>=0.0&&e.gain<=InstrumentLayer::maxGain)){safe->setStatus("A layer's level is from 0 to 400%.");return;}
+            if(safe->onLayerSettings)safe->onLayerSettings(layer,e);
         };
         const auto& current=layers[static_cast<std::size_t>(layer)];
         if(layerPrompt){layerPrompt(layer,current,apply);return;}
-        auto* dialog=new juce::AlertWindow("Layer "+juce::String(layer+1)+" keys and level",
-            "Which MIDI notes this layer plays (0 to 127; middle C is 60) and its level (100% is as loud as it plays alone).",
+        auto* dialog=new juce::AlertWindow("Layer "+juce::String(layer+1)+" keys, velocities and level",
+            "Which MIDI notes this layer plays (0 to 127; middle C is 60), how hard they must be struck (velocity 1 to 127) and its level (100% is as loud as it plays alone).",
             juce::MessageBoxIconType::NoIcon,this);
         dialog->addTextEditor("low",juce::String(current.lowKey),"Lowest key");
         dialog->addTextEditor("high",juce::String(current.highKey),"Highest key");
+        dialog->addTextEditor("velocityLow",juce::String(current.lowVelocity),"Lowest velocity");
+        dialog->addTextEditor("velocityHigh",juce::String(current.highVelocity),"Highest velocity");
         dialog->addTextEditor("level",juce::String(juce::roundToInt(current.gain*100.0f)),"Level (%)");
         dialog->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
         dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
@@ -602,9 +609,11 @@ public:
                 if(text.isEmpty()||!text.containsOnly("0123456789"))return false;
                 out=text.getIntValue(); return true;
             };
-            int low=0,high=0,level=0;
-            if(!whole("low",low)||!whole("high",high)||!whole("level",level)){apply(-1,-1,1.0);return;}
-            apply(low,high,level/100.0);
+            int low=0,high=0,level=0,velocityLow=0,velocityHigh=0;
+            if(!whole("low",low)||!whole("high",high)||!whole("level",level)||!whole("velocityLow",velocityLow)||!whole("velocityHigh",velocityHigh)){
+                apply({-1,-1,1.0,1,127});return;
+            }
+            apply({low,high,level/100.0,velocityLow,velocityHigh});
         }),true);
     }
 private:

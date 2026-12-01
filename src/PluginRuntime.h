@@ -74,7 +74,7 @@ public:
     static constexpr int layerEffectSlot(int layer, int effect) noexcept { return layerEffectSlotBase + layer * maxLayerEffects + effect; }
     static constexpr bool isLayerEffectSlot(int index) noexcept { return index >= layerEffectSlotBase && index < layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects; }
     static_assert(layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects == automation::maxBoundSlot, "automation binds every layer slot");
-    struct LayerSettings { int lowKey{0}, highKey{127}; float gain{1.0f}; };
+    struct LayerSettings { int lowKey{0}, highKey{127}; float gain{1.0f}; int lowVelocity{1}, highVelocity{127}; };
     struct Rack {
         Slot instrument;
         bool instrumentAssigned{}, frozen{};
@@ -547,6 +547,10 @@ public:
                         // Read the bytes rather than make a MidiMessage: a note on or off (0x9n, 0x8n) outside the range is skipped.
                         const auto status = metadata.numBytes >= 2 ? (metadata.data[0] & 0xf0) : 0;
                         if ((status == 0x90 || status == 0x80) && (metadata.data[1] < settings.lowKey || metadata.data[1] > settings.highKey)) continue;
+                        // A note-on struck outside the layer's velocities is skipped (velocity 0 is a note-off and passes),
+                        // so its note-off reaches a layer that never started it, which ends nothing.
+                        if (status == 0x90 && metadata.numBytes >= 3 && metadata.data[2] != 0
+                            && (metadata.data[2] < settings.lowVelocity || metadata.data[2] > settings.highVelocity)) continue;
                         layerMidi.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
                     }
                     process(layer, static_cast<int>(t), layerSlotBase + l, layerScratch, layerMidi, samples);
