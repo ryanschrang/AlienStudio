@@ -46,9 +46,26 @@ inline PluginState device(const stock::Info& info, const std::array<Setting, Cou
     return PluginState(stock::describe(info).createXml()->toString(), state);
 }
 
+struct ChainPreset {
+    const char* name;
+    float lowMidGain, highGain, ratio, attackMs, releaseMs;
+};
+inline constexpr std::array<ChainPreset, 3> chainPresets{{
+    {"Gentle", -1.0f, 1.0f, 1.5f, 30.0f, 200.0f},
+    {"Transparent", 0.0f, 0.0f, 1.2f, 40.0f, 250.0f},
+    {"Punch", -0.5f, 0.5f, 1.8f, 45.0f, 120.0f}
+}};
+
 // EQ, then compressor, then limiter last. Each call makes devices with new identities.
-inline std::vector<PluginState> chain() {
-    return {device(stock::catalog[0], eqSettings), device(stock::catalog[1], compressorSettings), device(stock::catalog[4], limiterSettings)};
+inline std::vector<PluginState> chain(const ChainPreset& preset = chainPresets.front()) {
+    const std::array<Setting, 6> eq{{
+        {stock::eq::m1Freq, 300.0f}, {stock::eq::m1Gain, preset.lowMidGain}, {stock::eq::m1Q, 0.7f},
+        {stock::eq::highFreq, 10000.0f}, {stock::eq::highGain, preset.highGain}, {stock::eq::output, 0.0f}}};
+    const std::array<Setting, 7> compressor{{
+        {stock::comp::threshold, -12.0f}, {stock::comp::ratio, preset.ratio},
+        {stock::comp::attack, preset.attackMs}, {stock::comp::release, preset.releaseMs},
+        {stock::comp::knee, 6.0f}, {stock::comp::makeup, 0.0f}, {stock::comp::mix, 1.0f}}};
+    return {device(stock::catalog[0], eq), device(stock::catalog[1], compressor), device(stock::catalog[4], limiterSettings)};
 }
 
 // ---- The assistant (FINISH-02) ---------------------------------------------------------------------------------
@@ -135,12 +152,13 @@ inline std::vector<command::Command> commands(const ProjectDocument& d, std::vec
 // captured only once the edit is known to be accepted, and the racks are rebuilt only if it was made. With a
 // suggestion, the chain carries the assistant's settings.
 template <class Capture, class Rebuild>
-inline command::Result add(ProjectController& controller, Capture&& capture, Rebuild&& rebuild, const std::optional<Suggestion>& suggestion = std::nullopt) {
+inline command::Result add(ProjectController& controller, Capture&& capture, Rebuild&& rebuild, const std::optional<Suggestion>& suggestion = std::nullopt,
+                           const ChainPreset& preset = chainPresets.front()) {
     const auto refused = [](const juce::String& why) { command::Result r; r.error = why; return r; };
     if (controller.isBusy()) return refused("The project is busy; try again when it has finished.");
     if (!controller.canEditMidiClips()) return refused("Stop recording before changing plugins.");
     if (const auto why = refusal(controller.document()); why.isNotEmpty()) return refused(why);
-    return command::CommandEngine(controller).batchWithPlugins(commands(controller.document(), suggestion ? chain(*suggestion) : chain()),
+    return command::CommandEngine(controller).batchWithPlugins(commands(controller.document(), suggestion ? chain(*suggestion) : chain(preset)),
                                                                suggestion ? assistantUndoLabel : undoLabel, capture, rebuild);
 }
 inline command::Result add(ProjectController& controller) { return add(controller, [] {}, [] {}); }

@@ -41,7 +41,7 @@ public:
         rackPreset.onClick=[this]{if(onRackPreset)onRackPreset();};
         // T2-03: offered only while Master FX is the destination.
         addChildComponent(mastering); mastering.setButtonText("Add mastering chain"); mastering.setName("Add mastering chain");
-        mastering.setTooltip("Add a gentle starting point after the effects already on Master FX: Alien EQ, Alien Compressor and Alien Limiter with conservative settings. It does not analyse the mix; adjust each effect afterwards. One Undo removes all three.");
+        mastering.setTooltip("Choose an editable EQ, compressor and limiter preset to append to Master FX. One Undo removes the chain.");
         mastering.onClick=[this]{if(onMasteringChain)onMasteringChain();};
         addChildComponent(assistant); assistant.setButtonText("Analyse and master"); assistant.setName("Analyse and master");
         assistant.setTooltip("Listen to the Song before Master FX, then add Alien EQ, Alien Compressor and Alien Limiter set from what it hears: small EQ moves toward the chosen target's broad balance and limiter gain toward its loudness. A starting point to adjust by ear. One Undo removes the chain.");

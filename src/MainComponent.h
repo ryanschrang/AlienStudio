@@ -2175,9 +2175,32 @@ private:
     }
     // T2-03: EQ, compressor and limiter after what Master FX already holds, as one Undo step.
     void addMasteringChain() {
-        if(projectBusy || controller.isBusy()){pluginPanel.setStatus("Wait for the save, import or export to finish.");return;}
-        const auto result=alien::mastering::add(controller,[this]{snapshotPlugins(SnapshotReason::always);},[this]{restorePlugins();});
-        pluginPanel.setStatus(result.ok?"Added Alien EQ, Alien Compressor and Alien Limiter to Master FX with gentle settings. It is a starting point, not an analysis of your mix: open each editor to adjust it. One Undo removes the chain.":result.error);
+        if (projectBusy || controller.isBusy()) {
+            pluginPanel.setStatus("Wait for the save, import or export to finish.");
+            return;
+        }
+        juce::PopupMenu menu;
+        for (std::size_t i = 0; i < alien::mastering::chainPresets.size(); ++i)
+            menu.addItem(static_cast<int>(i) + 1, alien::mastering::chainPresets[i].name);
+        const auto scope = controller.document().identityScope;
+        juce::Component::SafePointer<MainComponent> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.masteringChainButton()),
+            [safe, scope](int selected) {
+                if (!safe || selected <= 0 || selected > static_cast<int>(alien::mastering::chainPresets.size())) return;
+                if (safe->controller.document().identityScope != scope) return;
+                if (safe->projectBusy) {
+                    safe->pluginPanel.setStatus("Wait for the save, import or export to finish.");
+                    return;
+                }
+                const auto& preset = alien::mastering::chainPresets[static_cast<std::size_t>(selected - 1)];
+                auto* app = safe.getComponent();
+                const auto result = alien::mastering::add(app->controller,
+                    [app] { app->snapshotPlugins(SnapshotReason::always); },
+                    [app] { app->restorePlugins(); }, std::nullopt, preset);
+                app->pluginPanel.setStatus(result.ok
+                    ? juce::String("Added the ") + preset.name + " mastering chain. One Undo removes it."
+                    : result.error);
+            });
     }
     void pluginAction(int op,int slot) {
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before editing its instrument or effects.");return;}

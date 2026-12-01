@@ -289,7 +289,7 @@ int main() {
         if (rackPreset != nullptr) rackPreset->onClick();
         check(presetMenus == 1, "the button asks for the preset menu once");
         destination->setSelectedId(maxSessionTracks + 1, juce::dontSendNotification); destination->onChange();
-        check(masterPanel.stage() == RackStage::master && chain != nullptr && chain->isVisible() && chain->getWidth() > 0 && chain->getTooltip().contains("does not analyse"), "Master FX offers the mastering chain");
+        check(masterPanel.stage() == RackStage::master && chain != nullptr && chain->isVisible() && chain->getWidth() > 0, "Master FX offers the mastering chain");
         if (chain != nullptr) chain->onClick();
         check(asked == 1, "the button asks for the chain once");
         masterPanel.refresh({"Track 1", "Track 2"}, {}, known);
