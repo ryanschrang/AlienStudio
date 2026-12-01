@@ -1,0 +1,85 @@
+#pragma once
+// Scene follow actions (T2-05, LIVE-05, format 47): a Session scene can launch another scene by itself after it has
+// played for a number of bars, so a set plays on without a hand on the launch buttons. Pure rules here; the
+// controller watches the transport and the engine reports where each scene launch really started.
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+namespace alien {
+
+enum class FollowAction : std::uint8_t { none, next, previous, first, last, other, stop };
+inline constexpr std::array<FollowAction, 7> followActions{FollowAction::none, FollowAction::next, FollowAction::previous,
+    FollowAction::first, FollowAction::last, FollowAction::other, FollowAction::stop};
+
+// Script and file names.
+inline constexpr const char* followActionName(FollowAction a) noexcept {
+    switch (a) {
+    case FollowAction::next: return "next"; case FollowAction::previous: return "previous";
+    case FollowAction::first: return "first"; case FollowAction::last: return "last";
+    case FollowAction::other: return "other"; case FollowAction::stop: return "stop";
+    case FollowAction::none: break;
+    }
+    return "none";
+}
+inline std::optional<FollowAction> followActionNamed(std::string_view name) noexcept {
+    for (const auto a : followActions) if (name == followActionName(a)) return a;
+    return std::nullopt;
+}
+// Menu text.
+inline constexpr const char* followActionTitle(FollowAction a) noexcept {
+    switch (a) {
+    case FollowAction::next: return "Next scene"; case FollowAction::previous: return "Previous scene";
+    case FollowAction::first: return "First scene"; case FollowAction::last: return "Last scene";
+    case FollowAction::other: return "Any other scene"; case FollowAction::stop: return "Stop all clips";
+    case FollowAction::none: break;
+    }
+    return "None";
+}
+
+struct SceneFollow {
+    static constexpr int minBars = 1, maxBars = 64;
+    FollowAction action{FollowAction::none};
+    int bars{4};
+    bool operator==(const SceneFollow&) const = default;
+    bool isDefault() const noexcept { return *this == SceneFollow{}; }
+    bool valid() const noexcept { return bars >= minBars && bars <= maxBars && static_cast<int>(action) < static_cast<int>(followActions.size()); }
+};
+
+namespace follow {
+inline constexpr int stopAll = -1, nothing = -2;
+inline constexpr double beatsPerBar = 4.0;   // the Session plays in 4/4
+
+// The scene `action` launches after scene `scene` of `count`: next and previous wrap around, "other" picks one of
+// the other scenes from `random`. stopAll stops every clip; nothing when there is nowhere to go.
+inline int target(FollowAction action, int scene, int count, std::uint32_t random) noexcept {
+    if (count < 1 || scene < 0 || scene >= count) return nothing;
+    switch (action) {
+    case FollowAction::next: return (scene + 1) % count;
+    case FollowAction::previous: return (scene + count - 1) % count;
+    case FollowAction::first: return 0;
+    case FollowAction::last: return count - 1;
+    case FollowAction::other: {
+        if (count < 2) return nothing;
+        const int pick = static_cast<int>(random % static_cast<std::uint32_t>(count - 1));
+        return pick < scene ? pick : pick + 1;
+    }
+    case FollowAction::stop: return stopAll;
+    case FollowAction::none: break;
+    }
+    return nothing;
+}
+
+// Whether to ask for the follow launch now. A launch waits for the next boundary of `quantizationSteps`
+// sixteenths, so asking in the last window before the follow point makes it start exactly there: `bars` after
+// `startBeat`. The window opens only once the boundary before it has passed: at exactly that beat the engine has
+// not played the boundary yet, and a launch asked for then would start a window early. Asking late (the window
+// was missed) still launches, at the next boundary.
+inline bool due(double startBeat, double nowBeat, int bars, int quantizationSteps) noexcept {
+    const double window = quantizationSteps > 0 ? quantizationSteps / 4.0 : beatsPerBar;
+    return nowBeat - startBeat > bars * beatsPerBar - window + 1e-6;
+}
+} // namespace follow
+
+} // namespace alien

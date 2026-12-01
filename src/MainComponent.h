@@ -1255,6 +1255,7 @@ private:
     }
 
     void timerCallback() override {
+        if (!projectBusy) controller.runFollowActions();   // T2-05: scene follow actions
         const auto& sampleDestination = controller.document();
         devicesView.samples().setTransportTempo(samplePreviewTempoTarget());
         devicesView.samples().setImportEnabled(!projectBusy && !controller.isBusy() && !controller.isRecording() && !activeCapture

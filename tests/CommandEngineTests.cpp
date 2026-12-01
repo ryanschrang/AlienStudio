@@ -576,6 +576,7 @@ static void relinkAudioCommandChecks() {
 #include "RackKeyZoneCommandTests.h"
 #include "RackGranularCommandTests.h"
 #include "RackResynthesisCommandTests.h"
+#include "SceneFollowTests.h"
 #include "RackLayerCommandTests.h"
 #include "ProjectSettingCommandTests.h"
 #include "StepCommandTests.h"
@@ -645,6 +646,7 @@ int main() {
     rackKeyZoneCommandChecks();
     rackGranularCommandChecks();
     rackResynthesisCommandChecks();
+    sceneFollowChecks();
     rackLayerCommandChecks();
     projectSettingCommandChecks();
     stepCommandChecks();
