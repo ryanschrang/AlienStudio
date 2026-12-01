@@ -1830,6 +1830,34 @@ static void playbackChecks() {
 }
 
 // ---- the song-length control and the readout ----------------------------------------------------------------
+static void sectionExportChecks() {
+    auto fixture = std::make_unique<Rig>();
+    auto& rig = *fixture;
+    rig.song();
+    require(alien::test::run(rig.controller, {alien::command::AddSongSection{bar, 2 * bar, "Verse"},
+        alien::command::AddSongSection{3 * bar, 4 * bar, "Empty"}}, "Set up section export"), "add export ranges");
+    auto* button = childNamed<juce::TextButton>(rig.view, "Export WAV");
+    require(button != nullptr, "Song view has an Export WAV button");
+    if (button == nullptr) return;
+    const auto before = rig.controller.document();
+    clickButton(*button);
+    const auto items = rig.viewMenu.items();
+    const auto verse = std::find_if(items.begin(), items.end(), [](const auto& item) { return item.text == "Verse (bar 2)"; });
+    const auto empty = std::find_if(items.begin(), items.end(), [](const auto& item) { return item.text == "Empty (bar 4)"; });
+    require(verse != items.end() && verse->enabled && empty != items.end() && !empty->enabled, "the export menu enables overlapping sections");
+    if (verse == items.end() || empty == items.end()) return;
+    rig.viewMenu.done(empty->id);
+    require(rig.exports.empty(), "an empty section cannot reach the exporter");
+    rig.viewMenu.done(verse->id);
+    require(rig.exports.size() == 1 && rig.exports.front() == std::make_pair(bar, 2 * bar)
+        && alien::sameContent(before, rig.controller.document()), "section export uses its exact range and leaves the Song intact");
+
+    clickButton(*button);
+    require(rig.controller.undo(), "remove the sections with the export menu open");
+    rig.viewMenu.done(verse->id);
+    require(rig.exports.size() == 1, "removing a section invalidates the open export menu item");
+}
+
 static void sectionNavigationChecks() {
     auto fixture = std::make_unique<Rig>();
     auto& rig = *fixture;
@@ -2632,6 +2660,7 @@ int main() {
     playbackChecks();
     toolbarChecks();
     sectionNavigationChecks();
+    sectionExportChecks();
     robustnessChecks();
     snapshots();
     if (failures != 0) { std::cerr << failures << " checks failed\n"; return 1; }
