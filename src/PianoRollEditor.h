@@ -212,6 +212,10 @@ public:
         euclideanOctave.setSliderStyle(juce::Slider::LinearHorizontal);
         euclideanOctave.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 22);
         euclideanOctave.setRange(-1, 9, 1);
+        addChildComponent(randomizeChords);
+        randomizeChords.setButtonText("Song chords");
+        randomizeChords.setName("Randomize follow Song chords");
+        randomizeChords.setTooltip("In a Song clip, keep each randomized pitch on the tones of the Song chord where the note starts (the project scale, if on, where there is no chord).");
         addChildComponent(randomizeScale);
         randomizeScale.setButtonText("Project scale");
         randomizeScale.setName("Randomize follow project scale");
@@ -344,6 +348,7 @@ public:
     void setSongChordAvailable(bool available) {
         songChordAvailable = available;
         chordSnap.setEnabled(available);
+        randomizeChords.setEnabled(available);
         if (!available && useSongChord.getToggleState()) {
             useSongChord.setToggleState(false, juce::dontSendNotification);
             if (panelOpen && tools.getSelectedId() == 5) closeToolPanel();
@@ -449,6 +454,13 @@ public:
             else spans.push_back({step, step + 1, classes, chord->root});
         }
         return spans;
+    }
+    // INTEL-01: the Song chord's pitch classes at each whole step of the loop (0 where there is no chord).
+    std::vector<std::uint16_t> songChordClassesByStep() const {
+        std::vector<std::uint16_t> classes(static_cast<std::size_t>(pattern.loopSteps), 0);
+        for (const auto& span : songChordSpans())
+            for (int step = span.start; step < span.end && step < pattern.loopSteps; ++step) classes[static_cast<std::size_t>(step)] = span.classes;
+        return classes;
     }
     // INTEL-01: the pitch a note at `step` takes when Snap to Song chords is on and a Song chord is there (moving
     // `direction`: +1 up, -1 down, 0 placing), or nothing so the scale snap (or no snap) applies.
@@ -732,6 +744,7 @@ public:
             seed.setBounds(128, 113, 190, 26);
             descending.setBounds(336, 113, 150, 26);
             randomizeScale.setBounds(336, 113, 170, 26);
+            randomizeChords.setBounds(514, 113, 150, 26);
         }
         applyButton.setBounds(getWidth() - 184, 113, 78, 28);
         cancelButton.setBounds(getWidth() - 98, 113, 78, 28);
@@ -1670,6 +1683,8 @@ private:
         euclideanPitchMode.setVisible(tool == 12);
         if (tool != 12) updateEuclideanPitchControls();
         randomizeScale.setVisible(tool == 3);
+        randomizeChords.setVisible(tool == 3);
+        randomizeChords.setEnabled(songChordAvailable);
         seed.setTooltip(tool == 12 ? "MIDI pitch for generated notes, optionally snapped to the project scale" : "The same seed and notes reproduce the same randomized result");
         progressionMode.setVisible(tool == 11);
         for (auto& degree : progressionDegrees) degree.setVisible(tool == 11);
@@ -1779,7 +1794,7 @@ private:
         for (auto& degree : progressionDegrees) degree.setVisible(false);
         for (auto* child : std::initializer_list<juce::Component*> { &panelTitle, &panelHelp, &applyButton,
                                                                  &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode,
-                                                                 &euclideanDegree, &euclideanOctave, &randomizeScale,
+                                                                 &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords,
                                                                  &chordType, &chordTypeLabel, &previewChordButton, &useSongChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
                                                                  &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale, &projectScaleSummary, &chordSnap })
@@ -1886,8 +1901,9 @@ private:
             result = processChop(pattern, selection, chopSettings);
         } else if (tools.getSelectedId() == 3) {
             randomizeSettings = { value(0) / 240.0, static_cast<float>(value(1) / 100.0), static_cast<int>(value(2)), randomSeed };
+            const auto chords = randomizeChords.getToggleState() && songChordAvailable ? songChordClassesByStep() : std::vector<std::uint16_t>{};
             result = processRandomize(pattern, selection, randomizeSettings,
-                randomizeScale.getToggleState() ? projectMusicalScale : ProjectMusicalScale{});
+                randomizeScale.getToggleState() ? projectMusicalScale : ProjectMusicalScale{}, chords.empty() ? nullptr : &chords);
         } else if (tools.getSelectedId() == 4) {
             quantizeSettings = { value(0) / 240.0, value(1) / 100.0, value(2) / 100.0 };
             result = processQuantize(pattern, selection, quantizeSettings);
@@ -2098,7 +2114,7 @@ private:
     std::array<juce::Label, 3> parameterLabels;
     std::array<juce::Slider, 3> parameters;
     juce::Slider seed;
-    juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap;
+    juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap, randomizeChords;
     bool songChordAvailable{};
     juce::ComboBox euclideanPitchMode, euclideanDegree;
     juce::Slider euclideanOctave;

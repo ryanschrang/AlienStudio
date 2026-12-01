@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include "PianoRollSequence.h"
 #include "PianoRollScale.h"
 #include <algorithm>
@@ -296,8 +297,11 @@ inline ProcessingResult processChop(PianoRollPattern& pattern, const PianoRollSe
     return commit(pattern, edited, selected);
 }
 
+// `stepClasses`, when given, holds for each whole step of the loop the pitch classes a note starting there must keep to
+// (INTEL-01: the Song chord there); a step with none (0) falls back to `scale`.
 inline ProcessingResult processRandomize(PianoRollPattern& pattern, const PianoRollSelection& selection,
-                                        const RandomizeSettings& settings = {}, ProjectMusicalScale scale = {}) noexcept {
+                                        const RandomizeSettings& settings = {}, ProjectMusicalScale scale = {},
+                                        const std::vector<std::uint16_t>* stepClasses = nullptr) noexcept {
     using namespace piano_roll_processing_detail;
     if (!validInputs(pattern, selection) || !within(settings.timingSteps, 0, 4)
         || !within(settings.velocityVariation, 0, 1) || settings.pitchSemitones < 0 || settings.pitchSemitones > 24
@@ -318,17 +322,20 @@ inline ProcessingResult processRandomize(PianoRollPattern& pattern, const PianoR
         if (settings.velocityVariation > 0) note.velocity = velocity(original.velocity, variation);
         if (settings.pitchSemitones == 0) continue;
         const int proposed = std::clamp(original.pitch + pitch, 0, 127);
-        if (!scale.defined) {
+        const auto stepIndex = static_cast<std::size_t>(std::max(0.0, std::floor(original.startStep)));
+        const std::uint16_t classes = stepClasses != nullptr && stepIndex < stepClasses->size() ? (*stepClasses)[stepIndex] : 0;
+        if (!scale.defined && classes == 0) {
             note.pitch = proposed;
             continue;
         }
         const ScaleSettings key{scale.rootPitchClass, scale.type};
+        const auto allowed = [&](int candidate) { return classes != 0 ? ((classes >> (candidate % 12)) & 1u) != 0 : isPitchInScale(candidate, key); };
         const int low = std::max(0, original.pitch - settings.pitchSemitones);
         const int high = std::min(127, original.pitch + settings.pitchSemitones);
         int closest = high - low + 1;
         for (int candidate = low; candidate <= high; ++candidate) {
             const int distance = std::abs(candidate - proposed);
-            if (distance < closest && isPitchInScale(candidate, key)) {
+            if (distance < closest && allowed(candidate)) {
                 note.pitch = candidate;
                 closest = distance;
             }

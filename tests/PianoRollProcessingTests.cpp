@@ -191,6 +191,17 @@ static void randomizeTests() {
                 "project scale does not change seeded timing or velocity");
     }
     require(sameNote(*inKey.find(other), *original.find(other)), "project scale leaves unselected notes alone");
+    // INTEL-01: per-step chord tones (a C major chord from step 8 to step 11): a keeps to the chord, b (no chord) is free.
+    {
+        auto onChords = original;
+        std::vector<std::uint16_t> classes(static_cast<std::size_t>(original.loopSteps), 0);
+        for (int step = 8; step < 12; ++step) classes[static_cast<std::size_t>(step)] = static_cast<std::uint16_t>((1u << 0) | (1u << 4) | (1u << 7));
+        require(processRandomize(onChords, selected, settings, {}, &classes).changed() && onChords.find(a)->pitch == 60 && onChords.find(b)->pitch == 68,
+                "a note under a Song chord lands on its nearest tone (ties down); one under none keeps its free proposal");
+        auto both = original;
+        require(processRandomize(both, selected, settings, {true, 0, ScaleType::major}, &classes).changed() && both.find(a)->pitch == 60 && both.find(b)->pitch == 67,
+                "with the scale too, a note under no chord keeps to the scale");
+    }
     PianoRollPattern low;
     const auto lowId = low.add(0, 1, 1);
     PianoRollSelection lowSelection; lowSelection.add(lowId);
