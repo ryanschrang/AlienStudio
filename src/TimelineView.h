@@ -2047,11 +2047,14 @@ private:
                     createHarmonicMidi({scope, tracks[id - pulsesBase], expected, song_placement::HarmonicStyle::pulses});
             });
         } else if (hit.zone == Zone::sectionStrip) {
-            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
+            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
             const auto expected = found ? *found : timeline::Section{};
+            const auto overlapsSection = [start = expected.start, end = expected.end](const timeline::Region& clip) {
+                return clip.start < end && clip.end() > start;
+            };
             const auto start = committed().loopStart, end = committed().loopEnd;
             juce::PopupMenu menu, colours, destinations;
             std::vector<TrackId> tracks;
@@ -2066,6 +2069,8 @@ private:
             menu.addItem(add, "Create section from loop", !found);
             if (found) {
                 menu.addItem(jump, "Go to section start"); menu.addItem(loop, "Loop this section");
+                const auto& regions = committed().regions;
+                menu.addItem(selectClips, "Select clips in section", std::any_of(regions.begin(), regions.end(), overlapsSection));
                 menu.addItem(rename, "Rename section..."); menu.addItem(resize, "Use current loop as section range");
                 // Only the section and its clips move: chords, tempo, time signature, markers, automation and the loop stay.
                 menu.addItem(moveHere, "Move section and clips to playhead (chords, tempo and automation stay)", target != found->start);
@@ -2088,7 +2093,7 @@ private:
                 menu.addSubMenu("Create octave bass MIDI on", styledDestinations(octaveBassBase), !chords.empty());
                 menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase), !chords.empty());
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, tracks = std::move(tracks)](int id) {
+            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, overlapsSection, tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addSectionFromLoop();
@@ -2098,6 +2103,12 @@ private:
                 if (!now || *now != expected) return;
                 auto next = expected;
                 if (id == jump) setCursor(expected.start);
+                else if (id == selectClips) {
+                    timeline::Ids ids;
+                    for (const auto& clip : committed().regions)
+                        if (overlapsSection(clip)) ids.push_back(clip.id);
+                    if (!ids.empty()) setSelection(ids);
+                }
                 else if (id == loop) loopSection(expected, scope);
                 else if (id == remove) removeSection(expected, scope);
                 else if (id == moveHere) moveSectionTo(expected, target, scope);
