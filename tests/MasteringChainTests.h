@@ -141,6 +141,17 @@ static void masteringAssistantChecks() {
     auto placed = masteringEffect(c.document().masterPlugins.effects[2]);
     require(std::abs(masteringValue(*placed, limiter::gain) - 4.5) < 1e-3, "with the suggested settings");
     require(c.undo() && alien::sameContent(before, c.document()), "one Undo removes it");
+    // Match the reference track (T2-03): the assistant leans toward the reference's own balance and loudness.
+    {
+        const std::array<double, 4> reference{5.0, 1.0, 0.0, 2.0};
+        const auto target = alien::mastering::referenceTarget(-9.0, reference);
+        alien::MasterExportLevels mix; mix.integratedLufs = -16.0; mix.truePeak = 0.5; mix.balance = std::array<double, 4>{8.0, 1.0, 0.0, -1.0};
+        const auto s = alien::mastering::suggest(mix, target);
+        require(s && s->lowGain == -1.5f && s->lowMidGain == 0.0f && s->highGain == 1.5f && s->limiterGain == 7.0f,
+                "a mix 3 dB heavier in the lows and 3 dB duller than the reference is leaned halfway toward it, and 7 dB louder");
+        require(alien::mastering::describe(*s, target).contains("Match the reference track") && alien::mastering::describe(*s, target).contains("-9 LUFS"),
+                "the status names the reference as the target");
+    }
     std::cout << "PASS: mastering assistant" << std::endl;
 }
 

@@ -2109,7 +2109,7 @@ private:
                 safe->referenceMatch=id==2?alien::reference::Match::mix:id==4?alien::reference::Match::target:alien::reference::Match::asIs;
                 safe->publishReference();
             }
-            else if(id==3){safe->referenceAudio.reset();safe->referenceLufs.reset();safe->referenceName.clear();safe->publishReference();
+            else if(id==3){safe->referenceAudio.reset();safe->referenceLufs.reset();safe->referenceName.clear();safe->pluginPanel.setReferenceTarget(std::nullopt);safe->publishReference();
                            safe->pluginPanel.setStatus("Reference removed.");}
         });
     }
@@ -2126,16 +2126,19 @@ private:
                 auto decoded=alien::decodeSessionAudioClip(file,false);
                 std::optional<double> lufs;
                 alien::spectrum::Bands balance;
+                std::optional<std::array<double,alien::SpectralBalance48k::count>> tonal;   // T2-03: for Match the reference track
                 if(decoded.clip){
                     lufs=alien::reference::loudness(*decoded.clip);
+                    tonal=alien::reference::balance(*decoded.clip);
                     const auto& clip=*decoded.clip;
                     balance=alien::spectrum::averageOf(clip.left.data(),clip.channels==2&&clip.right.size()==clip.left.size()?clip.right.data():nullptr,clip.left.size(),clip.sampleRate);
                 }
-                juce::MessageManager::callAsync([safe,request,file,decoded=std::move(decoded),lufs,balance=std::move(balance)]()mutable{
+                juce::MessageManager::callAsync([safe,request,file,decoded=std::move(decoded),lufs,balance=std::move(balance),tonal]()mutable{
                     if(!safe||safe->referenceRequest!=request)return;
                     if(!decoded.clip){safe->pluginPanel.setStatus("Reference not loaded: "+decoded.error);return;}
                     safe->referenceAudio=std::move(decoded.clip); safe->referenceLufs=lufs; safe->referenceName=file.getFileNameWithoutExtension();
                     safe->referenceSpectrum=std::move(balance);
+                    safe->pluginPanel.setReferenceTarget(lufs&&tonal?std::optional(alien::mastering::referenceTarget(*lufs,*tonal)):std::nullopt);
                     safe->publishReference();
                     safe->pluginPanel.setStatus("Reference loaded. Play, then use Hear reference to switch between it and your mix.");
                 });
