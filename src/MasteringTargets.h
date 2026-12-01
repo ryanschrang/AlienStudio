@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 
 // The mastering assistant's targets (T2-03, FINISH-02), apart from MasteringChain.h so the plugin panel can list them.
 namespace alien::mastering {
@@ -14,7 +15,10 @@ struct Target {
     double lufs;                  // integrated loudness the limiter's gain leans toward
     double tiltDbPerOctave;       // the balance falls by this much per octave
     double lowDb;                 // added to the low band (about 50 Hz)
+    // A balance measured from a real recording (the reference track) in place of the tilt, or nothing.
+    std::optional<std::array<double, SpectralBalance48k::count>> measured{};
     std::array<double, SpectralBalance48k::count> balance() const {
+        if (measured) return *measured;
         // Each band's centre, in octaves below the mid band's (about 50 Hz, 245 Hz, 1.4 kHz and 10 kHz).
         constexpr std::array<double, SpectralBalance48k::count> octaves{4.87, 2.53, 0.0, -2.8};
         std::array<double, SpectralBalance48k::count> b{};
@@ -30,5 +34,13 @@ inline constexpr std::array<Target, 6> targets{{
     {"Rock", -11.0, 1.5, 0.0},
     {"Acoustic, jazz and classical", -18.0, 1.8, -1.0},
     {"Speech and podcast", -16.0, 1.0, -4.0}}};
+// Matching the reference track (T2-03): its own integrated loudness and its own four-band balance, as measured
+// when it was loaded, so the assistant leans the mix toward that record rather than a broad curve.
+inline constexpr const char* referenceTargetName = "Match the reference track";
+inline Target referenceTarget(double lufs, const std::array<double, SpectralBalance48k::count>& balance) {
+    Target t{referenceTargetName, lufs, 0.0, 0.0};
+    t.measured = balance;
+    return t;
+}
 inline const Target& targetAt(int index) { return targets[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(targets.size()) - 1))]; }
 } // namespace alien::mastering

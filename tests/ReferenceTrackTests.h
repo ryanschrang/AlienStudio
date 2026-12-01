@@ -1,4 +1,5 @@
 #pragma once
+#include "MasteringTargets.h"
 // T2-03: the mastering reference. Its loudness is measured like the mastering assistant's (BS.1770), its level can be
 // matched to a target, it plays from the Song position while the transport plays, and the engine plays it in place
 // of the mix, at the master volume, without allocating.
@@ -97,6 +98,27 @@ static void referenceTrackTests() {
         require(e.masterLoudness.momentary() == alien::LiveLoudness::none, "the Master meter does not measure the reference");
         e.playing.store(false); e.referenceListening.store(true);
         require(offline.render(2048) == 0.0, "stopped, the reference is silent too");
+    }
+    // Its tonal balance (T2-03, Match the reference track): a 1 kHz sine is all mid band; white noise rises with
+    // frequency per octave; silence has none. The same, resampled from 44.1 kHz.
+    {
+        const auto tone = ref::balance(*referenceSine(48000, 2, 0.1f));
+        require(tone && (*tone)[alien::SpectralBalance48k::mid] == 0.0 && (*tone)[alien::SpectralBalance48k::low] < -40.0
+                && (*tone)[alien::SpectralBalance48k::high] < -30.0, "a 1 kHz tone reads as the mid band alone");
+        const auto tone44 = ref::balance(*referenceSine(44100, 2, 0.1f));
+        require(tone44 && (*tone44)[alien::SpectralBalance48k::low] < -40.0, "and the same from 44.1 kHz");
+        auto noise = std::make_shared<alien::SessionAudioClip>();
+        noise->sampleRate = 48000; noise->channels = 1; noise->frames = 96000; noise->left.resize(96000);
+        std::uint32_t seed = 12345;
+        for (auto& x : noise->left) { seed = seed * 1664525u + 1013904223u; x = 0.2f * (static_cast<float>(seed >> 8) / 16777216.0f - 0.5f); }
+        noise->buildWaveform();
+        const auto white = ref::balance(*noise);
+        require(white && (*white)[0] < (*white)[1] && (*white)[1] < 0.0 && (*white)[3] > 0.0, "white noise rises toward the highs, per octave");
+        require(!ref::balance(silent), "silence has no balance");
+        // As a mastering target: the reference's loudness and its balance (MasteringChainTests checks the assistant's moves).
+        const auto target = alien::mastering::referenceTarget(-9.0, *white);
+        require(target.lufs == -9.0 && target.balance() == *white && alien::mastering::targets.front().balance() != *white,
+                "Match the reference track is the reference's own loudness and balance");
     }
     std::cout << "PASS: the mastering reference is measured, matched and played in place of the mix" << std::endl;
 }

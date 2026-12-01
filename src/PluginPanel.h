@@ -73,6 +73,9 @@ public:
             masteringTarget.addItem(juce::String(t.name)+" ("+juce::String(t.lufs,0)+" LUFS)",static_cast<int>(i)+1);
         }
         masteringTarget.addItem("Custom loudness...", editMasteringTargetId);
+        // T2-03: the reference track's own loudness and balance, offered once a reference is loaded.
+        masteringTarget.addItem(alien::mastering::referenceTargetName, referenceMasteringTargetId);
+        masteringTarget.setItemEnabled(referenceMasteringTargetId, false);
         masteringTarget.onChange = [this] {
             const int selected = masteringTarget.getSelectedId();
             if (selected == editMasteringTargetId) {
@@ -225,6 +228,16 @@ public:
     juce::Button& referenceButton() noexcept { return reference; }
     juce::Button& hearReferenceButton() noexcept { return hearReference; }
     // What the reference controls show: whether one is loaded, whether it is being heard, and a description of it.
+    // The reference's loudness and balance as a mastering target, or nothing when no reference (or a silent one) is
+    // loaded. Without one, "Match the reference track" cannot be chosen, and a choice of it falls back to the first target.
+    void setReferenceTarget(std::optional<alien::mastering::Target> target) {
+        referenceMasteringTarget = std::move(target);
+        masteringTarget.setItemEnabled(referenceMasteringTargetId, referenceMasteringTarget.has_value());
+        if (!referenceMasteringTarget && (selectedMasteringTargetId == referenceMasteringTargetId || masteringTarget.getSelectedId() == referenceMasteringTargetId)) {
+            selectedMasteringTargetId = 1;
+            masteringTarget.setSelectedId(1, juce::dontSendNotification);
+        }
+    }
     void setReference(bool loaded, bool listening, const juce::String& description) {
         hearReference.setEnabled(loaded);
         hearReference.setToggleState(loaded && listening, juce::dontSendNotification);
@@ -238,6 +251,7 @@ public:
     alien::mastering::Target masteringAnalysisTarget() const {
         const int selected = masteringTarget.getSelectedId();
         const int targetId = selected == editMasteringTargetId ? selectedMasteringTargetId : selected;
+        if (targetId == referenceMasteringTargetId) return referenceMasteringTarget ? *referenceMasteringTarget : alien::mastering::targets.front();
         return targetId == customMasteringTargetId
             ? customMasteringTarget : alien::mastering::targetAt(targetId - 1);
     }
@@ -490,6 +504,10 @@ public:
 private:
     static constexpr int customMasteringTargetId = 100;
     static constexpr int editMasteringTargetId = 101;
+public:
+    static constexpr int referenceMasteringTargetId = 102;
+private:
+    std::optional<alien::mastering::Target> referenceMasteringTarget;
     int selectedMasteringTargetId = 1;
     bool hasCustomMasteringTarget = false;
     alien::mastering::Target customMasteringTarget = alien::mastering::targets.front();
