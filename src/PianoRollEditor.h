@@ -8,6 +8,7 @@
 #include "PianoRollGhostNotes.h"
 #include "PianoRollChordStamp.h"
 #include "SongChord.h"
+#include "MusicalContext.h"
 #include "PianoRollProgression.h"
 #include "PianoRollEuclidean.h"
 #include "PianoRollScale.h"
@@ -427,6 +428,22 @@ public:
         for (int row = juce::jmin(topRow(), rows.count - 1); row >= firstRow; --row) shown.push_back(rows.pitches[static_cast<std::size_t>(row)]);
         return shown;
     }
+    // INTEL-01: the Song chords a Song clip plays under, as stretches of its loop (steps) with the chord's pitch classes,
+    // from the shared musical context. None for a Session clip, or a Song clip where the chord track is empty.
+    struct ChordSpan { int start{}, end{}; std::uint16_t classes{}; int root{}; bool operator==(const ChordSpan&) const = default; };
+    std::vector<ChordSpan> songChordSpans() const {
+        std::vector<ChordSpan> spans;
+        if (!songChordAtCursor) return spans;
+        const auto loop = static_cast<std::int64_t>(pattern.loopSteps) * PianoRollPattern::ticksPerStep;
+        for (int step = 0; step < pattern.loopSteps; ++step) {
+            const auto chord = songChordAtCursor(static_cast<std::int64_t>(step) * PianoRollPattern::ticksPerStep, loop);
+            if (!chord) continue;
+            const auto classes = music::chordClasses(chord->root, chord->quality);
+            if (!spans.empty() && spans.back().end == step && spans.back().classes == classes && spans.back().root == chord->root) ++spans.back().end;
+            else spans.push_back({step, step + 1, classes, chord->root});
+        }
+        return spans;
+    }
     // A key's and its row's place in the selected scale, shown when highlighting the scale or showing its rows.
     ScaleRole keyScale(int pitch) const {
         return scaleSettings.highlight || pitchView == PitchView::scale ? scaleRole(pitch, scaleSettings) : ScaleRole::none;
@@ -781,6 +798,25 @@ public:
             }
         }
 
+        // INTEL-01: the Song chords' tones, as faint bands on their rows for as long as each chord lasts (its root
+        // brighter), so notes can be placed on the harmony the chord track holds.
+        {
+            const auto rowHeight = rowSize(a);
+            for (const auto& span : songChordSpans()) {
+                const float left = stepX(span.start, a), right = stepX(span.end, a);
+                for (int screenRow = 0; ; ++screenRow) {
+                    const auto row = topRow() - screenRow;
+                    if (row < firstRow || row < 0) break;
+                    const auto y = a.grid.getY() + screenRow * rowHeight;
+                    if (y > static_cast<float>(a.grid.getBottom())) break;
+                    if (row >= rows.count) continue;
+                    const int pitch = rows.pitches[static_cast<std::size_t>(row)];
+                    if (((span.classes >> (pitch % 12)) & 1u) == 0) continue;
+                    g.setColour(pitch % 12 == span.root ? juce::Colour(0x3384c6ff) : juce::Colour(0x1f84c6ff));
+                    g.fillRect(juce::Rectangle<float>(left, y, right - left, rowHeight));
+                }
+            }
+        }
         for (int step = 0; step <= pattern.loopSteps; ++step) {
             const auto x = stepX(step, a);
             const bool bar = step % 16 == 0;

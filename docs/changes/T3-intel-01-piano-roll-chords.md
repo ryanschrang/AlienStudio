@@ -1,0 +1,2 @@
+checklist-id: INTEL-01
+checklist: Part 2: the Piano Roll shows the Song chords a Song clip plays under, from the shared musical context: faint bands on the rows of each chord's tones (its root brighter) for as long as the chord lasts within the clip's loop, so notes can be placed on the harmony the chord track holds. A Session clip, or a Song clip under an empty chord track, shows none. TypingPianoFocusTests; Windows look pending.
