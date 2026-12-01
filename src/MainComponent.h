@@ -182,7 +182,12 @@ public:
         pluginPanel.onResetLoudness = [this] { engine.masterLoudness.requestReset(); };
         pluginPanel.onReferenceMenu = [this] { showReferenceMenu(); };
         pluginPanel.onMasteringTargetChanged = [this] { if (referenceAudio) publishReference(); };
-        pluginPanel.onReferenceListen = [this](bool on) { engine.referenceListening.store(on && referenceAudio != nullptr); updateReferenceControls(); };
+        pluginPanel.onReferenceListen = [this](bool on) {
+            // Switching to the reference matches it to the mix as measured so far.
+            if (on && referenceAudio != nullptr) publishReference();
+            engine.referenceListening.store(on && referenceAudio != nullptr);
+            updateReferenceControls();
+        };
         pluginPanel.onRackPreset = [this] { showRackPresetMenu(); };
         pluginPanel.onPresets = [this](int slot) { showPluginPresets(slot); };
         pluginPanel.onMacroValue = [this](int macro, double value, const juce::String& gesture) { setMacro(macro, value, gesture); };
@@ -1258,6 +1263,12 @@ private:
         devicesView.presets().setApplyEnabled(!projectBusy && !controller.isBusy() && !controller.isRecording() && !activeCapture);
         applicationToolbar.refreshState();
         pluginPanel.setLoudness({engine.masterLoudness.momentary(), engine.masterLoudness.shortTerm(), engine.masterLoudness.integrated()});
+        // T2-03: the Master spectrum, only while Master FX is on screen (the FFT runs here, not in the callback).
+        if (pluginPanel.showsMaster()) {
+            spectrumSamples.resize(alien::spectrum::fftSize);
+            if (engine.masterSpectrum.latest(spectrumSamples.data(), alien::spectrum::fftSize))
+                pluginPanel.spectrumView().setSpectrum(alien::spectrum::analyse(spectrumSamples.data(), deviceRate()));
+        }
         controller.pollRecording();
         controller.releaseReplacedAudio();   // audio of a replaced project, once the engine has let go of it
         controller.releaseUnreachableAudio();   // audio no edit can bring back, while stopped (T1-04 D16)
@@ -2039,12 +2050,14 @@ private:
     std::shared_ptr<const alien::SessionAudioClip> referenceAudio;
     std::optional<double> referenceLufs;
     juce::String referenceName;
-    bool referenceMatched=true;
+    alien::reference::Match referenceMatch=alien::reference::Match::mix;
+    std::vector<float> spectrumSamples;   // T2-03: the latest Master samples for the spectrum (message thread)
     std::unique_ptr<juce::FileChooser> referenceChooser;
     int referenceRequest=0;
-    float referenceGain() const {
-        return referenceMatched && referenceLufs ? alien::reference::matchGain(*referenceLufs, pluginPanel.masteringAnalysisTarget().lufs) : 1.0f;
+    alien::reference::Matched referenceLevel() const {
+        return alien::reference::chooseMatch(referenceMatch, referenceLufs, engine.masterLoudness.integrated(), pluginPanel.masteringAnalysisTarget().lufs);
     }
+    float referenceGain() const { return referenceLevel().gain; }
     void publishReference() {
         auto audio=std::make_shared<alien::reference::Audio>();
         audio->clip=referenceAudio; audio->gain=referenceGain();
@@ -2056,22 +2069,34 @@ private:
         juce::String description;
         if(referenceAudio){
             description=referenceName+(referenceLufs?", "+juce::String(*referenceLufs,1)+" LUFS":juce::String(", silent"));
-            if(referenceMatched && referenceLufs)
-                description+=", played "+juce::String(juce::Decibels::gainToDecibels(referenceGain()),1)+" dB to match "+juce::String(pluginPanel.masteringAnalysisTarget().lufs,1)+" LUFS";
-            else description+=", played as it is";
+            const auto level=referenceLevel();
+            if(level.basis==alien::reference::Match::asIs) description+=", played as it is";
+            else {
+                description+=", played "+juce::String(juce::Decibels::gainToDecibels(level.gain),1)+" dB to match "
+                    +(level.basis==alien::reference::Match::mix?juce::String("your mix"):juce::String("the target"))+" ("+juce::String(level.toLufs,1)+" LUFS)";
+                if(referenceMatch==alien::reference::Match::mix && level.basis!=alien::reference::Match::mix)
+                    description+="; play the mix first to measure it";
+            }
         }
         pluginPanel.setReference(referenceAudio!=nullptr,engine.referenceListening.load(),description);
     }
     void showReferenceMenu() {
         juce::PopupMenu menu;
         menu.addItem(1,referenceAudio?"Load another reference track...":"Load reference track...");
-        menu.addItem(2,"Match its loudness to the mastering target",referenceAudio!=nullptr,referenceMatched);
+        using M=alien::reference::Match;
+        menu.addSectionHeader("Reference level");
+        menu.addItem(2,"Match my mix's loudness (measured on Master)",referenceAudio!=nullptr,referenceMatch==M::mix);
+        menu.addItem(4,"Match the mastering target",referenceAudio!=nullptr,referenceMatch==M::target);
+        menu.addItem(5,"Play it as it is",referenceAudio!=nullptr,referenceMatch==M::asIs);
         menu.addItem(3,"Remove reference",referenceAudio!=nullptr);
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.referenceButton()),[safe](int id){
             if(safe==nullptr)return;
             if(id==1)safe->chooseReference();
-            else if(id==2){safe->referenceMatched=!safe->referenceMatched;safe->publishReference();}
+            else if(id==2||id==4||id==5){
+                safe->referenceMatch=id==2?alien::reference::Match::mix:id==4?alien::reference::Match::target:alien::reference::Match::asIs;
+                safe->publishReference();
+            }
             else if(id==3){safe->referenceAudio.reset();safe->referenceLufs.reset();safe->referenceName.clear();safe->publishReference();
                            safe->pluginPanel.setStatus("Reference removed.");}
         });

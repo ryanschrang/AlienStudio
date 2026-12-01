@@ -6,6 +6,7 @@
 #include "FactoryPresetPreview.h"
 #include "SamplePreview.h"
 #include "LiveLoudness.h"
+#include "SpectrumAnalyser.h"
 #include "ReferenceTrack.h"
 #include "RetiringMailbox.h"
 #include "StepClock.h"
@@ -157,8 +158,10 @@ public:
     NoteQueue notes;
     alien::SamplePreview samplePreview;
     // T2-03: the loudness of what the Master output plays (after the master volume, before the output's safety
-    // limiter), measured in the callback with fixed storage. The interface reads it and may ask for a reset.
+    // limiter), measured in the callback with fixed storage; paused while the reference is heard, so it is the mix's. The interface reads it and may ask for a reset.
     alien::LiveLoudness masterLoudness;
+    // T2-03: what the Master output plays (the mix or the reference), for the spectrum display. Fixed ring.
+    alien::spectrum::Tap masterSpectrum;
     // T2-03: a mastering reference. The message thread publishes it; while referenceListening is on, the Master
     // output plays it instead of the mix (both at the master volume), so the two can be switched while playing.
     alien::RetiringMailbox<alien::reference::Audio> referenceMailbox{std::make_shared<const alien::reference::Audio>()};
@@ -894,7 +897,9 @@ private:
             const float left = mixLeft * masterRamp + preview + sampleAudition[0] * masterRamp, right = mixRight * masterRamp + preview + sampleAudition[1] * masterRamp;
             if (std::isfinite(left) && std::isfinite(right)) {
                 masterPeak = std::max(masterPeak, std::max(std::abs(left), std::abs(right)));
-                masterLoudness.push(left, right);
+                // While the reference is heard, the meter pauses, so it keeps measuring the mix alone.
+                if (!hearReference) masterLoudness.push(left, right);
+                masterSpectrum.push(left, right);
             }
             for (int c = 0; c < channels; ++c) if (outputs[c]) {
                 const float sample = (c == 0 ? left : c == 1 ? right : (left + right) * 0.5f) + clickBuffer[static_cast<std::size_t>(i)];

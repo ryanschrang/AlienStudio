@@ -237,10 +237,11 @@ static void layerPanelTests() {
         combos(panel)[0]->setSelectedId(maxSessionTracks + 1, juce::dontSendNotification); combos(panel)[0]->onChange();
         panel.setLoudness({-12.34f, -13.0f, -INFINITY});
         check(panel.resetLoudnessButton().isVisible() && panel.loudnessText() == "Loudness   M -12.3   S -13.0   I -- LUFS", "Master FX shows the loudness: " + panel.loudnessText());
+        check(panel.spectrumView().isVisible() && panel.spectrumView().getHeight() == PluginPanel::spectrumHeight, "Master FX shows the spectrum");
         panel.resetLoudnessButton().onClick();
         check(resets == 1, "Reset asks for the integrated loudness to start again");
         combos(panel)[0]->setSelectedId(1, juce::dontSendNotification); combos(panel)[0]->onChange();
-        check(!panel.resetLoudnessButton().isVisible(), "a track does not show the Master loudness");
+        check(!panel.resetLoudnessButton().isVisible() && !panel.spectrumView().isVisible(), "a track does not show the Master loudness or spectrum");
         panel.refresh({"Track 1"}, rack, known);
     }
 
