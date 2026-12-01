@@ -1111,7 +1111,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdQuickSampleSource, cmdQuickGranularSource,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400 };
     juce::PopupMenu placeMenu(int row) const {
@@ -1876,6 +1876,7 @@ private:
                         && controller.sharedRackSampleRefusal(source.audioFilePath, source.audio).isEmpty();
                     menu.addItem(cmdQuickSampleSource, "Quick sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickGranularSource, "Quick granular sample source to Channel Rack", canSample);
+                    menu.addItem(cmdQuickResynthesisSource, "Quick resynthesis of source to Channel Rack", canSample && source.audio != nullptr);
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     menu.addItem(cmdAddWarp,"Add warp marker here",!r->warp.empty());
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
@@ -1915,7 +1916,8 @@ private:
                                            audio = source.audio, path = source.audioFilePath](int id) {
                 switch (id) {
                 case cmdQuickSampleSource:
-                case cmdQuickGranularSource: {
+                case cmdQuickGranularSource:
+                case cmdQuickResynthesisSource: {
                     const auto& current = controller.document();
                     const auto* placement = committed().find(region);
                     if (scope != current.identityScope || placement == nullptr || placement->isPattern()) {
@@ -1929,6 +1931,12 @@ private:
                     }
                     if (controller.isTrackFrozen(placement->row)) {
                         say("Unfreeze the track before creating a sampler.");
+                        break;
+                    }
+                    if (id == cmdQuickResynthesisSource) {
+                        const auto result = command::quickResynthesisToRack(controller, clip);
+                        if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                        say(result.ok ? juce::String("Added a resynthesis channel to Channel Rack.") : result.error);
                         break;
                     }
                     const bool granular = id == cmdQuickGranularSource;

@@ -507,6 +507,7 @@ private:
             changeRecordSettings(settings);
         };
         topBar.onRecordSettingsChanged = [this](const alien::RecordSettings& settings) { changeRecordSettings(settings); };
+        topBar.onLoopRecordBars = [this](int bars) { controller.setLoopRecordBars(bars); };
         topBar.onTempoChanged = [this](int bpm) {
             if (topBar.isTempoDragging()) controller.auditionTempo(bpm);
             else commitTempo(bpm);
