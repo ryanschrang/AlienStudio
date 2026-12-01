@@ -47,6 +47,23 @@ static std::shared_ptr<alien::SessionAudioClip> drumLoop() {
     return clip;
 }
 
+// C major over a low C for two bars at 120 BPM (4 s), then A minor over a low A, at 48 kHz.
+static std::shared_ptr<alien::SessionAudioClip> progressionClip() {
+    const double rate = 48000.0;
+    auto chords = std::make_shared<alien::SessionAudioClip>();
+    chords->sampleRate = rate; chords->channels = 1; chords->frames = static_cast<std::size_t>(8.0 * rate); chords->left.assign(chords->frames, 0.0f);
+    const auto tone = [](int midi) { return 440.0 * std::exp2((midi - 69) / 12.0); };
+    for (std::size_t i = 0; i < chords->frames; ++i) {
+        const double t = static_cast<double>(i) / rate;
+        double v = 0.0;
+        for (const int p : t < 4.0 ? std::vector<int>{48, 60, 64, 67} : std::vector<int>{45, 57, 60, 64})
+            v += 0.12 * std::sin(2.0 * 3.141592653589793 * tone(p) * t);
+        chords->left[i] = static_cast<float>(v);
+    }
+    chords->buildWaveform();
+    return chords;
+}
+
 static void audioToMidiChecks() {
     namespace a2m = alien::audio_to_midi;
     // A4 for half a second, C5 for half a second, a quarter second of silence, then E4 with a gentle vibrato.
@@ -92,18 +109,7 @@ static void audioToMidiChecks() {
 
     // Chords from audio (CONV-03 part 2): two bars of C major over a low C, then two of A minor over a low A, at 120 BPM.
     {
-        const double rate = 48000.0;
-        auto chords = std::make_shared<alien::SessionAudioClip>();
-        chords->sampleRate = rate; chords->channels = 1; chords->frames = static_cast<std::size_t>(8.0 * rate); chords->left.assign(chords->frames, 0.0f);
-        const auto tone = [](int midi) { return 440.0 * std::exp2((midi - 69) / 12.0); };
-        for (std::size_t i = 0; i < chords->frames; ++i) {
-            const double t = static_cast<double>(i) / rate;
-            double v = 0.0;
-            for (const int p : t < 4.0 ? std::vector<int>{48, 60, 64, 67} : std::vector<int>{45, 57, 60, 64})
-                v += 0.12 * std::sin(2.0 * 3.141592653589793 * tone(p) * t);
-            chords->left[i] = static_cast<float>(v);
-        }
-        chords->buildWaveform();
+        const auto chords = progressionClip();
         alien::timeline::Timeline song;
         require(song.setLengthBars(8), "an eight-bar song");
         alien::timeline::Region region;
@@ -136,5 +142,20 @@ static void audioToMidiChecks() {
     require(d.clip(0, 2).notes().count == 3 && d.clip(0, 2).notes().loopSteps == 16 && d.clip(0, 0).audio == clip, "a one-bar MIDI clip; the audio stays");
     require(c.undo() && !d.cellClip(0, 2), "one Undo removes it");
     require(!cmd::audioToMidi(c, 0, 1).result.ok, "a MIDI clip has no audio to read");
+    // Chords to MIDI (CONV-01 part 3): the progression as block chords in the next empty cell of its track.
+    {
+        const auto progression = progressionClip();
+        const auto chordPath = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("chords-to-midi-test.wav");
+        require(cmd::installDecodedAudio(c, chordPath, 1, 0, progression).ok, "a progression in track 2");
+        const auto made = cmd::chordsToMidi(c, 1, 0);
+        const auto& p = d.clip(1, made.scene).notes();
+        std::vector<int> first, second;
+        for (std::size_t i = 0; i < p.count; ++i) (p.notes[i].startStep < 32.0 ? first : second).push_back(p.notes[i].pitch);
+        std::sort(first.begin(), first.end()); std::sort(second.begin(), second.end());
+        require(made.result.ok && made.scene == 1 && c.undoLabel() == "Chords to MIDI" && p.loopSteps == 64 && made.notes == 6,
+                "a four-bar clip of six notes in the next empty cell, as one Undo step");
+        require(first == std::vector<int>{48, 52, 55} && second == std::vector<int>{57, 60, 64}, "C major for two bars, then A minor, from the octave of C3");
+        require(c.undo() && !d.cellClip(1, 1), "one Undo removes it");
+    }
     std::cout << "PASS: audio to MIDI (melody)" << std::endl;
 }

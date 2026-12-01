@@ -1,5 +1,6 @@
 #pragma once
 #include "AudioToMidi.h"
+#include "ChordDetectAudio.h"
 #include "ProjectController.h"
 #include "SceneCommands.h"
 #include "DeviceCommands.h"
@@ -2629,6 +2630,48 @@ inline AudioToMidiResult audioToMidi(ProjectController& controller, int track, i
     auto pattern = std::make_shared<PianoRollPattern>(audio_to_midi::toPattern(notes, d.bpm, out.truncated));
     out.notes = static_cast<int>(pattern->count);
     out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, drums ? "Drums to MIDI" : "Audio to MIDI");
+    return out;
+}
+
+// Chords to MIDI (CONV-01 part 3): the harmony of a Session audio clip, named bar by bar (and by half bar) as the chord
+// track's detection names it (ChordDetectAudio.h), written as block chords (root position, from the octave of C3) in
+// the next empty cell of the track, at the project tempo, as one Undo step. At most 16 bars are read.
+inline AudioToMidiResult chordsToMidi(ProjectController& controller, int track, int scene) {
+    AudioToMidiResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed()) return refuse("Chords to MIDI needs the clip's audio decoded in memory.");
+    for (int n = 1; n < d.sceneCount() && out.scene < 0; ++n) {
+        const int s = (scene + n) % d.sceneCount();
+        if (!d.cellClip(track, s)) out.scene = s;
+    }
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the MIDI clip. Add a scene first.");
+    // The clip as a region from bar 1 of a song at the project tempo, as long as its audio (at most 16 bars).
+    const double seconds = static_cast<double>(clip.audio->frames) / clip.audio->sampleRate;
+    const double barSeconds = 4.0 * 60.0 / std::max(1, d.bpm);
+    const int bars = std::clamp(static_cast<int>(std::ceil(seconds / barSeconds - 1e-6)), 1, PianoRollPattern::maxLoopSteps / 16);
+    out.truncated = seconds > bars * barSeconds + 1e-6;
+    timeline::Timeline song;
+    song.tempo = d.bpm;
+    if (!song.setLengthBars(bars)) return refuse("That audio is too long to read.");
+    timeline::Region region;
+    region.start = 0; region.length = song.length();
+    const auto heard = chord_detect::audioRegionNotes(region, *clip.audio, song);
+    const auto chords = heard ? chord_detect::detectRange(*heard, 0, region.length, song.meterMap()) : std::vector<chord_detect::Chord>{};
+    if (chords.empty()) return refuse("No chords were heard clearly enough in that audio.");
+    auto pattern = std::make_shared<PianoRollPattern>();
+    pattern->loopSteps = bars * 16;
+    for (const auto& c : chords) {
+        ChordStampSettings voicing; voicing.root = 48 + c.root; voicing.type = c.quality;
+        const auto pitches = chordPitches(voicing);
+        const double start = static_cast<double>(c.start) / timeline::ticksPerStep, length = static_cast<double>(c.end - c.start) / timeline::ticksPerStep;
+        for (std::size_t i = 0; i < pitches.count; ++i) pattern->add(pitches.values[i], start, length, 0.75f);
+    }
+    out.notes = static_cast<int>(pattern->count);
+    out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, "Chords to MIDI");
     return out;
 }
 
