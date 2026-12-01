@@ -1,0 +1,2 @@
+checklist-id: INTEL-01
+checklist: Part 3: Snap to Song chords in the Piano Roll's Scale panel (a Song clip only): a note placed where the chord track holds a chord takes the nearest of the chord's tones, and a note dragged up or down lands on the next chord tone that way, from the shared musical context; where there is no chord the scale snap (if on) applies as before. TypingPianoFocusTests; Windows check pending.
