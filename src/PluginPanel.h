@@ -40,6 +40,10 @@ public:
         addAndMakeVisible(rackPreset); rackPreset.setButtonText("Rack preset..."); rackPreset.setName("FX rack preset");
         rackPreset.setTooltip("Save this rack's effects and its eight macros as a preset file, or a track's whole rack with its instrument and layers; load either in place, as one Undo step.");
         rackPreset.onClick=[this]{if(onRackPreset)onRackPreset();};
+        // T2-02: keep the macros' values as named variations, recall one, or randomize the macros that move something.
+        addAndMakeVisible(macroVariations); macroVariations.setButtonText("Variations..."); macroVariations.setName("Macro variations");
+        macroVariations.setTooltip("Keep the eight macros' values as a named variation, recall one, or randomize the macros that move something. Each is one Undo step.");
+        macroVariations.onClick=[this]{if(onMacroVariations)onMacroVariations();};
         // T2-03: offered only while Master FX is the destination.
         addChildComponent(mastering); mastering.setButtonText("Add mastering chain"); mastering.setName("Add mastering chain");
         mastering.setTooltip("Choose an editable EQ, compressor and limiter preset to append to Master FX. One Undo removes the chain.");
@@ -268,6 +272,8 @@ public:
     std::function<void(int)> onMacroMenu;
     std::function<void()> onRackPreset;   // RACK-01: the FX rack preset menu (save or load)
     juce::Component& rackPresetButton() noexcept { return rackPreset; }
+    std::function<void()> onMacroVariations;
+    juce::Button& macroVariationsButton() noexcept { return macroVariations; }
     // Whether the effect in (destination, effect index) has a sidechain input; and the choice of key:
     // (effect index, what kind of key, its track, bus or return slot, or -1 for none).
     std::function<bool(int,int)> hasSidechainInput;
@@ -486,7 +492,12 @@ public:
         impulse.setBounds(sidechain.getBounds());
         layerKeys.setBounds(up.getBounds());
         r.removeFromTop(14);row=r.removeFromTop(macroRowHeight);
-        rackPreset.setBounds(row.removeFromRight(112).withSizeKeepingCentre(112,28));row.removeFromRight(6);
+        {
+            auto side=row.removeFromRight(112);
+            rackPreset.setBounds(side.removeFromTop(side.getHeight()/2).withSizeKeepingCentre(112,28));
+            macroVariations.setBounds(side.withSizeKeepingCentre(112,28));
+            row.removeFromRight(6);
+        }
         const int macroWidth=juce::jmin(92,row.getWidth()/rackMacroCount);
         for(int m=0;m<rackMacroCount;++m){
             auto cell=row.removeFromLeft(macroWidth).reduced(3,0);
@@ -674,7 +685,7 @@ private:
     juce::TextButton addLayer,layerKeys,reference,hearReference;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     PluginBrowser browser;
-    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset;
+    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset,macroVariations;
     std::vector<std::uint64_t> convolutionSlots;
     std::array<juce::Slider,rackMacroCount> macroKnobs;
     std::array<juce::TextButton,rackMacroCount> macroNames;

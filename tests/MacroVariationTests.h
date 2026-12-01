@@ -1,0 +1,91 @@
+#pragma once
+// Macro variations (RACK-01, T2-02): a rack keeps its eight macro values under a name and recalls them as one Undo
+// step; Randomize moves the mapped macros from a seed; saved in format 48.
+static void macroVariationChecks() {
+    using alien::RackStage;
+    namespace me = alien::macro_edit;
+    auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    const auto run = [&](const cmd::Command& edit, const char* what) { require(commands.execute(edit).changed, what); };
+    run(cmd::InsertDevice{RackStage::track, 0, 0, deviceEffect("Filter")}, "fixture: an effect");
+    const auto& rack = c.document().tracks[0].plugins;
+    const auto filter = rack.effects[0].instanceId;
+    run(cmd::MapRackMacro{RackStage::track, 0, 0, filter, "cutoff", 0, 1}, "fixture: macro 1 moves the cutoff");
+    run(cmd::MapRackMacro{RackStage::track, 0, 2, filter, "resonance", 0, 1}, "fixture: macro 3 moves the resonance");
+    run(cmd::SetRackMacro{RackStage::track, 0, 0, 0.25}, "fixture: macro 1 at 25%");
+    run(cmd::SetRackMacro{RackStage::track, 0, 2, 0.75}, "fixture: macro 3 at 75%");
+    run(cmd::SetRackMacro{RackStage::track, 0, 5, 0.5}, "fixture: an unmapped macro at 50%");
+    c.markAsNewBaseline();
+    const auto before = c.document();
+
+    // Keep: the eight values under a name, previewed and undone.
+    const cmd::StoreMacroVariation keep{RackStage::track, 0, "  Verse  "};
+    const auto preview = commands.preview(cmd::Command{keep});
+    require(preview.ok && preview.changed && alien::sameContent(before, c.document()), "Preview changes nothing");
+    const auto stored = commands.execute(keep);
+    require(stored.ok && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Store macro variation", "a variation is kept as one Undo step");
+    require(rack.macroVariations.size() == 1 && rack.macroVariations[0].name == "Verse" && rack.macroVariations[0].values[0] == 0.25f
+            && rack.macroVariations[0].values[2] == 0.75f && rack.macroVariations[0].values[5] == 0.5f, "it holds every macro's value, its name trimmed");
+    require(cmd::describe(c.document(), cmd::Command{keep}).contains("variation \"Verse\""), "it describes itself");
+
+    // Recall: the stored values come back as one Undo step of macro moves.
+    run(cmd::SetRackMacro{RackStage::track, 0, 0, 0.9}, "move macro 1");
+    run(cmd::SetRackMacro{RackStage::track, 0, 2, 0.1}, "move macro 3");
+    const auto values = me::variationValues(rack, 0);
+    require(values.has_value() && !me::variationValues(rack, 3).has_value(), "a variation's values, and none for one that is not there");
+    std::vector<cmd::Command> recall;
+    for (int m = 0; m < alien::rackMacroCount; ++m) recall.push_back(cmd::SetRackMacro{RackStage::track, 0, m, (*values)[static_cast<std::size_t>(m)]});
+    require(commands.batch(recall, "Recall macro variation").changed && rack.macros[0].value == 0.25f && rack.macros[2].value == 0.75f,
+            "recalling it sets the macros back");
+    require(c.undo() && rack.macros[0].value == 0.9f && rack.macros[2].value == 0.1f, "and one Undo returns to where they were");
+
+    // Randomize: only mapped macros move, the same seed gives the same values, each a whole percent.
+    {
+        const auto a = me::randomValues(rack, 1234), b = me::randomValues(rack, 1234), other = me::randomValues(rack, 99);
+        require(a == b && a != other, "the same seed gives the same values; another seed others");
+        require(a[5] == 0.5f && a[1] == 0.0f && a[7] == 0.0f, "unmapped macros keep their values");
+        for (const float v : a) require(v >= 0.0f && v <= 1.0f && std::abs(v * 100.0f - std::round(v * 100.0f)) < 1e-4f, "each value is a whole percent from 0 to 1");
+    }
+
+    // Refusals.
+    const auto says = [&](const cmd::Command& bad, const char* why) {
+        const auto refused = commands.execute(bad);
+        require(!refused.ok && refused.error.contains(why), why);
+    };
+    says(cmd::StoreMacroVariation{RackStage::track, 0, "   "}, "needs a name");
+    says(cmd::RemoveMacroVariation{RackStage::track, 0, 4}, "no variation 5");
+    says(cmd::StoreMacroVariation{RackStage::bus, 99, "Nope"}, "There is no plugin rack");
+    for (int i = 1; i < alien::maxMacroVariations; ++i) run(cmd::StoreMacroVariation{RackStage::track, 0, "V" + juce::String(i)}, "keep more variations");
+    says(cmd::StoreMacroVariation{RackStage::track, 0, "Ninth"}, "at most 8 variations");
+
+    // Saved and read back (format 48); a format 47 file cannot hold them.
+    {
+        alien::PluginRackState read;
+        require(alien::rackFromVar(alien::rackToVar(rack), read) && read.macroVariations == rack.macroVariations, "variations are saved with the rack");
+        auto bad = alien::rackToVar(rack);
+        bad.getDynamicObject()->getProperty("macroVariations").getArray()->getReference(0).getDynamicObject()->setProperty("values", juce::Array<juce::var>{0.5});
+        alien::PluginRackState refused;
+        require(!alien::rackFromVar(bad, refused), "a variation without eight values is refused on load");
+        alien::PluginRackState plain;
+        require(!alien::rackToVar(plain).getDynamicObject()->hasProperty("macroVariations"), "a rack without variations writes none");
+        const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        alien::SessionProjectData loaded; juce::String error;
+        require(alien::parseSessionProject(json, loaded, error) && loaded.plugins[0].macroVariations.size() == static_cast<std::size_t>(alien::maxMacroVariations),
+                "a project keeps them");
+        auto old = juce::JSON::parse(json);
+        old.getDynamicObject()->setProperty("version", 47);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error) && error.contains("format 48"), "a format 47 file cannot hold them");
+    }
+
+    // Forget, and the script form.
+    run(cmd::RemoveMacroVariation{RackStage::track, 0, 0}, "forget the first");
+    require(rack.macroVariations.size() == static_cast<std::size_t>(alien::maxMacroVariations - 1) && rack.macroVariations[0].name == "V1"
+            && c.undoLabel() == "Remove macro variation", "forgetting removes it, as one Undo step");
+    juce::String error;
+    const auto parsed = cmd::parse("StoreMacroVariation", cmd::arguments(cmd::Command{keep}), error);
+    const auto* back = parsed ? std::get_if<cmd::StoreMacroVariation>(&*parsed) : nullptr;
+    require(back && back->stage == RackStage::track && back->rack == 0 && back->name == "  Verse  ", "StoreMacroVariation round-trips through its script form");
+    const auto removeParsed = cmd::parse("RemoveMacroVariation", cmd::arguments(cmd::Command{cmd::RemoveMacroVariation{RackStage::master, 0, 2}}), error);
+    require(removeParsed && std::get_if<cmd::RemoveMacroVariation>(&*removeParsed)->variation == 2, "and RemoveMacroVariation");
+    std::cout << "PASS: macro variations" << std::endl;
+}

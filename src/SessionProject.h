@@ -27,7 +27,7 @@ namespace alien {
 // Version 1-3 projects always contained exactly this grid.
 inline constexpr int sessionProjectTrackCount = 4;
 inline constexpr int sessionProjectSceneCount = 4;
-inline constexpr int sessionProjectFormatVersion = 47;   // 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
+inline constexpr int sessionProjectFormatVersion = 48;   // 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
 
 // A group bus slot. Slots keep their index while other buses come and go, so a track's output
 // (TrackSettings::output) and the bus's FX rack never need renumbering.
@@ -1339,6 +1339,11 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
         // Layer velocity ranges arrived in format 45.
         if (formatVersion < 45) for (const auto& rack : parsed.plugins) for (const auto& layer : rack.layers)
             if (layer.lowVelocity != 1 || layer.highVelocity != 127 || layer.transpose != 0) { error="Invalid plugin state"; return false; }
+        // Macro variations arrived in format 48.
+        if (formatVersion < 48 && (!parsed.masterPlugins.macroVariations.empty()
+            || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), [](const PluginRackState& r) { return !r.macroVariations.empty(); }))) {
+            error = "Macro variations require format 48."; return false;
+        }
     }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
@@ -1381,7 +1386,8 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
             auto& ret = parsed.returns[static_cast<std::size_t>(r)];
             auto& plugins = parsed.returnPlugins[static_cast<std::size_t>(r)];
             if (!(g.isDouble() || g.isInt()) || !(pan.isDouble() || pan.isInt()) || !mute.isBool()
-                || !rackFromVar(object->getProperty("plugins"), plugins) || !plugins.instrument.descriptionXml.isEmpty()) {
+                || !rackFromVar(object->getProperty("plugins"), plugins) || !plugins.instrument.descriptionXml.isEmpty()
+                || (formatVersion < 48 && !plugins.macroVariations.empty())) {
                 error = "Invalid return tracks."; return false;
             }
             ret.used = true;
@@ -1412,7 +1418,8 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
             auto& plugins = parsed.busPlugins[static_cast<std::size_t>(static_cast<int>(slot))];
             if (!name.isString() || name.toString().trim().isEmpty() || !(g.isDouble() || g.isInt()) || !(pan.isDouble() || pan.isInt())
                 || !mute.isBool() || !solo.isBool() || !object->hasProperty("plugins")
-                || !rackFromVar(object->getProperty("plugins"), plugins) || !plugins.instrument.descriptionXml.isEmpty()) {
+                || !rackFromVar(object->getProperty("plugins"), plugins) || !plugins.instrument.descriptionXml.isEmpty()
+                || (formatVersion < 48 && !plugins.macroVariations.empty())) {
                 error = "Invalid group buses."; return false;
             }
             bus.used = true;
