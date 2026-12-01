@@ -305,7 +305,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -371,6 +371,8 @@ public:
         if (sourceClip.isAudioClip())
             menu.addItem(drumsToMidi, "Drums to MIDI (kick, snare, hi-hat) in the next empty cell", canEdit && sourceClip.audio != nullptr);
         if (sourceClip.isAudioClip())
+            menu.addItem(chordsToMidi, "Chords to MIDI in the next empty cell", canEdit && sourceClip.audio != nullptr);
+        if (sourceClip.isAudioClip())
             menu.addItem(loopAudio, "Loop audio (play over and over)", canEdit && !d.tracks[static_cast<std::size_t>(track)].settings.frozen(), sourceClip.audioLoop);
         if (sourceClip.isAudioClip())
             menu.addItem(sliceToPads, "Slice audio to 8 drum pads (replace track kit)", controller.canSliceSessionAudio(track, scene));
@@ -389,7 +391,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis;
-            if (moving || choice == loopAudio || choice == audioToMidi || choice == drumsToMidi || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == loopAudio || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -440,8 +442,8 @@ public:
                 if (safe->onRecordAudioLoop) safe->onRecordAudioLoop(track, scene, choice - recordAudioLoopBase);
                 return;
             }
-            if (choice == audioToMidi || choice == drumsToMidi) {
-                const auto made = command::audioToMidi(c, track, scene, choice == drumsToMidi);
+            if (choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi) {
+                const auto made = choice == chordsToMidi ? command::chordsToMidi(c, track, scene) : command::audioToMidi(c, track, scene, choice == drumsToMidi);
                 safe->setImportStatus(made.result.ok ? "Wrote " + juce::String(made.notes) + (made.notes == 1 ? " note" : " notes") + " to scene "
                                                          + juce::String(made.scene + 1) + (made.truncated ? " (the first 16 bars)." : ".") + " One Undo removes the clip."
                                                      : made.result.error, {});

@@ -1,0 +1,2 @@
+checklist-id: CONV-01
+checklist: Part 3, harmony: a Session audio clip's menu > Chords to MIDI in the next empty cell names the clip's chords bar by bar (and by half bar) with the chord track's audio detection, reading the clip from bar 1 at the project tempo (at most 16 bars), and writes each as a root-position block chord from the octave of C3 for as long as it lasts, in the next empty cell, as one Undo step. CommandEngineTests (C major then A minor become their block chords in a four-bar clip); real recordings untested.
