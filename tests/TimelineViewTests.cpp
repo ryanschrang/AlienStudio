@@ -1830,6 +1830,40 @@ static void playbackChecks() {
 }
 
 // ---- the song-length control and the readout ----------------------------------------------------------------
+static void sectionNavigationChecks() {
+    auto fixture = std::make_unique<Rig>();
+    auto& rig = *fixture;
+    rig.song();
+    auto& c = rig.c;
+    auto* sections = childNamed<juce::TextButton>(rig.view, "Go to Song section");
+    require(sections != nullptr && !sections->isEnabled(), "the section menu is disabled in a Song without sections");
+    require(alien::test::run(rig.controller, {alien::command::SetSongLength{24},
+        alien::command::AddSongSection{0, bar, "Intro"}, alien::command::AddSongSection{16 * bar, 17 * bar, "Outro"}},
+        "Set up section navigation"), "set up an offscreen section");
+    rig.view.refresh();
+    require(sections != nullptr && sections->isEnabled(), "section navigation enables after adding sections");
+    if (sections != nullptr) {
+        c.setCursor(0, false);
+        c.setScrollTicks(0);
+        const auto undo = rig.controller.undoLabel();
+        rig.seeks.clear();
+        clickButton(*sections);
+        const auto items = rig.viewMenu.items();
+        require(items.size() == 2 && items.front().text == "Intro (bar 1)" && items.back().text == "Outro (bar 17)",
+            "the menu lists the sections in Song order with their bars");
+        rig.viewMenu.done(2);
+        require(c.cursorTick() == 16 * bar && rig.seeks == std::vector<std::int64_t>{16 * bar}
+            && c.scrollTicks() > 0 && c.scrollTicks() + c.visibleTicks() > 16 * bar
+            && rig.controller.undoLabel() == undo, "jump seeks and reveals the section without changing Undo history");
+        clickButton(*sections);
+        rig.controller.undo();
+        rig.seeks.clear();
+        rig.viewMenu.done(2);
+        require(rig.seeks.empty(), "an open menu cannot seek to a section removed by Undo");
+        rig.view.refresh();
+    }
+}
+
 static void toolbarChecks() {
     Rig rig;
     rig.song();
@@ -2585,6 +2619,7 @@ int main() {
     meterChecks();
     playbackChecks();
     toolbarChecks();
+    sectionNavigationChecks();
     robustnessChecks();
     snapshots();
     if (failures != 0) { std::cerr << failures << " checks failed\n"; return 1; }
