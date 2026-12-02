@@ -1,6 +1,9 @@
 #pragma once
 #include "AudioToMidi.h"
 #include "ChordDetectAudio.h"
+#include "AudioFileWrite.h"
+#include "PitchCorrectRender.h"
+#include "MusicalContext.h"
 #include "ProjectController.h"
 #include "SceneCommands.h"
 #include "DeviceCommands.h"
@@ -2672,6 +2675,43 @@ inline AudioToMidiResult chordsToMidi(ProjectController& controller, int track, 
     }
     out.notes = static_cast<int>(pattern->count);
     out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, "Chords to MIDI");
+    return out;
+}
+
+// Pitch-correct to the project scale (PITCH-01, first step): a Session audio clip pulled to the nearest notes of the
+// project scale, offline (PitchCorrectRender.h), saved as a WAV in `folder` and placed in the next empty cell of its
+// track (the original stays as it was), as one Undo step. Message thread: at most a minute of decoded audio.
+struct PitchCorrectClipResult { Result result; int scene{-1}; juce::File file; };
+inline PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track, int scene, const juce::File& folder, float speedMs = 0.0f) {
+    PitchCorrectClipResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (!d.musicalScale.defined) return refuse("Set a project scale first (the Scale menu on the top bar).");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Pitch correction needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > 60.0) return refuse("Pitch correction reads at most one minute of audio.");
+    for (int n = 1; n < d.sceneCount() && out.scene < 0; ++n) {
+        const int s = (scene + n) % d.sceneCount();
+        if (!d.cellClip(track, s)) out.scene = s;
+    }
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the corrected clip. Add a scene first.");
+    const auto corrected = pitch_correct::renderClip(*clip.audio, music::scaleClasses(d.musicalScale), speedMs);
+    if (!corrected || !corrected->valid()) return refuse("The corrected audio could not be made (out of memory?).");
+    if (!folder.isDirectory() && !folder.createDirectory()) return refuse("Cannot create the folder " + folder.getFullPathName());
+    auto name = juce::File::createFileWithoutCheckingPath(clip.audioFilePath).getFileNameWithoutExtension();
+    if (name.isEmpty()) name = "Audio";
+    out.file = folder.getNonexistentChildFile(name + " in key", ".wav", false);
+    const std::atomic<bool> never{false};
+    juce::String writeError;
+    if (!writeClipWav(out.file, *corrected, never, writeError)) return refuse(writeError);
+    const auto plan = controller.prepareAudioImport(out.file, track, out.scene, true);
+    if (!plan) return refuse("That Session cell cannot take audio right now.");
+    const auto prepared = std::make_shared<const session_audio_import::Prepared>(session_audio_import::Prepared{*plan, {corrected, {}}});
+    out.result = CommandEngine(controller).batch({ImportClipAudio{prepared}}, "Pitch-correct audio");
+    if (!out.result.ok) out.scene = -1;
     return out;
 }
 

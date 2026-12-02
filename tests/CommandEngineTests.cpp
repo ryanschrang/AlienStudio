@@ -559,6 +559,7 @@ static void relinkAudioCommandChecks() {
 #include "ClipAudioLoopTests.h"
 #include "ClipFollowTests.h"
 #include "AudioToMidiTests.h"
+#include "PitchCorrectClipTests.h"
 #include "AudioLoopRecordingTests.h"
 #include "MasteringChainTests.h"
 #include "CrossFamilyPluginTests.h"
@@ -688,6 +689,7 @@ int main() {
     clipAudioLoopChecks();
     clipFollowChecks();
     audioToMidiChecks();
+    pitchCorrectClipChecks();
     audioLoopRecordingChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();
