@@ -209,7 +209,8 @@ struct SetInstrumentLayer { int track{-1}, layer{-1}; int low{0}, high{127}; dou
 // mixed in. Added at the end of the layer's chain; `effect` is numbered from 0.
 struct AddLayerEffect { int track{-1}, layer{-1}; PluginState device; };
 struct RemoveLayerEffect { int track{-1}, layer{-1}, effect{-1}; };
-// The Channel Rack's steps and patterns, zero-based. A step value's field is its name: velocity, pan, pitch, probability, gate, nudge or ratchet.
+// The Channel Rack's steps and patterns, zero-based. A step value's field is its name: velocity, pan, pitch, probability, gate, nudge,
+// ratchet or condition (PROD-04: an index into rack::conditionNames, 0 plays on every pass).
 struct SetRackStep { int pattern{-1}, channel{-1}, step{-1}; bool on{}; };
 struct SetRackStepValue { int pattern{-1}, channel{-1}, step{-1}; juce::String field; int value{}; };
 struct FillRackSteps { int pattern{-1}, channel{-1}, every{}; };

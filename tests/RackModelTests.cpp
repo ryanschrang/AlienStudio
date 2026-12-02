@@ -579,7 +579,28 @@ static void rowRateTests() {
     std::puts("PASS: row rates");
 }
 
+// PROD-04: a step's trigger condition picks the passes of its pattern that it plays on.
+static void triggerConditionTests() {
+    auto plays = [](int condition) { std::string s; for (int pass = 0; pass < 8; ++pass) s += conditionMet(condition, pass) ? 'x' : '.'; return s; };
+    check(plays(0) == "xxxxxxxx", "a step plays on every pass by default");
+    check(plays(1) == "x.x.x.x." && plays(2) == ".x.x.x.x", "1:2 and 2:2 alternate");
+    check(plays(3) == "x..x..x." && plays(4) == ".x..x..x" && plays(5) == "..x..x..", "1:3 to 3:3");
+    check(plays(6) == "x...x..." && plays(7) == ".x...x.." && plays(8) == "..x...x." && plays(9) == "...x...x", "1:4 to 4:4");
+    check(plays(10) == "x......." && plays(11) == ".xxxxxxx", "1st and not 1st");
+    check(std::string(conditionNames[7]) == "2:4", "the names follow the table");
+    auto p = Project::createDefault();
+    check(p.setStepOn(0, 0, 0, true), "condition fixture");
+    p.setStepField(0, 0, 0, StepField::condition, 7);
+    check(p.pattern(0).steps[0][0].condition == 7 && getField(p.pattern(0).steps[0][0], StepField::condition) == 7, "a step holds its condition");
+    p.setStepField(0, 0, 0, StepField::condition, 99);
+    check(p.pattern(0).steps[0][0].condition == conditionCount - 1 && p.valid(), "a condition clamps to the last one");
+    Step bad; bad.condition = conditionCount;
+    check(!bad.valid() && !p.setStep(0, 0, 1, bad), "an unknown condition is refused");
+    std::puts("PASS: trigger conditions");
+}
+
 int main() {
+    triggerConditionTests();
     rowRateTests();
     rowLengthTests();
     projectScalePitchTests();

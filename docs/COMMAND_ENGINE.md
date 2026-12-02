@@ -569,8 +569,9 @@ under its key. A refusal now shows as a message, except during a knob gesture.
 `ClearRackSteps {pattern, channel}`, `SetRackPatternLength {pattern, length}`, `SetRackRowLength {pattern, channel, length}` (a step row's own loop length; 0 follows the pattern), `SetRackRowRate {pattern, channel, rate}` (0 1x, 1 1/2x, 2 2x, 3 1/4x, 4 4x), `SetRackSwing {amount}`,
 `CloneRackPattern {pattern}`, `ClearRackPattern {pattern}`, `RenameRackPattern {pattern, name}` and
 `DeleteRackPattern {pattern}` share a pure reducer in `RackPatternCommands.h`. Each names its pattern, so
-it does not depend on which one is shown. `field` is velocity, pan, pitch, probability, gate, nudge or
-ratchet.
+it does not depend on which one is shown. `field` is velocity, pan, pitch, probability, gate, nudge,
+ratchet or condition (a trigger condition, an index into `rack::conditionNames`: 0 every pass, 1-9 the A:B
+pairs 1:2 to 4:4, 10 the first pass only, 11 every pass but the first).
 
 Refusals cover a missing pattern, channel or step, values out of range, a blank name, a full rack,
 deleting the last pattern or one the Session or Song uses, a shortening that would cut a note, and any

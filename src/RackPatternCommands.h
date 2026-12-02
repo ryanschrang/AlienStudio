@@ -25,7 +25,7 @@ struct Edit {
 };
 
 // Indexed like rack::StepField.
-inline constexpr std::array<const char*, rack::stepFieldCount> fieldNames{"velocity", "pan", "pitch", "probability", "gate", "nudge", "ratchet"};
+inline constexpr std::array<const char*, rack::stepFieldCount> fieldNames{"velocity", "pan", "pitch", "probability", "gate", "nudge", "ratchet", "condition"};
 inline const char* fieldName(rack::StepField field) { return fieldNames[static_cast<std::size_t>(field)]; }
 inline std::optional<rack::StepField> fieldNamed(const juce::String& name) {
     for (std::size_t i = 0; i < fieldNames.size(); ++i) if (name == fieldNames[i]) return static_cast<rack::StepField>(i);

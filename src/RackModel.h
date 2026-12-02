@@ -53,6 +53,23 @@ inline constexpr std::array<int, rowRateCount> rowRateUp{1, 1, 2, 1, 4};
 inline constexpr std::array<int, rowRateCount> rowRateDown{1, 2, 1, 4, 1};
 inline constexpr std::array<const char*, rowRateCount> rowRateNames{"1x", "1/2x", "2x", "1/4x", "4x"};
 
+// PROD-04 trigger conditions: whether a step plays on this pass of its pattern, counted from 0 where the pattern
+// (or its Song region's content) starts. 0 plays on every pass; "A:B" on the A-th of every B passes; "1st" only on
+// the first pass and "not 1st" on every other. Conditions are certain (they never draw from the chance generator)
+// and combine with a step's chance.
+inline constexpr int conditionCount = 12;
+inline constexpr std::array<const char*, conditionCount> conditionNames{
+    "every pass", "1:2", "2:2", "1:3", "2:3", "3:3", "1:4", "2:4", "3:4", "4:4", "1st", "not 1st"};
+inline constexpr bool conditionMet(int condition, std::int64_t pass) noexcept {
+    if (pass < 0) pass = 0;
+    if (condition == 10) return pass == 0;
+    if (condition == 11) return pass != 0;
+    if (condition <= 0 || condition >= conditionCount) return true;
+    const int every = condition <= 2 ? 2 : condition <= 5 ? 3 : 4;            // 1-2 of 2, 3-5 of 3, 6-9 of 4
+    const int which = condition - (every == 2 ? 0 : every == 3 ? 2 : 5);     // 1-based
+    return pass % every == which - 1;
+}
+
 // One cell of the grid. A step that is off keeps its values, so turning it back
 // on restores what you had drawn in the graph editor.
 struct Step {
@@ -64,39 +81,44 @@ struct Step {
     std::uint8_t gate{fullGate};             // 1..100 (see fullGate)
     std::uint8_t nudge{0};                   // 0..maxNudge percent of a step later
     std::uint8_t ratchet{1};                 // 1..maxRatchet hits
+    std::uint8_t condition{0};               // PROD-04: an index into conditionNames, 0 plays on every pass
     bool operator==(const Step&) const = default;
     bool valid() const noexcept {
         return velocity >= 1 && velocity <= 127 && pan >= -63 && pan <= 63
             && pitch >= -24 && pitch <= 24 && probability <= 100
-            && gate >= 1 && gate <= fullGate && nudge <= maxNudge && ratchet >= 1 && ratchet <= maxRatchet;
+            && gate >= 1 && gate <= fullGate && nudge <= maxNudge && ratchet >= 1 && ratchet <= maxRatchet && condition < conditionCount;
     }
 };
 
 // The properties the graph editor can draw, in the order of its tabs.
-enum class StepField { velocity, pan, pitch, probability, gate, nudge, ratchet };
-inline constexpr int stepFieldCount = 7;
+enum class StepField { velocity, pan, pitch, probability, gate, nudge, ratchet, condition };
+inline constexpr int stepFieldCount = 8;
 inline int fieldMinimum(StepField f) noexcept {
     switch (f) { case StepField::velocity: return 1; case StepField::pan: return -63;
                  case StepField::pitch: return -24; case StepField::probability: return 0;
-                 case StepField::gate: return 1; case StepField::nudge: return 0; case StepField::ratchet: return 1; }
+                 case StepField::gate: return 1; case StepField::nudge: return 0; case StepField::ratchet: return 1;
+                 case StepField::condition: return 0; }
     return 0;
 }
 inline int fieldMaximum(StepField f) noexcept {
     switch (f) { case StepField::velocity: return 127; case StepField::pan: return 63;
                  case StepField::pitch: return 24; case StepField::probability: return 100;
-                 case StepField::gate: return fullGate; case StepField::nudge: return maxNudge; case StepField::ratchet: return maxRatchet; }
+                 case StepField::gate: return fullGate; case StepField::nudge: return maxNudge; case StepField::ratchet: return maxRatchet;
+                 case StepField::condition: return conditionCount - 1; }
     return 0;
 }
 inline int fieldDefault(StepField f) noexcept {
     switch (f) { case StepField::velocity: return defaultVelocity; case StepField::pan: return 0;
                  case StepField::pitch: return 0; case StepField::probability: return 100;
-                 case StepField::gate: return fullGate; case StepField::nudge: return 0; case StepField::ratchet: return 1; }
+                 case StepField::gate: return fullGate; case StepField::nudge: return 0; case StepField::ratchet: return 1;
+                 case StepField::condition: return 0; }
     return 0;
 }
 inline int getField(const Step& s, StepField f) noexcept {
     switch (f) { case StepField::velocity: return s.velocity; case StepField::pan: return s.pan;
                  case StepField::pitch: return s.pitch; case StepField::probability: return s.probability;
-                 case StepField::gate: return s.gate; case StepField::nudge: return s.nudge; case StepField::ratchet: return s.ratchet; }
+                 case StepField::gate: return s.gate; case StepField::nudge: return s.nudge; case StepField::ratchet: return s.ratchet;
+                 case StepField::condition: return s.condition; }
     return 0;
 }
 inline void setField(Step& s, StepField f, int value) noexcept {
@@ -109,6 +131,7 @@ inline void setField(Step& s, StepField f, int value) noexcept {
     case StepField::gate: s.gate = static_cast<std::uint8_t>(value); break;
     case StepField::nudge: s.nudge = static_cast<std::uint8_t>(value); break;
     case StepField::ratchet: s.ratchet = static_cast<std::uint8_t>(value); break;
+    case StepField::condition: s.condition = static_cast<std::uint8_t>(value); break;
     }
 }
 

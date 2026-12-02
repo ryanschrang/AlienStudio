@@ -1007,7 +1007,9 @@ public:
             if (step < 0) return {};
             const auto& s = project().pattern(project().selectedPattern).steps[static_cast<std::size_t>(row)][static_cast<std::size_t>(step)];
             return s.on ? "Step " + juce::String(step + 1) + ": velocity " + juce::String(s.velocity) + ", pan " + panText(s.pan)
-                          + ", pitch " + juce::String(s.pitch) + ", chance " + juce::String(s.probability) + "%. Right-drag to erase."
+                          + ", pitch " + juce::String(s.pitch) + ", chance " + juce::String(s.probability) + "%"
+                          + (s.condition != 0 ? ", plays " + juce::String(rack::conditionNames[static_cast<std::size_t>(std::min<int>(s.condition, rack::conditionCount - 1))])
+                                              : juce::String()) + ". Right-drag to erase."
                         : "Click or drag to paint steps; right-drag to erase";
         }
         if (muteRect(row).expanded(4).contains(hover)) return "Mute (left click) or solo (right click) this channel";
@@ -1086,6 +1088,7 @@ private:
         // Marks for anything that is not the default, so a glance shows what was drawn.
         const auto ink = col::accentInk.withAlpha(0.85f);
         if (step.probability < 100) { g.setColour(col::warning); g.fillEllipse(r.getRight() - 7.0f, r.getY() + 2.0f, 4.5f, 4.5f); }
+        if (step.condition != 0) { g.setColour(ink); g.drawEllipse(r.getX() + 2.5f, r.getY() + 2.5f, 4.5f, 4.5f, 1.2f); }   // PROD-04
         if (step.pitch != 0) { g.setColour(ink); g.fillRect(r.getX() + 3.0f, step.pitch > 0 ? r.getY() + 3.0f : r.getBottom() - 5.0f, 5.0f, 2.0f); }
         if (step.pan != 0) {
             g.setColour(ink);
@@ -1287,7 +1290,7 @@ class ChannelRackGraph final : public juce::Component {
 public:
     ChannelRackGraph(ProjectController& projectController, ChannelRackGrid& rackGrid) : controller(projectController), grid(rackGrid) {
         setName("Step graph editor");
-        const char* names[]{"Velocity", "Pan", "Pitch", "Chance", "Gate", "Nudge", "Ratchet"};
+        const char* names[]{"Velocity", "Pan", "Pitch", "Chance", "Gate", "Nudge", "Ratchet", "Cond"};
         static_assert(std::size(names) == rack::stepFieldCount);
         for (int i = 0; i < rack::stepFieldCount; ++i) {
             auto& button = fieldButtons[static_cast<std::size_t>(i)];
@@ -1354,7 +1357,7 @@ public:
         const int bw = (w - 3 * 4) / 4;
         for (int i = 0; i < rack::stepFieldCount; ++i)
             fieldButtons[static_cast<std::size_t>(i)].setBounds(10 + (i % 4) * (bw + 4), 32 + (i / 4) * 28, bw, 24);
-        scaleSnap.setBounds(10 + 3 * (bw + 4), 60, bw, 24);
+        scaleSnap.setBounds(10 + 3 * (bw + 4), 4, bw, 22);   // on the caption row: the eighth tab took its place
     }
 
     // What a step's value in the shown lane means, as the hover readout says it.
@@ -1365,6 +1368,7 @@ public:
         case rack::StepField::gate: return v >= rack::fullGate ? juce::String("full") : juce::String(v) + (step.ratchet > 1 ? "% of each hit" : "% of the step");
         case rack::StepField::nudge: return v == 0 ? juce::String("on the grid") : juce::String(v) + "% of a step late";
         case rack::StepField::ratchet: return v == 1 ? juce::String("1 hit") : juce::String(v) + " hits";
+        case rack::StepField::condition: return juce::String(rack::conditionNames[static_cast<std::size_t>(std::clamp(v, 0, rack::conditionCount - 1))]);
         default: return juce::String(v);
         }
     }
@@ -1379,7 +1383,9 @@ public:
             g.setColour(col::textDim);
             g.setFont(ui::font(12.0f));
             const auto& info = p.info[static_cast<std::size_t>(channel)];
-            g.drawText(juce::String::fromUTF8(info.name.c_str(), static_cast<int>(info.name.size())), juce::Rectangle<int>(110, 8, grid.headerWidth() - 120, 18), juce::Justification::centredRight, true);
+            const int buttonWidth = (grid.headerWidth() - 20 - 3 * 4) / 4;   // stops short of the Scale button (see resized)
+            g.drawText(juce::String::fromUTF8(info.name.c_str(), static_cast<int>(info.name.size())),
+                       juce::Rectangle<int>(110, 8, juce::jmax(0, 3 * (buttonWidth + 4) - 106), 18), juce::Justification::centredRight, true);
         }
         g.setColour(col::textFaint);
         g.setFont(ui::font(10.5f));
@@ -1467,7 +1473,7 @@ private:
             && !(currentField == rack::StepField::pitch && gestureFollow && gestureScale != controller.document().musicalScale);
     }
     const char* fieldLabel() const {
-        static const char* names[]{"velocity", "pan", "pitch", "chance", "gate", "nudge", "ratchet"};
+        static const char* names[]{"velocity", "pan", "pitch", "chance", "gate", "nudge", "ratchet", "condition"};
         return names[static_cast<int>(currentField)];
     }
     static juce::String fieldTooltip(rack::StepField f) {
@@ -1479,6 +1485,7 @@ private:
         case rack::StepField::gate: return "Draw how long each step sounds: the top plays the whole sample, lower cuts it off sooner";
         case rack::StepField::nudge: return "Draw how late each step plays, up to one step after the grid";
         case rack::StepField::ratchet: return "Draw how many times each step plays (1 to 4 hits inside the step)";
+        case rack::StepField::condition: return "Draw which passes of the pattern each step plays on: every pass, 1:2 to 4:4 (the A-th of every B), only the first, or all but the first";
         }
         return {};
     }

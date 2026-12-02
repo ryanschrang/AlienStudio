@@ -189,7 +189,7 @@ public:
                 const int index = snap.indexOfClip(state.clip);
                 if (const auto* p = snap.pattern(index))
                     triggerStep(snap, clips, *p, static_cast<int>((grid - state.grid) % p->length), index,
-                                std::numeric_limits<std::int64_t>::max(), 0, slot);
+                                std::numeric_limits<std::int64_t>::max(), 0, slot, (grid - state.grid) / p->length);
             }
         });
     }
@@ -231,6 +231,7 @@ public:
     // begins, ends and loops), so no clock runs here.
     struct TimelineHit { int sample{}, pattern{}, step{}; std::int64_t remainingSamples{std::numeric_limits<std::int64_t>::max()}; std::int64_t elapsedSamples{};
         int instance{-1}; bool reset{}; double samplesPerStep{};
+        std::int64_t pass{};   // PROD-04: which pass of the pattern this step is in, from the region's content start
     };
     // `hits` must be in ascending order of sample. `bpm` sets how far nudges and ratchets reach.
     void processTimeline(const Snapshot& snap, const SampleTable& clips, bool running, const TimelineHit* hits, int hitCount,
@@ -243,7 +244,7 @@ public:
                 if (hit.reset && hit.instance >= 0) releaseInstance(hit.instance);
                 if (hit.samplesPerStep > 0) stepSamples = hit.samplesPerStep;
                 const Pattern* p = snap.pattern(hit.pattern);
-                if (p != nullptr) triggerStep(snap, clips, *p, std::clamp(hit.step, 0, p->length - 1), hit.pattern, hit.remainingSamples, hit.elapsedSamples, hit.instance);
+                if (p != nullptr) triggerStep(snap, clips, *p, std::clamp(hit.step, 0, p->length - 1), hit.pattern, hit.remainingSamples, hit.elapsedSamples, hit.instance, hit.pass);
             }
         });
     }
@@ -408,7 +409,8 @@ private:
     void trigger(const Snapshot& snap, const SampleTable& clips, std::int64_t grid) noexcept {
         const Pattern* p = snap.selected();
         if (p == nullptr) return;
-        triggerStep(snap, clips, *p, static_cast<int>(grid % p->length), snap.selectedPattern);
+        triggerStep(snap, clips, *p, static_cast<int>(grid % p->length), snap.selectedPattern,
+                    std::numeric_limits<std::int64_t>::max(), 0, -1, grid / p->length);
     }
 
     // A hit waiting for its time. The sample and mute/solo are looked up again when it plays.
@@ -426,7 +428,7 @@ private:
     }
 
     void triggerStep(const Snapshot& snap, const SampleTable& clips, const Pattern& pattern, int step, int patternIndex,
-                     std::int64_t remainingSamples = std::numeric_limits<std::int64_t>::max(), std::int64_t elapsedSamples = 0, int instance = -1) noexcept {
+                     std::int64_t remainingSamples = std::numeric_limits<std::int64_t>::max(), std::int64_t elapsedSamples = 0, int instance = -1, std::int64_t pass = 0) noexcept {
         const Pattern* p = &pattern;
         lastStep = step;
         for (int c = 0; c < snap.channelCount; ++c) {
@@ -458,7 +460,7 @@ private:
             for (int sub = 0; sub < up; ++sub) {
             const double rowStart = rowSamples * sub;
             const Step& s = p->steps[static_cast<std::size_t>(c)][static_cast<std::size_t>(((step / down) * up + sub) % own)];
-            if (!s.on) continue;
+            if (!s.on || !conditionMet(s.condition, pass)) continue;   // PROD-04: certain, so no draw
             // The generator only advances for steps that can miss, so a pattern of
             // certain hits plays identically however the probabilities are edited elsewhere.
             // One draw decides the whole step, ratchets included.
