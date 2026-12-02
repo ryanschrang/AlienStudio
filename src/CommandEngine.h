@@ -4,6 +4,7 @@
 #include "AudioFileWrite.h"
 #include "PitchCorrectRender.h"
 #include "MusicalContext.h"
+#include "ClipTempo.h"
 #include "ProjectController.h"
 #include "SceneCommands.h"
 #include "DeviceCommands.h"
@@ -2712,6 +2713,28 @@ inline PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, in
     const auto prepared = std::make_shared<const session_audio_import::Prepared>(session_audio_import::Prepared{*plan, {corrected, {}}});
     out.result = CommandEngine(controller).batch({ImportClipAudio{prepared}}, "Pitch-correct audio");
     if (!out.result.ok) out.scene = -1;
+    return out;
+}
+
+// Tempo from a clip (TEMPO-02): the project tempo set to a Session audio clip's detected tempo (ClipTempo.h), rounded
+// to a whole BPM, as one Undo step. A steady beat fits half and double its tempo about as well, so the detector takes
+// the one nearest 125 BPM; the status says so. Message thread: at most the first minute is read.
+struct ClipTempoResult { Result result; std::optional<clip_tempo::Estimate> tempo; int bpm{}; };
+inline ClipTempoResult tempoFromClip(ProjectController& controller, int track, int scene) {
+    ClipTempoResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Tempo detection needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate < tempodetect::minSeconds)
+        return refuse("That clip is too short to find a tempo (it needs at least " + juce::String(tempodetect::minSeconds, 0) + " seconds).");
+    out.tempo = clip_tempo::estimate(*clip.audio);
+    if (!out.tempo) return refuse("No steady tempo was found in that clip. The project tempo is unchanged.");
+    out.bpm = juce::jlimit(static_cast<int>(timeline::minTempo), static_cast<int>(timeline::maxTempo), juce::roundToInt(out.tempo->bpm));
+    if (out.bpm == d.bpm) { out.result.ok = true; return out; }
+    out.result = CommandEngine(controller).batch({SetTempo{out.bpm}}, "Tempo from clip");
     return out;
 }
 

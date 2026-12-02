@@ -1,0 +1,72 @@
+#pragma once
+#include "ClipTempo.h"
+#include <random>
+// Tempo from a clip (TEMPO-02): a Session audio clip's detected tempo, fitted to whole bars when it is a loop, sets the
+// project tempo as one Undo step.
+
+// A drum-like loop: a kick on every beat and a hat on every off-beat eighth, `bars` bars of 4/4 at `bpm`.
+static std::shared_ptr<alien::SessionAudioClip> beatClip(double bpm, int bars, double rate = 44100.0, double extraSeconds = 0.0) {
+    auto clip = std::make_shared<alien::SessionAudioClip>();
+    clip->sampleRate = rate; clip->channels = 2;
+    clip->frames = static_cast<std::size_t>((bars * 240.0 / bpm + extraSeconds) * rate);
+    clip->left.assign(clip->frames, 0.0f);
+    std::mt19937 random(5);
+    std::uniform_real_distribution<float> noise(-1.0f, 1.0f);
+    const double eighth = 30.0 / bpm;
+    for (int step = 0; step * eighth * rate < static_cast<double>(clip->frames); ++step) {
+        const auto start = static_cast<std::size_t>(step * eighth * rate);
+        const bool kick = step % 2 == 0;
+        const auto length = static_cast<std::size_t>((kick ? 0.15 : 0.04) * rate);
+        for (std::size_t n = 0; n < length && start + n < clip->frames; ++n) {
+            const double t = static_cast<double>(n) / rate;
+            const double env = std::exp(-t / (kick ? 0.04 : 0.01));
+            clip->left[start + n] += static_cast<float>(kick ? 0.7 * env * std::sin(2.0 * 3.141592653589793 * 60.0 * t)
+                                                             : 0.2 * env * noise(random));
+        }
+    }
+    clip->right = clip->left;
+    clip->buildWaveform();
+    return clip;
+}
+
+static void clipTempoChecks() {
+    namespace cmd = alien::command;
+    using alien::clip_tempo::fitToBars;
+    // The loop-length fit: 8 s is four bars at 120, so 119.4 becomes 120; 100 BPM is not near whole bars of 8 s.
+    {
+        const auto [bpm, bars] = fitToBars(119.4, 8.0);
+        require(std::abs(bpm - 120.0) < 1e-9 && bars == 4, "119.4 BPM over 8 s fits four bars at 120");
+        const auto [other, none] = fitToBars(100.0, 8.0);
+        require(other == 100.0 && none == 0, "no whole-bar fit leaves the tempo");
+        require(fitToBars(117.0, 3.0 * 240.0 / 117.0).second == 0, "three bars is not a loop length it fits to");
+    }
+    // The detector on a clip: a four-bar loop at 117 BPM.
+    {
+        const auto found = alien::clip_tempo::estimate(*beatClip(117.0, 4));
+        require(found && std::abs(found->bpm - 117.0) < 0.05 && found->bars == 4, "a four-bar loop at 117 BPM");
+        // 87 BPM fits its double as well; the detector reports the one nearer 125 (174), and its eight bars still fit.
+        const auto slow = alien::clip_tempo::estimate(*beatClip(87.0, 4));
+        require(slow && std::abs(slow->bpm - 174.0) < 0.05 && slow->bars == 8, "a slow loop may read as double tempo, fitted to twice the bars");
+        const auto unlooped = alien::clip_tempo::estimate(*beatClip(96.0, 4, 48000.0, 0.9));
+        require(unlooped && std::abs(unlooped->bpm - 96.0) < 1.0 && unlooped->bars == 0, "a clip that is not whole bars keeps the detected tempo");
+    }
+    // The command.
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory);
+    require(cmd::installDecodedAudio(c, folder.getChildFile("tempo-loop-test.wav"), 0, 0, beatClip(104.0, 4)).ok, "a loop at 104 BPM");
+    require(cmd::installDecodedAudio(c, folder.getChildFile("tempo-short-test.wav"), 0, 1, beatClip(120.0, 1)).ok, "a two-second clip");
+    require(commands.execute(cmd::CreateClip{0, 2}).changed, "a MIDI clip");
+    c.markAsNewBaseline();
+    const int before = c.document().bpm;
+    const auto set = cmd::tempoFromClip(c, 0, 0);
+    require(set.result.ok && set.result.changed && set.bpm == 104 && c.document().bpm == 104 && c.undoLabel() == "Tempo from clip", "the project tempo is set from the loop, as one Undo step");
+    const auto again = cmd::tempoFromClip(c, 0, 0);
+    require(again.result.ok && !again.result.changed, "the same tempo again changes nothing");
+    require(c.undo() && c.document().bpm == before, "one Undo restores the tempo");
+    require(!cmd::tempoFromClip(c, 0, 1).result.ok && c.document().bpm == before, "a clip under three seconds is refused");
+    require(!cmd::tempoFromClip(c, 0, 2).result.ok, "a MIDI clip has no audio");
+    std::cout << "PASS: tempo from a clip" << std::endl;
+}
