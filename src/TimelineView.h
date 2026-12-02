@@ -144,7 +144,9 @@ public:
             static_cast<float>(std::max(2.0, xForTick(s.end) - xForTick(s.start))), static_cast<float>(sectionStripHeight - 4)};
     }
     bool addSectionFromLoop(const juce::String& name = {}) {
-        const auto start = committed().loopStart, end = committed().loopEnd;
+        return addSection(committed().loopStart, committed().loopEnd, name);
+    }
+    bool addSection(std::int64_t start, std::int64_t end, const juce::String& name = {}) {
         const auto text = name.isEmpty() ? "Section " + juce::String(committed().sections.size() + 1) : name;
         return songCommand(command::AddSongSection{start, end, text, static_cast<int>(committed().sections.size() % 8)}).changed;
     }
@@ -2067,7 +2069,7 @@ private:
                     createHarmonicMidi({scope, tracks[id - pulsesBase], expected, song_placement::HarmonicStyle::pulses});
             });
         } else if (hit.zone == Zone::sectionStrip) {
-            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
+            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, addFromSelection, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -2086,7 +2088,21 @@ private:
                     if (s.end <= found->start) neighbours.first = s;
                     if (s.start >= found->end && neighbours.second.id == 0) neighbours.second = s;
                 }
+            const auto selectionRange = [this] {
+                auto first = committed().length();
+                std::int64_t last = 0;
+                for (const auto id : selected) {
+                    if (const auto* clip = committed().find(id)) {
+                        first = std::min(first, clip->start);
+                        last = std::max(last, clip->end());
+                    }
+                }
+                return std::pair{first, last};
+            };
+            const auto selectedRange = selectionRange();
             menu.addItem(add, "Create section from loop", !found);
+            menu.addItem(addFromSelection, "Create section from selected clips",
+                         selectedRange.first < selectedRange.second);
             if (found) {
                 menu.addItem(jump, "Go to section start"); menu.addItem(loop, "Loop this section");
                 const auto& regions = committed().regions;
@@ -2113,10 +2129,16 @@ private:
                 menu.addSubMenu("Create octave bass MIDI on", styledDestinations(octaveBassBase), !chords.empty());
                 menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase), !chords.empty());
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, overlapsSection, tracks = std::move(tracks)](int id) {
+            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, overlapsSection, selectionRange, selectedRange,
+                                                tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addSectionFromLoop();
+                    return;
+                }
+                if (id == addFromSelection) {
+                    if (selectedRange.first < selectedRange.second && selectionRange() == selectedRange)
+                        addSection(selectedRange.first, selectedRange.second);
                     return;
                 }
                 const auto* now = committed().findSection(expected.id);
