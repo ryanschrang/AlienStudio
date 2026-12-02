@@ -508,6 +508,11 @@ private:
             changeRecordSettings(settings);
         };
         topBar.onRecordSettingsChanged = [this](const alien::RecordSettings& settings) { changeRecordSettings(settings); };
+        topBar.onNoteRepeat = [this](int rate) {   // MIDI-07
+            engine.noteRepeatRate.store(rate);
+            statusBar.setProjectStatus(rate == 0 ? juce::String("Note repeat is off.")
+                                                 : "Note repeat: held keys repeat every " + juce::String(alien::NoteRepeat::rateNames[static_cast<std::size_t>(rate)]) + " note, in time with the transport.", {});
+        };
         topBar.onPlayInKey = [this](int mode) {
             engine.liveScaleMask.store(alien::music::scaleClasses(controller.document().musicalScale));
             engine.liveKeyMode.store(mode);
