@@ -779,6 +779,14 @@ static void granularTests() {
         near(peakOf(rig->master(), 20000, 30000), 0.0, 1e-3, "the note's end releases the grains");
     }
     {
+        Granular end; end.on = true; end.position = 1.0f; end.grainMs = 10.0f; end.spray = 0.0f;
+        const auto rig = play(end, 1000);
+        near(rig->master()[240], 0.760 * kCenter, 1e-3, "the end position uses the last full grain window");
+        end.grainMs = 80.0f;
+        const auto shortSample = play(end, 1000);
+        near(shortSample->master()[500], 0.500 * kCenter, 1e-3, "a grain longer than the source uses a shorter window");
+    }
+    {
         Granular off; off.on = false;
         const auto rig = play(off, 3000);
         near(peakOf(rig->master(), 1100, 3000), 0.0, 1e-6, "off, the sample plays once and stops at its end");
@@ -794,6 +802,8 @@ static void granularTests() {
         const auto before = allocations;
         double peak = 0;
         for (int block = 0; block < 200; ++block) {
+            for (auto& bus : bl) std::fill(bus.begin(), bus.end(), 0.0f);
+            for (auto& bus : br) std::fill(bus.begin(), bus.end(), 0.0f);
             const auto was = allocations;
             rig.player.process(*rig.snap, rig.clips, true, 120.0, 4, 512, pl.data(), pr.data());
             if (allocations != was) std::printf("granular block %d allocated %zu\n", block, allocations - was);

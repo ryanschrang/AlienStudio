@@ -341,7 +341,7 @@ private:
         static constexpr int maxGrains = 12;
         std::array<Grain, maxGrains> grains{};
         bool granular{false};
-        double grainCentre{}, grainSpray{};
+        double grainCentre{}, grainSpray{}, grainLastStart{};
         int grainLength{}, grainEvery{1}, untilGrain{};
         float grainGain{1.0f};
         // Resynthesis (T2-01): a sine per partial, each a unit phasor turned by its own step every sample.
@@ -606,7 +606,11 @@ private:
                 const auto frames = static_cast<double>(clip->frames);
                 chosen->grainCentre = std::clamp(static_cast<double>(g.position), 0.0, 1.0) * (frames - 1.0);
                 chosen->grainSpray = static_cast<double>(g.spray) * frames;
-                chosen->grainLength = std::max(1, static_cast<int>(sampleRate * g.grainMs / 1000.0));
+                const double requestedLength = sampleRate * g.grainMs / 1000.0;
+                const double availableLength = std::floor((frames - 1.0) / chosen->rate) + 1.0;
+                chosen->grainLength = std::max(1, static_cast<int>(std::min(requestedLength, availableLength)));
+                // Keep the full window within the source, including at 100% position and with spray.
+                chosen->grainLastStart = std::max(0.0, frames - 1.0 - (chosen->grainLength - 1) * chosen->rate);
                 chosen->grainEvery = std::max(1, static_cast<int>(sampleRate / std::max(1.0f, g.density)));
                 const float overlap = 0.5f * static_cast<float>(chosen->grainLength) / static_cast<float>(chosen->grainEvery);
                 chosen->grainGain = overlap > 1.0f ? 1.0f / std::sqrt(overlap) : 1.0f;
@@ -699,7 +703,7 @@ private:
                     for (auto& g : v.grains) if (!g.on) {
                         // Up to half the spray either side of the centre, at random.
                         const double jitter = v.grainSpray * (static_cast<double>(nextRandom(v.instance) & 0xffff) / 65535.0 - 0.5);
-                        g = {std::clamp(v.grainCentre + jitter, 0.0, static_cast<double>(clip.frames - 1)), 0, v.grainLength, true};
+                        g = {std::clamp(v.grainCentre + jitter, 0.0, v.grainLastStart), 0, v.grainLength, true};
                         break;
                     }
                 }
