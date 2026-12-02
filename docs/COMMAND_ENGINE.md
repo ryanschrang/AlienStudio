@@ -992,6 +992,13 @@ scale (0 major, 1 natural minor, 2 harmonic minor, 3 melodic minor, 4 Dorian, 5 
 7 minor pentatonic, 8 blues, 9 chromatic). The piano roll's project-scale menu runs it under the Undo name "Set
 project key and scale". A value out of range, and a change during a take, are refused. It rewrites no notes.
 
+`SetProjectTuning {name, cents}` (MIDI-09) sets the tuning the built-in synths play: `cents` lists the scale's
+degrees above middle C (which keeps its standard pitch), rising, the last being the period; each key moves one degree.
+An empty list is the standard 12-tone equal tuning (its name is dropped), and a tuning with no name is called
+"Custom tuning". The top bar's recording options menu (Tuning) runs it under "Set tuning" for the built-in tunings and
+Scala `.scl` files. More than 128 degrees, degrees that do not rise, a period past eight octaves, a name over 200
+characters and a change during a take are refused. Samples and plugin instruments are not retuned.
+
 `SetRecordSettings {metronome, metronomeVolume, countInBars, latencyOffsetMs, replace, audioLatencyOffsetMs, punch}`
 replaces the recording options as a whole. The top bar's metronome button, the Transport menu's Metronome item and the
 recording options menu run it under "Change recording settings"; changes made one after another share one Undo step.

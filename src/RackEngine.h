@@ -111,6 +111,8 @@ public:
     // Bytes the pending queue takes for each channel reserved (diagnostics).
     static constexpr std::size_t pendingBytesPerChannel() noexcept { return sizeof(PendingChunk); }
 
+    // MIDI-09: built-in synth channels take their notes' pitches from `table` (see SynthEngine::setTuning).
+    void setTuning(const TuningTable* table) noexcept { for (auto& synth : *synthStorage) synth.setTuning(table); }
     void prepare(double rate) noexcept {
         sampleRate = std::isfinite(rate) && rate > 0.0 ? rate : 44100.0;
         smoothing = 1.0f - static_cast<float>(std::exp(-static_cast<double>(controlInterval) / (0.005 * sampleRate)));

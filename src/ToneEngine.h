@@ -129,6 +129,8 @@ public:
     std::atomic<bool> playing{false};
     std::atomic<bool> arrangementPreparing{false}; // background warp cache is not ready
     std::atomic<int> bpm{120}, currentStep{-1}, preset{0};
+    // MIDI-09: the project tuning every built-in synth (live keyboard, Session tracks, rack channels) plays.
+    alien::TuningTable tuning;
     std::array<alien::TrackControls, sessionTracks> tracks;
     std::array<alien::ReturnControls, alien::maxReturns> returns;   // return slots; `active` says which exist
     std::array<alien::BusControls, alien::maxBuses> buses;   // group buses; `active` says which exist
@@ -308,6 +310,9 @@ public:
         }
         // Like a new project: returns A-D.
         for (int r = 0; r < alien::defaultReturns; ++r) returns[static_cast<std::size_t>(r)].active.store(true, std::memory_order_relaxed);
+        synth.setTuning(&tuning);
+        for (auto& voice : trackSynths) voice.setTuning(&tuning);
+        rackPlayer.setTuning(&tuning);
     }
 
     const alien::DiskAudioFile* retainDiskAudioSource(std::shared_ptr<const alien::DiskAudioFile> source) {

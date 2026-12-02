@@ -4,6 +4,7 @@
 #include "Branding.h"
 #include "MidiRecording.h"
 #include "ViewModes.h"
+#include "Tuning.h"
 #include <algorithm>
 #include <array>
 #include <functional>
@@ -170,6 +171,11 @@ public:
     // Loop recording length in bars (0: until stopped), kept for the session (T2-05).
     std::function<void(int)> onLoopRecordBars;
     static constexpr int loopRecordBase = 900;
+    // MIDI-09 Tuning: 0 the standard tuning, 1..N a built-in tuning (tuning::builtIns, 1-based), tuningLoadFile
+    // to load a Scala file. The project's tuning is shown with setTuning.
+    std::function<void(int)> onTuning;
+    static constexpr int tuningBase = 1300, tuningLoadFile = 1399;
+    void setTuning(const ProjectTuning& t) { tuning = t; }
     static constexpr std::array<int, 5> loopRecordChoices{1, 2, 4, 8, 16};
     int loopRecordLength() const noexcept { return loopRecordBars; }
     std::function<void()> onPlayToggled, onTempoCommitted, onNew, onOpen, onSave, onSavePortable, onUndo, onRedo;
@@ -325,6 +331,18 @@ private:
                 repeat.addItem(noteRepeatBase + r, r == 0 ? juce::String("Off") : juce::String(NoteRepeat::rateNames[static_cast<std::size_t>(r)]) + " notes", true, noteRepeat == r);
             menu.addSubMenu(noteRepeat == 0 ? juce::String("Note repeat") : "Note repeat: " + juce::String(NoteRepeat::rateNames[static_cast<std::size_t>(noteRepeat)]),
                             repeat, true, nullptr, noteRepeat != 0);
+            // MIDI-09: the project's tuning for the built-in synths.
+            juce::PopupMenu tunings;
+            tunings.addItem(tuningBase, "Standard (12-tone equal, A = 440 Hz)", true, tuning.standard());
+            const auto& builtIns = alien::tuning::builtIns();
+            for (std::size_t i = 0; i < builtIns.size(); ++i)
+                tunings.addItem(tuningBase + 1 + static_cast<int>(i), juce::String(builtIns[i].name), true, tuning == builtIns[i]);
+            const bool fromFile = !tuning.standard() && std::find(builtIns.begin(), builtIns.end(), tuning) == builtIns.end();
+            tunings.addSeparator();
+            if (fromFile) tunings.addItem(tuningBase + 98, juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())), false, true);
+            tunings.addItem(tuningLoadFile, "Load a Scala tuning file (.scl)...");
+            menu.addSubMenu(tuning.standard() ? juce::String("Tuning") : "Tuning: " + juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())),
+                            tunings, true, nullptr, !tuning.standard());
             menu.addSeparator();
         }
         // Loop recording (T2-05): a Session MIDI take that ends by itself after a length and plays on.
@@ -397,6 +415,10 @@ private:
                 if (safe->onNoteRepeat) safe->onNoteRepeat(safe->noteRepeat);
                 return;
             }
+            if (id == tuningLoadFile || (id >= tuningBase && id <= tuningBase + static_cast<int>(alien::tuning::builtIns().size()))) {
+                if (safe->onTuning) safe->onTuning(id == tuningLoadFile ? tuningLoadFile : id - tuningBase);
+                return;
+            }
             if (id >= playInKeyBase && id <= playInKeyBase + 2) {
                 safe->playInKey = id - playInKeyBase;
                 if (safe->onPlayInKey) safe->onPlayInKey(safe->playInKey);
@@ -427,6 +449,7 @@ private:
     ui::GlyphButton play, record, metronome, recordOptions, newButton, openButton, saveButton, portableButton, undoButton, redoButton;
     RecordSettings recordSettings;
     int playInKey{}, noteRepeat{};
+    ProjectTuning tuning;   // MIDI-09: the project's, as last shown
     int loopRecordBars{};
     int recordPhase{RecordControls::idle};
     juce::Slider tempo{juce::Slider::LinearBarVertical, juce::Slider::NoTextBox};

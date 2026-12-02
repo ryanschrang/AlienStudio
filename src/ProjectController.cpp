@@ -30,6 +30,13 @@ bool ProjectController::applyProjectScale(int root, ScaleType type) {
     return true;
 }
 
+bool ProjectController::applyProjectTuning(const ProjectTuning& tuning) {
+    if (!projectScaleOpen() || !tuning.valid()) return false;
+    doc.tuning = tuning;
+    engine.tuning.set(doc.tuning);
+    return true;
+}
+
 void ProjectController::commit(const juce::String& label, int focusTrack, int focusScene, const juce::String& coalesceKey, bool continuous, int undoTrack, int undoScene) {
     for(int t=0;t<doc.trackCount();++t)engine.tracks[static_cast<std::size_t>(t)].freezeScene.store(doc.tracks[static_cast<std::size_t>(t)].settings.freezeScene);
     doc.synchronizeTrackRegistry();
@@ -204,6 +211,7 @@ void ProjectController::pushDocumentToEngine() {
     engine.bpm.store(doc.bpm);
     engine.launchQuantizationSteps.store(doc.launchQuantizationSteps);
     engine.preset.store(doc.livePreset);
+    engine.tuning.set(doc.tuning);   // MIDI-09
     for (std::size_t i = 0; i < doc.steps.on.size(); ++i) {
         engine.steps[i].store(doc.steps.on[i]);
         engine.stepPitches[i].store(doc.steps.pitch[i]);
