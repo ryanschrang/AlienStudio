@@ -529,7 +529,41 @@ static void projectScalePitchTests() {
     }
 }
 
+// PROD-04: a step row loops on a length of its own inside the pattern.
+static void rowLengthTests() {
+    auto p = Project::createDefault();
+    check(p.pattern(0).rowLength(0) == 16 && p.rowLength(0, 0) == 16, "a row follows the pattern's length by default");
+    check(p.setRowLength(0, 0, 3) && p.rowLength(0, 0) == 3 && p.pattern(0).rowLengths[0] == 3 && p.valid(), "a row can loop on three steps");
+    check(!p.setRowLength(0, 0, 3), "the same length again changes nothing");
+    check(!p.setRowLength(0, 0, -1) && !p.setRowLength(0, 0, maxSteps + 1) && !p.setRowLength(0, 99, 4) && !p.setRowLength(5, 0, 4), "out-of-range lengths, rows and patterns are refused");
+    check(p.setRowLength(0, 1, 16) == false && p.pattern(0).rowLengths[1] == 0, "the pattern's own length is stored as following it");
+    check(p.setRowLength(0, 1, 40) == false && p.pattern(0).rowLengths[1] == 0, "longer than the pattern follows it too");
+    // A row of 12 keeps its length when the pattern grows; at 16 it plays its 12 steps then starts again.
+    check(p.setRowLength(0, 1, 12) && p.setPatternLength(0, 32) && p.rowLength(0, 1) == 12 && p.rowLength(0, 2) == 32, "a row's own length survives a longer pattern");
+    check(p.setPatternLength(0, 16) && p.rowLength(0, 1) == 12, "and a shorter one");
+    // Row tools work on the row's own length; the steps past it are kept.
+    p.setStepOn(0, 0, 10, true);
+    check(p.fillEvery(0, 0, 2) && p.pattern(0).steps[0][0].on && !p.pattern(0).steps[0][1].on && p.pattern(0).steps[0][2].on
+          && p.pattern(0).steps[0][10].on, "Fill covers the row's three steps and leaves step 11 alone");
+    check(p.rotateRow(0, 0, 1) && p.pattern(0).steps[0][0].on && p.pattern(0).steps[0][1].on && !p.pattern(0).steps[0][2].on
+          && p.pattern(0).steps[0][10].on && !p.pattern(0).steps[0][3].on, "Rotate wraps inside the row's three steps");
+    check(!p.repeatRow(0, 0, 4), "repeating a period as long as the row is refused");
+    // The length moves with the channel and is copied with it.
+    check(p.moveChannel(0, 1) && p.pattern(0).rowLengths[1] == 3 && p.pattern(0).rowLengths[0] == 12, "moving a channel moves its row length");
+    check(p.duplicateChannel(1) && p.pattern(0).rowLengths[2] == 3 && p.pattern(0).rowLengths[3] == 0, "a duplicate keeps the row length");
+    check(p.removeChannel(0) && p.pattern(0).rowLengths[0] == 3 && p.pattern(0).rowLengths[1] == 3, "removing a channel moves the others' lengths up");
+    auto copy = p;
+    check(copy == p && copy.setRowLength(0, 0, 5) && !(copy.pattern(0) == p.pattern(0)), "patterns of other row lengths are not equal");
+    check(p.setRowLength(0, 0, 0) && p.rowLength(0, 0) == 16, "0 follows the pattern again");
+    check(p.clearPattern(0) && p.pattern(0).rowLengths == decltype(Pattern::rowLengths){}, "clearing the pattern clears row lengths");
+    // A piano-roll row follows the pattern.
+    alien::PianoRollPattern notes; notes.loopSteps = 16; notes.add(60, 0, 1, 1.0f);
+    check(p.setChannelNotes(0, 2, notes) && !p.setRowLength(0, 2, 4), "a piano-roll row cannot have its own length");
+    std::puts("PASS: row lengths");
+}
+
 int main() {
+    rowLengthTests();
     projectScalePitchTests();
     synthChannelModel();
     melodicRows();

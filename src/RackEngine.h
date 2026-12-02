@@ -448,7 +448,8 @@ private:
                 }
                 continue;
             }
-            const Step& s = p->steps[static_cast<std::size_t>(c)][static_cast<std::size_t>(step)];
+            // PROD-04: a shorter row loops inside the pattern (and starts again with it).
+            const Step& s = p->steps[static_cast<std::size_t>(c)][static_cast<std::size_t>(step % std::max(1, p->rowLength(c)))];
             if (elapsedSamples > 0 || !s.on || !snap.audible(c)) continue;
             // The generator only advances for steps that can miss, so a pattern of
             // certain hits plays identically however the probabilities are edited elsewhere.
