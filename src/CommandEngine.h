@@ -5,6 +5,7 @@
 #include "PitchCorrectRender.h"
 #include "MusicalContext.h"
 #include "ClipTempo.h"
+#include "TempoWarp.h"
 #include "ProjectController.h"
 #include "SceneCommands.h"
 #include "DeviceCommands.h"
@@ -2682,6 +2683,36 @@ inline AudioToMidiResult chordsToMidi(ProjectController& controller, int track, 
 // Pitch-correct to the project scale (PITCH-01, first step): a Session audio clip pulled to the nearest notes of the
 // project scale, offline (PitchCorrectRender.h), saved as a WAV in `folder` and placed in the next empty cell of its
 // track (the original stays as it was), as one Undo step. Message thread: at most a minute of decoded audio.
+// The next empty Session cell after `scene` on `track` (wrapping to the ones above), or -1.
+inline int nextEmptyCell(const ProjectDocument& d, int track, int scene) {
+    for (int n = 1; n < d.sceneCount(); ++n) {
+        const int s = (scene + n) % d.sceneCount();
+        if (!d.cellClip(track, s)) return s;
+    }
+    return -1;
+}
+
+// Audio made from a clip: saved as "<name><suffix>.wav" in `folder` (never over an existing file) and placed in the
+// empty cell (track, scene) as one Undo step named `label`. Returns why not in `error`; `file` is the WAV written.
+struct RenderedClipResult { Result result; juce::File file; };
+inline RenderedClipResult saveAndPlaceClip(ProjectController& controller, int track, int scene, const juce::File& folder, const juce::String& sourcePath,
+                                           const juce::String& suffix, std::shared_ptr<SessionAudioClip> clip, const juce::String& label) {
+    RenderedClipResult out;
+    if (!clip || !clip->valid()) { out.result.error = "The new audio could not be made (out of memory?)."; return out; }
+    if (!folder.isDirectory() && !folder.createDirectory()) { out.result.error = "Cannot create the folder " + folder.getFullPathName(); return out; }
+    auto name = juce::File::createFileWithoutCheckingPath(sourcePath).getFileNameWithoutExtension();
+    if (name.isEmpty()) name = "Audio";
+    out.file = folder.getNonexistentChildFile(name + suffix, ".wav", false);
+    const std::atomic<bool> never{false};
+    juce::String writeError;
+    if (!writeClipWav(out.file, *clip, never, writeError)) { out.result.error = writeError; return out; }
+    const auto plan = controller.prepareAudioImport(out.file, track, scene, true);
+    if (!plan) { out.result.error = "That Session cell cannot take audio right now."; return out; }
+    const auto prepared = std::make_shared<const session_audio_import::Prepared>(session_audio_import::Prepared{*plan, {std::move(clip), {}}});
+    out.result = CommandEngine(controller).batch({ImportClipAudio{prepared}}, label);
+    return out;
+}
+
 struct PitchCorrectClipResult { Result result; int scene{-1}; juce::File file; };
 inline PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track, int scene, const juce::File& folder, float speedMs = 0.0f) {
     PitchCorrectClipResult out;
@@ -2694,25 +2725,63 @@ inline PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, in
     const auto clip = d.clip(track, scene);
     if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Pitch correction needs the clip's audio decoded in memory.");
     if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > 60.0) return refuse("Pitch correction reads at most one minute of audio.");
-    for (int n = 1; n < d.sceneCount() && out.scene < 0; ++n) {
-        const int s = (scene + n) % d.sceneCount();
-        if (!d.cellClip(track, s)) out.scene = s;
-    }
+    out.scene = nextEmptyCell(d, track, scene);
     if (out.scene < 0) return refuse("There is no empty cell on this track for the corrected clip. Add a scene first.");
-    const auto corrected = pitch_correct::renderClip(*clip.audio, music::scaleClasses(d.musicalScale), speedMs);
-    if (!corrected || !corrected->valid()) return refuse("The corrected audio could not be made (out of memory?).");
-    if (!folder.isDirectory() && !folder.createDirectory()) return refuse("Cannot create the folder " + folder.getFullPathName());
-    auto name = juce::File::createFileWithoutCheckingPath(clip.audioFilePath).getFileNameWithoutExtension();
-    if (name.isEmpty()) name = "Audio";
-    out.file = folder.getNonexistentChildFile(name + " in key", ".wav", false);
+    const int target = out.scene;
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " in key",
+                                         pitch_correct::renderClip(*clip.audio, music::scaleClasses(d.musicalScale), speedMs), "Pitch-correct audio");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
+    return out;
+}
+
+// Match to the project tempo (TEMPO-02): a Session audio clip's tempo is detected (ClipTempo.h), and the clip is
+// time-stretched with its pitch kept (TempoWarp.h) to the project tempo, saved as a WAV in `folder` and placed in the
+// next empty cell of its track as one Undo step; the original stays. Of the detected tempo's half, itself and double,
+// the one nearest the project tempo is taken (a steady beat fits all three). A loop fitted to whole bars comes out
+// exactly that many bars long at the project tempo. Message thread: at most a minute of decoded audio.
+struct TempoMatchResult { Result result; int scene{-1}; juce::File file; double heard{}; int bars{}; };
+inline TempoMatchResult matchClipToTempo(ProjectController& controller, int track, int scene, const juce::File& folder) {
+    TempoMatchResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Tempo matching needs the clip's audio decoded in memory.");
+    const double seconds = static_cast<double>(clip.audio->frames) / clip.audio->sampleRate;
+    if (seconds > 60.0) return refuse("Tempo matching reads at most one minute of audio.");
+    if (seconds < tempodetect::minSeconds) return refuse("That clip is too short to find a tempo (it needs at least " + juce::String(tempodetect::minSeconds, 0) + " seconds).");
+    const auto found = clip_tempo::estimate(*clip.audio);
+    if (!found) return refuse("No steady tempo was found in that clip.");
+    // The octave of the detected tempo nearest the project tempo; the fitted bars scale with it.
+    double heard = found->bpm, bars = found->bars;
+    while (heard > d.bpm * std::sqrt(2.0)) { heard *= 0.5; bars *= 0.5; }
+    while (heard < d.bpm / std::sqrt(2.0)) { heard *= 2.0; bars *= 2.0; }
+    out.heard = heard;
+    out.bars = bars >= 1.0 && std::abs(bars - std::round(bars)) < 1e-9 ? static_cast<int>(std::round(bars)) : 0;
+    double ratio = heard / d.bpm;
+    if (out.bars > 0) ratio = out.bars * 240.0 / d.bpm * clip.audio->sampleRate / static_cast<double>(clip.audio->frames);
+    if (std::abs(ratio - 1.0) < 0.002) return refuse("That clip is already at the project tempo (" + juce::String(heard, 1) + " BPM).");
+    if (ratio < 0.5 || ratio > 2.0) return refuse("That clip is too far from the project tempo to match.");
+    out.scene = nextEmptyCell(d, track, scene);
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the matched clip. Add a scene first.");
+    const int target = out.scene;
     const std::atomic<bool> never{false};
-    juce::String writeError;
-    if (!writeClipWav(out.file, *corrected, never, writeError)) return refuse(writeError);
-    const auto plan = controller.prepareAudioImport(out.file, track, out.scene, true);
-    if (!plan) return refuse("That Session cell cannot take audio right now.");
-    const auto prepared = std::make_shared<const session_audio_import::Prepared>(session_audio_import::Prepared{*plan, {corrected, {}}});
-    out.result = CommandEngine(controller).batch({ImportClipAudio{prepared}}, "Pitch-correct audio");
-    if (!out.result.ok) out.scene = -1;
+    auto warped = warpTempo(*clip.audio, ratio, never);
+    if (warped && out.bars > 0) {   // exactly the bars: ceil() in the render may add a frame
+        const auto exact = static_cast<std::size_t>(std::llround(out.bars * 240.0 / d.bpm * clip.audio->sampleRate));
+        if (exact > 0 && exact < warped->frames) {
+            warped->frames = exact; warped->left.resize(exact);
+            if (warped->channels == 2) warped->right.resize(exact);
+            warped->buildWaveform();
+        }
+    }
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " at " + juce::String(d.bpm) + " BPM",
+                                         std::move(warped), "Match clip to tempo");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
     return out;
 }
 

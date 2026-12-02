@@ -68,5 +68,31 @@ static void clipTempoChecks() {
     require(c.undo() && c.document().bpm == before, "one Undo restores the tempo");
     require(!cmd::tempoFromClip(c, 0, 1).result.ok && c.document().bpm == before, "a clip under three seconds is refused");
     require(!cmd::tempoFromClip(c, 0, 2).result.ok, "a MIDI clip has no audio");
+    // Match to the project tempo: the loop at 104 BPM is stretched to four bars at 120 (exactly 8 s), in the next empty
+    // cell, as one Undo step; the 87 BPM loop (heard as 174 over eight bars) comes out as four bars at 120 too.
+    {
+        const auto matchFolder = folder.getChildFile("alien-tempo-match-test");
+        matchFolder.deleteRecursively();
+        commands.execute(cmd::SetTempo{120});
+        require(c.document().bpm == 120, "the project at 120");
+        require(cmd::installDecodedAudio(c, folder.getChildFile("tempo-slow-test.wav"), 1, 0, beatClip(87.0, 4)).ok, "a loop at 87 BPM in track 2");
+        c.markAsNewBaseline();
+        const auto made = cmd::matchClipToTempo(c, 0, 0, matchFolder);
+        const auto& d = c.document();
+        require(made.result.ok && made.result.changed && made.scene == 3 && made.bars == 4 && std::abs(made.heard - 104.0) < 0.05 && c.undoLabel() == "Match clip to tempo",
+                "the 104 BPM loop is matched into the next empty cell, as one Undo step");
+        const auto copy = d.clip(0, 3).audio;
+        require(copy && copy->frames == 352800 && made.file.existsAsFile() && made.file.getParentDirectory() == matchFolder, "exactly four bars at 120, saved as a WAV");
+        const auto heard = alien::clip_tempo::estimate(*copy);
+        require(heard && std::abs(heard->bpm - 120.0) < 0.05, "the copy plays at 120 BPM");
+        require(c.undo() && !d.cellClip(0, 3), "one Undo removes the copy");
+        const auto slow = cmd::matchClipToTempo(c, 1, 0, matchFolder);
+        require(slow.result.ok && std::abs(slow.heard - 87.0) < 0.05 && slow.bars == 4 && d.clip(1, slow.scene).audio->frames == 352800,
+                "the double-tempo reading is halved toward the project tempo: four bars at 120");
+        require(commands.execute(cmd::SetTempo{104}).changed, "the project at 104");
+        require(!cmd::matchClipToTempo(c, 0, 0, matchFolder).result.ok, "a clip already at the project tempo is refused");
+        require(!cmd::matchClipToTempo(c, 0, 1, matchFolder).result.ok, "a short clip is refused");
+        matchFolder.deleteRecursively();
+    }
     std::cout << "PASS: tempo from a clip" << std::endl;
 }
