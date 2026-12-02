@@ -314,7 +314,7 @@ public:
                   synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
                   cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, starterBase = 50000 };
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
-    static constexpr int cmdResynth = resynthBase, resynthMeasure = resynthBase + 100;
+    static constexpr int cmdResynth = resynthBase, cmdClearResynth = resynthBase + 1, resynthMeasure = resynthBase + 100;
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
                          granularDensity = granularBase + 300, granularSpray = granularBase + 400, granularPreset = granularBase + 500;
@@ -423,6 +423,7 @@ public:
                 measure.addItem(resynthMeasure + static_cast<int>(i), juce::String(juce::roundToInt(granularPositions[i] * 100.0f)) + "%", canGrain,
                                 rs.measured() && rs.position() == granularPositions[i]);
             resynth.addSubMenu("Measure at", measure, canGrain);
+            resynth.addItem(cmdClearResynth, "Clear measurement", canGrain && rs.measured());
             menu.addSubMenu("Resynthesis", resynth, canGrain, nullptr, rs.on);
         }
         // Layer (T2-02): this channel's notes play the ticked channels together instead of a sound of its own.
@@ -556,6 +557,13 @@ public:
                 else members.insert(std::upper_bound(members.begin(), members.end(), c), c);
             } else members.clear();
             if (runCommands({command::SetRackChannelLayers{row, std::move(members)}}, "Change layer")) changed();
+            return;
+        }
+        if (id == cmdClearResynth) {
+            const auto index = static_cast<std::size_t>(row);
+            const auto& channel = project().channels[index];
+            if (project().info[index].isFile() && !channel.isInstrument() && channel.resynthesis.measured()
+                && runCommands({command::SetRackChannelResynthesis{row}}, "Clear resynthesis measurement")) changed();
             return;
         }
         if (id == cmdResynth) {
