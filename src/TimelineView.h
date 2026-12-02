@@ -3492,7 +3492,8 @@ private:
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sectionsButton), std::move(done));
     }
 
-    enum ExportId { exportSong = 1, exportLoop, exportStems, exportLoopStems, exportSectionBase };
+    enum ExportId { exportSong = 1, exportLoop, exportStems, exportLoopStems, exportSectionBase,
+                    exportSectionStemsBase = exportSectionBase + static_cast<int>(timeline::maxSections) };
     void showExportMenu() {
         const auto& document = controller.document();
         const auto& t = document.timeline;
@@ -3505,32 +3506,38 @@ private:
         menu.addItem(exportSong, "Whole song (" + juce::String(t.lengthBars) + " bars)", t.hasRegions());
         menu.addItem(exportLoop, "Loop range (bars " + juce::String(t.meterMap().barAt(static_cast<double>(t.loopStart)).index + 1) + " to "
                      + juce::String(t.meterMap().barsCovering(t.loopEnd)) + ")", t.hasRegions());
+        juce::PopupMenu sectionStems;
         if (!t.sections.empty()) {
             juce::PopupMenu sections;
             const auto meter = t.meterMap();
             for (std::size_t i = 0; i < t.sections.size(); ++i) {
                 const auto& section = t.sections[i];
                 const auto bar = meter.barAt(static_cast<double>(section.start)).index + 1;
-                sections.addItem(exportSectionBase + static_cast<int>(i),
-                    juce::String::fromUTF8(section.name.c_str()) + " (bar " + juce::String(bar) + ")", hasClips(t, section));
+                const auto label = juce::String::fromUTF8(section.name.c_str()) + " (bar " + juce::String(bar) + ")";
+                const auto enabled = hasClips(t, section);
+                sections.addItem(exportSectionBase + static_cast<int>(i), label, enabled);
+                sectionStems.addItem(exportSectionStemsBase + static_cast<int>(i), label, enabled);
             }
             menu.addSubMenu("Song section", sections);
         }
         menu.addSeparator();
         menu.addItem(exportStems, "Track and return stems - whole song", t.hasRegions());
         menu.addItem(exportLoopStems, "Track and return stems - loop range", t.hasRegions());
+        if (!t.sections.empty()) menu.addSubMenu("Track and return stems - Song section", sectionStems);
         juce::Component::SafePointer<TimelineView> safe(this);
         std::function<void(int)> done = [safe, scope = document.identityScope, sections = t.sections, hasClips](int id) {
             if (safe == nullptr || id == 0) return;
             const auto& current = safe->controller.document();
             const auto& tl = current.timeline;
             if (id >= exportSectionBase) {
-                const auto index = static_cast<std::size_t>(id - exportSectionBase);
-                if (current.identityScope != scope || index >= sections.size() || !safe->onExport) return;
+                const bool stems = id >= exportSectionStemsBase;
+                const auto index = static_cast<std::size_t>(id - (stems ? exportSectionStemsBase : exportSectionBase));
+                const auto& callback = stems ? safe->onExportStems : safe->onExport;
+                if (current.identityScope != scope || index >= sections.size() || !callback) return;
                 const auto& expected = sections[index];
                 const auto* section = tl.findSection(expected.id);
                 if (section != nullptr && *section == expected && hasClips(tl, *section))
-                    safe->onExport(section->start, section->end);
+                    callback(section->start, section->end);
                 return;
             }
             if (id == exportStems || id == exportLoopStems) {
