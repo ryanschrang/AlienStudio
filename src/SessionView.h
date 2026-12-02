@@ -307,7 +307,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -374,6 +374,8 @@ public:
             menu.addItem(drumsToMidi, "Drums to MIDI (kick, snare, hi-hat) in the next empty cell", canEdit && sourceClip.audio != nullptr);
         if (sourceClip.isAudioClip())
             menu.addItem(chordsToMidi, "Chords to MIDI in the next empty cell", canEdit && sourceClip.audio != nullptr);
+        if (sourceClip.isAudioClip())   // TEMPO-02
+            menu.addItem(tempoFromClip, "Set the project tempo from this clip (detect)", canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
         if (sourceClip.isAudioClip())   // PITCH-01
             menu.addItem(pitchCorrect, d.musicalScale.defined ? "Pitch-correct to the project scale (new clip in the next empty cell)"
                                                              : "Pitch-correct to the project scale (set a project scale first)",
@@ -397,7 +399,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis;
-            if (moving || choice == loopAudio || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == loopAudio || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -454,6 +456,17 @@ public:
                                                          + juce::String(made.scene + 1) + (made.truncated ? " (the first 16 bars)." : ".") + " One Undo removes the clip."
                                                      : made.result.error, {});
                 if (made.result.changed) safe->structureChanged(false);
+                return;
+            }
+            if (choice == tempoFromClip) {
+                const auto found = command::tempoFromClip(c, track, scene);
+                if (!found.result.ok) { safe->setImportStatus(found.result.error, {}); return; }
+                const auto& t = *found.tempo;
+                const auto heard = "Heard " + juce::String(t.detected, 1) + " BPM" + (t.bars > 0 ? ", a " + juce::String(t.bars) + "-bar loop" + " at " + juce::String(t.bpm, 2) : juce::String{});
+                safe->setImportStatus(heard + (found.result.changed ? ". Project tempo set to " + juce::String(found.bpm) + " BPM; one Undo restores it."
+                                                                    : ". The project is already at " + juce::String(found.bpm) + " BPM.")
+                                          + " It can be off by half or double, so check by ear.", {});
+                if (found.result.changed) safe->structureChanged(false);
                 return;
             }
             if (choice == pitchCorrect) {
