@@ -6,14 +6,18 @@
 #include "Tuning.h"
 
 namespace alien {
-enum class Waveform { sine, saw, square };
+enum class Waveform { sine, saw, square, fm };
 struct Patch {
     Waveform waveform;
     double attack, decay, sustain, release, cutoff;
+    // INST-04 two-operator FM (Waveform::fm): a sine modulator at `fmRatio` times the note's frequency bends the sine
+    // carrier's phase by up to `fmIndex` radians, scaled by velocity. The depth falls to a third over `fmDecay` seconds,
+    // so a note starts bright and mellows. Unused by the other waveforms.
+    double fmRatio{1.0}, fmIndex{0.0}, fmDecay{1.0};
 };
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 12> presets{{
+inline constexpr std::array<Patch, 15> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -26,12 +30,17 @@ inline constexpr std::array<Patch, 12> presets{{
     {Waveform::square,   0.01,   0.10,  0.65,   0.15,   4200.0}, // Square Lead
     {Waveform::square,   0.005,  0.05,  1.00,   0.06,   2600.0}, // Organ
     {Waveform::sine,     0.003,  0.90,  0.25,   0.60,   7000.0}, // Electric Keys
-    {Waveform::sine,     0.001,  1.40,  0.00,   1.20,   9000.0}  // Bell
+    {Waveform::sine,     0.001,  1.40,  0.00,   1.20,   9000.0}, // Bell
+    // INST-04 FM          attack  decay  sustain release cutoff   ratio index decay
+    {Waveform::fm,       0.002,  1.20,  0.30,   0.50,   9000.0,  1.0,  3.5,  0.8},  // FM Electric Piano
+    {Waveform::fm,       0.001,  2.50,  0.00,   1.20,   12000.0, 3.5,  6.0,  2.0},  // FM Bell
+    {Waveform::fm,       0.002,  0.30,  0.60,   0.10,   3000.0,  1.0,  4.0,  0.15}  // FM Bass
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
     "Lead (saw)", "Bass (square)", "Pluck (sine)", "Sub Bass", "Acid Bass", "Soft Pad",
-    "Strings", "Brass", "Square Lead", "Organ", "Electric Keys", "Bell"
+    "Strings", "Brass", "Square Lead", "Organ", "Electric Keys", "Bell",
+    "FM Electric Piano", "FM Bell", "FM Bass"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -97,6 +106,9 @@ public:
         p.attack = seconds(p.attack); p.decay = seconds(p.decay); p.release = seconds(p.release);
         p.sustain = std::isfinite(p.sustain) ? std::clamp(p.sustain, 0.0, 1.0) : 0.0;
         p.cutoff = std::isfinite(p.cutoff) ? std::clamp(p.cutoff, 20.0, sampleRate * 0.45) : 1000;
+        p.fmRatio = std::isfinite(p.fmRatio) ? std::clamp(p.fmRatio, 0.25, 16.0) : 1.0;
+        p.fmIndex = std::isfinite(p.fmIndex) ? std::clamp(p.fmIndex, 0.0, 20.0) : 0.0;
+        p.fmDecay = std::isfinite(p.fmDecay) ? std::clamp(p.fmDecay, 0.01, 10.0) : 1.0;
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -118,6 +130,11 @@ public:
         const double hz = tuning != nullptr ? tuning->frequency(note) : 440.0 * std::exp2((note - 69) / 12.0);
         chosen->increment = std::min(0.45, hz / sampleRate);
         chosen->waveform = patch.waveform;
+        if (patch.waveform == Waveform::fm) {   // INST-04
+            chosen->fmRatio = patch.fmRatio;
+            chosen->fmDepth = patch.fmIndex * (0.4 + 0.6 * static_cast<double>(chosen->velocity));
+            chosen->fmFade = std::exp(-1.0 / (patch.fmDecay * sampleRate));   // e^-1 after fmDecay seconds
+        }
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->envelope.start(patch, sampleRate);
     }
@@ -166,6 +183,11 @@ public:
                 increment=std::min(0.45,v.increment*std::exp2((pitchSemitones[index]+vibrato)/12.0));
             }
             double value = std::sin(6.283185307179586 * v.phase);
+            if (v.waveform == Waveform::fm) {   // INST-04: the modulator follows the note's pitch, bends included
+                value = std::sin(6.283185307179586 * v.phase + v.fmDepth * std::sin(6.283185307179586 * v.modulatorPhase));
+                v.modulatorPhase += increment * v.fmRatio; v.modulatorPhase -= std::floor(v.modulatorPhase);
+                v.fmDepth *= v.fmFade;
+            }
             if (v.waveform == Waveform::saw) value = 2 * v.phase - 1 - blep(v.phase, increment);
             if (v.waveform == Waveform::square) {
                 value = (v.phase < 0.5 ? 1.0 : -1.0) + blep(v.phase, increment)
@@ -199,6 +221,7 @@ private:
     struct Voice {
         int note{-1}, channel{}; std::uint64_t age{};
         double phase{}, increment{}, filtered{}, filterCoefficient{};
+        double modulatorPhase{}, fmRatio{1.0}, fmDepth{}, fmFade{1.0};   // INST-04
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
     };
