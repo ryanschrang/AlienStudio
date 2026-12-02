@@ -112,7 +112,16 @@ public:
     static constexpr std::size_t pendingBytesPerChannel() noexcept { return sizeof(PendingChunk); }
 
     // MIDI-09: built-in synth channels take their notes' pitches from `table` (see SynthEngine::setTuning).
-    void setTuning(const TuningTable* table) noexcept { for (auto& synth : *synthStorage) synth.setTuning(table); }
+    // Sampled channels (MIDI-09 part 2) move by the tuning's interval from the sample's root key.
+    void setTuning(const TuningTable* table) noexcept { tuning = table; for (auto& synth : *synthStorage) synth.setTuning(table); }
+    // How much faster than its root a sample plays for the key `semitones` above `root`: the tuning's interval between
+    // the two keys, so the root key itself (a slice, a zone's root, an unpitched step on middle C) never changes.
+    double pitchRatio(int root, int semitones) const noexcept {
+        if (semitones == 0) return 1.0;
+        const int key = root + semitones;
+        if (tuning == nullptr || root < 0 || root > 127 || key < 0 || key > 127) return std::exp2(semitones / 12.0);
+        return tuning->frequency(key) / tuning->frequency(root);
+    }
     void prepare(double rate) noexcept {
         sampleRate = std::isfinite(rate) && rate > 0.0 ? rate : 44100.0;
         smoothing = 1.0f - static_cast<float>(std::exp(-static_cast<double>(controlInterval) / (0.005 * sampleRate)));
@@ -210,9 +219,9 @@ public:
             return;
         }
         if (clip == nullptr && !settings.isInstrument()) return;
-        int semitones = note - stepPitchBaseNote;
-        if (clip != nullptr && clip->keyZones && !settings.resynthesis.on) { clip = zoneFor(*clip, semitones); if (clip == nullptr) return; }
-        auto* voice = start(settings, channel, clip, std::clamp(velocity, 0.0f, 1.0f), 0.0f, semitones, true);
+        int semitones = note - stepPitchBaseNote, root = stepPitchBaseNote;
+        if (clip != nullptr && clip->keyZones && !settings.resynthesis.on) { clip = zoneFor(*clip, semitones, root); if (clip == nullptr) return; }
+        auto* voice = start(settings, channel, clip, std::clamp(velocity, 0.0f, 1.0f), 0.0f, semitones, true, -1, root);
         // Clicking a channel name must not leave a sustaining instrument held.
         if (voice != nullptr && (voice->synthPreset >= 0 || voice->plugin || voice->granular || voice->resynth) && !held) voice->gateLeft = static_cast<std::int64_t>(sampleRate * 0.5) + 1;
     }
@@ -550,8 +559,9 @@ private:
         }
         const SessionAudioClip* clip = clips[static_cast<std::size_t>(c)].load(std::memory_order_relaxed);
         if (clip == nullptr && !snap.channels[static_cast<std::size_t>(c)].isInstrument()) return;
-        if (clip != nullptr && clip->keyZones && !snap.channels[static_cast<std::size_t>(c)].resynthesis.on) { clip = zoneFor(*clip, pitch); if (clip == nullptr) return; }
-        Voice* started = start(snap.channels[static_cast<std::size_t>(c)], c, clip, velocity, stepPan, pitch, false, instance);
+        int root = stepPitchBaseNote;
+        if (clip != nullptr && clip->keyZones && !snap.channels[static_cast<std::size_t>(c)].resynthesis.on) { clip = zoneFor(*clip, pitch, root); if (clip == nullptr) return; }
+        Voice* started = start(snap.channels[static_cast<std::size_t>(c)], c, clip, velocity, stepPan, pitch, false, instance, root);
         if (started == nullptr) return;
         Voice& v = *started;
         v.gateLeft = (v.synthPreset >= 0 || v.plugin || v.granular || v.resynth) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate; v.pattern = pattern; v.sequence = sequence; v.instance = instance;
@@ -560,16 +570,16 @@ private:
 
     // A key-mapped sample (T2-01) plays the zone holding the note, pitched from the zone's root. A note on no zone is
     // silent. `semitones` comes back as the offset from that root.
-    static const SessionAudioClip* zoneFor(const SessionAudioClip& map, int& semitones) noexcept {
+    static const SessionAudioClip* zoneFor(const SessionAudioClip& map, int& semitones, int& root) noexcept {
         const int note = stepPitchBaseNote + semitones;
         for (const auto& zone : *map.keyZones)
-            if (note >= zone.low && note <= zone.high) { semitones = note - zone.root; return zone.clip.get(); }
+            if (note >= zone.low && note <= zone.high) { semitones = note - zone.root; root = zone.root; return zone.clip.get(); }
         return nullptr;
     }
 
     // Null when a plugin note has no room in this block's list (see maxMidiNotes); nothing changes then.
     Voice* start(const Channel& channel, int index, const SessionAudioClip* clip, float velocity, float stepPan, int semitones,
-                 bool preview = false, int instance = -1) noexcept {
+                 bool preview = false, int instance = -1, int root = stepPitchBaseNote) noexcept {
         // Room for this note-on and its note-off, beside the note-off already owed to every plugin voice playing.
         if (channel.plugin && midiCount + pluginHeld + 2 > maxMidiNotes) {
             dropped.store(dropped.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
@@ -600,7 +610,7 @@ private:
             synth.setPatch(alien::presets[static_cast<std::size_t>(std::clamp(chosen->synthPreset, 0, alien::presetCount - 1))]);
             synth.noteOn(chosen->note, 1.0f); // Velocity is applied once, by the rack's stereo gains.
         } else {
-            chosen->rate = clip->sampleRate / sampleRate * (semitones == 0 ? 1.0 : std::exp2(semitones / 12.0));
+            chosen->rate = clip->sampleRate / sampleRate * pitchRatio(root, semitones);
             if (const auto& g = channel.granular; g.on && clip->frames > 0) {
                 // Grains of `grainMs`, `density` a second; their windows overlap by length / spacing on average, and
                 // the gain keeps that sum near one grain's level.
@@ -616,7 +626,7 @@ private:
             } else if (const auto& rs = channel.resynthesis; rs.on && rs.measured()) {
                 // The measured harmonics, from the note's pitch; any at or above 0.45 of the output rate are left out.
                 chosen->resynth = true;
-                const double fundamental = static_cast<double>(rs.fundamental()) * (semitones == 0 ? 1.0 : std::exp2(semitones / 12.0));
+                const double fundamental = static_cast<double>(rs.fundamental()) * pitchRatio(root, semitones);
                 for (int k = 0; k < Resynthesis::maxPartials; ++k) {
                     const double frequency = fundamental * (k + 1);
                     if (frequency >= 0.45 * sampleRate) break;
@@ -765,6 +775,7 @@ private:
     // Independent one-note engines keep same-pitch overlaps and releases separate.
     // The shared rack voice pool still limits the total to 64 voices, not 64x16.
     std::unique_ptr<std::array<SynthEngine, voiceCount>> synthStorage = std::make_unique<std::array<SynthEngine, voiceCount>>();
+    const TuningTable* tuning{};   // MIDI-09: owned by the ToneEngine; null is the standard tuning
     std::unique_ptr<std::array<MidiNote, maxMidiNotes>> midiStorage = std::make_unique<std::array<MidiNote, maxMidiNotes>>();
     int midiCount{}, midiSample{};
     int pluginHeld{};   // plugin voices playing: each still owes a note-off (D9)

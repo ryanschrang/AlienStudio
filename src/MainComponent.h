@@ -499,7 +499,7 @@ private:
         if (!result.ok) statusBar.setProjectStatus("The tuning was not changed: " + result.error, {});
         else statusBar.setProjectStatus(tuning.standard() ? juce::String("Tuning: standard 12-tone equal.")
             : "Tuning: " + juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())) + " (" + juce::String(static_cast<int>(tuning.cents.size()))
-              + " notes per period, middle C unchanged). The built-in synths play it; samples and plugins do not.", {});
+              + " notes per period, middle C unchanged). The built-in synths and Channel Rack samples play it; plugins, drum pads and audio clips do not.", {});
     }
     void loadTuningFile() {
         tuningChooser = std::make_unique<juce::FileChooser>("Load a Scala tuning", juce::File{}, "*.scl");

@@ -997,7 +997,8 @@ degrees above middle C (which keeps its standard pitch), rising, the last being 
 An empty list is the standard 12-tone equal tuning (its name is dropped), and a tuning with no name is called
 "Custom tuning". The top bar's recording options menu (Tuning) runs it under "Set tuning" for the built-in tunings and
 Scala `.scl` files. More than 128 degrees, degrees that do not rise, a period past eight octaves, a name over 200
-characters and a change during a take are refused. Samples and plugin instruments are not retuned.
+characters and a change during a take are refused. Channel Rack samples move by the tuning's interval from their root
+key (so a sample's root key sounds as recorded); drum pads, audio clips and plugin instruments are not retuned.
 
 `SetRecordSettings {metronome, metronomeVolume, countInBars, latencyOffsetMs, replace, audioLatencyOffsetMs, punch}`
 replaces the recording options as a whole. The top bar's metronome button, the Transport menu's Metronome item and the
