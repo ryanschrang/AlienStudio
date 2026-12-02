@@ -47,4 +47,24 @@ inline std::optional<Estimate> estimate(const SessionAudioClip& clip) try {
     return Estimate{bpm, found->bpm, found->confidence, bars};
 } catch (const std::bad_alloc&) { return {}; }
 
+// TEMPO-02 detection on import: hears a decoded Session clip of 3 s or more once, on the worker that decoded it, before
+// the clip is published, and keeps the reading on the clip. Streamed and key-mapped clips are left alone.
+inline void analyse(SessionAudioClip& clip) {
+    if (clip.streamed() || clip.keyZones || clip.frames == 0 || !(clip.sampleRate >= 1000.0)) return;
+    if (static_cast<double>(clip.frames) / clip.sampleRate < tempodetect::minSeconds) return;
+    if (const auto found = estimate(clip)) {
+        clip.detectedBpm = found->bpm; clip.heardBpm = found->detected; clip.tempoConfidence = found->confidence; clip.tempoBars = found->bars;
+    }
+}
+// The reading taken on import, when there is one.
+inline std::optional<Estimate> known(const SessionAudioClip& clip) noexcept {
+    if (!(clip.detectedBpm > 0.0)) return {};
+    return Estimate{clip.detectedBpm, clip.heardBpm, clip.tempoConfidence, clip.tempoBars};
+}
+// The reading taken on import, or a fresh one (message thread: at most the first minute is read).
+inline std::optional<Estimate> knownOrEstimate(const SessionAudioClip& clip) {
+    if (auto found = known(clip)) return found;
+    return estimate(clip);
+}
+
 } // namespace alien::clip_tempo

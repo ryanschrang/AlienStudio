@@ -2808,7 +2808,7 @@ inline TempoMatchResult matchClipToTempo(ProjectController& controller, int trac
     const double seconds = static_cast<double>(clip.audio->frames) / clip.audio->sampleRate;
     if (seconds > 60.0) return refuse("Tempo matching reads at most one minute of audio.");
     if (seconds < tempodetect::minSeconds) return refuse("That clip is too short to find a tempo (it needs at least " + juce::String(tempodetect::minSeconds, 0) + " seconds).");
-    const auto found = clip_tempo::estimate(*clip.audio);
+    const auto found = clip_tempo::knownOrEstimate(*clip.audio);
     if (!found) return refuse("No steady tempo was found in that clip.");
     // The octave of the detected tempo nearest the project tempo; the fitted bars scale with it.
     double heard = found->bpm, bars = found->bars;
@@ -2854,7 +2854,7 @@ inline ClipTempoResult tempoFromClip(ProjectController& controller, int track, i
     if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Tempo detection needs the clip's audio decoded in memory.");
     if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate < tempodetect::minSeconds)
         return refuse("That clip is too short to find a tempo (it needs at least " + juce::String(tempodetect::minSeconds, 0) + " seconds).");
-    out.tempo = clip_tempo::estimate(*clip.audio);
+    out.tempo = clip_tempo::knownOrEstimate(*clip.audio);   // heard on import when it could be
     if (!out.tempo) return refuse("No steady tempo was found in that clip. The project tempo is unchanged.");
     out.bpm = juce::jlimit(static_cast<int>(timeline::minTempo), static_cast<int>(timeline::maxTempo), juce::roundToInt(out.tempo->bpm));
     if (out.bpm == d.bpm) { out.result.ok = true; return out; }

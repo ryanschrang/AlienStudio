@@ -721,6 +721,7 @@ int main() {
     audioToMidiChecks();
     pitchCorrectClipChecks();
     clipTempoChecks();
+    clipTempoOnImportChecks();
     audioLoopRecordingChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();
