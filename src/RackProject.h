@@ -133,6 +133,13 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
                 steps.add(juce::var(cell));
             }
         pattern->setProperty("steps", juce::var(steps));
+        // PROD-04 (format 51): [channel, steps] for each row with a loop length of its own.
+        juce::Array<juce::var> rowLengths;
+        for (int c = 0; c < project.channelCount; ++c)
+            if (const int own = source.rowLengths[static_cast<std::size_t>(c)]; own != 0) {
+                juce::Array<juce::var> pair; pair.add(c); pair.add(own); rowLengths.add(juce::var(pair));
+            }
+        if (!rowLengths.isEmpty()) pattern->setProperty("rowLengths", juce::var(rowLengths));
         juce::Array<juce::var> noteRows;
         for (int c = 0; c < project.channelCount; ++c) {
             const auto& sequence = source.notes[static_cast<std::size_t>(c)];
@@ -367,6 +374,20 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
                 if (!sequence->valid()) return fail("Duplicate or invalid rack note IDs.");
                 built->notes[static_cast<std::size_t>(c)] = std::move(sequence);
                 built->noteRevisions[static_cast<std::size_t>(c)] = nextNoteRevision();
+            }
+        }
+        if (pattern->hasProperty("rowLengths")) {   // PROD-04 (format 51)
+            const auto lengthsValue = pattern->getProperty("rowLengths");
+            const auto* lengths = lengthsValue.getArray();
+            if (!lengths || lengths->size() > parsed.channelCount) return fail("Invalid rack row lengths.");
+            for (const auto& item : *lengths) {
+                const auto* pair = item.getArray();
+                int c = 0, own = 0;
+                if (!pair || pair->size() != 2 || !detail::integerIn((*pair)[0], 0, parsed.channelCount - 1, c)
+                    || !detail::integerIn((*pair)[1], 1, length - 1, own) || built->rowLengths[static_cast<std::size_t>(c)] != 0
+                    || built->notes[static_cast<std::size_t>(c)])
+                    return fail("Invalid or duplicate rack row length.");
+                built->rowLengths[static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(own);
             }
         }
         parsed.patterns[static_cast<std::size_t>(p)] = std::move(built);

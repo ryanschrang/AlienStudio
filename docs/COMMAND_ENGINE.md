@@ -566,7 +566,7 @@ under its key. A refusal now shows as a message, except during a knob gesture.
 `SetRackStep {pattern, channel, step, on}`, `SetRackStepValue {pattern, channel, step, field, value}`,
 `FillRackSteps {pattern, channel, every}`, `RotateRackSteps {pattern, channel, distance}`,
 `ReverseRackSteps {pattern, channel}`, `RepeatRackSteps {pattern, channel, period}`,
-`ClearRackSteps {pattern, channel}`, `SetRackPatternLength {pattern, length}`, `SetRackSwing {amount}`,
+`ClearRackSteps {pattern, channel}`, `SetRackPatternLength {pattern, length}`, `SetRackRowLength {pattern, channel, length}` (a step row's own loop length; 0 follows the pattern), `SetRackSwing {amount}`,
 `CloneRackPattern {pattern}`, `ClearRackPattern {pattern}`, `RenameRackPattern {pattern, name}` and
 `DeleteRackPattern {pattern}` share a pure reducer in `RackPatternCommands.h`. Each names its pattern, so
 it does not depend on which one is shown. `field` is velocity, pan, pitch, probability, gate, nudge or

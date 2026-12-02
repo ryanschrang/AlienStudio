@@ -1138,7 +1138,25 @@ static void pluginNoteRoomTests() {
           "stopping ends every plugin note that was playing");
 }
 
+// PROD-04: a row of 3 steps in a 16-step pattern plays steps 0, 3, 6, 9, 12, 15, then starts again with the pattern;
+// a step past its length is kept but not played.
+static void rowLengthPlayback() {
+    Rig rig; rig.setClip(0, dc(10)); rig.on(0, 0); rig.on(0, 5);
+    check(rig.project.setRowLength(0, 0, 3), "row length fixture");
+    rig.run(720 * 32, true, 1000.0);
+    const auto hits = onsets(rig.master());
+    std::vector<std::size_t> expected;
+    for (int bar = 0; bar < 2; ++bar) for (int s = 0; s < 16; s += 3) expected.push_back(static_cast<std::size_t>((bar * 16 + s) * 720));
+    bool same = hits.size() == expected.size();
+    for (std::size_t i = 0; same && i < hits.size(); ++i) same = hits[i] - hits[0] == expected[i];
+    check(same, "a three-step row repeats every three steps and restarts with the pattern (" + std::to_string(hits.size()) + " hits)");
+    Rig whole; whole.setClip(0, dc(10)); whole.on(0, 0); whole.on(0, 5);
+    whole.run(720 * 32, true, 1000.0);
+    check(onsets(whole.master()).size() == 4u, "without a row length the same steps play twice a bar");
+}
+
 int main() {
+    rowLengthPlayback();
     pluginNoteRoomTests();
     pendingQueueTests();
     synthChannels();

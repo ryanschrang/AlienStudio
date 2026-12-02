@@ -77,6 +77,7 @@ struct NoteLane {
 struct StepLane {
     std::array<rack::Step, rack::maxSteps> steps{};
     std::shared_ptr<const PianoRollPattern> notes;
+    std::uint8_t rowLength{};   // PROD-04: the row's own loop length, 0 for the whole pattern
 };
 // Recorded or imported audio. Where in the file a use starts is a placement property, not content.
 struct AudioLane {
@@ -106,6 +107,7 @@ struct PatternData {
                 const auto steps = lengthTicks / PianoRollPattern::ticksPerStep;
                 if (lengthTicks % PianoRollPattern::ticksPerStep != 0 || !rack::validLength(static_cast<int>(steps))) return false;
                 for (const auto& step : s->steps) if (!step.valid()) return false;
+                if (s->rowLength > rack::maxSteps || (s->rowLength != 0 && s->notes)) return false;
                 if (s->notes && (!s->notes->valid() || s->notes->loopSteps != steps)) return false;
             } else if (!std::get<AudioLane>(lane.content).media) return false;
         }

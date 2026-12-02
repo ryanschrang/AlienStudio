@@ -201,3 +201,32 @@ static void rackPatternCommandChecks() {
              {"RenameRackPattern", "{\"pattern\":0}"}, {"DeleteRackPattern", "{\"pattern\":\"0\"}"}})
         require(!cmd::parse(commandName, juce::JSON::parse(json), error), "rack pattern parsing rejects missing, mistyped and extra arguments");
 }
+
+// PROD-04: SetRackRowLength is one Undo step, refused on a piano-roll row, and has a script form.
+static void rackRowLengthCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& d = c.document();
+    const auto before = d;
+    const cmd::SetRackRowLength row{0, 0, 3};
+    const auto set = commands.execute(row);
+    require(set.ok && set.changed && d.channelRack.rowLength(0, 0) == 3, "SetRackRowLength loops the row on three steps");
+    require(c.undo() && alien::sameContent(before, d) && d.channelRack.rowLength(0, 0) == 16, "one Undo restores the row");
+    require(c.redo() && d.channelRack.rowLength(0, 0) == 3, "Redo");
+    require(!commands.execute(cmd::SetRackRowLength{0, 0, alien::rack::maxSteps + 1}).ok, "a row longer than any pattern is refused");
+    require(!commands.execute(cmd::SetRackRowLength{0, 99, 4}).ok, "a missing channel is refused");
+    alien::PianoRollPattern notes; notes.loopSteps = 16; notes.add(60, 0, 1, 1.0f);
+    require(commands.execute(cmd::SetRackChannelNotes{0, 1, std::make_shared<const alien::PianoRollPattern>(notes)}).changed, "a piano-roll row");
+    const auto refused = commands.execute(cmd::SetRackRowLength{0, 1, 4});
+    require(!refused.ok && refused.error.contains("piano-roll"), "a piano-roll row follows the pattern");
+    // The row length survives the library round trip the document makes (Clone copies it).
+    require(commands.execute(cmd::CloneRackPattern{0}).changed && d.channelRack.rowLength(1, 0) == 3, "a cloned pattern keeps its row lengths");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{row}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{row}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetRackRowLength>(&*parsed) : nullptr;
+    require(back && back->pattern == 0 && back->channel == 0 && back->length == 3, "SetRackRowLength round-trips through its script form");
+    std::cout << "PASS: rack row lengths" << std::endl;
+}

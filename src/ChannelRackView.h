@@ -152,6 +152,15 @@ public:
     // ---- geometry (public so the graph editor and the tests share it) ------------
     const rack::Project& project() const noexcept { return controller.channelRack(); }
     int length() const { return project().pattern(project().selectedPattern).length; }
+    // PROD-04: the steps a row plays before it loops (the pattern's length unless the row has its own).
+    int rowLength(int row) const { return project().pattern(project().selectedPattern).rowLength(row); }
+    // The row lengths the menu offers below a pattern of `len` steps.
+    static std::vector<int> rowLengthChoices(int len) {
+        std::vector<int> out;
+        for (int n = 2; n < std::min(len, 17); ++n) out.push_back(n);
+        for (const int n : {24, 32, 48, 64, 96}) if (n < len) out.push_back(n);
+        return out;
+    }
     int nameWidth() const noexcept { return project().nameColumnWidth; }
     int nameRight() const noexcept { return nameLeft + nameWidth(); }
     int soloX() const noexcept { return nameRight() + soloAfterName; }
@@ -223,6 +232,7 @@ public:
 
     // ---- editing (the mouse handlers call these; tests may too) -------------------
     bool setStep(int row, int step, bool on, const juce::String& key) {
+        if (step >= rowLength(row)) return false;   // PROD-04: past the row's own length, the steps are not played
         return runCommands({command::SetRackStep{project().selectedPattern, row, step, on}}, on ? "Add steps" : "Remove steps", key);
     }
     // Commands as one undo step. A gesture's later steps stay quiet: one refusal is enough to say.
@@ -267,6 +277,7 @@ public:
     // "off" cell paints; right-button strokes always erase.
     void beginStroke(int row, int step, bool eraseOnly) {
         if (!project().validStep(project().selectedPattern, row, step) || step >= length()) return;
+        if (step >= rowLength(row) && !project().isNoteChannel(project().selectedPattern, row)) return;
         if (project().isNoteChannel(project().selectedPattern, row)) {
             focusChannel(row);
             if (onOpenPianoRoll) onOpenPianoRoll(row);
@@ -301,7 +312,7 @@ public:
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
                   synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
-                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, starterBase = 50000 };
+                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, starterBase = 50000 };
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
     static constexpr int cmdResynth = resynthBase, resynthMeasure = resynthBase + 100;
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
@@ -455,6 +466,14 @@ public:
         tools.addItem(cmdRepeat4, "Repeat first 4 steps"); tools.addItem(cmdRepeat8, "Repeat first 8 steps");
         tools.addItem(cmdRepeat16, "Repeat first 16 steps", length() > 16);
         menu.addSubMenu("Pattern tools", tools, stepsOnly);
+        {   // PROD-04: the row loops on its own length inside the pattern.
+            juce::PopupMenu lengths;
+            const int own = rowLength(row);
+            lengths.addItem(rowLengthBase, "Whole pattern (" + juce::String(length()) + " steps)", true, own == length());
+            for (const int n : rowLengthChoices(length())) lengths.addItem(rowLengthBase + n, juce::String(n) + " steps", true, own == n);
+            if (own < length() && own > 16 && own % 8 != 0) lengths.addItem(rowLengthBase + own, juce::String(own) + " steps", true, true);
+            menu.addSubMenu(own < length() ? "Row length: " + juce::String(own) + " steps" : juce::String("Row length"), lengths, stepsOnly);
+        }
         menu.addItem(cmdClearSteps, n > 1 ? "Clear notes and steps of " + juce::String(n) + " channels" : juce::String("Clear this channel (notes and steps)"));
         menu.addSeparator();
         menu.addItem(cmdMoveUp, "Move up", rows.front() > 0);
@@ -551,6 +570,12 @@ public:
                 safe->changed();
             });
             return;
+        }
+        if (id >= rowLengthBase && id <= rowLengthBase + rack::maxSteps) {   // PROD-04
+            const int steps = id - rowLengthBase;
+            runForRows(rows, steps == 0 ? "Row follows the pattern" : "Set row length", [steps, pattern = project().selectedPattern](int r) -> command::Command {
+                return command::SetRackRowLength{pattern, r, steps}; });
+            changed(); return;
         }
         if (id >= granularPreset && id < granularPreset + static_cast<int>(granularPresets.size())) {
             const auto index = static_cast<std::size_t>(row);
@@ -845,11 +870,18 @@ public:
                 if (sequence->count == 0) g.drawText("Piano roll (empty) - click to edit", bounds.withTrimmedLeft(headerWidth() + 8), juce::Justification::centredLeft);
                 continue;
             }
+            // PROD-04: a shorter row shows its loop again, faded, past its end; its own playhead wraps with it.
+            const int own = std::max(1, pattern.rowLength(row));
             for (int s = 0; s < len; ++s) {
                 const auto r = cellBounds(row, s);
                 if (r.getRight() < headerWidth() || r.getX() > getWidth()) continue;
-                paintCell(g, r.toFloat().withTrimmedLeft(s % 4 == 0 ? 3.5f : 1.5f).withTrimmedRight(1.5f).reduced(0.0f, 3.5f), pattern.steps[static_cast<std::size_t>(row)][static_cast<std::size_t>(s)],
-                          s, colour, audible, s == playhead);
+                paintCell(g, r.toFloat().withTrimmedLeft(s % 4 == 0 ? 3.5f : 1.5f).withTrimmedRight(1.5f).reduced(0.0f, 3.5f), pattern.steps[static_cast<std::size_t>(row)][static_cast<std::size_t>(s % own)],
+                          s, colour, audible, s < own && playhead >= 0 && playhead % own == s);
+                if (s >= own) { g.setColour(col::surface.withAlpha(0.62f)); g.fillRect(r); }
+            }
+            if (own < len) {
+                g.setColour(colour.withAlpha(0.9f));
+                g.fillRect(stepLeft(own) - 1, bounds.getY() + 3, 2, rh - 6);
             }
         }
         if (rows == 0) {

@@ -862,8 +862,35 @@ static void savedBindingPlayback() {
     require(file.deleteFile() && root.deleteFile(), "remove binding test files");
 }
 
+// PROD-04: row lengths are saved with their pattern (format 51); an older format cannot hold them.
+static void rowLengthPersistence() {
+    alien::SessionProjectData data;
+    data.channelRack.setStepOn(0, 0, 0, true);
+    require(data.channelRack.setRowLength(0, 0, 3) && data.channelRack.setRowLength(0, 2, 7), "row length fixture");
+    const auto json = alien::serializeSessionProject(data);
+    alien::SessionProjectData back;
+    juce::String error;
+    require(alien::parseSessionProject(json, back, error) && back.channelRack == data.channelRack
+            && back.channelRack.rowLength(0, 0) == 3 && back.channelRack.rowLength(0, 2) == 7 && back.channelRack.rowLength(0, 1) == 16,
+            "row lengths round-trip");
+    auto old = juce::JSON::parse(json);
+    old.getDynamicObject()->setProperty("version", 50);
+    alien::SessionProjectData older;
+    require(!alien::parseSessionProject(juce::JSON::toString(old), older, error) && error.contains("format 51"), "a format 50 file cannot hold row lengths");
+    alien::SessionProjectData plain;
+    require(!alien::serializeSessionProject(plain).contains("rowLengths"), "rows that follow the pattern write nothing");
+    auto bad = juce::JSON::parse(json);
+    auto* pattern = bad.getDynamicObject()->getProperty("channelRack").getDynamicObject()->getProperty("patterns")[0].getDynamicObject();
+    juce::Array<juce::var> pair; pair.add(0); pair.add(16);
+    juce::Array<juce::var> lengths; lengths.add(juce::var(pair));
+    pattern->setProperty("rowLengths", juce::var(lengths));
+    require(!alien::parseSessionProject(juce::JSON::toString(bad), older, error), "a row as long as its pattern is not a saved row length");
+    std::cout << "PASS: row lengths are saved" << std::endl;
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
+    rowLengthPersistence();
     synthExport();
     synthPersistence();
     melodicPersistence();
