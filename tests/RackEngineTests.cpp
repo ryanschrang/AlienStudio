@@ -1176,7 +1176,38 @@ static void rowRatePlayback() {
     check(fast.size() == 8u && fast[1] == 180, "at 4x the 16-step row plays four times a bar, a quarter step apart");
 }
 
+// PROD-04: a step with a trigger condition plays only on the passes it names; a certain step never draws.
+static void triggerConditionPlayback() {
+    constexpr std::size_t bar = 16 * 720;
+    auto hitsAt = [](int condition) {
+        Rig rig; rig.setClip(0, dc(10)); rig.on(0, 0);
+        rig.project.setStepField(0, 0, 0, StepField::condition, condition);
+        rig.run(static_cast<int>(bar) * 4, true, 1000.0);
+        return onsets(rig.master());
+    };
+    const auto every = hitsAt(0);
+    check(every.size() == 4u && every[1] - every[0] == bar, "a plain step plays every bar (" + std::to_string(every.size()) + " hits)");
+    const auto first = every.front();
+    check(hitsAt(1) == std::vector<std::size_t>{first, first + 2 * bar}, "1:2 plays on bars 1 and 3");
+    check(hitsAt(2) == std::vector<std::size_t>{first + bar, first + 3 * bar}, "2:2 plays on bars 2 and 4");
+    check(hitsAt(9) == std::vector<std::size_t>{first + 3 * bar}, "4:4 plays on bar 4 only");
+    check(hitsAt(10) == std::vector<std::size_t>{first}, "1st plays once");
+    check(hitsAt(11) == std::vector<std::size_t>{first + bar, first + 2 * bar, first + 3 * bar}, "not 1st skips the first bar");
+    // The timeline names the pass itself.
+    Rig rig; rig.setClip(0, dc(10)); rig.on(0, 0); rig.project.setStepField(0, 0, 0, StepField::condition, 2); rig.publish();
+    std::array<std::vector<float>, RackPlayer::busCount> bl, br; std::array<float*, RackPlayer::busCount> pl{}, pr{};
+    auto render = [&](std::int64_t pass) {
+        for (std::size_t b = 0; b < bl.size(); ++b) { bl[b].assign(4000, 0.0f); br[b].assign(4000, 0.0f); pl[b] = bl[b].data(); pr[b] = br[b].data(); }
+        RackPlayer::TimelineHit hit{100, 0, 0}; hit.pass = pass;
+        rig.player.processTimeline(*rig.snap, rig.clips, true, &hit, 1, 120.0, 4, 4000, pl.data(), pr.data());
+        return onsets(bl[RackPlayer::masterBus]);
+    };
+    check(render(4).empty(), "2:2 is silent on the fifth pass of a Song region");
+    check(render(5) == std::vector<std::size_t>{100}, "and plays on the sixth");
+}
+
 int main() {
+    triggerConditionPlayback();
     rowRatePlayback();
     rowLengthPlayback();
     pluginNoteRoomTests();

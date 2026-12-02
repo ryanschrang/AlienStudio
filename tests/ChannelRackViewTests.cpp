@@ -790,7 +790,7 @@ static void graphEditor() {
     require(rig.step(0, 4).ratchet == 1 && rig.step(0, 4).gate == fullGate && rig.step(0, 4).probability == 100,
             "ratchet: right-click restores one hit and leaves the other lanes alone");
     for (const auto field : {StepField::velocity, StepField::pan, StepField::pitch, StepField::probability,
-                             StepField::gate, StepField::nudge, StepField::ratchet}) {
+                             StepField::gate, StepField::nudge, StepField::ratchet, StepField::condition}) {
         graph.setField(field);
         for (const int value : {fieldMinimum(field), fieldDefault(field), fieldMaximum(field)})
             require(graph.yForValue(value) >= plot.getY() && graph.yForValue(value) <= plot.getBottom(), "values map inside the plot");
@@ -810,7 +810,11 @@ static void graphEditor() {
     int tabs = 0;
     for (auto* child : graph.getChildren())
         if (auto* b = dynamic_cast<juce::TextButton*>(child); b && b->getName().startsWith("Graph shows ")) { ++tabs; clickButton(*b); }
-    require(tabs == 7 && graph.field() == StepField::ratchet, "seven tabs choose velocity, pan, pitch, chance, gate, nudge or ratchet");
+    require(tabs == 8 && graph.field() == StepField::condition, "eight tabs choose velocity, pan, pitch, chance, gate, nudge, ratchet or condition");
+    press({xOf(2), graph.yForValue(11)}); release({xOf(2), graph.yForValue(11)});   // channel 1 is selected now
+    require(rig.step(1, 2).condition == 11, "condition: the top bar plays on every pass but the first");
+    press({xOf(2), plot.getY() + 1}, rightButton); release({xOf(2), plot.getY() + 1});
+    require(rig.step(1, 2).condition == 0, "condition: right-click plays on every pass again");
     for (auto* child : graph.getChildren())
         if (auto* b = dynamic_cast<juce::TextButton*>(child))
             require(b->getRight() <= ChannelRackGrid::defaultHeaderWidth && b->getBottom() < 90, "the tabs fit beside the plot, above the help text");

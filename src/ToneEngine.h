@@ -1631,7 +1631,7 @@ private:
                         std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil((static_cast<double>(noteEnd) - timelineTick) / timelineRate))),
                         timelineTick - hitTick > timelineRate + 1.0e-8
                             ? std::max<std::int64_t>(0, std::llround((timelineTick - hitTick) / timelineRate)) : 0,
-                        instance, false, alien::timeline::ticksPerStep / timelineRate};
+                        instance, false, alien::timeline::ticksPerStep / timelineRate, lane.nextStep / pattern->length};
                 ++lane.nextStep;
             }
         }

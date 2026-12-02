@@ -898,15 +898,37 @@ static void rowRatePersistence() {
     require(alien::parseSessionProject(json, back, error) && back.channelRack == data.channelRack && back.channelRack.rowRate(0, 1) == 2
             && back.channelRack.rowRate(0, 3) == 3 && back.channelRack.rowRate(0, 0) == 0, "row rates round-trip");
     auto old = juce::JSON::parse(json);
-    old.getDynamicObject()->setProperty("version", 51);
+    old.getDynamicObject()->setProperty("version", 51);   // row rates arrived in 52
     alien::SessionProjectData older;
     require(!alien::parseSessionProject(juce::JSON::toString(old), older, error) && error.contains("format 52"), "a format 51 file cannot hold row rates");
     require(!alien::serializeSessionProject(alien::SessionProjectData{}).contains("rowRates"), "rows at the pattern's rate write nothing");
     std::cout << "PASS: row rates are saved" << std::endl;
 }
 
+// PROD-04: trigger conditions are saved with their steps (format 53).
+static void triggerConditionPersistence() {
+    alien::SessionProjectData data;
+    auto& rack = data.channelRack;
+    require(rack.setStepOn(0, 0, 4, true), "condition fixture");
+    rack.setStepField(0, 0, 4, StepField::condition, 7);
+    rack.setStepField(0, 1, 9, StepField::condition, 11);   // drawn on a step that is off: kept
+    const auto json = alien::serializeSessionProject(data);
+    alien::SessionProjectData back;
+    juce::String error;
+    require(alien::parseSessionProject(json, back, error) && back.channelRack == rack && back.channelRack.pattern(0).steps[0][4].condition == 7
+            && back.channelRack.pattern(0).steps[1][9].condition == 11, "trigger conditions round-trip");
+    auto old = juce::JSON::parse(json);
+    old.getDynamicObject()->setProperty("version", 52);
+    alien::SessionProjectData older;
+    require(!alien::parseSessionProject(juce::JSON::toString(old), older, error) && error.contains("format 53"), "a format 52 file cannot hold trigger conditions");
+    alien::SessionProjectData plain; require(plain.channelRack.setStepOn(0, 0, 0, true), "plain fixture");
+    require(alien::parseSessionProject(alien::serializeSessionProject(plain), back, error) && back.channelRack == plain.channelRack, "steps without one still save ten values");
+    std::cout << "PASS: trigger conditions are saved" << std::endl;
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
+    triggerConditionPersistence();
     rowRatePersistence();
     rowLengthPersistence();
     synthExport();
