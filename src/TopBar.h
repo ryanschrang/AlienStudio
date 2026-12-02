@@ -1,4 +1,5 @@
 #pragma once
+#include "NoteRepeat.h"
 #include "StudioWidgets.h"
 #include "Branding.h"
 #include "MidiRecording.h"
@@ -162,6 +163,10 @@ public:
     std::function<void(int)> onPlayInKey;
     static constexpr int playInKeyBase = 1100;
     int playInKeyMode() const noexcept { return playInKey; }
+    // MIDI-07 Note repeat: the rate index (NoteRepeat::rateBeats, 0 off).
+    std::function<void(int)> onNoteRepeat;
+    static constexpr int noteRepeatBase = 1200;
+    int noteRepeatRate() const noexcept { return noteRepeat; }
     // Loop recording length in bars (0: until stopped), kept for the session (T2-05).
     std::function<void(int)> onLoopRecordBars;
     static constexpr int loopRecordBase = 900;
@@ -314,6 +319,12 @@ private:
             key.addItem(playInKeyBase + 2, "Song chords (the project scale outside the Song)", true, playInKey == 2);
             menu.addSubMenu(playInKey == 0 ? juce::String("Play in key") : playInKey == 1 ? juce::String("Play in key: project scale")
                                            : juce::String("Play in key: Song chords"), key, true, nullptr, playInKey != 0);
+            // MIDI-07: held live notes repeat on the beat grid.
+            juce::PopupMenu repeat;
+            for (int r = 0; r < NoteRepeat::rateCount; ++r)
+                repeat.addItem(noteRepeatBase + r, r == 0 ? juce::String("Off") : juce::String(NoteRepeat::rateNames[static_cast<std::size_t>(r)]) + " notes", true, noteRepeat == r);
+            menu.addSubMenu(noteRepeat == 0 ? juce::String("Note repeat") : "Note repeat: " + juce::String(NoteRepeat::rateNames[static_cast<std::size_t>(noteRepeat)]),
+                            repeat, true, nullptr, noteRepeat != 0);
             menu.addSeparator();
         }
         // Loop recording (T2-05): a Session MIDI take that ends by itself after a length and plays on.
@@ -381,6 +392,11 @@ private:
         juce::Component::SafePointer<TopBar> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&recordOptions), [safe](int id) {
             if (safe == nullptr || id <= 0) return;
+            if (id >= noteRepeatBase && id < noteRepeatBase + NoteRepeat::rateCount) {
+                safe->noteRepeat = id - noteRepeatBase;
+                if (safe->onNoteRepeat) safe->onNoteRepeat(safe->noteRepeat);
+                return;
+            }
             if (id >= playInKeyBase && id <= playInKeyBase + 2) {
                 safe->playInKey = id - playInKeyBase;
                 if (safe->onPlayInKey) safe->onPlayInKey(safe->playInKey);
@@ -410,7 +426,7 @@ private:
     ui::GlyphButton songMode;
     ui::GlyphButton play, record, metronome, recordOptions, newButton, openButton, saveButton, portableButton, undoButton, redoButton;
     RecordSettings recordSettings;
-    int playInKey{};
+    int playInKey{}, noteRepeat{};
     int loopRecordBars{};
     int recordPhase{RecordControls::idle};
     juce::Slider tempo{juce::Slider::LinearBarVertical, juce::Slider::NoTextBox};

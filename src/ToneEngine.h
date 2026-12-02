@@ -1,4 +1,5 @@
 #pragma once
+#include "NoteRepeat.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "SynthEngine.h"
@@ -250,6 +251,11 @@ public:
     // classes, set by the message thread when the scale changes.
     std::atomic<int> liveKeyMode{static_cast<int>(alien::music::KeyLock::off)};
     std::atomic<std::uint16_t> liveScaleMask{alien::music::allClasses};
+    // MIDI-07 Note repeat (NoteRepeat.h): held live notes strike again on a beat grid. The rate is an index into
+    // NoteRepeat::rateBeats (0 off), set by the message thread.
+    std::atomic<int> noteRepeatRate{0};
+    // Held notes the repeat follows; audio-thread state, so read it only while no device is running (tests).
+    int noteRepeatHeld() const noexcept { return noteRepeat.heldCount(); }
     // T2-05: an audio loop being recorded into a Session clip (SessionAudioLoop.h). The controller stores it; the
     // engine takes it at the start of a block and lets go of it once it is done or cancelled.
     std::atomic<alien::SessionLoopCapture*> sessionLoop{nullptr};
@@ -544,6 +550,8 @@ private:
             currentLiveRackChannel = rackRoute;
         }
         updateMonitorRoute();
+        // MIDI-07: the beat live notes are pressed on this block (the transport's, or a free-running one when stopped).
+        repeatBlockBeat = playNow ? (modeNow == 2 ? timelineTick / alien::timeline::ticksPerBeat : transportBeat) : repeatFreeBeat;
         NoteQueue::Event event{};
         const bool panic = notes.panic.exchange(false);
         factoryPresetPreview.beginBlock(panic); samplePreview.beginBlock(panic);
@@ -590,6 +598,7 @@ private:
             synchronizedSceneLaunch.store(false);
             activeStepPitch = -1;
             allSoundOff(); cancelRackRequests(); midi.requestReset();
+            noteRepeat.releaseAll();
             if (modeNow == 2) resetTransport();
         }
         for (std::size_t t = 0; t < sessionTracks; ++t) {
@@ -609,6 +618,13 @@ private:
                     if (action >= 0) controllerActions.push(action);
                 }
             });
+        {   // MIDI-07 Note repeat: strike the held live notes on the grid lines this block covers.
+            const double to = repeatBlockBeat + (sampleRate > 0.0 ? samples * clockTempo(modeNow) / (sampleRate * 60.0) : 0.0);
+            noteRepeat.advance(repeatBlockBeat, to, noteRepeatRate.load(std::memory_order_relaxed), [this](int n, float v, int source) {
+                if (source == keyboardRepeatSource) playKeyboardNote(n, v); else playMidiNote(n, v, source);
+            });
+            repeatFreeBeat = playNow ? 0.0 : to;
+        }
         for (std::size_t track = 0; track < blockTracks; ++track) {
             auto& requestedClip = *launchScratch;
             if (modeNow != 2 && pianoRollLaunches.ready(track).consume(requestedClip)) {
@@ -1902,6 +1918,11 @@ private:
     }
     void keyboardNote(int note, float velocity) noexcept {
         note = liveKeyLock->map(note, velocity, 0, liveKeyMask());   // INTEL-01 Play in key
+        if (velocity > 0.0f) noteRepeat.press(note, velocity, keyboardRepeatSource, repeatBlockBeat);   // MIDI-07
+        else noteRepeat.release(note, keyboardRepeatSource);
+        playKeyboardNote(note, velocity);
+    }
+    void playKeyboardNote(int note, float velocity) noexcept {
         captureNote(note, velocity);
         captureLive(note, velocity, alien::capture::typingSource);
         if (monitorTrack >= 0) { routeToTrack(static_cast<std::size_t>(monitorTrack), note, velocity, 64); return; }
@@ -1913,6 +1934,12 @@ private:
 
     void sendMidi(int note, float velocity, int channel) noexcept {
         note = liveKeyLock->map(note, velocity, channel, liveKeyMask());   // INTEL-01 Play in key (releases end the snapped pitch)
+        if (note < 0) noteRepeat.releaseAll(channel);   // MIDI-07
+        else if (velocity > 0.0f) noteRepeat.press(note, velocity, channel, repeatBlockBeat);
+        else noteRepeat.release(note, channel);
+        playMidiNote(note, velocity, channel);
+    }
+    void playMidiNote(int note, float velocity, int channel) noexcept {
         captureNote(note, velocity);
         captureLive(note, velocity, channel);
         if (monitorTrack >= 0) {
@@ -2083,6 +2110,10 @@ private:
     int currentLiveRackChannel{-1};   // audio thread: liveRackChannel as applied
     alien::MetronomeClick click;
     std::unique_ptr<alien::music::LiveKeyLock> liveKeyLock = std::make_unique<alien::music::LiveKeyLock>();   // heap: 2 KB
+    // MIDI-07 Note repeat: the held live notes, and the beat clock their repeats follow.
+    static constexpr int keyboardRepeatSource = 100;
+    alien::NoteRepeat noteRepeat;
+    double repeatBlockBeat{}, repeatFreeBeat{};
     std::array<bool, sessionTracks> audioLoopPending{};   // T2-05: the queued Session audio clip loops
     std::array<int, sessionTracks> recordedLoopScene{};   // T2-05: the scene of a just-recorded loop playing on the track, or -1
     alien::SessionLoopCapture* loopTake{};               // T2-05: the audio loop being recorded (audio thread)

@@ -1349,6 +1349,58 @@ void musicalContextTests() {
     std::cout << "PASS: musical context and Play in key\n";
 }
 
+// MIDI-07 Note repeat: held live notes strike again on the beat grid, and stop with their release.
+void noteRepeatTests() {
+    {   // The grid, without the engine.
+        alien::NoteRepeat repeat;
+        std::vector<std::tuple<int, float, int>> heard;
+        const auto emit = [&](int n, float v, int s) { heard.emplace_back(n, v, s); };
+        repeat.press(60, 0.7f, 1, 0.0);
+        require(repeat.advance(0.0, 0.2, 4, emit) == 0 && heard.empty(), "no grid line before the first sixteenth");
+        require(repeat.advance(0.2, 0.26, 4, emit) == 1 && heard.size() == 2 && std::get<1>(heard[0]) == 0.0f && std::get<1>(heard[1]) == 0.7f
+                && std::get<0>(heard[1]) == 60 && std::get<2>(heard[1]) == 1, "the sixteenth line: a note-off, then the note again at its velocity");
+        heard.clear();
+        require(repeat.advance(0.26, 0.4, 0, emit) == 0 && heard.empty(), "rate off: nothing");
+        repeat.press(64, 0.5f, 2, 0.45);
+        require(repeat.advance(0.4, 0.51, 4, emit) == 1 && std::get<0>(heard[1]) == 60, "a note pressed just before a line waits for the next one");
+        heard.clear();
+        require(repeat.advance(0.74, 0.76, 4, emit) == 2, "then both repeat");
+        repeat.release(60, 1);
+        repeat.releaseAll(2);
+        heard.clear();
+        require(repeat.heldCount() == 0 && repeat.advance(0.99, 1.01, 4, emit) == 0 && heard.empty(), "released notes stop repeating");
+        repeat.press(60, 0.7f, 1, 0.0);
+        require(repeat.advance(0.9, 1.1, 3, emit) == 1, "triplet eighths: the line at one beat");
+        heard.clear();
+        require(repeat.advance(1.1, 1.3, 3, emit) == 0 && repeat.advance(1.3, 1.34, 3, emit) == 1, "and the next at a third of a beat on");
+        for (int n = 0; n < alien::NoteRepeat::maxHeld + 4; ++n) repeat.press(40 + n, 0.5f, 1, 2.0 + n);
+        require(repeat.heldCount() == alien::NoteRepeat::maxHeld, "a full set of held notes makes way for the newest");
+    }
+    // Through the engine: a held key with 1/16 repeat records a note on every sixteenth while held, and nothing after.
+    for (const int rate : {0, 4}) {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        rig.engine.noteRepeatRate.store(rate);
+        rig.playClip();
+        require(c.startRecording().started, "a take with note repeat");
+        rig.render(25000 - rig.total);
+        rig.tap(61, 48000);   // two beats at 120 BPM
+        rig.render(48000);     // two more, released
+        c.stopRecording(); rig.render(512);
+        const auto& p = c.document().clip(0, 0).notes();
+        int count = 0;
+        double last = -1.0;
+        for (std::size_t i = 0; i < p.count; ++i) if (p.notes[i].pitch == 61) { ++count; require(p.notes[i].lengthSteps > 0.0, "every repeat has a length"); last = std::max(last, p.notes[i].startStep); }
+        if (rate == 0) require(count == 1, "without repeat a held key is one note");
+        else {
+            if (count < 7 || count > 9) std::cout << "repeats recorded: " << count << std::endl;
+            require(count >= 7 && count <= 9, "two beats held at 1/16 is about eight notes");
+            require(rig.engine.noteRepeatHeld() == 0, "the release ends the repeats");
+        }
+    }
+    std::cout << "PASS: note repeat\n";
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     alien::ProjectController::recoveryDirectoryOverride() =
@@ -1368,6 +1420,7 @@ int main() {
     overdubTests();
     loopRecordingTests();
     musicalContextTests();
+    noteRepeatTests();
     recordingAtTheLimitsTests();
     recordingCommandBoundaryTests();
     replaceTests();
