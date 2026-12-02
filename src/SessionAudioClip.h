@@ -45,6 +45,11 @@ struct SessionAudioClip {
     // A Channel Rack key map (T2-01): this clip has no PCM of its own, and the rack plays the zone holding the note.
     // Its rate, channels, frames and waveform describe the sample the zones were cut from.
     std::shared_ptr<const std::vector<SampleKeyZone>> keyZones;
+    // TEMPO-02: the tempo heard when a Session clip was imported or loaded (clip_tempo::analyse, on the import worker).
+    // 0 when it was not analysed or no steady tempo was found. Not saved: it is heard again on load.
+    double detectedBpm{}, heardBpm{};
+    float tempoConfidence{};
+    int tempoBars{};
 
     float sampleAt(int channel, std::size_t frame) const noexcept {
         const auto& source = sliceSource ? *sliceSource : *this;

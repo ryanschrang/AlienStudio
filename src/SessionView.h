@@ -375,7 +375,10 @@ public:
         if (sourceClip.isAudioClip())
             menu.addItem(chordsToMidi, "Chords to MIDI in the next empty cell", canEdit && sourceClip.audio != nullptr);
         if (sourceClip.isAudioClip())   // TEMPO-02
-            menu.addItem(tempoFromClip, "Set the project tempo from this clip (detect)", canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
+            menu.addItem(tempoFromClip, sourceClip.audio != nullptr && sourceClip.audio->detectedBpm > 0.0
+                             ? "Set the project tempo from this clip (heard " + juce::String(sourceClip.audio->detectedBpm, 1) + " BPM)"
+                             : juce::String("Set the project tempo from this clip (detect)"),
+                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
         if (sourceClip.isAudioClip())
             menu.addItem(matchTempo, "Match to the project tempo (new clip in the next empty cell)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);
@@ -891,6 +894,8 @@ public:
                 visual.label = clip.rackClip != 0 ? "Rack: " + clip.rackName : clip.hasAudio() ? clip.audioFileName
                     : clip.audioOffline() ? clip.audioFileName
                     : juce::String(noteCount) + (noteCount == 1 ? " note" : " notes");
+                if (clip.hasAudio() && clip.audio && clip.audio->detectedBpm > 0.0)   // TEMPO-02: heard on import
+                    visual.label += "  " + juce::String(juce::roundToInt(clip.audio->detectedBpm)) + " BPM";
                 if (const int linked = d.linkedCells(track, scene); linked > 1) visual.label += "  linked x" + juce::String(linked);
                 visual.playing = playing;
                 visual.queued = queued;

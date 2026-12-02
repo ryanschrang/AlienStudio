@@ -96,3 +96,51 @@ static void clipTempoChecks() {
     }
     std::cout << "PASS: tempo from a clip" << std::endl;
 }
+
+// TEMPO-02 detection on import: a Session clip's tempo is heard on the worker that decodes it and kept on the clip;
+// the tempo commands use that reading instead of listening again. Rack and drum samples are not analysed.
+static void clipTempoOnImportChecks() {
+    namespace cmd = alien::command;
+    {
+        auto loop = beatClip(117.0, 4);
+        alien::clip_tempo::analyse(*loop);
+        require(std::abs(loop->detectedBpm - 117.0) < 0.05 && loop->tempoBars == 4 && loop->heardBpm > 0.0, "analyse keeps the loop's tempo on the clip");
+        const auto known = alien::clip_tempo::known(*loop);
+        require(known && known->bpm == loop->detectedBpm && known->bars == 4, "and gives it back as an estimate");
+        auto shortClip = beatClip(120.0, 1);
+        alien::clip_tempo::analyse(*shortClip);
+        require(shortClip->detectedBpm == 0.0 && !alien::clip_tempo::known(*shortClip), "a clip under three seconds is not analysed");
+    }
+    {   // A WAV on disk, imported as a Session clip and as a rack sample.
+        const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-tempo-import-test.wav");
+        file.deleteFile();
+        const auto source = beatClip(117.0, 4);
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream>(file);
+            std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.get(), source->sampleRate, 2, 24, {}, 0));
+            require(writer != nullptr, "a WAV writer");
+            stream.release();
+            const float* channels[]{source->left.data(), source->right.data()};
+            require(writer->writeFromFloatArrays(channels, 2, static_cast<int>(source->frames)), "the loop is written");
+        }
+        const auto imported = alien::importSessionAudioClip(file);
+        require(imported.clip && std::abs(imported.clip->detectedBpm - 117.0) < 0.05 && imported.clip->tempoBars == 4,
+                "a Session import hears the loop's tempo");
+        const auto sample = alien::decodeSessionAudioClip(file);
+        require(sample.clip && sample.clip->detectedBpm == 0.0, "a rack or drum sample is not analysed");
+        file.deleteFile();
+    }
+    {   // The commands take the reading from import: a clip that sounds like 104 BPM but was heard as 100 sets 100.
+        auto engine = std::make_unique<ToneEngine>();
+        alien::ProjectController c(*engine);
+        c.pushDocumentToEngine();
+        auto clip = beatClip(104.0, 4);
+        clip->detectedBpm = 100.0; clip->heardBpm = 100.0; clip->tempoBars = 0;
+        const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory);
+        require(cmd::installDecodedAudio(c, folder.getChildFile("tempo-known-test.wav"), 0, 0, clip).ok, "a clip with a reading");
+        const auto set = cmd::tempoFromClip(c, 0, 0);
+        require(set.result.ok && set.bpm == 100 && c.document().bpm == 100, "Set the project tempo uses the reading taken on import");
+    }
+    std::cout << "PASS: clip tempo heard on import" << std::endl;
+}
