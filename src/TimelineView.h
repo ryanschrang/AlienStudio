@@ -448,6 +448,13 @@ public:
         scrollX = 0.0;
         repaint(); notifyView();
     }
+    void zoomToSection(const timeline::Section& section) {
+        const auto span = static_cast<double>(section.end - section.start);
+        ppt = std::clamp(laneAreaWidth() / (span * 1.02), minPixelsPerTick, maxPixelsPerTick);
+        const auto padding = std::max(0.0, (visibleTicks() - span) / 2.0);
+        scrollX = std::clamp(static_cast<double>(section.start) - padding, 0.0, maxScrollTicks());
+        repaint(); notifyView();
+    }
     void scrollRowIntoView(int row) {
         const int d = displayRowOf(row), top = rowTop(d) - topHeight + scrollYpx, bottom = top + blockHeight(d);
         if (top < scrollYpx) setScrollY(top); else if (bottom > scrollYpx + laneAreaHeight()) setScrollY(std::min(top, bottom - laneAreaHeight()));
@@ -2067,7 +2074,7 @@ private:
                     createHarmonicMidi({scope, tracks[id - pulsesBase], expected, song_placement::HarmonicStyle::pulses});
             });
         } else if (hit.zone == Zone::sectionStrip) {
-            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
+            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, zoomSection, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -2089,6 +2096,7 @@ private:
             menu.addItem(add, "Create section from loop", !found);
             if (found) {
                 menu.addItem(jump, "Go to section start"); menu.addItem(loop, "Loop this section");
+                menu.addItem(zoomSection, "Zoom to section");
                 const auto& regions = committed().regions;
                 menu.addItem(selectClips, "Select clips in section", std::any_of(regions.begin(), regions.end(), overlapsSection));
                 menu.addItem(rename, "Rename section..."); menu.addItem(resize, "Use current loop as section range");
@@ -2123,6 +2131,7 @@ private:
                 if (!now || *now != expected) return;
                 auto next = expected;
                 if (id == jump) setCursor(expected.start);
+                else if (id == zoomSection) zoomToSection(expected);
                 else if (id == selectClips) {
                     timeline::Ids ids;
                     for (const auto& clip : committed().regions)
