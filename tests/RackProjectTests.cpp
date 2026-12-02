@@ -874,7 +874,7 @@ static void rowLengthPersistence() {
             && back.channelRack.rowLength(0, 0) == 3 && back.channelRack.rowLength(0, 2) == 7 && back.channelRack.rowLength(0, 1) == 16,
             "row lengths round-trip");
     auto old = juce::JSON::parse(json);
-    old.getDynamicObject()->setProperty("version", 50);
+    old.getDynamicObject()->setProperty("version", 50);   // row lengths arrived in 51
     alien::SessionProjectData older;
     require(!alien::parseSessionProject(juce::JSON::toString(old), older, error) && error.contains("format 51"), "a format 50 file cannot hold row lengths");
     alien::SessionProjectData plain;
@@ -888,8 +888,26 @@ static void rowLengthPersistence() {
     std::cout << "PASS: row lengths are saved" << std::endl;
 }
 
+// PROD-04: row rates are saved with their pattern (format 52).
+static void rowRatePersistence() {
+    alien::SessionProjectData data;
+    require(data.channelRack.setRowRate(0, 1, 2) && data.channelRack.setRowRate(0, 3, 3), "row rate fixture");
+    const auto json = alien::serializeSessionProject(data);
+    alien::SessionProjectData back;
+    juce::String error;
+    require(alien::parseSessionProject(json, back, error) && back.channelRack == data.channelRack && back.channelRack.rowRate(0, 1) == 2
+            && back.channelRack.rowRate(0, 3) == 3 && back.channelRack.rowRate(0, 0) == 0, "row rates round-trip");
+    auto old = juce::JSON::parse(json);
+    old.getDynamicObject()->setProperty("version", 51);
+    alien::SessionProjectData older;
+    require(!alien::parseSessionProject(juce::JSON::toString(old), older, error) && error.contains("format 52"), "a format 51 file cannot hold row rates");
+    require(!alien::serializeSessionProject(alien::SessionProjectData{}).contains("rowRates"), "rows at the pattern's rate write nothing");
+    std::cout << "PASS: row rates are saved" << std::endl;
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
+    rowRatePersistence();
     rowLengthPersistence();
     synthExport();
     synthPersistence();

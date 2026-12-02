@@ -45,6 +45,14 @@ inline constexpr float defaultChannelVolume = 0.8f; // unity gain; the fader goe
 
 inline bool validLength(int length) noexcept { return length == 16 || length == 32 || length == 64 || length == 128; }
 
+// PROD-04 row rates: how fast a step row moves against the pattern's steps. Index 0 is the pattern's own rate; a
+// row at 2x plays two of its steps in each pattern step, one at 1/2x one step every two. `rowRateUp` row steps are
+// played every `rowRateDown` pattern steps.
+inline constexpr int rowRateCount = 5;
+inline constexpr std::array<int, rowRateCount> rowRateUp{1, 1, 2, 1, 4};
+inline constexpr std::array<int, rowRateCount> rowRateDown{1, 2, 1, 4, 1};
+inline constexpr std::array<const char*, rowRateCount> rowRateNames{"1x", "1/2x", "2x", "1/4x", "4x"};
+
 // One cell of the grid. A step that is off keeps its values, so turning it back
 // on restores what you had drawn in the graph editor.
 struct Step {
@@ -124,7 +132,15 @@ struct Pattern {
     // (12 steps against 16 drift apart each bar) and starts again with it, so every row lines up at the pattern's
     // start. Steps past a row's length are kept, not played. Piano-roll rows always follow the pattern length.
     std::array<std::uint8_t, maxChannels> rowLengths{};
+    // PROD-04: a step row's rate, an index into rowRateUp/rowRateDown (0 the pattern's rate). Like the row length,
+    // it restarts with the pattern: a 1/2x row of 16 steps in a 16-step pattern plays its first 8.
+    std::array<std::uint8_t, maxChannels> rowRates{};
     int length{16};
+    int rowRate(int channel) const noexcept {
+        if (channel < 0 || channel >= maxChannels) return 0;
+        const int r = rowRates[static_cast<std::size_t>(channel)];
+        return r < rowRateCount ? r : 0;
+    }
     int rowLength(int channel) const noexcept {
         if (channel < 0 || channel >= maxChannels) return length;
         const int own = rowLengths[static_cast<std::size_t>(channel)];
@@ -140,7 +156,7 @@ struct Pattern {
         return true;
     }
     bool operator==(const Pattern& other) const {
-        if (length != other.length || steps != other.steps || rowLengths != other.rowLengths) return false;
+        if (length != other.length || steps != other.steps || rowLengths != other.rowLengths || rowRates != other.rowRates) return false;
         for (std::size_t c = 0; c < notes.size(); ++c)
             if (notes[c] != other.notes[c] && (!notes[c] || !other.notes[c] || !sameNotes(*notes[c], *other.notes[c]))) return false;
         return true;
@@ -148,6 +164,7 @@ struct Pattern {
     bool valid() const noexcept {
         if (!validLength(length)) return false;
         for (const auto own : rowLengths) if (own > maxSteps) return false;
+        for (const auto rate : rowRates) if (rate >= rowRateCount) return false;
         for (const auto& sequence : notes)
             if (sequence && (sequence->loopSteps != length || !sequence->valid())) return false;
         for (const auto& row : steps) for (const auto& s : row) if (!s.valid()) return false;
@@ -477,9 +494,9 @@ struct Project {
         return true;
     }
     bool clearPattern(int index) {
-        if (!validPattern(index) || (pattern(index).empty() && pattern(index).rowLengths == decltype(Pattern::rowLengths){}
+        if (!validPattern(index) || (pattern(index).empty() && pattern(index).rowLengths == decltype(Pattern::rowLengths){} && pattern(index).rowRates == decltype(Pattern::rowRates){}
             && std::none_of(pattern(index).notes.begin(), pattern(index).notes.end(), [](const auto& row) { return row != nullptr; }))) return false;
-        edit(index, [](Pattern& p) { p.notes = {}; p.noteRevisions = {}; p.rowLengths = {}; for (auto& row : p.steps) for (auto& s : row) s = Step{}; });
+        edit(index, [](Pattern& p) { p.notes = {}; p.noteRevisions = {}; p.rowLengths = {}; p.rowRates = {}; for (auto& row : p.steps) for (auto& s : row) s = Step{}; });
         return true;
     }
     bool clearChannelSteps(int index, int channel) {
@@ -498,7 +515,7 @@ struct Project {
         const auto& previous = pattern(pat).notes[static_cast<std::size_t>(channel)];
         if (previous && Pattern::sameNotes(*previous, sequence)) return false;
         auto stored = std::make_shared<const PianoRollPattern>(sequence);
-        edit(pat, [&](Pattern& p) { p.notes[static_cast<std::size_t>(channel)] = std::move(stored); p.noteRevisions[static_cast<std::size_t>(channel)] = nextNoteRevision(); p.rowLengths[static_cast<std::size_t>(channel)] = 0; });
+        edit(pat, [&](Pattern& p) { p.notes[static_cast<std::size_t>(channel)] = std::move(stored); p.noteRevisions[static_cast<std::size_t>(channel)] = nextNoteRevision(); p.rowLengths[static_cast<std::size_t>(channel)] = 0; p.rowRates[static_cast<std::size_t>(channel)] = 0; });
         return true;
     }
     bool isNoteChannel(int pat, int channel) const noexcept {
@@ -515,6 +532,15 @@ struct Project {
         return true;
     }
     int rowLength(int pat, int channel) const noexcept { return validPattern(pat) ? pattern(pat).rowLength(channel) : 0; }
+    // PROD-04: a step row's rate (an index into rowRateUp/rowRateDown, 0 the pattern's own).
+    bool setRowRate(int pat, int channel, int rate) {
+        if (!validPattern(pat) || !validChannel(channel) || rate < 0 || rate >= rowRateCount) return false;
+        if (rate > 0 && isNoteChannel(pat, channel)) return false;
+        if (pattern(pat).rowRates[static_cast<std::size_t>(channel)] == rate) return false;
+        edit(pat, [&](Pattern& p) { p.rowRates[static_cast<std::size_t>(channel)] = static_cast<std::uint8_t>(rate); });
+        return true;
+    }
+    int rowRate(int pat, int channel) const noexcept { return validPattern(pat) ? pattern(pat).rowRate(channel) : 0; }
 
     // Row tools affect only the row's audible length (PROD-04: its own, when shorter). Hidden steps survive.
     using StepRow = std::array<Step, maxSteps>;
@@ -571,8 +597,10 @@ struct Project {
                 p.notes[static_cast<std::size_t>(i)] = p.notes[static_cast<std::size_t>(i - 1)];
                 p.noteRevisions[static_cast<std::size_t>(i)] = p.noteRevisions[static_cast<std::size_t>(i - 1)];
                 p.rowLengths[static_cast<std::size_t>(i)] = p.rowLengths[static_cast<std::size_t>(i - 1)];
+                p.rowRates[static_cast<std::size_t>(i)] = p.rowRates[static_cast<std::size_t>(i - 1)];
             }
             p.rowLengths[static_cast<std::size_t>(index + 1)] = p.rowLengths[static_cast<std::size_t>(index)];
+            p.rowRates[static_cast<std::size_t>(index + 1)] = p.rowRates[static_cast<std::size_t>(index)];
             p.steps[static_cast<std::size_t>(index + 1)] = p.steps[static_cast<std::size_t>(index)];
             p.notes[static_cast<std::size_t>(index + 1)] = p.notes[static_cast<std::size_t>(index)];
             p.noteRevisions[static_cast<std::size_t>(index + 1)] = p.noteRevisions[static_cast<std::size_t>(index)];
@@ -630,8 +658,9 @@ struct Project {
                 p.notes[static_cast<std::size_t>(i)] = p.notes[static_cast<std::size_t>(i + 1)];
                 p.noteRevisions[static_cast<std::size_t>(i)] = p.noteRevisions[static_cast<std::size_t>(i + 1)];
                 p.rowLengths[static_cast<std::size_t>(i)] = p.rowLengths[static_cast<std::size_t>(i + 1)];
+                p.rowRates[static_cast<std::size_t>(i)] = p.rowRates[static_cast<std::size_t>(i + 1)];
             }
-            p.steps[maxChannels - 1] = {}; p.notes[maxChannels - 1].reset(); p.noteRevisions[maxChannels - 1] = 0; p.rowLengths[maxChannels - 1] = 0;
+            p.steps[maxChannels - 1] = {}; p.notes[maxChannels - 1].reset(); p.noteRevisions[maxChannels - 1] = 0; p.rowLengths[maxChannels - 1] = 0; p.rowRates[maxChannels - 1] = 0;
         });
         return true;
     }
@@ -642,7 +671,7 @@ struct Project {
         std::swap(channels[static_cast<std::size_t>(index)], channels[static_cast<std::size_t>(other)]);
         std::swap(info[static_cast<std::size_t>(index)], info[static_cast<std::size_t>(other)]);
         std::swap(lanes[static_cast<std::size_t>(index)], lanes[static_cast<std::size_t>(other)]);
-        forEachPattern([&](Pattern& p) { std::swap(p.steps[static_cast<std::size_t>(index)], p.steps[static_cast<std::size_t>(other)]); std::swap(p.notes[static_cast<std::size_t>(index)], p.notes[static_cast<std::size_t>(other)]); std::swap(p.noteRevisions[static_cast<std::size_t>(index)], p.noteRevisions[static_cast<std::size_t>(other)]); std::swap(p.rowLengths[static_cast<std::size_t>(index)], p.rowLengths[static_cast<std::size_t>(other)]); });
+        forEachPattern([&](Pattern& p) { std::swap(p.steps[static_cast<std::size_t>(index)], p.steps[static_cast<std::size_t>(other)]); std::swap(p.notes[static_cast<std::size_t>(index)], p.notes[static_cast<std::size_t>(other)]); std::swap(p.noteRevisions[static_cast<std::size_t>(index)], p.noteRevisions[static_cast<std::size_t>(other)]); std::swap(p.rowLengths[static_cast<std::size_t>(index)], p.rowLengths[static_cast<std::size_t>(other)]); std::swap(p.rowRates[static_cast<std::size_t>(index)], p.rowRates[static_cast<std::size_t>(other)]); });
         return true;
     }
     // The row of the channel on `lane`, or -1.

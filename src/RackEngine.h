@@ -448,9 +448,17 @@ private:
                 }
                 continue;
             }
-            // PROD-04: a shorter row loops inside the pattern (and starts again with it).
-            const Step& s = p->steps[static_cast<std::size_t>(c)][static_cast<std::size_t>(step % std::max(1, p->rowLength(c)))];
-            if (elapsedSamples > 0 || !s.on || !snap.audible(c)) continue;
+            // PROD-04: a shorter row loops inside the pattern (and starts again with it); a row at another rate plays
+            // `up` of its steps every `down` pattern steps, each `rowSamples` long.
+            if (elapsedSamples > 0 || !snap.audible(c)) continue;
+            const int rate = p->rowRate(c), up = rowRateUp[static_cast<std::size_t>(rate)], down = rowRateDown[static_cast<std::size_t>(rate)];
+            if (step % down != 0) continue;
+            const int own = std::max(1, p->rowLength(c));
+            const double rowSamples = stepSamples * static_cast<double>(down) / static_cast<double>(up);
+            for (int sub = 0; sub < up; ++sub) {
+            const double rowStart = rowSamples * sub;
+            const Step& s = p->steps[static_cast<std::size_t>(c)][static_cast<std::size_t>(((step / down) * up + sub) % own)];
+            if (!s.on) continue;
             // The generator only advances for steps that can miss, so a pattern of
             // certain hits plays identically however the probabilities are edited elsewhere.
             // One draw decides the whole step, ratchets included.
@@ -459,10 +467,10 @@ private:
                 && !snap.channels[static_cast<std::size_t>(c)].isInstrument()) continue;
             // Ratchets split the step evenly; the gate is a share of the time between them.
             const int hits = std::clamp(static_cast<int>(s.ratchet), 1, maxRatchet);
-            const double spacing = stepSamples / hits;
+            const double spacing = rowSamples / hits;
             const std::int64_t gate = s.gate >= fullGate && !snap.channels[static_cast<std::size_t>(c)].isInstrument() ? -1
                 : std::max<std::int64_t>(1, std::llround(spacing * static_cast<double>(s.gate) / 100.0));
-            const double offset = stepSamples * static_cast<double>(std::min<int>(s.nudge, maxNudge)) / 100.0;
+            const double offset = rowStart + rowSamples * static_cast<double>(std::min<int>(s.nudge, maxNudge)) / 100.0;
             const float velocity = static_cast<float>(s.velocity) / 127.0f, pan = static_cast<float>(s.pan) / 63.0f;
             for (int k = 0; k < hits; ++k) {
                 const auto delay = static_cast<std::int64_t>(std::llround(offset + spacing * k));
@@ -473,6 +481,7 @@ private:
                 else schedule({now + delay, boundedGate, velocity, pan, c, s.pitch, patternIndex, 0,
                                snap.clips[static_cast<std::size_t>(patternIndex)], instance});
             }
+            }   // each row step in this pattern step
         }
     }
 

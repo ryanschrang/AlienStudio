@@ -1155,7 +1155,29 @@ static void rowLengthPlayback() {
     check(onsets(whole.master()).size() == 4u, "without a row length the same steps play twice a bar");
 }
 
+// PROD-04: at 2x a row plays two of its steps in each pattern step; at 1/2x one step every two pattern steps.
+static void rowRatePlayback() {
+    auto hitsAt = [](int rate) {
+        Rig rig; rig.setClip(0, dc(10)); rig.on(0, 0); rig.on(0, 1);
+        check(rig.project.setRowRate(0, 0, rate), "row rate fixture");
+        rig.run(720 * 16, true, 1000.0);
+        auto hits = onsets(rig.master());
+        for (auto& h : hits) h -= hits.empty() ? 0 : hits.front();
+        return hits;
+    };
+    const auto twice = hitsAt(2);
+    check(twice == std::vector<std::size_t>{0, 360, 8 * 720, 8 * 720 + 360}, "at 2x steps 1 and 2 land half a step apart, twice a bar ("
+          + std::to_string(twice.size()) + " hits)");
+    const auto half = hitsAt(1);
+    check(half == std::vector<std::size_t>{0, 2 * 720}, "at 1/2x steps 1 and 2 land two steps apart, once a bar (" + std::to_string(half.size()) + " hits)");
+    const auto quarter = hitsAt(3);
+    check(quarter == std::vector<std::size_t>{0, 4 * 720}, "at 1/4x they land four steps apart");
+    const auto fast = hitsAt(4);
+    check(fast.size() == 8u && fast[1] == 180, "at 4x the 16-step row plays four times a bar, a quarter step apart");
+}
+
 int main() {
+    rowRatePlayback();
     rowLengthPlayback();
     pluginNoteRoomTests();
     pendingQueueTests();

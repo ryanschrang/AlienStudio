@@ -312,7 +312,7 @@ public:
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
                   synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
-                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, starterBase = 50000 };
+                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, starterBase = 50000 };
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
     static constexpr int cmdResynth = resynthBase, resynthMeasure = resynthBase + 100;
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
@@ -473,6 +473,11 @@ public:
             for (const int n : rowLengthChoices(length())) lengths.addItem(rowLengthBase + n, juce::String(n) + " steps", true, own == n);
             if (own < length() && own > 16 && own % 8 != 0) lengths.addItem(rowLengthBase + own, juce::String(own) + " steps", true, true);
             menu.addSubMenu(own < length() ? "Row length: " + juce::String(own) + " steps" : juce::String("Row length"), lengths, stepsOnly);
+            juce::PopupMenu rates;
+            const int rate = project().rowRate(project().selectedPattern, row);
+            for (const int r : {3, 1, 0, 2, 4})   // slowest to fastest
+                rates.addItem(rowRateBase + r, r == 0 ? juce::String("1x (the pattern's rate)") : juce::String(rack::rowRateNames[static_cast<std::size_t>(r)]), true, rate == r);
+            menu.addSubMenu(rate != 0 ? "Row rate: " + juce::String(rack::rowRateNames[static_cast<std::size_t>(rate)]) : juce::String("Row rate"), rates, stepsOnly);
         }
         menu.addItem(cmdClearSteps, n > 1 ? "Clear notes and steps of " + juce::String(n) + " channels" : juce::String("Clear this channel (notes and steps)"));
         menu.addSeparator();
@@ -570,6 +575,12 @@ public:
                 safe->changed();
             });
             return;
+        }
+        if (id >= rowRateBase && id < rowRateBase + rack::rowRateCount) {   // PROD-04
+            const int rate = id - rowRateBase;
+            runForRows(rows, "Set row rate", [rate, pattern = project().selectedPattern](int r) -> command::Command {
+                return command::SetRackRowRate{pattern, r, rate}; });
+            changed(); return;
         }
         if (id >= rowLengthBase && id <= rowLengthBase + rack::maxSteps) {   // PROD-04
             const int steps = id - rowLengthBase;
@@ -872,11 +883,13 @@ public:
             }
             // PROD-04: a shorter row shows its loop again, faded, past its end; its own playhead wraps with it.
             const int own = std::max(1, pattern.rowLength(row));
+            const auto rate = static_cast<std::size_t>(pattern.rowRate(row));
+            const int rowHead = playhead < 0 ? -1 : ((playhead / rack::rowRateDown[rate]) * rack::rowRateUp[rate]) % own;
             for (int s = 0; s < len; ++s) {
                 const auto r = cellBounds(row, s);
                 if (r.getRight() < headerWidth() || r.getX() > getWidth()) continue;
                 paintCell(g, r.toFloat().withTrimmedLeft(s % 4 == 0 ? 3.5f : 1.5f).withTrimmedRight(1.5f).reduced(0.0f, 3.5f), pattern.steps[static_cast<std::size_t>(row)][static_cast<std::size_t>(s % own)],
-                          s, colour, audible, s < own && playhead >= 0 && playhead % own == s);
+                          s, colour, audible, s < own && rowHead == s);
                 if (s >= own) { g.setColour(col::surface.withAlpha(0.62f)); g.fillRect(r); }
             }
             if (own < len) {
