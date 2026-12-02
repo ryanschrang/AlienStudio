@@ -30,8 +30,8 @@ inline std::shared_ptr<const library::PatternData> toPatternData(const Project& 
     data->lengthTicks = static_cast<std::int64_t>(pattern.length) * PianoRollPattern::ticksPerStep;
     for (int c = 0; c < project.channelCount; ++c) {
         const auto i = static_cast<std::size_t>(c);
-        if (pattern.notes[i] == nullptr && defaultRow(pattern.steps[i]) && pattern.rowLengths[i] == 0) continue;   // nothing to keep
-        data->lanes.push_back({library::LaneId{project.lanes[i]}, library::StepLane{pattern.steps[i], pattern.notes[i], pattern.rowLengths[i]}});
+        if (pattern.notes[i] == nullptr && defaultRow(pattern.steps[i]) && pattern.rowLengths[i] == 0 && pattern.rowRates[i] == 0) continue;   // nothing to keep
+        data->lanes.push_back({library::LaneId{project.lanes[i]}, library::StepLane{pattern.steps[i], pattern.notes[i], pattern.rowLengths[i], pattern.rowRates[i]}});
     }
     std::sort(data->lanes.begin(), data->lanes.end(), [](const auto& a, const auto& b) { return a.id.value < b.id.value; });
     return data;
@@ -58,6 +58,7 @@ inline std::shared_ptr<const Pattern> fromPatternData(const library::PatternData
         pattern->steps[i] = steps->steps;
         pattern->notes[i] = steps->notes;
         pattern->rowLengths[i] = steps->rowLength;
+        pattern->rowRates[i] = steps->rowRate;
         if (steps->notes != nullptr)
             pattern->noteRevisions[i] = previous != nullptr && previous->notes[i] == steps->notes ? previous->noteRevisions[i] : nextNoteRevision();
     }
@@ -71,7 +72,7 @@ inline bool samePatternData(const library::PatternData& a, const library::Patter
     for (std::size_t i = 0; i < a.lanes.size(); ++i) {
         const auto* x = std::get_if<library::StepLane>(&a.lanes[i].content);
         const auto* y = std::get_if<library::StepLane>(&b.lanes[i].content);
-        if (a.lanes[i].id != b.lanes[i].id || x == nullptr || y == nullptr || x->steps != y->steps || x->rowLength != y->rowLength) return false;
+        if (a.lanes[i].id != b.lanes[i].id || x == nullptr || y == nullptr || x->steps != y->steps || x->rowLength != y->rowLength || x->rowRate != y->rowRate) return false;
         if (x->notes != y->notes && (x->notes == nullptr || y->notes == nullptr || !Pattern::sameNotes(*x->notes, *y->notes))) return false;
     }
     return true;

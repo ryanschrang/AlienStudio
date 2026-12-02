@@ -11,7 +11,7 @@
 // command Preview share them, so what Preview predicts is what the live edit does. Each edit names
 // its pattern, so it does not depend on which pattern happens to be shown when it runs.
 namespace alien::rack_pattern {
-enum class Kind { setStep, setStepValue, fill, rotate, reverse, repeat, clearSteps, paste, notes, groove, length, swing, clone, clear, rename, remove, rowLength };
+enum class Kind { setStep, setStepValue, fill, rotate, reverse, repeat, clearSteps, paste, notes, groove, length, swing, clone, clear, rename, remove, rowLength, rowRate };
 struct Edit {
     Kind kind{Kind::clear};
     int pattern{-1}, channel{-1}, step{-1};
@@ -58,6 +58,7 @@ inline bool editRack(rack::Project& p, const Edit& e) {
     case Kind::rename: return p.renamePattern(e.pattern, e.text.toStdString());
     case Kind::remove: return p.deletePattern(e.pattern);
     case Kind::rowLength: return p.setRowLength(e.pattern, e.channel, e.value);
+    case Kind::rowRate: return p.setRowRate(e.pattern, e.channel, e.value);
     }
     return false;
 }
@@ -68,7 +69,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         if (!std::isfinite(e.amount) || e.amount < 0 || e.amount > 1) return "Swing must be a finite number from 0 to 1.";
     } else if (e.kind != Kind::groove && !p.validPattern(e.pattern)) return "There is no rack pattern " + juce::String(e.pattern + 1) + ".";
     switch (e.kind) {
-    case Kind::setStep: case Kind::setStepValue: case Kind::fill: case Kind::rotate: case Kind::reverse: case Kind::repeat: case Kind::clearSteps: case Kind::paste: case Kind::notes: case Kind::rowLength:
+    case Kind::setStep: case Kind::setStepValue: case Kind::fill: case Kind::rotate: case Kind::reverse: case Kind::repeat: case Kind::clearSteps: case Kind::paste: case Kind::notes: case Kind::rowLength: case Kind::rowRate:
         if (!p.validChannel(e.channel)) return "There is no rack channel " + juce::String(e.channel + 1) + ".";
         break;
     default: break;
@@ -117,6 +118,10 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     case Kind::rowLength:
         if (e.value < 0 || e.value > rack::maxSteps) return "A row is 1 to " + juce::String(rack::maxSteps) + " steps long (0 follows the pattern).";
         if (e.value > 0 && p.isNoteChannel(e.pattern, e.channel)) return "A piano-roll channel follows the pattern's length.";
+        break;
+    case Kind::rowRate:
+        if (e.value < 0 || e.value >= rack::rowRateCount) return "A row's rate is 1x, 1/2x, 2x, 1/4x or 4x.";
+        if (e.value > 0 && p.isNoteChannel(e.pattern, e.channel)) return "A piano-roll channel plays at the pattern's rate.";
         break;
     case Kind::rotate: case Kind::reverse: case Kind::clearSteps: case Kind::swing: case Kind::clear: break;
     }

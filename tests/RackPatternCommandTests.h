@@ -230,3 +230,24 @@ static void rackRowLengthCommandChecks() {
     require(back && back->pattern == 0 && back->channel == 0 && back->length == 3, "SetRackRowLength round-trips through its script form");
     std::cout << "PASS: rack row lengths" << std::endl;
 }
+
+// PROD-04: SetRackRowRate is one Undo step with a script form.
+static void rackRowRateCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& d = c.document();
+    const auto before = d;
+    const cmd::SetRackRowRate rate{0, 0, 2};
+    require(commands.execute(rate).changed && d.channelRack.rowRate(0, 0) == 2, "SetRackRowRate plays the row at 2x");
+    require(c.undo() && alien::sameContent(before, d), "one Undo restores the rate");
+    require(!commands.execute(cmd::SetRackRowRate{0, 0, alien::rack::rowRateCount}).ok, "an unknown rate is refused");
+    require(commands.execute(rate).changed && commands.execute(cmd::CloneRackPattern{0}).changed && d.channelRack.rowRate(1, 0) == 2, "a clone keeps its row rates");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{rate}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{rate}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetRackRowRate>(&*parsed) : nullptr;
+    require(back && back->pattern == 0 && back->channel == 0 && back->rate == 2, "SetRackRowRate round-trips through its script form");
+    std::cout << "PASS: rack row rates" << std::endl;
+}

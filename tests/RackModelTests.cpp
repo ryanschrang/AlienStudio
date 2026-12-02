@@ -562,7 +562,25 @@ static void rowLengthTests() {
     std::puts("PASS: row lengths");
 }
 
+// PROD-04: a step row plays at a rate of its own against the pattern's steps.
+static void rowRateTests() {
+    auto p = Project::createDefault();
+    check(p.rowRate(0, 0) == 0, "a row plays at the pattern's rate by default");
+    check(p.setRowRate(0, 0, 2) && p.rowRate(0, 0) == 2 && p.valid(), "a row can play at 2x");
+    check(!p.setRowRate(0, 0, 2) && !p.setRowRate(0, 0, rowRateCount) && !p.setRowRate(0, 0, -1) && !p.setRowRate(0, 99, 1), "repeats and bad rates change nothing");
+    check(p.setRowRate(0, 1, 1) && p.moveChannel(0, 1) && p.rowRate(0, 0) == 1 && p.rowRate(0, 1) == 2, "moving a channel moves its rate");
+    check(p.duplicateChannel(1) && p.rowRate(0, 2) == 2, "a duplicate keeps it");
+    check(p.removeChannel(0) && p.rowRate(0, 0) == 2 && p.rowRate(0, 1) == 2, "removing a channel moves the others' rates up");
+    auto copy = p;
+    check(copy.setRowRate(0, 0, 3) && !(copy.pattern(0) == p.pattern(0)), "patterns of other rates are not equal");
+    alien::PianoRollPattern notes; notes.loopSteps = 16; notes.add(60, 0, 1, 1.0f);
+    check(p.setChannelNotes(0, 1, notes) && p.rowRate(0, 1) == 0 && !p.setRowRate(0, 1, 2), "a piano-roll row plays at the pattern's rate");
+    check(p.clearPattern(0) && p.rowRate(0, 0) == 0, "clearing the pattern resets rates");
+    std::puts("PASS: row rates");
+}
+
 int main() {
+    rowRateTests();
     rowLengthTests();
     projectScalePitchTests();
     synthChannelModel();

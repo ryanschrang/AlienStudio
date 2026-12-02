@@ -636,6 +636,7 @@ int main() {
     rackChannelCommandChecks();
     rackPatternCommandChecks();
     rackRowLengthCommandChecks();
+    rackRowRateCommandChecks();
     rackPatternDeletionChecks();
     rackSoundCommandChecks();
     rackContentCommandChecks();
