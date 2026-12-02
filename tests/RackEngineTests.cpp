@@ -1206,7 +1206,37 @@ static void triggerConditionPlayback() {
     check(render(5) == std::vector<std::size_t>{100}, "and plays on the sixth");
 }
 
+// MIDI-09 part 2: a sampled channel moves by the project tuning's interval from its root key.
+static void sampleTuning() {
+    alien::TuningTable table;
+    table.set(alien::tuning::equalDivisions(19, "19"));
+    RackPlayer player;
+    check(std::abs(player.pitchRatio(60, 12) - 2.0) < 1e-12, "with no tuning 12 semitones is an octave");
+    player.setTuning(&table);
+    check(player.pitchRatio(48, 0) == 1.0 && player.pitchRatio(72, 0) == 1.0, "a sample's root key never changes (slices, zone roots)");
+    check(std::abs(player.pitchRatio(60, 19) - 2.0) < 1e-12 && std::abs(player.pitchRatio(48, 19) - 2.0) < 1e-12, "19 keys is an octave from any root");
+    check(std::abs(player.pitchRatio(60, 1) - std::exp2(1.0 / 19)) < 1e-12 && std::abs(player.pitchRatio(60, -1) - std::exp2(-1.0 / 19)) < 1e-12,
+          "one key is one 19th of an octave, up or down");
+    check(std::abs(player.pitchRatio(120, 12) - std::exp2(1.0)) < 1e-12, "keys past the MIDI range fall back to semitones");
+    // A 4800-frame sample sounds for 4800 / ratio samples.
+    auto length = [](const alien::TuningTable* tuning, int pitch) {
+        Rig rig; rig.setClip(0, dc(4800)); rig.on(0, 0);
+        if (pitch != 0) rig.project.setStepField(0, 0, 0, StepField::pitch, pitch);
+        rig.player.setTuning(tuning);
+        rig.run(11000, true, 1000.0);
+        std::size_t sounding = 0;
+        for (const float x : rig.master()) if (std::abs(x) > 0.01f) ++sounding;
+        return static_cast<long>(sounding);
+    };
+    check(std::abs(length(nullptr, 12) - 2400) <= 3, "standard: up an octave plays twice as fast (" + std::to_string(length(nullptr, 12)) + ")");
+    check(std::abs(length(&table, 0) - 4800) <= 3, "tuned: an unpitched step plays as recorded");
+    const long expected = std::lround(4800.0 / std::exp2(12.0 / 19.0));
+    check(std::abs(length(&table, 12) - expected) <= 3, "tuned: 12 keys up in 19-tone equal plays " + std::to_string(expected) + " samples ("
+          + std::to_string(length(&table, 12)) + ")");
+}
+
 int main() {
+    sampleTuning();
     triggerConditionPlayback();
     rowRatePlayback();
     rowLengthPlayback();
