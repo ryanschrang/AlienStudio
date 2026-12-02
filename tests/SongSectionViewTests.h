@@ -232,6 +232,15 @@ static void sectionViewChecks() {
     rig.controller.undo(); rig.view.refresh(); require(rig.t().sections.empty(), "one Undo removes section");
     rig.controller.redo(); rig.view.refresh(); require(rig.t().sections[0] == original, "Redo preserves section identity and range");
     rig.press(at(2 * bar)); require(!rig.seeks.empty() && rig.seeks.back() == bar, "section click seeks to start");
+    const auto beforeZoom = rig.controller.document();
+    const auto seekCount = rig.seeks.size();
+    const auto priorScale = c.pixelsPerTick();
+    rig.rightClick(at(2 * bar)); choose("Zoom to section");
+    require(c.pixelsPerTick() > priorScale && c.scrollTicks() <= original.start
+        && c.scrollTicks() + c.visibleTicks() >= original.end, "zoom frames the entire section");
+    require(rig.seeks.size() == seekCount && c.cursorTick() == bar
+        && alien::sameContent(beforeZoom, rig.controller.document()), "zoom leaves the play position and Song intact");
+    c.zoomToFit();
     rig.rightClick(at(2 * bar)); choose("Rename section..."); require(rig.asked, "section rename dialog opens");
     rig.answer("Chorus"); require(rig.t().sections[0].name == "Chorus", "section rename applies");
     rig.rightClick(at(2 * bar)); choose("Colour 6"); require(rig.t().sections[0].colour == 5, "section palette applies colour");

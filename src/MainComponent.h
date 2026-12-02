@@ -491,6 +491,33 @@ private:
 
     // The recording options, as one undo step that repeated changes share. A refused change puts the
     // top bar back to what the project holds.
+    // MIDI-09: the project tuning is one Undo step; the built-in synths take it for their next notes.
+    void setProjectTuning(const alien::ProjectTuning& tuning) {
+        const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetProjectTuning{
+            juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())), tuning.cents});
+        topBar.setTuning(controller.document().tuning);
+        if (!result.ok) statusBar.setProjectStatus("The tuning was not changed: " + result.error, {});
+        else statusBar.setProjectStatus(tuning.standard() ? juce::String("Tuning: standard 12-tone equal.")
+            : "Tuning: " + juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())) + " (" + juce::String(static_cast<int>(tuning.cents.size()))
+              + " notes per period, middle C unchanged). The built-in synths and Channel Rack samples play it; plugins, drum pads and audio clips do not.", {});
+    }
+    void loadTuningFile() {
+        tuningChooser = std::make_unique<juce::FileChooser>("Load a Scala tuning", juce::File{}, "*.scl");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        const auto scope = controller.document().identityScope;
+        tuningChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe, scope](const juce::FileChooser& chooser) {
+            const auto file = chooser.getResult();
+            if (!safe || file == juce::File{} || safe->controller.document().identityScope != scope) return;
+            if (file.getSize() > 256 * 1024) { safe->statusBar.setProjectStatus("That file is too large to be a Scala tuning.", {}); return; }
+            alien::ProjectTuning tuning;
+            std::string error;
+            if (!alien::tuning::parseScala(file.loadFileAsString().toStdString(), tuning, error)) {
+                safe->statusBar.setProjectStatus(file.getFileName() + ": " + juce::String(error), {});
+                return;
+            }
+            safe->setProjectTuning(tuning);
+        });
+    }
     void changeRecordSettings(const alien::RecordSettings& settings) {
         const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetRecordSettings{settings}, "recordSettings");
         if (!result.ok) topBar.setRecordSettings(controller.document().recording);
@@ -520,6 +547,12 @@ private:
                 statusBar.setProjectStatus("Play in key: no project scale is set, so notes play as they are until you set one (or outside Song chords).", {});
         };
         topBar.onLoopRecordBars = [this](int bars) { controller.setLoopRecordBars(bars); };
+        topBar.onTuning = [this](int choice) {   // MIDI-09
+            if (choice == alien::TopBar::tuningLoadFile) { loadTuningFile(); return; }
+            const auto& builtIns = alien::tuning::builtIns();
+            if (choice == 0) setProjectTuning({});
+            else if (choice >= 1 && choice <= static_cast<int>(builtIns.size())) setProjectTuning(builtIns[static_cast<std::size_t>(choice - 1)]);
+        };
         topBar.onTempoChanged = [this](int bpm) {
             if (topBar.isTempoDragging()) controller.auditionTempo(bpm);
             else commitTempo(bpm);
@@ -902,6 +935,7 @@ private:
 
     void loadSelectedClip(bool allowMultiClip = true) {
         pianoRoll.setProjectScaleContext(controller.document().musicalScale, controller.document().identityScope);
+        topBar.setTuning(controller.document().tuning);   // MIDI-09
         engine.liveScaleMask.store(alien::music::scaleClasses(controller.document().musicalScale));   // INTEL-01 Play in key
         alien::stock::projectScaleClasses.store(controller.document().musicalScale.defined ? alien::music::scaleClasses(controller.document().musicalScale) : std::uint16_t{0});
         devicesView.samples().setProjectScale(controller.document().musicalScale);
@@ -2674,6 +2708,7 @@ private:
 
     std::unique_ptr<juce::FileChooser> pluginChooser, relinkChooser;
     std::unique_ptr<juce::FileChooser> impulseChooser;
+    std::unique_ptr<juce::FileChooser> tuningChooser;   // MIDI-09
     std::uint64_t impulseRequest{};
     alien::TopBar topBar;
     alien::ApplicationToolbar applicationToolbar;

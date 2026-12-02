@@ -472,6 +472,11 @@ if(BUILD_TESTING)
     target_link_libraries(RackLibraryTests PRIVATE Threads::Threads)
     add_test(NAME RackLibraryTests COMMAND RackLibraryTests)
 
+    # MIDI-09: project tunings and the Scala parser.
+    add_executable(TuningTests tests/TuningTests.cpp)
+    target_include_directories(TuningTests PRIVATE src)
+    add_test(NAME TuningTests COMMAND TuningTests)
+
     add_executable(RackModelTests tests/RackModelTests.cpp)
     target_include_directories(RackModelTests PRIVATE src)
     target_link_libraries(RackModelTests PRIVATE Threads::Threads)

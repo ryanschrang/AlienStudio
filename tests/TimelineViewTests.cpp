@@ -1849,13 +1849,25 @@ static void sectionExportChecks() {
     rig.viewMenu.done(empty->id);
     require(rig.exports.empty(), "an empty section cannot reach the exporter");
     rig.viewMenu.done(verse->id);
+    const auto stemVerse = std::find_if(items.rbegin(), items.rend(), [](const auto& item) { return item.text == "Verse (bar 2)"; });
+    const auto stemEmpty = std::find_if(items.rbegin(), items.rend(), [](const auto& item) { return item.text == "Empty (bar 4)"; });
+    require(stemVerse != items.rend() && stemVerse->id != verse->id && stemVerse->enabled
+        && stemEmpty != items.rend() && stemEmpty->id != empty->id && !stemEmpty->enabled, "section stems have their own menu actions");
+    if (stemVerse == items.rend() || stemEmpty == items.rend()) return;
+    std::vector<std::pair<std::int64_t, std::int64_t>> stems;
+    rig.view.onExportStems = [&](auto from, auto to) { stems.emplace_back(from, to); };
+    rig.viewMenu.done(stemEmpty->id);
+    require(stems.empty(), "an empty section cannot reach the stem exporter");
+    rig.viewMenu.done(stemVerse->id);
+    require(stems.size() == 1 && stems.front() == std::make_pair(bar, 2 * bar), "section stem export uses its exact range");
     require(rig.exports.size() == 1 && rig.exports.front() == std::make_pair(bar, 2 * bar)
         && alien::sameContent(before, rig.controller.document()), "section export uses its exact range and leaves the Song intact");
 
     clickButton(*button);
     require(rig.controller.undo(), "remove the sections with the export menu open");
     rig.viewMenu.done(verse->id);
-    require(rig.exports.size() == 1, "removing a section invalidates the open export menu item");
+    rig.viewMenu.done(stemVerse->id);
+    require(rig.exports.size() == 1 && stems.size() == 1, "removing a section invalidates both open export actions");
 }
 
 static void sectionNavigationChecks() {

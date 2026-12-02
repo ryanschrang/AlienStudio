@@ -6,6 +6,7 @@
 #include "MidiRecording.h"
 #include "TrackMixer.h"
 #include "SynthEngine.h"
+#include "Tuning.h"
 #include "DrumSampler.h"
 #include "Arrangement.h"
 #include "SessionCapacity.h"
@@ -27,7 +28,7 @@ namespace alien {
 // Version 1-3 projects always contained exactly this grid.
 inline constexpr int sessionProjectTrackCount = 4;
 inline constexpr int sessionProjectSceneCount = 4;
-inline constexpr int sessionProjectFormatVersion = 52;   // 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
+inline constexpr int sessionProjectFormatVersion = 54;   // 54: project tuning; 53: Channel Rack trigger conditions; 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
 
 // A group bus slot. Slots keep their index while other buses come and go, so a track's output
 // (TrackSettings::output) and the bus's FX rack never need renumbering.
@@ -100,6 +101,7 @@ struct SessionProjectData {
     bool legacyRackSceneLaunch{};
     int launchQuantizationSteps{16};
     ProjectMusicalScale musicalScale;
+    ProjectTuning tuning;   // MIDI-09 (format 54); absent: the standard 12-tone equal tuning
     float masterGain{1.0f}; // Absent in older files: unity.
     RecordSettings recording; // Absent in older files: defaults.
     int selectedTrack{};
@@ -172,7 +174,7 @@ struct SessionProjectData {
             || selectedTrack < 0 || selectedTrack >= tracks
             || selectedScene < 0 || selectedScene >= scenes
             || bpm < 60 || bpm > 200 || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain) || !musicalScale.valid()
-            || !recording.valid())
+            || !recording.valid() || !tuning.valid())
             return false;
         if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty()) return false;
         for (const auto& pluginRack : plugins) if (!pluginRack.valid()) return false;
@@ -444,6 +446,14 @@ inline juce::String serializeSessionProject(const SessionProjectData& source) {
     musicalScale->setProperty("root", project.musicalScale.rootPitchClass);
     musicalScale->setProperty("type", static_cast<int>(project.musicalScale.type));
     rootObject->setProperty("musicalScale", juce::var(musicalScale));
+    if (!project.tuning.standard()) {   // MIDI-09 (format 54)
+        auto* tuning = new juce::DynamicObject();
+        tuning->setProperty("name", juce::String::fromUTF8(project.tuning.name.c_str(), static_cast<int>(project.tuning.name.size())));
+        juce::Array<juce::var> cents;
+        for (const double c : project.tuning.cents) cents.add(c);
+        tuning->setProperty("cents", cents);
+        rootObject->setProperty("tuning", juce::var(tuning));
+    }
     rootObject->setProperty("synthPreset", project.synthPreset);
     rootObject->setProperty("masterGain", project.masterGain);
     {
@@ -1114,6 +1124,21 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
         parsed.musicalScale = {static_cast<bool>(scale->getProperty("defined")), static_cast<int>(scale->getProperty("root")), static_cast<ScaleType>(static_cast<int>(scale->getProperty("type")))};
         if (!parsed.musicalScale.valid()) { error = "Project key or scale is out of range."; return false; }
     }
+    if (rootObject->hasProperty("tuning")) {   // MIDI-09
+        if (static_cast<int>(version) < 54) { error = "Project tunings require format 54."; return false; }
+        const auto value = rootObject->getProperty("tuning");
+        const auto* object = value.getDynamicObject();
+        const auto* cents = object ? object->getProperty("cents").getArray() : nullptr;
+        if (!object || !object->getProperty("name").isString() || !cents || cents->isEmpty()) { error = "Invalid project tuning."; return false; }
+        ProjectTuning tuning;
+        tuning.name = object->getProperty("name").toString().toStdString();
+        for (const auto& c : *cents) {
+            if (!(c.isDouble() || c.isInt() || c.isInt64())) { error = "Invalid project tuning."; return false; }
+            tuning.cents.push_back(static_cast<double>(c));
+        }
+        if (tuning.name.empty() || !tuning.valid()) { error = "The project tuning is out of range."; return false; }
+        parsed.tuning = std::move(tuning);
+    }
     parsed.synthPreset = static_cast<int>(synthPreset);
     const auto masterGain = rootObject->getProperty("masterGain");
     if (masterGain.isDouble() || masterGain.isInt()) {
@@ -1377,6 +1402,10 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
         if (parsed.channelRack.pattern(i).rowLengths != decltype(rack::Pattern::rowLengths){}) { error = "Channel Rack row lengths require format 51."; return false; }
     if (formatVersion < 52) for (int i = 0; i < parsed.channelRack.patternCount; ++i)
         if (parsed.channelRack.pattern(i).rowRates != decltype(rack::Pattern::rowRates){}) { error = "Channel Rack row rates require format 52."; return false; }
+    if (formatVersion < 53) for (int i = 0; i < parsed.channelRack.patternCount; ++i)
+        for (const auto& row : parsed.channelRack.pattern(i).steps)
+            for (const auto& step : row)
+                if (step.condition != 0) { error = "Channel Rack trigger conditions require format 53."; return false; }
     for (const auto& scene : parsed.clips) for (const auto& clip : scene)
         if (clip.rackClip != 0 && formatVersion < 26) { error = "Rack bindings require format 26."; return false; }
     // Older files promised at most one distinct rack source per scene. Format 28

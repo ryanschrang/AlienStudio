@@ -450,6 +450,13 @@ public:
         scrollX = 0.0;
         repaint(); notifyView();
     }
+    void zoomToSection(const timeline::Section& section) {
+        const auto span = static_cast<double>(section.end - section.start);
+        ppt = std::clamp(laneAreaWidth() / (span * 1.02), minPixelsPerTick, maxPixelsPerTick);
+        const auto padding = std::max(0.0, (visibleTicks() - span) / 2.0);
+        scrollX = std::clamp(static_cast<double>(section.start) - padding, 0.0, maxScrollTicks());
+        repaint(); notifyView();
+    }
     void scrollRowIntoView(int row) {
         const int d = displayRowOf(row), top = rowTop(d) - topHeight + scrollYpx, bottom = top + blockHeight(d);
         if (top < scrollYpx) setScrollY(top); else if (bottom > scrollYpx + laneAreaHeight()) setScrollY(std::min(top, bottom - laneAreaHeight()));
@@ -2069,7 +2076,7 @@ private:
                     createHarmonicMidi({scope, tracks[id - pulsesBase], expected, song_placement::HarmonicStyle::pulses});
             });
         } else if (hit.zone == Zone::sectionStrip) {
-            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, addFromSelection, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
+            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, addFromSelection, zoomSection, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -2105,6 +2112,7 @@ private:
                          selectedRange.first < selectedRange.second);
             if (found) {
                 menu.addItem(jump, "Go to section start"); menu.addItem(loop, "Loop this section");
+                menu.addItem(zoomSection, "Zoom to section");
                 const auto& regions = committed().regions;
                 menu.addItem(selectClips, "Select clips in section", std::any_of(regions.begin(), regions.end(), overlapsSection));
                 menu.addItem(rename, "Rename section..."); menu.addItem(resize, "Use current loop as section range");
@@ -2145,6 +2153,7 @@ private:
                 if (!now || *now != expected) return;
                 auto next = expected;
                 if (id == jump) setCursor(expected.start);
+                else if (id == zoomSection) zoomToSection(expected);
                 else if (id == selectClips) {
                     timeline::Ids ids;
                     for (const auto& clip : committed().regions)
@@ -3514,7 +3523,8 @@ private:
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sectionsButton), std::move(done));
     }
 
-    enum ExportId { exportSong = 1, exportLoop, exportStems, exportLoopStems, exportSectionBase };
+    enum ExportId { exportSong = 1, exportLoop, exportStems, exportLoopStems, exportSectionBase,
+                    exportSectionStemsBase = exportSectionBase + static_cast<int>(timeline::maxSections) };
     void showExportMenu() {
         const auto& document = controller.document();
         const auto& t = document.timeline;
@@ -3527,32 +3537,38 @@ private:
         menu.addItem(exportSong, "Whole song (" + juce::String(t.lengthBars) + " bars)", t.hasRegions());
         menu.addItem(exportLoop, "Loop range (bars " + juce::String(t.meterMap().barAt(static_cast<double>(t.loopStart)).index + 1) + " to "
                      + juce::String(t.meterMap().barsCovering(t.loopEnd)) + ")", t.hasRegions());
+        juce::PopupMenu sectionStems;
         if (!t.sections.empty()) {
             juce::PopupMenu sections;
             const auto meter = t.meterMap();
             for (std::size_t i = 0; i < t.sections.size(); ++i) {
                 const auto& section = t.sections[i];
                 const auto bar = meter.barAt(static_cast<double>(section.start)).index + 1;
-                sections.addItem(exportSectionBase + static_cast<int>(i),
-                    juce::String::fromUTF8(section.name.c_str()) + " (bar " + juce::String(bar) + ")", hasClips(t, section));
+                const auto label = juce::String::fromUTF8(section.name.c_str()) + " (bar " + juce::String(bar) + ")";
+                const auto enabled = hasClips(t, section);
+                sections.addItem(exportSectionBase + static_cast<int>(i), label, enabled);
+                sectionStems.addItem(exportSectionStemsBase + static_cast<int>(i), label, enabled);
             }
             menu.addSubMenu("Song section", sections);
         }
         menu.addSeparator();
         menu.addItem(exportStems, "Track and return stems - whole song", t.hasRegions());
         menu.addItem(exportLoopStems, "Track and return stems - loop range", t.hasRegions());
+        if (!t.sections.empty()) menu.addSubMenu("Track and return stems - Song section", sectionStems);
         juce::Component::SafePointer<TimelineView> safe(this);
         std::function<void(int)> done = [safe, scope = document.identityScope, sections = t.sections, hasClips](int id) {
             if (safe == nullptr || id == 0) return;
             const auto& current = safe->controller.document();
             const auto& tl = current.timeline;
             if (id >= exportSectionBase) {
-                const auto index = static_cast<std::size_t>(id - exportSectionBase);
-                if (current.identityScope != scope || index >= sections.size() || !safe->onExport) return;
+                const bool stems = id >= exportSectionStemsBase;
+                const auto index = static_cast<std::size_t>(id - (stems ? exportSectionStemsBase : exportSectionBase));
+                const auto& callback = stems ? safe->onExportStems : safe->onExport;
+                if (current.identityScope != scope || index >= sections.size() || !callback) return;
                 const auto& expected = sections[index];
                 const auto* section = tl.findSection(expected.id);
                 if (section != nullptr && *section == expected && hasClips(tl, *section))
-                    safe->onExport(section->start, section->end);
+                    callback(section->start, section->end);
                 return;
             }
             if (id == exportStems || id == exportLoopStems) {

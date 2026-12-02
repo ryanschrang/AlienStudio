@@ -779,6 +779,14 @@ static void granularTests() {
         near(peakOf(rig->master(), 20000, 30000), 0.0, 1e-3, "the note's end releases the grains");
     }
     {
+        Granular end; end.on = true; end.position = 1.0f; end.grainMs = 10.0f; end.spray = 0.0f;
+        const auto rig = play(end, 1000);
+        near(rig->master()[240], 0.760 * kCenter, 1e-3, "the end position uses the last full grain window");
+        end.grainMs = 80.0f;
+        const auto shortSample = play(end, 1000);
+        near(shortSample->master()[500], 0.500 * kCenter, 1e-3, "a grain longer than the source uses a shorter window");
+    }
+    {
         Granular off; off.on = false;
         const auto rig = play(off, 3000);
         near(peakOf(rig->master(), 1100, 3000), 0.0, 1e-6, "off, the sample plays once and stops at its end");
@@ -794,6 +802,8 @@ static void granularTests() {
         const auto before = allocations;
         double peak = 0;
         for (int block = 0; block < 200; ++block) {
+            for (auto& bus : bl) std::fill(bus.begin(), bus.end(), 0.0f);
+            for (auto& bus : br) std::fill(bus.begin(), bus.end(), 0.0f);
             const auto was = allocations;
             rig.player.process(*rig.snap, rig.clips, true, 120.0, 4, 512, pl.data(), pr.data());
             if (allocations != was) std::printf("granular block %d allocated %zu\n", block, allocations - was);
@@ -1176,7 +1186,68 @@ static void rowRatePlayback() {
     check(fast.size() == 8u && fast[1] == 180, "at 4x the 16-step row plays four times a bar, a quarter step apart");
 }
 
+// PROD-04: a step with a trigger condition plays only on the passes it names; a certain step never draws.
+static void triggerConditionPlayback() {
+    constexpr std::size_t bar = 16 * 720;
+    auto hitsAt = [](int condition) {
+        Rig rig; rig.setClip(0, dc(10)); rig.on(0, 0);
+        rig.project.setStepField(0, 0, 0, StepField::condition, condition);
+        rig.run(static_cast<int>(bar) * 4, true, 1000.0);
+        return onsets(rig.master());
+    };
+    const auto every = hitsAt(0);
+    check(every.size() == 4u && every[1] - every[0] == bar, "a plain step plays every bar (" + std::to_string(every.size()) + " hits)");
+    const auto first = every.front();
+    check(hitsAt(1) == std::vector<std::size_t>{first, first + 2 * bar}, "1:2 plays on bars 1 and 3");
+    check(hitsAt(2) == std::vector<std::size_t>{first + bar, first + 3 * bar}, "2:2 plays on bars 2 and 4");
+    check(hitsAt(9) == std::vector<std::size_t>{first + 3 * bar}, "4:4 plays on bar 4 only");
+    check(hitsAt(10) == std::vector<std::size_t>{first}, "1st plays once");
+    check(hitsAt(11) == std::vector<std::size_t>{first + bar, first + 2 * bar, first + 3 * bar}, "not 1st skips the first bar");
+    // The timeline names the pass itself.
+    Rig rig; rig.setClip(0, dc(10)); rig.on(0, 0); rig.project.setStepField(0, 0, 0, StepField::condition, 2); rig.publish();
+    std::array<std::vector<float>, RackPlayer::busCount> bl, br; std::array<float*, RackPlayer::busCount> pl{}, pr{};
+    auto render = [&](std::int64_t pass) {
+        for (std::size_t b = 0; b < bl.size(); ++b) { bl[b].assign(4000, 0.0f); br[b].assign(4000, 0.0f); pl[b] = bl[b].data(); pr[b] = br[b].data(); }
+        RackPlayer::TimelineHit hit{100, 0, 0}; hit.pass = pass;
+        rig.player.processTimeline(*rig.snap, rig.clips, true, &hit, 1, 120.0, 4, 4000, pl.data(), pr.data());
+        return onsets(bl[RackPlayer::masterBus]);
+    };
+    check(render(4).empty(), "2:2 is silent on the fifth pass of a Song region");
+    check(render(5) == std::vector<std::size_t>{100}, "and plays on the sixth");
+}
+
+// MIDI-09 part 2: a sampled channel moves by the project tuning's interval from its root key.
+static void sampleTuning() {
+    alien::TuningTable table;
+    table.set(alien::tuning::equalDivisions(19, "19"));
+    RackPlayer player;
+    check(std::abs(player.pitchRatio(60, 12) - 2.0) < 1e-12, "with no tuning 12 semitones is an octave");
+    player.setTuning(&table);
+    check(player.pitchRatio(48, 0) == 1.0 && player.pitchRatio(72, 0) == 1.0, "a sample's root key never changes (slices, zone roots)");
+    check(std::abs(player.pitchRatio(60, 19) - 2.0) < 1e-12 && std::abs(player.pitchRatio(48, 19) - 2.0) < 1e-12, "19 keys is an octave from any root");
+    check(std::abs(player.pitchRatio(60, 1) - std::exp2(1.0 / 19)) < 1e-12 && std::abs(player.pitchRatio(60, -1) - std::exp2(-1.0 / 19)) < 1e-12,
+          "one key is one 19th of an octave, up or down");
+    check(std::abs(player.pitchRatio(120, 12) - std::exp2(1.0)) < 1e-12, "keys past the MIDI range fall back to semitones");
+    // A 4800-frame sample sounds for 4800 / ratio samples.
+    auto length = [](const alien::TuningTable* tuning, int pitch) {
+        Rig rig; rig.setClip(0, dc(4800)); rig.on(0, 0);
+        if (pitch != 0) rig.project.setStepField(0, 0, 0, StepField::pitch, pitch);
+        rig.player.setTuning(tuning);
+        rig.run(11000, true, 1000.0);
+        std::size_t sounding = 0;
+        for (const float x : rig.master()) if (std::abs(x) > 0.01f) ++sounding;
+        return static_cast<long>(sounding);
+    };
+    check(std::abs(length(nullptr, 12) - 2400) <= 3, "standard: up an octave plays twice as fast (" + std::to_string(length(nullptr, 12)) + ")");
+    check(std::abs(length(&table, 0) - 4800) <= 3, "tuned: an unpitched step plays as recorded");
+    const long expected = std::lround(4800.0 / std::exp2(12.0 / 19.0));
+    check(std::abs(length(&table, 12) - expected) <= 3, "tuned: 12 keys up in 19-tone equal plays " + std::to_string(expected) + " samples ("
+          + std::to_string(length(&table, 12)) + ")");
+}
+
 int main() {
+    sampleTuning();
+    triggerConditionPlayback();
     rowRatePlayback();
     rowLengthPlayback();
     pluginNoteRoomTests();

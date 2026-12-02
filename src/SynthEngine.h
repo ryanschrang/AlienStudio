@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include "Tuning.h"
 
 namespace alien {
 enum class Waveform { sine, saw, square };
@@ -98,6 +99,9 @@ public:
         p.cutoff = std::isfinite(p.cutoff) ? std::clamp(p.cutoff, 20.0, sampleRate * 0.45) : 1000;
         patch = p;
     }
+    // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
+    // must outlive this engine (the ToneEngine owns both).
+    void setTuning(const TuningTable* table) noexcept { tuning = table; }
     void noteOn(int note, float velocity, int channel = 0) noexcept {
         if (note < 0 || note > 127 || !std::isfinite(velocity)) return;
         if (velocity <= 0) { noteOff(note, channel); return; }
@@ -111,7 +115,8 @@ public:
         span = std::max(span, static_cast<std::size_t>(chosen - voices.data()) + 1);
         chosen->note = note; chosen->channel = channel; chosen->age = ++age;
         chosen->velocity = std::clamp(velocity, 0.0f, 1.0f);
-        chosen->increment = std::min(0.45, 440.0 * std::exp2((note - 69) / 12.0) / sampleRate);
+        const double hz = tuning != nullptr ? tuning->frequency(note) : 440.0 * std::exp2((note - 69) / 12.0);
+        chosen->increment = std::min(0.45, hz / sampleRate);
         chosen->waveform = patch.waveform;
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->envelope.start(patch, sampleRate);
@@ -204,5 +209,6 @@ private:
     std::size_t span{};
     std::array<double,128> pitchSemitones{},modulation{};
     double sampleRate{44100},modulationPhase{}; std::uint64_t age{}; Patch patch{presets[0]};
+    const TuningTable* tuning{};   // MIDI-09
 };
 }

@@ -603,12 +603,35 @@ static void projectScaleSerializationTests() {
     }
 }
 
+// MIDI-09: the project tuning is saved by its cents (format 54); the standard tuning writes nothing.
+static void projectTuningSerializationTests() {
+    alien::SessionProjectData source, parsed; juce::String error;
+    require(!alien::serializeSessionProject(source).contains("\"tuning\""), "the standard tuning writes nothing");
+    source.tuning = alien::tuning::builtIns().front();
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, parsed, error) && parsed.tuning == source.tuning, "a project tuning round-trips exactly");
+    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 53);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && error.contains("format 54"), "a format 53 file cannot hold a tuning");
+    for (const auto& edit : {0, 1, 2, 3}) {
+        auto root = juce::JSON::parse(json); auto* t = root.getDynamicObject()->getProperty("tuning").getDynamicObject();
+        if (edit == 0) t->setProperty("cents", juce::Array<juce::var>{});
+        if (edit == 1) t->setProperty("cents", juce::Array<juce::var>{juce::var(700.0), juce::var(500.0)});
+        if (edit == 2) t->setProperty("name", juce::String());
+        if (edit == 3) t->setProperty("cents", juce::Array<juce::var>{juce::var("700")});
+        require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error), "a malformed tuning is refused");
+    }
+    source.tuning.cents = {700, 500};
+    require(alien::serializeSessionProject(source).isEmpty(), "an invalid tuning cannot be saved");
+    std::cout << "PASS: project tunings are saved" << std::endl;
+}
+
 #include "SongSectionFormatTests.h"
 #include "SongChordFormatTests.h"
 int main() {
     chordFormatTests();
     sectionFormatTests();
     projectScaleSerializationTests();
+    projectTuningSerializationTests();
     drumSliceProjectTests();
     capacityRefusalTests();
     songRowFormatTests();

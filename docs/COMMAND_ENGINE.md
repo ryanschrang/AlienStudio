@@ -569,8 +569,9 @@ under its key. A refusal now shows as a message, except during a knob gesture.
 `ClearRackSteps {pattern, channel}`, `SetRackPatternLength {pattern, length}`, `SetRackRowLength {pattern, channel, length}` (a step row's own loop length; 0 follows the pattern), `SetRackRowRate {pattern, channel, rate}` (0 1x, 1 1/2x, 2 2x, 3 1/4x, 4 4x), `SetRackSwing {amount}`,
 `CloneRackPattern {pattern}`, `ClearRackPattern {pattern}`, `RenameRackPattern {pattern, name}` and
 `DeleteRackPattern {pattern}` share a pure reducer in `RackPatternCommands.h`. Each names its pattern, so
-it does not depend on which one is shown. `field` is velocity, pan, pitch, probability, gate, nudge or
-ratchet.
+it does not depend on which one is shown. `field` is velocity, pan, pitch, probability, gate, nudge,
+ratchet or condition (a trigger condition, an index into `rack::conditionNames`: 0 every pass, 1-9 the A:B
+pairs 1:2 to 4:4, 10 the first pass only, 11 every pass but the first).
 
 Refusals cover a missing pattern, channel or step, values out of range, a blank name, a full rack,
 deleting the last pattern or one the Session or Song uses, a shortening that would cut a note, and any
@@ -990,6 +991,14 @@ refused during a take. The Drums page still decodes files and finds attacks off 
 scale (0 major, 1 natural minor, 2 harmonic minor, 3 melodic minor, 4 Dorian, 5 Mixolydian, 6 major pentatonic,
 7 minor pentatonic, 8 blues, 9 chromatic). The piano roll's project-scale menu runs it under the Undo name "Set
 project key and scale". A value out of range, and a change during a take, are refused. It rewrites no notes.
+
+`SetProjectTuning {name, cents}` (MIDI-09) sets the tuning the built-in synths play: `cents` lists the scale's
+degrees above middle C (which keeps its standard pitch), rising, the last being the period; each key moves one degree.
+An empty list is the standard 12-tone equal tuning (its name is dropped), and a tuning with no name is called
+"Custom tuning". The top bar's recording options menu (Tuning) runs it under "Set tuning" for the built-in tunings and
+Scala `.scl` files. More than 128 degrees, degrees that do not rise, a period past eight octaves, a name over 200
+characters and a change during a take are refused. Channel Rack samples move by the tuning's interval from their root
+key (so a sample's root key sounds as recorded); drum pads, audio clips and plugin instruments are not retuned.
 
 `SetRecordSettings {metronome, metronomeVolume, countInBars, latencyOffsetMs, replace, audioLatencyOffsetMs, punch}`
 replaces the recording options as a whole. The top bar's metronome button, the Transport menu's Metronome item and the

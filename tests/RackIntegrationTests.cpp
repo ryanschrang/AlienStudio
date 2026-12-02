@@ -467,6 +467,40 @@ static void melodicCallback() {
     require(songRig.render(150).peak < 0.001f, "Song loop boundary releases prior notes before the next fractional onset");
 }
 
+// PROD-04: a Song region counts its pattern's passes from its content start, trims included.
+static void songTriggerConditions() {
+    auto run = [](std::int64_t offsetSteps) {
+        Rig rig;
+        require(rig.project.setStepOn(0, 0, 0, true), "condition step");
+        rig.project.setStepField(0, 0, 0, alien::rack::StepField::condition, 11);   // not 1st
+        rig.publish(); rig.setClip(0, Rig::dc(2400, 48000, 0.2f));
+        auto song = std::make_shared<alien::ArrangementPlayback>();
+        alien::timeline::Region region; region.row = alien::timeline::rackRowBase; region.source = 0;
+        region.start = 0; region.length = 32 * alien::timeline::ticksPerStep; region.offset = offsetSteps * alien::timeline::ticksPerStep;
+        require(song->timeline.place(region), "place a rack region");
+        rig.engine.arrangementMailbox.publish(song);
+        rig.engine.patternMode.store(alien::songMode);
+        rig.engine.timelineSeek.store(0);
+        rig.engine.playing.store(true);
+        return rig.render(4000).peak;
+        };
+    require(run(0) < 0.001f, "a not-1st step is silent at the start of a Song region");
+    require(run(16) > 0.05f, "and plays at once in a region trimmed to start on the pattern's second pass");
+    Rig rig;
+    require(rig.project.setStepOn(0, 0, 0, true), "condition step");
+    rig.project.setStepField(0, 0, 0, alien::rack::StepField::condition, 11);
+    rig.publish(); rig.setClip(0, Rig::dc(2400, 48000, 0.2f));
+    auto song = std::make_shared<alien::ArrangementPlayback>();
+    alien::timeline::Region region; region.row = alien::timeline::rackRowBase; region.source = 0;
+    region.start = 0; region.length = 32 * alien::timeline::ticksPerStep;
+    require(song->timeline.place(region), "place a rack region");
+    rig.engine.arrangementMailbox.publish(song);
+    rig.engine.patternMode.store(alien::songMode);
+    rig.engine.timelineSeek.store(0);
+    rig.engine.playing.store(true);
+    require(rig.render(16 * 6000 - 100).peak < 0.001f && rig.render(4000).peak > 0.05f, "it plays when the region's second pass begins");
+}
+
 static void synthCallback() {
     Rig rig;
     rig.project.setInstrumentPreset(0, 9);
@@ -1171,6 +1205,7 @@ int main(int argc, char** argv) {
     stableSongBindingAcrossBankReorder();
     synthCallback();
     melodicCallback();
+    songTriggerConditions();
     silentInEveryOtherMode();
     patternModePlaysTheSelectedPattern();
     stoppingAndLeavingModeFadeOut();

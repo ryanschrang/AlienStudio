@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ClipTempo.h"
 #include "DiskAudioFile.h"
 #include "SessionAudioClip.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -77,8 +78,11 @@ inline AudioClipImportResult decodeSessionAudioClip(const juce::File& file, bool
     return {std::move(clip), {}};
 }
 
+// Session clips (import, project load, recorded takes): decoded clips also have their tempo heard here (TEMPO-02).
 inline AudioClipImportResult importSessionAudioClip(const juce::File& file) {
-    return decodeSessionAudioClip(file, true);
+    auto result = decodeSessionAudioClip(file, true);
+    if (result.clip) clip_tempo::analyse(*result.clip);
+    return result;
 }
 
 } // namespace alien
