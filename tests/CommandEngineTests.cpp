@@ -629,8 +629,35 @@ static void freezeCommandChecks() {
     require(commands.redo() && alien::sameContent(prediction.after, controller.document()), "Redo restores the freeze");
 }
 
+// MIDI-09: SetProjectTuning is one Undo step, reaches the engine's tuning table and has a script form.
+static void projectTuningCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& d = c.document();
+    const auto& just = alien::tuning::builtIns().front();
+    const cmd::SetProjectTuning set{juce::String(just.name), just.cents};
+    require(commands.execute(set).changed && d.tuning == just, "SetProjectTuning sets the project tuning");
+    require(std::abs(engine->tuning.frequency(67) - alien::ProjectTuning::rootHz * 1.5) < 1e-9, "the engine plays it at once");
+    require(c.undo() && d.tuning.standard() && std::abs(engine->tuning.frequency(69) - 440.0) < 1e-9, "one Undo restores the standard tuning, in the engine too");
+    require(c.redo() && d.tuning == just && std::abs(engine->tuning.frequency(67) - alien::ProjectTuning::rootHz * 1.5) < 1e-9, "and Redo brings it back");
+    require(!commands.execute(cmd::SetProjectTuning{"bad", {700, 500}}).ok && d.tuning == just, "falling degrees are refused");
+    require(commands.execute(cmd::SetProjectTuning{"", {600, 1200}}).changed && d.tuning.name == "Custom tuning", "a nameless tuning is called Custom tuning");
+    require(commands.execute(cmd::SetProjectTuning{"ignored", {}}).changed && d.tuning.standard() && d.tuning.name.empty(), "no cents is the standard tuning");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetProjectTuning>(&*parsed) : nullptr;
+    require(back && back->name == set.name && back->cents.size() == set.cents.size() && std::abs(back->cents[4] - set.cents[4]) < 1e-9,
+            "SetProjectTuning round-trips through its script form");
+    require(!cmd::parse("SetProjectTuning", juce::JSON::parse("{\"name\": \"x\", \"cents\": [\"700\"]}"), error), "cents must be numbers");
+    std::cout << "PASS: project tuning command" << std::endl;
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
+    projectTuningCommandChecks();
     masterVolumeCommandChecks();
     tempoCommandChecks();
     rackChannelCommandChecks();

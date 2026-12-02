@@ -110,6 +110,8 @@ public:
     bool projectScaleOpen() const { return !busy && !isRecording() && !engine.recording.active(); }
     // Live side of SetProjectScale. CommandEngine owns the history entry.
     bool applyProjectScale(int root, ScaleType type);
+    // MIDI-09: live side of SetProjectTuning. CommandEngine owns the history entry.
+    bool applyProjectTuning(const ProjectTuning& tuning);
     const ProjectDocument& document() const noexcept { return doc; }
     void setExternalBusy(bool value) { setBusy(value); }
     bool isBusy() const noexcept { return busy; }

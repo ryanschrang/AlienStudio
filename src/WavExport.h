@@ -172,6 +172,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const auto shortfallsBefore = engine->plugins->alignmentShortfalls();
     engine->renderStreamsDeterministically();   // streamed clips are read here, on this thread, in order
     engine->masterControls.gain.store(project.masterGain);
+    engine->tuning.set(project.tuning);   // MIDI-09: exports and freezes play the project tuning
     for (std::size_t r = 0; r < engine->returns.size(); ++r) {
         engine->returns[r].set(project.returns[r].settings);
         engine->returns[r].active.store(project.returns[r].used);
