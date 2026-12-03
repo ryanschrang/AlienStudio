@@ -125,6 +125,12 @@ struct FlamSettings {
 };
 // MIDI-05 Recombine: the selected notes keep their timing and lengths while their pitches (or velocities) are
 // shuffled by a seed or rotated `rotate` (1..63) places along the notes in time order.
+// MIDI-05 Connect: passing notes every `rateSteps` (1 tick..4 steps) in the gaps between selected notes, at
+// `velocity` (0.1..1) of the note before.
+struct ConnectSettings {
+    double rateSteps{1.0};
+    double velocity{0.85};
+};
 enum class RecombineMode { shufflePitches, rotatePitches, shuffleVelocities };
 struct RecombineSettings {
     RecombineMode mode{RecombineMode::shufflePitches};
@@ -579,6 +585,72 @@ inline ProcessingResult processRecombine(PianoRollPattern& pattern, const PianoR
         else note.pitch = from.pitch;
     }
     return commit(pattern, edited, selection);
+}
+
+
+// MIDI-05 Connect: fills each gap between one selected start and the next with passing notes, one every `rateSteps`
+// from where the earlier notes end, stepping in even pitch steps from the earlier (top) note toward the later (top)
+// note. With a project scale given, each passing pitch moves to the nearest pitch of the scale (the lower on a tie).
+// Each lasts 90% of the rate (at least one tick) and plays at `velocity` of the note before it. A gap shorter than the
+// rate is left as it is. The new notes join the selection; the clip note limit refuses everything before any change.
+inline ProcessingResult processConnect(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                       const ConnectSettings& settings = {}, const ProjectMusicalScale& context = {}) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || !within(settings.rateSteps, pattern.timeQuantum, 4)
+        || !within(settings.velocity, 0.1, 1)) return result(ProcessingStatus::invalidInput, pattern, selection);
+    struct Group { int start{}, end{}, pitch{-1}; float velocity{}; };
+    std::array<Group, PianoRollPattern::maxNotes> groups{};
+    std::size_t count = 0;
+    std::array<std::size_t, PianoRollPattern::maxNotes> indices{};
+    std::size_t selected = 0;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) indices[selected++] = i;
+    std::sort(indices.begin(), indices.begin() + static_cast<std::ptrdiff_t>(selected), [&](std::size_t a, std::size_t b) {
+        return pattern.toTicks(pattern.notes[a].startStep) < pattern.toTicks(pattern.notes[b].startStep);
+    });
+    for (std::size_t k = 0; k < selected; ++k) {
+        const auto& note = pattern.notes[indices[k]];
+        const int start = pattern.toTicks(note.startStep), end = start + pattern.toTicks(note.lengthSteps);
+        if (count == 0 || groups[count - 1].start != start) groups[count++] = {start, end, note.pitch, note.velocity};
+        auto& group = groups[count - 1];
+        group.end = std::max(group.end, end);
+        if (note.pitch > group.pitch) { group.pitch = note.pitch; group.velocity = note.velocity; }
+    }
+    std::uint16_t scale = 0;
+    if (context.defined && context.valid()) {
+        const auto mask = scaleMask(context.type);
+        for (int interval = 0; interval < 12; ++interval)
+            if (mask & (1u << interval)) scale = static_cast<std::uint16_t>(scale | (1u << ((context.rootPitchClass + interval) % 12)));
+    }
+    const int rate = pattern.toTicks(settings.rateSteps);
+    const int length = std::max(1, static_cast<int>(std::lround(rate * 0.9)));
+    std::size_t added = 0;
+    for (std::size_t g = 0; g + 1 < count; ++g)
+        if (groups[g + 1].start > groups[g].end) added += static_cast<std::size_t>((groups[g + 1].start - groups[g].end) / rate);
+    if (added == 0) return result(ProcessingStatus::unchanged, pattern, selection);
+    if (added > pattern.maxNotes - pattern.count) return result(ProcessingStatus::capacityExceeded, pattern, selection);
+    auto edited = pattern;
+    auto grown = selection;
+    grown.retain(pattern);
+    for (std::size_t g = 0; g + 1 < count; ++g) {
+        const auto& from = groups[g]; const auto& to = groups[g + 1];
+        if (to.start <= from.end) continue;
+        const int notes = (to.start - from.end) / rate;
+        for (int j = 0; j < notes; ++j) {
+            int pitch = static_cast<int>(std::lround(from.pitch + (to.pitch - from.pitch) * static_cast<double>(j + 1) / (notes + 1)));
+            if (scale != 0) {
+                int best = -1;
+                for (int p = std::max(0, pitch - 6); p <= std::min(127, pitch + 6); ++p)
+                    if (((scale >> (p % 12)) & 1u) != 0 && (best < 0 || std::abs(p - pitch) < std::abs(best - pitch))) best = p;
+                if (best >= 0) pitch = best;
+            }
+            const auto id = edited.add(std::clamp(pitch, 0, 127), pattern.fromTicks(from.end + j * rate), pattern.fromTicks(length), from.velocity);
+            if (id == 0 || !grown.add(id)) return result(ProcessingStatus::capacityExceeded, pattern, selection);
+            edited.find(id)->velocity = velocity(static_cast<float>(from.velocity * settings.velocity), 0);
+        }
+    }
+    if (!edited.valid()) return result(ProcessingStatus::invalidInput, pattern, selection);
+    pattern = edited;
+    return {ProcessingStatus::changed, grown};
 }
 
 }

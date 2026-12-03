@@ -1384,6 +1384,7 @@ static void transientHistoryTests() {
 #include "FlamEditorTests.h"
 #include "RecombineEditorTests.h"
 #include "ShapeMelodyEditorTests.h"
+#include "ConnectEditorTests.h"
 
 
 int main() {
@@ -1394,6 +1395,7 @@ int main() {
     flamEditorTests();
     recombineEditorTests();
     shapeMelodyEditorTests();
+    connectEditorTests();
     drumTransientControllerTests();
     drumSliceBoundaryTests();
     drumSliceControllerTests();

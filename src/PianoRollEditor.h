@@ -141,6 +141,7 @@ public:
         tools.addItem("Flam", 15);          // MIDI-05
         tools.addItem("Recombine", 16);     // MIDI-05
         tools.addItem("Shape melody", 17);  // MIDI-05
+        tools.addItem("Connect", 18);       // MIDI-05
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
@@ -245,6 +246,10 @@ public:
         randomizeChords.setButtonText("Song chords");
         randomizeChords.setName("Randomize follow Song chords");
         randomizeChords.setTooltip("In a Song clip, keep each randomized pitch on the tones of the Song chord where the note starts (the project scale, if on, where there is no chord).");
+        addChildComponent(connectScale);   // MIDI-05 Connect: keep passing notes in the project scale
+        connectScale.setButtonText("Project scale");
+        connectScale.setName("Connect follow project scale");
+        connectScale.setTooltip("Move each passing note to the nearest pitch of the project scale. Offered once a project scale is defined.");
         addChildComponent(randomizeScale);
         randomizeScale.setButtonText("Project scale");
         randomizeScale.setName("Randomize follow project scale");
@@ -765,6 +770,8 @@ public:
             followProjectScale.setBounds(16, 113, 170, 26);
             useProjectScale.setBounds(194, 113, 170, 26);
             projectScaleSummary.setBounds(380, 113, juce::jmax(0, getWidth() - 580), 26);
+        } else if (tools.getSelectedId() == 18) {
+            connectScale.setBounds(16, 113, 170, 26);
         } else if (tools.getSelectedId() == 17) {
             shapeContour.setBounds(16, 113, 150, 26);
             seedMelodyPitches.setBounds(174, 113, 190, 26);
@@ -1722,6 +1729,7 @@ private:
                                     : tool == 12 ? "One sixteenth per step; half-step notes at velocity 102. Hits <= steps; rotation < steps. Inserts at cursor; keeps existing notes."
                                     : tool == 6 ? "Changes apply immediately. Snap affects newly drawn notes and pitch moves; existing notes stay unchanged."
                                     : tool == 10 ? "Sequence notes sharing a start time. Rate and gate use the 240-tick sixteenth grid."
+                                    : tool == 18 ? "Fills the gaps between selected notes with passing notes, one every Rate, stepping toward the next note. New notes join the selection."
                                     : tool == 17 ? "A melody following the contour, one note every few cells, up to an octave and a fifth above the lowest pitch. Inserts at the cursor; keeps existing notes."
                                     : tool == 16 ? "Selected notes keep their timing and lengths and trade pitches or velocities, in time order. Same seed, same result."
                                     : tool == 15 ? "Adds a quieter grace note just before each selected note, ending where it starts. Notes too near the clip start are skipped."
@@ -1740,6 +1748,9 @@ private:
         euclideanPitchMode.setVisible(tool == 12);
         if (tool != 12) updateEuclideanPitchControls();
         randomizeScale.setVisible(tool == 3);
+        connectScale.setVisible(tool == 18);
+        connectScale.setEnabled(projectMusicalScale.defined && projectMusicalScale.valid());
+        if (!connectScale.isEnabled()) connectScale.setToggleState(false, juce::dontSendNotification);
         randomizeChords.setVisible(tool == 3);
         randomizeChords.setEnabled(songChordAvailable);
         seed.setTooltip(tool == 12 ? "MIDI pitch for generated notes, optionally snapped to the project scale" : "The same seed and notes reproduce the same randomized result");
@@ -1822,6 +1833,9 @@ private:
             progressionMode.setSelectedId(progressionUsesProjectScale ? 3 : progressionSettings.minor ? 2 : 1, juce::dontSendNotification);
             for (std::size_t i = 0; i < progressionDegrees.size(); ++i)
                 progressionDegrees[i].setSelectedId(progressionSettings.degrees[i], juce::dontSendNotification);
+        } else if (tool == 18) {
+            configureParameter(0, "Rate (ticks)", "Connect rate ticks", 1, 960, connectSettings.rateSteps * 240.0);
+            configureParameter(1, "Velocity (%)", "Connect velocity percent", 10, 100, connectSettings.velocity * 100.0);
         } else if (tool == 17) {
             configureParameter(0, "Steps", "Shape melody steps", 1, 64, shapeMelodySettings.steps);
             configureParameter(1, "Note every", "Shape melody cells per note", 1, 8, shapeMelodySettings.every);
@@ -1896,7 +1910,7 @@ private:
         for (auto& degree : progressionDegrees) degree.setVisible(false);
         for (auto* child : std::initializer_list<juce::Component*> { &panelTitle, &panelHelp, &applyButton,
                                                                  &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &recombineMode, &shapeContour,
-                                                                 &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords,
+                                                                 &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords, &connectScale,
                                                                  &chordType, &chordTypeLabel, &previewChordButton, &useSongChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
                                                                  &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale, &projectScaleSummary, &chordSnap })
@@ -2068,6 +2082,10 @@ private:
         } else if (tools.getSelectedId() == 4) {
             quantizeSettings = { value(0) / 240.0, value(1) / 100.0, value(2) / 100.0 };
             result = processQuantize(pattern, selection, quantizeSettings);
+        } else if (tools.getSelectedId() == 18) {   // MIDI-05 Connect
+            connectSettings = { value(0) / 240.0, value(1) / 100.0 };
+            result = processConnect(pattern, selection, connectSettings,
+                                    connectScale.getToggleState() ? projectMusicalScale : ProjectMusicalScale{});
         } else if (tools.getSelectedId() == 16) {   // MIDI-05 Recombine
             recombineSettings = { static_cast<RecombineMode>(std::clamp(recombineMode.getSelectedId() - 1, 0, 2)),
                                   static_cast<int>(value(0)), static_cast<std::uint32_t>(seed.getValue()) };
@@ -2094,6 +2112,7 @@ private:
                 : tools.getSelectedId() == 15 && result.status == ProcessingStatus::invalidInput
                 ? "No changes: a grace note would fall outside the MIDI pitch range. Choose a smaller Pitch offset."
                 : result.status == ProcessingStatus::invalidInput ? "No changes: the processing settings are invalid."
+                : tools.getSelectedId() == 18 ? "No changes: there are no gaps of at least the Rate between the selected notes."
                 : tools.getSelectedId() == 16 ? "No changes: select two or more notes with different pitches or velocities, or try another seed."
                 : tools.getSelectedId() == 15 ? "No changes: every selected note is too near the clip start for a grace note."
                 : "No changes: selected notes already match these settings.";
@@ -2289,7 +2308,7 @@ private:
     std::array<juce::Label, 3> parameterLabels;
     std::array<juce::Slider, 3> parameters;
     juce::Slider seed;
-    juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap, randomizeChords;
+    juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap, randomizeChords, connectScale;
     bool songChordAvailable{};
     juce::ComboBox euclideanPitchMode, euclideanDegree;
     juce::ComboBox seedMelodyPitches;   // MIDI-05
@@ -2329,6 +2348,7 @@ private:
     FlamSettings flamSettings;               // MIDI-05
     RecombineSettings recombineSettings;     // MIDI-05
     ShapeMelodySettings shapeMelodySettings; // MIDI-05
+    ConnectSettings connectSettings;         // MIDI-05
     ProgressionSettings progressionSettings;
     bool progressionUsesProjectScale{};
     juce::ComboBox progressionMode;
