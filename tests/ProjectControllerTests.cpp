@@ -1380,12 +1380,14 @@ static void transientHistoryTests() {
 #include "DrumTransientControllerTests.h"
 #include "EuclideanEditorTests.h"
 #include "SeedMelodyEditorTests.h"
+#include "LegatoEditorTests.h"
 
 
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     euclideanEditorTests();
     seedMelodyEditorTests();
+    legatoEditorTests();
     drumTransientControllerTests();
     drumSliceBoundaryTests();
     drumSliceControllerTests();

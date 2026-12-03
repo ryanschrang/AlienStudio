@@ -136,6 +136,7 @@ public:
         tools.addItem("Chord progression", 11);
         tools.addItem("Euclidean rhythm", 12);
         tools.addItem("Seed melody", 13);   // MIDI-05
+        tools.addItem("Legato", 14);        // MIDI-05
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
@@ -1694,6 +1695,7 @@ private:
                                     : tool == 12 ? "One sixteenth per step; half-step notes at velocity 102. Hits <= steps; rotation < steps. Inserts at cursor; keeps existing notes."
                                     : tool == 6 ? "Changes apply immediately. Snap affects newly drawn notes and pitch moves; existing notes stay unchanged."
                                     : tool == 10 ? "Sequence notes sharing a start time. Rate and gate use the 240-tick sixteenth grid."
+                                    : tool == 14 ? "Each selected note runs on to the next selected note's start, less the gap. Notes at the last start keep their length."
                                     : "240 ticks = one 1/16 note. Changes apply to selected notes only.",
                           juce::dontSendNotification);
         applyButton.setButtonText(tool == 6 ? "Done" : "Apply");
@@ -1788,6 +1790,8 @@ private:
             progressionMode.setSelectedId(progressionUsesProjectScale ? 3 : progressionSettings.minor ? 2 : 1, juce::dontSendNotification);
             for (std::size_t i = 0; i < progressionDegrees.size(); ++i)
                 progressionDegrees[i].setSelectedId(progressionSettings.degrees[i], juce::dontSendNotification);
+        } else if (tool == 14) {
+            configureParameter(0, "Gap (ticks)", "Legato gap ticks", 0, 960, legatoSettings.gapSteps * 240.0);
         } else if (tool == 10) {
             configureParameter(0, "Rate (ticks)", "Arpeggiate rate ticks", 1, 3840, arpeggiateSettings.rateSteps * 240.0);
             configureParameter(1, "Gate (%)", "Arpeggiate gate percent", 5, 100, arpeggiateSettings.gate * 100.0);
@@ -1983,6 +1987,9 @@ private:
         } else if (tools.getSelectedId() == 4) {
             quantizeSettings = { value(0) / 240.0, value(1) / 100.0, value(2) / 100.0 };
             result = processQuantize(pattern, selection, quantizeSettings);
+        } else if (tools.getSelectedId() == 14) {   // MIDI-05 Legato
+            legatoSettings = { value(0) / 240.0 };
+            result = processLegato(pattern, selection, legatoSettings);
         } else {
             arpeggiateSettings = { value(0) / 240.0, value(1) / 100.0, descending.getToggleState() };
             result = processArpeggiate(pattern, selection, arpeggiateSettings);
@@ -2224,6 +2231,7 @@ private:
     ArpeggiateSettings arpeggiateSettings;
     EuclideanSettings euclideanSettings;
     SeedMelodySettings seedMelodySettings;   // MIDI-05
+    LegatoSettings legatoSettings;           // MIDI-05
     ProgressionSettings progressionSettings;
     bool progressionUsesProjectScale{};
     juce::ComboBox progressionMode;
