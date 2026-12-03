@@ -235,6 +235,7 @@ if(BUILD_TESTING)
     add_executable(TimelineViewTests tests/TimelineViewTests.cpp)
     target_include_directories(TimelineViewTests PRIVATE src)
     target_compile_definitions(TimelineViewTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_options(TimelineViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     target_link_libraries(TimelineViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME TimelineViewTests COMMAND TimelineViewTests)
