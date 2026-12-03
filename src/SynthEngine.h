@@ -6,7 +6,80 @@
 #include "Tuning.h"
 
 namespace alien {
-enum class Waveform { sine, saw, square, fm };
+enum class Waveform { sine, saw, square, fm, wavetable };
+
+// INST-03: the built-in wavetable. Five single-cycle frames (sine, triangle, saw, square and a bright 25% pulse) that a
+// voice morphs between by position (0 = sine, 1 = pulse). Each frame is built from its harmonics (additive synthesis),
+// once per octave with only the harmonics that fit under Nyquist an octave up, so a voice reads the copy that cannot
+// alias at its pitch. Built once, before audio (SynthEngine's constructor touches it); the audio thread only reads.
+namespace wavetable {
+inline constexpr int frames = 5, levels = 11, size = 2048;   // level L holds harmonics 1..(1024 >> L)
+inline constexpr std::array<const char*, frames> frameNames{{"Sine", "Triangle", "Saw", "Square", "Pulse"}};
+struct Tables {
+    // size + 1 samples per table: the last repeats the first, so interpolation never wraps.
+    std::array<float, static_cast<std::size_t>(frames * levels * (size + 1))> data{};
+    Tables() noexcept {
+        constexpr double pi = 3.141592653589793;
+        std::array<double, size> sine{};
+        for (int i = 0; i < size; ++i) sine[static_cast<std::size_t>(i)] = std::sin(2.0 * pi * i / size);
+        auto amplitude = [&](int frame, int h) {
+            switch (frame) {
+            case 0: return h == 1 ? 1.0 : 0.0;
+            case 1: return h % 2 == 0 ? 0.0 : (((h - 1) / 2) % 2 == 0 ? 1.0 : -1.0) * 8.0 / (pi * pi * h * h);
+            case 2: return 2.0 / (pi * h);
+            case 3: return h % 2 == 0 ? 0.0 : 4.0 / (pi * h);
+            default: return 2.0 * std::sin(pi * h * 0.25) / (pi * h) * 2.0;
+            }
+        };
+        // Built from the fewest harmonics up: each level adds its new harmonics to the one above it, so every harmonic
+        // is summed once per frame. Every level of a frame is then scaled by its full-band peak (same gain throughout).
+        std::array<double, size> cycle{};
+        for (int frame = 0; frame < frames; ++frame) {
+            cycle.fill(0.0);
+            int built = 0;
+            for (int level = levels - 1; level >= 0; --level) {
+                for (int h = built + 1; h <= (1024 >> level); ++h) {
+                    const double a = amplitude(frame, h);
+                    if (a == 0.0) continue;
+                    double* c = cycle.data(); const double* w = sine.data();
+                    for (int i = 0, j = 0; i < size; ++i, j = (j + h) & (size - 1)) c[i] += a * w[j];
+                }
+                built = 1024 >> level;
+                float* out = table(frame, level);
+                for (int i = 0; i < size; ++i) out[i] = static_cast<float>(cycle[static_cast<std::size_t>(i)]);
+                out[size] = out[0];
+            }
+            double peak = 0.0;
+            for (int i = 0; i < size; ++i) peak = std::max(peak, std::abs(static_cast<double>(table(frame, 0)[i])));
+            for (int level = 0; level < levels; ++level)
+                for (int i = 0; i <= size; ++i) table(frame, level)[i] = static_cast<float>(table(frame, level)[i] / peak);
+        }
+    }
+    float* table(int frame, int level) noexcept { return data.data() + static_cast<std::size_t>((frame * levels + level) * (size + 1)); }
+    const float* table(int frame, int level) const noexcept { return data.data() + static_cast<std::size_t>((frame * levels + level) * (size + 1)); }
+};
+inline const Tables& tables() noexcept { static const Tables built; return built; }
+// The copy with the most harmonics that stay under Nyquist at `increment` (cycles per sample, at most 0.45).
+inline int levelFor(double increment) noexcept {
+    int level = 0;
+    while (level < levels - 1 && static_cast<double>(1024 >> level) * increment >= 0.5) ++level;
+    return level;
+}
+// One sample at `phase` (0-1) and `position` (0-1 across the frames), linearly interpolated in time and between frames.
+inline double read(const Tables& t, double phase, double position, int level) noexcept {
+    const double x = phase * size;
+    const int i = std::clamp(static_cast<int>(x), 0, size - 1);
+    const double fraction = x - i;
+    const double where = std::clamp(position, 0.0, 1.0) * (frames - 1);
+    const int frame = std::min(static_cast<int>(where), frames - 2);
+    const double blend = where - frame;
+    const float* a = t.table(frame, level);
+    const float* b = t.table(frame + 1, level);
+    const double first = a[i] + fraction * (a[i + 1] - a[i]), second = b[i] + fraction * (b[i + 1] - b[i]);
+    return first + blend * (second - first);
+}
+}
+
 struct Patch {
     Waveform waveform;
     double attack, decay, sustain, release, cutoff;
@@ -14,10 +87,13 @@ struct Patch {
     // carrier's phase by up to `fmIndex` radians, scaled by velocity. The depth falls to a third over `fmDecay` seconds,
     // so a note starts bright and mellows. Unused by the other waveforms.
     double fmRatio{1.0}, fmIndex{0.0}, fmDecay{1.0};
+    // INST-03 wavetable (Waveform::wavetable): a note starts at `wtPosition` (0 = sine ... 1 = pulse) and glides by
+    // `wtSweep` (-1 to 1) towards the end of the table, two thirds of the way in `wtTime` seconds. Unused elsewhere.
+    double wtPosition{0.0}, wtSweep{0.0}, wtTime{1.0};
 };
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 15> presets{{
+inline constexpr std::array<Patch, 18> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -34,13 +110,17 @@ inline constexpr std::array<Patch, 15> presets{{
     // INST-04 FM          attack  decay  sustain release cutoff   ratio index decay
     {Waveform::fm,       0.002,  1.20,  0.30,   0.50,   9000.0,  1.0,  3.5,  0.8},  // FM Electric Piano
     {Waveform::fm,       0.001,  2.50,  0.00,   1.20,   12000.0, 3.5,  6.0,  2.0},  // FM Bell
-    {Waveform::fm,       0.002,  0.30,  0.60,   0.10,   3000.0,  1.0,  4.0,  0.15}  // FM Bass
+    {Waveform::fm,       0.002,  0.30,  0.60,   0.10,   3000.0,  1.0,  4.0,  0.15}, // FM Bass
+    // INST-03 wavetable   attack  decay  sustain release cutoff   (FM unused)    position sweep time
+    {Waveform::wavetable, 0.60,  1.00,  0.80,   1.20,   6000.0,  1.0,  0.0,  1.0,  0.00,  0.75,  3.0},  // WT Sweep Pad
+    {Waveform::wavetable, 0.005, 0.20,  0.75,   0.20,   9000.0,  1.0,  0.0,  1.0,  0.70,  0.30,  0.4},  // WT Digital Lead
+    {Waveform::wavetable, 0.003, 0.25,  0.70,   0.10,   2500.0,  1.0,  0.0,  1.0,  0.90, -0.65,  0.2}   // WT Growl Bass
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
     "Lead (saw)", "Bass (square)", "Pluck (sine)", "Sub Bass", "Acid Bass", "Soft Pad",
     "Strings", "Brass", "Square Lead", "Organ", "Electric Keys", "Bell",
-    "FM Electric Piano", "FM Bell", "FM Bass"
+    "FM Electric Piano", "FM Bell", "FM Bass", "WT Sweep Pad", "WT Digital Lead", "WT Growl Bass"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -97,6 +177,8 @@ public:
     // a single note), which left the built-in synth far quieter than any plugin or WAV;
     // 1/8 keeps a few simultaneous notes under full scale and the master stage handles the rest.
     static constexpr double voiceMixScale = 1.0 / 8.0;
+    // Builds the INST-03 wavetables (once per process) here, off the audio thread, so a voice only ever reads them.
+    SynthEngine() noexcept { wavetable::tables(); }
     void prepare(double rate) noexcept {
         sampleRate = rate > 0 && std::isfinite(rate) ? rate : 44100;
         allSoundOff();
@@ -109,6 +191,9 @@ public:
         p.fmRatio = std::isfinite(p.fmRatio) ? std::clamp(p.fmRatio, 0.25, 16.0) : 1.0;
         p.fmIndex = std::isfinite(p.fmIndex) ? std::clamp(p.fmIndex, 0.0, 20.0) : 0.0;
         p.fmDecay = std::isfinite(p.fmDecay) ? std::clamp(p.fmDecay, 0.01, 10.0) : 1.0;
+        p.wtPosition = std::isfinite(p.wtPosition) ? std::clamp(p.wtPosition, 0.0, 1.0) : 0.0;
+        p.wtSweep = std::isfinite(p.wtSweep) ? std::clamp(p.wtSweep, -1.0, 1.0) : 0.0;
+        p.wtTime = std::isfinite(p.wtTime) ? std::clamp(p.wtTime, 0.01, 10.0) : 1.0;
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -134,6 +219,11 @@ public:
             chosen->fmRatio = patch.fmRatio;
             chosen->fmDepth = patch.fmIndex * (0.4 + 0.6 * static_cast<double>(chosen->velocity));
             chosen->fmFade = std::exp(-1.0 / (patch.fmDecay * sampleRate));   // e^-1 after fmDecay seconds
+        }
+        if (patch.waveform == Waveform::wavetable) {   // INST-03
+            chosen->wtPosition = patch.wtPosition;
+            chosen->wtTarget = std::clamp(patch.wtPosition + patch.wtSweep, 0.0, 1.0);
+            chosen->wtGlide = 1.0 - std::exp(-1.0 / (patch.wtTime * sampleRate));
         }
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->envelope.start(patch, sampleRate);
@@ -188,6 +278,10 @@ public:
                 v.modulatorPhase += increment * v.fmRatio; v.modulatorPhase -= std::floor(v.modulatorPhase);
                 v.fmDepth *= v.fmFade;
             }
+            if (v.waveform == Waveform::wavetable) {   // INST-03: the copy that cannot alias at the bent pitch
+                value = wavetable::read(wavetable::tables(), v.phase, v.wtPosition, wavetable::levelFor(increment));
+                v.wtPosition += v.wtGlide * (v.wtTarget - v.wtPosition);
+            }
             if (v.waveform == Waveform::saw) value = 2 * v.phase - 1 - blep(v.phase, increment);
             if (v.waveform == Waveform::square) {
                 value = (v.phase < 0.5 ? 1.0 : -1.0) + blep(v.phase, increment)
@@ -222,6 +316,7 @@ private:
         int note{-1}, channel{}; std::uint64_t age{};
         double phase{}, increment{}, filtered{}, filterCoefficient{};
         double modulatorPhase{}, fmRatio{1.0}, fmDepth{}, fmFade{1.0};   // INST-04
+        double wtPosition{}, wtTarget{}, wtGlide{};                        // INST-03
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
     };
