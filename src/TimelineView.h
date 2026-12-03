@@ -2015,8 +2015,9 @@ private:
                 else if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
             });
         } else if (hit.zone == Zone::chordStrip) {
-            enum { add = 8001, jump, loop, resize, remove, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
+            enum { add = 8001, jump, loop, resize, remove, splitChord, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
+            const auto splitAt = cursor;
             const auto* found = committed().findChord(hit.chord);
             const auto expected = found ? *found : timeline::SongChord{};
             const auto start = committed().loopStart, end = committed().loopEnd;
@@ -2042,9 +2043,12 @@ private:
                 menu.addSubMenu("Create octave bass MIDI on", styledDestinations(octaveBassBase));
                 menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase));
                 menu.addItem(jump, "Go to chord start"); menu.addItem(loop, "Loop this chord");
+                menu.addItem(splitChord, "Split chord at play position",
+                             splitAt - expected.start >= timeline::ticksPerStep
+                                 && expected.end - splitAt >= timeline::ticksPerStep);
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, tracks = std::move(tracks)](int id) {
+            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, splitAt, tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addChordFromLoop(createRoot);
@@ -2055,6 +2059,15 @@ private:
                 auto next = expected;
                 if (id == jump) setCursor(expected.start);
                 else if (id == loop) loopChord(expected, scope);
+                else if (id == splitChord) {
+                    if (cursor != splitAt || splitAt - expected.start < timeline::ticksPerStep
+                        || expected.end - splitAt < timeline::ticksPerStep) return;
+                    const auto result = command::CommandEngine(controller).batch({
+                        command::EditSongChord{expected.id, expected.start, splitAt, expected.root, expected.quality},
+                        command::AddSongChord{splitAt, expected.end, expected.root, expected.quality}}, "Split Song chord");
+                    if (!result.ok) say(result.error);
+                    else if (result.changed) afterEdit();
+                }
                 else if (id == remove) removeChord(expected, scope);
                 else if (id == resize && committed().loopStart == start && committed().loopEnd == end) { next.start = start; next.end = end; updateChord(expected, next, scope); }
                 else if (id >= rootBase && id < rootBase + 12) { next.root = id - rootBase; updateChord(expected, next, scope); }
