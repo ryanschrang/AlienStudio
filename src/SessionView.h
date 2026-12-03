@@ -283,7 +283,7 @@ public:
     // Notifications for the owner.
     std::function<void(int, int)> onEditClip;           // open a clip in its editor
     // T2-05: a clip's follow action, ids in the cell menu (an action each, then a bar count each).
-    static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100;
+    static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100, disableClipFollow = 4200;
     // T2-05: record the track's audio input into an empty cell as a loop of so many bars, or cancel that recording.
     std::function<void(int, int, int)> onRecordAudioLoop;
     // PITCH-01: where audio made from a clip (a pitch-corrected copy) is saved; the app's takes folder.
@@ -385,6 +385,8 @@ public:
             then.addSeparator();
             then.addSubMenu("After", after);
             menu.addSubMenu(followSummary(follow, true), then, canEdit, nullptr, follow.action != FollowAction::none);
+            if (follow.action != FollowAction::none)
+                menu.addItem(disableClipFollow, "Disable follow action", canEdit);
         }
         // T2-05: an empty cell can record a loop of the track's audio input.
         if (!d.cellClip(track, scene)) {
@@ -463,13 +465,17 @@ public:
                 if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
                 return;
             }
-            if (choice >= clipFollowActionBase && choice <= clipFollowBarsBase + SceneFollow::maxBars) {
+            if (choice == disableClipFollow
+                || (choice >= clipFollowActionBase && choice <= clipFollowBarsBase + SceneFollow::maxBars)) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.cellClip(track, scene) != ownerClip) {
                     safe->setImportStatus("That cell changed while the menu was open. Open the menu again.", {}); return;
                 }
                 auto follow = now.clipFollow(track, scene);
-                if (choice < clipFollowActionBase + static_cast<int>(followActions.size())) follow.action = followActions[static_cast<std::size_t>(choice - clipFollowActionBase)];
+                if (choice == disableClipFollow) {
+                    if (follow.action == FollowAction::none) return;
+                    follow.action = FollowAction::none;
+                } else if (choice < clipFollowActionBase + static_cast<int>(followActions.size())) follow.action = followActions[static_cast<std::size_t>(choice - clipFollowActionBase)];
                 else if (choice > clipFollowBarsBase) {
                     follow.bars = choice - clipFollowBarsBase;
                     if (follow.action == FollowAction::none) follow.action = FollowAction::next;   // choosing a length means following on
@@ -980,7 +986,7 @@ private:
     }
 
     void showSceneMenu(int scene) {
-        constexpr int selectScene = 6;
+        constexpr int selectScene = 6, disableSceneFollow = 7;
         const auto& d = controller.document(); if (scene < 0 || scene >= d.sceneCount()) return;
         const auto id = d.scenes[static_cast<std::size_t>(scene)].id, scope = d.identityScope;
         const bool idle = controller.canEditMidiClips();
@@ -1001,6 +1007,8 @@ private:
             then.addSeparator();
             then.addSubMenu("After", after);
             menu.addSubMenu(followSummary(follow, false), then, idle, nullptr, follow.action != FollowAction::none);
+            if (follow.action != FollowAction::none)
+                menu.addItem(disableSceneFollow, "Disable follow action", idle);
         }
         menu.addSeparator(); menu.addItem(5, "Delete scene", idle && scene_edit::refusal(d, {scene_edit::Kind::remove, scene}).isEmpty());
         juce::Component::SafePointer<SessionView> safe(this);
@@ -1017,6 +1025,11 @@ private:
                 if (!safe->controller.canEditMidiClips() || scene == current.selectedScene) return;
                 safe->controller.selectClip(current.selectedTrack, scene);
                 safe->selectionChanged();
+            }
+            else if (result == disableSceneFollow) {
+                const auto follow = current.scenes[static_cast<std::size_t>(scene)].follow;
+                if (follow.action != FollowAction::none)
+                    safe->executeTrackCommand(command::SetSceneFollowAction{scene, FollowAction::none, follow.bars});
             }
             else if (result >= followActionBase && result < followActionBase + static_cast<int>(followActions.size())) {
                 const auto bars = current.scenes[static_cast<std::size_t>(scene)].follow.bars;
