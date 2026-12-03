@@ -3548,22 +3548,31 @@ private:
         const auto& song = document.timeline;
         if (song.sections.empty()) return;
         const auto meter = song.meterMap();
-        juce::PopupMenu menu;
+        constexpr int loopBase = static_cast<int>(timeline::maxSections);
+        juce::PopupMenu menu, loops;
         for (std::size_t i = 0; i < song.sections.size(); ++i) {
             const auto& section = song.sections[i];
             const int bar = meter.barAt(static_cast<double>(section.start)).index + 1;
-            menu.addItem(static_cast<int>(i) + 1, juce::String::fromUTF8(section.name.c_str()) + " (bar " + juce::String(bar) + ")",
+            const auto label = juce::String::fromUTF8(section.name.c_str()) + " (bar " + juce::String(bar) + ")";
+            const auto id = static_cast<int>(i) + 1;
+            loops.addItem(loopBase + id, label, true,
+                          song.loopEnabled && song.loopStart == section.start && song.loopEnd == section.end);
+            menu.addItem(id, label,
                          true, section.start <= canvas.cursorTick() && canvas.cursorTick() < section.end);
         }
+        menu.addSubMenu("Loop section", loops);
         juce::Component::SafePointer<TimelineView> safe(this);
         std::function<void(int)> done = [safe, scope = document.identityScope, sections = song.sections](int id) {
-            if (safe == nullptr || id <= 0 || static_cast<std::size_t>(id) > sections.size()) return;
+            const bool loop = id > loopBase;
+            const int item = loop ? id - loopBase : id;
+            if (safe == nullptr || item <= 0 || static_cast<std::size_t>(item) > sections.size()) return;
             const auto& current = safe->controller.document();
             if (current.identityScope != scope) return;
-            const auto& expected = sections[static_cast<std::size_t>(id - 1)];
+            const auto& expected = sections[static_cast<std::size_t>(item - 1)];
             const auto* section = current.timeline.findSection(expected.id);
             if (section == nullptr || *section != expected) return;
-            safe->canvas.seekAndReveal(section->start);
+            if (loop) safe->canvas.loopSection(*section, scope);
+            else safe->canvas.seekAndReveal(section->start);
         };
         if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sectionsButton), std::move(done));
