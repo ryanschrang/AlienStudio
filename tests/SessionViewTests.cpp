@@ -1305,12 +1305,14 @@ static void sceneMenuCommands() {
                 && item.getItem().text == juce::String(bars) + " bars") return true;
         return false;
     };
-    require(hasDuration(3) && hasDuration(12) && hasDuration(64), "the scene menu offers odd phrase lengths and the supported maximum");
-    choose(SessionView::followBarsBase + 12);
-    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::next, 12} && c.undoLabel() == "Set scene follow action",
-            "After > 12 bars on a scene without a follow action follows on to the next scene");
+    require(hasDuration(3) && hasDuration(12) && hasDuration(64), "the scene menu keeps the duration shortcuts");
+    for (int bars = 2; bars <= alien::SceneFollow::maxBars; ++bars)
+        require(hasDuration(bars), "the scene menu offers every supported duration");
+    choose(SessionView::followBarsBase + 7);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::next, 7} && c.undoLabel() == "Set scene follow action",
+            "After > 7 bars on a scene without a follow action follows on to the next scene");
     open(0); choose(SessionView::followActionBase + 6);
-    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::stop, 12}, "Stop all clips keeps the bars");
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::stop, 7}, "Stop all clips keeps the bars");
     bool ticked = false;
     open(0);
     for (juce::PopupMenu::MenuItemIterator item(menu, true); item.next();)
