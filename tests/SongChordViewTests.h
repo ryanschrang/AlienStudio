@@ -80,4 +80,15 @@ static void chordViewChecks() {
     int add = 0; for (const auto& item : rig.menu.items()) if (item.text == "Create C Major chord from loop") add = item.id;
     require(add && alien::command::CommandEngine(rig.controller).batch({alien::command::SetSongLoop{bar, 2 * bar, rig.controller.timeline().loopEnabled}}, "Change loop").changed, "change loop while chord creation menu is open");
     pendingAdd(add); require(rig.t().chords.empty(), "chord creation refuses changed loop target");
+    rig.song();
+    canvas.setSelection({rig.id.b, rig.id.au});
+    const auto beforeCreate = rig.controller.document();
+    rig.rightClick(at(2 * bar)); choose("Create chord from selected clips");
+    require(rig.t().chords.size() == 1 && rig.t().chords.front().start == 0
+        && rig.t().chords.front().end == 3 * bar && rig.t().chords.front().root == 0
+        && rig.t().chords.front().quality == alien::ChordType::major
+        && rig.t().loopStart == beforeCreate.timeline.loopStart && rig.t().loopEnd == beforeCreate.timeline.loopEnd,
+        "the chord spans selected clips and preserves the loop");
+    require(rig.controller.undo() && alien::sameContent(beforeCreate, rig.controller.document()),
+        "one Undo removes the chord and preserves the clips");
 }
