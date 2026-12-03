@@ -47,7 +47,7 @@ class SessionView final : public juce::Component, public juce::DragAndDropTarget
 public:
     // Scene menu ids for follow actions (T2-05): an action each, then a bar count each.
     static constexpr int followActionBase = 100, followBarsBase = 200;
-    static constexpr std::array<int, 6> followBarChoices{1, 2, 4, 8, 16, 32};
+    static constexpr std::array<int, 12> followBarChoices{1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, SceneFollow::maxBars};
     // Layout, in pixels. The track column is as wide as SessionTrackStrip; clip columns grow with the window up to maxSceneWidth.
     static constexpr int headerWidth = SessionTrackStrip::width, gap = 6, sceneBarHeight = 30, rowHeight = 36,
                          minSceneWidth = 104, maxSceneWidth = 220;

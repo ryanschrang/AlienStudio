@@ -1284,11 +1284,19 @@ static void sceneMenuCommands() {
     const auto label = c.undoLabel(); choose(2); require(c.undoLabel() == label && c.document().sceneCount() == original, "busy scene menu refuses queued action");
     c.setExternalBusy(false);
     // Follow action (T2-05): choosing a bar count on a scene with none follows on to the next scene; an action keeps the bars.
-    view.rebuildGrid(); open(0); choose(SessionView::followBarsBase + 8);
-    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::next, 8} && c.undoLabel() == "Set scene follow action",
-            "After > 8 bars on a scene without a follow action follows on to the next scene");
+    view.rebuildGrid(); open(0);
+    const auto hasDuration = [&](int bars) {
+        for (juce::PopupMenu::MenuItemIterator item(menu, true); item.next();)
+            if (item.getItem().itemID == SessionView::followBarsBase + bars
+                && item.getItem().text == juce::String(bars) + " bars") return true;
+        return false;
+    };
+    require(hasDuration(3) && hasDuration(12) && hasDuration(64), "the scene menu offers odd phrase lengths and the supported maximum");
+    choose(SessionView::followBarsBase + 12);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::next, 12} && c.undoLabel() == "Set scene follow action",
+            "After > 12 bars on a scene without a follow action follows on to the next scene");
     open(0); choose(SessionView::followActionBase + 6);
-    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::stop, 8}, "Stop all clips keeps the bars");
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::stop, 12}, "Stop all clips keeps the bars");
     bool ticked = false;
     open(0);
     for (juce::PopupMenu::MenuItemIterator item(menu, true); item.next();)
