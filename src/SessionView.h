@@ -48,6 +48,26 @@ public:
     // Scene menu ids for follow actions (T2-05): an action each, then a bar count each.
     static constexpr int followActionBase = 100, followBarsBase = 200;
     static constexpr std::array<int, 12> followBarChoices{1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, SceneFollow::maxBars};
+
+    static juce::PopupMenu followDurationMenu(int base, int currentBars) {
+        juce::PopupMenu quick, more;
+        const auto addDuration = [base, currentBars](juce::PopupMenu& menu, int bars) {
+            menu.addItem(base + bars, juce::String(bars) + (bars == 1 ? " bar" : " bars"), true, currentBars == bars);
+        };
+        for (const int bars : followBarChoices) addDuration(quick, bars);
+        constexpr int groupSize = 16;
+        for (int first = SceneFollow::minBars; first <= SceneFollow::maxBars; first += groupSize) {
+            const int last = std::min(first + groupSize - 1, SceneFollow::maxBars);
+            juce::PopupMenu range;
+            for (int bars = first; bars <= last; ++bars) {
+                if (!std::binary_search(followBarChoices.begin(), followBarChoices.end(), bars))
+                    addDuration(range, bars);
+            }
+            more.addSubMenu(juce::String(first) + "-" + juce::String(last) + " bars", range);
+        }
+        quick.addSubMenu("More durations", more);
+        return quick;
+    }
     // Layout, in pixels. The track column is as wide as SessionTrackStrip; clip columns grow with the window up to maxSceneWidth.
     static constexpr int headerWidth = SessionTrackStrip::width, gap = 6, sceneBarHeight = 30, rowHeight = 36,
                          minSceneWidth = 104, maxSceneWidth = 220;
@@ -352,8 +372,7 @@ public:
                     : juce::String(followActionTitle(action)).replace("scene", "clip on this track");
                 then.addItem(clipFollowActionBase + static_cast<int>(i), title, true, follow.action == action);
             }
-            for (const int bars : followBarChoices)
-                after.addItem(clipFollowBarsBase + bars, juce::String(bars) + (bars == 1 ? " bar" : " bars"), true, follow.bars == bars);
+            after = followDurationMenu(clipFollowBarsBase, follow.bars);
             then.addSeparator();
             then.addSubMenu("After", after);
             menu.addSubMenu(follow.action == FollowAction::none ? juce::String("Follow action")
@@ -971,8 +990,7 @@ private:
             juce::PopupMenu then, after;
             for (std::size_t i = 0; i < followActions.size(); ++i)
                 then.addItem(followActionBase + static_cast<int>(i), followActionTitle(followActions[i]), true, follow.action == followActions[i]);
-            for (const int bars : followBarChoices)
-                after.addItem(followBarsBase + bars, juce::String(bars) + (bars == 1 ? " bar" : " bars"), true, follow.bars == bars);
+            after = followDurationMenu(followBarsBase, follow.bars);
             then.addSeparator();
             then.addSubMenu("After", after);
             menu.addSubMenu(follow.action == FollowAction::none ? juce::String("Follow action")
