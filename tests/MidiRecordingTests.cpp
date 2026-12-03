@@ -1401,6 +1401,106 @@ void noteRepeatTests() {
     std::cout << "PASS: note repeat\n";
 }
 
+// INTEL-01 live arpeggiator: held keys play one at a time on the grid, in order, over octaves, and stop with release.
+void arpeggiatorTests() {
+    using Arp = alien::Arpeggiator;
+    using Heard = std::vector<std::tuple<int, float, int>>;
+    auto ons = [](const Heard& h) { std::vector<int> n; for (const auto& e : h) if (std::get<1>(e) > 0.0f) n.push_back(std::get<0>(e)); return n; };
+    // Runs `lines` sixteenths in quarter-sixteenth blocks from beat `from` and returns the note-ons heard.
+    auto run = [&](Arp& arp, double from, int lines, int order, int octaves, Heard* all = nullptr) {
+        Heard heard;
+        const auto emit = [&](int n, float v, int src) { heard.emplace_back(n, v, src); };
+        for (int b = 0; b < lines * 4; ++b) arp.advance(from + b * 0.0625, from + (b + 1) * 0.0625, 4, order, octaves, emit);
+        if (all != nullptr) *all = heard;
+        return ons(heard);
+    };
+    {   // Up, as pressed out of order; one note per sixteenth, each with its own note-off before the next.
+        Arp arp; arp.press(67, 0.6f, 1); arp.press(60, 0.7f, 1); arp.press(64, 0.8f, 2);
+        Heard all;
+        const auto up = run(arp, 0.0, 6, 0, 1, &all);
+        require((up == std::vector<int>{60, 64, 67, 60, 64, 67}), "up plays the held keys low to high, one per sixteenth");
+        require(std::get<1>(all[0]) == 0.7f && std::get<2>(all[1]) == 1 && std::get<0>(all[1]) == 60 && std::get<1>(all[1]) == 0.0f,
+                "each note keeps its key's velocity and source and ends (gate) before the next");
+        int on = 0, off = 0; for (const auto& e : all) (std::get<1>(e) > 0.0f ? on : off)++;
+        // The sixth note lands on the last line run covers, so it is still sounding: every earlier note has ended.
+        require(on == 6 && off == 5 && arp.soundingNote() == 67, "every note-on but the sounding one has had its note-off");
+    }
+    {
+        Arp arp; for (int n : {60, 64, 67}) arp.press(n, 0.5f, 1);
+        require((run(arp, 0.0, 4, 1, 1) == std::vector<int>{67, 64, 60, 67}), "down plays high to low");
+    }
+    {
+        Arp arp; for (int n : {60, 64, 67}) arp.press(n, 0.5f, 1);
+        require((run(arp, 0.0, 6, 2, 1) == std::vector<int>{60, 64, 67, 64, 60, 64}), "up and down does not repeat the ends");
+    }
+    {
+        Arp arp; arp.press(67, 0.5f, 1); arp.press(60, 0.5f, 1); arp.press(64, 0.5f, 1);
+        require((run(arp, 0.0, 3, 3, 1) == std::vector<int>{67, 60, 64}), "as played keeps the press order");
+    }
+    {
+        Arp arp; arp.press(60, 0.5f, 1); arp.press(64, 0.5f, 1);
+        require((run(arp, 0.0, 6, 0, 3) == std::vector<int>{60, 64, 72, 76, 84, 88}), "octaves climb after the held keys");
+        Arp top; top.press(120, 0.5f, 1);
+        const auto high = run(top, 0.0, 2, 0, 2);
+        require(high.size() == 2 && high[1] <= 127, "an octave past the top folds back down");
+    }
+    {
+        Arp a, b; for (int n : {60, 62, 64, 65, 67}) { a.press(n, 0.5f, 1); b.press(n, 0.5f, 1); }
+        const auto first = run(a, 0.0, 16, 4, 2), second = run(b, 0.0, 16, 4, 2);
+        bool inRange = true; for (int n : first) inRange = inRange && n >= 60 && n <= 79;
+        require(first == second && inRange, "random is repeatable and stays on the held keys and octaves");
+    }
+    {   // Releases: a key it held is its own; the last release ends the sounding note at the next block.
+        Arp arp; arp.press(60, 0.5f, 1);
+        require(!arp.release(61, 1) && arp.release(60, 1), "release says whether the key was the arpeggiator's");
+        arp.press(60, 0.5f, 1);
+        Heard heard; const auto emit = [&](int n, float v, int src) { heard.emplace_back(n, v, src); };
+        arp.advance(0.2, 0.26, 4, 0, 1, emit);
+        require(arp.soundingNote() == 60, "the key sounds on the line");
+        arp.release(60, 1); heard.clear();
+        arp.advance(0.26, 0.27, 4, 0, 1, emit);
+        require(heard.size() == 1 && std::get<1>(heard[0]) == 0.0f && arp.soundingNote() == -1, "letting go ends the note at once");
+        arp.press(64, 0.5f, 1); arp.advance(0.4, 0.51, 4, 0, 1, emit); heard.clear();
+        arp.advance(0.51, 0.52, 0, 0, 1, emit);
+        require(heard.size() == 1 && std::get<1>(heard[0]) == 0.0f && arp.heldCount() == 0, "turning it off ends the note and lets the keys go");
+        for (int n = 0; n < Arp::maxHeld + 4; ++n) arp.press(30 + n, 0.5f, 1);
+        require(arp.heldCount() == Arp::maxHeld, "a full set of held keys makes way for the newest");
+    }
+    // Through the engine: a held chord with the 1/16 arpeggiator records one note per sixteenth cycling up the chord,
+    // never the chord itself, and nothing after the keys are let go.
+    {
+        ControllerRig rig;
+        auto& c = rig.controller;
+        rig.engine.arpRate.store(4); rig.engine.arpOrder.store(0); rig.engine.arpOctaves.store(1);
+        rig.playClip();
+        require(c.startRecording().started, "a take with the arpeggiator");
+        rig.render(25000 - rig.total);
+        for (int n : {60, 64, 67}) rig.engine.notes.push(n, 0.8f);
+        rig.render(48000);   // two beats at 120 BPM
+        for (int n : {60, 64, 67}) rig.engine.notes.push(n, 0.0f);
+        rig.render(48000);
+        require(rig.engine.arpeggiatorHeld() == 0 && rig.engine.arpeggiatorSounding() == -1, "the release ends the arpeggio");
+        c.stopRecording(); rig.render(512);
+        const auto& p = c.document().clip(0, 0).notes();
+        std::vector<std::pair<double, int>> played;
+        for (std::size_t i = 0; i < p.count; ++i) {
+            require(p.notes[i].lengthSteps > 0.0 && p.notes[i].lengthSteps <= 0.75, "every arpeggio note is short");
+            played.emplace_back(p.notes[i].startStep, p.notes[i].pitch);
+        }
+        std::sort(played.begin(), played.end());
+        if (played.size() < 7 || played.size() > 9) std::cout << "arpeggio notes recorded: " << played.size() << std::endl;
+        require(played.size() >= 7 && played.size() <= 9, "two beats held at 1/16 is about eight notes");
+        bool cycles = true;
+        for (std::size_t i = 1; i < played.size(); ++i) {
+            const int was = played[i - 1].second, now = played[i].second;
+            cycles = cycles && ((was == 60 && now == 64) || (was == 64 && now == 67) || (was == 67 && now == 60));
+            cycles = cycles && played[i].first > played[i - 1].first;
+        }
+        require(cycles, "the recorded notes climb the chord one at a time");
+    }
+    std::cout << "PASS: arpeggiator" << std::endl;
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     alien::ProjectController::recoveryDirectoryOverride() =
@@ -1421,6 +1521,7 @@ int main() {
     loopRecordingTests();
     musicalContextTests();
     noteRepeatTests();
+    arpeggiatorTests();
     recordingAtTheLimitsTests();
     recordingCommandBoundaryTests();
     replaceTests();
