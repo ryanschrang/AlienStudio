@@ -145,6 +145,7 @@ public:
         tools.addItem("Time warp", 19);     // MIDI-05
         tools.addItem("Velocity ramp", 20); // MIDI-05
         tools.addItem("Pitch mirror", 21);  // MIDI-05: runs at once, like Reverse
+        tools.addItem("Double", 22);        // MIDI-05
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
@@ -1732,6 +1733,7 @@ private:
                                     : tool == 12 ? "One sixteenth per step; half-step notes at velocity 102. Hits <= steps; rotation < steps. Inserts at cursor; keeps existing notes."
                                     : tool == 6 ? "Changes apply immediately. Snap affects newly drawn notes and pitch moves; existing notes stay unchanged."
                                     : tool == 10 ? "Sequence notes sharing a start time. Rate and gate use the 240-tick sixteenth grid."
+                                    : tool == 22 ? "Adds a copy of each selected note Interval semitones away (12 is an octave up), at Velocity percent of the note. Copies onto notes already there are skipped."
                                     : tool == 20 ? "Fades the selected notes' velocities in a straight line from From at the first start to To at the last. Notes starting together get the same velocity."
                                     : tool == 19 ? "Speeds up or slows down the selected notes along a curve. The first start and the last end stay put. Above zero slows down; below zero speeds up."
                                     : tool == 18 ? "Fills the gaps between selected notes with passing notes, one every Rate, stepping toward the next note. New notes join the selection."
@@ -1838,6 +1840,9 @@ private:
             progressionMode.setSelectedId(progressionUsesProjectScale ? 3 : progressionSettings.minor ? 2 : 1, juce::dontSendNotification);
             for (std::size_t i = 0; i < progressionDegrees.size(); ++i)
                 progressionDegrees[i].setSelectedId(progressionSettings.degrees[i], juce::dontSendNotification);
+        } else if (tool == 22) {
+            configureParameter(0, "Interval (st)", "Double interval semitones", -24, 24, doubleSettings.semitones);
+            configureParameter(1, "Velocity (%)", "Double velocity percent", 5, 100, doubleSettings.velocity * 100.0);
         } else if (tool == 20) {
             configureParameter(0, "From", "Velocity ramp from", 1, 127, velocityRampSettings.from);
             configureParameter(1, "To", "Velocity ramp to", 1, 127, velocityRampSettings.to);
@@ -2092,6 +2097,9 @@ private:
         } else if (tools.getSelectedId() == 4) {
             quantizeSettings = { value(0) / 240.0, value(1) / 100.0, value(2) / 100.0 };
             result = processQuantize(pattern, selection, quantizeSettings);
+        } else if (tools.getSelectedId() == 22) {   // MIDI-05 Double
+            doubleSettings = { static_cast<int>(value(0)), value(1) / 100.0 };
+            result = processDouble(pattern, selection, doubleSettings);
         } else if (tools.getSelectedId() == 20) {   // MIDI-05 Velocity ramp
             velocityRampSettings = { static_cast<int>(value(0)), static_cast<int>(value(1)) };
             result = processVelocityRamp(pattern, selection, velocityRampSettings);
@@ -2127,7 +2135,10 @@ private:
                 ? juce::String("No changes: processing would exceed the ") + juce::String(static_cast<int>(PianoRollPattern::maxNotes)) + "-note limit. Increase slice length or select fewer notes."
                 : tools.getSelectedId() == 15 && result.status == ProcessingStatus::invalidInput
                 ? "No changes: a grace note would fall outside the MIDI pitch range. Choose a smaller Pitch offset."
+                : tools.getSelectedId() == 22 && result.status == ProcessingStatus::invalidInput
+                ? "No changes: choose an Interval other than zero that keeps every copy within the MIDI pitch range."
                 : result.status == ProcessingStatus::invalidInput ? "No changes: the processing settings are invalid."
+                : tools.getSelectedId() == 22 ? "No changes: every copy would land on a note already there."
                 : tools.getSelectedId() == 20 ? "No changes: select notes at more than one time whose velocities differ from the ramp."
                 : tools.getSelectedId() == 19 ? "No changes: select notes at more than one time and choose an Amount other than zero."
                 : tools.getSelectedId() == 18 ? "No changes: there are no gaps of at least the Rate between the selected notes."
@@ -2373,6 +2384,7 @@ private:
     ConnectSettings connectSettings;         // MIDI-05
     TimeWarpSettings timeWarpSettings;       // MIDI-05
     VelocityRampSettings velocityRampSettings; // MIDI-05
+    DoubleSettings doubleSettings;           // MIDI-05
     ProgressionSettings progressionSettings;
     bool progressionUsesProjectScale{};
     juce::ComboBox progressionMode;
