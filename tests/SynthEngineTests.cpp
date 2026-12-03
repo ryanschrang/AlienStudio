@@ -46,7 +46,7 @@ static std::vector<float> render(alien::SynthEngine& synth, int count) {
 // INST-04: two-operator FM. With no depth it is the sine carrier; depth adds harmonics, and they fade as it decays.
 static void fmTests() {
     using namespace alien;
-    require(presetCount == 15 && std::string(presetNames[12]) == "FM Electric Piano" && std::string(presetNames[14]) == "FM Bass",
+    require(presetCount >= 15 && std::string(presetNames[12]) == "FM Electric Piano" && std::string(presetNames[14]) == "FM Bass",
             "the FM presets come after the first twelve, which keep their places");
     require(presets[2].waveform == Waveform::sine && presets[11].waveform == Waveform::sine && presets[0].fmIndex == 0.0,
             "the original presets are unchanged");
@@ -77,7 +77,7 @@ static void fmTests() {
     // The output is scaled by velocity, so compare the 4th harmonic per unit of velocity: deeper FM puts more there.
     require(levelAt(loudPart, 4 * a, rate) / 1.0 > 2.0 * levelAt(softPart, 4 * a, rate) / 0.2, "a harder note is brighter");
     // Every FM preset plays without allocating.
-    for (int preset = 12; preset < presetCount; ++preset) {
+    for (int preset = 12; preset < 15; ++preset) {
         SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
         const auto before = allocations;
         synth.noteOn(48, 0.8f); synth.noteOn(55, 0.8f); synth.noteOn(64, 0.8f);
@@ -87,9 +87,70 @@ static void fmTests() {
     std::cout << "PASS: FM synth" << std::endl;
 }
 
+// INST-03: the wavetable morphs sine -> triangle -> saw -> square -> pulse, reads a copy that cannot alias, and sweeps.
+static void wavetableTests() {
+    using namespace alien;
+    require(presetCount == 18 && std::string(presetNames[15]) == "WT Sweep Pad" && std::string(presetNames[17]) == "WT Growl Bass"
+            && presets[15].waveform == Waveform::wavetable && presets[14].waveform == Waveform::fm,
+            "the wavetable presets come after the FM ones, which keep their places");
+    const double rate = 48000.0, a = 440.0;   // note 69
+    auto patch = [](double position, double sweep, double time) {
+        Patch p{Waveform::wavetable, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.wtPosition = position; p.wtSweep = sweep; p.wtTime = time; return p;
+    };
+    SynthEngine plain, table; plain.prepare(rate); table.prepare(rate);
+    plain.setPatch(Patch{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0}); table.setPatch(patch(0.0, 0.0, 1.0));
+    plain.noteOn(57, 1.0f); table.noteOn(57, 1.0f);
+    const auto p = render(plain, 9600), w = render(table, 9600);
+    double difference = 0; for (std::size_t i = 0; i < p.size(); ++i) difference = std::max(difference, static_cast<double>(std::abs(p[i] - w[i])));
+    require(difference < 1e-4, "position 0 is the sine");
+    auto ratio = [&](double position, int harmonic) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(position, 0.0, 1.0)); synth.noteOn(69, 1.0f);
+        render(synth, 960);
+        const auto x = render(synth, 9600);
+        return levelAt(x, harmonic * a, rate) / levelAt(x, a, rate);
+    };
+    require(std::abs(ratio(0.25, 3) - 1.0 / 9.0) < 0.02 && ratio(0.25, 2) < 0.01, "position 0.25 is the triangle (odd harmonics at 1/n^2)");
+    require(std::abs(ratio(0.5, 2) - 0.5) < 0.05 && std::abs(ratio(0.5, 3) - 1.0 / 3.0) < 0.05, "position 0.5 is the saw (every harmonic at 1/n)");
+    require(ratio(0.75, 2) < 0.01 && std::abs(ratio(0.75, 3) - 1.0 / 3.0) < 0.05, "position 0.75 is the square (odd harmonics at 1/n)");
+    require(ratio(1.0, 2) > 0.5 && ratio(1.0, 4) < 0.01, "position 1 is the 25% pulse (no 4th harmonic)");
+    require(ratio(0.625, 2) > 0.1 && ratio(0.625, 2) < 0.4, "between two frames the voice blends them");
+    // A high note reads a copy without harmonics above Nyquist: the square's 7th harmonic of note 108 (29.3 kHz) would
+    // fold back to 18.7 kHz at 48 kHz.
+    {
+        const double f = 440.0 * std::exp2((108 - 69) / 12.0);
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(0.75, 0.0, 1.0)); synth.noteOn(108, 1.0f);
+        render(synth, 960);
+        const auto x = render(synth, 9600);
+        require(levelAt(x, rate - 7 * f, rate) < 0.001 * levelAt(x, f, rate) && levelAt(x, 3 * f, rate) > 0.1 * levelAt(x, f, rate),
+                "a high note keeps the harmonics under Nyquist and folds none back");
+    }
+    // A sweep moves the position over the note: from the sine to the pulse here.
+    {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(0.0, 1.0, 0.2)); synth.noteOn(69, 1.0f);
+        const auto early = render(synth, 960);
+        render(synth, 48000);
+        const auto late = render(synth, 9600);
+        require(levelAt(early, 2 * a, rate) < 0.1 * levelAt(early, a, rate) && levelAt(late, 2 * a, rate) > 0.5 * levelAt(late, a, rate),
+                "the sweep glides from the sine towards the pulse");
+    }
+    SynthEngine clamp; clamp.prepare(rate);
+    Patch wild = patch(std::numeric_limits<double>::quiet_NaN(), 5.0, -1.0);
+    clamp.setPatch(wild); clamp.noteOn(60, 1.0f); render(clamp, 4800);
+    for (int preset = 15; preset < presetCount; ++preset) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
+        const auto before = allocations;
+        synth.noteOn(36, 0.8f); synth.noteOn(55, 0.8f); synth.noteOn(64, 0.8f); synth.noteOn(127, 0.8f);
+        synth.setPitchWheel(0, 16383);
+        const double e = energy(synth, 24000);
+        require(allocations == before && e > 1.0, "the wavetable presets sound, bent up, without allocating");
+    }
+    std::cout << "PASS: wavetable synth" << std::endl;
+}
+
 int main() {
     using namespace alien;
     fmTests();
+    wavetableTests();
     StepClock clock;
     int stepCount = 0;
     for (int sample = 0; sample < 480000; ++sample) {
