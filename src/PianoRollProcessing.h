@@ -717,4 +717,22 @@ inline ProcessingResult processVelocityRamp(PianoRollPattern& pattern, const Pia
     }
     return commit(pattern, edited, selection);
 }
+
+// MIDI-05 Pitch mirror: the selected notes flip upside down around the middle of their own pitch range, so the highest
+// and the lowest selected pitches swap and every interval turns the other way. Timing, velocity and unselected notes
+// are untouched; the result always stays within the selection's range, so it never leaves 0..127. A selection at one
+// pitch has nothing to flip.
+inline ProcessingResult processPitchMirror(PianoRollPattern& pattern, const PianoRollSelection& selection) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection)) return result(ProcessingStatus::invalidInput, pattern, selection);
+    int low = 127, high = 0;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        low = std::min(low, pattern.notes[i].pitch); high = std::max(high, pattern.notes[i].pitch);
+    }
+    if (high <= low) return result(ProcessingStatus::unchanged, pattern, selection);
+    auto edited = pattern;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id))
+        edited.notes[i].pitch = low + high - pattern.notes[i].pitch;
+    return commit(pattern, edited, selection);
+}
 }

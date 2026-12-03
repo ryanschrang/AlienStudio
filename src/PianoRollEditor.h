@@ -144,12 +144,13 @@ public:
         tools.addItem("Connect", 18);       // MIDI-05
         tools.addItem("Time warp", 19);     // MIDI-05
         tools.addItem("Velocity ramp", 20); // MIDI-05
+        tools.addItem("Pitch mirror", 21);  // MIDI-05: runs at once, like Reverse
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
             if (!panelOpen) return;
             const auto tool = tools.getSelectedId();
-            if (tool >= 7 && tool <= 9) { closeToolPanel(); runImmediateTool(tool); }
+            if (isImmediateTool(tool)) { closeToolPanel(); runImmediateTool(tool); }
             else { configureToolPanel(); resized(); }
         };
         addChildComponent(progressionMode);
@@ -171,7 +172,7 @@ public:
         configureButton(toolButton, "Edit...", "Open piano roll processing settings");
         toolButton.onClick = [this] {
             const auto tool = tools.getSelectedId();
-            if (tool >= 7 && tool <= 9) runImmediateTool(tool); else openToolPanel(tool);
+            if (isImmediateTool(tool)) runImmediateTool(tool); else openToolPanel(tool);
         };
         configureButton(undoButton, "Undo", "Undo piano roll edit");
         undoButton.setTooltip("Undo the last piano roll edit (Ctrl Z)");
@@ -1157,7 +1158,7 @@ public:
                             : letter == 'I' ? (key.getModifiers().isShiftDown() ? 8 : 7)
                             : letter == 'V' ? 9 : letter == 'A' ? 10 : 0;
             if (tool != 0 && !textEntry) {
-                if (tool >= 7 && tool <= 9) runImmediateTool(tool); else openToolPanel(tool);
+                if (isImmediateTool(tool)) runImmediateTool(tool); else openToolPanel(tool);
                 return true;
             }
             return false;
@@ -2138,6 +2139,8 @@ private:
             updateSelection();
         }
     }
+    // Tools without settings run as soon as they are chosen.
+    static bool isImmediateTool(int tool) noexcept { return (tool >= 7 && tool <= 9) || tool == 21; }
     void runImmediateTool(int tool) {
         endEdit();
         releaseAudition();
@@ -2147,6 +2150,7 @@ private:
         ProcessingResult result;
         if (tool == 7) result = processInvertChord(pattern, selection, false);
         else if (tool == 8) result = processInvertChord(pattern, selection, true);
+        else if (tool == 21) result = processPitchMirror(pattern, selection);
         else result = processReverse(pattern, selection);
         selection = result.selection;
         if (result.changed()) {
@@ -2155,6 +2159,7 @@ private:
         } else {
             endEdit();
             statusMessage = selection.count == 0 ? "Select notes before using " + tools.getItemText(tool - 1)
+                                                  : tool == 21 ? "No changes: select notes at more than one pitch to mirror."
                                                   : "No changes: the selected notes cannot be transformed further.";
             updateSelection();
         }
