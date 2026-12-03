@@ -1322,6 +1322,16 @@ static void sceneMenuCommands() {
     for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
         if (item.getItem().text == "Follow action: Stop all clips after 7 bars") summarizesFollow = true;
     require(summarizesFollow, "the scene menu summarizes the configured action and duration");
+    int disable = 0;
+    for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+        if (item.getItem().text == "Disable follow action" && item.getItem().isEnabled)
+            disable = item.getItem().itemID;
+    require(disable != 0, "the scene menu exposes a direct disable action");
+    choose(disable);
+    require(c.document().scenes[0].follow.action == alien::FollowAction::none,
+        "the direct action disables the follow action");
+    require(c.undo() && c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::stop, 7},
+        "one Undo restores the configured action and duration");
     require(c.undo() && c.undo() && c.document().scenes[0].follow.isDefault(), "each choice is one Undo step");
 }
 
