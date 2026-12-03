@@ -112,6 +112,10 @@ struct ArpeggiateSettings {
     double gate{0.8};
     bool descending{};
 };
+// MIDI-05 Legato: each selected note runs on to the next selected start, less `gapSteps` (0..4).
+struct LegatoSettings {
+    double gapSteps{};
+};
 
 namespace piano_roll_processing_detail {
 inline bool within(double value, double low, double high) noexcept {
@@ -461,4 +465,29 @@ inline ProcessingResult processArpeggiate(PianoRollPattern& pattern, const Piano
     }
     return commit(pattern, edited, selection);
 }
+
+// MIDI-05 Legato: each selected note is lengthened or shortened to end `gapSteps` before the next later start among
+// the selected notes (notes sharing a start, a chord, all run on to the same next start). Notes at the last selected
+// start keep their length. A gap as long as the distance leaves the shortest note (one tick) rather than none.
+inline ProcessingResult processLegato(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                      const LegatoSettings& settings = {}) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || !within(settings.gapSteps, 0, 4))
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    std::array<int, PianoRollPattern::maxNotes> starts{};
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < pattern.count; ++i)
+        if (selection.contains(pattern.notes[i].id)) starts[count++] = pattern.toTicks(pattern.notes[i].startStep);
+    std::sort(starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>(count));
+    const int gap = pattern.toTicks(settings.gapSteps);
+    auto edited = pattern;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const int start = pattern.toTicks(pattern.notes[i].startStep);
+        const auto later = std::upper_bound(starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>(count), start);
+        if (later == starts.begin() + static_cast<std::ptrdiff_t>(count)) continue;
+        edited.notes[i].lengthSteps = pattern.fromTicks(std::max(1, *later - start - gap));
+    }
+    return commit(pattern, edited, selection);
+}
+
 }
