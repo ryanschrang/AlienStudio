@@ -123,6 +123,14 @@ struct FlamSettings {
     double velocity{0.6};
     int semitones{};
 };
+// MIDI-05 Recombine: the selected notes keep their timing and lengths while their pitches (or velocities) are
+// shuffled by a seed or rotated `rotate` (1..63) places along the notes in time order.
+enum class RecombineMode { shufflePitches, rotatePitches, shuffleVelocities };
+struct RecombineSettings {
+    RecombineMode mode{RecombineMode::shufflePitches};
+    int rotate{1};
+    std::uint32_t seed{1};
+};
 
 namespace piano_roll_processing_detail {
 inline bool within(double value, double low, double high) noexcept {
@@ -527,6 +535,48 @@ inline ProcessingResult processFlam(PianoRollPattern& pattern, const PianoRollSe
                                    pattern.fromTicks(before), note.velocity, note.probability);
         if (id == 0) return result(ProcessingStatus::capacityExceeded, pattern, selection);
         edited.find(id)->velocity = velocity(static_cast<float>(note.velocity * settings.velocity), 0);
+    }
+    return commit(pattern, edited, selection);
+}
+
+
+// MIDI-05 Recombine: the selected notes, in time order (then pitch, then ID), trade pitches or velocities among
+// themselves. Shuffle is a seeded Fisher-Yates permutation (the same seed and notes give the same result); Rotate
+// moves each pitch `rotate` notes later, the last ones wrapping to the start. Timing, lengths and chance are kept.
+inline ProcessingResult processRecombine(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                         const RecombineSettings& settings = {}) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || settings.rotate < 1 || settings.rotate > 63
+        || static_cast<int>(settings.mode) < 0 || static_cast<int>(settings.mode) > 2)
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    std::array<std::size_t, PianoRollPattern::maxNotes> indices{};
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < pattern.count; ++i)
+        if (selection.contains(pattern.notes[i].id)) indices[count++] = i;
+    if (count < 2) return result(ProcessingStatus::unchanged, pattern, selection);
+    std::sort(indices.begin(), indices.begin() + static_cast<std::ptrdiff_t>(count),
+        [&](std::size_t a, std::size_t b) {
+            const auto& x = pattern.notes[a]; const auto& y = pattern.notes[b];
+            if (x.startStep != y.startStep) return x.startStep < y.startStep;
+            if (x.pitch != y.pitch) return x.pitch < y.pitch;
+            return x.id < y.id;
+        });
+    std::array<std::size_t, PianoRollPattern::maxNotes> source{};   // note i takes its value from note source[i]
+    for (std::size_t i = 0; i < count; ++i) source[i] = i;
+    if (settings.mode == RecombineMode::rotatePitches) {
+        const auto shift = static_cast<std::size_t>(settings.rotate) % count;
+        for (std::size_t i = 0; i < count; ++i) source[i] = (i + count - shift) % count;
+    } else {
+        Random random(settings.seed);
+        for (std::size_t i = count - 1; i > 0; --i)
+            std::swap(source[i], source[static_cast<std::size_t>((static_cast<std::uint64_t>(random.next()) * (i + 1)) >> 32)]);
+    }
+    auto edited = pattern;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& from = pattern.notes[indices[source[i]]];
+        auto& note = edited.notes[indices[i]];
+        if (settings.mode == RecombineMode::shuffleVelocities) note.velocity = from.velocity;
+        else note.pitch = from.pitch;
     }
     return commit(pattern, edited, selection);
 }

@@ -1382,6 +1382,7 @@ static void transientHistoryTests() {
 #include "SeedMelodyEditorTests.h"
 #include "LegatoEditorTests.h"
 #include "FlamEditorTests.h"
+#include "RecombineEditorTests.h"
 
 
 int main() {
@@ -1390,6 +1391,7 @@ int main() {
     seedMelodyEditorTests();
     legatoEditorTests();
     flamEditorTests();
+    recombineEditorTests();
     drumTransientControllerTests();
     drumSliceBoundaryTests();
     drumSliceControllerTests();
