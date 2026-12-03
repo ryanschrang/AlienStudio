@@ -465,6 +465,17 @@ public:
     // ---- selection, cursor, focus -------------------------------------------------------------------------------------------
     const timeline::Ids& selection() const noexcept { return selected; }
     bool isSelected(std::uint32_t id) const noexcept { return timeline::contains(selected, id); }
+    std::pair<std::int64_t, std::int64_t> selectionRange() const {
+        auto first = committed().length();
+        std::int64_t last = 0;
+        for (const auto id : selected) {
+            if (const auto* clip = committed().find(id)) {
+                first = std::min(first, clip->start);
+                last = std::max(last, clip->end());
+            }
+        }
+        return {first, last};
+    }
     void setSelection(const timeline::Ids& ids) {
         selected = committed().expandGroups(ids);
         selectedMarker = 0;
@@ -2015,7 +2026,7 @@ private:
                 else if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
             });
         } else if (hit.zone == Zone::chordStrip) {
-            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
+            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
             const auto splitAt = cursor;
             const auto* found = committed().findChord(hit.chord);
@@ -2030,6 +2041,8 @@ private:
             juce::PopupMenu menu, roots, qualities, destinations;
             std::vector<TrackId> tracks;
             menu.addItem(add, "Create " + juce::String(timeline::chordRootName(createRoot)) + " Major chord from loop", !found);
+            const auto selectedRange = selectionRange();
+            menu.addItem(addChordFromClips, "Create chord from selected clips", selectedRange.first < selectedRange.second);
             if (found) {
                 for (int r = 0; r < 12; ++r) roots.addItem(rootBase + r, timeline::chordRootName(r), true, expected.root == r);
                 for (int q = 0; q < 9; ++q) qualities.addItem(qualityBase + q, timeline::chordQualityName(static_cast<ChordType>(q)), true, static_cast<int>(expected.quality) == q);
@@ -2053,10 +2066,15 @@ private:
                 menu.addItem(joinChord, "Join with next matching chord", adjacent.id != 0);
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, splitAt, adjacent, tracks = std::move(tracks)](int id) {
+            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, splitAt, adjacent, selectedRange, tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addChordFromLoop(createRoot);
+                    return;
+                }
+                if (id == addChordFromClips) {
+                    if (selectedRange.first < selectedRange.second && selectionRange() == selectedRange)
+                        songCommand(command::AddSongChord{selectedRange.first, selectedRange.second, createRoot, ChordType::major});
                     return;
                 }
                 const auto* now = committed().findChord(expected.id);
@@ -2124,17 +2142,6 @@ private:
                     if (s.end <= found->start) neighbours.first = s;
                     if (s.start >= found->end && neighbours.second.id == 0) neighbours.second = s;
                 }
-            const auto selectionRange = [this] {
-                auto first = committed().length();
-                std::int64_t last = 0;
-                for (const auto id : selected) {
-                    if (const auto* clip = committed().find(id)) {
-                        first = std::min(first, clip->start);
-                        last = std::max(last, clip->end());
-                    }
-                }
-                return std::pair{first, last};
-            };
             const auto selectedRange = selectionRange();
             menu.addItem(add, "Create section from loop", !found);
             menu.addItem(addFromSelection, "Create section from selected clips",
@@ -2173,7 +2180,7 @@ private:
                 menu.addSubMenu("Create octave bass MIDI on", styledDestinations(octaveBassBase), !chords.empty());
                 menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase), !chords.empty());
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, overlapsSection, selectionRange, selectedRange,
+            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, overlapsSection, selectedRange,
                                                 tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
