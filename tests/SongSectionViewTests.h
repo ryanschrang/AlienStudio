@@ -157,6 +157,37 @@ static void sectionSwapChecks() {
     require(item("Swap with previous section").enabled && !item("Swap with next section").enabled, "the last section swaps only with the previous");
 }
 
+static void sectionFromSelectionChecks() {
+    auto fixture = std::make_unique<Rig>();
+    auto& rig = *fixture;
+    rig.song();
+    const auto at = juce::Point<int>{juce::roundToInt(rig.c.xForTick(bar)), TimelineCanvas::sectionTop + 8};
+    const auto action = [&]() -> MenuEntry {
+        for (const auto& item : rig.menu.items())
+            if (item.text == "Create section from selected clips") return item;
+        return {};
+    };
+    rig.rightClick(at);
+    require(action().id != 0 && !action().enabled, "section creation requires selected clips");
+    rig.c.setSelection({rig.id.b, rig.id.au});
+    const auto before = rig.controller.document();
+    rig.rightClick(at);
+    const auto create = action();
+    require(create.id != 0 && create.enabled, "the section strip offers creation from selected clips");
+    rig.c.setSelection({rig.id.b});
+    rig.menu.done(create.id);
+    require(rig.t().sections.empty(), "a changed selection range invalidates the open command");
+    rig.c.setSelection({rig.id.b, rig.id.au});
+    rig.rightClick(at);
+    rig.menu.done(action().id);
+    require(rig.t().sections.size() == 1 && rig.t().sections.front().start == 0
+        && rig.t().sections.front().end == 3 * bar && rig.t().loopStart == before.timeline.loopStart
+        && rig.t().loopEnd == before.timeline.loopEnd && rig.t().loopEnabled == before.timeline.loopEnabled,
+        "section spans the selected clips without changing the loop");
+    require(rig.controller.undo() && alien::sameContent(before, rig.controller.document()),
+        "one Undo removes the section and preserves the selected clips' content");
+}
+
 static void sectionClipSelectionChecks() {
     auto fixture = std::make_unique<Rig>();
     auto& rig = *fixture;
