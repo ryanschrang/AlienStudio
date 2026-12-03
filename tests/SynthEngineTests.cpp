@@ -90,7 +90,7 @@ static void fmTests() {
 // INST-03: the wavetable morphs sine -> triangle -> saw -> square -> pulse, reads a copy that cannot alias, and sweeps.
 static void wavetableTests() {
     using namespace alien;
-    require(presetCount == 18 && std::string(presetNames[15]) == "WT Sweep Pad" && std::string(presetNames[17]) == "WT Growl Bass"
+    require(presetCount >= 18 && std::string(presetNames[15]) == "WT Sweep Pad" && std::string(presetNames[17]) == "WT Growl Bass"
             && presets[15].waveform == Waveform::wavetable && presets[14].waveform == Waveform::fm,
             "the wavetable presets come after the FM ones, which keep their places");
     const double rate = 48000.0, a = 440.0;   // note 69
@@ -136,7 +136,7 @@ static void wavetableTests() {
     SynthEngine clamp; clamp.prepare(rate);
     Patch wild = patch(std::numeric_limits<double>::quiet_NaN(), 5.0, -1.0);
     clamp.setPatch(wild); clamp.noteOn(60, 1.0f); render(clamp, 4800);
-    for (int preset = 15; preset < presetCount; ++preset) {
+    for (int preset = 15; preset < 18; ++preset) {
         SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
         const auto before = allocations;
         synth.noteOn(36, 0.8f); synth.noteOn(55, 0.8f); synth.noteOn(64, 0.8f); synth.noteOn(127, 0.8f);
@@ -147,10 +147,70 @@ static void wavetableTests() {
     std::cout << "PASS: wavetable synth" << std::endl;
 }
 
+// INST-05: struck modal models ring at their bodies' mode ratios, decay by themselves, and brighten with a harder strike.
+static void modalTests() {
+    using namespace alien;
+    require(presetCount == 22 && std::string(presetNames[18]) == "Marimba" && std::string(presetNames[21]) == "Hand Drum"
+            && presets[18].waveform == Waveform::modal && presets[17].waveform == Waveform::wavetable,
+            "the struck presets come after the wavetable ones, which keep their places");
+    const double rate = 48000.0, a = 220.0;   // note 57
+    auto patch = [](int material, double hardness, double ring) {
+        Patch p{Waveform::modal, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.material = material; p.hardness = hardness; p.ring = ring; return p;
+    };
+    auto struck = [&](const Patch& p, float velocity, int skip, int count) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(57, velocity);
+        render(synth, skip); return render(synth, count);
+    };
+    // A wooden bar rings at 1, 3.99 and 10.65 times the note, and not at the harmonics in between.
+    const auto wood = struck(patch(0, 1.0, 2.0), 1.0f, 240, 9600);
+    require(levelAt(wood, a, rate) > 0.01 && levelAt(wood, 3.99 * a, rate) > 0.1 * levelAt(wood, a, rate)
+            && levelAt(wood, 2 * a, rate) < 0.05 * levelAt(wood, a, rate), "the wooden bar rings at its own mode ratios");
+    // A membrane's second mode is 1.59 times the first.
+    const auto skin = struck(patch(3, 1.0, 2.0), 1.0f, 240, 9600);
+    require(levelAt(skin, 1.59 * a, rate) > 0.2 * levelAt(skin, a, rate), "the membrane rings at 1.59x");
+    // The ring time is how long the fundamental takes to fall to 1/e, with the note still held.
+    const auto start = struck(patch(1, 0.5, 0.5), 1.0f, 2400, 4800), later = struck(patch(1, 0.5, 0.5), 1.0f, 2400 + 24000, 4800);
+    const double fall = levelAt(later, a, rate) / levelAt(start, a, rate);
+    require(fall > 0.30 && fall < 0.42, "the fundamental falls to 1/e over the ring time while held");
+    // A hard hit reaches the higher modes more than a soft one.
+    const auto soft = struck(patch(2, 0.0, 2.0), 0.2f, 240, 4800), hard = struck(patch(2, 1.0, 2.0), 1.0f, 240, 4800);
+    const auto brightness = [&](const std::vector<float>& x) { return levelAt(x, 8.93 * a, rate) / levelAt(x, a, rate); };
+    require(brightness(hard) > 3.0 * brightness(soft), "a harder strike is brighter");
+    // A mode at or past 0.45 of the rate is left out instead of folding back.
+    {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(0, 1.0, 2.0)); synth.noteOn(105, 1.0f);   // 3520 Hz
+        render(synth, 240);
+        const auto x = render(synth, 9600);
+        const double f = 440.0 * std::exp2(36 / 12.0);
+        require(levelAt(x, rate - 10.65 * f, rate) < 0.001 * levelAt(x, f, rate), "modes past Nyquist are silent");
+    }
+    // Bending follows: a held note bent up two semitones rings at the new pitch.
+    {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(1, 0.5, 3.0)); synth.noteOn(57, 1.0f);
+        render(synth, 240); synth.setPitchWheel(0, 16383); render(synth, 480);
+        const auto x = render(synth, 9600);
+        const double bent = a * std::exp2(2.0 * 8191.0 / 8192.0 / 12.0);
+        require(levelAt(x, bent, rate) > 5.0 * levelAt(x, a, rate), "a bend retunes the ringing modes");
+    }
+    SynthEngine clamp; clamp.prepare(rate);
+    Patch wild = patch(99, std::numeric_limits<double>::quiet_NaN(), -4.0);
+    clamp.setPatch(wild); clamp.noteOn(60, 1.0f); render(clamp, 4800);
+    for (int preset = 18; preset < presetCount; ++preset) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
+        const auto before = allocations;
+        synth.noteOn(36, 0.8f); synth.noteOn(55, 0.8f); synth.noteOn(64, 1.0f); synth.noteOn(127, 1.0f);
+        synth.setModulation(0, 127);
+        const double e = energy(synth, 24000);
+        require(allocations == before && e > 0.1, "the struck presets sound, with vibrato, without allocating");
+    }
+    std::cout << "PASS: struck modal synth" << std::endl;
+}
+
 int main() {
     using namespace alien;
     fmTests();
     wavetableTests();
+    modalTests();
     StepClock clock;
     int stepCount = 0;
     for (int sample = 0; sample < 480000; ++sample) {
@@ -219,8 +279,8 @@ int main() {
         const double quiet = energy(synth, 4096);
         synth.allSoundOff(); synth.noteOn(69, 1);
         const double loud = energy(synth, 4096);
-        // FM presets (INST-04) also get brighter with velocity, so only their loudness is checked.
-        if (patch.waveform == Waveform::fm) require(quiet > 0 && loud > 2 * quiet, "velocity makes FM notes louder");
+        // FM (INST-04) and struck (INST-05) presets also get brighter with velocity, so only their loudness is checked.
+        if (patch.waveform == Waveform::fm || patch.waveform == Waveform::modal) require(quiet > 0 && loud > 2 * quiet, "velocity makes FM and struck notes louder");
         else require(quiet > 0 && std::abs(loud / quiet - 4) < 1e-5, "velocity scales amplitude");
         // Wait out this preset's release time (plus margin) before checking silence.
         synth.noteOn(69, 0); energy(synth, static_cast<int>(std::ceil((patch.release + 0.1) * 48000.0)));
