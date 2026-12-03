@@ -2026,7 +2026,7 @@ private:
                 else if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
             });
         } else if (hit.zone == Zone::chordStrip) {
-            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
+            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
             const auto splitAt = cursor;
             const auto* found = committed().findChord(hit.chord);
@@ -2064,6 +2064,9 @@ private:
                              splitAt - expected.start >= timeline::ticksPerStep
                                  && expected.end - splitAt >= timeline::ticksPerStep);
                 menu.addItem(joinChord, "Join with next matching chord", adjacent.id != 0);
+                menu.addItem(fitChordToClips, "Fit chord to selected clips",
+                             selectedRange.first < selectedRange.second
+                                 && selectedRange != std::pair{expected.start, expected.end});
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
             launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, splitAt, adjacent, selectedRange, tracks = std::move(tracks)](int id) {
@@ -2100,6 +2103,12 @@ private:
                         "Join Song chords");
                     if (!result.ok) say(result.error);
                     else if (result.changed) afterEdit();
+                }
+                else if (id == fitChordToClips) {
+                    if (selectedRange.first >= selectedRange.second || selectionRange() != selectedRange) return;
+                    next.start = selectedRange.first;
+                    next.end = selectedRange.second;
+                    updateChord(expected, next, scope);
                 }
                 else if (id == remove) removeChord(expected, scope);
                 else if (id == resize && committed().loopStart == start && committed().loopEnd == end) { next.start = start; next.end = end; updateChord(expected, next, scope); }

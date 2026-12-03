@@ -89,6 +89,19 @@ static void chordViewChecks() {
         && rig.t().chords.front().quality == alien::ChordType::major
         && rig.t().loopStart == beforeCreate.timeline.loopStart && rig.t().loopEnd == beforeCreate.timeline.loopEnd,
         "the chord spans selected clips and preserves the loop");
+    require(alien::test::run(rig.controller, {alien::command::EditSongChord{
+        rig.t().chords.front().id, 0, bar, 7, alien::ChordType::minor7}}), "prepare chord to fit");
+    rig.view.refresh();
+    const auto beforeFit = rig.controller.document();
+    auto fitted = rig.t().chords.front();
+    fitted.end = 3 * bar;
+    rig.rightClick(at(bar / 2)); choose("Fit chord to selected clips");
+    require(rig.t().chords.size() == 1 && rig.t().chords.front() == fitted
+        && rig.t().loopStart == beforeFit.timeline.loopStart && rig.t().loopEnd == beforeFit.timeline.loopEnd,
+        "fit preserves chord identity and harmony and uses the full selected range");
+    require(rig.controller.undo() && alien::sameContent(beforeFit, rig.controller.document()),
+        "one Undo restores the original range");
+    require(rig.controller.undo(), "undo the test chord edit");
     require(rig.controller.undo() && alien::sameContent(beforeCreate, rig.controller.document()),
         "one Undo removes the chord and preserves the clips");
 }
