@@ -1318,6 +1318,10 @@ static void sceneMenuCommands() {
     for (juce::PopupMenu::MenuItemIterator item(menu, true); item.next();)
         if (item.getItem().itemID == SessionView::followActionBase + 6) ticked = item.getItem().isTicked;
     require(ticked, "the menu ticks the scene's follow action");
+    bool summarizesFollow = false;
+    for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+        if (item.getItem().text == "Follow action: Stop all clips after 7 bars") summarizesFollow = true;
+    require(summarizesFollow, "the scene menu summarizes the configured action and duration");
     require(c.undo() && c.undo() && c.document().scenes[0].follow.isDefault(), "each choice is one Undo step");
 }
 

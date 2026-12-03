@@ -49,6 +49,16 @@ public:
     static constexpr int followActionBase = 100, followBarsBase = 200;
     static constexpr std::array<int, 12> followBarChoices{1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, SceneFollow::maxBars};
 
+    static juce::String clipFollowTitle(FollowAction action) {
+        return action == FollowAction::stop ? juce::String("Stop the track")
+            : juce::String(followActionTitle(action)).replace("scene", "clip on this track");
+    }
+    static juce::String followSummary(const SceneFollow& follow, bool clip) {
+        if (follow.action == FollowAction::none) return "Follow action";
+        const auto title = clip ? clipFollowTitle(follow.action) : juce::String(followActionTitle(follow.action));
+        return "Follow action: " + title + " after " + juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars");
+    }
+
     static juce::PopupMenu followDurationMenu(int base, int currentBars) {
         juce::PopupMenu quick, more;
         const auto addDuration = [base, currentBars](juce::PopupMenu& menu, int bars) {
@@ -368,16 +378,13 @@ public:
             juce::PopupMenu then, after;
             for (std::size_t i = 0; i < followActions.size(); ++i) {
                 const auto action = followActions[i];
-                const juce::String title = action == FollowAction::stop ? juce::String("Stop the track")
-                    : juce::String(followActionTitle(action)).replace("scene", "clip on this track");
+                const auto title = clipFollowTitle(action);
                 then.addItem(clipFollowActionBase + static_cast<int>(i), title, true, follow.action == action);
             }
             after = followDurationMenu(clipFollowBarsBase, follow.bars);
             then.addSeparator();
             then.addSubMenu("After", after);
-            menu.addSubMenu(follow.action == FollowAction::none ? juce::String("Follow action")
-                            : "Follow action: after " + juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars"), then, canEdit, nullptr,
-                            follow.action != FollowAction::none);
+            menu.addSubMenu(followSummary(follow, true), then, canEdit, nullptr, follow.action != FollowAction::none);
         }
         // T2-05: an empty cell can record a loop of the track's audio input.
         if (!d.cellClip(track, scene)) {
@@ -993,9 +1000,7 @@ private:
             after = followDurationMenu(followBarsBase, follow.bars);
             then.addSeparator();
             then.addSubMenu("After", after);
-            menu.addSubMenu(follow.action == FollowAction::none ? juce::String("Follow action")
-                            : "Follow action: " + juce::String(followActionTitle(follow.action)) + " after " + juce::String(follow.bars), then, idle, nullptr,
-                            follow.action != FollowAction::none);
+            menu.addSubMenu(followSummary(follow, false), then, idle, nullptr, follow.action != FollowAction::none);
         }
         menu.addSeparator(); menu.addItem(5, "Delete scene", idle && scene_edit::refusal(d, {scene_edit::Kind::remove, scene}).isEmpty());
         juce::Component::SafePointer<SessionView> safe(this);
