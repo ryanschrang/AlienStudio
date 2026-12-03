@@ -116,6 +116,13 @@ struct ArpeggiateSettings {
 struct LegatoSettings {
     double gapSteps{};
 };
+// MIDI-05 Flam: a grace note `beforeSteps` (1 tick..2 steps) ahead of each selected note, `semitones` (-12..12) away,
+// at `velocity` (0.05..1) of the note's velocity.
+struct FlamSettings {
+    double beforeSteps{0.125};
+    double velocity{0.6};
+    int semitones{};
+};
 
 namespace piano_roll_processing_detail {
 inline bool within(double value, double low, double high) noexcept {
@@ -486,6 +493,40 @@ inline ProcessingResult processLegato(PianoRollPattern& pattern, const PianoRoll
         const auto later = std::upper_bound(starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>(count), start);
         if (later == starts.begin() + static_cast<std::ptrdiff_t>(count)) continue;
         edited.notes[i].lengthSteps = pattern.fromTicks(std::max(1, *later - start - gap));
+    }
+    return commit(pattern, edited, selection);
+}
+
+
+// MIDI-05 Flam: adds a grace note just before each selected note, ending where the note starts. Selected notes too
+// close to the clip start for one are skipped. A grace pitch outside MIDI range refuses the whole operation, and the
+// clip note limit refuses it before anything changes. The selection stays on the original notes.
+inline ProcessingResult processFlam(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                    const FlamSettings& settings = {}) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || !within(settings.beforeSteps, pattern.timeQuantum, 2)
+        || !within(settings.velocity, 0.05, 1) || settings.semitones < -12 || settings.semitones > 12)
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    const int before = pattern.toTicks(settings.beforeSteps);
+    std::size_t added = 0;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const auto& note = pattern.notes[i];
+        if (pattern.toTicks(note.startStep) < before) continue;
+        const int pitch = note.pitch + settings.semitones;
+        if (pitch < 0 || pitch > 127) return result(ProcessingStatus::invalidInput, pattern, selection);
+        ++added;
+    }
+    if (added == 0) return result(ProcessingStatus::unchanged, pattern, selection);
+    if (added > pattern.maxNotes - pattern.count) return result(ProcessingStatus::capacityExceeded, pattern, selection);
+    auto edited = pattern;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const auto& note = pattern.notes[i];
+        const int onset = pattern.toTicks(note.startStep);
+        if (onset < before) continue;
+        const auto id = edited.add(note.pitch + settings.semitones, pattern.fromTicks(onset - before),
+                                   pattern.fromTicks(before), note.velocity, note.probability);
+        if (id == 0) return result(ProcessingStatus::capacityExceeded, pattern, selection);
+        edited.find(id)->velocity = velocity(static_cast<float>(note.velocity * settings.velocity), 0);
     }
     return commit(pattern, edited, selection);
 }
