@@ -1,5 +1,6 @@
 #pragma once
 #include "NoteRepeat.h"
+#include "Arpeggiator.h"
 #include "StudioWidgets.h"
 #include "Branding.h"
 #include "MidiRecording.h"
@@ -168,6 +169,11 @@ public:
     std::function<void(int)> onNoteRepeat;
     static constexpr int noteRepeatBase = 1200;
     int noteRepeatRate() const noexcept { return noteRepeat; }
+    // INTEL-01 arpeggiator: the rate index (NoteRepeat::rateBeats, 0 off), the order (Arpeggiator::Order) and 1-4
+    // octaves. Kept for the session.
+    std::function<void(int, int, int)> onArpeggiator;
+    static constexpr int arpRateBase = 1500, arpOrderBase = 1520, arpOctaveBase = 1530;
+    int arpeggiatorRate() const noexcept { return arpRate; }
     // Loop recording length in bars (0: until stopped), kept for the session (T2-05).
     std::function<void(int)> onLoopRecordBars;
     static constexpr int loopRecordBase = 900;
@@ -331,6 +337,19 @@ private:
                 repeat.addItem(noteRepeatBase + r, r == 0 ? juce::String("Off") : juce::String(NoteRepeat::rateNames[static_cast<std::size_t>(r)]) + " notes", true, noteRepeat == r);
             menu.addSubMenu(noteRepeat == 0 ? juce::String("Note repeat") : "Note repeat: " + juce::String(NoteRepeat::rateNames[static_cast<std::size_t>(noteRepeat)]),
                             repeat, true, nullptr, noteRepeat != 0);
+            // INTEL-01: held live keys play one at a time on the beat grid.
+            juce::PopupMenu arp;
+            for (int r = 0; r < NoteRepeat::rateCount; ++r)
+                arp.addItem(arpRateBase + r, r == 0 ? juce::String("Off (play chords as chords)") : juce::String(NoteRepeat::rateNames[static_cast<std::size_t>(r)]) + " notes", true, arpRate == r);
+            arp.addSeparator();
+            for (int o = 0; o < Arpeggiator::orderCount; ++o)
+                arp.addItem(arpOrderBase + o, Arpeggiator::orderNames[static_cast<std::size_t>(o)], true, arpOrder == o);
+            arp.addSeparator();
+            for (int k = 1; k <= Arpeggiator::maxOctaves; ++k)
+                arp.addItem(arpOctaveBase + k, k == 1 ? juce::String("1 octave") : juce::String(k) + " octaves", true, arpOctaves == k);
+            menu.addSubMenu(arpRate == 0 ? juce::String("Arpeggiator") : "Arpeggiator: " + juce::String(NoteRepeat::rateNames[static_cast<std::size_t>(arpRate)])
+                                + " " + juce::String(Arpeggiator::orderNames[static_cast<std::size_t>(arpOrder)]).toLowerCase(),
+                            arp, true, nullptr, arpRate != 0);
             // MIDI-09: the project's tuning for the built-in synths.
             juce::PopupMenu tunings;
             tunings.addItem(tuningBase, "Standard (12-tone equal, A = 440 Hz)", true, tuning.standard());
@@ -410,6 +429,14 @@ private:
         juce::Component::SafePointer<TopBar> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&recordOptions), [safe](int id) {
             if (safe == nullptr || id <= 0) return;
+            if (id >= arpRateBase && id <= arpOctaveBase + Arpeggiator::maxOctaves) {
+                if (id < arpRateBase + NoteRepeat::rateCount) safe->arpRate = id - arpRateBase;
+                else if (id >= arpOrderBase && id < arpOrderBase + Arpeggiator::orderCount) safe->arpOrder = id - arpOrderBase;
+                else if (id > arpOctaveBase) safe->arpOctaves = id - arpOctaveBase;
+                else return;
+                if (safe->onArpeggiator) safe->onArpeggiator(safe->arpRate, safe->arpOrder, safe->arpOctaves);
+                return;
+            }
             if (id >= noteRepeatBase && id < noteRepeatBase + NoteRepeat::rateCount) {
                 safe->noteRepeat = id - noteRepeatBase;
                 if (safe->onNoteRepeat) safe->onNoteRepeat(safe->noteRepeat);
@@ -449,6 +476,7 @@ private:
     ui::GlyphButton play, record, metronome, recordOptions, newButton, openButton, saveButton, portableButton, undoButton, redoButton;
     RecordSettings recordSettings;
     int playInKey{}, noteRepeat{};
+    int arpRate{}, arpOrder{}, arpOctaves{1};   // INTEL-01
     ProjectTuning tuning;   // MIDI-09: the project's, as last shown
     int loopRecordBars{};
     int recordPhase{RecordControls::idle};

@@ -540,6 +540,13 @@ private:
             statusBar.setProjectStatus(rate == 0 ? juce::String("Note repeat is off.")
                                                  : "Note repeat: held keys repeat every " + juce::String(alien::NoteRepeat::rateNames[static_cast<std::size_t>(rate)]) + " note, in time with the transport.", {});
         };
+        topBar.onArpeggiator = [this](int rate, int order, int octaves) {   // INTEL-01
+            engine.arpOrder.store(order); engine.arpOctaves.store(octaves); engine.arpRate.store(rate);
+            statusBar.setProjectStatus(rate == 0 ? juce::String("The arpeggiator is off.")
+                : "Arpeggiator: held keys play one at a time, " + juce::String(alien::Arpeggiator::orderNames[static_cast<std::size_t>(order)]).toLowerCase()
+                    + ", every " + juce::String(alien::NoteRepeat::rateNames[static_cast<std::size_t>(rate)]) + " note over "
+                    + (octaves == 1 ? juce::String("1 octave") : juce::String(octaves) + " octaves") + ", in time with the transport.", {});
+        };
         topBar.onPlayInKey = [this](int mode) {
             engine.liveScaleMask.store(alien::music::scaleClasses(controller.document().musicalScale));
             engine.liveKeyMode.store(mode);

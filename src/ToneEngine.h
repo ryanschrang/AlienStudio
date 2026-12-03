@@ -1,5 +1,6 @@
 #pragma once
 #include "NoteRepeat.h"
+#include "Arpeggiator.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "SynthEngine.h"
@@ -258,6 +259,14 @@ public:
     std::atomic<int> noteRepeatRate{0};
     // Held notes the repeat follows; audio-thread state, so read it only while no device is running (tests).
     int noteRepeatHeld() const noexcept { return noteRepeat.heldCount(); }
+    // INTEL-01 live arpeggiator (Arpeggiator.h): while arpRate is on (an index into NoteRepeat::rateBeats, 0 off), held
+    // live keys play one at a time on the grid in arpOrder (Arpeggiator::Order) over arpOctaves octaves, instead of
+    // as a chord. Set by the message thread; it takes the place of Note repeat while on.
+    std::atomic<int> arpRate{0}, arpOrder{0}, arpOctaves{1};
+    // Keys the arpeggiator holds, and the note it is sounding (-1 none); audio-thread state, so read them only while
+    // no device is running (tests).
+    int arpeggiatorHeld() const noexcept { return arpeggiator.heldCount(); }
+    int arpeggiatorSounding() const noexcept { return arpeggiator.soundingNote(); }
     // T2-05: an audio loop being recorded into a Session clip (SessionAudioLoop.h). The controller stores it; the
     // engine takes it at the start of a block and lets go of it once it is done or cancelled.
     std::atomic<alien::SessionLoopCapture*> sessionLoop{nullptr};
@@ -604,6 +613,7 @@ private:
             activeStepPitch = -1;
             allSoundOff(); cancelRackRequests(); midi.requestReset();
             noteRepeat.releaseAll();
+            arpeggiator.reset();
             if (modeNow == 2) resetTransport();
         }
         for (std::size_t t = 0; t < sessionTracks; ++t) {
@@ -626,6 +636,11 @@ private:
         {   // MIDI-07 Note repeat: strike the held live notes on the grid lines this block covers.
             const double to = repeatBlockBeat + (sampleRate > 0.0 ? samples * clockTempo(modeNow) / (sampleRate * 60.0) : 0.0);
             noteRepeat.advance(repeatBlockBeat, to, noteRepeatRate.load(std::memory_order_relaxed), [this](int n, float v, int source) {
+                if (source == keyboardRepeatSource) playKeyboardNote(n, v); else playMidiNote(n, v, source);
+            });
+            // INTEL-01 arpeggiator: one held key per grid line, through the same paths as a played note (so recorded).
+            arpeggiator.advance(repeatBlockBeat, to, arpRate.load(std::memory_order_relaxed), arpOrder.load(std::memory_order_relaxed),
+                                arpOctaves.load(std::memory_order_relaxed), [this](int n, float v, int source) {
                 if (source == keyboardRepeatSource) playKeyboardNote(n, v); else playMidiNote(n, v, source);
             });
             repeatFreeBeat = playNow ? 0.0 : to;
@@ -1923,9 +1938,21 @@ private:
     }
     void keyboardNote(int note, float velocity) noexcept {
         note = liveKeyLock->map(note, velocity, 0, liveKeyMask());   // INTEL-01 Play in key
+        if (arpeggiate(note, velocity, keyboardRepeatSource)) return;
         if (velocity > 0.0f) noteRepeat.press(note, velocity, keyboardRepeatSource, repeatBlockBeat);   // MIDI-07
         else noteRepeat.release(note, keyboardRepeatSource);
         playKeyboardNote(note, velocity);
+    }
+    // INTEL-01 arpeggiator: true when it took the live note. While it is on it holds every press (nothing sounds until
+    // its grid line); a release of a key it holds is its own business. A key pressed before it was turned on is not
+    // its, so that key's release still plays.
+    bool arpeggiate(int note, float velocity, int source) noexcept {
+        if (velocity > 0.0f) {
+            if (arpRate.load(std::memory_order_relaxed) <= 0) return false;
+            arpeggiator.press(note, velocity, source);
+            return true;
+        }
+        return arpeggiator.release(note, source);
     }
     void playKeyboardNote(int note, float velocity) noexcept {
         captureNote(note, velocity);
@@ -1939,7 +1966,8 @@ private:
 
     void sendMidi(int note, float velocity, int channel) noexcept {
         note = liveKeyLock->map(note, velocity, channel, liveKeyMask());   // INTEL-01 Play in key (releases end the snapped pitch)
-        if (note < 0) noteRepeat.releaseAll(channel);   // MIDI-07
+        if (note >= 0 && arpeggiate(note, velocity, channel)) return;
+        if (note < 0) { noteRepeat.releaseAll(channel); arpeggiator.releaseAll(channel); }   // MIDI-07, arpeggiator
         else if (velocity > 0.0f) noteRepeat.press(note, velocity, channel, repeatBlockBeat);
         else noteRepeat.release(note, channel);
         playMidiNote(note, velocity, channel);
@@ -2118,6 +2146,7 @@ private:
     // MIDI-07 Note repeat: the held live notes, and the beat clock their repeats follow.
     static constexpr int keyboardRepeatSource = 100;
     alien::NoteRepeat noteRepeat;
+    alien::Arpeggiator arpeggiator;   // INTEL-01
     double repeatBlockBeat{}, repeatFreeBeat{};
     std::array<bool, sessionTracks> audioLoopPending{};   // T2-05: the queued Session audio clip loops
     std::array<int, sessionTracks> recordedLoopScene{};   // T2-05: the scene of a just-recorded loop playing on the track, or -1
