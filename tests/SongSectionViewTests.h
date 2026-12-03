@@ -186,6 +186,24 @@ static void sectionFromSelectionChecks() {
         "section spans the selected clips without changing the loop");
     require(rig.controller.undo() && alien::sameContent(before, rig.controller.document()),
         "one Undo removes the section and preserves the selected clips' content");
+    require(rig.controller.redo(), "restore the section for resizing");
+    rig.view.refresh();
+    const auto beforeFit = rig.controller.document();
+    const auto original = rig.t().sections.front();
+    rig.c.setSelection({rig.id.b});
+    rig.rightClick(at);
+    const auto items = rig.menu.items();
+    const auto fit = std::find_if(items.begin(), items.end(),
+        [](const auto& item) { return item.text == "Fit section to selected clips"; });
+    require(fit != items.end() && fit->enabled, "a section can fit to a different selection range");
+    if (fit == items.end()) return;
+    rig.menu.done(fit->id);
+    auto expected = original;
+    expected.start = bar;
+    require(rig.t().sections.size() == 1 && rig.t().sections.front() == expected,
+        "fitting changes the range and preserves section identity and appearance");
+    require(rig.controller.undo() && alien::sameContent(beforeFit, rig.controller.document()),
+        "one Undo restores the previous section range");
 }
 
 static void sectionClipSelectionChecks() {

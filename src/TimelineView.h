@@ -2076,7 +2076,7 @@ private:
                     createHarmonicMidi({scope, tracks[id - pulsesBase], expected, song_placement::HarmonicStyle::pulses});
             });
         } else if (hit.zone == Zone::sectionStrip) {
-            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, addFromSelection, zoomSection, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
+            enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, addFromSelection, zoomSection, fitSectionToClips, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
             constexpr int splitSection = 7050, joinNextSection = 7051;
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
@@ -2119,6 +2119,9 @@ private:
                 const auto& regions = committed().regions;
                 menu.addItem(selectClips, "Select clips in section", std::any_of(regions.begin(), regions.end(), overlapsSection));
                 menu.addItem(rename, "Rename section..."); menu.addItem(resize, "Use current loop as section range");
+                menu.addItem(fitSectionToClips, "Fit section to selected clips",
+                             selectedRange.first < selectedRange.second
+                                 && selectedRange != std::pair{expected.start, expected.end});
                 // Only the section and its clips move: chords, tempo, time signature, markers, automation and the loop stay.
                 menu.addItem(moveHere, "Move section and clips to playhead (chords, tempo and automation stay)", target != found->start);
                 menu.addItem(copyHere, "Copy section and clips to playhead", target >= found->end || target + (found->end - found->start) <= found->start);
@@ -2207,6 +2210,11 @@ private:
                 else if (id >= pulsesBase && id - pulsesBase < static_cast<int>(tracks.size()))
                     createHarmonicMidi({scope, tracks[id - pulsesBase], song_placement::SectionProgression{expected, chords}, song_placement::HarmonicStyle::pulses});
                 else if (id == resize && committed().loopStart == start && committed().loopEnd == end) { next.start = start; next.end = end; updateSection(expected, next, scope); }
+                else if (id == fitSectionToClips && selectedRange.first < selectedRange.second && selectionRange() == selectedRange) {
+                    next.start = selectedRange.first;
+                    next.end = selectedRange.second;
+                    updateSection(expected, next, scope);
+                }
                 else if (id >= cmdColourBase && id < cmdColourBase + 8) { next.colour = static_cast<std::uint8_t>(id - cmdColourBase); updateSection(expected, next, scope); }
                 else if (id == rename) askForName("Rename section", juce::String::fromUTF8(expected.name.c_str()), [this, expected, scope](const juce::String& text) {
                     auto edited = expected; edited.name = text.toStdString(); updateSection(expected, edited, scope);
