@@ -138,6 +138,7 @@ public:
         tools.addItem("Seed melody", 13);   // MIDI-05
         tools.addItem("Legato", 14);        // MIDI-05
         tools.addItem("Flam", 15);          // MIDI-05
+        tools.addItem("Recombine", 16);     // MIDI-05
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
@@ -200,6 +201,14 @@ public:
         seedLabel.setText("Random seed", juce::dontSendNotification);
         seedLabel.setJustificationType(juce::Justification::centredRight);
         addChildComponent(descending);
+        addChildComponent(recombineMode);   // MIDI-05 Recombine: what the selected notes trade, and how
+        recombineMode.setName("Recombine mode");
+        recombineMode.addItem("Shuffle pitches", 1);
+        recombineMode.addItem("Rotate pitches", 2);
+        recombineMode.addItem("Shuffle velocities", 3);
+        recombineMode.setSelectedId(1, juce::dontSendNotification);
+        recombineMode.setTooltip("Selected notes keep their timing and trade pitches or velocities. Rotate moves each pitch later along the notes.");
+        recombineMode.onChange = [this] { updateRecombineControls(); };
         addChildComponent(seedMelodyPitches);   // MIDI-05 Seed melody: which pitches the melody may use
         seedMelodyPitches.setName("Seed melody pitches");
         seedMelodyPitches.addItem("Any pitch", 1);
@@ -748,6 +757,10 @@ public:
             followProjectScale.setBounds(16, 113, 170, 26);
             useProjectScale.setBounds(194, 113, 170, 26);
             projectScaleSummary.setBounds(380, 113, juce::jmax(0, getWidth() - 580), 26);
+        } else if (tools.getSelectedId() == 16) {
+            recombineMode.setBounds(16, 113, 190, 26);
+            seedLabel.setBounds(214, 113, 96, 26);
+            seed.setBounds(316, 113, 190, 26);
         } else if (tools.getSelectedId() == 13) {
             seedLabel.setBounds(16, 113, 106, 26);
             seed.setBounds(128, 113, 190, 26);
@@ -1696,13 +1709,15 @@ private:
                                     : tool == 12 ? "One sixteenth per step; half-step notes at velocity 102. Hits <= steps; rotation < steps. Inserts at cursor; keeps existing notes."
                                     : tool == 6 ? "Changes apply immediately. Snap affects newly drawn notes and pitch moves; existing notes stay unchanged."
                                     : tool == 10 ? "Sequence notes sharing a start time. Rate and gate use the 240-tick sixteenth grid."
+                                    : tool == 16 ? "Selected notes keep their timing and lengths and trade pitches or velocities, in time order. Same seed, same result."
                                     : tool == 15 ? "Adds a quieter grace note just before each selected note, ending where it starts. Notes too near the clip start are skipped."
                                     : tool == 14 ? "Each selected note runs on to the next selected note's start, less the gap. Notes at the last start keep their length."
                                     : "240 ticks = one 1/16 note. Changes apply to selected notes only.",
                           juce::dontSendNotification);
         applyButton.setButtonText(tool == 6 ? "Done" : "Apply");
-        seed.setVisible(tool == 1 || tool == 3 || tool == 5 || tool == 12 || tool == 13);
+        seed.setVisible(tool == 1 || tool == 3 || tool == 5 || tool == 12 || tool == 13 || tool == 16);
         seedMelodyPitches.setVisible(tool == 13);
+        recombineMode.setVisible(tool == 16);
         seedMelodyPitches.setItemEnabled(2, projectMusicalScale.defined && projectMusicalScale.valid());
         seedMelodyPitches.setItemEnabled(3, songChordAvailable);
         seedLabel.setVisible(seed.isVisible());
@@ -1792,6 +1807,14 @@ private:
             progressionMode.setSelectedId(progressionUsesProjectScale ? 3 : progressionSettings.minor ? 2 : 1, juce::dontSendNotification);
             for (std::size_t i = 0; i < progressionDegrees.size(); ++i)
                 progressionDegrees[i].setSelectedId(progressionSettings.degrees[i], juce::dontSendNotification);
+        } else if (tool == 16) {
+            configureParameter(0, "Rotate by", "Recombine rotate notes", 1, 63, recombineSettings.rotate);
+            seed.setName("Recombine random seed");
+            seedLabel.setText("Random seed", juce::dontSendNotification);
+            seed.setRange(1, 999999999, 1);
+            seed.setValue(recombineSettings.seed, juce::dontSendNotification);
+            recombineMode.setSelectedId(static_cast<int>(recombineSettings.mode) + 1, juce::dontSendNotification);
+            updateRecombineControls();
         } else if (tool == 15) {
             configureParameter(0, "Before (ticks)", "Flam before ticks", 1, 480, flamSettings.beforeSteps * 240.0);
             configureParameter(1, "Velocity (%)", "Flam velocity percent", 5, 100, flamSettings.velocity * 100.0);
@@ -1834,13 +1857,22 @@ private:
         for (int degree = 1; degree <= 12; ++degree)
             euclideanDegree.setItemEnabled(degree, euclideanDegreePitch(projectMusicalScale, {degree, 4}).has_value());
     }
+    // MIDI-05 Recombine: Rotate uses the Rotate by count, the shuffles the seed.
+    void updateRecombineControls() {
+        if (!panelOpen || tools.getSelectedId() != 16) return;
+        const bool rotate = recombineMode.getSelectedId() == 2;
+        parameters[0].setVisible(rotate);
+        parameterLabels[0].setVisible(rotate);
+        seed.setVisible(!rotate);
+        seedLabel.setVisible(!rotate);
+    }
     void closeToolPanel() {
         releaseChordPreview(true);
         panelOpen = false;
         progressionMode.setVisible(false);
         for (auto& degree : progressionDegrees) degree.setVisible(false);
         for (auto* child : std::initializer_list<juce::Component*> { &panelTitle, &panelHelp, &applyButton,
-                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches,
+                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &recombineMode,
                                                                  &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords,
                                                                  &chordType, &chordTypeLabel, &previewChordButton, &useSongChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
@@ -1993,6 +2025,10 @@ private:
         } else if (tools.getSelectedId() == 4) {
             quantizeSettings = { value(0) / 240.0, value(1) / 100.0, value(2) / 100.0 };
             result = processQuantize(pattern, selection, quantizeSettings);
+        } else if (tools.getSelectedId() == 16) {   // MIDI-05 Recombine
+            recombineSettings = { static_cast<RecombineMode>(std::clamp(recombineMode.getSelectedId() - 1, 0, 2)),
+                                  static_cast<int>(value(0)), static_cast<std::uint32_t>(seed.getValue()) };
+            result = processRecombine(pattern, selection, recombineSettings);
         } else if (tools.getSelectedId() == 15) {   // MIDI-05 Flam
             flamSettings = { value(0) / 240.0, value(1) / 100.0, static_cast<int>(value(2)) };
             result = processFlam(pattern, selection, flamSettings);
@@ -2015,6 +2051,7 @@ private:
                 : tools.getSelectedId() == 15 && result.status == ProcessingStatus::invalidInput
                 ? "No changes: a grace note would fall outside the MIDI pitch range. Choose a smaller Pitch offset."
                 : result.status == ProcessingStatus::invalidInput ? "No changes: the processing settings are invalid."
+                : tools.getSelectedId() == 16 ? "No changes: select two or more notes with different pitches or velocities, or try another seed."
                 : tools.getSelectedId() == 15 ? "No changes: every selected note is too near the clip start for a grace note."
                 : "No changes: selected notes already match these settings.";
             panelHelp.setText(message, juce::dontSendNotification);
@@ -2213,6 +2250,7 @@ private:
     bool songChordAvailable{};
     juce::ComboBox euclideanPitchMode, euclideanDegree;
     juce::ComboBox seedMelodyPitches;   // MIDI-05
+    juce::ComboBox recombineMode;       // MIDI-05
     juce::Slider euclideanOctave;
     juce::ScrollBar pitchScroll { true };
     PianoRollSelection selection, marqueeBase;
@@ -2245,6 +2283,7 @@ private:
     SeedMelodySettings seedMelodySettings;   // MIDI-05
     LegatoSettings legatoSettings;           // MIDI-05
     FlamSettings flamSettings;               // MIDI-05
+    RecombineSettings recombineSettings;     // MIDI-05
     ProgressionSettings progressionSettings;
     bool progressionUsesProjectScale{};
     juce::ComboBox progressionMode;
