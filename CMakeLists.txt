@@ -696,6 +696,20 @@ if(BUILD_TESTING)
     endforeach()
 endif()
 
+# Tests that keep a whole ToneEngine (with its built-in synths) on the stack. The engine grows with each synth mode,
+# and a Debug build put TimelineViewTests past Windows' default 1 MB stack, so these get the same 8 MB as the others.
+if(BUILD_TESTING)
+    set(ALIEN_ENGINE_STACK_TESTS
+        CommandEngineTests FlexibleReturnTests GroupBusTests MidiCaptureTests MixerRoutingTests
+        PluginAutomationPlaybackTests RackIntegrationTests RackPluginInstrumentTests SidechainTests
+        ToneEngineTests TrackCapacityTests)
+    foreach(target IN LISTS ALIEN_ENGINE_STACK_TESTS)
+        if(TARGET ${target})
+            target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+        endif()
+    endforeach()
+endif()
+
 # Compile-memory limit for CI. Each test that includes ProjectController.h needs about 4-6 GB to compile
 # in Release, and three of them at once ran the 16 GB GitHub runner out of memory (C1002 "compiler is
 # out of heap space"). Setting ALIEN_HEAVY_TEST_LANES=N chains these tests into N build-order lanes, so

@@ -6,7 +6,23 @@
 #include "Tuning.h"
 
 namespace alien {
-enum class Waveform { sine, saw, square, fm, wavetable };
+enum class Waveform { sine, saw, square, fm, wavetable, modal };
+
+// INST-05: struck physical models (modal synthesis). A mallet's short raised-cosine push excites a few damped resonators,
+// one per vibration mode of the struck body, at that body's frequency ratios. Higher modes die away faster (by
+// ratio^damping), and a harder mallet (a shorter push) reaches more of them. Ratios are textbook values for each shape.
+namespace modal {
+inline constexpr int modes = 6;
+struct Material { const char* name; std::array<double, modes> ratio, amplitude; double damping; };
+inline constexpr std::array<Material, 4> materials{{
+    {"Wooden bar", {1.0, 3.99, 10.65, 0, 0, 0},           {1.0, 0.35, 0.12, 0, 0, 0},           1.6},
+    {"Metal bar",  {1.0, 4.0, 10.0, 0, 0, 0},             {1.0, 0.30, 0.10, 0, 0, 0},           0.5},
+    {"Glass",      {1.0, 2.76, 5.40, 8.93, 13.34, 0},     {1.0, 0.50, 0.30, 0.20, 0.10, 0},     0.7},
+    {"Membrane",   {1.0, 1.59, 2.14, 2.30, 2.65, 2.92},   {1.0, 0.60, 0.45, 0.35, 0.30, 0.25},  1.0}
+}};
+inline constexpr int materialCount = static_cast<int>(materials.size());
+}
+
 
 // INST-03: the built-in wavetable. Five single-cycle frames (sine, triangle, saw, square and a bright 25% pulse) that a
 // voice morphs between by position (0 = sine, 1 = pulse). Each frame is built from its harmonics (additive synthesis),
@@ -90,10 +106,13 @@ struct Patch {
     // INST-03 wavetable (Waveform::wavetable): a note starts at `wtPosition` (0 = sine ... 1 = pulse) and glides by
     // `wtSweep` (-1 to 1) towards the end of the table, two thirds of the way in `wtTime` seconds. Unused elsewhere.
     double wtPosition{0.0}, wtSweep{0.0}, wtTime{1.0};
+    // INST-05 modal (Waveform::modal): the struck body (modal::materials), how hard the mallet is (0 soft - 1 hard,
+    // raised further by velocity) and how long the fundamental rings (falls to 1/e) in seconds. Unused elsewhere.
+    int material{0}; double hardness{0.5}, ring{1.0};
 };
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 18> presets{{
+inline constexpr std::array<Patch, 22> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -114,13 +133,19 @@ inline constexpr std::array<Patch, 18> presets{{
     // INST-03 wavetable   attack  decay  sustain release cutoff   (FM unused)    position sweep time
     {Waveform::wavetable, 0.60,  1.00,  0.80,   1.20,   6000.0,  1.0,  0.0,  1.0,  0.00,  0.75,  3.0},  // WT Sweep Pad
     {Waveform::wavetable, 0.005, 0.20,  0.75,   0.20,   9000.0,  1.0,  0.0,  1.0,  0.70,  0.30,  0.4},  // WT Digital Lead
-    {Waveform::wavetable, 0.003, 0.25,  0.70,   0.10,   2500.0,  1.0,  0.0,  1.0,  0.90, -0.65,  0.2}   // WT Growl Bass
+    {Waveform::wavetable, 0.003, 0.25,  0.70,   0.10,   2500.0,  1.0,  0.0,  1.0,  0.90, -0.65,  0.2},  // WT Growl Bass
+    // INST-05 modal       attack  decay  sustain release cutoff   (FM and wavetable unused)          material hard ring
+    {Waveform::modal,    0.001,  0.01,  1.00,   0.15,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0,  0, 0.40, 0.60},  // Marimba
+    {Waveform::modal,    0.001,  0.01,  1.00,   0.80,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0,  1, 0.50, 3.00},  // Vibraphone
+    {Waveform::modal,    0.001,  0.01,  1.00,   1.00,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0,  2, 0.80, 2.00},  // Struck Glass
+    {Waveform::modal,    0.001,  0.01,  1.00,   0.10,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0,  3, 0.60, 0.35}   // Hand Drum
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
     "Lead (saw)", "Bass (square)", "Pluck (sine)", "Sub Bass", "Acid Bass", "Soft Pad",
     "Strings", "Brass", "Square Lead", "Organ", "Electric Keys", "Bell",
-    "FM Electric Piano", "FM Bell", "FM Bass", "WT Sweep Pad", "WT Digital Lead", "WT Growl Bass"
+    "FM Electric Piano", "FM Bell", "FM Bass", "WT Sweep Pad", "WT Digital Lead", "WT Growl Bass",
+    "Marimba", "Vibraphone", "Struck Glass", "Hand Drum"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -194,6 +219,9 @@ public:
         p.wtPosition = std::isfinite(p.wtPosition) ? std::clamp(p.wtPosition, 0.0, 1.0) : 0.0;
         p.wtSweep = std::isfinite(p.wtSweep) ? std::clamp(p.wtSweep, -1.0, 1.0) : 0.0;
         p.wtTime = std::isfinite(p.wtTime) ? std::clamp(p.wtTime, 0.01, 10.0) : 1.0;
+        p.material = std::clamp(p.material, 0, modal::materialCount - 1);
+        p.hardness = std::isfinite(p.hardness) ? std::clamp(p.hardness, 0.0, 1.0) : 0.5;
+        p.ring = std::isfinite(p.ring) ? std::clamp(p.ring, 0.01, 10.0) : 1.0;
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -224,6 +252,22 @@ public:
             chosen->wtPosition = patch.wtPosition;
             chosen->wtTarget = std::clamp(patch.wtPosition + patch.wtSweep, 0.0, 1.0);
             chosen->wtGlide = 1.0 - std::exp(-1.0 / (patch.wtTime * sampleRate));
+        }
+        if (patch.waveform == Waveform::modal) {   // INST-05: decays are fixed in seconds; tuning follows the pitch
+            chosen->material = patch.material;
+            const auto& m = modal::materials[static_cast<std::size_t>(patch.material)];
+            for (int k = 0; k < modal::modes; ++k) {
+                const auto i = static_cast<std::size_t>(k);
+                const double seconds = m.ratio[i] > 0 ? patch.ring / std::pow(m.ratio[i], m.damping) : 1.0;
+                const double r = std::exp(-1.0 / (std::max(seconds, 0.001) * sampleRate));
+                chosen->modeR[i] = static_cast<float>(r); chosen->modeC2[i] = static_cast<float>(r * r);
+            }
+            tuneModes(*chosen, chosen->increment);
+            // A harder mallet, or a harder hit, is a shorter push: 4 ms (soft) down to 0.3 ms (hard).
+            const double hard = std::clamp(patch.hardness * (0.6 + 0.4 * static_cast<double>(chosen->velocity))
+                                           + 0.25 * static_cast<double>(chosen->velocity), 0.0, 1.0);
+            chosen->strikeLength = std::max(1, static_cast<int>(std::lround(sampleRate * (0.004 - 0.0037 * hard))));
+            chosen->strikeLeft = chosen->strikeLength;
         }
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->envelope.start(patch, sampleRate);
@@ -282,6 +326,7 @@ public:
                 value = wavetable::read(wavetable::tables(), v.phase, v.wtPosition, wavetable::levelFor(increment));
                 v.wtPosition += v.wtGlide * (v.wtTarget - v.wtPosition);
             }
+            if (v.waveform == Waveform::modal) value = modalSample(v, increment);   // INST-05
             if (v.waveform == Waveform::saw) value = 2 * v.phase - 1 - blep(v.phase, increment);
             if (v.waveform == Waveform::square) {
                 value = (v.phase < 0.5 ? 1.0 : -1.0) + blep(v.phase, increment)
@@ -307,6 +352,39 @@ private:
         modulationPhase += 5.0/sampleRate;
         if(modulationPhase>=1.0) modulationPhase-=1.0;
     }
+    // INST-05: points each mode's resonator at `increment` (cycles per sample) times its ratio. Modes at or past 0.45
+    // are silenced rather than folded back. Each resonator's input is scaled by sin(w) so a unit push rings at its
+    // amplitude whatever its pitch.
+    static void tuneModes(auto& v, double increment) noexcept {
+        const auto& m = modal::materials[static_cast<std::size_t>(v.material)];
+        for (int k = 0; k < modal::modes; ++k) {
+            const auto i = static_cast<std::size_t>(k);
+            const double f = m.ratio[i] * increment;
+            if (m.ratio[i] <= 0 || f >= 0.45) { v.modeC1[i] = 0; v.modeGain[i] = 0; continue; }
+            const double w = 6.283185307179586 * f;
+            v.modeC1[i] = static_cast<float>(2.0 * static_cast<double>(v.modeR[i]) * std::cos(w));
+            v.modeGain[i] = static_cast<float>(m.amplitude[i] * std::sin(w));
+        }
+        v.modeIncrement = increment;
+    }
+    static double modalSample(auto& v, double increment) noexcept {
+        if (increment != v.modeIncrement) tuneModes(v, increment);   // pitch bend or vibrato
+        double push = 0.0;
+        if (v.strikeLeft > 0) {
+            const double n = static_cast<double>(v.strikeLength - v.strikeLeft) + 0.5, length = static_cast<double>(v.strikeLength);
+            push = (1.0 - std::cos(6.283185307179586 * n / length)) / length;   // sums to 1 over the strike
+            --v.strikeLeft;
+        }
+        double value = 0.0;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(modal::modes); ++i) {
+            double y = static_cast<double>(v.modeGain[i]) * push * 2.0 + static_cast<double>(v.modeC1[i]) * v.modeY1[i]
+                - static_cast<double>(v.modeC2[i]) * v.modeY2[i];
+            if (std::abs(y) < 1e-20) y = 0.0;
+            v.modeY2[i] = v.modeY1[i]; v.modeY1[i] = static_cast<float>(y);
+            value += y;
+        }
+        return value * 0.5;
+    }
     static double blep(double t, double dt) noexcept {
         if (t < dt) { t /= dt; return t + t - t * t - 1; }
         if (t > 1 - dt) { t = (t - 1) / dt; return t * t + t + t + 1; }
@@ -317,6 +395,10 @@ private:
         double phase{}, increment{}, filtered{}, filterCoefficient{};
         double modulatorPhase{}, fmRatio{1.0}, fmDepth{}, fmFade{1.0};   // INST-04
         double wtPosition{}, wtTarget{}, wtGlide{};                        // INST-03
+        // INST-05: one damped resonator per mode (floats keep the voice small), the strike's push, and the pitch the
+        // resonators are tuned to.
+        std::array<float, modal::modes> modeY1{}, modeY2{}, modeR{}, modeC1{}, modeC2{}, modeGain{};
+        double modeIncrement{}; int material{}, strikeLeft{}, strikeLength{1};
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
     };
