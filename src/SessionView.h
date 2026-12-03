@@ -954,10 +954,13 @@ private:
     }
 
     void showSceneMenu(int scene) {
+        constexpr int selectScene = 6;
         const auto& d = controller.document(); if (scene < 0 || scene >= d.sceneCount()) return;
         const auto id = d.scenes[static_cast<std::size_t>(scene)].id, scope = d.identityScope;
         const bool idle = controller.canEditMidiClips();
         juce::PopupMenu menu; menu.addSectionHeader(d.scenes[static_cast<std::size_t>(scene)].name);
+        menu.addItem(selectScene, "Select scene without launching", idle && scene != d.selectedScene);
+        menu.addSeparator();
         menu.addItem(1, "Rename...", idle);
         menu.addItem(2, "Duplicate", idle && d.canAddScene());
         menu.addItem(3, "Move up", idle && scene > 0);
@@ -987,6 +990,11 @@ private:
             else if (result == 3) safe->executeTrackCommand(command::MoveScene{scene, scene - 1});
             else if (result == 4) safe->executeTrackCommand(command::MoveScene{scene, scene + 1});
             else if (result == 5) safe->executeTrackCommand(command::DeleteScene{scene});
+            else if (result == selectScene) {
+                if (!safe->controller.canEditMidiClips() || scene == current.selectedScene) return;
+                safe->controller.selectClip(current.selectedTrack, scene);
+                safe->selectionChanged();
+            }
             else if (result >= followActionBase && result < followActionBase + static_cast<int>(followActions.size())) {
                 const auto bars = current.scenes[static_cast<std::size_t>(scene)].follow.bars;
                 safe->executeTrackCommand(command::SetSceneFollowAction{scene, followActions[static_cast<std::size_t>(result - followActionBase)], bars});

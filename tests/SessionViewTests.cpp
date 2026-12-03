@@ -1269,7 +1269,21 @@ static void sceneMenuCommands() {
     std::function<void(int)> choose; juce::PopupMenu menu;
     view.sceneMenuLauncher = [&](juce::PopupMenu shown, std::function<void(int)> callback) { menu = std::move(shown); choose = std::move(callback); };
     const auto open = [&](int scene) { view.sceneLauncher(scene)->onRightClick(); };
-    const int original = c.document().sceneCount(); open(0); choose(2);
+    const int original = c.document().sceneCount();
+    const int track = c.document().selectedTrack;
+    const int requested = rig.engine.requestedPianoRollClip[static_cast<std::size_t>(track)].load();
+    const auto pendingScene = rig.engine.synchronizedSceneLaunch.load();
+    open(1);
+    int selectScene = 0;
+    for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+        if (item.getItem().text == "Select scene without launching" && item.getItem().isEnabled)
+            selectScene = item.getItem().itemID;
+    require(selectScene != 0, "the scene menu offers selection without launch");
+    choose(selectScene);
+    require(c.document().selectedScene == 1 && c.document().selectedTrack == track && !c.canUndo()
+        && rig.engine.requestedPianoRollClip[static_cast<std::size_t>(track)].load() == requested
+        && rig.engine.synchronizedSceneLaunch.load() == pendingScene, "scene selection keeps the current track and queues no playback");
+    open(0); choose(2);
     require(c.document().sceneCount() == original + 1 && c.undoLabel() == "Duplicate scene" && refresh == 1, "scene menu owns one named command commit and refreshes host");
     require(c.undo() && c.document().sceneCount() == original && !c.canUndo(), "one Undo removes scene duplicate without a legacy step"); view.rebuildGrid();
     open(0); auto stale = choose; require(c.moveScene(0, 1), "stale menu fixture reorder"); c.commit("Fixture reorder");
