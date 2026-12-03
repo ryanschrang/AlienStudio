@@ -37,6 +37,17 @@ static void chordViewChecks() {
     rig.controller.undo(); rig.view.refresh(); require(rig.t().chords.empty(), "one Undo removes chord range");
     rig.controller.redo(); rig.view.refresh(); require(rig.t().chords[0] == original, "Redo restores exact chord identity/context");
     rig.press(at(2 * bar)); require(!rig.seeks.empty() && rig.seeks.back() == bar, "chord click seeks to its start");
+    const auto beforeSplit = rig.controller.document();
+    canvas.setCursor(2 * bar, false);
+    rig.rightClick(at(2 * bar)); choose("Split chord at play position");
+    const auto& split = rig.t().chords;
+    require(split.size() == 2 && split.front().id == original.id && split.front().end == 2 * bar
+        && split.back().start == 2 * bar && split.back().end == original.end
+        && split.back().root == original.root && split.back().quality == original.quality
+        && rig.controller.undoLabel() == "Split Song chord", "split preserves the harmony across two editable ranges");
+    require(rig.controller.undo() && alien::sameContent(beforeSplit, rig.controller.document()),
+        "one Undo restores the original chord and Song");
+    rig.view.refresh();
     rig.rightClick(at(2 * bar)); choose("C#");
     require(rig.t().chords[0].root == 1, "root submenu edits pitch class");
     rig.rightClick(at(2 * bar)); choose("Minor 7");
