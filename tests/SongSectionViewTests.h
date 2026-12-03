@@ -247,6 +247,11 @@ static void sectionViewChecks() {
         && rig.t().sections.front().end == 2 * bar && rig.t().sections.back().start == 2 * bar
         && rig.t().sections.back().end == original.end && rig.t().sections.back().name == original.name
         && rig.controller.undoLabel() == "Split Song section", "split creates two contiguous sections in one edit");
+    const auto beforeJoin = rig.controller.document();
+    rig.rightClick(at(bar + bar / 2)); choose("Join with next section");
+    require(alien::sameContent(beforeZoom, rig.controller.document())
+        && rig.controller.undoLabel() == "Join Song sections", "joining restores the original range without editing clips or the loop");
+    require(rig.controller.undo() && alien::sameContent(beforeJoin, rig.controller.document()), "one Undo restores both sections");
     require(rig.controller.undo() && alien::sameContent(beforeZoom, rig.controller.document()), "Undo restores the original section");
     rig.view.refresh();
     rig.rightClick(at(2 * bar)); choose("Rename section..."); require(rig.asked, "section rename dialog opens");

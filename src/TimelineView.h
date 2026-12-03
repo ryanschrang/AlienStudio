@@ -2077,7 +2077,7 @@ private:
             });
         } else if (hit.zone == Zone::sectionStrip) {
             enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, addFromSelection, zoomSection, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
-            constexpr int splitSection = 7050;
+            constexpr int splitSection = 7050, joinNextSection = 7051;
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -2125,6 +2125,8 @@ private:
                 // Reordering (T2-04): the sections are kept in Song order, so the neighbours are the ones on either side.
                 menu.addItem(swapPrevious, "Swap with previous section", neighbours.first.id != 0);
                 menu.addItem(swapNext, "Swap with next section", neighbours.second.id != 0);
+                menu.addItem(joinNextSection, "Join with next section",
+                             neighbours.second.id != 0 && neighbours.second.start == found->end);
                 for (int c = 0; c < 8; ++c) colours.addColouredItem(cmdColourBase + c, "Colour " + juce::String(c + 1), ui::trackColour(c));
                 menu.addSubMenu("Colour", colours); menu.addItem(remove, "Delete section");
                 for (int row = 0; row < controller.document().trackCount(); ++row) {
@@ -2179,6 +2181,16 @@ private:
                 else if (id == copyHere) copySectionTo(expected, target, scope);
                 else if (id == swapPrevious) swapSections(expected, neighbours.first, scope);
                 else if (id == swapNext) swapSections(expected, neighbours.second, scope);
+                else if (id == joinNextSection) {
+                    const auto* adjacent = committed().findSection(neighbours.second.id);
+                    if (!adjacent || *adjacent != neighbours.second || adjacent->start != expected.end) return;
+                    const auto result = command::CommandEngine(controller).batch({
+                        command::RemoveSongSection{adjacent->id},
+                        command::EditSongSection{expected.id, expected.start, adjacent->end,
+                            juce::String::fromUTF8(expected.name.c_str()), expected.colour}}, "Join Song sections");
+                    if (!result.ok) say(result.error);
+                    else if (result.changed) afterEdit();
+                }
                 else if (id >= trackBase && id - trackBase < static_cast<int>(tracks.size())) {
                     createHarmonicMidi({scope, tracks[id - trackBase], song_placement::SectionProgression{expected, chords}});
                 }
