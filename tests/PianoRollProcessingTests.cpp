@@ -480,8 +480,10 @@ static void splitTests() {
 }
 
 #include "PianoRollEuclideanTests.h"
+#include "PianoRollSeedMelodyTests.h"
 int main() {
     euclideanTests();
+    seedMelodyTests();
     splitTests();
     transposeTests();
     selectionTests(); strumTests(); chopTests(); chopExpressionTests(); randomizeTests(); quantizeTests();

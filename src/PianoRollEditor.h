@@ -11,6 +11,7 @@
 #include "MusicalContext.h"
 #include "PianoRollProgression.h"
 #include "PianoRollEuclidean.h"
+#include "PianoRollSeedMelody.h"
 #include "PianoRollScale.h"
 #include "PianoRollPitchRows.h"
 #include "ExternalFileDrop.h"
@@ -134,6 +135,7 @@ public:
         tools.addItem("Arpeggiate", 10);
         tools.addItem("Chord progression", 11);
         tools.addItem("Euclidean rhythm", 12);
+        tools.addItem("Seed melody", 13);   // MIDI-05
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
@@ -196,6 +198,12 @@ public:
         seedLabel.setText("Random seed", juce::dontSendNotification);
         seedLabel.setJustificationType(juce::Justification::centredRight);
         addChildComponent(descending);
+        addChildComponent(seedMelodyPitches);   // MIDI-05 Seed melody: which pitches the melody may use
+        seedMelodyPitches.setName("Seed melody pitches");
+        seedMelodyPitches.addItem("Any pitch", 1);
+        seedMelodyPitches.addItem("Project scale", 2);
+        seedMelodyPitches.addItem("Song chord tones", 3);
+        seedMelodyPitches.setTooltip("Which pitches the melody may use. Song chord tones uses the project scale, or any pitch, where there is no chord.");
         addChildComponent(euclideanPitchMode);
         euclideanPitchMode.setName("Euclidean pitch mode");
         euclideanPitchMode.addItem("MIDI pitch", 1);
@@ -738,6 +746,10 @@ public:
             followProjectScale.setBounds(16, 113, 170, 26);
             useProjectScale.setBounds(194, 113, 170, 26);
             projectScaleSummary.setBounds(380, 113, juce::jmax(0, getWidth() - 580), 26);
+        } else if (tools.getSelectedId() == 13) {
+            seedLabel.setBounds(16, 113, 106, 26);
+            seed.setBounds(128, 113, 190, 26);
+            seedMelodyPitches.setBounds(336, 113, 190, 26);
         } else if (tools.getSelectedId() == 12) {
             euclideanPitchMode.setBounds(16, 113, 170, 26);
             euclideanDegree.setBounds(194, 113, 106, 26);
@@ -1332,12 +1344,13 @@ private:
         exampleButton.setEnabled(pattern.count == 0);
         undoButton.setEnabled(canUndo());
         redoButton.setEnabled(canRedo());
-        applyButton.setEnabled(tools.getSelectedId() == 5 || tools.getSelectedId() == 6 || tools.getSelectedId() == 11 || tools.getSelectedId() == 12 || selection.count != 0);
+        applyButton.setEnabled(tools.getSelectedId() == 5 || tools.getSelectedId() == 6 || tools.getSelectedId() == 11 || tools.getSelectedId() == 12 || tools.getSelectedId() == 13 || selection.count != 0);
         if (panelOpen)
             panelTitle.setText(tools.getSelectedId() == 5
                                ? "Chord stamp at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 11 ? "Chord progression at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 12 ? "Euclidean rhythm at step " + juce::String(insertionStep + 1.0, 3)
+                               : tools.getSelectedId() == 13 ? "Seed melody at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 6 ? "Scale highlighting and snapping"
                                : tools.getText() + " selected notes  |  "
                                  + juce::String(static_cast<int>(selection.count)) + " selected",
@@ -1670,19 +1683,24 @@ private:
         panelTitle.setText(tool == 5 ? "Chord stamp at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 11 ? "Chord progression at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 12 ? "Euclidean rhythm at step " + juce::String(insertionStep + 1.0, 3)
+                                    : tool == 13 ? "Seed melody at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 6 ? "Scale highlighting and snapping"
                                     : tool == 10 ? "Arpeggiate selected chords"
                                     : tools.getText() + " selected notes  |  " + juce::String(static_cast<int>(selection.count))
                                       + " selected", juce::dontSendNotification);
         panelHelp.setText(tool == 5 ? "Choose a voicing, preview it, then add the chord as one undoable edit."
                                     : tool == 11 ? "Four diatonic triads. 16 steps = one bar. Inserts at the cursor; existing notes are kept. Undo removes all four."
+                                    : tool == 13 ? "A melody from the seed (the same seed gives the same melody), up to an octave and a fifth above the lowest pitch. Inserts at the cursor; keeps existing notes."
                                     : tool == 12 ? "One sixteenth per step; half-step notes at velocity 102. Hits <= steps; rotation < steps. Inserts at cursor; keeps existing notes."
                                     : tool == 6 ? "Changes apply immediately. Snap affects newly drawn notes and pitch moves; existing notes stay unchanged."
                                     : tool == 10 ? "Sequence notes sharing a start time. Rate and gate use the 240-tick sixteenth grid."
                                     : "240 ticks = one 1/16 note. Changes apply to selected notes only.",
                           juce::dontSendNotification);
         applyButton.setButtonText(tool == 6 ? "Done" : "Apply");
-        seed.setVisible(tool == 1 || tool == 3 || tool == 5 || tool == 12);
+        seed.setVisible(tool == 1 || tool == 3 || tool == 5 || tool == 12 || tool == 13);
+        seedMelodyPitches.setVisible(tool == 13);
+        seedMelodyPitches.setItemEnabled(2, projectMusicalScale.defined && projectMusicalScale.valid());
+        seedMelodyPitches.setItemEnabled(3, songChordAvailable);
         seedLabel.setVisible(seed.isVisible());
         descending.setVisible(tool == 1 || tool == 10);
         euclideanPitchMode.setVisible(tool == 12);
@@ -1737,6 +1755,18 @@ private:
             seed.setValue(chordSettings.inversion, juce::dontSendNotification);
             chordType.setSelectedId(static_cast<int>(chordSettings.type) + 1, juce::dontSendNotification);
             updateChordSource();
+        } else if (tool == 13) {
+            configureParameter(0, "Steps", "Seed melody steps", 1, 64, seedMelodySettings.steps);
+            configureParameter(1, "Density (%)", "Seed melody density percent", 0, 100, seedMelodySettings.density);
+            configureParameter(2, "Lowest (MIDI)", "Seed melody lowest MIDI pitch", 0, 127 - seedMelodySpan, seedMelodySettings.lowest);
+            seed.setName("Seed melody random seed");
+            seedLabel.setText("Random seed", juce::dontSendNotification);
+            seed.setRange(1, 999999999, 1);
+            seed.setValue(seedMelodySettings.seed, juce::dontSendNotification);
+            seed.setTooltip("The same seed and settings give the same melody");
+            int pitches = static_cast<int>(seedMelodySettings.pitches) + 1;
+            if (!seedMelodyPitches.isItemEnabled(pitches)) pitches = 1;
+            seedMelodyPitches.setSelectedId(pitches, juce::dontSendNotification);
         } else if (tool == 12) {
             configureParameter(0, "Steps", "Euclidean steps", 1, 64, euclideanSettings.steps);
             configureParameter(1, "Hits", "Euclidean hits", 0, 64, euclideanSettings.hits);
@@ -1800,7 +1830,7 @@ private:
         progressionMode.setVisible(false);
         for (auto& degree : progressionDegrees) degree.setVisible(false);
         for (auto* child : std::initializer_list<juce::Component*> { &panelTitle, &panelHelp, &applyButton,
-                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode,
+                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches,
                                                                  &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords,
                                                                  &chordType, &chordTypeLabel, &previewChordButton, &useSongChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
@@ -1821,6 +1851,27 @@ private:
             return;
         }
         beginEdit();
+        if (tools.getSelectedId() == 13) {   // MIDI-05 Seed melody
+            seedMelodySettings = {static_cast<int>(parameters[0].getValue()), static_cast<int>(parameters[1].getValue()),
+                static_cast<int>(parameters[2].getValue()), static_cast<std::uint32_t>(seed.getValue()),
+                static_cast<SeedMelodyPitches>(std::clamp(seedMelodyPitches.getSelectedId() - 1, 0, 2))};
+            const auto chords = seedMelodySettings.pitches == SeedMelodyPitches::songChords && songChordAvailable
+                ? songChordClassesByStep() : std::vector<std::uint16_t>{};
+            const auto result = insertSeedMelody(pattern, insertionStep, seedMelodySettings, projectMusicalScale, chords.empty() ? nullptr : &chords);
+            if (result.changed()) {
+                selection = result.selection; activeId = selection.ids[0]; changed(); endEdit(); closeToolPanel();
+            } else {
+                endEdit();
+                statusMessage = result.status == SeedMelodyStatus::outOfBounds
+                    ? "No changes: the melody does not fit after the cursor. Reduce Steps or move the cursor."
+                    : result.status == SeedMelodyStatus::capacityExceeded ? "No changes: the melody exceeds the clip note limit."
+                    : result.status == SeedMelodyStatus::unchanged ? "No changes: zero density generates no notes."
+                    : result.status == SeedMelodyStatus::noScale ? "No changes: define a project scale first, or choose Any pitch."
+                    : "No changes: check Steps, Density and the lowest pitch.";
+                panelHelp.setText(statusMessage, juce::dontSendNotification); updateSelection();
+            }
+            return;
+        }
         if (tools.getSelectedId() == 12) {
             euclideanSettings = {static_cast<int>(parameters[0].getValue()), static_cast<int>(parameters[1].getValue()),
                 static_cast<int>(parameters[2].getValue()), static_cast<int>(seed.getValue()), euclideanPitchMode.getSelectedId() == 2};
@@ -2142,6 +2193,7 @@ private:
     juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap, randomizeChords;
     bool songChordAvailable{};
     juce::ComboBox euclideanPitchMode, euclideanDegree;
+    juce::ComboBox seedMelodyPitches;   // MIDI-05
     juce::Slider euclideanOctave;
     juce::ScrollBar pitchScroll { true };
     PianoRollSelection selection, marqueeBase;
@@ -2171,6 +2223,7 @@ private:
     QuantizeSettings quantizeSettings;
     ArpeggiateSettings arpeggiateSettings;
     EuclideanSettings euclideanSettings;
+    SeedMelodySettings seedMelodySettings;   // MIDI-05
     ProgressionSettings progressionSettings;
     bool progressionUsesProjectScale{};
     juce::ComboBox progressionMode;
