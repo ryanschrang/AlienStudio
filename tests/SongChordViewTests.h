@@ -45,6 +45,12 @@ static void chordViewChecks() {
         && split.back().start == 2 * bar && split.back().end == original.end
         && split.back().root == original.root && split.back().quality == original.quality
         && rig.controller.undoLabel() == "Split Song chord", "split preserves the harmony across two editable ranges");
+    const auto beforeJoin = rig.controller.document();
+    rig.rightClick(at(bar + bar / 2)); choose("Join with next matching chord");
+    require(alien::sameContent(beforeSplit, rig.controller.document()) && rig.controller.undoLabel() == "Join Song chords",
+        "joining matching chords restores their combined range and keeps the first identity");
+    require(rig.controller.undo() && alien::sameContent(beforeJoin, rig.controller.document()),
+        "one Undo restores both chords");
     require(rig.controller.undo() && alien::sameContent(beforeSplit, rig.controller.document()),
         "one Undo restores the original chord and Song");
     rig.view.refresh();
