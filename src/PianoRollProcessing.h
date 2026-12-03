@@ -139,6 +139,10 @@ struct TimeWarpSettings {
 // MIDI-05 Velocity ramp: the selected notes' velocities move in a straight line over time, from `from` at the first
 // selected start to `to` at the last (MIDI velocities 1..127). Notes sharing a start get the same velocity.
 // MIDI-05 Double: a copy of each selected note `semitones` (-24..24, not 0) away, at `velocity` (0.05..1) of its own.
+// MIDI-05 Stretch: selected notes' starts and lengths scale by `factor` (0.25..4) from the first selected start.
+struct StretchSettings {
+    double factor{2.0};
+};
 struct DoubleSettings {
     int semitones{12};
     double velocity{0.8};
@@ -765,6 +769,36 @@ inline ProcessingResult processDouble(PianoRollPattern& pattern, const PianoRoll
         const auto id = edited.add(pitch, note.startStep, note.lengthSteps, note.velocity, note.probability);
         if (id == 0) return result(ProcessingStatus::capacityExceeded, pattern, selection);
         edited.find(id)->velocity = velocity(static_cast<float>(note.velocity * settings.velocity), 0);
+    }
+    return commit(pattern, edited, selection);
+}
+
+// MIDI-05 Stretch: each selected note's distance from the first selected start and its length are multiplied by
+// `factor`, so 2 plays the passage at half time and 0.5 at double time. Notes keep at least one tick. Pitch, velocity
+// and unselected notes are untouched. A note that would end past the clip refuses the whole edit as invalid input
+// (nothing is cut).
+inline ProcessingResult processStretch(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                       const StretchSettings& settings = {}) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || !within(settings.factor, 0.25, 4))
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    int first = 0; bool any = false;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const int start = pattern.toTicks(pattern.notes[i].startStep);
+        first = any ? std::min(first, start) : start; any = true;
+    }
+    if (!any || settings.factor == 1) return result(ProcessingStatus::unchanged, pattern, selection);
+    const int clipEnd = pattern.loopSteps * pattern.ticksPerStep;
+    auto edited = pattern;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const int start = pattern.toTicks(pattern.notes[i].startStep);
+        const int length = pattern.toTicks(pattern.notes[i].lengthSteps);
+        const int stretchedStart = first + static_cast<int>(std::lround((start - first) * settings.factor));
+        const int stretchedLength = std::max(1, static_cast<int>(std::lround(length * settings.factor)));
+        if (stretchedStart + stretchedLength > clipEnd) return result(ProcessingStatus::invalidInput, pattern, selection);
+        auto& note = edited.notes[i];
+        note.startStep = pattern.fromTicks(stretchedStart);
+        note.lengthSteps = pattern.fromTicks(stretchedLength);
     }
     return commit(pattern, edited, selection);
 }
