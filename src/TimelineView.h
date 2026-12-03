@@ -2015,11 +2015,15 @@ private:
                 else if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
             });
         } else if (hit.zone == Zone::chordStrip) {
-            enum { add = 8001, jump, loop, resize, remove, splitChord, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
+            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
             const auto splitAt = cursor;
             const auto* found = committed().findChord(hit.chord);
             const auto expected = found ? *found : timeline::SongChord{};
+            const auto* nextChord = found ? committed().chordAt(expected.end) : nullptr;
+            const auto adjacent = nextChord && nextChord->start == expected.end
+                && nextChord->root == expected.root && nextChord->quality == expected.quality
+                ? *nextChord : timeline::SongChord{};
             const auto start = committed().loopStart, end = committed().loopEnd;
             const auto& key = controller.document().musicalScale;
             const int createRoot = key.defined && key.valid() ? key.rootPitchClass : 0;
@@ -2046,9 +2050,10 @@ private:
                 menu.addItem(splitChord, "Split chord at play position",
                              splitAt - expected.start >= timeline::ticksPerStep
                                  && expected.end - splitAt >= timeline::ticksPerStep);
+                menu.addItem(joinChord, "Join with next matching chord", adjacent.id != 0);
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, splitAt, tracks = std::move(tracks)](int id) {
+            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, splitAt, adjacent, tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addChordFromLoop(createRoot);
@@ -2065,6 +2070,16 @@ private:
                     const auto result = command::CommandEngine(controller).batch({
                         command::EditSongChord{expected.id, expected.start, splitAt, expected.root, expected.quality},
                         command::AddSongChord{splitAt, expected.end, expected.root, expected.quality}}, "Split Song chord");
+                    if (!result.ok) say(result.error);
+                    else if (result.changed) afterEdit();
+                }
+                else if (id == joinChord) {
+                    const auto* currentNext = committed().findChord(adjacent.id);
+                    if (!currentNext || *currentNext != adjacent) return;
+                    const auto result = command::CommandEngine(controller).batch({
+                        command::RemoveSongChord{adjacent.id},
+                        command::EditSongChord{expected.id, expected.start, adjacent.end, expected.root, expected.quality}},
+                        "Join Song chords");
                     if (!result.ok) say(result.error);
                     else if (result.changed) afterEdit();
                 }
