@@ -487,9 +487,11 @@ static void splitTests() {
 #include "PianoRollShapeMelodyTests.h"
 #include "PianoRollConnectTests.h"
 #include "PianoRollTimeWarpTests.h"
+#include "PianoRollVelocityRampTests.h"
 int main() {
     connectTests();
     timeWarpTests();
+    velocityRampTests();
     shapeMelodyTests();
     recombineTests();
     flamTests();
