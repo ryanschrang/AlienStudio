@@ -2077,6 +2077,7 @@ private:
             });
         } else if (hit.zone == Zone::sectionStrip) {
             enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, addFromSelection, zoomSection, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
+            constexpr int splitSection = 7050;
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -2113,6 +2114,8 @@ private:
             if (found) {
                 menu.addItem(jump, "Go to section start"); menu.addItem(loop, "Loop this section");
                 menu.addItem(zoomSection, "Zoom to section");
+                menu.addItem(splitSection, "Split section at play position",
+                             target - found->start >= timeline::ticksPerStep && found->end - target >= timeline::ticksPerStep);
                 const auto& regions = committed().regions;
                 menu.addItem(selectClips, "Select clips in section", std::any_of(regions.begin(), regions.end(), overlapsSection));
                 menu.addItem(rename, "Rename section..."); menu.addItem(resize, "Use current loop as section range");
@@ -2154,6 +2157,16 @@ private:
                 auto next = expected;
                 if (id == jump) setCursor(expected.start);
                 else if (id == zoomSection) zoomToSection(expected);
+                else if (id == splitSection) {
+                    if (cursor != target || target - expected.start < timeline::ticksPerStep
+                        || expected.end - target < timeline::ticksPerStep) return;
+                    const auto name = juce::String::fromUTF8(expected.name.c_str());
+                    const auto result = command::CommandEngine(controller).batch({
+                        command::EditSongSection{expected.id, expected.start, target, name, expected.colour},
+                        command::AddSongSection{target, expected.end, name, expected.colour}}, "Split Song section");
+                    if (!result.ok) say(result.error);
+                    else if (result.changed) afterEdit();
+                }
                 else if (id == selectClips) {
                     timeline::Ids ids;
                     for (const auto& clip : committed().regions)
