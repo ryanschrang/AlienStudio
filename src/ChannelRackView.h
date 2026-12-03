@@ -318,7 +318,7 @@ public:
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
                          granularDensity = granularBase + 300, granularSpray = granularBase + 400, granularPreset = granularBase + 500;
-    static constexpr int cmdResetGranular = granularBase + 1;
+    static constexpr int cmdResetGranular = granularBase + 1, cmdGrainFromMeasurement = granularBase + 2;
     static constexpr std::array<float, 11> granularPositions{0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f};
     static constexpr std::array<float, 7> granularLengths{rack::Granular::minGrainMs, 20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
     static constexpr std::array<float, 7> granularDensities{rack::Granular::minDensity, 5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
@@ -409,6 +409,10 @@ public:
             for (std::size_t i = 0; i < granularSprays.size(); ++i)
                 spray.addItem(granularSpray + static_cast<int>(i), juce::String(juce::roundToInt(granularSprays[i] * 100.0f)) + "%", true, g.spray == granularSprays[i]);
             grains.addSeparator();
+            position.addSeparator();
+            position.addItem(cmdGrainFromMeasurement, "Use resynthesis position",
+                             canGrain && channel.resynthesis.measured(),
+                             g.on && channel.resynthesis.measured() && g.position == channel.resynthesis.position());
             grains.addSubMenu("Position in sample", position, canGrain);
             grains.addSubMenu("Grain length", length, canGrain);
             grains.addSubMenu("Grains a second", density, canGrain);
@@ -621,6 +625,11 @@ public:
                 const auto i = static_cast<std::size_t>(id - base);
                 if (id >= base && i < list.size()) { field = list[i]; g.on = true; }
             };
+            if (id == cmdGrainFromMeasurement) {
+                if (!channel.resynthesis.measured()) return;
+                g.position = channel.resynthesis.position();
+                g.on = true;
+            }
             if (id == cmdGranular) g.on = !g.on;
             pick(granularPosition, granularPositions, g.position);
             pick(granularLength, granularLengths, g.grainMs);

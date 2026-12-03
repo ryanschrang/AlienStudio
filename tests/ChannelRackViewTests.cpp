@@ -1990,6 +1990,18 @@ static void zoneEditorChecks() {
         const auto* cleared = entry(clearedMenu, ChannelRackGrid::cmdClearResynth);
         require(cleared && !cleared->enabled, "an unmeasured sample disables Clear measurement");
         require(c.undo() && resynthesis() == savedMeasurement, "one Undo restores the measurement and playback setting");
+        const auto previousGrains = rig.rack().channels[1].granular;
+        const auto positionMenu = entries(grid.channelMenu(1));
+        const auto* usePosition = entry(positionMenu, ChannelRackGrid::cmdGrainFromMeasurement);
+        require(usePosition && usePosition->enabled, "a measured sample offers its position for granular playback");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdGrainFromMeasurement);
+        auto expectedGrains = previousGrains;
+        expectedGrains.on = true;
+        expectedGrains.position = savedMeasurement.position();
+        require(rig.rack().channels[1].granular == expectedGrains && resynthesis().measured() && !resynthesis().on,
+            "granular playback uses the measured position and keeps its other controls");
+        require(c.undo() && rig.rack().channels[1].granular == previousGrains && resynthesis() == savedMeasurement,
+            "one Undo restores the previous playback mode and grain controls");
         require(c.undo() && c.undo() && c.undo() && !resynthesis().measured(), "each step is undone on its own");
     }
     // Layer channels (T2-02): ticking channels in the Layer menu makes this channel play them, one Undo step each.
