@@ -12,6 +12,7 @@
 #include "PianoRollProgression.h"
 #include "PianoRollEuclidean.h"
 #include "PianoRollSeedMelody.h"
+#include "PianoRollShapeMelody.h"
 #include "PianoRollScale.h"
 #include "PianoRollPitchRows.h"
 #include "ExternalFileDrop.h"
@@ -139,6 +140,7 @@ public:
         tools.addItem("Legato", 14);        // MIDI-05
         tools.addItem("Flam", 15);          // MIDI-05
         tools.addItem("Recombine", 16);     // MIDI-05
+        tools.addItem("Shape melody", 17);  // MIDI-05
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
@@ -209,6 +211,12 @@ public:
         recombineMode.setSelectedId(1, juce::dontSendNotification);
         recombineMode.setTooltip("Selected notes keep their timing and trade pitches or velocities. Rotate moves each pitch later along the notes.");
         recombineMode.onChange = [this] { updateRecombineControls(); };
+        addChildComponent(shapeContour);   // MIDI-05 Shape melody: the contour the melody follows
+        shapeContour.setName("Shape melody contour");
+        for (const auto& item : { std::pair{"Rise", 1}, {"Fall", 2}, {"Arch", 3}, {"Valley", 4}, {"Wave", 5} })
+            shapeContour.addItem(item.first, item.second);
+        shapeContour.setSelectedId(3, juce::dontSendNotification);
+        shapeContour.setTooltip("The line the melody follows over its steps, from the lowest pitch up to an octave and a fifth above it.");
         addChildComponent(seedMelodyPitches);   // MIDI-05 Seed melody: which pitches the melody may use
         seedMelodyPitches.setName("Seed melody pitches");
         seedMelodyPitches.addItem("Any pitch", 1);
@@ -757,6 +765,9 @@ public:
             followProjectScale.setBounds(16, 113, 170, 26);
             useProjectScale.setBounds(194, 113, 170, 26);
             projectScaleSummary.setBounds(380, 113, juce::jmax(0, getWidth() - 580), 26);
+        } else if (tools.getSelectedId() == 17) {
+            shapeContour.setBounds(16, 113, 150, 26);
+            seedMelodyPitches.setBounds(174, 113, 190, 26);
         } else if (tools.getSelectedId() == 16) {
             recombineMode.setBounds(16, 113, 190, 26);
             seedLabel.setBounds(214, 113, 96, 26);
@@ -1359,13 +1370,14 @@ private:
         exampleButton.setEnabled(pattern.count == 0);
         undoButton.setEnabled(canUndo());
         redoButton.setEnabled(canRedo());
-        applyButton.setEnabled(tools.getSelectedId() == 5 || tools.getSelectedId() == 6 || tools.getSelectedId() == 11 || tools.getSelectedId() == 12 || tools.getSelectedId() == 13 || selection.count != 0);
+        applyButton.setEnabled(tools.getSelectedId() == 5 || tools.getSelectedId() == 6 || tools.getSelectedId() == 11 || tools.getSelectedId() == 12 || tools.getSelectedId() == 13 || tools.getSelectedId() == 17 || selection.count != 0);
         if (panelOpen)
             panelTitle.setText(tools.getSelectedId() == 5
                                ? "Chord stamp at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 11 ? "Chord progression at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 12 ? "Euclidean rhythm at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 13 ? "Seed melody at step " + juce::String(insertionStep + 1.0, 3)
+                               : tools.getSelectedId() == 17 ? "Shape melody at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 6 ? "Scale highlighting and snapping"
                                : tools.getText() + " selected notes  |  "
                                  + juce::String(static_cast<int>(selection.count)) + " selected",
@@ -1699,6 +1711,7 @@ private:
                                     : tool == 11 ? "Chord progression at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 12 ? "Euclidean rhythm at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 13 ? "Seed melody at step " + juce::String(insertionStep + 1.0, 3)
+                                    : tool == 17 ? "Shape melody at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 6 ? "Scale highlighting and snapping"
                                     : tool == 10 ? "Arpeggiate selected chords"
                                     : tools.getText() + " selected notes  |  " + juce::String(static_cast<int>(selection.count))
@@ -1709,6 +1722,7 @@ private:
                                     : tool == 12 ? "One sixteenth per step; half-step notes at velocity 102. Hits <= steps; rotation < steps. Inserts at cursor; keeps existing notes."
                                     : tool == 6 ? "Changes apply immediately. Snap affects newly drawn notes and pitch moves; existing notes stay unchanged."
                                     : tool == 10 ? "Sequence notes sharing a start time. Rate and gate use the 240-tick sixteenth grid."
+                                    : tool == 17 ? "A melody following the contour, one note every few cells, up to an octave and a fifth above the lowest pitch. Inserts at the cursor; keeps existing notes."
                                     : tool == 16 ? "Selected notes keep their timing and lengths and trade pitches or velocities, in time order. Same seed, same result."
                                     : tool == 15 ? "Adds a quieter grace note just before each selected note, ending where it starts. Notes too near the clip start are skipped."
                                     : tool == 14 ? "Each selected note runs on to the next selected note's start, less the gap. Notes at the last start keep their length."
@@ -1716,7 +1730,8 @@ private:
                           juce::dontSendNotification);
         applyButton.setButtonText(tool == 6 ? "Done" : "Apply");
         seed.setVisible(tool == 1 || tool == 3 || tool == 5 || tool == 12 || tool == 13 || tool == 16);
-        seedMelodyPitches.setVisible(tool == 13);
+        seedMelodyPitches.setVisible(tool == 13 || tool == 17);
+        shapeContour.setVisible(tool == 17);
         recombineMode.setVisible(tool == 16);
         seedMelodyPitches.setItemEnabled(2, projectMusicalScale.defined && projectMusicalScale.valid());
         seedMelodyPitches.setItemEnabled(3, songChordAvailable);
@@ -1807,6 +1822,14 @@ private:
             progressionMode.setSelectedId(progressionUsesProjectScale ? 3 : progressionSettings.minor ? 2 : 1, juce::dontSendNotification);
             for (std::size_t i = 0; i < progressionDegrees.size(); ++i)
                 progressionDegrees[i].setSelectedId(progressionSettings.degrees[i], juce::dontSendNotification);
+        } else if (tool == 17) {
+            configureParameter(0, "Steps", "Shape melody steps", 1, 64, shapeMelodySettings.steps);
+            configureParameter(1, "Note every", "Shape melody cells per note", 1, 8, shapeMelodySettings.every);
+            configureParameter(2, "Lowest (MIDI)", "Shape melody lowest MIDI pitch", 0, 127 - seedMelodySpan, shapeMelodySettings.lowest);
+            shapeContour.setSelectedId(static_cast<int>(shapeMelodySettings.contour) + 1, juce::dontSendNotification);
+            int pitches = static_cast<int>(shapeMelodySettings.pitches) + 1;
+            if (!seedMelodyPitches.isItemEnabled(pitches)) pitches = 1;
+            seedMelodyPitches.setSelectedId(pitches, juce::dontSendNotification);
         } else if (tool == 16) {
             configureParameter(0, "Rotate by", "Recombine rotate notes", 1, 63, recombineSettings.rotate);
             seed.setName("Recombine random seed");
@@ -1872,7 +1895,7 @@ private:
         progressionMode.setVisible(false);
         for (auto& degree : progressionDegrees) degree.setVisible(false);
         for (auto* child : std::initializer_list<juce::Component*> { &panelTitle, &panelHelp, &applyButton,
-                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &recombineMode,
+                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &recombineMode, &shapeContour,
                                                                  &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords,
                                                                  &chordType, &chordTypeLabel, &previewChordButton, &useSongChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
@@ -1893,6 +1916,26 @@ private:
             return;
         }
         beginEdit();
+        if (tools.getSelectedId() == 17) {   // MIDI-05 Shape melody
+            shapeMelodySettings = {static_cast<int>(parameters[0].getValue()), static_cast<int>(parameters[1].getValue()),
+                static_cast<int>(parameters[2].getValue()), static_cast<ShapeContour>(std::clamp(shapeContour.getSelectedId() - 1, 0, 4)),
+                static_cast<SeedMelodyPitches>(std::clamp(seedMelodyPitches.getSelectedId() - 1, 0, 2))};
+            const auto chords = shapeMelodySettings.pitches == SeedMelodyPitches::songChords && songChordAvailable
+                ? songChordClassesByStep() : std::vector<std::uint16_t>{};
+            const auto result = insertShapeMelody(pattern, insertionStep, shapeMelodySettings, projectMusicalScale, chords.empty() ? nullptr : &chords);
+            if (result.changed()) {
+                selection = result.selection; activeId = selection.ids[0]; changed(); endEdit(); closeToolPanel();
+            } else {
+                endEdit();
+                statusMessage = result.status == SeedMelodyStatus::outOfBounds
+                    ? "No changes: the melody does not fit after the cursor. Reduce Steps or move the cursor."
+                    : result.status == SeedMelodyStatus::capacityExceeded ? "No changes: the melody exceeds the clip note limit."
+                    : result.status == SeedMelodyStatus::noScale ? "No changes: define a project scale first, or choose Any pitch."
+                    : "No changes: check Steps, Note every and the lowest pitch.";
+                panelHelp.setText(statusMessage, juce::dontSendNotification); updateSelection();
+            }
+            return;
+        }
         if (tools.getSelectedId() == 13) {   // MIDI-05 Seed melody
             seedMelodySettings = {static_cast<int>(parameters[0].getValue()), static_cast<int>(parameters[1].getValue()),
                 static_cast<int>(parameters[2].getValue()), static_cast<std::uint32_t>(seed.getValue()),
@@ -2251,6 +2294,7 @@ private:
     juce::ComboBox euclideanPitchMode, euclideanDegree;
     juce::ComboBox seedMelodyPitches;   // MIDI-05
     juce::ComboBox recombineMode;       // MIDI-05
+    juce::ComboBox shapeContour;        // MIDI-05
     juce::Slider euclideanOctave;
     juce::ScrollBar pitchScroll { true };
     PianoRollSelection selection, marqueeBase;
@@ -2284,6 +2328,7 @@ private:
     LegatoSettings legatoSettings;           // MIDI-05
     FlamSettings flamSettings;               // MIDI-05
     RecombineSettings recombineSettings;     // MIDI-05
+    ShapeMelodySettings shapeMelodySettings; // MIDI-05
     ProgressionSettings progressionSettings;
     bool progressionUsesProjectScale{};
     juce::ComboBox progressionMode;

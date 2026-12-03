@@ -484,7 +484,9 @@ static void splitTests() {
 #include "PianoRollLegatoTests.h"
 #include "PianoRollFlamTests.h"
 #include "PianoRollRecombineTests.h"
+#include "PianoRollShapeMelodyTests.h"
 int main() {
+    shapeMelodyTests();
     recombineTests();
     flamTests();
     legatoTests();
