@@ -1889,7 +1889,7 @@ static void sectionNavigationChecks() {
         rig.seeks.clear();
         clickButton(*sections);
         const auto items = rig.viewMenu.items();
-        require(items.size() == 2 && items.front().text == "Intro (bar 1)" && items.back().text == "Outro (bar 17)",
+        require(items.size() == 4 && items.front().text == "Intro (bar 1)" && items[1].text == "Outro (bar 17)",
             "the menu lists the sections in Song order with their bars");
         rig.viewMenu.done(2);
         require(c.cursorTick() == 16 * bar && rig.seeks == std::vector<std::int64_t>{16 * bar}
@@ -1906,6 +1906,13 @@ static void sectionNavigationChecks() {
             "from a section start, the shortcut jumps back and reveals the preceding section");
         require(rig.key(juce::KeyPress::rightKey, shortcut) && c.cursorTick() == 16 * bar && c.scrollTicks() > 0
             && rig.controller.undoLabel() == undo, "the next section shortcut reveals the section without editing the Song");
+        clickButton(*sections);
+        const auto loopItems = rig.viewMenu.items();
+        require(loopItems.size() == 4, "the menu also offers one loop action per section");
+        if (loopItems.size() == 4) rig.viewMenu.done(loopItems.back().id);
+        require(rig.t().loopEnabled && rig.t().loopStart == 16 * bar && rig.t().loopEnd == 17 * bar,
+            "loop selection uses the offscreen section's exact range");
+        require(rig.controller.undo() && !rig.t().loopEnabled, "one Undo restores the previous loop");
         clickButton(*sections);
         rig.controller.undo();
         rig.seeks.clear();
