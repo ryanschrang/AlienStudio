@@ -137,6 +137,7 @@ public:
         tools.addItem("Euclidean rhythm", 12);
         tools.addItem("Seed melody", 13);   // MIDI-05
         tools.addItem("Legato", 14);        // MIDI-05
+        tools.addItem("Flam", 15);          // MIDI-05
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
@@ -1695,6 +1696,7 @@ private:
                                     : tool == 12 ? "One sixteenth per step; half-step notes at velocity 102. Hits <= steps; rotation < steps. Inserts at cursor; keeps existing notes."
                                     : tool == 6 ? "Changes apply immediately. Snap affects newly drawn notes and pitch moves; existing notes stay unchanged."
                                     : tool == 10 ? "Sequence notes sharing a start time. Rate and gate use the 240-tick sixteenth grid."
+                                    : tool == 15 ? "Adds a quieter grace note just before each selected note, ending where it starts. Notes too near the clip start are skipped."
                                     : tool == 14 ? "Each selected note runs on to the next selected note's start, less the gap. Notes at the last start keep their length."
                                     : "240 ticks = one 1/16 note. Changes apply to selected notes only.",
                           juce::dontSendNotification);
@@ -1790,6 +1792,10 @@ private:
             progressionMode.setSelectedId(progressionUsesProjectScale ? 3 : progressionSettings.minor ? 2 : 1, juce::dontSendNotification);
             for (std::size_t i = 0; i < progressionDegrees.size(); ++i)
                 progressionDegrees[i].setSelectedId(progressionSettings.degrees[i], juce::dontSendNotification);
+        } else if (tool == 15) {
+            configureParameter(0, "Before (ticks)", "Flam before ticks", 1, 480, flamSettings.beforeSteps * 240.0);
+            configureParameter(1, "Velocity (%)", "Flam velocity percent", 5, 100, flamSettings.velocity * 100.0);
+            configureParameter(2, "Pitch (st)", "Flam pitch semitones", -12, 12, flamSettings.semitones);
         } else if (tool == 14) {
             configureParameter(0, "Gap (ticks)", "Legato gap ticks", 0, 960, legatoSettings.gapSteps * 240.0);
         } else if (tool == 10) {
@@ -1987,6 +1993,9 @@ private:
         } else if (tools.getSelectedId() == 4) {
             quantizeSettings = { value(0) / 240.0, value(1) / 100.0, value(2) / 100.0 };
             result = processQuantize(pattern, selection, quantizeSettings);
+        } else if (tools.getSelectedId() == 15) {   // MIDI-05 Flam
+            flamSettings = { value(0) / 240.0, value(1) / 100.0, static_cast<int>(value(2)) };
+            result = processFlam(pattern, selection, flamSettings);
         } else if (tools.getSelectedId() == 14) {   // MIDI-05 Legato
             legatoSettings = { value(0) / 240.0 };
             result = processLegato(pattern, selection, legatoSettings);
@@ -2003,7 +2012,10 @@ private:
             endEdit();
             const auto message = result.status == ProcessingStatus::capacityExceeded
                 ? juce::String("No changes: processing would exceed the ") + juce::String(static_cast<int>(PianoRollPattern::maxNotes)) + "-note limit. Increase slice length or select fewer notes."
+                : tools.getSelectedId() == 15 && result.status == ProcessingStatus::invalidInput
+                ? "No changes: a grace note would fall outside the MIDI pitch range. Choose a smaller Pitch offset."
                 : result.status == ProcessingStatus::invalidInput ? "No changes: the processing settings are invalid."
+                : tools.getSelectedId() == 15 ? "No changes: every selected note is too near the clip start for a grace note."
                 : "No changes: selected notes already match these settings.";
             panelHelp.setText(message, juce::dontSendNotification);
             statusMessage = message;
@@ -2232,6 +2244,7 @@ private:
     EuclideanSettings euclideanSettings;
     SeedMelodySettings seedMelodySettings;   // MIDI-05
     LegatoSettings legatoSettings;           // MIDI-05
+    FlamSettings flamSettings;               // MIDI-05
     ProgressionSettings progressionSettings;
     bool progressionUsesProjectScale{};
     juce::ComboBox progressionMode;
