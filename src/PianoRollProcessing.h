@@ -136,6 +136,11 @@ struct ConnectSettings {
 struct TimeWarpSettings {
     double amount{0.5};
 };
+// MIDI-05 Velocity ramp: the selected notes' velocities move in a straight line over time, from `from` at the first
+// selected start to `to` at the last (MIDI velocities 1..127). Notes sharing a start get the same velocity.
+struct VelocityRampSettings {
+    int from{40}, to{120};
+};
 enum class RecombineMode { shufflePitches, rotatePitches, shuffleVelocities };
 struct RecombineSettings {
     RecombineMode mode{RecombineMode::shufflePitches};
@@ -689,4 +694,27 @@ inline ProcessingResult processTimeWarp(PianoRollPattern& pattern, const PianoRo
     return commit(pattern, edited, selection);
 }
 
+
+// MIDI-05 Velocity ramp: each selected note's velocity is `from` + (`to` - `from`) times how far its start lies between
+// the first and the last selected start. Timing, pitch and unselected notes are untouched. Selected notes that all
+// start together have no ramp to follow and are left unchanged.
+inline ProcessingResult processVelocityRamp(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                            const VelocityRampSettings& settings = {}) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || settings.from < 1 || settings.from > 127 || settings.to < 1 || settings.to > 127)
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    int first = 0, last = 0; bool any = false;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const int start = pattern.toTicks(pattern.notes[i].startStep);
+        first = any ? std::min(first, start) : start; last = any ? std::max(last, start) : start; any = true;
+    }
+    if (!any || last <= first) return result(ProcessingStatus::unchanged, pattern, selection);
+    auto edited = pattern;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const double fraction = static_cast<double>(pattern.toTicks(pattern.notes[i].startStep) - first) / (last - first);
+        const long level = std::lround(settings.from + (settings.to - settings.from) * fraction);
+        edited.notes[i].velocity = static_cast<float>(std::clamp(level, 1L, 127L)) / 127.0f;
+    }
+    return commit(pattern, edited, selection);
+}
 }
