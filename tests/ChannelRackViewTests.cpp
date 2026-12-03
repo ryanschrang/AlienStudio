@@ -1992,6 +1992,13 @@ static void zoneEditorChecks() {
         require(c.undo() && resynthesis() == savedMeasurement, "one Undo restores the measurement and playback setting");
         const auto previousGrains = rig.rack().channels[1].granular;
         const auto positionMenu = entries(grid.channelMenu(1));
+        const auto* measureGrain = entry(positionMenu, ChannelRackGrid::cmdMeasureAtGrain);
+        require(measureGrain && measureGrain->enabled
+            && measureGrain->text.contains(juce::String(previousGrains.position * 100.0f, 1) + "%"),
+            "resynthesis offers the current grain position");
+        const auto noSampleMenu = entries(grid.channelMenu(0));
+        const auto* noSampleMeasure = entry(noSampleMenu, ChannelRackGrid::cmdMeasureAtGrain);
+        require(noSampleMeasure && !noSampleMeasure->enabled, "measurement needs a file sample");
         const auto* usePosition = entry(positionMenu, ChannelRackGrid::cmdGrainFromMeasurement);
         require(usePosition && usePosition->enabled, "a measured sample offers its position for granular playback");
         grid.runChannelCommand(1, ChannelRackGrid::cmdGrainFromMeasurement);

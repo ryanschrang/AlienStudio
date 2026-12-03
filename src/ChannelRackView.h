@@ -314,7 +314,8 @@ public:
                   synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
                   cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, starterBase = 50000 };
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
-    static constexpr int cmdResynth = resynthBase, cmdClearResynth = resynthBase + 1, resynthMeasure = resynthBase + 100;
+    static constexpr int cmdResynth = resynthBase, cmdClearResynth = resynthBase + 1,
+                         cmdMeasureAtGrain = resynthBase + 2, resynthMeasure = resynthBase + 100;
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
                          granularDensity = granularBase + 300, granularSpray = granularBase + 400, granularPreset = granularBase + 500;
@@ -427,6 +428,8 @@ public:
                 measure.addItem(resynthMeasure + static_cast<int>(i), juce::String(juce::roundToInt(granularPositions[i] * 100.0f)) + "%", canGrain,
                                 rs.measured() && rs.position() == granularPositions[i]);
             resynth.addSubMenu("Measure at", measure, canGrain);
+            resynth.addItem(cmdMeasureAtGrain,
+                            "Measure at grain position (" + juce::String(g.position * 100.0f, 1) + "%)", canGrain);
             resynth.addItem(cmdClearResynth, "Clear measurement", canGrain && rs.measured());
             menu.addSubMenu("Resynthesis", resynth, canGrain, nullptr, rs.on);
         }
@@ -577,9 +580,11 @@ public:
             if (runCommands({command::SetRackChannelResynthesis{row, !rs.on, rs.position(), rs.fundamental(), std::move(partials)}}, "Change resynthesis")) changed();
             return;
         }
-        if (id >= resynthMeasure && id < resynthMeasure + static_cast<int>(granularPositions.size())) {
+        if (id == cmdMeasureAtGrain || (id >= resynthMeasure && id < resynthMeasure + static_cast<int>(granularPositions.size()))) {
             // The measuring runs on a worker; the channel changes later, if it is still what was measured.
-            const double position = granularPositions[static_cast<std::size_t>(id - resynthMeasure)];
+            const double position = id == cmdMeasureAtGrain
+                ? project().channels[static_cast<std::size_t>(row)].granular.position
+                : granularPositions[static_cast<std::size_t>(id - resynthMeasure)];
             juce::Component::SafePointer<ChannelRackGrid> safe(this);
             controller.measureRackResynthesis(row, position, [safe, row, position](const resynthesis::Analysis& found) {
                 if (safe == nullptr) return;
