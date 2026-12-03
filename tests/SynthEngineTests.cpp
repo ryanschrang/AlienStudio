@@ -1,7 +1,10 @@
 #include "SynthEngine.h"
 #include "NoteQueue.h"
 #include "StepClock.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <string>
 #include <iostream>
 #include <limits>
 #include <new>
@@ -28,8 +31,65 @@ static double energy(alien::SynthEngine& synth, int count) {
     }
     return result;
 }
+// The level of `hz` in `x` (a Goertzel filter), relative to a full-scale sine.
+static double levelAt(const std::vector<float>& x, double hz, double rate) {
+    const double w = 2.0 * 3.141592653589793 * hz / rate, k = 2.0 * std::cos(w);
+    double s1 = 0, s2 = 0;
+    for (const float v : x) { const double s = v + k * s1 - s2; s2 = s1; s1 = s; }
+    return 2.0 * std::sqrt(std::max(0.0, s1 * s1 + s2 * s2 - k * s1 * s2)) / static_cast<double>(x.size());
+}
+static std::vector<float> render(alien::SynthEngine& synth, int count) {
+    std::vector<float> out(static_cast<std::size_t>(count));
+    for (auto& v : out) { v = synth.nextSample(); require(std::isfinite(v) && std::abs(v) <= 1.00001, "FM output is finite and bounded"); }
+    return out;
+}
+// INST-04: two-operator FM. With no depth it is the sine carrier; depth adds harmonics, and they fade as it decays.
+static void fmTests() {
+    using namespace alien;
+    require(presetCount == 15 && std::string(presetNames[12]) == "FM Electric Piano" && std::string(presetNames[14]) == "FM Bass",
+            "the FM presets come after the first twelve, which keep their places");
+    require(presets[2].waveform == Waveform::sine && presets[11].waveform == Waveform::sine && presets[0].fmIndex == 0.0,
+            "the original presets are unchanged");
+    const double rate = 48000.0, a = 220.0;   // note 57
+    auto patch = [](double index, double decay) { Patch p{Waveform::fm, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.fmRatio = 1.0; p.fmIndex = index; p.fmDecay = decay; return p; };
+    SynthEngine plain, fm;
+    plain.prepare(rate); fm.prepare(rate);
+    Patch sine{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0};
+    plain.setPatch(sine); fm.setPatch(patch(0.0, 1.0));
+    plain.noteOn(57, 1.0f); fm.noteOn(57, 1.0f);
+    const auto p = render(plain, 9600), f = render(fm, 9600);
+    double difference = 0; for (std::size_t i = 0; i < p.size(); ++i) difference = std::max(difference, static_cast<double>(std::abs(p[i] - f[i])));
+    require(difference < 1e-6, "FM with no depth is exactly the sine");
+    SynthEngine bright; bright.prepare(rate); bright.setPatch(patch(3.0, 0.25)); bright.noteOn(57, 1.0f);
+    render(bright, 960);
+    const auto early = render(bright, 4800);
+    render(bright, 48000);
+    const auto late = render(bright, 4800);
+    const double earlySecond = levelAt(early, 2 * a, rate), earlyThird = levelAt(early, 3 * a, rate);
+    require(earlySecond > 0.01 && earlyThird > 0.01, "FM depth adds harmonics at 2x and 3x the note");
+    require(levelAt(late, 2 * a, rate) < earlySecond * 0.1, "and they fade as the depth decays, leaving the fundamental");
+    require(levelAt(late, a, rate) > 0.01, "the fundamental keeps sounding");
+    SynthEngine soft, loud; soft.prepare(rate); loud.prepare(rate);
+    soft.setPatch(patch(3.0, 10.0)); loud.setPatch(patch(3.0, 10.0));
+    soft.noteOn(57, 0.2f); loud.noteOn(57, 1.0f);
+    render(soft, 960); render(loud, 960);
+    const auto softPart = render(soft, 4800), loudPart = render(loud, 4800);
+    // The output is scaled by velocity, so compare the 4th harmonic per unit of velocity: deeper FM puts more there.
+    require(levelAt(loudPart, 4 * a, rate) / 1.0 > 2.0 * levelAt(softPart, 4 * a, rate) / 0.2, "a harder note is brighter");
+    // Every FM preset plays without allocating.
+    for (int preset = 12; preset < presetCount; ++preset) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
+        const auto before = allocations;
+        synth.noteOn(48, 0.8f); synth.noteOn(55, 0.8f); synth.noteOn(64, 0.8f);
+        const double e = energy(synth, 24000);
+        require(allocations == before && e > 1.0, "the FM presets sound without allocating");
+    }
+    std::cout << "PASS: FM synth" << std::endl;
+}
+
 int main() {
     using namespace alien;
+    fmTests();
     StepClock clock;
     int stepCount = 0;
     for (int sample = 0; sample < 480000; ++sample) {
@@ -98,7 +158,9 @@ int main() {
         const double quiet = energy(synth, 4096);
         synth.allSoundOff(); synth.noteOn(69, 1);
         const double loud = energy(synth, 4096);
-        require(quiet > 0 && std::abs(loud / quiet - 4) < 1e-5, "velocity scales amplitude");
+        // FM presets (INST-04) also get brighter with velocity, so only their loudness is checked.
+        if (patch.waveform == Waveform::fm) require(quiet > 0 && loud > 2 * quiet, "velocity makes FM notes louder");
+        else require(quiet > 0 && std::abs(loud / quiet - 4) < 1e-5, "velocity scales amplitude");
         // Wait out this preset's release time (plus margin) before checking silence.
         synth.noteOn(69, 0); energy(synth, static_cast<int>(std::ceil((patch.release + 0.1) * 48000.0)));
         require(synth.activeVoices() == 0 && energy(synth, 256) == 0, "zero velocity note-off");

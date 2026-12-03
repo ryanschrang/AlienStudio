@@ -1979,6 +1979,17 @@ static void zoneEditorChecks() {
         require(!resynthesis().on && resynthesis().fundamental() == 110.0f && c.undoLabel() == "Change resynthesis", "Play as resynthesis turns it off, keeping the measurement");
         grid.runChannelCommand(1, ChannelRackGrid::cmdResynth);
         require(resynthesis().on, "and on again without measuring");
+        const auto savedMeasurement = resynthesis();
+        const auto measuredMenu = entries(grid.channelMenu(1));
+        const auto* clear = entry(measuredMenu, ChannelRackGrid::cmdClearResynth);
+        require(clear && clear->enabled, "a measured sample offers Clear measurement");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdClearResynth);
+        require(resynthesis().isDefault() && c.undoLabel() == "Clear resynthesis measurement",
+            "clearing removes the measured pitch and partials and switches resynthesis off");
+        const auto clearedMenu = entries(grid.channelMenu(1));
+        const auto* cleared = entry(clearedMenu, ChannelRackGrid::cmdClearResynth);
+        require(cleared && !cleared->enabled, "an unmeasured sample disables Clear measurement");
+        require(c.undo() && resynthesis() == savedMeasurement, "one Undo restores the measurement and playback setting");
         require(c.undo() && c.undo() && c.undo() && !resynthesis().measured(), "each step is undone on its own");
     }
     // Layer channels (T2-02): ticking channels in the Layer menu makes this channel play them, one Undo step each.
