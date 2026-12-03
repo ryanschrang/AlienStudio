@@ -210,6 +210,14 @@ static void sectionViewChecks() {
     require(rig.seeks.size() == seekCount && c.cursorTick() == bar
         && alien::sameContent(beforeZoom, rig.controller.document()), "zoom leaves the play position and Song intact");
     c.zoomToFit();
+    c.setCursor(2 * bar, false);
+    rig.rightClick(at(2 * bar)); choose("Split section at play position");
+    require(rig.t().sections.size() == 2 && rig.t().sections.front().id == original.id
+        && rig.t().sections.front().end == 2 * bar && rig.t().sections.back().start == 2 * bar
+        && rig.t().sections.back().end == original.end && rig.t().sections.back().name == original.name
+        && rig.controller.undoLabel() == "Split Song section", "split creates two contiguous sections in one edit");
+    require(rig.controller.undo() && alien::sameContent(beforeZoom, rig.controller.document()), "Undo restores the original section");
+    rig.view.refresh();
     rig.rightClick(at(2 * bar)); choose("Rename section..."); require(rig.asked, "section rename dialog opens");
     rig.answer("Chorus"); require(rig.t().sections[0].name == "Chorus", "section rename applies");
     rig.rightClick(at(2 * bar)); choose("Colour 6"); require(rig.t().sections[0].colour == 5, "section palette applies colour");
