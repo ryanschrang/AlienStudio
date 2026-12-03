@@ -131,6 +131,11 @@ struct ConnectSettings {
     double rateSteps{1.0};
     double velocity{0.85};
 };
+// MIDI-05 Time warp: the selected notes' starts and ends move along a curve between the first selected start and the
+// last selected end. `amount` (-1..1) above zero slows down (notes bunch at the start and spread out); below zero speeds up.
+struct TimeWarpSettings {
+    double amount{0.5};
+};
 enum class RecombineMode { shufflePitches, rotatePitches, shuffleVelocities };
 struct RecombineSettings {
     RecombineMode mode{RecombineMode::shufflePitches};
@@ -651,6 +656,37 @@ inline ProcessingResult processConnect(PianoRollPattern& pattern, const PianoRol
     if (!edited.valid()) return result(ProcessingStatus::invalidInput, pattern, selection);
     pattern = edited;
     return {ProcessingStatus::changed, grown};
+}
+
+// MIDI-05 Time warp: each selected note's start and end, as a fraction x of the span from the first selected start to
+// the last selected end, move to x^(4^amount) of it, so the first start and the last end stay put and the order of
+// notes is kept. Notes keep at least one tick. Unselected notes are untouched; amount zero changes nothing.
+inline ProcessingResult processTimeWarp(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                        const TimeWarpSettings& settings = {}) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || !within(settings.amount, -1, 1))
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    int first = 0, last = 0; bool any = false;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const int start = pattern.toTicks(pattern.notes[i].startStep);
+        const int end = start + pattern.toTicks(pattern.notes[i].lengthSteps);
+        first = any ? std::min(first, start) : start; last = any ? std::max(last, end) : end; any = true;
+    }
+    if (!any || last <= first || settings.amount == 0) return result(ProcessingStatus::unchanged, pattern, selection);
+    const double exponent = std::pow(4.0, settings.amount), span = last - first;
+    const auto warp = [&](int ticks) {
+        return first + static_cast<int>(std::lround(span * std::pow((ticks - first) / span, exponent)));
+    };
+    auto edited = pattern;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const int start = pattern.toTicks(pattern.notes[i].startStep);
+        const int end = start + pattern.toTicks(pattern.notes[i].lengthSteps);
+        const int warpedStart = warp(start);
+        auto& note = edited.notes[i];
+        note.lengthSteps = pattern.fromTicks(std::max(1, warp(end) - warpedStart));
+        setStart(note, warpedStart, pattern);
+    }
+    return commit(pattern, edited, selection);
 }
 
 }
