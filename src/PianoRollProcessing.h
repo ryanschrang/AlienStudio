@@ -138,6 +138,11 @@ struct TimeWarpSettings {
 };
 // MIDI-05 Velocity ramp: the selected notes' velocities move in a straight line over time, from `from` at the first
 // selected start to `to` at the last (MIDI velocities 1..127). Notes sharing a start get the same velocity.
+// MIDI-05 Double: a copy of each selected note `semitones` (-24..24, not 0) away, at `velocity` (0.05..1) of its own.
+struct DoubleSettings {
+    int semitones{12};
+    double velocity{0.8};
+};
 struct VelocityRampSettings {
     int from{40}, to{120};
 };
@@ -733,6 +738,34 @@ inline ProcessingResult processPitchMirror(PianoRollPattern& pattern, const Pian
     auto edited = pattern;
     for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id))
         edited.notes[i].pitch = low + high - pattern.notes[i].pitch;
+    return commit(pattern, edited, selection);
+}
+
+// MIDI-05 Double: each selected note gains a copy `semitones` away, with the same start, length and chance and a
+// share of its velocity. A copy that would land on a note already there (same pitch and start) is skipped, so doubling
+// twice adds nothing. Copies outside the MIDI pitch range refuse the whole edit. The selection stays on the originals.
+inline ProcessingResult processDouble(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                      const DoubleSettings& settings = {}) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || settings.semitones == 0 || settings.semitones < -24 || settings.semitones > 24
+        || !within(settings.velocity, 0.05, 1))
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    const auto occupied = [](const PianoRollPattern& p, int pitch, int start) noexcept {
+        for (std::size_t j = 0; j < p.count; ++j)
+            if (p.notes[j].pitch == pitch && p.toTicks(p.notes[j].startStep) == start) return true;
+        return false;
+    };
+    auto edited = pattern;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const auto note = pattern.notes[i];
+        const int pitch = note.pitch + settings.semitones;
+        if (pitch < 0 || pitch > 127) return result(ProcessingStatus::invalidInput, pattern, selection);
+        if (occupied(edited, pitch, pattern.toTicks(note.startStep))) continue;
+        if (edited.count >= edited.maxNotes) return result(ProcessingStatus::capacityExceeded, pattern, selection);
+        const auto id = edited.add(pitch, note.startStep, note.lengthSteps, note.velocity, note.probability);
+        if (id == 0) return result(ProcessingStatus::capacityExceeded, pattern, selection);
+        edited.find(id)->velocity = velocity(static_cast<float>(note.velocity * settings.velocity), 0);
+    }
     return commit(pattern, edited, selection);
 }
 }
