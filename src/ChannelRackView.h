@@ -315,7 +315,7 @@ public:
                   cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, starterBase = 50000 };
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
     static constexpr int cmdResynth = resynthBase, cmdClearResynth = resynthBase + 1,
-                         cmdMeasureAtGrain = resynthBase + 2, resynthMeasure = resynthBase + 100;
+                         cmdMeasureAtGrain = resynthBase + 2, cmdMeasureCustom = resynthBase + 3, resynthMeasure = resynthBase + 100;
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
                          granularDensity = granularBase + 300, granularSpray = granularBase + 400, granularPreset = granularBase + 500;
@@ -429,6 +429,8 @@ public:
             for (std::size_t i = 0; i < granularPositions.size(); ++i)
                 measure.addItem(resynthMeasure + static_cast<int>(i), juce::String(juce::roundToInt(granularPositions[i] * 100.0f)) + "%", canGrain,
                                 rs.measured() && rs.position() == granularPositions[i]);
+            measure.addSeparator();
+            measure.addItem(cmdMeasureCustom, "Custom position...", canGrain);
             resynth.addSubMenu("Measure at", measure, canGrain);
             resynth.addItem(cmdMeasureAtGrain,
                             "Measure at grain position (" + juce::String(g.position * 100.0f, 1) + "%)", canGrain);
@@ -582,17 +584,15 @@ public:
             if (runCommands({command::SetRackChannelResynthesis{row, !rs.on, rs.position(), rs.fundamental(), std::move(partials)}}, "Change resynthesis")) changed();
             return;
         }
+        if (id == cmdMeasureCustom) {
+            askForSamplePosition(row, true);
+            return;
+        }
         if (id == cmdMeasureAtGrain || (id >= resynthMeasure && id < resynthMeasure + static_cast<int>(granularPositions.size()))) {
-            // The measuring runs on a worker; the channel changes later, if it is still what was measured.
             const double position = id == cmdMeasureAtGrain
                 ? project().channels[static_cast<std::size_t>(row)].granular.position
                 : granularPositions[static_cast<std::size_t>(id - resynthMeasure)];
-            juce::Component::SafePointer<ChannelRackGrid> safe(this);
-            controller.measureRackResynthesis(row, position, [safe, row, position](const resynthesis::Analysis& found) {
-                if (safe == nullptr) return;
-                safe->runCommands({command::resynthesisOf(row, position, found)}, "Resynthesize channel");
-                safe->changed();
-            });
+            measureResynthesis(row, position);
             return;
         }
         if (id >= rowRateBase && id < rowRateBase + rack::rowRateCount) {   // PROD-04
@@ -622,7 +622,7 @@ public:
             if (!project().info[index].isFile() || channel.isInstrument()) return;
             auto g = channel.granular;
             if (id == cmdCustomGrainPosition) {
-                askForGrainPosition(row);
+                askForSamplePosition(row, false);
                 return;
             }
             if (id == cmdResetGranular) {
@@ -831,16 +831,29 @@ public:
                 picked(std::move(files));
             });
     }
-    void askForGrainPosition(int row) {
+    void measureResynthesis(int row, double position) {
+        // The controller validates the sample again after the worker finishes.
+        juce::Component::SafePointer<ChannelRackGrid> safe(this);
+        controller.measureRackResynthesis(row, position, [safe, row, position](const resynthesis::Analysis& found) {
+            if (safe == nullptr) return;
+            safe->runCommands({command::resynthesisOf(row, position, found)}, "Resynthesize channel");
+            safe->changed();
+        });
+    }
+
+    void askForSamplePosition(int row, bool measure) {
         const auto& document = controller.document();
         const auto track = document.trackId(TrackRole::rack, row);
         const auto index = static_cast<std::size_t>(row);
         const auto expected = project().info[index];
-        const auto current = project().channels[index].granular.position;
+        const auto& channel = project().channels[index];
+        if (!expected.isFile() || channel.isInstrument()) return;
+        const auto previousMeasurement = channel.resynthesis;
+        const auto current = measure && previousMeasurement.measured() ? previousMeasurement.position() : channel.granular.position;
         juce::Component::SafePointer<ChannelRackGrid> safe(this);
         const juce::String initialText(current * 100.0, 4);
-        askForName("Grain position (0 to 100 percent)", initialText,
-            [safe, track, scope = document.identityScope, expected, current, initialText](const juce::String& text) {
+        askForName(measure ? "Resynthesis position (0 to 100 percent)" : "Grain position (0 to 100 percent)", initialText,
+            [safe, track, scope = document.identityScope, expected, current, initialText, measure, previousMeasurement](const juce::String& text) {
                 if (safe == nullptr) return;
                 const auto& document = safe->controller.document();
                 if (scope != document.identityScope) return;
@@ -854,12 +867,16 @@ public:
                 const double percent = input.getDoubleValue();
                 if (!input.containsAnyOf("0123456789") || !input.containsOnly("0123456789.")
                     || input.indexOfChar('.') != input.lastIndexOfChar('.') || !(percent >= 0.0 && percent <= 100.0)) {
-                    if (safe->onMessage) safe->onMessage("Enter a grain position from 0 to 100 percent.");
+                    if (safe->onMessage) safe->onMessage("Enter a position from 0 to 100 percent.");
+                    return;
+                }
+                const double position = input == initialText ? current : percent / 100.0;
+                if (measure) {
+                    if (channel.resynthesis == previousMeasurement) safe->measureResynthesis(row, position);
                     return;
                 }
                 const auto& grain = channel.granular;
                 if (grain.position != current) return;
-                const float position = input == initialText ? current : static_cast<float>(percent / 100.0);
                 if (safe->runCommands({command::SetRackChannelGranular{row, true, position,
                                       grain.grainMs, grain.density, grain.spray}}, "Set grain position")) safe->changed();
             });
