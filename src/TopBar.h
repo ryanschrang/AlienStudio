@@ -172,6 +172,10 @@ public:
     // INTEL-01 arpeggiator: the rate index (NoteRepeat::rateBeats, 0 off), the order (Arpeggiator::Order) and 1-4
     // octaves. Kept for the session.
     std::function<void(int, int, int)> onArpeggiator;
+    // MIDI-08: the live input is an MPE controller (per-note bend of 48 semitones, pressure and slide). Kept for the session.
+    std::function<void(bool)> onMpe;
+    static constexpr int mpeId = 1600;
+    bool mpeMode() const noexcept { return mpe; }
     static constexpr int arpRateBase = 1500, arpOrderBase = 1520, arpOctaveBase = 1530;
     int arpeggiatorRate() const noexcept { return arpRate; }
     // Loop recording length in bars (0: until stopped), kept for the session (T2-05).
@@ -350,6 +354,8 @@ private:
             menu.addSubMenu(arpRate == 0 ? juce::String("Arpeggiator") : "Arpeggiator: " + juce::String(NoteRepeat::rateNames[static_cast<std::size_t>(arpRate)])
                                 + " " + juce::String(Arpeggiator::orderNames[static_cast<std::size_t>(arpOrder)]).toLowerCase(),
                             arp, true, nullptr, arpRate != 0);
+            // MIDI-08: per-note expression from an MPE controller.
+            menu.addItem(mpeId, "MPE controller (per-note bend, pressure and slide)", true, mpe);
             // MIDI-09: the project's tuning for the built-in synths.
             juce::PopupMenu tunings;
             tunings.addItem(tuningBase, "Standard (12-tone equal, A = 440 Hz)", true, tuning.standard());
@@ -437,6 +443,11 @@ private:
                 if (safe->onArpeggiator) safe->onArpeggiator(safe->arpRate, safe->arpOrder, safe->arpOctaves);
                 return;
             }
+            if (id == mpeId) {
+                safe->mpe = !safe->mpe;
+                if (safe->onMpe) safe->onMpe(safe->mpe);
+                return;
+            }
             if (id >= noteRepeatBase && id < noteRepeatBase + NoteRepeat::rateCount) {
                 safe->noteRepeat = id - noteRepeatBase;
                 if (safe->onNoteRepeat) safe->onNoteRepeat(safe->noteRepeat);
@@ -476,6 +487,7 @@ private:
     ui::GlyphButton play, record, metronome, recordOptions, newButton, openButton, saveButton, portableButton, undoButton, redoButton;
     RecordSettings recordSettings;
     int playInKey{}, noteRepeat{};
+    bool mpe{};   // MIDI-08
     int arpRate{}, arpOrder{}, arpOctaves{1};   // INTEL-01
     ProjectTuning tuning;   // MIDI-09: the project's, as last shown
     int loopRecordBars{};

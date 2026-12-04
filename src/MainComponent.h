@@ -540,6 +540,11 @@ private:
             statusBar.setProjectStatus(rate == 0 ? juce::String("Note repeat is off.")
                                                  : "Note repeat: held keys repeat every " + juce::String(alien::NoteRepeat::rateNames[static_cast<std::size_t>(rate)]) + " note, in time with the transport.", {});
         };
+        topBar.onMpe = [this](bool on) {   // MIDI-08
+            engine.mpeMode.store(on);
+            statusBar.setProjectStatus(on ? juce::String("MPE is on: each live note bends up to 48 semitones and follows its own pressure and slide on the built-in synths.")
+                                          : juce::String("MPE is off: pitch bend spans 2 semitones and pressure and slide are ignored by the built-in synths."), {});
+        };
         topBar.onArpeggiator = [this](int rate, int order, int octaves) {   // INTEL-01
             engine.arpOrder.store(order); engine.arpOctaves.store(octaves); engine.arpRate.store(rate);
             statusBar.setProjectStatus(rate == 0 ? juce::String("The arpeggiator is off.")

@@ -80,6 +80,14 @@ static void queueTests() {
     });
     require(mappedChannel==2&&mappedCC==128&&mappedValue==16256,
         "14-bit pitch bend passes through without becoming a note");
+    // MIDI-08: channel pressure (two bytes, the second zero) passes through as control 129, 0-127.
+    pipe.push(token,0xd3,99,0);
+    pipe.process(r,[&](int channel,int control,int value) {
+        mappedChannel=channel;mappedCC=control;mappedValue=value;
+    });
+    require(mappedChannel==3&&mappedCC==129&&mappedValue==99,
+        "channel pressure passes through as control 129 without becoming a note");
+    require(!pipe.push(token,0xd3,128,0), "out-of-range pressure is refused");
     require(pipe.isNoteOn(60), "unmapped MIDI controls do not alter active note gates");
     pipe.push(token, 0xb0, 64, 127); pipe.push(token, 0x80, 60, 0); pipe.process(r);
     require(pipe.isNoteOn(60), "highlight remains during sustain");
