@@ -1906,7 +1906,9 @@ static void zoneEditorChecks() {
     auto& grid = rig.grid;
     auto& c = rig.controller;
     auto clip = std::make_shared<SessionAudioClip>();
-    clip->sampleRate = 8000; clip->channels = 1; clip->frames = 4000; clip->left.assign(4000, .3f);
+    clip->sampleRate = 8000; clip->channels = 1; clip->frames = 4000; clip->left.resize(4000);
+    for (std::size_t frame = 0; frame < clip->left.size(); ++frame)
+        clip->left[frame] = 0.3f * static_cast<float>(std::sin(juce::MathConstants<double>::twoPi * 200.0 * frame / clip->sampleRate));
     clip->buildWaveform();
     require(command::loadDecodedRackSample(c, juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("rack zone editor.wav"), 1, clip).changed,
             "a decoded sample on channel 2");
@@ -1984,6 +1986,17 @@ static void zoneEditorChecks() {
         require(toggle != nullptr && !toggle->enabled && !toggle->ticked, "before it is measured, resynthesis cannot be turned on");
         require(entry(entries(grid.channelMenu(1)), ChannelRackGrid::resynthMeasure + 5)->enabled, "a sample channel can be measured");
         require(!entry(entries(grid.channelMenu(0)), ChannelRackGrid::resynthMeasure + 5)->enabled, "a channel without a sample file cannot");
+        const auto* custom = entry(unmeasured, ChannelRackGrid::cmdMeasureCustom);
+        require(custom && custom->enabled, "resynthesis offers a custom position for a sample");
+        grid.nameRequester = [&](const auto&, const auto&, auto done) { done("37.5"); };
+        grid.runChannelCommand(1, ChannelRackGrid::cmdMeasureCustom);
+        grid.nameRequester = nullptr;
+        for (int i = 0; i < 600 && c.isBusy(); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        require(resynthesis().on && resynthesis().position() == 0.375f
+            && std::abs(resynthesis().fundamental() - 200.0f) < 2.0f && c.undoLabel() == "Resynthesize channel",
+            "a custom decimal position measures the sample and enables resynthesis");
+        require(c.undo() && resynthesis().isDefault(), "one Undo restores the unmeasured channel");
         alien::resynthesis::Analysis found; found.fundamental = 110.0; found.partials[0] = 0.5f;
         require(rack_cmd::CommandEngine(c).execute(rack_cmd::resynthesisOf(1, 0.5, found)).changed && resynthesis().on, "a measurement turns it on");
         const auto measured = entries(grid.channelMenu(1));
