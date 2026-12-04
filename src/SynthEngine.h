@@ -154,10 +154,15 @@ struct Patch {
     // length from the end) it is plucked or bowed. `hardness` is the pluck's or bow's brightness (raised by velocity)
     // and `ring` how long a plucked string's fundamental rings (1/e) in seconds. Unused elsewhere.
     int stringBow{0}; double stringPosition{0.2};
+    // INST-09 MPE instrument: how a note answers its MPE pressure while MPE is on (MIDI-08). `mpeFloor` is its level
+    // at no pressure (0 starts silent and swells; 1 ignores pressure), `mpeBrightness` how many octaves full pressure
+    // opens the filter, and `mpeTimbre` how far full pressure moves the sound itself: the wavetable position (up to the
+    // whole table) or the FM index (up to four times). With MPE off they change nothing. The defaults are MIDI-08's.
+    double mpeFloor{0.3}, mpeBrightness{0.0}, mpeTimbre{0.0};
 };
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 36> presets{{
+inline constexpr std::array<Patch, 40> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -200,7 +205,12 @@ inline constexpr std::array<Patch, 36> presets{{
     {Waveform::string,   0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.35, 2.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.18},  // Nylon Guitar
     {Waveform::string,   0.001,  0.01,  1.00,   1.00,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.15, 3.5, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.30},  // Harp
     {Waveform::string,   0.001,  0.01,  1.00,   0.12,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.55, 1.2, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.12},  // Plucked Bass
-    {Waveform::string,   0.15,   0.10,  1.00,   0.35,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.90, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 1, 0.11}   // Bowed Cello
+    {Waveform::string,   0.15,   0.10,  1.00,   0.35,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.90, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 1, 0.11},  // Bowed Cello
+    // INST-09 MPE         attack  decay  sustain release cutoff   ratio index decay  pos  sweep time  (modal)        (drum)                                     (additive)                       (string)  floor bright timbre
+    {Waveform::wavetable, 0.05,  0.30,  1.00,   0.80,   1200.0,  1.0, 0.0, 1.0,  0.10, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.0, 3.0, 0.8},  // MPE Breath Pad
+    {Waveform::fm,       0.02,   0.30,  1.00,   0.40,   6000.0,  2.0, 1.5, 10.0, 0.0,  0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.1, 1.0, 1.0},  // MPE FM Voice
+    {Waveform::string,   0.05,   0.10,  1.00,   0.40,   1500.0,  1.0, 0.0, 1.0,  0.0,  0.0, 1.0, 0, 0.8, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 1, 0.12, 0.0, 3.0, 0.0},  // MPE Bowed Swell
+    {Waveform::saw,      0.005,  0.40,  0.60,   0.50,   800.0,   1.0, 0.0, 1.0,  0.0,  0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.4, 4.0, 0.0}   // MPE Press Lead
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -210,7 +220,8 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "Marimba", "Vibraphone", "Struck Glass", "Hand Drum",
     "Drum Kick", "Drum Snare", "Drum Closed Hat", "Drum Open Hat", "Drum Clap", "Drum Tom",
     "Additive Organ", "Additive Glass Pad", "Additive Bright Keys", "Additive Hollow Lead",
-    "Nylon Guitar", "Harp", "Plucked Bass", "Bowed Cello"
+    "Nylon Guitar", "Harp", "Plucked Bass", "Bowed Cello",
+    "MPE Breath Pad", "MPE FM Voice", "MPE Bowed Swell", "MPE Press Lead"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -302,6 +313,9 @@ public:
         p.addFade = within(p.addFade, 0.0, 10.0, 0.0);
         p.stringBow = std::clamp(p.stringBow, 0, 1);
         p.stringPosition = within(p.stringPosition, 0.02, 0.5, 0.2);
+        p.mpeFloor = within(p.mpeFloor, 0.0, 1.0, 0.3);
+        p.mpeBrightness = within(p.mpeBrightness, 0.0, 4.0, 0.0);
+        p.mpeTimbre = within(p.mpeTimbre, 0.0, 1.0, 0.0);
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -395,8 +409,12 @@ public:
         }
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->cutoff = patch.cutoff;   // MIDI-08: slide moves the filter from here
-        if (channel >= 0 && channel < static_cast<int>(pressure.size()))
-            chosen->pressureGain = mpe ? 0.3 + 0.7 * pressure[static_cast<std::size_t>(channel)] : 1.0;
+        chosen->mpeFloor = patch.mpeFloor; chosen->mpeBrightness = patch.mpeBrightness; chosen->mpeTimbre = patch.mpeTimbre;   // INST-09
+        if (channel >= 0 && channel < static_cast<int>(pressure.size())) {
+            chosen->pressureNow = mpe ? pressure[static_cast<std::size_t>(channel)] : 0.0;
+            chosen->pressureGain = mpe ? patch.mpeFloor + (1.0 - patch.mpeFloor) * chosen->pressureNow : 1.0;
+        }
+        chosen->pressureApplied = -1.0;   // the filter takes this note's pressure on its first sample
         chosen->envelope.start(patch, sampleRate);
     }
     void noteOff(int note, int channel = 0) noexcept {
@@ -460,23 +478,30 @@ public:
                 const double bend = mpe ? pitchSemitones[index] * 24.0 : pitchSemitones[index];   // MIDI-08: 48 instead of 2
                 increment=std::min(0.45,v.increment*std::exp2((bend+vibrato)/12.0));
             }
-            // MIDI-08: this note's pressure and slide while MPE is on; plain level and filter while it is off.
-            const double pressureTarget = mpe ? 0.3 + 0.7 * pressure[index] : 1.0;
-            v.pressureGain += 0.005 * (pressureTarget - v.pressureGain);
+            // MIDI-08: this note's pressure and slide while MPE is on; plain level and filter while it is off. INST-09:
+            // pressure (smoothed) also lifts the level from the patch's floor and opens the filter by its brightness.
+            if (mpe) {
+                v.pressureNow += 0.005 * (pressure[index] - v.pressureNow);
+                v.pressureGain = v.mpeFloor + (1.0 - v.mpeFloor) * v.pressureNow;
+            } else {
+                v.pressureGain += 0.005 * (1.0 - v.pressureGain);
+            }
             const double slideNow = mpe ? slide[index] : 0.0;
-            if (slideNow != v.slideApplied) {
-                v.slideApplied = slideNow;
-                const double hz = std::min(v.cutoff * std::exp2(2.0 * slideNow), sampleRate * 0.45);
+            const double opened = mpe && v.mpeBrightness > 0.0 ? v.pressureNow : 0.0;
+            if (slideNow != v.slideApplied || std::abs(opened - v.pressureApplied) > 0.002) {
+                v.slideApplied = slideNow; v.pressureApplied = opened;
+                const double hz = std::min(v.cutoff * std::exp2(2.0 * slideNow + v.mpeBrightness * opened), sampleRate * 0.45);
                 v.filterCoefficient = 1.0 - std::exp(-6.283185307179586 * hz / sampleRate);
             }
+            const double timbre = mpe ? v.mpeTimbre * v.pressureNow : 0.0;   // INST-09
             double value = std::sin(6.283185307179586 * v.phase);
             if (v.waveform == Waveform::fm) {   // INST-04: the modulator follows the note's pitch, bends included
-                value = std::sin(6.283185307179586 * v.phase + v.fmDepth * std::sin(6.283185307179586 * v.modulatorPhase));
+                value = std::sin(6.283185307179586 * v.phase + v.fmDepth * (1.0 + 3.0 * timbre) * std::sin(6.283185307179586 * v.modulatorPhase));
                 v.modulatorPhase += increment * v.fmRatio; v.modulatorPhase -= std::floor(v.modulatorPhase);
                 v.fmDepth *= v.fmFade;
             }
             if (v.waveform == Waveform::wavetable) {   // INST-03: the copy that cannot alias at the bent pitch
-                value = wavetable::read(wavetable::tables(), v.phase, v.wtPosition, wavetable::levelFor(increment));
+                value = wavetable::read(wavetable::tables(), v.phase, std::min(1.0, v.wtPosition + timbre), wavetable::levelFor(increment));
                 v.wtPosition += v.wtGlide * (v.wtTarget - v.wtPosition);
             }
             if (v.waveform == Waveform::modal) value = modalSample(v, increment);   // INST-05
@@ -633,6 +658,7 @@ private:
         std::array<float, modal::modes> modeY1{}, modeY2{}, modeR{}, modeC1{}, modeC2{}, modeGain{};
         double modeIncrement{}; int material{}, strikeLeft{}, strikeLength{1};
         double cutoff{1000}, pressureGain{1.0}, slideApplied{};   // MIDI-08 MPE
+        double pressureNow{}, pressureApplied{-1.0}, mpeFloor{0.3}, mpeBrightness{}, mpeTimbre{};   // INST-09: smoothed pressure, patch response
         // INST-06: the drum's body and noise levels and fades, the sweep, the filter, the hat's six phases and the age.
         double drumScale{1.0}, drumPhase{}, drumBody{}, drumNoise{}, drumBodyAmp{}, drumNoiseAmp{}, drumBodyFade{}, drumNoiseFade{},
             drumSweep{}, drumSweepFade{}, drumFilterF{}, drumLow{}, drumBand{};
