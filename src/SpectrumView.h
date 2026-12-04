@@ -2,6 +2,7 @@
 // The Master spectrum display (T2-03); see SpectrumAnalyser.h.
 #include "SpectrumAnalyser.h"
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <functional>
 
 namespace alien::spectrum {
 // Draws the bands: frequency on a log axis (20 Hz to 20 kHz), level from -90 to 0 dB. Each new frame rises at once
@@ -9,7 +10,22 @@ namespace alien::spectrum {
 class SpectrumView final : public juce::Component {
 public:
     static constexpr float topDb = 0.0f, bottomDb = -90.0f, fallPerFrame = 1.5f;
-    SpectrumView() { setName("Master spectrum"); setTitle("Master spectrum"); setOpaque(false); }
+    SpectrumView() {
+        setName("Master spectrum");
+        setTitle("Master spectrum");
+        setOpaque(false);
+        addAndMakeVisible(resetMixAverage);
+        resetMixAverage.setTooltip("Start a fresh measurement of the mix spectrum average");
+        resetMixAverage.onClick = [this] {
+            mixAverage = {};
+            repaint();
+            if (onResetMixAverage) onResetMixAverage();
+        };
+    }
+    std::function<void()> onResetMixAverage;
+    void resized() override {
+        resetMixAverage.setBounds(getLocalBounds().reduced(4).removeFromTop(20).removeFromLeft(116));
+    }
     void setSpectrum(const Bands& next) {
         if (shown.frequency.size() != next.frequency.size()) shown = next;
         else for (std::size_t i = 0; i < next.db.size(); ++i) shown.db[i] = std::max(next.db[i], shown.db[i] - fallPerFrame);
@@ -67,6 +83,7 @@ private:
         if (!mixAverage.db.empty()) { g.setColour(juce::Colours::white.withAlpha(0.85f)); g.drawText("Mix average", x, 2, 70, 12, juce::Justification::left); }
         if (!referenceAverage.db.empty()) { g.setColour(juce::Colour(0xffffb74d)); g.drawText("Reference", x + 75, 2, 70, 12, juce::Justification::left); }
     }
+    juce::TextButton resetMixAverage{"Reset mix average"};
     Bands shown, mixAverage, referenceAverage;
 };
 } // namespace alien::spectrum
