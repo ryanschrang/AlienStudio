@@ -6,7 +6,7 @@
 #include "Tuning.h"
 
 namespace alien {
-enum class Waveform { sine, saw, square, fm, wavetable, modal };
+enum class Waveform { sine, saw, square, fm, wavetable, modal, drum };
 
 // INST-05: struck physical models (modal synthesis). A mallet's short raised-cosine push excites a few damped resonators,
 // one per vibration mode of the struck body, at that body's frequency ratios. Higher modes die away faster (by
@@ -21,6 +21,26 @@ inline constexpr std::array<Material, 4> materials{{
     {"Membrane",   {1.0, 1.59, 2.14, 2.30, 2.65, 2.92},   {1.0, 0.60, 0.45, 0.35, 0.30, 0.25},  1.0}
 }};
 inline constexpr int materialCount = static_cast<int>(materials.size());
+}
+
+// INST-06: the drum synth (Waveform::drum). Each voice is a one-shot drum: a body (a sine whose pitch falls from
+// `punch` octaves above its tune, or for hats six detuned square waves) and filtered white noise, each fading on its
+// own. The kind picks the pitch sweep's speed, the noise filter (band-pass or high-pass) and, for the clap, three
+// quick bursts before the tail. The noise is seeded from the note, so a hit sounds the same every time.
+namespace drum {
+enum Kind { kick, snare, hat, clap, tom, kindCount };
+struct Shape { double sweepSeconds; bool highPass; };
+inline constexpr std::array<Shape, kindCount> shapes{{
+    {0.040, false},   // kick: a fast fall to the tune; a little band-passed click
+    {0.020, true},    // snare: a short body drop under bright noise
+    {0.020, true},    // hat: metal and noise above the filter
+    {0.020, false},   // clap: band-passed noise bursts
+    {0.060, false}    // tom: a slower fall
+}};
+// Ratios of the six hat oscillators to the tune (a classic analogue cymbal's spread of square waves).
+inline constexpr std::array<double, 6> metal{{1.0, 1.4826, 1.8003, 2.5460, 2.6302, 3.8967}};
+inline constexpr double burstSeconds = 0.010;   // the clap's three bursts start 10 ms apart
+inline constexpr int bursts = 3;
 }
 
 
@@ -109,10 +129,15 @@ struct Patch {
     // INST-05 modal (Waveform::modal): the struck body (modal::materials), how hard the mallet is (0 soft - 1 hard,
     // raised further by velocity) and how long the fundamental rings (falls to 1/e) in seconds. Unused elsewhere.
     int material{0}; double hardness{0.5}, ring{1.0};
+    // INST-06 drum (Waveform::drum): the kind (drum::Kind); the body's pitch in Hz at note 60 (other notes move it by
+    // semitones), how long it takes to fall to 1/e in seconds, how many octaves above the tune it starts (raised by
+    // velocity) and its level; the noise's level, fall time (1/e) and filter frequency in Hz. Unused elsewhere.
+    int drumKind{0}; double drumTune{55.0}, drumDecay{0.3}, drumPunch{0.0}, drumBody{1.0}, drumNoise{0.0},
+        drumNoiseDecay{0.05}, drumColor{2000.0};
 };
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 22> presets{{
+inline constexpr std::array<Patch, 28> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -138,14 +163,22 @@ inline constexpr std::array<Patch, 22> presets{{
     {Waveform::modal,    0.001,  0.01,  1.00,   0.15,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0,  0, 0.40, 0.60},  // Marimba
     {Waveform::modal,    0.001,  0.01,  1.00,   0.80,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0,  1, 0.50, 3.00},  // Vibraphone
     {Waveform::modal,    0.001,  0.01,  1.00,   1.00,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0,  2, 0.80, 2.00},  // Struck Glass
-    {Waveform::modal,    0.001,  0.01,  1.00,   0.10,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0,  3, 0.60, 0.35}   // Hand Drum
+    {Waveform::modal,    0.001,  0.01,  1.00,   0.10,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0,  3, 0.60, 0.35},  // Hand Drum
+    // INST-06 drum        attack  decay  sustain release cutoff   (FM, wavetable and modal unused)              kind        tune   decay punch body noise nDecay color
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::kick,  50.0,  0.35, 2.5, 1.0, 0.15, 0.010, 3000.0},  // Drum Kick
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.20,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::snare, 185.0, 0.12, 0.6, 0.6, 0.80, 0.180, 1800.0},  // Drum Snare
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.06,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::hat,   400.0, 0.04, 0.0, 0.5, 0.70, 0.050, 7000.0},  // Drum Closed Hat
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.50,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::hat,   400.0, 0.30, 0.0, 0.5, 0.70, 0.400, 7000.0},  // Drum Open Hat
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.25,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::clap,  100.0, 0.01, 0.0, 0.0, 1.00, 0.200, 1200.0},  // Drum Clap
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.40,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::tom,   110.0, 0.40, 0.8, 1.0, 0.10, 0.020, 2500.0}   // Drum Tom
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
     "Lead (saw)", "Bass (square)", "Pluck (sine)", "Sub Bass", "Acid Bass", "Soft Pad",
     "Strings", "Brass", "Square Lead", "Organ", "Electric Keys", "Bell",
     "FM Electric Piano", "FM Bell", "FM Bass", "WT Sweep Pad", "WT Digital Lead", "WT Growl Bass",
-    "Marimba", "Vibraphone", "Struck Glass", "Hand Drum"
+    "Marimba", "Vibraphone", "Struck Glass", "Hand Drum",
+    "Drum Kick", "Drum Snare", "Drum Closed Hat", "Drum Open Hat", "Drum Clap", "Drum Tom"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -184,6 +217,8 @@ public:
         return level;
     }
     Stage state() const noexcept { return stage; }
+    // INST-06: a drum whose sound has died ends at once, freeing its voice even while the note is still held.
+    void finish() noexcept { stage = Stage::idle; level = 0; }
 private:
     std::uint64_t samples(double seconds) const noexcept {
         return static_cast<std::uint64_t>(std::max(1.0, std::ceil(seconds * sampleRate)));
@@ -222,6 +257,15 @@ public:
         p.material = std::clamp(p.material, 0, modal::materialCount - 1);
         p.hardness = std::isfinite(p.hardness) ? std::clamp(p.hardness, 0.0, 1.0) : 0.5;
         p.ring = std::isfinite(p.ring) ? std::clamp(p.ring, 0.01, 10.0) : 1.0;
+        auto within = [](double x, double low, double high, double fallback) { return std::isfinite(x) ? std::clamp(x, low, high) : fallback; };
+        p.drumKind = std::clamp(p.drumKind, 0, drum::kindCount - 1);
+        p.drumTune = within(p.drumTune, 20.0, 2000.0, 55.0);
+        p.drumDecay = within(p.drumDecay, 0.005, 4.0, 0.3);
+        p.drumPunch = within(p.drumPunch, 0.0, 4.0, 0.0);
+        p.drumBody = within(p.drumBody, 0.0, 1.0, 1.0);
+        p.drumNoise = within(p.drumNoise, 0.0, 1.0, 0.0);
+        p.drumNoiseDecay = within(p.drumNoiseDecay, 0.005, 4.0, 0.05);
+        p.drumColor = within(p.drumColor, 100.0, 16000.0, 2000.0);
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -268,6 +312,21 @@ public:
                                            + 0.25 * static_cast<double>(chosen->velocity), 0.0, 1.0);
             chosen->strikeLength = std::max(1, static_cast<int>(std::lround(sampleRate * (0.004 - 0.0037 * hard))));
             chosen->strikeLeft = chosen->strikeLength;
+        }
+        if (patch.waveform == Waveform::drum) {   // INST-06: a one-shot hit tuned from note 60
+            const double middle = tuning != nullptr ? tuning->frequency(60) : 261.6255653005986;
+            chosen->drumKind = patch.drumKind;
+            chosen->drumScale = patch.drumTune / middle;   // body cycles per note cycle, so bends and tuning follow
+            chosen->drumBody = patch.drumBody; chosen->drumNoise = patch.drumNoise;
+            chosen->drumBodyAmp = 1.0; chosen->drumNoiseAmp = 1.0;
+            chosen->drumBodyFade = std::exp(-1.0 / (patch.drumDecay * sampleRate));
+            chosen->drumNoiseFade = std::exp(-1.0 / (patch.drumNoiseDecay * sampleRate));
+            chosen->drumSweep = patch.drumPunch * (0.6 + 0.4 * static_cast<double>(chosen->velocity));
+            chosen->drumSweepFade = std::exp(-1.0 / (drum::shapes[static_cast<std::size_t>(patch.drumKind)].sweepSeconds * sampleRate));
+            // Chamberlin state-variable filter: stable while its frequency stays under a sixth of the rate.
+            chosen->drumFilterF = 2.0 * std::sin(3.141592653589793 * std::min(patch.drumColor, sampleRate / 6.0) / sampleRate);
+            chosen->drumNoiseState = 0x9E3779B9u ^ (static_cast<std::uint32_t>(note + 1) * 2654435761u);
+            chosen->drumBurstLength = std::max(1, static_cast<int>(std::lround(drum::burstSeconds * sampleRate)));
         }
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->envelope.start(patch, sampleRate);
@@ -327,6 +386,10 @@ public:
                 v.wtPosition += v.wtGlide * (v.wtTarget - v.wtPosition);
             }
             if (v.waveform == Waveform::modal) value = modalSample(v, increment);   // INST-05
+            if (v.waveform == Waveform::drum) {   // INST-06
+                value = drumSample(v, increment);
+                if (v.drumBodyAmp < 1e-4 && v.drumNoiseAmp < 1e-4) { v.envelope.finish(); continue; }   // the hit has died
+            }
             if (v.waveform == Waveform::saw) value = 2 * v.phase - 1 - blep(v.phase, increment);
             if (v.waveform == Waveform::square) {
                 value = (v.phase < 0.5 ? 1.0 : -1.0) + blep(v.phase, increment)
@@ -385,6 +448,41 @@ private:
         }
         return value * 0.5;
     }
+    // INST-06: one sample of a drum hit. The body's frequency is the note's (bends and tuning included) times
+    // drumScale, raised by 2^sweep while the sweep falls; the noise runs through a band-pass or high-pass filter.
+    static double drumSample(auto& v, double increment) noexcept {
+        const auto& shape = drum::shapes[static_cast<std::size_t>(v.drumKind)];
+        const double bodyIncrement = std::min(0.45, increment * v.drumScale * std::exp2(v.drumSweep));
+        double body = 0.0;
+        if (v.drumKind == drum::hat) {
+            for (std::size_t i = 0; i < drum::metal.size(); ++i) {
+                body += v.drumMetal[i] < 0.5 ? 1.0 : -1.0;
+                v.drumMetal[i] += std::min(0.45, bodyIncrement * drum::metal[i]); v.drumMetal[i] -= std::floor(v.drumMetal[i]);
+            }
+            body /= static_cast<double>(drum::metal.size());
+        } else {
+            body = std::sin(6.283185307179586 * v.drumPhase);
+            v.drumPhase += bodyIncrement; v.drumPhase -= std::floor(v.drumPhase);
+        }
+        v.drumNoiseState ^= v.drumNoiseState << 13; v.drumNoiseState ^= v.drumNoiseState >> 17; v.drumNoiseState ^= v.drumNoiseState << 5;
+        const double white = static_cast<double>(v.drumNoiseState) / 2147483648.0 - 1.0;
+        double noiseLevel = v.drumNoiseAmp;
+        if (v.drumKind == drum::clap && v.drumAge < drum::bursts * v.drumBurstLength)   // three quick bursts first
+            noiseLevel = std::exp(-static_cast<double>(v.drumAge % v.drumBurstLength) / (0.3 * v.drumBurstLength));
+        // The hat's metal goes through the filter with its noise; other bodies stay clean.
+        const double input = white * noiseLevel * v.drumNoise + (v.drumKind == drum::hat ? body * v.drumBodyAmp * v.drumBody : 0.0);
+        v.drumLow += v.drumFilterF * v.drumBand;
+        const double high = input - v.drumLow - v.drumBand;
+        v.drumBand += v.drumFilterF * high;
+        if (std::abs(v.drumBand) < 1e-20) v.drumBand = 0.0;
+        if (std::abs(v.drumLow) < 1e-20) v.drumLow = 0.0;
+        double value = shape.highPass ? high : v.drumBand * 2.0;
+        if (v.drumKind != drum::hat) value += body * v.drumBodyAmp * v.drumBody;
+        v.drumBodyAmp *= v.drumBodyFade; v.drumSweep *= v.drumSweepFade;
+        if (v.drumKind != drum::clap || v.drumAge >= drum::bursts * v.drumBurstLength) v.drumNoiseAmp *= v.drumNoiseFade;
+        ++v.drumAge;
+        return value;
+    }
     static double blep(double t, double dt) noexcept {
         if (t < dt) { t /= dt; return t + t - t * t - 1; }
         if (t > 1 - dt) { t = (t - 1) / dt; return t * t + t + t + 1; }
@@ -399,6 +497,11 @@ private:
         // resonators are tuned to.
         std::array<float, modal::modes> modeY1{}, modeY2{}, modeR{}, modeC1{}, modeC2{}, modeGain{};
         double modeIncrement{}; int material{}, strikeLeft{}, strikeLength{1};
+        // INST-06: the drum's body and noise levels and fades, the sweep, the filter, the hat's six phases and the age.
+        double drumScale{1.0}, drumPhase{}, drumBody{}, drumNoise{}, drumBodyAmp{}, drumNoiseAmp{}, drumBodyFade{}, drumNoiseFade{},
+            drumSweep{}, drumSweepFade{}, drumFilterF{}, drumLow{}, drumBand{};
+        std::array<double, 6> drumMetal{};
+        std::uint32_t drumNoiseState{1}; int drumKind{}, drumAge{}, drumBurstLength{1};
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
     };
