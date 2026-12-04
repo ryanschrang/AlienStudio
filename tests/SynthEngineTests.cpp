@@ -210,7 +210,7 @@ static void modalTests() {
 // bright, the clap comes in three bursts, a hit repeats exactly, and a finished hit frees its voice while still held.
 static void drumTests() {
     using namespace alien;
-    require(presetCount == 28 && std::string(presetNames[22]) == "Drum Kick" && std::string(presetNames[27]) == "Drum Tom"
+    require(presetCount >= 28 && std::string(presetNames[22]) == "Drum Kick" && std::string(presetNames[27]) == "Drum Tom"
             && presets[22].waveform == Waveform::drum && presets[21].waveform == Waveform::modal,
             "the drum presets come after the struck ones, which keep their places");
     const double rate = 48000.0;
@@ -251,7 +251,7 @@ static void drumTests() {
     Patch wild{Waveform::drum, 0.001, 0.01, 1.0, 0.05, 20000.0};
     wild.drumKind = 42; wild.drumTune = std::numeric_limits<double>::quiet_NaN(); wild.drumDecay = -1; wild.drumPunch = 99; wild.drumColor = 1e9;
     clamp.setPatch(wild); clamp.noteOn(60, 1.0f); render(clamp, 4800);
-    for (int preset = 22; preset < presetCount; ++preset) {
+    for (int preset = 22; preset < 28; ++preset) {
         SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
         const auto before = allocations;
         synth.noteOn(36, 0.8f); synth.noteOn(60, 1.0f); synth.noteOn(84, 1.0f); synth.noteOn(127, 1.0f);
@@ -262,8 +262,63 @@ static void drumTests() {
     std::cout << "PASS: drum synth" << std::endl;
 }
 
+// INST-04 additive: eight harmonics at their own levels, darker when soft, upper ones fading, none past Nyquist.
+static void additiveTests() {
+    using namespace alien;
+    require(presetCount == 32 && std::string(presetNames[28]) == "Additive Organ" && std::string(presetNames[31]) == "Additive Hollow Lead"
+            && presets[28].waveform == Waveform::additive && presets[27].waveform == Waveform::drum,
+            "the additive presets come after the drums, which keep their places");
+    const double rate = 48000.0, a = 220.0;   // note 57
+    auto patch = [](std::array<float, 8> levels, double fade) {
+        Patch p{Waveform::additive, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.addLevels = levels; p.addFade = fade; return p;
+    };
+    auto played = [&](const Patch& p, int note, float velocity, int skip, int count) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(note, velocity);
+        render(synth, skip); return render(synth, count);
+    };
+    const auto ramp = played(patch({{1.0f, 0.5f, 0.25f, 0, 0, 0, 0, 0}}, 0.0), 57, 1.0f, 480, 9600);
+    const double second = levelAt(ramp, 2 * a, rate) / levelAt(ramp, a, rate), third = levelAt(ramp, 3 * a, rate) / levelAt(ramp, a, rate);
+    require(second > 0.45 && second < 0.55 && third > 0.21 && third < 0.29 && levelAt(ramp, 4 * a, rate) < 0.01 * levelAt(ramp, a, rate),
+            "each harmonic sounds at its own level, and silent ones are silent");
+    const auto odd = played(patch({{1.0f, 0, 0.33f, 0, 0.2f, 0, 0.14f, 0}}, 0.0), 57, 1.0f, 480, 9600);
+    require(levelAt(odd, 2 * a, rate) < 0.01 * levelAt(odd, a, rate) && levelAt(odd, 3 * a, rate) > 0.25 * levelAt(odd, a, rate),
+            "odd harmonics only make a hollow tone");
+    const auto soft = played(patch({{1.0f, 0.5f, 0.25f, 0, 0, 0, 0, 0}}, 0.0), 57, 0.3f, 480, 9600);
+    require(levelAt(soft, 2 * a, rate) / levelAt(soft, a, rate) < 0.7 * second, "a softer note starts darker");
+    const auto fading = patch({{1.0f, 0, 1.0f, 0, 0, 0, 0, 0}}, 0.5);
+    const auto early = played(fading, 57, 1.0f, 480, 4800), later = played(fading, 57, 1.0f, 480 + 24000, 4800);
+    const double fall = (levelAt(later, 3 * a, rate) / levelAt(later, a, rate)) / (levelAt(early, 3 * a, rate) / levelAt(early, a, rate));
+    require(fall > 0.10 && fall < 0.17, "the third harmonic fades by e^-2 against the fundamental every Fade seconds");
+    {
+        const auto high = played(patch({{1, 1, 1, 1, 1, 1, 1, 1}}, 0.0), 105, 1.0f, 480, 9600);   // 3520 Hz: 7x is past 0.45
+        const double f = 440.0 * std::exp2(36 / 12.0);
+        require(levelAt(high, 6 * f, rate) > 0.05 * levelAt(high, f, rate) && levelAt(high, rate - 7 * f, rate) < 0.001 * levelAt(high, f, rate)
+                && levelAt(high, rate - 8 * f, rate) < 0.001 * levelAt(high, f, rate), "harmonics past Nyquist are left out instead of folding back");
+    }
+    {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch({{1.0f, 0.5f, 0, 0, 0, 0, 0, 0}}, 0.0)); synth.noteOn(57, 1.0f);
+        render(synth, 240); synth.setPitchWheel(0, 16383); render(synth, 480);
+        const auto x = render(synth, 9600);
+        const double bent = a * std::exp2(2.0 * 8191.0 / 8192.0 / 12.0);
+        require(levelAt(x, 2 * bent, rate) > 5.0 * levelAt(x, 2 * a, rate), "a bend moves every harmonic");
+    }
+    SynthEngine clamp; clamp.prepare(rate);
+    Patch wild = patch({{std::numeric_limits<float>::quiet_NaN(), 9.0f, -1.0f, 0, 0, 0, 0, 0}}, -3.0);
+    clamp.setPatch(wild); clamp.noteOn(60, 1.0f); require(energy(clamp, 4800) > 0, "out-of-range levels are clamped");
+    for (int preset = 28; preset < presetCount; ++preset) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
+        const auto before = allocations;
+        synth.noteOn(36, 0.8f); synth.noteOn(60, 1.0f); synth.noteOn(84, 1.0f); synth.noteOn(127, 1.0f);
+        synth.setPitchWheel(0, 12000); synth.setModulation(0, 127);
+        const double e = energy(synth, 48000);
+        require(allocations == before && e > 0.01, "the additive presets sound, bent and with vibrato, without allocating");
+    }
+    std::cout << "PASS: additive synth" << std::endl;
+}
+
 int main() {
     using namespace alien;
+    additiveTests();
     fmTests();
     wavetableTests();
     modalTests();
@@ -337,8 +392,9 @@ int main() {
         synth.allSoundOff(); synth.noteOn(69, 1);
         const double loud = energy(synth, 4096);
         // FM (INST-04) and struck (INST-05) presets also get brighter with velocity, so only their loudness is checked.
-        // Drums (INST-06) also start higher with velocity.
-        if (patch.waveform == Waveform::fm || patch.waveform == Waveform::modal || patch.waveform == Waveform::drum)
+        // Drums (INST-06) also start higher with velocity, and additive notes (INST-04) darker when soft.
+        if (patch.waveform == Waveform::fm || patch.waveform == Waveform::modal || patch.waveform == Waveform::drum
+            || patch.waveform == Waveform::additive)
             require(quiet > 0 && loud > 2 * quiet, "velocity makes FM, struck and drum notes louder");
         else require(quiet > 0 && std::abs(loud / quiet - 4) < 1e-5, "velocity scales amplitude");
         // Wait out this preset's release time (plus margin) before checking silence.
