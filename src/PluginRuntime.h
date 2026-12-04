@@ -376,6 +376,11 @@ public:
         if(track<tracks.size()&&!racks[track].frozen&&channel>=1&&channel<=16&&roomFor(track))
             midi[track].addEvent(juce::MidiMessage::pitchWheel(channel,std::clamp(value,0,16383)),sampleOffset);
     }
+    // MIDI-08: channel pressure (an MPE note's pressure) for the track's instrument.
+    void channelPressure(std::size_t track,int channel,int value) noexcept {
+        if(track<tracks.size()&&!racks[track].frozen&&channel>=1&&channel<=16&&roomFor(track))
+            midi[track].addEvent(juce::MidiMessage::channelPressureChange(channel,std::clamp(value,0,127)),sampleOffset);
+    }
     void note(std::size_t track, int note, float velocity, bool on, int channel = 1) noexcept {
         if(track>=tracks.size()||racks[track].frozen||!roomFor(track))return;
         midi[track].addEvent(on ? juce::MidiMessage::noteOn(channel,note,velocity) : juce::MidiMessage::noteOff(channel,note), sampleOffset);

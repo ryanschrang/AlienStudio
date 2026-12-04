@@ -257,6 +257,9 @@ public:
     // MIDI-07 Note repeat (NoteRepeat.h): held live notes strike again on a beat grid. The rate is an index into
     // NoteRepeat::rateBeats (0 off), set by the message thread.
     std::atomic<int> noteRepeatRate{0};
+    // MIDI-08: live input comes from an MPE controller (one note per channel): the built-in synths bend 48 semitones
+    // and follow each note's pressure and slide (CC 74). Kept for the session; off by default.
+    std::atomic<bool> mpeMode{false};
     // Held notes the repeat follows; audio-thread state, so read it only while no device is running (tests).
     int noteRepeatHeld() const noexcept { return noteRepeat.heldCount(); }
     // INTEL-01 live arpeggiator (Arpeggiator.h): while arpRate is on (an index into NoteRepeat::rateBeats, 0 off), held
@@ -621,6 +624,11 @@ private:
             for (int n = 0; n < 256 && drumAuditions[t].pop(hit); ++n)
                 if (!panic && t < blockTracks && !plugins->racks[t].frozen && instrumentModes[t] == 1) drumSamplers[t].noteOn(hit.note, hit.velocity, 1);
             if (drumAuditions[t].panic.exchange(false)) drumSamplers[t].stop(1);
+        }
+        {   // MIDI-08: the built-in synths follow MPE pressure, slide and the wide bend range while it is on.
+            const bool mpeNow = mpeMode.load(std::memory_order_relaxed);
+            synth.setMpe(mpeNow);
+            for (std::size_t t = 0; t < sessionTracks; ++t) trackSynths[t].setMpe(mpeNow);
         }
         midi.process([this](int n, float v, int ch) { sendMidi(n, v, ch); },
             [this](int channel, int controller, int value) {
@@ -2009,10 +2017,13 @@ private:
         auto apply=[&](std::size_t track) {
             if(plugins->hasInstrument(track)) {
                 if(controller==128) plugins->pitchWheel(track,midiChannel,value);
+                else if(controller==129) plugins->channelPressure(track,midiChannel,value);   // MIDI-08
                 else plugins->controller(track,midiChannel,controller,value);
             } else if(instrumentModes[track]==0) {
                 if(controller==128) trackSynths[track].setPitchWheel(channel+65,value);
                 else if(controller==1) trackSynths[track].setModulation(channel+65,value);
+                else if(controller==129) trackSynths[track].setPressure(channel+65,value);   // MIDI-08
+                else if(controller==74) trackSynths[track].setSlide(channel+65,value);
             }
         };
         if(monitorTrack>=0) {apply(static_cast<std::size_t>(monitorTrack));return;}
@@ -2020,18 +2031,23 @@ private:
         if(currentLiveRackChannel>=0) {
             if(midiChannel<1||midiChannel>16) return;
             if(controller==128) plugins->liveRack(currentLiveRackChannel,juce::MidiMessage::pitchWheel(midiChannel,std::clamp(value,0,16383)));
+            else if(controller==129) plugins->liveRack(currentLiveRackChannel,juce::MidiMessage::channelPressureChange(midiChannel,std::clamp(value,0,127)));
             else if(controller>=0&&controller<128&&value>=0&&value<128) plugins->liveRack(currentLiveRackChannel,juce::MidiMessage::controllerEvent(midiChannel,controller,value));
             return;
         }
         if(controller==128) synth.setPitchWheel(channel+9,value);
         else if(controller==1) synth.setModulation(channel+9,value);
+        else if(controller==129) synth.setPressure(channel+9,value);   // MIDI-08
+        else if(controller==74) synth.setSlide(channel+9,value);
     }
     void resetMidiControllers() noexcept {
         for(int channel=0;channel<16;++channel) {
             synth.setPitchWheel(channel+9,8192); synth.setModulation(channel+9,0);
+            synth.setPressure(channel+9,0); synth.setSlide(channel+9,64);   // MIDI-08
             for(std::size_t track=0;track<sessionTracks;++track) {
                 trackSynths[track].setPitchWheel(channel+65,8192);
                 trackSynths[track].setModulation(channel+65,0);
+                trackSynths[track].setPressure(channel+65,0); trackSynths[track].setSlide(channel+65,64);
                 if(plugins->hasInstrument(track)) {
                     plugins->pitchWheel(track,channel+1,8192);
                     plugins->controller(track,channel+1,1,0);

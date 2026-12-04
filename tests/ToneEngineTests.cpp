@@ -940,7 +940,33 @@ static void lateNoteSlotTests() {
 #include "StereoMeterTests.h"
 #include "MasterCompareTests.h"
 #include "SessionAudioLoopEngineTests.h"
+// MIDI-08: with MPE on, a live MIDI note's channel pressure and slide reach the built-in synth; with it off they don't.
+static void mpeLiveTests() {
+    const auto level = [](bool mpe, int pressure) {
+        OfflineEngine offline; auto& e = offline.engine;
+        e.mpeMode.store(mpe);
+        const auto device = e.midi.beginSession();
+        e.midi.push(device, 0x91, 60, 100); e.midi.push(device, 0xd1, pressure, 0);
+        offline.render(4800);
+        const double energy = offline.render(4800);
+        e.midi.push(device, 0x81, 60, 0); offline.settledEnergy();
+        return energy;
+    };
+    const double soft = level(true, 0), hard = level(true, 127);
+    require(soft > 0 && soft < 0.2 * hard, "MPE pressure from a MIDI device sets the live note's level");
+    require(std::abs(level(false, 0) / level(false, 127) - 1.0) < 1e-9, "without MPE, pressure leaves live notes alone");
+    OfflineEngine offline; auto& e = offline.engine; e.mpeMode.store(true);
+    const auto device = e.midi.beginSession();
+    e.midi.push(device, 0x92, 64, 100); e.midi.push(device, 0xd2, 90, 0); e.midi.push(device, 0xb2, 74, 120); e.midi.push(device, 0xe2, 0, 100);
+    offline.render(512);
+    allocationCount = 0; offline.render(4800);
+    require(allocationCount == 0, "MPE expression on live notes does not allocate");
+    e.midi.requestReset();
+    require(offline.settledEnergy() == 0, "a reset releases the MPE note");
+}
+
 int main() {
+    mpeLiveTests();
     lateNoteSlotTests();
     liveLoudnessTests();
     spectrumTests();

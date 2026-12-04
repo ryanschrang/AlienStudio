@@ -352,6 +352,9 @@ public:
             chosen->addFade = patch.addFade > 0 ? std::exp(-1.0 / (patch.addFade * sampleRate)) : 1.0;
         }
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
+        chosen->cutoff = patch.cutoff;   // MIDI-08: slide moves the filter from here
+        if (channel >= 0 && channel < static_cast<int>(pressure.size()))
+            chosen->pressureGain = mpe ? 0.3 + 0.7 * pressure[static_cast<std::size_t>(channel)] : 1.0;
         chosen->envelope.start(patch, sampleRate);
     }
     void noteOff(int note, int channel = 0) noexcept {
@@ -366,14 +369,30 @@ public:
         if (channel >= 0 && channel < static_cast<int>(modulation.size()))
             modulation[static_cast<std::size_t>(channel)] = std::clamp(value, 0, 127) / 127.0;
     }
+    // MIDI-08 MPE: an MPE controller plays each note on a channel of its own, so the channel's pitch bend, pressure
+    // and slide (CC 74) belong to that note. While on, the bend range is 48 semitones instead of 2, pressure sets the
+    // note's level (from 0.3 at no pressure to its full velocity at full pressure) and slide moves its filter up to
+    // two octaves either way. While off, pressure and slide are ignored. Set before each block; cheap to repeat.
+    void setMpe(bool on) noexcept { mpe = on; }
+    bool mpeEnabled() const noexcept { return mpe; }
+    void setPressure(int channel, int value) noexcept {
+        if (channel >= 0 && channel < static_cast<int>(pressure.size()))
+            pressure[static_cast<std::size_t>(channel)] = std::clamp(value, 0, 127) / 127.0;
+    }
+    void setSlide(int channel, int value) noexcept {
+        if (channel >= 0 && channel < static_cast<int>(slide.size()))
+            slide[static_cast<std::size_t>(channel)] = std::clamp((std::clamp(value, 0, 127) - 64) / 63.0, -1.0, 1.0);
+    }
     void allSoundOff() noexcept {
         voices = {}; span = 0; age = 0; pitchSemitones.fill(0.0); modulation.fill(0.0); modulationPhase=0.0;
+        pressure.fill(0.0); slide.fill(0.0);   // MIDI-08
     }
     void allSoundOff(int channel) noexcept {
         for (auto& v : voices) if (v.channel == channel) v = {};
         if(channel>=0&&channel<static_cast<int>(pitchSemitones.size())) {
             pitchSemitones[static_cast<std::size_t>(channel)]=0.0;
             modulation[static_cast<std::size_t>(channel)]=0.0;
+            pressure[static_cast<std::size_t>(channel)]=0.0; slide[static_cast<std::size_t>(channel)]=0.0;   // MIDI-08
         }
     }
     std::size_t activeVoices() const noexcept {
@@ -396,7 +415,17 @@ public:
             double increment = v.increment;
             if (pitchSemitones[index] != 0.0 || modulation[index] != 0.0) {
                 const double vibrato=modulation[index]*0.25*std::sin(6.283185307179586*modulationPhase);
-                increment=std::min(0.45,v.increment*std::exp2((pitchSemitones[index]+vibrato)/12.0));
+                const double bend = mpe ? pitchSemitones[index] * 24.0 : pitchSemitones[index];   // MIDI-08: 48 instead of 2
+                increment=std::min(0.45,v.increment*std::exp2((bend+vibrato)/12.0));
+            }
+            // MIDI-08: this note's pressure and slide while MPE is on; plain level and filter while it is off.
+            const double pressureTarget = mpe ? 0.3 + 0.7 * pressure[index] : 1.0;
+            v.pressureGain += 0.005 * (pressureTarget - v.pressureGain);
+            const double slideNow = mpe ? slide[index] : 0.0;
+            if (slideNow != v.slideApplied) {
+                v.slideApplied = slideNow;
+                const double hz = std::min(v.cutoff * std::exp2(2.0 * slideNow), sampleRate * 0.45);
+                v.filterCoefficient = 1.0 - std::exp(-6.283185307179586 * hz / sampleRate);
             }
             double value = std::sin(6.283185307179586 * v.phase);
             if (v.waveform == Waveform::fm) {   // INST-04: the modulator follows the note's pitch, bends included
@@ -423,7 +452,7 @@ public:
             v.filtered += v.filterCoefficient * (value - v.filtered);
             // Avoid denormal tails without changing global floating point state.
             if (std::abs(v.filtered) < 1e-20) v.filtered = 0;
-            sum += v.filtered * v.envelope.next() * v.velocity;
+            sum += v.filtered * v.envelope.next() * v.velocity * v.pressureGain;
         }
         while (span > 0 && !voices[span - 1].active()) --span;
         advanceModulation();
@@ -534,6 +563,7 @@ private:
         // resonators are tuned to.
         std::array<float, modal::modes> modeY1{}, modeY2{}, modeR{}, modeC1{}, modeC2{}, modeGain{};
         double modeIncrement{}; int material{}, strikeLeft{}, strikeLength{1};
+        double cutoff{1000}, pressureGain{1.0}, slideApplied{};   // MIDI-08 MPE
         // INST-06: the drum's body and noise levels and fades, the sweep, the filter, the hat's six phases and the age.
         double drumScale{1.0}, drumPhase{}, drumBody{}, drumNoise{}, drumBodyAmp{}, drumNoiseAmp{}, drumBodyFade{}, drumNoiseFade{},
             drumSweep{}, drumSweepFade{}, drumFilterF{}, drumLow{}, drumBand{};
@@ -549,6 +579,7 @@ private:
     // of its notes a synth of its own, so there `span` is 1 and a sample visits one voice instead of 16, twice.
     std::size_t span{};
     std::array<double,128> pitchSemitones{},modulation{};
+    std::array<double,128> pressure{}, slide{}; bool mpe{};   // MIDI-08
     double sampleRate{44100},modulationPhase{}; std::uint64_t age{}; Patch patch{presets[0]};
     const TuningTable* tuning{};   // MIDI-09
 };

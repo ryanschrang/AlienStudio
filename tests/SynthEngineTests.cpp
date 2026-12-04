@@ -206,6 +206,54 @@ static void modalTests() {
     std::cout << "PASS: struck modal synth" << std::endl;
 }
 
+// MIDI-08 MPE: with MPE on, a channel's bend spans 48 semitones and its pressure and slide shape that channel's notes
+// only; with MPE off, bend spans 2 semitones and pressure and slide change nothing.
+static void mpeTests() {
+    using namespace alien;
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const Patch plain{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0};
+    const auto rms = [](const std::vector<float>& x) { double e = 0; for (const float v : x) e += v * v; return std::sqrt(e / static_cast<double>(x.size())); };
+    const auto played = [&](bool mpe, const Patch& p, auto&& shape) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.setMpe(mpe);
+        synth.noteOn(57, 1.0f, 2); shape(synth); render(synth, 4800); return render(synth, 9600);
+    };
+    // Bend: full up is 48 semitones (four octaves) with MPE on, 2 with it off.
+    const auto wide = played(true, plain, [](SynthEngine& s) { s.setPitchWheel(2, 16383); });
+    const auto narrow = played(false, plain, [](SynthEngine& s) { s.setPitchWheel(2, 16383); });
+    const double up48 = a * std::exp2(48.0 * 8191.0 / 8192.0 / 12.0), up2 = a * std::exp2(2.0 * 8191.0 / 8192.0 / 12.0);
+    require(levelAt(wide, up48, rate) > 20.0 * levelAt(wide, up2, rate) && levelAt(narrow, up2, rate) > 20.0 * levelAt(narrow, up48, rate),
+            "MPE bends 48 semitones; without it, 2");
+    // Pressure: none plays at 0.3 of full pressure with MPE on, and changes nothing with it off.
+    const auto none = played(true, plain, [](SynthEngine& s) { s.setPressure(2, 0); });
+    const auto full = played(true, plain, [](SynthEngine& s) { s.setPressure(2, 127); });
+    require(std::abs(rms(none) / rms(full) - 0.3) < 0.02, "MPE pressure sets the note's level");
+    const auto ignored = played(false, plain, [](SynthEngine& s) { s.setPressure(2, 0); });
+    const auto reference = played(false, plain, [](SynthEngine&) {});
+    require(ignored == reference, "pressure changes nothing with MPE off");
+    // Pressure belongs to its own channel: another channel's pressure leaves this note alone.
+    const auto other = played(true, plain, [](SynthEngine& s) { s.setPressure(2, 127); s.setPressure(3, 0); });
+    require(std::abs(rms(other) / rms(full) - 1.0) < 0.01, "another channel's pressure does not touch this note");
+    // Slide: CC 74 up opens the filter (a brighter saw), down closes it; off, it changes nothing.
+    const Patch saw{Waveform::saw, 0.001, 0.01, 1.0, 0.05, 1000.0};
+    const auto bright = played(true, saw, [](SynthEngine& s) { s.setSlide(2, 127); });
+    const auto centre = played(true, saw, [](SynthEngine& s) { s.setSlide(2, 64); });
+    const auto dark = played(true, saw, [](SynthEngine& s) { s.setSlide(2, 0); });
+    const auto upper = [&](const std::vector<float>& x) { return levelAt(x, 10 * a, rate) / levelAt(x, a, rate); };
+    require(upper(bright) > 2.0 * upper(centre) && upper(dark) < 0.5 * upper(centre), "MPE slide moves the filter");
+    require(played(false, saw, [](SynthEngine& s) { s.setSlide(2, 127); }) == played(false, saw, [](SynthEngine&) {}),
+            "slide changes nothing with MPE off");
+    // The default (MPE off, no pressure or slide) is the plain synth exactly, and panic clears pressure and slide.
+    {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(plain); synth.setMpe(true);
+        synth.setPressure(2, 127); synth.allSoundOff(); synth.noteOn(57, 1.0f, 2); render(synth, 4800);
+        require(std::abs(rms(render(synth, 9600)) / rms(none) - 1.0) < 0.02, "panic clears pressure");
+        const auto before = allocations;
+        synth.setPressure(2, 64); synth.setSlide(2, 100); synth.setPitchWheel(2, 12000); energy(synth, 4800);
+        require(allocations == before, "MPE expression does not allocate");
+    }
+    std::cout << "PASS: MPE expression" << std::endl;
+}
+
 // INST-06: one-shot drums. The kick's pitch falls to its tune and follows the note; bodies fade by themselves; hats are
 // bright, the clap comes in three bursts, a hit repeats exactly, and a finished hit frees its voice while still held.
 static void drumTests() {
@@ -318,6 +366,7 @@ static void additiveTests() {
 
 int main() {
     using namespace alien;
+    mpeTests();
     additiveTests();
     fmTests();
     wavetableTests();
