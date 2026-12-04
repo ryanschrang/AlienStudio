@@ -320,7 +320,8 @@ public:
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
                          granularDensity = granularBase + 300, granularSpray = granularBase + 400, granularPreset = granularBase + 500;
     static constexpr int cmdResetGranular = granularBase + 1, cmdGrainFromMeasurement = granularBase + 2,
-                         cmdCustomGrainPosition = granularBase + 3, cmdCustomGrainLength = granularBase + 4;
+                         cmdCustomGrainPosition = granularBase + 3, cmdCustomGrainLength = granularBase + 4,
+                         cmdCustomGrainDensity = granularBase + 5, cmdCustomGrainSpray = granularBase + 6;
     static constexpr std::array<float, 11> granularPositions{0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f};
     static constexpr std::array<float, 7> granularLengths{rack::Granular::minGrainMs, 20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
     static constexpr std::array<float, 7> granularDensities{rack::Granular::minDensity, 5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
@@ -420,7 +421,11 @@ public:
             length.addSeparator();
             length.addItem(cmdCustomGrainLength, "Custom length (" + juce::String(g.grainMs, 3) + " ms)...", canGrain);
             grains.addSubMenu("Grain length", length, canGrain);
+            density.addSeparator();
+            density.addItem(cmdCustomGrainDensity, "Custom density (" + juce::String(g.density, 3) + " per second)...", canGrain);
             grains.addSubMenu("Grains a second", density, canGrain);
+            spray.addSeparator();
+            spray.addItem(cmdCustomGrainSpray, "Custom spray (" + juce::String(g.spray * 100.0, 3) + "%)...", canGrain);
             grains.addSubMenu("Spray", spray, canGrain);
             menu.addSubMenu("Granular", grains, canGrain, nullptr, g.on);
             // Resynthesis (T2-01): the sample's pitch and harmonics, measured at a position, played as sine waves.
@@ -623,9 +628,12 @@ public:
             const auto& channel = project().channels[index];
             if (!project().info[index].isFile() || channel.isInstrument()) return;
             auto g = channel.granular;
-            if (id == cmdCustomGrainPosition || id == cmdCustomGrainLength) {
-                askForSampleValue(row, id == cmdCustomGrainLength ? SampleValue::grainLength : SampleValue::grainPosition);
-                return;
+            switch (id) {
+                case cmdCustomGrainPosition: askForSampleValue(row, SampleValue::grainPosition); return;
+                case cmdCustomGrainLength: askForSampleValue(row, SampleValue::grainLength); return;
+                case cmdCustomGrainDensity: askForSampleValue(row, SampleValue::grainDensity); return;
+                case cmdCustomGrainSpray: askForSampleValue(row, SampleValue::grainSpray); return;
+                default: break;
             }
             if (id == cmdResetGranular) {
                 rack::Granular defaults;
@@ -843,7 +851,7 @@ public:
         });
     }
 
-    enum class SampleValue { grainPosition, grainLength, resynthesisPosition };
+    enum class SampleValue { grainPosition, grainLength, grainDensity, grainSpray, resynthesisPosition };
 
     void askForSampleValue(int row, SampleValue setting) {
         const auto& document = controller.document();
@@ -853,15 +861,38 @@ public:
         const auto& channel = project().channels[index];
         if (!expected.isFile() || channel.isInstrument()) return;
         const bool measure = setting == SampleValue::resynthesisPosition;
-        const bool length = setting == SampleValue::grainLength;
+        auto grainField = &rack::Granular::position;
+        double scale = 100.0, minimum = 0.0, maximum = 100.0;
+        juce::String unit = " percent";
+        juce::String label = measure ? "Resynthesis position" : "Grain position";
+        switch (setting) {
+            case SampleValue::grainLength:
+                grainField = &rack::Granular::grainMs;
+                scale = 1.0;
+                minimum = rack::Granular::minGrainMs;
+                maximum = rack::Granular::maxGrainMs;
+                unit = " ms";
+                label = "Grain length";
+                break;
+            case SampleValue::grainDensity:
+                grainField = &rack::Granular::density;
+                scale = 1.0;
+                minimum = rack::Granular::minDensity;
+                maximum = rack::Granular::maxDensity;
+                unit = " grains per second";
+                label = "Grain density";
+                break;
+            case SampleValue::grainSpray:
+                grainField = &rack::Granular::spray;
+                label = "Grain spray";
+                break;
+            case SampleValue::grainPosition:
+            case SampleValue::resynthesisPosition:
+                break;
+        }
         const auto previousMeasurement = channel.resynthesis;
-        const auto grainField = length ? &rack::Granular::grainMs : &rack::Granular::position;
         const auto current = measure && previousMeasurement.measured() ? previousMeasurement.position() : channel.granular.*grainField;
-        const double scale = length ? 1.0 : 100.0;
-        const double minimum = length ? rack::Granular::minGrainMs : 0.0;
-        const double maximum = length ? rack::Granular::maxGrainMs : 100.0;
-        const juce::String range = juce::String(minimum, 0) + " to " + juce::String(maximum, 0) + (length ? " ms" : " percent");
-        const juce::String label = length ? "Grain length" : measure ? "Resynthesis position" : "Grain position";
+        const juce::String range = juce::String(minimum, 0) + " to " + juce::String(maximum, 0) + unit;
         const juce::String initialText(current * scale, 4);
         juce::Component::SafePointer<ChannelRackGrid> safe(this);
         askForName(label + " (" + range + ")", initialText,
