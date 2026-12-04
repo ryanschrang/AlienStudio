@@ -1389,6 +1389,7 @@ static void transientHistoryTests() {
 #include "VelocityRampEditorTests.h"
 #include "PitchMirrorEditorTests.h"
 #include "DoubleEditorTests.h"
+#include "StretchEditorTests.h"
 
 
 int main() {
@@ -1404,6 +1405,7 @@ int main() {
     velocityRampEditorTests();
     pitchMirrorEditorTests();
     doubleEditorTests();
+    stretchEditorTests();
     drumTransientControllerTests();
     drumSliceBoundaryTests();
     drumSliceControllerTests();
