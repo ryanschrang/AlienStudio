@@ -1943,6 +1943,18 @@ static void zoneEditorChecks() {
         grid.runChannelCommand(1, ChannelRackGrid::cmdCustomGrainPosition);
         enterPosition("12.5.1");
         require(granular() == beforePreset && c.canRedo(), "invalid syntax preserves settings and Redo");
+        const auto lengthMenu = entries(grid.channelMenu(1));
+        const auto* customLength = entry(lengthMenu, ChannelRackGrid::cmdCustomGrainLength);
+        require(customLength && customLength->enabled, "the grain length menu offers custom entry");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdCustomGrainLength);
+        enterPosition("125.5");
+        auto expectedLength = beforePreset;
+        expectedLength.grainMs = 125.5f;
+        require(granular() == expectedLength && c.undoLabel() == "Set grain length", "decimal entry sets the exact grain length");
+        require(c.undo() && granular() == beforePreset, "one Undo restores the previous grain length");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdCustomGrainLength);
+        enterPosition("500.1");
+        require(granular() == beforePreset && c.canRedo(), "an out-of-range grain length preserves settings and Redo");
         grid.nameRequester = nullptr;
         const int softCloud = ChannelRackGrid::granularPreset + 1;
         const auto presetItems = entries(grid.channelMenu(1));
