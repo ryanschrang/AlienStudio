@@ -104,4 +104,19 @@ static void chordViewChecks() {
     require(rig.controller.undo(), "undo the test chord edit");
     require(rig.controller.undo() && alien::sameContent(beforeCreate, rig.controller.document()),
         "one Undo removes the chord and preserves the clips");
+    require(alien::test::run(rig.controller, {
+        alien::command::AddSongChord{bar, 2 * bar, 0, alien::ChordType::major},
+        alien::command::AddSongChord{3 * bar, 4 * bar, 0, alien::ChordType::major}}),
+        "prepare populated and empty chord ranges");
+    rig.view.refresh();
+    canvas.setSelection({rig.id.a});
+    const auto undoLabel = rig.controller.undoLabel();
+    rig.rightClick(at(bar + bar / 2)); choose("Select clips in chord");
+    require(rig.selectionIs({rig.id.b, rig.id.au}) && rig.controller.undoLabel() == undoLabel,
+        "chord selection includes crossing clips, excludes touching clips and preserves Undo history");
+    rig.rightClick(at(3 * bar + bar / 2));
+    const auto items = rig.menu.items();
+    const auto select = std::find_if(items.begin(), items.end(),
+        [](const auto& item) { return item.text == "Select clips in chord"; });
+    require(select != items.end() && !select->enabled, "empty chord range disables clip selection");
 }

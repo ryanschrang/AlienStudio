@@ -465,6 +465,13 @@ public:
     // ---- selection, cursor, focus -------------------------------------------------------------------------------------------
     const timeline::Ids& selection() const noexcept { return selected; }
     bool isSelected(std::uint32_t id) const noexcept { return timeline::contains(selected, id); }
+    timeline::Ids clipsOverlapping(std::int64_t start, std::int64_t end) const {
+        timeline::Ids ids;
+        for (const auto& clip : committed().regions)
+            if (clip.start < end && clip.end() > start) ids.push_back(clip.id);
+        return ids;
+    }
+
     std::pair<std::int64_t, std::int64_t> selectionRange() const {
         auto first = committed().length();
         std::int64_t last = 0;
@@ -2026,7 +2033,7 @@ private:
                 else if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
             });
         } else if (hit.zone == Zone::chordStrip) {
-            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
+            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, selectChordClips, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
             const auto splitAt = cursor;
             const auto* found = committed().findChord(hit.chord);
@@ -2064,6 +2071,8 @@ private:
                              splitAt - expected.start >= timeline::ticksPerStep
                                  && expected.end - splitAt >= timeline::ticksPerStep);
                 menu.addItem(joinChord, "Join with next matching chord", adjacent.id != 0);
+                menu.addItem(selectChordClips, "Select clips in chord",
+                             !clipsOverlapping(expected.start, expected.end).empty());
                 menu.addItem(fitChordToClips, "Fit chord to selected clips",
                              selectedRange.first < selectedRange.second
                                  && selectedRange != std::pair{expected.start, expected.end});
@@ -2104,6 +2113,10 @@ private:
                     if (!result.ok) say(result.error);
                     else if (result.changed) afterEdit();
                 }
+                else if (id == selectChordClips) {
+                    const auto ids = clipsOverlapping(expected.start, expected.end);
+                    if (!ids.empty()) setSelection(ids);
+                }
                 else if (id == fitChordToClips) {
                     if (selectedRange.first >= selectedRange.second || selectionRange() != selectedRange) return;
                     next.start = selectedRange.first;
@@ -2137,9 +2150,6 @@ private:
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
             const auto expected = found ? *found : timeline::Section{};
-            const auto overlapsSection = [start = expected.start, end = expected.end](const timeline::Region& clip) {
-                return clip.start < end && clip.end() > start;
-            };
             const auto start = committed().loopStart, end = committed().loopEnd;
             juce::PopupMenu menu, colours, destinations;
             std::vector<TrackId> tracks;
@@ -2160,8 +2170,8 @@ private:
                 menu.addItem(zoomSection, "Zoom to section");
                 menu.addItem(splitSection, "Split section at play position",
                              target - found->start >= timeline::ticksPerStep && found->end - target >= timeline::ticksPerStep);
-                const auto& regions = committed().regions;
-                menu.addItem(selectClips, "Select clips in section", std::any_of(regions.begin(), regions.end(), overlapsSection));
+                menu.addItem(selectClips, "Select clips in section",
+                             !clipsOverlapping(expected.start, expected.end).empty());
                 menu.addItem(rename, "Rename section..."); menu.addItem(resize, "Use current loop as section range");
                 menu.addItem(fitSectionToClips, "Fit section to selected clips",
                              selectedRange.first < selectedRange.second
@@ -2189,7 +2199,7 @@ private:
                 menu.addSubMenu("Create octave bass MIDI on", styledDestinations(octaveBassBase), !chords.empty());
                 menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase), !chords.empty());
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, overlapsSection, selectedRange,
+            launch(std::move(menu), area, [this, scope, expected, start, end, target, chords, neighbours, selectedRange,
                                                 tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
@@ -2217,9 +2227,7 @@ private:
                     else if (result.changed) afterEdit();
                 }
                 else if (id == selectClips) {
-                    timeline::Ids ids;
-                    for (const auto& clip : committed().regions)
-                        if (overlapsSection(clip)) ids.push_back(clip.id);
+                    const auto ids = clipsOverlapping(expected.start, expected.end);
                     if (!ids.empty()) setSelection(ids);
                 }
                 else if (id == loop) loopSection(expected, scope);
