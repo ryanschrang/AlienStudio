@@ -150,7 +150,7 @@ static void wavetableTests() {
 // INST-05: struck modal models ring at their bodies' mode ratios, decay by themselves, and brighten with a harder strike.
 static void modalTests() {
     using namespace alien;
-    require(presetCount == 22 && std::string(presetNames[18]) == "Marimba" && std::string(presetNames[21]) == "Hand Drum"
+    require(presetCount >= 22 && std::string(presetNames[18]) == "Marimba" && std::string(presetNames[21]) == "Hand Drum"
             && presets[18].waveform == Waveform::modal && presets[17].waveform == Waveform::wavetable,
             "the struck presets come after the wavetable ones, which keep their places");
     const double rate = 48000.0, a = 220.0;   // note 57
@@ -195,7 +195,7 @@ static void modalTests() {
     SynthEngine clamp; clamp.prepare(rate);
     Patch wild = patch(99, std::numeric_limits<double>::quiet_NaN(), -4.0);
     clamp.setPatch(wild); clamp.noteOn(60, 1.0f); render(clamp, 4800);
-    for (int preset = 18; preset < presetCount; ++preset) {
+    for (int preset = 18; preset < 22; ++preset) {
         SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
         const auto before = allocations;
         synth.noteOn(36, 0.8f); synth.noteOn(55, 0.8f); synth.noteOn(64, 1.0f); synth.noteOn(127, 1.0f);
@@ -206,11 +206,68 @@ static void modalTests() {
     std::cout << "PASS: struck modal synth" << std::endl;
 }
 
+// INST-06: one-shot drums. The kick's pitch falls to its tune and follows the note; bodies fade by themselves; hats are
+// bright, the clap comes in three bursts, a hit repeats exactly, and a finished hit frees its voice while still held.
+static void drumTests() {
+    using namespace alien;
+    require(presetCount == 28 && std::string(presetNames[22]) == "Drum Kick" && std::string(presetNames[27]) == "Drum Tom"
+            && presets[22].waveform == Waveform::drum && presets[21].waveform == Waveform::modal,
+            "the drum presets come after the struck ones, which keep their places");
+    const double rate = 48000.0;
+    const auto hit = [&](int preset, int note, float velocity, double from, double to) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]); synth.noteOn(note, velocity);
+        const int skip = static_cast<int>(from * rate);
+        render(synth, skip); return render(synth, static_cast<int>((to - from) * rate));
+    };
+    // Sign changes per second / 2: a frequency estimate for one strong tone.
+    const auto crossings = [&](const std::vector<float>& x) {
+        int n = 0; for (std::size_t i = 1; i < x.size(); ++i) if ((x[i - 1] < 0) != (x[i] < 0)) ++n;
+        return n * rate / (2.0 * static_cast<double>(x.size()));
+    };
+    const auto rms = [](const std::vector<float>& x) { double e = 0; for (const float v : x) e += v * v; return std::sqrt(e / static_cast<double>(x.size())); };
+    constexpr int kick = 22, snare = 23, closedHat = 24, clap = 26;
+    const double settled = crossings(hit(kick, 60, 1.0f, 0.15, 0.25));
+    require(settled > 45 && settled < 58, "the kick settles at its 50 Hz tune at note 60");
+    require(crossings(hit(kick, 60, 1.0f, 0.0, 0.01)) > 2.5 * settled, "the kick starts well above its tune and falls");
+    const double octave = crossings(hit(kick, 72, 1.0f, 0.15, 0.25));
+    require(octave > 90 && octave < 118, "an octave up plays the kick an octave higher");
+    require(crossings(hit(kick, 60, 1.0f, 0.0, 0.01)) > 1.3 * crossings(hit(kick, 60, 0.2f, 0.0, 0.01)), "a harder hit starts higher");
+    const double fall = rms(hit(kick, 60, 1.0f, 0.50, 0.55)) / rms(hit(kick, 60, 1.0f, 0.15, 0.20));
+    require(fall > 0.30 && fall < 0.44, "the kick's body falls to 1/e over its decay while held");
+    require(crossings(hit(closedHat, 60, 1.0f, 0.0, 0.03)) > 3000 && crossings(hit(kick, 60, 1.0f, 0.1, 0.2)) < 200, "hats are bright, kicks are not");
+    const auto clapped = hit(clap, 60, 1.0f, 0.0, 0.03);
+    const auto window = [&](double from, double to) {
+        return rms(std::vector<float>(clapped.begin() + static_cast<long>(from * rate), clapped.begin() + static_cast<long>(to * rate)));
+    };
+    require(window(0.010, 0.012) > 3.0 * window(0.0075, 0.0095) && window(0.020, 0.022) > 3.0 * window(0.0175, 0.0195),
+            "the clap comes in bursts 10 ms apart");
+    require(hit(snare, 62, 0.8f, 0.0, 0.1) == hit(snare, 62, 0.8f, 0.0, 0.1), "a hit sounds the same every time");
+    {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[closedHat]); synth.noteOn(60, 1.0f);
+        render(synth, static_cast<int>(0.6 * rate));
+        require(synth.activeVoices() == 0 && synth.silent(), "a finished hit frees its voice while the note is held");
+    }
+    SynthEngine clamp; clamp.prepare(rate);
+    Patch wild{Waveform::drum, 0.001, 0.01, 1.0, 0.05, 20000.0};
+    wild.drumKind = 42; wild.drumTune = std::numeric_limits<double>::quiet_NaN(); wild.drumDecay = -1; wild.drumPunch = 99; wild.drumColor = 1e9;
+    clamp.setPatch(wild); clamp.noteOn(60, 1.0f); render(clamp, 4800);
+    for (int preset = 22; preset < presetCount; ++preset) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
+        const auto before = allocations;
+        synth.noteOn(36, 0.8f); synth.noteOn(60, 1.0f); synth.noteOn(84, 1.0f); synth.noteOn(127, 1.0f);
+        synth.setPitchWheel(0, 12000); synth.setModulation(0, 127);
+        const double e = energy(synth, 24000);
+        require(allocations == before && e > 0.01, "the drum presets sound, bent and with vibrato, without allocating");
+    }
+    std::cout << "PASS: drum synth" << std::endl;
+}
+
 int main() {
     using namespace alien;
     fmTests();
     wavetableTests();
     modalTests();
+    drumTests();
     StepClock clock;
     int stepCount = 0;
     for (int sample = 0; sample < 480000; ++sample) {
@@ -280,7 +337,9 @@ int main() {
         synth.allSoundOff(); synth.noteOn(69, 1);
         const double loud = energy(synth, 4096);
         // FM (INST-04) and struck (INST-05) presets also get brighter with velocity, so only their loudness is checked.
-        if (patch.waveform == Waveform::fm || patch.waveform == Waveform::modal) require(quiet > 0 && loud > 2 * quiet, "velocity makes FM and struck notes louder");
+        // Drums (INST-06) also start higher with velocity.
+        if (patch.waveform == Waveform::fm || patch.waveform == Waveform::modal || patch.waveform == Waveform::drum)
+            require(quiet > 0 && loud > 2 * quiet, "velocity makes FM, struck and drum notes louder");
         else require(quiet > 0 && std::abs(loud / quiet - 4) < 1e-5, "velocity scales amplitude");
         // Wait out this preset's release time (plus margin) before checking silence.
         synth.noteOn(69, 0); energy(synth, static_cast<int>(std::ceil((patch.release + 0.1) * 48000.0)));
