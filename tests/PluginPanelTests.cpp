@@ -252,6 +252,18 @@ static void layerPanelTests() {
             panel.spectrumView().setAverages(mix, reference);
             check(panel.spectrumView().mixAverageShown().db == mix.db && panel.spectrumView().referenceAverageShown().db == reference.db,
                   "the spectrum keeps the mix and reference averages to draw");
+            int spectrumResets = 0;
+            auto& spectrumView = panel.spectrumView();
+            spectrumView.onResetMixAverage = [&] { ++spectrumResets; };
+            auto* resetMix = button(spectrumView, "Reset mix average");
+            check(resetMix != nullptr && resetMix->isVisible() && !resetMix->getBounds().isEmpty(),
+                  "the Master spectrum offers a mix average reset");
+            spectrumView.setSpectrum(mix);
+            if (resetMix != nullptr) resetMix->onClick();
+            check(spectrumResets == 1 && resets == 0 && spectrumView.mixAverageShown().db.empty()
+                  && spectrumView.referenceAverageShown().db == reference.db && spectrumView.displayed().db == mix.db,
+                  "reset clears only the mix average and requests a fresh measurement");
+            spectrumView.onResetMixAverage = {};
         }
         panel.setStereo({});
         check(panel.stereoText() == "Stereo   correlation --   width --   balance --", "a silent Master shows no stereo values: " + panel.stereoText());

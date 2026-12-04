@@ -1332,6 +1332,24 @@ static void sceneMenuCommands() {
         "the direct action disables the follow action");
     require(c.undo() && c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::stop, 7},
         "one Undo restores the configured action and duration");
+    const auto previousFollow = c.document().scenes[0].follow;
+    const auto targetFollow = c.document().scenes[1].follow;
+    open(1);
+    int copy = 0;
+    for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+        if (item.getItem().text == "Copy follow action from previous scene" && item.getItem().isEnabled)
+            copy = item.getItem().itemID;
+    require(copy != 0, "the next scene can copy a configured follow action");
+    choose(copy);
+    require(c.document().scenes[0].follow == previousFollow && c.document().scenes[1].follow == previousFollow,
+        "copy applies the action and duration to the destination scene");
+    require(c.undo() && c.document().scenes[1].follow == targetFollow,
+        "one Undo restores the destination scene's previous settings");
+    open(1);
+    require(alien::command::CommandEngine(c).execute(alien::command::SetSceneFollowAction{0, alien::FollowAction::next, 8}).changed, "change the source while the menu is open");
+    choose(copy);
+    require(c.document().scenes[1].follow == targetFollow, "the menu refuses to copy stale source settings");
+    require(c.undo(), "restore source fixture");
     require(c.undo() && c.undo() && c.document().scenes[0].follow.isDefault(), "each choice is one Undo step");
 }
 
