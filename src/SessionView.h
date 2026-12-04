@@ -986,9 +986,14 @@ private:
     }
 
     void showSceneMenu(int scene) {
-        constexpr int selectScene = 6, disableSceneFollow = 7;
+        constexpr int selectScene = 6, disableSceneFollow = 7, copyPreviousFollow = 8;
         const auto& d = controller.document(); if (scene < 0 || scene >= d.sceneCount()) return;
-        const auto id = d.scenes[static_cast<std::size_t>(scene)].id, scope = d.identityScope;
+        const auto& target = d.scenes[static_cast<std::size_t>(scene)];
+        const auto id = target.id, scope = d.identityScope;
+        const auto* previous = scene > 0 ? &d.scenes[static_cast<std::size_t>(scene - 1)] : nullptr;
+        const auto previousId = previous ? previous->id : 0;
+        const auto previousFollow = previous ? previous->follow : SceneFollow{};
+        const auto targetFollow = target.follow;
         const bool idle = controller.canEditMidiClips();
         juce::PopupMenu menu; menu.addSectionHeader(d.scenes[static_cast<std::size_t>(scene)].name);
         menu.addItem(selectScene, "Select scene without launching", idle && scene != d.selectedScene);
@@ -1009,10 +1014,12 @@ private:
             menu.addSubMenu(followSummary(follow, false), then, idle, nullptr, follow.action != FollowAction::none);
             if (follow.action != FollowAction::none)
                 menu.addItem(disableSceneFollow, "Disable follow action", idle);
+            if (previousFollow.action != FollowAction::none)
+                menu.addItem(copyPreviousFollow, "Copy follow action from previous scene", idle && previousFollow != targetFollow);
         }
         menu.addSeparator(); menu.addItem(5, "Delete scene", idle && scene_edit::refusal(d, {scene_edit::Kind::remove, scene}).isEmpty());
         juce::Component::SafePointer<SessionView> safe(this);
-        std::function<void(int)> done = [safe, scene, id, scope](int result) {
+        std::function<void(int)> done = [safe, scene, id, scope, previousId, previousFollow, targetFollow](int result) {
             if (!safe) return;
             const auto& current = safe->controller.document();
             if (current.identityScope != scope || scene >= current.sceneCount() || current.scenes[static_cast<std::size_t>(scene)].id != id) return;
@@ -1030,6 +1037,13 @@ private:
                 const auto follow = current.scenes[static_cast<std::size_t>(scene)].follow;
                 if (follow.action != FollowAction::none)
                     safe->executeTrackCommand(command::SetSceneFollowAction{scene, FollowAction::none, follow.bars});
+            }
+            else if (result == copyPreviousFollow) {
+                if (scene == 0 || previousFollow.action == FollowAction::none || previousFollow == targetFollow) return;
+                const auto& source = current.scenes[static_cast<std::size_t>(scene - 1)];
+                if (source.id != previousId || source.follow != previousFollow
+                    || current.scenes[static_cast<std::size_t>(scene)].follow != targetFollow) return;
+                safe->executeTrackCommand(command::SetSceneFollowAction{scene, previousFollow.action, previousFollow.bars});
             }
             else if (result >= followActionBase && result < followActionBase + static_cast<int>(followActions.size())) {
                 const auto bars = current.scenes[static_cast<std::size_t>(scene)].follow.bars;
