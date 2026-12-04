@@ -218,7 +218,21 @@ static void duplicateFailureTests() {
         && samePianoRollPattern(full, fullBefore), "full clip rejects duplicate atomically");
 }
 
+// MIDI-08 part 2: copied notes keep their recorded MPE expression.
+static void expressionClipboardTests() {
+    PianoRollPattern source;
+    const auto shaped = source.add(60, 0, 2, .8f);
+    NoteExpression e; e.present = true; e.pressure.fill(90); e.bendCents[7] = 250;
+    require(source.setExpression(shaped, e), "the shape is accepted");
+    PianoRollSelection selected; selected.add(shaped);
+    PianoRollClipboard clipboard; clipboard.copy(source, selected);
+    const auto pasted = clipboard.paste(source, 8);
+    require(pasted.changed() && source.count == 2 && source.valid(), "the note is pasted");
+    require(source.find(pasted.selection.ids[0])->expression == e, "the pasted note keeps the shape");
+}
+
 int main() {
+    expressionClipboardTests();
     copyPasteTests(); exactTickAndVelocityTests(); failureTests(); duplicateTests(); duplicateFailureTests();
     std::cout << "Piano-roll clipboard tests passed\n";
 }

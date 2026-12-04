@@ -72,7 +72,7 @@ inline bool samePianoRollPattern(const PianoRollPattern& a, const PianoRollPatte
         const auto& y = b.notes[i];
         if (x.id != y.id || x.pitch != y.pitch || x.startStep != y.startStep
             || x.lengthSteps != y.lengthSteps || x.velocity != y.velocity
-            || x.probability != y.probability) return false;
+            || x.probability != y.probability || !(x.expression == y.expression)) return false;
     }
     return true;
 }
@@ -253,6 +253,21 @@ inline ProcessingResult processTranspose(PianoRollPattern& pattern, const PianoR
         note.pitch = pitch;
     }
     return commit(pattern, edited, selection);
+}
+
+// MIDI-08 part 2: the selected notes lose their recorded MPE expression and play as ordinary notes.
+inline ProcessingResult processClearExpression(PianoRollPattern& pattern, const PianoRollSelection& selection) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection)) return result(ProcessingStatus::invalidInput, pattern, selection);
+    auto edited = pattern;
+    for (std::size_t i = 0; i < edited.count; ++i)
+        if (selection.contains(edited.notes[i].id)) edited.notes[i].expression = {};
+    return commit(pattern, edited, selection);
+}
+inline bool anyExpression(const PianoRollPattern& pattern, const PianoRollSelection& selection) noexcept {
+    for (std::size_t i = 0; i < std::min(pattern.count, PianoRollPattern::maxNotes); ++i)
+        if (pattern.notes[i].expression.present && selection.contains(pattern.notes[i].id)) return true;
+    return false;
 }
 
 // MIDI-06: move selected notes by whole scale degrees, so a melody stays in key. A note outside the scale keeps its

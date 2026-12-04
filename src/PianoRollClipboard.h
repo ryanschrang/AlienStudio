@@ -44,7 +44,7 @@ public:
             const auto& note = pattern.notes[i];
             const int offset = pattern.toTicks(note.startStep) - first;
             const int length = pattern.toTicks(note.lengthSteps);
-            replacement.notes[replacement.count++] = {note.pitch, offset, length, note.velocity, note.probability};
+            replacement.notes[replacement.count++] = {note.pitch, offset, length, note.velocity, note.probability, note.expression};
             replacement.extentTicks = std::max(replacement.extentTicks, offset + length);
         }
         *this = replacement;
@@ -77,6 +77,7 @@ public:
             // the editor's usual minimum; a clipboard preserves the source
             // value exactly, including valid externally supplied lower values.
             edited.find(id)->velocity = note.velocity;
+            edited.find(id)->expression = note.expression;   // MIDI-08 part 2
         }
         if (!edited.valid()) return {ClipboardStatus::invalidInput};
         pattern = edited;
@@ -85,7 +86,7 @@ public:
     }
 
 private:
-    struct Note { int pitch{}, offsetTicks{}, lengthTicks{}; float velocity{}, probability{1.0f}; };
+    struct Note { int pitch{}, offsetTicks{}, lengthTicks{}; float velocity{}, probability{1.0f}; NoteExpression expression{}; };
     std::array<Note, PianoRollPattern::maxNotes> notes{};
     std::size_t count{};
     int extentTicks{};

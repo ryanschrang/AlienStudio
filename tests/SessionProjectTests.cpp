@@ -643,6 +643,43 @@ static void projectTuningSerializationTests() {
     std::cout << "PASS: project tunings are saved" << std::endl;
 }
 
+// MIDI-08 part 2 (format 56): a note's recorded MPE expression is saved with it; notes without it write nothing new.
+static void noteExpressionSerializationTests() {
+    alien::SessionProjectData source, parsed; juce::String error;
+    alien::PianoRollPattern notes;
+    const auto shaped = notes.add(60, 0, 4, 0.8f);
+    notes.add(64, 4, 4, 0.8f);
+    alien::NoteExpression e; e.present = true;
+    for (int k = 0; k < alien::NoteExpression::points; ++k) {
+        const auto i = static_cast<std::size_t>(k);
+        e.bendCents[i] = static_cast<std::int16_t>(-4800 + k * 1300); e.pressure[i] = static_cast<std::uint8_t>(k * 18); e.slide[i] = static_cast<std::uint8_t>(127 - k * 9);
+    }
+    require(notes.setExpression(shaped, e), "the test shape is accepted");
+    source.clips[0][0].pattern = std::make_shared<const alien::PianoRollPattern>(notes);
+    const auto json = alien::serializeSessionProject(source);
+    require(json.contains("\"expression\"") && json.indexOf("\"expression\"") == json.lastIndexOf("\"expression\""),
+            "only the note with expression writes it");
+    require(alien::parseSessionProject(json, parsed, error), "a project with expression opens");
+    const alien::PianoRollPattern& loaded = parsed.clips[0][0].pattern;
+    require(loaded.count == 2 && loaded.notes[0].expression == e && !loaded.notes[1].expression.present, "the shape round-trips exactly");
+    auto noteObject = [](juce::var& root) {
+        auto* clip = root.getDynamicObject()->getProperty("scenes")[0][0].getDynamicObject();
+        return clip->getProperty("notes")[0].getDynamicObject()->getProperty("expression").getDynamicObject();
+    };
+    for (const auto& edit : {0, 1, 2, 3, 4}) {
+        auto root = juce::JSON::parse(json); auto* x = noteObject(root);
+        require(x != nullptr, "the saved note has an expression object");
+        if (edit == 0) x->setProperty("bendCents", juce::Array<juce::var>{juce::var(0)});
+        if (edit == 1) { auto list = *x->getProperty("pressure").getArray(); list.set(2, 128); x->setProperty("pressure", list); }
+        if (edit == 2) { auto list = *x->getProperty("bendCents").getArray(); list.set(0, -4801); x->setProperty("bendCents", list); }
+        if (edit == 3) { auto list = *x->getProperty("slide").getArray(); list.set(1, juce::var("64")); x->setProperty("slide", list); }
+        if (edit == 4) x->removeProperty("slide");
+        require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error) && error.contains("MPE expression"),
+                "a malformed expression is refused");
+    }
+    std::cout << "PASS: note expression is saved" << std::endl;
+}
+
 #include "SongSectionFormatTests.h"
 #include "SongChordFormatTests.h"
 int main() {
@@ -650,6 +687,7 @@ int main() {
     sectionFormatTests();
     projectScaleSerializationTests();
     projectTuningSerializationTests();
+    noteExpressionSerializationTests();
     drumSliceProjectTests();
     capacityRefusalTests();
     songRowFormatTests();

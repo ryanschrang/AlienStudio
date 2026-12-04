@@ -493,7 +493,23 @@ static void splitTests() {
 #include "PianoRollStretchTests.h"
 #include "PianoRollInKeyTests.h"
 #include "PianoRollScaleStepTests.h"
+// MIDI-08 part 2: Clear MPE expression on the selected notes only.
+static void clearExpressionTests() {
+    PianoRollPattern pattern;
+    const auto a = pattern.add(60, 0, 2), b = pattern.add(62, 2, 2), c = pattern.add(64, 4, 2);
+    NoteExpression e; e.present = true; e.pressure.fill(100);
+    pattern.setExpression(a, e); pattern.setExpression(b, e);
+    PianoRollSelection selected; selected.add(a); selected.add(c);
+    require(anyExpression(pattern, selected), "the selection holds a shaped note");
+    const auto result = processClearExpression(pattern, selected);
+    require(result.changed() && !pattern.find(a)->expression.present && pattern.find(b)->expression == e,
+            "only the selected notes lose their shape");
+    require(!anyExpression(pattern, selected) && processClearExpression(pattern, selected).status == ProcessingStatus::unchanged,
+            "clearing again changes nothing");
+}
+
 int main() {
+    clearExpressionTests();
     connectTests();
     timeWarpTests();
     velocityRampTests();

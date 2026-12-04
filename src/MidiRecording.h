@@ -81,7 +81,9 @@ inline RecordSettings apply(RecordSettings settings, int id) noexcept {
 // One captured note-on/off, positioned inside the loop of the track being
 // recorded. `cycle` counts loop passes since the clip started (it can be -1
 // after latency compensation moves a note before the first downbeat).
-enum class RecordEventKind : std::uint8_t { noteOn, noteOff, end, refused };
+// MIDI-08 part 2: `expression` is a snapshot of one MIDI channel's MPE bend, pressure and slide (sent at most once a
+// block per channel, while live MPE is on); notes keep the snapshots of their channel while they are held.
+enum class RecordEventKind : std::uint8_t { noteOn, noteOff, end, refused, expression };
 struct RecordEvent {
     RecordEventKind kind{RecordEventKind::end};
     std::uint8_t pitch{};
@@ -89,6 +91,9 @@ struct RecordEvent {
     std::int32_t cycle{};
     std::int32_t tick{}; // 0 .. loopTicks-1 (960 ticks per beat)
     std::uint32_t take{}; // which take asked for this event, so a late event of an old take is ignored
+    std::uint8_t channel{};        // MIDI channel 1..16 the note or expression came on; 0 = the computer keyboard
+    std::int16_t bendCents{};      // expression only: -4800..4800
+    std::uint8_t pressure{}, slide{64};
 };
 
 // Single audio-thread producer, single GUI consumer. Never blocks or allocates
@@ -179,7 +184,7 @@ inline RecordPosition recordPosition(std::int64_t cycle, double positionTicks, s
 // end of the loop is cut there; pressing a key that is already down restarts it.
 class RecordingAssembler {
 public:
-    struct Note { int pitch{}; int startTick{}; int lengthTicks{}; float velocity{}; };
+    struct Note { int pitch{}; int startTick{}; int lengthTicks{}; float velocity{}; NoteExpression expression{}; };
     static constexpr int minimumLengthTicks = 24; // about a tenth of a sixteenth note
 
     RecordingAssembler() { reset(PianoRollPattern::defaultLoopSteps); }
@@ -189,17 +194,33 @@ public:
         loopTicks = std::clamp(loopSteps, 1, PianoRollPattern::maxLoopSteps) * PianoRollPattern::ticksPerStep;
         recorded.clear();
         open = {};
+        for (auto& c : channels) c = {};
         overflow = finished = false;
     }
 
     void consume(const RecordEvent& event) {
         const auto absolute = static_cast<std::int64_t>(event.cycle) * loopTicks + event.tick;
         switch (event.kind) {
-        case RecordEventKind::noteOn:
+        case RecordEventKind::noteOn: {
             if (event.pitch > 127) return;
             close(event.pitch, absolute);
-            open[event.pitch] = {true, absolute, event.velocity};
+            auto& held = open[event.pitch];
+            held.down = true; held.start = absolute; held.velocity = event.velocity;
+            held.channel = event.channel <= 16 ? event.channel : 0;
+            held.shape.clear();
+            if (const auto& c = channels[held.channel]; held.channel > 0 && c.seen)
+                held.shape.push_back({absolute, c.bendCents, c.pressure, c.slide});
             break;
+        }
+        case RecordEventKind::expression: {
+            if (event.channel < 1 || event.channel > 16) return;
+            auto& c = channels[event.channel];
+            c.seen = true; c.bendCents = event.bendCents; c.pressure = event.pressure; c.slide = event.slide;
+            for (auto& held : open)
+                if (held.down && held.channel == event.channel && held.shape.size() < maxShapeSamples)
+                    held.shape.push_back({absolute, c.bendCents, c.pressure, c.slide});
+            break;
+        }
         case RecordEventKind::noteOff:
             if (event.pitch <= 127) close(event.pitch, absolute);
             break;
@@ -228,17 +249,40 @@ public:
         for (const auto& note : recorded) {
             if (note.startTick >= limit) continue;
             const int length = std::min(note.lengthTicks, limit - note.startTick);
-            if (result.add(note.pitch, PianoRollPattern::fromTicks(note.startTick), PianoRollPattern::fromTicks(length),
-                           note.velocity) == 0) {
+            const auto id = result.add(note.pitch, PianoRollPattern::fromTicks(note.startTick), PianoRollPattern::fromTicks(length),
+                                       note.velocity);
+            if (id == 0) {
                 truncated = true;
                 break;
             }
+            if (note.expression.present) result.setExpression(id, note.expression);   // MIDI-08 part 2
         }
         return result;
     }
 
+    // MIDI-08 part 2: the expression a held note collected, reduced to NoteExpression::points evenly spaced values
+    // from its start to its end. Each point takes the last snapshot at or before it (the value the controller held).
+    struct ShapeSample { std::int64_t tick{}; std::int16_t bendCents{}; std::uint8_t pressure{}, slide{64}; };
+    static NoteExpression shapeOf(const std::vector<ShapeSample>& shape, std::int64_t start, std::int64_t length) {
+        NoteExpression e;
+        if (shape.empty()) return e;
+        e.present = true;
+        std::size_t at = 0;
+        for (int k = 0; k < NoteExpression::points; ++k) {
+            const auto when = start + (length - 1) * k / (NoteExpression::points - 1);
+            while (at + 1 < shape.size() && shape[at + 1].tick <= when) ++at;
+            const auto& s = shape[at];
+            const auto i = static_cast<std::size_t>(k);
+            e.bendCents[i] = static_cast<std::int16_t>(std::clamp<int>(s.bendCents, -NoteExpression::maxBendCents, NoteExpression::maxBendCents));
+            e.pressure[i] = std::min<std::uint8_t>(s.pressure, 127);
+            e.slide[i] = std::min<std::uint8_t>(s.slide, 127);
+        }
+        return e;
+    }
 private:
-    struct Open { bool down{}; std::int64_t start{}; float velocity{}; };
+    static constexpr std::size_t maxShapeSamples = 4096;   // about 20 s of once-a-block snapshots for one note
+    struct Open { bool down{}; std::int64_t start{}; float velocity{}; std::uint8_t channel{}; std::vector<ShapeSample> shape; };
+    struct ChannelExpression { bool seen{}; std::int16_t bendCents{}; std::uint8_t pressure{}, slide{64}; };
     void close(int pitch, std::int64_t absoluteEnd) {
         auto& held = open[static_cast<std::size_t>(pitch)];
         if (!held.down) return;
@@ -249,12 +293,14 @@ private:
         const std::int64_t played = std::max<std::int64_t>(absoluteEnd - held.start, minimumLengthTicks);
         const auto length = std::clamp<std::int64_t>(played, 1, loopTicks - startTick);
         recorded.push_back({pitch, static_cast<int>(startTick), static_cast<int>(length),
-                            std::clamp(held.velocity, 1.0f / 127.0f, 1.0f)});
+                            std::clamp(held.velocity, 1.0f / 127.0f, 1.0f), shapeOf(held.shape, held.start, length)});
+        held.shape.clear();
     }
 
     int loopTicks{PianoRollPattern::defaultLoopSteps * PianoRollPattern::ticksPerStep};
     std::vector<Note> recorded;
     std::array<Open, 128> open{};
+    std::array<ChannelExpression, 17> channels{};
     bool overflow{}, finished{};
 };
 

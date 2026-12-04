@@ -411,8 +411,9 @@ public:
         chosen->cutoff = patch.cutoff;   // MIDI-08: slide moves the filter from here
         chosen->mpeFloor = patch.mpeFloor; chosen->mpeBrightness = patch.mpeBrightness; chosen->mpeTimbre = patch.mpeTimbre;   // INST-09
         if (channel >= 0 && channel < static_cast<int>(pressure.size())) {
-            chosen->pressureNow = mpe ? pressure[static_cast<std::size_t>(channel)] : 0.0;
-            chosen->pressureGain = mpe ? patch.mpeFloor + (1.0 - patch.mpeFloor) * chosen->pressureNow : 1.0;
+            const bool m = mpe || expressive(channel);
+            chosen->pressureNow = m ? pressure[static_cast<std::size_t>(channel)] : 0.0;
+            chosen->pressureGain = m ? patch.mpeFloor + (1.0 - patch.mpeFloor) * chosen->pressureNow : 1.0;
         }
         chosen->pressureApplied = -1.0;   // the filter takes this note's pressure on its first sample
         chosen->envelope.start(patch, sampleRate);
@@ -435,6 +436,21 @@ public:
     // two octaves either way. While off, pressure and slide are ignored. Set before each block; cheap to repeat.
     void setMpe(bool on) noexcept { mpe = on; }
     bool mpeEnabled() const noexcept { return mpe; }
+    // MIDI-08 part 2: channels expressionChannel .. +expressionChannels-1 play notes recorded with MPE expression. They
+    // follow their bend (48-semitone range), pressure and slide whether or not live MPE is on.
+    static constexpr int expressionChannel = 96, expressionChannels = 16;
+    static constexpr bool expressive(int channel) noexcept {
+        return channel >= expressionChannel && channel < expressionChannel + expressionChannels;
+    }
+    // Sets a channel's bend (semitones, up to 48 either way), pressure (0..1) and slide (-1..1) at once.
+    void setExpression(int channel, double bendSemitones, double pressureValue, double slideValue) noexcept {
+        if (channel < 0 || channel >= static_cast<int>(pressure.size())) return;
+        const auto i = static_cast<std::size_t>(channel);
+        auto finite = [](double x) { return std::isfinite(x) ? x : 0.0; };
+        pitchSemitones[i] = std::clamp(finite(bendSemitones), -48.0, 48.0) / 24.0;   // read back times 24 (MPE range)
+        pressure[i] = std::clamp(finite(pressureValue), 0.0, 1.0);
+        slide[i] = std::clamp(finite(slideValue), -1.0, 1.0);
+    }
     void setPressure(int channel, int value) noexcept {
         if (channel >= 0 && channel < static_cast<int>(pressure.size()))
             pressure[static_cast<std::size_t>(channel)] = std::clamp(value, 0, 127) / 127.0;
@@ -473,27 +489,28 @@ public:
             // T1-04 D25: with the wheel centred and no modulation the factor below is exactly 1, so the
             // voice keeps its own increment (already at most 0.45) without an exp2 and a sin per sample.
             double increment = v.increment;
+            const bool voiceMpe = mpe || expressive(v.channel);   // MIDI-08 part 2: recorded expression always applies
             if (pitchSemitones[index] != 0.0 || modulation[index] != 0.0) {
                 const double vibrato=modulation[index]*0.25*std::sin(6.283185307179586*modulationPhase);
-                const double bend = mpe ? pitchSemitones[index] * 24.0 : pitchSemitones[index];   // MIDI-08: 48 instead of 2
+                const double bend = voiceMpe ? pitchSemitones[index] * 24.0 : pitchSemitones[index];   // MIDI-08: 48 instead of 2
                 increment=std::min(0.45,v.increment*std::exp2((bend+vibrato)/12.0));
             }
             // MIDI-08: this note's pressure and slide while MPE is on; plain level and filter while it is off. INST-09:
             // pressure (smoothed) also lifts the level from the patch's floor and opens the filter by its brightness.
-            if (mpe) {
+            if (voiceMpe) {
                 v.pressureNow += 0.005 * (pressure[index] - v.pressureNow);
                 v.pressureGain = v.mpeFloor + (1.0 - v.mpeFloor) * v.pressureNow;
             } else {
                 v.pressureGain += 0.005 * (1.0 - v.pressureGain);
             }
-            const double slideNow = mpe ? slide[index] : 0.0;
-            const double opened = mpe && v.mpeBrightness > 0.0 ? v.pressureNow : 0.0;
+            const double slideNow = voiceMpe ? slide[index] : 0.0;
+            const double opened = voiceMpe && v.mpeBrightness > 0.0 ? v.pressureNow : 0.0;
             if (slideNow != v.slideApplied || std::abs(opened - v.pressureApplied) > 0.002) {
                 v.slideApplied = slideNow; v.pressureApplied = opened;
                 const double hz = std::min(v.cutoff * std::exp2(2.0 * slideNow + v.mpeBrightness * opened), sampleRate * 0.45);
                 v.filterCoefficient = 1.0 - std::exp(-6.283185307179586 * hz / sampleRate);
             }
-            const double timbre = mpe ? v.mpeTimbre * v.pressureNow : 0.0;   // INST-09
+            const double timbre = voiceMpe ? v.mpeTimbre * v.pressureNow : 0.0;   // INST-09
             double value = std::sin(6.283185307179586 * v.phase);
             if (v.waveform == Waveform::fm) {   // INST-04: the modulator follows the note's pitch, bends included
                 value = std::sin(6.283185307179586 * v.phase + v.fmDepth * (1.0 + 3.0 * timbre) * std::sin(6.283185307179586 * v.modulatorPhase));
