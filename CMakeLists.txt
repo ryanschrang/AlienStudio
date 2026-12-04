@@ -19,6 +19,8 @@ target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
 target_link_libraries(AlienStudio PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
+# MIDI-08 part 2: Piano Roll clips (about 72 KB each with note expression) are copied on the message thread while editing.
+target_link_options(AlienStudio PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
 juce_generate_juce_header(AlienStudio)
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
@@ -698,11 +700,13 @@ endif()
 
 # Tests that keep a whole ToneEngine (with its built-in synths) on the stack. The engine grows with each synth mode,
 # and a Debug build put TimelineViewTests past Windows' default 1 MB stack, so these get the same 8 MB as the others.
+# MIDI-08 part 2: Piano Roll clips are about 72 KB with note expression, and Debug suites that copy several overflowed too.
 if(BUILD_TESTING)
     set(ALIEN_ENGINE_STACK_TESTS
         CommandEngineTests FlexibleReturnTests GroupBusTests MidiCaptureTests MixerRoutingTests
         PluginAutomationPlaybackTests RackIntegrationTests RackPluginInstrumentTests SidechainTests
-        ToneEngineTests TrackCapacityTests)
+        ToneEngineTests TrackCapacityTests PianoRollSequenceTests PianoRollProcessingTests PianoRollProgressionTests
+        TypingPianoFocusTests)
     foreach(target IN LISTS ALIEN_ENGINE_STACK_TESTS)
         if(TARGET ${target})
             target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")

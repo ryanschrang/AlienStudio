@@ -260,6 +260,9 @@ public:
     // MIDI-08: live input comes from an MPE controller (one note per channel): the built-in synths bend 48 semitones
     // and follow each note's pressure and slide (CC 74). Kept for the session; off by default.
     std::atomic<bool> mpeMode{false};
+    // MIDI-08 part 2 (audio thread): each MIDI channel's latest MPE expression (index 1..16) and which changed this block.
+    std::array<alien::RecordEvent, 17> expressionNow{};
+    std::uint32_t expressionChanged{};
     // Held notes the repeat follows; audio-thread state, so read it only while no device is running (tests).
     int noteRepeatHeld() const noexcept { return noteRepeat.heldCount(); }
     // INTEL-01 live arpeggiator (Arpeggiator.h): while arpRate is on (an index into NoteRepeat::rateBeats, 0 off), held
@@ -360,7 +363,7 @@ public:
         for (auto& buffer : clipBuffers) buffer.setSize(2, alien::PluginRuntime::blockSize);
         if (stemCapture) stemCapture->prepare(*plugins);
         for (std::size_t track = 0; track < boundSlots; ++track)   // only adopted slots have note state
-            rolls[track].stop([this, track](int n, float v, bool on) { sendPattern(track, n, v, on); });
+            rolls[track].stop(PatternSend{this, track});
         stopClipPlayers();
         audioClipMode.fill(false);
         synth.prepare(sampleRate);
@@ -384,7 +387,7 @@ public:
         if (auto* take = capture.load()) take->done.store(true);
         resetRecordingForDeviceChange();
         for (std::size_t track = 0; track < boundSlots; ++track)   // only adopted slots have note state
-            rolls[track].stop([this, track](int n, float v, bool on) { sendPattern(track, n, v, on); });
+            rolls[track].stop(PatternSend{this, track});
         stopClipPlayers();
         audioClipMode.fill(false);
         allSoundOff(); discardPendingNotes(); resetTransport();
@@ -462,7 +465,7 @@ private:
         }
         if ((wasPlaying && !playNow) || wasMode != modeNow) {
             for (std::size_t track = 0; track < boundSlots; ++track)
-                rolls[track].stop([this, track](int n, float v, bool on) { sendPattern(track, n, v, on); });
+                rolls[track].stop(PatternSend{this, track});
             stopClipPlayers();
             audioClipMode.fill(false);
             allSoundOff(); resetTransport();
@@ -607,7 +610,7 @@ private:
         }
         if (panic) {
             for (std::size_t track = 0; track < boundSlots; ++track)
-                rolls[track].stop([this, track](int n, float v, bool on) { sendPattern(track, n, v, on); });
+                rolls[track].stop(PatternSend{this, track});
             stopClipPlayers();
             audioClipMode.fill(false);
             synchronizedScenePending = false;
@@ -633,14 +636,18 @@ private:
         midi.process([this](int n, float v, int ch) { sendMidi(n, v, ch); },
             [this](int channel, int controller, int value) {
                 if (channel < 0) {
-                    controllerMappings.resetEdges(); stopMidiDrums(); resetMidiControllers(); return;
+                    controllerMappings.resetEdges(); stopMidiDrums(); resetMidiControllers();
+                    expressionNow.fill({}); expressionChanged = 0;   // MIDI-08 part 2
+                    return;
                 }
                 sendMidiControl(channel,controller,value);
+                noteExpressionChange(channel, controller, value);   // MIDI-08 part 2
                 if(controller<128) {
                     const int action = controllerMappings.processCC(channel, controller, value);
                     if (action >= 0) controllerActions.push(action);
                 }
             });
+        flushExpressionChanges();   // MIDI-08 part 2
         {   // MIDI-07 Note repeat: strike the held live notes on the grid lines this block covers.
             const double to = repeatBlockBeat + (sampleRate > 0.0 ? samples * clockTempo(modeNow) / (sampleRate * 60.0) : 0.0);
             noteRepeat.advance(repeatBlockBeat, to, noteRepeatRate.load(std::memory_order_relaxed), [this](int n, float v, int source) {
@@ -672,7 +679,8 @@ private:
                 rolls[track].setTiming(sampleRate, songTempo().tempoAt(timelineTick));   // the timeline starts and stops each clip itself
             else
                 rolls[track].beginBlock(pianoRollNotes.ready(track), playNow && modeNow == 1, sampleRate, bpm.load(),
-                    [this, track](int n, float v, bool on) { sendPattern(track, n, v, on); });
+                    PatternSend{this, track});
+            updatePatternExpression(track);   // MIDI-08 part 2
         }
         const bool countingIn = recording.phase.load(std::memory_order_relaxed) == alien::RecordControls::countIn;
         const bool clockRunning = countingIn || playNow;
@@ -766,9 +774,7 @@ private:
                     synchronizedTrackRackSources = alien::rack::RackPlayer::noRequests();
                     synchronizedRackSource = alien::rack::RackPlayer::noLaunchRequest;
                     for (std::size_t track = 0; track < blockTracks; ++track)
-                        rolls[track].launchPendingNow([this, track](int n, float v, bool on) {
-                            sendPattern(track, n, v, on);
-                        });
+                        rolls[track].launchPendingNow(PatternSend{this, track});
                     for (std::size_t track = 0; track < blockTracks; ++track) {
                         const bool isAudioClip = audioPlayers[track].pendingIsAudio();
                         if (audioPlayers[track].launchPendingNow(sampleRate, 0.0, 0, false, audioLoopPending[track]))
@@ -785,9 +791,7 @@ private:
                         const bool isAudioClip = audioPlayers[track].pendingIsAudio();
                         if (audioPlayers[track].launchPendingNow(sampleRate, 0.0, 0, false, audioLoopPending[track])) audioClipMode[track] = isAudioClip;
                     }
-                    const int tick = rolls[track].nextSample([this, track](int n, float v, bool on) {
-                        sendPattern(track, n, v, on);
-                    });
+                    const int tick = rolls[track].nextSample(PatternSend{this, track});
                     if (track == 0 && tick >= 0 && rackLaunchTickCount < static_cast<int>(rackLaunchTicks.size()))
                         rackLaunchTicks[static_cast<std::size_t>(rackLaunchTickCount++)] = {i, sessionRackGrid++};
                 }
@@ -1428,7 +1432,7 @@ private:
     // Stops everything a track is playing for the timeline. A hard cut also silences
     // the voices' release tails, as when the playhead jumps somewhere else.
     void clearTrack(std::size_t track, bool hard) noexcept {
-        auto send = [this, track](int n, float v, bool on) { sendPattern(track, n, v, on); };
+        auto send = PatternSend{this, track};
         rolls[track].stop(send);
         endTail(track, hard);
         if (hard) { audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); }
@@ -1444,7 +1448,7 @@ private:
     // A track slot leaving use (T1-04 C), in the last block it is processed: its notes end, its clips and rack
     // occurrence stop, and its voices are cut.
     void releaseTrackSlot(std::size_t track) noexcept {
-        rolls[track].unload([this, track](int n, float v, bool on) { sendPattern(track, n, v, on); });
+        rolls[track].unload(PatternSend{this, track});
         endTail(track, true); audioPlayers[track].stop(); audioClipMode[track] = false; trackLanes[track] = {};
         trackSynths[track].allSoundOff(); drumSamplers[track].stop();
         if (plugins->hasInstrument(track)) plugins->silence(track);
@@ -1454,7 +1458,7 @@ private:
         sceneTrackRackClip[track].store(alien::rack::RackPlayer::noLaunchRequest);
     }
     void startTrackRegion(std::size_t track, const alien::timeline::Region& region) noexcept {
-        auto send = [this, track](int n, float v, bool on) { sendPattern(track, n, v, on); };
+        auto send = PatternSend{this, track};
         const auto& clip = song->clipFor(region, track);
         const double into = std::max(0.0, timelineTick - static_cast<double>(region.start));
         auto& lane = trackLanes[track];
@@ -1566,7 +1570,7 @@ private:
             }
             // Edited notes join the clip that is playing; a different loop length changes what the position means, so that restarts.
             if (lane.midi) {
-                auto send = [this, track](int n, float v, bool on) { sendPattern(track, n, v, on); };
+                auto send = PatternSend{this, track};
                 if (clip.pattern->loopSteps == rolls[track].loopLengthSteps()) rolls[track].updatePattern(*clip.pattern, send);
                 else { clearTrack(track, false); startTrackRegion(track, *region); }
             }
@@ -1585,7 +1589,7 @@ private:
         }
         if (lane.active || audioPlayers[track].isPlaying()) {
             // A new audio region replaces the old one at once; anything else lets it fade.
-            auto send = [this, track](int n, float v, bool on) { sendPattern(track, n, v, on); };
+            auto send = PatternSend{this, track};
             rolls[track].stop(send);
             if (!replacesAudio) {
                 audioPlayers[track].release(timelineFadeSamples);
@@ -1703,7 +1707,7 @@ private:
             if (lane.nextAudio != nullptr && !lane.prefetched && at >= lane.prefetchAt) prefetchNext(t);
         }
         for (std::size_t t = 0; t < blockTracks; ++t)
-            if (trackLanes[t].midi) rolls[t].nextSample([this, t](int n, float v, bool on) { sendPattern(t, n, v, on); });
+            if (trackLanes[t].midi) rolls[t].nextSample(PatternSend{this, t});
         fireRackSteps(sample);
         // The playhead is a base plus a whole number of samples at the current rate, not a running
         // sum, so it stays exact however long the song plays.
@@ -1765,19 +1769,43 @@ private:
         return track >= 0 && track < std::clamp(activeTracks.load(std::memory_order_relaxed), 1, static_cast<int>(sessionTracks))
             && scene >= 0 && scene < alien::maxSessionScenes;
     }
-    void pushRecordEvent(alien::RecordEventKind kind, int note, float velocity) noexcept {
+    void pushRecordEvent(alien::RecordEventKind kind, int note, float velocity, int channel = 0,
+                         const alien::RecordEvent* expression = nullptr) noexcept {
         const int target = recording.targetTrack.load(std::memory_order_relaxed);
         const bool validTarget = target >= 0 && target < static_cast<int>(sessionTracks);
         if (!validTarget && kind != alien::RecordEventKind::end && kind != alien::RecordEventKind::refused) return;
         // A refused take still reports its end so the GUI is never left waiting.
         const auto position = validTarget && static_cast<std::size_t>(target) < boundSlots
             ? recordPositionNow(static_cast<std::size_t>(target)) : alien::RecordPosition{};
-        recording.events.push({kind, static_cast<std::uint8_t>(std::clamp(note, 0, 127)), velocity, position.cycle, position.tick,
-                               recording.take.load(std::memory_order_relaxed)});
+        alien::RecordEvent event{kind, static_cast<std::uint8_t>(std::clamp(note, 0, 127)), velocity, position.cycle, position.tick,
+                                 recording.take.load(std::memory_order_relaxed), static_cast<std::uint8_t>(std::clamp(channel, 0, 16))};
+        if (expression != nullptr) { event.bendCents = expression->bendCents; event.pressure = expression->pressure; event.slide = expression->slide; }
+        recording.events.push(event);
+    }
+    // MIDI-08 part 2: while a MIDI take records with live MPE on, each channel's bend, pressure and slide, sent to the
+    // recorder at most once a block for each channel that changed (so a busy controller cannot flood the ring).
+    void noteExpressionChange(int channel, int controller, int value) noexcept {
+        if (channel < 0 || channel > 15 || !mpeMode.load(std::memory_order_relaxed)) return;
+        auto& c = expressionNow[static_cast<std::size_t>(channel + 1)];
+        if (controller == 128) c.bendCents = static_cast<std::int16_t>(std::lround((std::clamp(value, 0, 16383) - 8192) * 4800.0 / 8192.0));
+        else if (controller == 129) c.pressure = static_cast<std::uint8_t>(std::clamp(value, 0, 127));
+        else if (controller == 74) c.slide = static_cast<std::uint8_t>(std::clamp(value, 0, 127));
+        else return;
+        expressionChanged |= 1u << channel;
+    }
+    void flushExpressionChanges() noexcept {
+        if (expressionChanged == 0) return;
+        const auto changed = expressionChanged; expressionChanged = 0;
+        if (recording.phase.load(std::memory_order_relaxed) != alien::RecordControls::recording) return;
+        const int target = recording.targetTrack.load(std::memory_order_relaxed);
+        if (!validRecordingTarget(target, recording.targetScene.load(std::memory_order_relaxed))) return;
+        for (int channel = 1; channel <= 16; ++channel)
+            if ((changed >> (channel - 1)) & 1u)
+                pushRecordEvent(alien::RecordEventKind::expression, 0, 0.0f, channel, &expressionNow[static_cast<std::size_t>(channel)]);
     }
     // Only notes played while the chosen clip is the one actually looping on its
     // track are captured, so they always line up with that clip.
-    void captureNote(int note, float velocity) noexcept {
+    void captureNote(int note, float velocity, int channel = 0) noexcept {
         if (note < 0 || note > 127 || recording.phase.load(std::memory_order_relaxed) != alien::RecordControls::recording) return;
         const int target = recording.targetTrack.load(std::memory_order_relaxed);
         const int scene = recording.targetScene.load(std::memory_order_relaxed);
@@ -1789,7 +1817,7 @@ private:
             const int passes = recording.passes.load(std::memory_order_relaxed), first = recording.firstCycle.load(std::memory_order_relaxed);
             if (passes > 0 && (first < 0 || recordPositionNow(static_cast<std::size_t>(target)).cycle >= first + passes)) return;
         }
-        pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity);
+        pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel);
     }
     void endRecording() noexcept {
         if (recording.audioTake.load(std::memory_order_relaxed)
@@ -1981,7 +2009,7 @@ private:
         playMidiNote(note, velocity, channel);
     }
     void playMidiNote(int note, float velocity, int channel) noexcept {
-        captureNote(note, velocity);
+        captureNote(note, velocity, channel);
         captureLive(note, velocity, channel);
         if (monitorTrack >= 0) {
             if (note < 0) releaseMonitor(static_cast<std::size_t>(monitorTrack));
@@ -2064,6 +2092,34 @@ private:
     void liveRackNote(int note, float velocity, int channel) noexcept {
         if (note < 0 || note > 127 || channel < 1 || channel > 16) return;
         plugins->liveRack(currentLiveRackChannel, velocity > 0.0f ? juce::MidiMessage::noteOn(channel, note, velocity) : juce::MidiMessage::noteOff(channel, note));
+    }
+    // Where a track's clip sends its notes. MIDI-08 part 2: a note recorded with MPE expression comes with an
+    // expression voice and plays on a synth channel of its own (see PianoRollScheduler).
+    struct PatternSend {
+        ToneEngine* engine; std::size_t track;
+        void operator()(int n, float v, bool on) const noexcept { engine->sendPattern(track, n, v, on); }
+        void operator()(int n, float v, bool on, int voice, alien::NoteExpression::Value x) const noexcept {
+            engine->sendExpressivePattern(track, n, v, on, voice, x);
+        }
+    };
+    void sendExpressivePattern(std::size_t track, int note, float velocity, bool on, int voice,
+                               alien::NoteExpression::Value value) noexcept {
+        // Plug-in instruments and the drum sampler play the note as before, without its expression.
+        if (plugins->racks[track].frozen || plugins->hasInstrument(track) || instrumentModes[track] != 0
+            || voice < 0 || voice >= alien::SynthEngine::expressionChannels) { sendPattern(track, note, velocity, on); return; }
+        const int channel = alien::SynthEngine::expressionChannel + voice;
+        if (on) {
+            trackSynths[track].setExpression(channel, value.bendSemitones, value.pressure, value.slide);
+            trackSynths[track].noteOn(note, velocity, channel);
+        } else trackSynths[track].noteOff(note, channel);
+    }
+    // Once a block: each note playing with its expression takes its value at the playhead.
+    void updatePatternExpression(std::size_t track) noexcept {
+        if (rolls[track].expressionVoicesInUse() == 0) return;
+        auto& voices = trackSynths[track];
+        rolls[track].expression([&voices](int voice, alien::NoteExpression::Value x) {
+            voices.setExpression(alien::SynthEngine::expressionChannel + voice, x.bendSemitones, x.pressure, x.slide);
+        });
     }
     void sendPattern(std::size_t track, int note, float velocity, bool on) noexcept {
         if(plugins->racks[track].frozen)return;

@@ -645,6 +645,21 @@ public:
             updateSelection();
         }
     }
+    // MIDI-08 part 2: Edit menu; the selected notes drop their recorded MPE expression. One history entry.
+    bool canClearExpression() const noexcept { return selection.count != 0 && anyExpression(pattern, selection); }
+    void clearSelectedExpression() {
+        if (locked) return;
+        prepareClipboardAction();
+        beginEdit();
+        const auto result = processClearExpression(pattern, selection);
+        selection = result.selection;
+        if (result.changed()) changed();
+        endEdit();
+        statusMessage = result.changed() ? "Cleared the MPE expression of the selected notes."
+            : selection.count == 0 ? "Select notes before clearing their MPE expression."
+            : "No changes: the selected notes have no MPE expression.";
+        if (!result.changed()) updateSelection();
+    }
     bool canRedo() const noexcept { return historyPosition < history.size(); }
     void splitSelectedNotes() {
         if (locked) return;
@@ -1353,6 +1368,19 @@ private:
         g.drawRoundedRectangle(bounds.reduced(0.5f), 1.5f, 1.0f);
         g.setColour(juce::Colour(0xff073b2c));
         g.drawVerticalLine(juce::roundToInt(bounds.getRight() - 3.0f), bounds.getY() + 2.0f, bounds.getBottom() - 2.0f);
+        if (note.expression.present && bounds.getWidth() > 6.0f && bounds.getHeight() > 4.0f) {
+            // MIDI-08 part 2: the recorded pressure, low to high inside the note.
+            juce::Path pressure;
+            const auto inner = bounds.reduced(1.5f);
+            for (int k = 0; k < NoteExpression::points; ++k) {
+                const float x = inner.getX() + inner.getWidth() * static_cast<float>(k) / (NoteExpression::points - 1);
+                const float y = inner.getBottom() - inner.getHeight() * note.expression.pressure[static_cast<std::size_t>(k)] / 127.0f;
+                if (k == 0) pressure.startNewSubPath(x, y); else pressure.lineTo(x, y);
+            }
+            g.setColour(juce::Colour(0xccffd36b));
+            g.strokePath(pressure, juce::PathStrokeType(1.2f));
+            g.setColour(juce::Colour(0xff073b2c));
+        }
         if (bounds.getWidth() > 35.0f && bounds.getHeight() > 12.0f) {
             g.setFont(juce::FontOptions(10.0f));
             g.drawText(noteName(note.pitch), bounds.reduced(4.0f, 0.0f), juce::Justification::centredLeft);
@@ -1593,6 +1621,7 @@ private:
         add(11, "Transpose down a scale step (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
         menu.addSeparator();
         add(9, "Split selected notes at cursor", "", selection.count != 0);
+        add(12, "Clear MPE expression", "", canClearExpression());
         menu.addSeparator();
         if (onCaptureMidi) add(51, "Capture MIDI (what you just played)", "", !locked);
         if (onImportMidiFile) {
@@ -1631,6 +1660,7 @@ private:
                     safe->transposeSelectedNotes(action == 5 ? 1 : action == 6 ? -1 : action == 7 ? 12 : -12);
                 else if (action == 9) safe->splitSelectedNotes();
                 else if (action == 10 || action == 11) safe->transposeSelectedNotesInScale(action == 10 ? 1 : -1);
+                else if (action == 12) safe->clearSelectedExpression();
                 else if (action >= 20 && action <= 22)
                     safe->setGhostSource(action == 20 ? GhostNoteSource::off
                                          : action == 21 ? GhostNoteSource::sameScene : GhostNoteSource::sameTrack);

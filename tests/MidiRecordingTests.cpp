@@ -1501,6 +1501,95 @@ void arpeggiatorTests() {
     std::cout << "PASS: arpeggiator" << std::endl;
 }
 
+// MIDI-08 part 2: MPE expression recorded with the notes it belongs to.
+void expressionRecordingTests() {
+    {   // The assembler: a note keeps its own channel's snapshots, reduced to evenly spaced points.
+        alien::RecordingAssembler a(4);   // 960 ticks
+        auto expr = [](int tick, int channel, int bend, int pressure, int slide) {
+            RecordEvent e{RecordEventKind::expression, 0, 0.0f, 0, tick, 0, static_cast<std::uint8_t>(channel)};
+            e.bendCents = static_cast<std::int16_t>(bend); e.pressure = static_cast<std::uint8_t>(pressure); e.slide = static_cast<std::uint8_t>(slide);
+            return e;
+        };
+        a.consume(expr(0, 2, 0, 10, 64));
+        a.consume({RecordEventKind::noteOn, 60, 0.8f, 0, 0, 0, 2});
+        a.consume({RecordEventKind::noteOn, 67, 0.8f, 0, 0, 0, 3});        // channel 3: no expression ever
+        a.consume({RecordEventKind::noteOn, 72, 0.8f, 0, 0, 0, 0});        // the computer keyboard
+        a.consume(expr(350, 2, 1200, 100, 90));
+        a.consume(expr(500, 4, -300, 127, 0));                            // another channel's expression
+        a.consume({RecordEventKind::noteOff, 60, 0.0f, 0, 700, 0, 2});
+        a.consume(expr(800, 2, 2400, 0, 0));                              // after the note ended
+        a.consume({RecordEventKind::end, 0, 0.0f, 0, 959, 0});
+        require(a.notes().size() == 3, "three notes assembled");
+        const alien::RecordingAssembler::Note* sixty = nullptr;
+        for (const auto& n : a.notes()) {
+            if (n.pitch == 60) sixty = &n;
+            else require(!n.expression.present, "notes on a channel without expression, or from the keyboard, carry none");
+        }
+        require(sixty != nullptr && sixty->expression.present && sixty->expression.valid(), "the MPE note carries its shape");
+        const auto& e = sixty->expression;
+        // Points at ticks 0, 99.86, ... 699: the first three come before the change at 350, the rest after it.
+        require(e.pressure[0] == 10 && e.pressure[3] == 10 && e.pressure[4] == 100 && e.pressure[7] == 100, "pressure follows the note's channel over time");
+        require(e.bendCents[0] == 0 && e.bendCents[7] == 1200 && e.slide[0] == 64 && e.slide[7] == 90, "bend and slide too");
+        PianoRollPattern base; base.setLoopSteps(4);
+        bool truncated = false;
+        const auto merged = a.mergeInto(base, false, truncated);
+        bool stored = false;
+        for (std::size_t i = 0; i < merged.count; ++i)
+            if (merged.notes[i].pitch == 60) stored = merged.notes[i].expression == e;
+        require(stored && merged.valid() && !truncated, "the merged clip keeps the shape");
+        a.reset(4);
+        a.consume({RecordEventKind::noteOn, 60, 0.8f, 0, 0, 0, 2});
+        a.consume({RecordEventKind::end, 0, 0.0f, 0, 100, 0});
+        require(a.notes().size() == 1 && !a.notes()[0].expression.present, "a new take forgets the last take's channels");
+    }
+    auto take = [](bool mpe) {
+        Rig rig;
+        rig.engine.mpeMode.store(mpe);
+        queueClip(rig.engine, 0, 0);
+        rig.engine.playing.store(true);
+        rig.render(1000);
+        RecordSettings s;
+        startTake(rig.engine, 0, 0, 1, s, false);
+        rig.render(23000);
+        const auto device = rig.engine.midi.beginSession();
+        rig.engine.midi.push(device, 0xD1, 20, 0);        // channel 2 pressure, then its note
+        rig.engine.midi.push(device, 0x91, 64, 100);
+        rig.render(2048);
+        rig.engine.midi.push(device, 0xD1, 120, 0);
+        rig.engine.midi.push(device, 0xE1, 0, 96);        // bend 12288: half way up, 24 semitones
+        rig.engine.midi.push(device, 0xB1, 74, 100);
+        rig.render(2048);
+        rig.engine.midi.push(device, 0x81, 64, 0);
+        rig.render(256);
+        rig.engine.recording.stopRequested.store(true);
+        rig.render(256);
+        return drain(rig.engine);
+    };
+    {
+        const auto events = take(true);
+        int expressions = 0;
+        alien::RecordingAssembler a(64);
+        for (const auto& e : events) {
+            if (e.kind == RecordEventKind::expression) { ++expressions; require(e.channel == 2, "expression is stamped with its MIDI channel"); }
+            if (e.kind == RecordEventKind::noteOn) require(e.channel == 2, "the note is stamped with its MIDI channel");
+            a.consume(e);
+        }
+        require(expressions == 2, "one snapshot per block with a change, not one per message");
+        require(a.isFinished() && a.notes().size() == 1, "one note recorded");
+        const auto& e = a.notes()[0].expression;
+        require(e.present && e.pressure[0] == 20 && e.pressure[7] == 120 && e.bendCents[0] == 0 && e.bendCents[7] == 2400
+                && e.slide[0] == 64 && e.slide[7] == 100, "the take records the note's pressure, bend and slide");
+    }
+    {
+        const auto events = take(false);
+        bool any = false;
+        for (const auto& e : events) any = any || e.kind == RecordEventKind::expression;
+        alien::RecordingAssembler a(64);
+        for (const auto& e : events) a.consume(e);
+        require(!any && a.notes().size() == 1 && !a.notes()[0].expression.present, "with live MPE off no expression is recorded");
+    }
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     alien::ProjectController::recoveryDirectoryOverride() =
@@ -1514,6 +1603,7 @@ int main() {
     countInTests();
     clickTests();
     captureTests();
+    expressionRecordingTests();
     endOfTakeTests();
     monitoringTests();
     realTimeSafetyTests();

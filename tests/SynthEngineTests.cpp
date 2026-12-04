@@ -498,9 +498,38 @@ static void mpeInstrumentTests() {
     std::cout << "PASS: MPE instrument" << std::endl;
 }
 
+// MIDI-08 part 2: recorded expression plays on channels of its own and applies whether or not live MPE is on.
+static void recordedExpressionTests() {
+    using namespace alien;
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const Patch plain{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0};
+    const auto rms = [](const std::vector<float>& x) { double e = 0; for (const float v : x) e += v * v; return std::sqrt(e / static_cast<double>(x.size())); };
+    const int channel = SynthEngine::expressionChannel + 3;
+    require(SynthEngine::expressive(channel) && !SynthEngine::expressive(SynthEngine::expressionChannel - 1)
+            && !SynthEngine::expressive(SynthEngine::expressionChannel + SynthEngine::expressionChannels), "the expression channels");
+    const auto played = [&](int ch, double bend, double pressure, double slide) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(plain); synth.setMpe(false);
+        synth.setExpression(ch, bend, pressure, slide);
+        synth.noteOn(57, 1.0f, ch); render(synth, 4800); return render(synth, 9600);
+    };
+    const auto up = played(channel, 12.0, 1.0, 0.0);
+    require(levelAt(up, 2 * a, rate) > 20.0 * levelAt(up, a, rate), "a recorded bend of 12 semitones plays an octave up with MPE off");
+    const auto quiet = played(channel, 0.0, 0.0, 0.0), loud = played(channel, 0.0, 1.0, 0.0);
+    require(std::abs(rms(quiet) / rms(loud) - 0.3) < 0.02, "recorded pressure sets the level with MPE off");
+    const auto ordinary = played(2, 0.0, 0.0, 0.0);
+    require(std::abs(rms(ordinary) / rms(loud) - 1.0) < 0.02, "an ordinary channel still ignores pressure with MPE off");
+    SynthEngine checked; checked.prepare(rate); checked.setPatch(plain);
+    checked.setExpression(channel, std::numeric_limits<double>::quiet_NaN(), 5.0, -9.0);
+    checked.setExpression(-1, 1.0, 1.0, 1.0); checked.setExpression(500, 1.0, 1.0, 1.0);
+    checked.noteOn(57, 1.0f, channel);
+    const auto safe = render(checked, 4800);
+    require(std::all_of(safe.begin(), safe.end(), [](float v) { return std::isfinite(v); }), "out-of-range expression values are made safe");
+}
+
 int main() {
     using namespace alien;
     mpeInstrumentTests();
+    recordedExpressionTests();
     stringTests();
     mpeTests();
     additiveTests();

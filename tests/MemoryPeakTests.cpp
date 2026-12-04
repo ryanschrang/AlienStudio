@@ -634,7 +634,9 @@ static void rackQueueTests() {
         std::cout << "Engine heap after construction: " << std::fixed << std::setprecision(1)
                   << static_cast<double>(made) / (1024.0 * 1024.0) << " MiB (rack hit queue "
                   << static_cast<double>(chunk * static_cast<std::size_t>(defaultChannels)) / (1024.0 * 1024.0) << " MiB of it)\n";
-        require(made < 8 * 1024 * 1024, "the engine no longer holds every rack channel's hit queue");
+        // MIDI-08 part 2 raised this from 8 MiB: note expression makes each track's clip buffers larger (about 9.3 MiB
+        // in all). Holding every rack channel's hit queue as well would still pass 10 MiB.
+        require(made < 10 * 1024 * 1024, "the engine no longer holds every rack channel's hit queue");
         engine->prepare(48000);
         auto rack = alien::rack::Project::createDefault();
         while (rack.channelCount < 12) rack.addChannel("x", "");

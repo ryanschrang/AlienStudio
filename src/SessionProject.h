@@ -28,7 +28,7 @@ namespace alien {
 // Version 1-3 projects always contained exactly this grid.
 inline constexpr int sessionProjectTrackCount = 4;
 inline constexpr int sessionProjectSceneCount = 4;
-inline constexpr int sessionProjectFormatVersion = 55;   // 55: tuning keyboard mappings; 54: project tuning; 53: Channel Rack trigger conditions; 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
+inline constexpr int sessionProjectFormatVersion = 56;   // 56: MPE expression on piano-roll notes; 55: tuning keyboard mappings; 54: project tuning; 53: Channel Rack trigger conditions; 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
 
 // A group bus slot. Slots keep their index while other buses come and go, so a track's output
 // (TrackSettings::output) and the bus's FX rack never need renumbering.
@@ -299,6 +299,30 @@ struct SessionProjectData {
     }
 };
 
+// MIDI-08 part 2: a note's saved expression, three lists of NoteExpression::points whole numbers.
+inline bool parseNoteExpression(const juce::var& value, NoteExpression& out) {
+    const auto* object = value.getDynamicObject();
+    if (object == nullptr) return false;
+    auto read = [object](const char* name, int low, int high, auto& into) {
+        const auto* list = object->getProperty(name).getArray();
+        if (list == nullptr || list->size() != NoteExpression::points) return false;
+        for (int k = 0; k < NoteExpression::points; ++k) {
+            const auto& item = (*list)[k];
+            if (!item.isInt()) return false;
+            const int v = static_cast<int>(item);
+            if (v < low || v > high) return false;
+            into[static_cast<std::size_t>(k)] = static_cast<std::remove_reference_t<decltype(into[0])>>(v);
+        }
+        return true;
+    };
+    NoteExpression e;
+    if (!read("bendCents", -NoteExpression::maxBendCents, NoteExpression::maxBendCents, e.bendCents)
+        || !read("pressure", 0, 127, e.pressure) || !read("slide", 0, 127, e.slide)) return false;
+    e.present = true;
+    out = e;
+    return true;
+}
+
 // One clip as saved: its loop, audio path, link and notes.
 inline juce::var projectClipToVar(const SessionProjectClip& clip) {
     auto clipValue = juce::var(new juce::DynamicObject());
@@ -326,6 +350,20 @@ inline juce::var projectClipToVar(const SessionProjectClip& clip) {
         noteObject->setProperty("lengthTicks", PianoRollPattern::toTicks(note.lengthSteps));
         noteObject->setProperty("velocity", static_cast<double>(note.velocity));
         noteObject->setProperty("probability", static_cast<double>(note.probability));
+        if (note.expression.present) {   // format 56 (MIDI-08 part 2)
+            auto expression = juce::var(new juce::DynamicObject());
+            juce::Array<juce::var> bend, pressure, slide;
+            for (int k = 0; k < NoteExpression::points; ++k) {
+                const auto i = static_cast<std::size_t>(k);
+                bend.add(static_cast<int>(note.expression.bendCents[i]));
+                pressure.add(static_cast<int>(note.expression.pressure[i]));
+                slide.add(static_cast<int>(note.expression.slide[i]));
+            }
+            expression.getDynamicObject()->setProperty("bendCents", juce::var(bend));
+            expression.getDynamicObject()->setProperty("pressure", juce::var(pressure));
+            expression.getDynamicObject()->setProperty("slide", juce::var(slide));
+            noteObject->setProperty("expression", expression);
+        }
         notes.add(noteValue);
     }
     clipObject->setProperty("notes", juce::var(notes));
@@ -811,6 +849,12 @@ inline bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProje
             PianoRollPattern::fromTicks(length), static_cast<float>(noteVelocity),
             static_cast<float>(noteProbability));
         if (id == 0) { error = "A piano-roll note is outside the supported range."; return false; }
+        if (note->hasProperty("expression")) {   // format 56 (MIDI-08 part 2)
+            NoteExpression expression;
+            if (!parseNoteExpression(note->getProperty("expression"), expression) || !built->setExpression(id, expression)) {
+                error = "A piano-roll note has invalid MPE expression."; return false;
+            }
+        }
     }
     if (!built->valid()) { error = "A project clip contains an invalid piano-roll pattern."; return false; }
     if (built->count > 0 || built->loopSteps != PianoRollPattern::defaultLoopSteps)

@@ -1,9 +1,11 @@
 #include "PianoRollSequence.h"
 #include "SynthEngine.h"
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <new>
 #include <thread>
 
@@ -581,8 +583,143 @@ static void editingAndAllocationTests() {
     require(allocations.load() == before, "audio scheduler, snapshot delivery and DSP never allocate");
 }
 
+// MIDI-08 part 2: notes that carry recorded MPE expression.
+struct ExpressiveEvent { int sample{}, pitch{}, voice{-1}; float velocity{}; bool on{}; NoteExpression::Value value{}; };
+struct ExpressiveRecorder {
+    std::array<ExpressiveEvent, 512> events{};
+    std::size_t count{};
+    int sample{};
+    void operator()(int pitch, float velocity, bool on) noexcept {
+        require(count < events.size(), "expressive recorder overflow");
+        events[count++] = {sample, pitch, -1, velocity, on, {}};
+    }
+    void operator()(int pitch, float velocity, bool on, int voice, NoteExpression::Value value) noexcept {
+        require(count < events.size(), "expressive recorder overflow");
+        events[count++] = {sample, pitch, voice, velocity, on, value};
+    }
+};
+static NoteExpression rising() {
+    NoteExpression e;
+    e.present = true;
+    for (int k = 0; k < NoteExpression::points; ++k) {
+        const auto i = static_cast<std::size_t>(k);
+        e.pressure[i] = static_cast<std::uint8_t>(k * 18);         // 0 .. 126
+        e.bendCents[i] = static_cast<std::int16_t>(k * 100);       // 0 .. 7 semitones
+        e.slide[i] = static_cast<std::uint8_t>(64 + k * 9);        // centre .. 127
+    }
+    return e;
+}
+static void expressionTests() {
+    const auto e = rising();
+    require(e.valid(), "a recorded shape is valid");
+    const auto start = e.at(0.0), middle = e.at(0.5), end = e.at(1.0);
+    require(start.pressure == 0.0 && start.bendSemitones == 0.0 && start.slide == 0.0, "the shape starts at its first point");
+    require(std::abs(end.pressure - 126.0 / 127.0) < 1e-9 && std::abs(end.bendSemitones - 7.0) < 1e-9 && end.slide == 1.0,
+            "the shape ends at its last point");
+    require(std::abs(middle.bendSemitones - 3.5) < 1e-9 && std::abs(middle.pressure - 63.0 / 127.0) < 1e-9,
+            "points between are joined by straight lines");
+    require(e.at(-1.0).pressure == 0.0 && e.at(std::numeric_limits<double>::quiet_NaN()).pressure == 0.0
+            && e.at(2.0).pressure == end.pressure, "values outside the note are held at its ends");
+    auto bad = e; bad.bendCents[3] = 4801;
+    require(!bad.valid(), "more than 48 semitones of bend is refused");
+    bad = e; bad.pressure[0] = 128;
+    require(!bad.valid(), "pressure above 127 is refused");
+
+    auto patternBox = std::make_unique<PianoRollPattern>(); auto& pattern = *patternBox;
+    pattern.setLoopSteps(8);
+    const auto a = pattern.add(60, 0, 4, 0.5f), b = pattern.add(60, 2, 4, 0.7f), plain = pattern.add(64, 0, 4);
+    require(!pattern.setExpression(a, bad) && !pattern.find(a)->expression.present, "an invalid shape is not stored");
+    require(pattern.setExpression(a, e) && pattern.setExpression(b, e) && pattern.valid(), "notes take a shape");
+    NoteExpression none; none.pressure[2] = 90;   // not present: stored as no expression at all
+    auto copyBox = std::make_unique<PianoRollPattern>(pattern); auto& copy = *copyBox;
+    require(copy.setExpression(b, none) && !copy.find(b)->expression.present && copy.find(b)->expression == NoteExpression{},
+            "taking a shape away leaves an ordinary note");
+
+    // Same-pitch overlapping expressive notes each get a voice of their own; the plain note still uses the held gate.
+    auto mailboxBox = std::make_unique<PianoRollMailbox>(); auto& mailbox = *mailboxBox;
+    mailbox.publish(pattern);
+    auto schedulerBox = std::make_unique<PianoRollScheduler>(); auto& scheduler = *schedulerBox;
+    ExpressiveRecorder record;
+    scheduler.beginBlock(mailbox, true, 800, 120, record);   // 100 samples a sixteenth
+    double lastPressure = -1.0;
+    bool risingPressure = true;
+    const auto before = allocations.load();
+    for (record.sample = 0; record.sample < 800; ++record.sample) {
+        scheduler.nextSample(record);
+        if (record.sample % 50 == 0 && record.sample < 400) {
+            scheduler.expression([&](int voice, NoteExpression::Value value) {
+                if (voice != 0) return;
+                risingPressure = risingPressure && value.pressure >= lastPressure;
+                lastPressure = value.pressure;
+            });
+        }
+        if (record.sample == 250) require(scheduler.expressionVoicesInUse() == 2, "both overlapping notes have voices");
+        if (record.sample == 450) require(scheduler.expressionVoicesInUse() == 1, "a finished note gives its voice back");
+    }
+    require(allocations.load() == before, "expressive playback does not allocate");
+    require(risingPressure && lastPressure > 0.7, "the first voice follows its note's pressure along the note");
+    int voiceOn[2]{}, voiceOff[2]{}, plainOn{}, plainOff{};
+    for (std::size_t i = 0; i < record.count; ++i) {
+        const auto& event = record.events[i];
+        if (event.pitch == 64) { require(event.voice == -1, "a note without a shape plays as before"); (event.on ? plainOn : plainOff)++; continue; }
+        require(event.voice == 0 || event.voice == 1, "expressive notes play on voices");
+        (event.on ? voiceOn : voiceOff)[event.voice]++;
+        if (event.on) require(event.value.pressure == 0.0 && event.value.bendSemitones == 0.0, "a voice starts at its shape's first point");
+    }
+    require(voiceOn[0] == 1 && voiceOff[0] == 1 && voiceOn[1] == 1 && voiceOff[1] == 1, "each overlapping note starts and ends once");
+    require(plainOn == 1 && plainOff == 1, "the plain note plays once");
+    scheduler.stop(record);
+    require(scheduler.expressionVoicesInUse() == 0, "stopping frees every voice");
+
+    // A sender without the expression form plays everything through the held gate, as before.
+    auto oldStyleBox = std::make_unique<PianoRollScheduler>(); auto& oldStyle = *oldStyleBox;
+    auto plainBox = std::make_unique<Recorder>(); auto& plainRecord = *plainBox;
+    mailbox.publish(pattern);
+    oldStyle.beginBlock(mailbox, true, 800, 120, plainRecord);
+    for (plainRecord.sample = 0; plainRecord.sample < 800; ++plainRecord.sample) oldStyle.nextSample(plainRecord);
+    int sixtyOn{};
+    for (std::size_t i = 0; i < plainRecord.count; ++i) sixtyOn += plainRecord.events[i].pitch == 60 && plainRecord.events[i].on;
+    require(sixtyOn == 1 && oldStyle.expressionVoicesInUse() == 0, "without the expression form the overlap is one held gate");
+
+    // More expressive notes at once than there are voices: the rest play without their shape, and nothing sticks.
+    auto crowdPattern = std::make_unique<PianoRollPattern>(); auto& crowd = *crowdPattern;
+    crowd.setLoopSteps(4);
+    for (int k = 0; k < PianoRollScheduler::expressionVoices + 2; ++k) crowd.setExpression(crowd.add(40 + k, 0, 2), e);
+    auto crowdMail = std::make_unique<PianoRollMailbox>(); auto& crowdBox = *crowdMail;
+    crowdBox.publish(crowd);
+    auto busyBox = std::make_unique<PianoRollScheduler>(); auto& busy = *busyBox;
+    ExpressiveRecorder busyRecord;
+    busy.beginBlock(crowdBox, true, 800, 120, busyRecord);
+    for (busyRecord.sample = 0; busyRecord.sample < 150; ++busyRecord.sample) busy.nextSample(busyRecord);
+    require(busy.expressionVoicesInUse() == PianoRollScheduler::expressionVoices, "every voice is used");
+    for (; busyRecord.sample < 400; ++busyRecord.sample) busy.nextSample(busyRecord);
+    int ons{}, offs{}, unvoiced{};
+    for (std::size_t i = 0; i < busyRecord.count; ++i) {
+        ons += busyRecord.events[i].on; offs += !busyRecord.events[i].on;
+        unvoiced += busyRecord.events[i].on && busyRecord.events[i].voice < 0;
+    }
+    require(ons == offs && ons == PianoRollScheduler::expressionVoices + 2 && unvoiced == 2, "extra notes play plainly and all end");
+    busy.stop(busyRecord);
+
+    // An edit that keeps a sounding expressive note keeps its voice; deleting it releases the voice.
+    auto editingBox = std::make_unique<PianoRollScheduler>(); auto& editing = *editingBox;
+    ExpressiveRecorder editRecord;
+    mailbox.publish(pattern);
+    editing.beginBlock(mailbox, true, 800, 120, editRecord);
+    for (editRecord.sample = 0; editRecord.sample < 100; ++editRecord.sample) editing.nextSample(editRecord);
+    auto editedBox = std::make_unique<PianoRollPattern>(pattern); auto& edited = *editedBox;
+    edited.setVelocity(plain, 0.2f);
+    require(editing.updatePattern(edited, editRecord) && editing.expressionVoicesInUse() == 1, "an unrelated edit keeps the voice");
+    edited.erase(a);
+    const auto sent = editRecord.count;
+    require(editing.updatePattern(edited, editRecord) && editing.expressionVoicesInUse() == 0, "deleting the note frees its voice");
+    require(editRecord.count == sent + 1 && !editRecord.events[sent].on && editRecord.events[sent].voice == 0, "its voice is released");
+    editing.stop(editRecord);
+}
+
 int main() {
     modelTests();
+    expressionTests();
     fractionalModelTests();
     mailboxTests();
     probabilityTests();
