@@ -6,7 +6,7 @@
 #include "Tuning.h"
 
 namespace alien {
-enum class Waveform { sine, saw, square, fm, wavetable, modal, drum };
+enum class Waveform { sine, saw, square, fm, wavetable, modal, drum, additive };
 
 // INST-05: struck physical models (modal synthesis). A mallet's short raised-cosine push excites a few damped resonators,
 // one per vibration mode of the struck body, at that body's frequency ratios. Higher modes die away faster (by
@@ -134,10 +134,14 @@ struct Patch {
     // velocity) and its level; the noise's level, fall time (1/e) and filter frequency in Hz. Unused elsewhere.
     int drumKind{0}; double drumTune{55.0}, drumDecay{0.3}, drumPunch{0.0}, drumBody{1.0}, drumNoise{0.0},
         drumNoiseDecay{0.05}, drumColor{2000.0};
+    // INST-04 additive (Waveform::additive): the levels of the first eight harmonics, and how fast the upper ones fade:
+    // harmonic k falls by e^-(k-1) every `addFade` seconds (0 keeps them steady), so a note starts bright and mellows.
+    // Softer notes start darker. Harmonics at or past 0.45 of the rate are left out. Unused elsewhere.
+    std::array<float, 8> addLevels{{1.0f, 0, 0, 0, 0, 0, 0, 0}}; double addFade{0.0};
 };
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 28> presets{{
+inline constexpr std::array<Patch, 32> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -170,7 +174,12 @@ inline constexpr std::array<Patch, 28> presets{{
     {Waveform::drum,     0.001,  0.01,  1.00,   0.06,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::hat,   400.0, 0.04, 0.0, 0.5, 0.70, 0.050, 7000.0},  // Drum Closed Hat
     {Waveform::drum,     0.001,  0.01,  1.00,   0.50,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::hat,   400.0, 0.30, 0.0, 0.5, 0.70, 0.400, 7000.0},  // Drum Open Hat
     {Waveform::drum,     0.001,  0.01,  1.00,   0.25,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::clap,  100.0, 0.01, 0.0, 0.0, 1.00, 0.200, 1200.0},  // Drum Clap
-    {Waveform::drum,     0.001,  0.01,  1.00,   0.40,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::tom,   110.0, 0.40, 0.8, 1.0, 0.10, 0.020, 2500.0}   // Drum Tom
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.40,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::tom,   110.0, 0.40, 0.8, 1.0, 0.10, 0.020, 2500.0},  // Drum Tom
+    // INST-04 additive    attack  decay  sustain release cutoff   (FM, wavetable, modal and drum unused)                                               harmonic levels 1-8                          fade
+    {Waveform::additive, 0.005,  0.05,  1.00,   0.06,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.8f, 0.6f, 0.0f, 0.5f, 0.0f, 0.3f, 0.2f}}, 0.0},  // Additive Organ
+    {Waveform::additive, 0.80,   1.00,  0.80,   1.50,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.0f, 0.5f, 0.0f, 0.3f, 0.0f, 0.2f, 0.0f}}, 4.0},  // Additive Glass Pad
+    {Waveform::additive, 0.002,  1.50,  0.20,   0.40,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.7f, 0.5f, 0.4f, 0.3f, 0.25f, 0.2f, 0.15f}}, 0.6},  // Additive Bright Keys
+    {Waveform::additive, 0.01,   0.20,  0.80,   0.15,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.0f, 0.33f, 0.0f, 0.2f, 0.0f, 0.14f, 0.0f}}, 0.0}   // Additive Hollow Lead
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -178,7 +187,8 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "Strings", "Brass", "Square Lead", "Organ", "Electric Keys", "Bell",
     "FM Electric Piano", "FM Bell", "FM Bass", "WT Sweep Pad", "WT Digital Lead", "WT Growl Bass",
     "Marimba", "Vibraphone", "Struck Glass", "Hand Drum",
-    "Drum Kick", "Drum Snare", "Drum Closed Hat", "Drum Open Hat", "Drum Clap", "Drum Tom"
+    "Drum Kick", "Drum Snare", "Drum Closed Hat", "Drum Open Hat", "Drum Clap", "Drum Tom",
+    "Additive Organ", "Additive Glass Pad", "Additive Bright Keys", "Additive Hollow Lead"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -266,6 +276,8 @@ public:
         p.drumNoise = within(p.drumNoise, 0.0, 1.0, 0.0);
         p.drumNoiseDecay = within(p.drumNoiseDecay, 0.005, 4.0, 0.05);
         p.drumColor = within(p.drumColor, 100.0, 16000.0, 2000.0);
+        for (auto& level : p.addLevels) level = std::isfinite(level) ? std::clamp(level, 0.0f, 1.0f) : 0.0f;
+        p.addFade = within(p.addFade, 0.0, 10.0, 0.0);
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -327,6 +339,17 @@ public:
             chosen->drumFilterF = 2.0 * std::sin(3.141592653589793 * std::min(patch.drumColor, sampleRate / 6.0) / sampleRate);
             chosen->drumNoiseState = 0x9E3779B9u ^ (static_cast<std::uint32_t>(note + 1) * 2654435761u);
             chosen->drumBurstLength = std::max(1, static_cast<int>(std::lround(drum::burstSeconds * sampleRate)));
+        }
+        if (patch.waveform == Waveform::additive) {   // INST-04 additive
+            // Softer notes start darker: harmonic k is scaled by (0.4 + 0.6 velocity)^(k-1).
+            const double dark = 0.4 + 0.6 * static_cast<double>(chosen->velocity);
+            double scale = 1.0, total = 0.0;
+            for (std::size_t k = 0; k < chosen->addAmp.size(); ++k) {
+                chosen->addAmp[k] = patch.addLevels[k] * scale; total += patch.addLevels[k]; scale *= dark;
+            }
+            const double normal = total > 0 ? 1.0 / total : 0.0;   // all harmonics in phase peak at the sum of levels
+            for (auto& a : chosen->addAmp) a *= normal;
+            chosen->addFade = patch.addFade > 0 ? std::exp(-1.0 / (patch.addFade * sampleRate)) : 1.0;
         }
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->cutoff = patch.cutoff;   // MIDI-08: slide moves the filter from here
@@ -415,6 +438,7 @@ public:
                 v.wtPosition += v.wtGlide * (v.wtTarget - v.wtPosition);
             }
             if (v.waveform == Waveform::modal) value = modalSample(v, increment);   // INST-05
+            if (v.waveform == Waveform::additive) value = additiveSample(v, increment);   // INST-04
             if (v.waveform == Waveform::drum) {   // INST-06
                 value = drumSample(v, increment);
                 if (v.drumBodyAmp < 1e-4 && v.drumNoiseAmp < 1e-4) { v.envelope.finish(); continue; }   // the hit has died
@@ -512,6 +536,19 @@ private:
         ++v.drumAge;
         return value;
     }
+    // INST-04 additive: the harmonics of the voice's phase by the sine recurrence sin((k+1)x) = 2 cos x sin(kx) -
+    // sin((k-1)x), so one sine and one cosine serve all eight. Harmonic k (from 1) fades by addFade^(k-1) a sample.
+    static double additiveSample(auto& v, double increment) noexcept {
+        const double x = 6.283185307179586 * v.phase, twoCos = 2.0 * std::cos(x);
+        double previous = 0.0, current = std::sin(x), value = 0.0, fade = 1.0;
+        for (std::size_t k = 0; k < v.addAmp.size(); ++k) {
+            if (static_cast<double>(k + 1) * increment < 0.45) value += v.addAmp[k] * current;   // higher ones would alias
+            const double next = twoCos * current - previous; previous = current; current = next;
+            v.addAmp[k] *= fade; fade *= v.addFade;
+            if (std::abs(v.addAmp[k]) < 1e-20) v.addAmp[k] = 0.0;
+        }
+        return value;
+    }
     static double blep(double t, double dt) noexcept {
         if (t < dt) { t /= dt; return t + t - t * t - 1; }
         if (t > 1 - dt) { t = (t - 1) / dt; return t * t + t + t + 1; }
@@ -532,6 +569,7 @@ private:
             drumSweep{}, drumSweepFade{}, drumFilterF{}, drumLow{}, drumBand{};
         std::array<double, 6> drumMetal{};
         std::uint32_t drumNoiseState{1}; int drumKind{}, drumAge{}, drumBurstLength{1};
+        std::array<double, 8> addAmp{}; double addFade{1.0};   // INST-04 additive: each harmonic's level now
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
     };
