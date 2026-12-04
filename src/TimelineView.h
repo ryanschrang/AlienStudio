@@ -2038,8 +2038,8 @@ private:
         } else if (hit.zone == Zone::chordStrip) {
             enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, selectChordClips, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
-            constexpr int zoomChord = 8050;
-            const auto splitAt = cursor;
+            constexpr int zoomChord = 8050, copyChord = 8051;
+            const auto playPosition = cursor;
             const auto* found = committed().findChord(hit.chord);
             const auto expected = found ? *found : timeline::SongChord{};
             const auto* nextChord = found ? committed().chordAt(expected.end) : nullptr;
@@ -2071,11 +2071,14 @@ private:
                 menu.addSubMenu("Create octave bass MIDI on", styledDestinations(octaveBassBase));
                 menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase));
                 menu.addItem(jump, "Go to chord start");
+                const auto copyEnd = playPosition + (expected.end - expected.start);
+                menu.addItem(copyChord, "Copy chord to playhead", committed().chords.size() < timeline::maxChords
+                             && copyEnd <= committed().length() && committed().chordsOverlapping(playPosition, copyEnd).empty());
                 menu.addItem(zoomChord, "Zoom to chord");
                 menu.addItem(loop, "Loop this chord");
                 menu.addItem(splitChord, "Split chord at play position",
-                             splitAt - expected.start >= timeline::ticksPerStep
-                                 && expected.end - splitAt >= timeline::ticksPerStep);
+                             playPosition - expected.start >= timeline::ticksPerStep
+                                 && expected.end - playPosition >= timeline::ticksPerStep);
                 menu.addItem(joinChord, "Join with next matching chord", adjacent.id != 0);
                 menu.addItem(selectChordClips, "Select clips in chord",
                              !clipsOverlapping(expected.start, expected.end).empty());
@@ -2084,7 +2087,7 @@ private:
                                  && selectedRange != std::pair{expected.start, expected.end});
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, splitAt, adjacent, selectedRange, tracks = std::move(tracks)](int id) {
+            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, playPosition, adjacent, selectedRange, tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addChordFromLoop(createRoot);
@@ -2099,14 +2102,19 @@ private:
                 if (!now || *now != expected) return;
                 auto next = expected;
                 if (id == jump) setCursor(expected.start);
+                else if (id == copyChord) {
+                    if (cursor != playPosition) return;
+                    songCommand(command::AddSongChord{playPosition, playPosition + (expected.end - expected.start),
+                                                       expected.root, expected.quality}, "Copy Song chord");
+                }
                 else if (id == zoomChord) zoomToRange(expected.start, expected.end);
                 else if (id == loop) loopChord(expected, scope);
                 else if (id == splitChord) {
-                    if (cursor != splitAt || splitAt - expected.start < timeline::ticksPerStep
-                        || expected.end - splitAt < timeline::ticksPerStep) return;
+                    if (cursor != playPosition || playPosition - expected.start < timeline::ticksPerStep
+                        || expected.end - playPosition < timeline::ticksPerStep) return;
                     const auto result = command::CommandEngine(controller).batch({
-                        command::EditSongChord{expected.id, expected.start, splitAt, expected.root, expected.quality},
-                        command::AddSongChord{splitAt, expected.end, expected.root, expected.quality}}, "Split Song chord");
+                        command::EditSongChord{expected.id, expected.start, playPosition, expected.root, expected.quality},
+                        command::AddSongChord{playPosition, expected.end, expected.root, expected.quality}}, "Split Song chord");
                     if (!result.ok) say(result.error);
                     else if (result.changed) afterEdit();
                 }

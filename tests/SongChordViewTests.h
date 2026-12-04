@@ -50,6 +50,16 @@ static void chordViewChecks() {
     rig.controller.undo(); rig.view.refresh(); require(rig.t().chords.empty(), "one Undo removes chord range");
     rig.controller.redo(); rig.view.refresh(); require(rig.t().chords[0] == original, "Redo restores exact chord identity/context");
     rig.press(at(2 * bar)); require(!rig.seeks.empty() && rig.seeks.back() == bar, "chord click seeks to its start");
+    const auto beforeCopy = rig.controller.document();
+    canvas.setCursor(original.end, false);
+    rig.rightClick(at(2 * bar)); choose("Copy chord to playhead");
+    const auto* copy = rig.t().chordAt(original.end);
+    require(copy && copy->start == original.end && copy->end == original.end + original.end - original.start
+        && copy->id != original.id && copy->root == original.root && copy->quality == original.quality,
+        "a touching chord copy keeps the source harmony and duration with a new identity");
+    require(rig.controller.undo() && alien::sameContent(beforeCopy, rig.controller.document()),
+        "one Undo restores the Song before copying");
+    rig.view.refresh();
     const auto beforeSplit = rig.controller.document();
     canvas.setCursor(2 * bar, false);
     rig.rightClick(at(2 * bar)); choose("Split chord at play position");
