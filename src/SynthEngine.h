@@ -6,7 +6,7 @@
 #include "Tuning.h"
 
 namespace alien {
-enum class Waveform { sine, saw, square, fm, wavetable, modal, drum, additive };
+enum class Waveform { sine, saw, square, fm, wavetable, modal, drum, additive, string };
 
 // INST-05: struck physical models (modal synthesis). A mallet's short raised-cosine push excites a few damped resonators,
 // one per vibration mode of the struck body, at that body's frequency ratios. Higher modes die away faster (by
@@ -21,6 +21,18 @@ inline constexpr std::array<Material, 4> materials{{
     {"Membrane",   {1.0, 1.59, 2.14, 2.30, 2.65, 2.92},   {1.0, 0.60, 0.45, 0.35, 0.30, 0.25},  1.0}
 }};
 inline constexpr int materialCount = static_cast<int>(materials.size());
+}
+
+// INST-05 part 2: plucked and bowed strings (Waveform::string), by modal synthesis of an ideal string: the string's
+// vibration is the sum of its harmonics, each started at the level the pluck or bow position gives it
+// (sin(k pi position) / k^(2 - brightness): a sharp pluck is 1/k^2, a bow's Helmholtz motion 1/k), so a pluck at the
+// middle has no even harmonics. A plucked string's harmonic k rings down (1/e) in ring / (1 + loss (k^2 - 1))
+// seconds, since higher harmonics lose energy faster; a bowed string holds its harmonics while the note is held, with
+// a little filtered bow noise. Harmonics at or past 0.45 of the rate are left out.
+namespace strings {
+inline constexpr int harmonics = 16;
+inline constexpr double loss = 0.02;        // how much faster each higher harmonic dies: k = 16 dies ~6x faster
+inline constexpr double bowNoise = 0.04;    // the bow's rosin noise, relative to the string's level
 }
 
 // INST-06: the drum synth (Waveform::drum). Each voice is a one-shot drum: a body (a sine whose pitch falls from
@@ -138,10 +150,14 @@ struct Patch {
     // harmonic k falls by e^-(k-1) every `addFade` seconds (0 keeps them steady), so a note starts bright and mellows.
     // Softer notes start darker. Harmonics at or past 0.45 of the rate are left out. Unused elsewhere.
     std::array<float, 8> addLevels{{1.0f, 0, 0, 0, 0, 0, 0, 0}}; double addFade{0.0};
+    // INST-05 strings (Waveform::string): plucked (0) or bowed (1), and where along the string (0.02 - 0.5 of its
+    // length from the end) it is plucked or bowed. `hardness` is the pluck's or bow's brightness (raised by velocity)
+    // and `ring` how long a plucked string's fundamental rings (1/e) in seconds. Unused elsewhere.
+    int stringBow{0}; double stringPosition{0.2};
 };
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 32> presets{{
+inline constexpr std::array<Patch, 36> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -179,7 +195,12 @@ inline constexpr std::array<Patch, 32> presets{{
     {Waveform::additive, 0.005,  0.05,  1.00,   0.06,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.8f, 0.6f, 0.0f, 0.5f, 0.0f, 0.3f, 0.2f}}, 0.0},  // Additive Organ
     {Waveform::additive, 0.80,   1.00,  0.80,   1.50,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.0f, 0.5f, 0.0f, 0.3f, 0.0f, 0.2f, 0.0f}}, 4.0},  // Additive Glass Pad
     {Waveform::additive, 0.002,  1.50,  0.20,   0.40,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.7f, 0.5f, 0.4f, 0.3f, 0.25f, 0.2f, 0.15f}}, 0.6},  // Additive Bright Keys
-    {Waveform::additive, 0.01,   0.20,  0.80,   0.15,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.0f, 0.33f, 0.0f, 0.2f, 0.0f, 0.14f, 0.0f}}, 0.0}   // Additive Hollow Lead
+    {Waveform::additive, 0.01,   0.20,  0.80,   0.15,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.0f, 0.33f, 0.0f, 0.2f, 0.0f, 0.14f, 0.0f}}, 0.0},  // Additive Hollow Lead
+    // INST-05 strings     attack  decay  sustain release cutoff   (FM, wavetable unused)        hard ring  (drum, additive unused)                                          bow position
+    {Waveform::string,   0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.35, 2.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.18},  // Nylon Guitar
+    {Waveform::string,   0.001,  0.01,  1.00,   1.00,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.15, 3.5, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.30},  // Harp
+    {Waveform::string,   0.001,  0.01,  1.00,   0.12,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.55, 1.2, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.12},  // Plucked Bass
+    {Waveform::string,   0.15,   0.10,  1.00,   0.35,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.90, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 1, 0.11}   // Bowed Cello
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -188,7 +209,8 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "FM Electric Piano", "FM Bell", "FM Bass", "WT Sweep Pad", "WT Digital Lead", "WT Growl Bass",
     "Marimba", "Vibraphone", "Struck Glass", "Hand Drum",
     "Drum Kick", "Drum Snare", "Drum Closed Hat", "Drum Open Hat", "Drum Clap", "Drum Tom",
-    "Additive Organ", "Additive Glass Pad", "Additive Bright Keys", "Additive Hollow Lead"
+    "Additive Organ", "Additive Glass Pad", "Additive Bright Keys", "Additive Hollow Lead",
+    "Nylon Guitar", "Harp", "Plucked Bass", "Bowed Cello"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -278,6 +300,8 @@ public:
         p.drumColor = within(p.drumColor, 100.0, 16000.0, 2000.0);
         for (auto& level : p.addLevels) level = std::isfinite(level) ? std::clamp(level, 0.0f, 1.0f) : 0.0f;
         p.addFade = within(p.addFade, 0.0, 10.0, 0.0);
+        p.stringBow = std::clamp(p.stringBow, 0, 1);
+        p.stringPosition = within(p.stringPosition, 0.02, 0.5, 0.2);
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -350,6 +374,22 @@ public:
             const double normal = total > 0 ? 1.0 / total : 0.0;   // all harmonics in phase peak at the sum of levels
             for (auto& a : chosen->addAmp) a *= normal;
             chosen->addFade = patch.addFade > 0 ? std::exp(-1.0 / (patch.addFade * sampleRate)) : 1.0;
+        }
+        if (patch.waveform == Waveform::string) {   // INST-05 strings: each harmonic's starting level and fade
+            const double bright = std::clamp(patch.hardness * (0.6 + 0.4 * static_cast<double>(chosen->velocity))
+                                             + 0.25 * static_cast<double>(chosen->velocity), 0.0, 1.0);
+            double total = 0.0;
+            for (int k = 1; k <= strings::harmonics; ++k) {
+                const auto i = static_cast<std::size_t>(k - 1);
+                const double a = std::sin(3.141592653589793 * k * patch.stringPosition) / std::pow(k, 2.0 - bright);
+                chosen->strAmp[i] = static_cast<float>(a); total += std::abs(a);
+                const double seconds = patch.ring / (1.0 + strings::loss * (k * k - 1));
+                chosen->strFade[i] = patch.stringBow != 0 ? 1.0f : static_cast<float>(std::exp(-1.0 / (seconds * sampleRate)));
+            }
+            const double normal = total > 0 ? 1.0 / total : 0.0;   // every harmonic in phase peaks at the sum of levels
+            for (auto& a : chosen->strAmp) a = static_cast<float>(a * normal);
+            chosen->strBow = patch.stringBow != 0;
+            chosen->drumNoiseState = 0x9E3779B9u ^ (static_cast<std::uint32_t>(note + 1) * 2654435761u);   // the bow's noise
         }
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->cutoff = patch.cutoff;   // MIDI-08: slide moves the filter from here
@@ -439,6 +479,11 @@ public:
             }
             if (v.waveform == Waveform::modal) value = modalSample(v, increment);   // INST-05
             if (v.waveform == Waveform::additive) value = additiveSample(v, increment);   // INST-04
+            if (v.waveform == Waveform::string) {   // INST-05 strings
+                double level = 0.0;
+                value = stringSample(v, increment, level);
+                if (!v.strBow && level < 1e-4) { v.envelope.finish(); continue; }   // the pluck has died away
+            }
             if (v.waveform == Waveform::drum) {   // INST-06
                 value = drumSample(v, increment);
                 if (v.drumBodyAmp < 1e-4 && v.drumNoiseAmp < 1e-4) { v.envelope.finish(); continue; }   // the hit has died
@@ -549,6 +594,28 @@ private:
         }
         return value;
     }
+    // INST-05 strings: the sum of the string's harmonics by the same sine recurrence as additiveSample. `level` is the
+    // sum of the harmonics' levels, so a plucked voice can stop once its string is still. A bowed string adds its noise,
+    // a one-pole low-passed white noise at the string's level.
+    static double stringSample(auto& v, double increment, double& level) noexcept {
+        const double x = 6.283185307179586 * v.phase, twoCos = 2.0 * std::cos(x);
+        double previous = 0.0, current = std::sin(x), value = 0.0;
+        level = 0.0;
+        for (std::size_t k = 0; k < v.strAmp.size(); ++k) {
+            if (static_cast<double>(k + 1) * increment < 0.45) value += static_cast<double>(v.strAmp[k]) * current;
+            const double next = twoCos * current - previous; previous = current; current = next;
+            v.strAmp[k] *= v.strFade[k];
+            if (std::abs(v.strAmp[k]) < 1e-20f) v.strAmp[k] = 0.0f;
+            level += std::abs(static_cast<double>(v.strAmp[k]));
+        }
+        if (v.strBow) {
+            v.drumNoiseState ^= v.drumNoiseState << 13; v.drumNoiseState ^= v.drumNoiseState >> 17; v.drumNoiseState ^= v.drumNoiseState << 5;
+            const double white = static_cast<double>(v.drumNoiseState) / 2147483648.0 - 1.0;
+            v.drumLow += 0.1 * (white - v.drumLow);
+            value += strings::bowNoise * v.drumLow;
+        }
+        return value;
+    }
     static double blep(double t, double dt) noexcept {
         if (t < dt) { t /= dt; return t + t - t * t - 1; }
         if (t > 1 - dt) { t = (t - 1) / dt; return t * t + t + t + 1; }
@@ -570,6 +637,7 @@ private:
         std::array<double, 6> drumMetal{};
         std::uint32_t drumNoiseState{1}; int drumKind{}, drumAge{}, drumBurstLength{1};
         std::array<double, 8> addAmp{}; double addFade{1.0};   // INST-04 additive: each harmonic's level now
+        std::array<float, strings::harmonics> strAmp{}, strFade{}; bool strBow{};   // INST-05 strings (noise: drumNoiseState, drumLow)
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
     };

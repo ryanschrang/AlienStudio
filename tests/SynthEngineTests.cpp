@@ -313,7 +313,7 @@ static void drumTests() {
 // INST-04 additive: eight harmonics at their own levels, darker when soft, upper ones fading, none past Nyquist.
 static void additiveTests() {
     using namespace alien;
-    require(presetCount == 32 && std::string(presetNames[28]) == "Additive Organ" && std::string(presetNames[31]) == "Additive Hollow Lead"
+    require(presetCount >= 32 && std::string(presetNames[28]) == "Additive Organ" && std::string(presetNames[31]) == "Additive Hollow Lead"
             && presets[28].waveform == Waveform::additive && presets[27].waveform == Waveform::drum,
             "the additive presets come after the drums, which keep their places");
     const double rate = 48000.0, a = 220.0;   // note 57
@@ -353,7 +353,7 @@ static void additiveTests() {
     SynthEngine clamp; clamp.prepare(rate);
     Patch wild = patch({{std::numeric_limits<float>::quiet_NaN(), 9.0f, -1.0f, 0, 0, 0, 0, 0}}, -3.0);
     clamp.setPatch(wild); clamp.noteOn(60, 1.0f); require(energy(clamp, 4800) > 0, "out-of-range levels are clamped");
-    for (int preset = 28; preset < presetCount; ++preset) {
+    for (int preset = 28; preset < 32; ++preset) {
         SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
         const auto before = allocations;
         synth.noteOn(36, 0.8f); synth.noteOn(60, 1.0f); synth.noteOn(84, 1.0f); synth.noteOn(127, 1.0f);
@@ -364,8 +364,82 @@ static void additiveTests() {
     std::cout << "PASS: additive synth" << std::endl;
 }
 
+// INST-05 strings: an ideal string's harmonics, weighted by where it is plucked or bowed; plucked ones ring down, the
+// higher ones faster; bowed ones hold.
+static void stringTests() {
+    using namespace alien;
+    require(presetCount == 36 && std::string(presetNames[32]) == "Nylon Guitar" && std::string(presetNames[35]) == "Bowed Cello"
+            && presets[32].waveform == Waveform::string && presets[35].stringBow == 1 && presets[31].waveform == Waveform::additive,
+            "the string presets come after the additive ones, which keep their places");
+    const double rate = 48000.0, a = 220.0;   // note 57
+    auto patch = [](int bow, double position, double hardness, double ring) {
+        Patch p{Waveform::string, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.stringBow = bow; p.stringPosition = position;
+        p.hardness = hardness; p.ring = ring; return p;
+    };
+    auto played = [&](const Patch& p, int note, float velocity, int skip, int count) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(note, velocity);
+        render(synth, skip); return render(synth, count);
+    };
+    const auto middle = played(patch(0, 0.5, 1.0, 2.0), 57, 1.0f, 480, 9600);
+    require(levelAt(middle, 2 * a, rate) < 0.01 * levelAt(middle, a, rate) && levelAt(middle, 4 * a, rate) < 0.01 * levelAt(middle, a, rate)
+            && levelAt(middle, 3 * a, rate) > 0.05 * levelAt(middle, a, rate), "a string plucked at its middle has no even harmonics");
+    const auto fifth = played(patch(0, 0.2, 1.0, 2.0), 57, 1.0f, 480, 9600);
+    require(levelAt(fifth, 5 * a, rate) < 0.01 * levelAt(fifth, a, rate) && levelAt(fifth, 4 * a, rate) > 0.03 * levelAt(fifth, a, rate),
+            "plucked a fifth of the way along, the fifth harmonic is missing and the fourth is not");
+    const auto sharp = played(patch(0, 0.3, 1.0, 2.0), 57, 1.0f, 480, 9600), soft = played(patch(0, 0.3, 0.0, 2.0), 57, 0.2f, 480, 9600);
+    require(levelAt(soft, 3 * a, rate) / levelAt(soft, a, rate) < 0.6 * (levelAt(sharp, 3 * a, rate) / levelAt(sharp, a, rate)),
+            "a soft pluck is darker than a sharp one");
+    {
+        const auto ringing = patch(0, 0.3, 1.0, 0.5);
+        const auto early = played(ringing, 57, 1.0f, 480, 4800), later = played(ringing, 57, 1.0f, 480 + 24000, 4800);
+        const double fundamental = levelAt(later, a, rate) / levelAt(early, a, rate);
+        require(fundamental > 0.31 && fundamental < 0.43, "the fundamental falls to 1/e in Ring seconds");
+        const double eighth = (levelAt(later, 8 * a, rate) / levelAt(later, a, rate)) / (levelAt(early, 8 * a, rate) / levelAt(early, a, rate));
+        require(eighth > 0.20 && eighth < 0.36, "the eighth harmonic dies e^-1.26 faster over the same time: higher ones lose more");
+    }
+    {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(0, 0.2, 0.5, 0.05)); synth.noteOn(57, 1.0f);
+        render(synth, 48000);
+        require(synth.silent(), "a held pluck stops on its own once the string is still");
+    }
+    {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(1, 0.11, 1.0, 0.05)); synth.noteOn(57, 1.0f);
+        const auto first = render(synth, 9600); render(synth, 38400); const auto held = render(synth, 9600);
+        require(levelAt(held, a, rate) > 0.9 * levelAt(first, a, rate) && levelAt(held, 3 * a, rate) > 0.9 * levelAt(first, 3 * a, rate),
+                "a bowed string holds its harmonics while the note is held, whatever its ring");
+        synth.noteOff(57); render(synth, 9600);
+        require(synth.silent(), "a bowed note ends after its release");
+    }
+    {
+        const auto high = played(patch(0, 0.5, 1.0, 2.0), 105, 1.0f, 480, 9600);   // 3520 Hz: 7x is past 0.45
+        const double f = 440.0 * std::exp2(36 / 12.0);
+        require(levelAt(high, 5 * f, rate) > 0.001 * levelAt(high, f, rate) && levelAt(high, rate - 7 * f, rate) < 0.0005 * levelAt(high, f, rate),
+                "harmonics past Nyquist are left out instead of folding back");
+    }
+    {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(1, 0.2, 1.0, 1.0)); synth.noteOn(57, 1.0f);
+        render(synth, 240); synth.setPitchWheel(0, 16383); render(synth, 480);
+        const auto x = render(synth, 9600);
+        const double bent = a * std::exp2(2.0 * 8191.0 / 8192.0 / 12.0);
+        require(levelAt(x, bent, rate) > 5.0 * levelAt(x, a, rate), "a bend moves the string");
+    }
+    SynthEngine clamp; clamp.prepare(rate);
+    Patch wild = patch(7, std::numeric_limits<double>::quiet_NaN(), 9.0, -1.0);
+    clamp.setPatch(wild); clamp.noteOn(60, 1.0f); require(energy(clamp, 4800) > 0, "out-of-range string settings are clamped");
+    for (int preset = 32; preset < presetCount; ++preset) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
+        const auto before = allocations;
+        synth.noteOn(36, 0.8f); synth.noteOn(60, 1.0f); synth.noteOn(84, 1.0f); synth.noteOn(127, 1.0f);
+        synth.setPitchWheel(0, 12000); synth.setModulation(0, 127);
+        const double e = energy(synth, 48000);
+        require(allocations == before && e > 0.01, "the string presets sound, bent and with vibrato, without allocating");
+    }
+    std::cout << "PASS: plucked and bowed strings" << std::endl;
+}
+
 int main() {
     using namespace alien;
+    stringTests();
     mpeTests();
     additiveTests();
     fmTests();
@@ -441,9 +515,10 @@ int main() {
         synth.allSoundOff(); synth.noteOn(69, 1);
         const double loud = energy(synth, 4096);
         // FM (INST-04) and struck (INST-05) presets also get brighter with velocity, so only their loudness is checked.
-        // Drums (INST-06) also start higher with velocity, and additive notes (INST-04) darker when soft.
+        // Drums (INST-06) also start higher with velocity, additive notes (INST-04) darker when soft, and plucked and
+        // bowed strings (INST-05) brighter when harder.
         if (patch.waveform == Waveform::fm || patch.waveform == Waveform::modal || patch.waveform == Waveform::drum
-            || patch.waveform == Waveform::additive)
+            || patch.waveform == Waveform::additive || patch.waveform == Waveform::string)
             require(quiet > 0 && loud > 2 * quiet, "velocity makes FM, struck and drum notes louder");
         else require(quiet > 0 && std::abs(loud / quiet - 4) < 1e-5, "velocity scales amplitude");
         // Wait out this preset's release time (plus margin) before checking silence.
