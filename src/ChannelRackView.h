@@ -320,7 +320,7 @@ public:
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
                          granularDensity = granularBase + 300, granularSpray = granularBase + 400, granularPreset = granularBase + 500;
     static constexpr int cmdResetGranular = granularBase + 1, cmdGrainFromMeasurement = granularBase + 2,
-                         cmdCustomGrainPosition = granularBase + 3;
+                         cmdCustomGrainPosition = granularBase + 3, cmdCustomGrainLength = granularBase + 4;
     static constexpr std::array<float, 11> granularPositions{0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f};
     static constexpr std::array<float, 7> granularLengths{rack::Granular::minGrainMs, 20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
     static constexpr std::array<float, 7> granularDensities{rack::Granular::minDensity, 5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
@@ -417,6 +417,8 @@ public:
                              canGrain && channel.resynthesis.measured(),
                              g.on && channel.resynthesis.measured() && g.position == channel.resynthesis.position());
             grains.addSubMenu("Position in sample", position, canGrain);
+            length.addSeparator();
+            length.addItem(cmdCustomGrainLength, "Custom length (" + juce::String(g.grainMs, 3) + " ms)...", canGrain);
             grains.addSubMenu("Grain length", length, canGrain);
             grains.addSubMenu("Grains a second", density, canGrain);
             grains.addSubMenu("Spray", spray, canGrain);
@@ -585,7 +587,7 @@ public:
             return;
         }
         if (id == cmdMeasureCustom) {
-            askForSamplePosition(row, true);
+            askForSampleValue(row, SampleValue::resynthesisPosition);
             return;
         }
         if (id == cmdMeasureAtGrain || (id >= resynthMeasure && id < resynthMeasure + static_cast<int>(granularPositions.size()))) {
@@ -621,8 +623,8 @@ public:
             const auto& channel = project().channels[index];
             if (!project().info[index].isFile() || channel.isInstrument()) return;
             auto g = channel.granular;
-            if (id == cmdCustomGrainPosition) {
-                askForSamplePosition(row, false);
+            if (id == cmdCustomGrainPosition || id == cmdCustomGrainLength) {
+                askForSampleValue(row, id == cmdCustomGrainLength ? SampleValue::grainLength : SampleValue::grainPosition);
                 return;
             }
             if (id == cmdResetGranular) {
@@ -841,19 +843,30 @@ public:
         });
     }
 
-    void askForSamplePosition(int row, bool measure) {
+    enum class SampleValue { grainPosition, grainLength, resynthesisPosition };
+
+    void askForSampleValue(int row, SampleValue setting) {
         const auto& document = controller.document();
         const auto track = document.trackId(TrackRole::rack, row);
         const auto index = static_cast<std::size_t>(row);
         const auto expected = project().info[index];
         const auto& channel = project().channels[index];
         if (!expected.isFile() || channel.isInstrument()) return;
+        const bool measure = setting == SampleValue::resynthesisPosition;
+        const bool length = setting == SampleValue::grainLength;
         const auto previousMeasurement = channel.resynthesis;
-        const auto current = measure && previousMeasurement.measured() ? previousMeasurement.position() : channel.granular.position;
+        const auto grainField = length ? &rack::Granular::grainMs : &rack::Granular::position;
+        const auto current = measure && previousMeasurement.measured() ? previousMeasurement.position() : channel.granular.*grainField;
+        const double scale = length ? 1.0 : 100.0;
+        const double minimum = length ? rack::Granular::minGrainMs : 0.0;
+        const double maximum = length ? rack::Granular::maxGrainMs : 100.0;
+        const juce::String range = juce::String(minimum, 0) + " to " + juce::String(maximum, 0) + (length ? " ms" : " percent");
+        const juce::String label = length ? "Grain length" : measure ? "Resynthesis position" : "Grain position";
+        const juce::String initialText(current * scale, 4);
         juce::Component::SafePointer<ChannelRackGrid> safe(this);
-        const juce::String initialText(current * 100.0, 4);
-        askForName(measure ? "Resynthesis position (0 to 100 percent)" : "Grain position (0 to 100 percent)", initialText,
-            [safe, track, scope = document.identityScope, expected, current, initialText, measure, previousMeasurement](const juce::String& text) {
+        askForName(label + " (" + range + ")", initialText,
+            [safe, track, scope = document.identityScope, expected, current, initialText, measure, previousMeasurement,
+             grainField, scale, minimum, maximum, range, label](const juce::String& text) {
                 if (safe == nullptr) return;
                 const auto& document = safe->controller.document();
                 if (scope != document.identityScope) return;
@@ -864,21 +877,22 @@ public:
                 if (safe->project().info[index] != expected || channel.isInstrument()) return;
 
                 const auto input = text.trim();
-                const double percent = input.getDoubleValue();
+                const double value = input.getDoubleValue();
                 if (!input.containsAnyOf("0123456789") || !input.containsOnly("0123456789.")
-                    || input.indexOfChar('.') != input.lastIndexOfChar('.') || !(percent >= 0.0 && percent <= 100.0)) {
-                    if (safe->onMessage) safe->onMessage("Enter a position from 0 to 100 percent.");
+                    || input.indexOfChar('.') != input.lastIndexOfChar('.') || !(value >= minimum && value <= maximum)) {
+                    if (safe->onMessage) safe->onMessage("Enter a value from " + range + ".");
                     return;
                 }
-                const double position = input == initialText ? current : percent / 100.0;
+                const double settingValue = input == initialText ? current : value / scale;
                 if (measure) {
-                    if (channel.resynthesis == previousMeasurement) safe->measureResynthesis(row, position);
+                    if (channel.resynthesis == previousMeasurement) safe->measureResynthesis(row, settingValue);
                     return;
                 }
-                const auto& grain = channel.granular;
-                if (grain.position != current) return;
-                if (safe->runCommands({command::SetRackChannelGranular{row, true, position,
-                                      grain.grainMs, grain.density, grain.spray}}, "Set grain position")) safe->changed();
+                auto grain = channel.granular;
+                if (grain.*grainField != current) return;
+                grain.*grainField = static_cast<float>(settingValue);
+                if (safe->runCommands({command::SetRackChannelGranular{row, true, grain.position,
+                                      grain.grainMs, grain.density, grain.spray}}, "Set " + label.toLowerCase())) safe->changed();
             });
     }
 
