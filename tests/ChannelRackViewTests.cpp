@@ -1955,6 +1955,23 @@ static void zoneEditorChecks() {
         grid.runChannelCommand(1, ChannelRackGrid::cmdCustomGrainLength);
         enterPosition("500.1");
         require(granular() == beforePreset && c.canRedo(), "an out-of-range grain length preserves settings and Redo");
+        const auto customMenu = entries(grid.channelMenu(1));
+        const auto* customDensity = entry(customMenu, ChannelRackGrid::cmdCustomGrainDensity);
+        const auto* customSpray = entry(customMenu, ChannelRackGrid::cmdCustomGrainSpray);
+        require(customDensity && customDensity->enabled && customSpray && customSpray->enabled,
+            "a sample channel offers custom density and spray");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdCustomGrainDensity);
+        enterPosition("17.5");
+        auto expectedDensity = beforePreset;
+        expectedDensity.density = 17.5f;
+        require(granular() == expectedDensity && c.undoLabel() == "Set grain density", "density accepts decimal grains per second");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdCustomGrainSpray);
+        enterPosition("37.5");
+        auto expectedSpray = expectedDensity;
+        expectedSpray.spray = 0.375f;
+        require(granular() == expectedSpray && c.undoLabel() == "Set grain spray", "spray converts decimal percentages");
+        require(c.undo() && granular() == expectedDensity && c.undo() && granular() == beforePreset,
+            "each custom setting is one Undo step");
         grid.nameRequester = nullptr;
         const int softCloud = ChannelRackGrid::granularPreset + 1;
         const auto presetItems = entries(grid.channelMenu(1));
