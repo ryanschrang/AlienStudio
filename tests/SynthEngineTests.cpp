@@ -368,7 +368,7 @@ static void additiveTests() {
 // higher ones faster; bowed ones hold.
 static void stringTests() {
     using namespace alien;
-    require(presetCount == 36 && std::string(presetNames[32]) == "Nylon Guitar" && std::string(presetNames[35]) == "Bowed Cello"
+    require(presetCount >= 36 && std::string(presetNames[32]) == "Nylon Guitar" && std::string(presetNames[35]) == "Bowed Cello"
             && presets[32].waveform == Waveform::string && presets[35].stringBow == 1 && presets[31].waveform == Waveform::additive,
             "the string presets come after the additive ones, which keep their places");
     const double rate = 48000.0, a = 220.0;   // note 57
@@ -426,7 +426,7 @@ static void stringTests() {
     SynthEngine clamp; clamp.prepare(rate);
     Patch wild = patch(7, std::numeric_limits<double>::quiet_NaN(), 9.0, -1.0);
     clamp.setPatch(wild); clamp.noteOn(60, 1.0f); require(energy(clamp, 4800) > 0, "out-of-range string settings are clamped");
-    for (int preset = 32; preset < presetCount; ++preset) {
+    for (int preset = 32; preset < 36; ++preset) {
         SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
         const auto before = allocations;
         synth.noteOn(36, 0.8f); synth.noteOn(60, 1.0f); synth.noteOn(84, 1.0f); synth.noteOn(127, 1.0f);
@@ -437,8 +437,70 @@ static void stringTests() {
     std::cout << "PASS: plucked and bowed strings" << std::endl;
 }
 
+// INST-09 MPE instrument: a patch chooses how a note answers its pressure while MPE is on: its level from a floor, a
+// filter that opens, and the sound itself (wavetable position, FM index). With MPE off, nothing changes.
+static void mpeInstrumentTests() {
+    using namespace alien;
+    require(presetCount == 40 && std::string(presetNames[36]) == "MPE Breath Pad" && std::string(presetNames[39]) == "MPE Press Lead"
+            && presets[35].waveform == Waveform::string && presets[36].mpeFloor == 0.0 && presets[37].mpeTimbre > 0.0,
+            "the MPE presets come after the strings, which keep their places");
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto rms = [](const std::vector<float>& x) { double e = 0; for (const float v : x) e += v * v; return std::sqrt(e / static_cast<double>(x.size())); };
+    const auto played = [&](bool mpe, const Patch& p, int pressure) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.setMpe(mpe);
+        if (pressure >= 0) synth.setPressure(2, pressure);
+        synth.noteOn(57, 1.0f, 2); render(synth, 9600); return render(synth, 9600);
+    };
+    const auto patch = [](Waveform w, double cutoff, double floor, double bright, double timbre) {
+        Patch p{w, 0.001, 0.01, 1.0, 0.05, cutoff}; p.mpeFloor = floor; p.mpeBrightness = bright; p.mpeTimbre = timbre; return p;
+    };
+    {
+        const auto swell = patch(Waveform::sine, 20000.0, 0.0, 0.0, 0.0);
+        const auto none = played(true, swell, 0), half = played(true, swell, 64), full = played(true, swell, 127);
+        require(rms(none) < 1e-4 * rms(full) && std::abs(rms(half) / rms(full) - 64.0 / 127.0) < 0.02,
+                "a floor of 0 starts silent and pressure swells the note in proportion");
+        const auto steady = patch(Waveform::sine, 20000.0, 1.0, 0.0, 0.0);
+        require(std::abs(rms(played(true, steady, 0)) / rms(played(true, steady, 127)) - 1.0) < 0.01, "a floor of 1 ignores pressure");
+    }
+    const auto upper = [&](const std::vector<float>& x, int k) { return levelAt(x, k * a, rate) / levelAt(x, a, rate); };
+    {
+        const auto press = patch(Waveform::saw, 500.0, 1.0, 4.0, 0.0);
+        const auto soft = played(true, press, 0), hard = played(true, press, 127);
+        require(upper(hard, 10) > 3.0 * upper(soft, 10), "pressure opens the filter by the patch's brightness (a one-pole filter: about 4x at the 10th harmonic)");
+        require(upper(played(true, patch(Waveform::saw, 500.0, 1.0, 0.0, 0.0), 127), 10) < 1.2 * upper(soft, 10),
+                "with no brightness, pressure leaves the filter alone");
+    }
+    {
+        Patch table = patch(Waveform::wavetable, 20000.0, 1.0, 0.0, 1.0); table.wtPosition = 0.0;
+        const auto pure = played(true, table, 0), morphed = played(true, table, 127);
+        require(upper(pure, 3) < 0.01 && upper(morphed, 3) > 0.1, "pressure moves the wavetable from the sine towards the pulse");
+    }
+    {
+        Patch fm = patch(Waveform::fm, 20000.0, 1.0, 0.0, 1.0); fm.fmRatio = 1.0; fm.fmIndex = 0.5; fm.fmDecay = 10.0;
+        const auto gentle = played(true, fm, 0), deep = played(true, fm, 127);
+        require(upper(deep, 3) > 4.0 * upper(gentle, 3), "pressure deepens the FM, adding upper sidebands");
+    }
+    for (int preset = 36; preset < presetCount; ++preset) {
+        const auto& p = presets[static_cast<std::size_t>(preset)];
+        require(played(false, p, 0) == played(false, p, -1), "with MPE off, pressure changes nothing on an MPE preset");
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.setMpe(true);
+        const auto before = allocations;
+        for (int ch = 1; ch <= 4; ++ch) { synth.setPressure(ch, 30 * ch); synth.setSlide(ch, 20 * ch); synth.noteOn(36 + 12 * ch, 1.0f, ch); }
+        double e = 0.0;
+        for (int step = 0; step <= 127; step += 8) { synth.setPressure(2, step); synth.setPitchWheel(3, 8192 + step * 32); e += energy(synth, 480); }
+        require(allocations == before && e > 0.01, "the MPE presets sound under moving pressure, slide and bend without allocating");
+    }
+    {
+        Patch wild = patch(Waveform::saw, 1000.0, std::numeric_limits<double>::quiet_NaN(), 99.0, -5.0);
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(wild); synth.setMpe(true); synth.setPressure(0, 127); synth.noteOn(60, 1.0f);
+        require(energy(synth, 4800) > 0, "out-of-range MPE settings are clamped");
+    }
+    std::cout << "PASS: MPE instrument" << std::endl;
+}
+
 int main() {
     using namespace alien;
+    mpeInstrumentTests();
     stringTests();
     mpeTests();
     additiveTests();
