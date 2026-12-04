@@ -199,6 +199,7 @@ public:
         pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
         pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
         pluginPanel.onResetLoudness = [this] { engine.masterLoudness.requestReset(); mixSpectrumAverage.clear(); };
+        pluginPanel.spectrumView().onResetMixAverage = [this] { mixSpectrumAverage.clear(); };
         pluginPanel.onReferenceMenu = [this] { showReferenceMenu(); };
         pluginPanel.onMasteringTargetChanged = [this] { if (referenceAudio) publishReference(); };
         pluginPanel.onCompareMaster = [this](bool on) {
