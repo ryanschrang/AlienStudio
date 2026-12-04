@@ -310,6 +310,8 @@ public:
     void noteOn(int note, float velocity, int channel = 0) noexcept {
         if (note < 0 || note > 127 || !std::isfinite(velocity)) return;
         if (velocity <= 0) { noteOff(note, channel); return; }
+        const double hz = tuning != nullptr ? tuning->frequency(note) : 440.0 * std::exp2((note - 69) / 12.0);
+        if (!(hz > 0.0)) return;   // MIDI-09 part 3: a key the keyboard mapping leaves silent
         Voice* chosen = nullptr;
         for (auto& v : voices) if (!v.active()) { chosen = &v; break; }
         // Prefer the oldest released voice, then the oldest held voice.
@@ -320,7 +322,6 @@ public:
         span = std::max(span, static_cast<std::size_t>(chosen - voices.data()) + 1);
         chosen->note = note; chosen->channel = channel; chosen->age = ++age;
         chosen->velocity = std::clamp(velocity, 0.0f, 1.0f);
-        const double hz = tuning != nullptr ? tuning->frequency(note) : 440.0 * std::exp2((note - 69) / 12.0);
         chosen->increment = std::min(0.45, hz / sampleRate);
         chosen->waveform = patch.waveform;
         if (patch.waveform == Waveform::fm) {   // INST-04
@@ -350,7 +351,8 @@ public:
             chosen->strikeLeft = chosen->strikeLength;
         }
         if (patch.waveform == Waveform::drum) {   // INST-06: a one-shot hit tuned from note 60
-            const double middle = tuning != nullptr ? tuning->frequency(60) : 261.6255653005986;
+            const double mapped = tuning != nullptr ? tuning->frequency(60) : 0.0;
+            const double middle = mapped > 0.0 ? mapped : 261.6255653005986;   // a mapping may leave middle C silent
             chosen->drumKind = patch.drumKind;
             chosen->drumScale = patch.drumTune / middle;   // body cycles per note cycle, so bends and tuning follow
             chosen->drumBody = patch.drumBody; chosen->drumNoise = patch.drumNoise;

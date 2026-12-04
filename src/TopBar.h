@@ -184,7 +184,8 @@ public:
     // MIDI-09 Tuning: 0 the standard tuning, 1..N a built-in tuning (tuning::builtIns, 1-based), tuningLoadFile
     // to load a Scala file. The project's tuning is shown with setTuning.
     std::function<void(int)> onTuning;
-    static constexpr int tuningBase = 1300, tuningLoadFile = 1399;
+    // Part 3: tuningLoadMapping loads a Scala keyboard mapping (.kbm) for the current tuning; tuningClearMapping drops it.
+    static constexpr int tuningBase = 1300, tuningLoadFile = 1399, tuningLoadMapping = 1398, tuningClearMapping = 1397;
     void setTuning(const ProjectTuning& t) { tuning = t; }
     static constexpr std::array<int, 5> loopRecordChoices{1, 2, 4, 8, 16};
     int loopRecordLength() const noexcept { return loopRecordBars; }
@@ -360,12 +361,20 @@ private:
             juce::PopupMenu tunings;
             tunings.addItem(tuningBase, "Standard (12-tone equal, A = 440 Hz)", true, tuning.standard());
             const auto& builtIns = alien::tuning::builtIns();
+            // A mapping goes with any scale, so the scale is matched without it.
+            const auto sameScale = [this](const ProjectTuning& t) { return t.name == tuning.name && t.cents == tuning.cents; };
             for (std::size_t i = 0; i < builtIns.size(); ++i)
-                tunings.addItem(tuningBase + 1 + static_cast<int>(i), juce::String(builtIns[i].name), true, tuning == builtIns[i]);
-            const bool fromFile = !tuning.standard() && std::find(builtIns.begin(), builtIns.end(), tuning) == builtIns.end();
+                tunings.addItem(tuningBase + 1 + static_cast<int>(i), juce::String(builtIns[i].name), true, sameScale(builtIns[i]));
+            const bool fromFile = !tuning.standard() && std::none_of(builtIns.begin(), builtIns.end(), sameScale);
             tunings.addSeparator();
             if (fromFile) tunings.addItem(tuningBase + 98, juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())), false, true);
             tunings.addItem(tuningLoadFile, "Load a Scala tuning file (.scl)...");
+            tunings.addSeparator();   // MIDI-09 part 3
+            if (!tuning.mapping.isDefault()) {
+                tunings.addItem(tuningBase + 97, "Keyboard mapping: " + juce::String::fromUTF8(tuning.mapping.name.c_str(), static_cast<int>(tuning.mapping.name.size())), false, true);
+                tunings.addItem(tuningClearMapping, "Clear keyboard mapping (middle C, linear)");
+            }
+            tunings.addItem(tuningLoadMapping, "Load a Scala keyboard mapping (.kbm)...");
             menu.addSubMenu(tuning.standard() ? juce::String("Tuning") : "Tuning: " + juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())),
                             tunings, true, nullptr, !tuning.standard());
             menu.addSeparator();
@@ -453,8 +462,8 @@ private:
                 if (safe->onNoteRepeat) safe->onNoteRepeat(safe->noteRepeat);
                 return;
             }
-            if (id == tuningLoadFile || (id >= tuningBase && id <= tuningBase + static_cast<int>(alien::tuning::builtIns().size()))) {
-                if (safe->onTuning) safe->onTuning(id == tuningLoadFile ? tuningLoadFile : id - tuningBase);
+            if (id == tuningLoadFile || id == tuningLoadMapping || id == tuningClearMapping || (id >= tuningBase && id <= tuningBase + static_cast<int>(alien::tuning::builtIns().size()))) {
+                if (safe->onTuning) safe->onTuning(id == tuningLoadFile || id == tuningLoadMapping || id == tuningClearMapping ? id : id - tuningBase);
                 return;
             }
             if (id >= playInKeyBase && id <= playInKeyBase + 2) {

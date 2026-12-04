@@ -83,6 +83,73 @@ static void scala() {
     check(tuning::parseScala("\n1\n1200.0\n", t, error) && t.name == "Scala tuning", "a blank description gets a name");
 }
 
+// MIDI-09 part 3: Scala keyboard mappings move the first degree and the reference pitch, and can lay a scale on
+// some keys only.
+static void mappings() {
+    check(KeyboardMapping{}.isDefault() && ProjectTuning{}.mapping.isDefault(), "a tuning starts with the default mapping");
+    auto twelve = tuning::equalDivisions(12, "12");
+    twelve.mapping.reference = 69; twelve.mapping.referenceHz = 432.0; twelve.mapping.name = "A432";
+    check(twelve.valid(), "a linear mapping with A = 432 Hz is valid");
+    near(twelve.frequency(69), 432.0, 1e-9, "the reference key plays the reference frequency");
+    near(twelve.frequency(81), 864.0, 1e-9, "an octave above it doubles");
+    near(twelve.frequency(60), 432.0 * std::exp2(-9.0 / 12), 1e-9, "middle C follows from A");
+    auto moved = tuning::equalDivisions(19, "19");
+    moved.mapping.middle = 62; moved.mapping.reference = 62; moved.mapping.referenceHz = 300.0;
+    near(moved.frequency(62), 300.0, 1e-9, "the middle note plays the first degree at the reference pitch");
+    near(moved.frequency(81), 600.0, 1e-9, "and 19 keys up is its octave");
+    near(moved.frequency(61), 300.0 * std::exp2(-1.0 / 19), 1e-9, "one key below is one degree below");
+    // A seven-note just major scale on the white keys only, an octave every 12 keys.
+    auto white = tuning::fromRatios({{9, 8}, {5, 4}, {4, 3}, {3, 2}, {5, 3}, {15, 8}, {2, 1}}, "Just major");
+    white.mapping = {"white keys", 12, 0, 127, 60, 60, ProjectTuning::rootHz, 7, {0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6}};
+    check(white.valid(), "a white-key mapping is valid: " + std::string(white.problem()));
+    near(white.frequency(60), ProjectTuning::rootHz, 1e-9, "C plays the first degree");
+    near(white.frequency(62), ProjectTuning::rootHz * 9 / 8, 1e-9, "D plays the second");
+    near(white.frequency(65), ProjectTuning::rootHz * 4 / 3, 1e-9, "F plays the fourth");
+    near(white.frequency(71), ProjectTuning::rootHz * 15 / 8, 1e-9, "B plays the seventh");
+    near(white.frequency(74), ProjectTuning::rootHz * 9 / 4, 1e-9, "the next D is an octave (seven degrees) up");
+    near(white.frequency(57), ProjectTuning::rootHz * 5 / 6, 1e-9, "A below middle C is the sixth an octave down");
+    check(white.frequency(61) == 0.0 && white.frequency(70) == 0.0 && white.frequency(49) == 0.0, "black keys play nothing");
+    auto ranged = twelve; ranged.mapping.first = 48; ranged.mapping.last = 84;
+    check(ranged.frequency(47) == 0.0 && ranged.frequency(85) == 0.0 && ranged.frequency(48) > 0.0 && ranged.frequency(84) > 0.0,
+          "keys outside the first and last play nothing");
+    auto bad = white; bad.mapping.reference = 61;
+    check(!bad.valid() && std::string(bad.problem()).find("reference") != std::string::npos, "a silent reference key is refused, saying why");
+    bad = white; bad.mapping.keys[0] = -2; check(!bad.valid(), "a degree below -1 is refused");
+    bad = white; bad.mapping.referenceHz = 0.5; check(!bad.valid(), "a reference under 1 Hz is refused");
+    bad = white; bad.mapping.first = 90; bad.mapping.last = 80; check(!bad.valid(), "the first key cannot be above the last");
+    bad = white; bad.mapping.size = 2; check(!bad.valid(), "more keys than the map size are refused");
+    ProjectTuning noScale; noScale.mapping = white.mapping;
+    check(!noScale.valid() && noScale.frequency(69) == 440.0, "a mapping needs a tuning; without one the standard pitches play");
+
+    const std::string text =
+        "! white.kbm\r\n"
+        "! Size of map:\r\n"
+        "12\r\n0\r\n127\r\n60\r\n69   ! A is the reference\r\n440.0\r\n7\r\n"
+        "! Mapping.\r\n"
+        "0\r\nx\r\n1\r\nx\r\n2\r\n3\r\nx\r\n4\r\nx\r\n5\r\nx\r\n";   // the last key left out: silent
+    KeyboardMapping m; std::string error;
+    check(tuning::parseKeyboardMapping(text, m, error), "a .kbm file with comments and x parses: " + error);
+    check(m.size == 12 && m.first == 0 && m.last == 127 && m.middle == 60 && m.reference == 69 && m.referenceHz == 440.0 && m.octaveDegree == 7
+          && m.keys.size() == 11u && m.keys[1] == -1 && m.keys[9] == 5, "its settings and keys are read, x as -1");
+    white.mapping = m;
+    check(white.valid(), "it fits the seven-note scale");
+    near(white.frequency(69), 440.0, 1e-9, "A plays 440 Hz");
+    near(white.frequency(60), 440.0 * 3 / 5, 1e-9, "and C a just major sixth below it");
+    check(white.frequency(71) == 0.0, "a key left out at the end plays nothing");
+    check(tuning::parseKeyboardMapping("0\n0\n127\n60\n69\n432\n0\n", m, error) && m.size == 0 && m.keys.empty() && m.referenceHz == 432.0,
+          "a linear mapping has no keys");
+    auto refuses = [](const std::string& file, const std::string& why) {
+        KeyboardMapping out; out.name = "kept"; std::string error;
+        check(!tuning::parseKeyboardMapping(file, out, error) && !error.empty() && out.name == "kept", "mapping refused: " + why);
+    };
+    refuses("", "an empty file");
+    refuses("12\n0\n127\n60\n69\n440\n", "a missing octave degree");
+    refuses("twelve\n0\n127\n60\n69\n440\n12\n", "a size that is not a number");
+    refuses("12\n0\n127\n60\n69\nfast\n12\n", "a frequency that is not a number");
+    refuses("200\n0\n127\n60\n69\n440\n12\n", "too large a map");
+    refuses("2\n0\n127\n60\n69\n440\n12\n0\ny\n", "a key that is not a degree or x");
+}
+
 // The built-in synth plays the table's pitch: count a sine voice's rising zero crossings over one second.
 static int cyclesPerSecond(const TuningTable* table, int note) {
     SynthEngine synth; synth.prepare(48000); synth.setPatch(presets[3]);   // Sub Bass: a sine that holds
@@ -105,11 +172,23 @@ static void synthPitch() {
           + std::to_string(cyclesPerSecond(&table, 69)) + ")");
     table.set(ProjectTuning{});
     check(std::abs(cyclesPerSecond(&table, 69) - 440) <= 1, "and back to 440 Hz");
+    auto a432 = tuning::equalDivisions(12, "12"); a432.mapping.reference = 69; a432.mapping.referenceHz = 432.0; a432.mapping.name = "A432";
+    table.set(a432);
+    check(std::abs(cyclesPerSecond(&table, 69) - 432) <= 1, "with an A = 432 Hz mapping the synth plays A at 432 Hz");
+    auto white = tuning::fromRatios({{9, 8}, {5, 4}, {4, 3}, {3, 2}, {5, 3}, {15, 8}, {2, 1}}, "Just major");
+    white.mapping = {"white keys", 12, 0, 127, 60, 60, ProjectTuning::rootHz, 7, {0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6}};
+    table.set(white);
+    SynthEngine synth; synth.prepare(48000); synth.setPatch(presets[3]); synth.setTuning(&table);
+    synth.noteOn(61, 1.0f);
+    check(synth.silent(), "a key the mapping leaves silent starts no voice");
+    synth.noteOn(62, 1.0f);
+    check(!synth.silent(), "a mapped key plays");
 }
 
 int main() {
     frequencies();
     scala();
+    mappings();
     synthPitch();
     if (failures == 0) std::puts("PASS: tunings");
     return failures == 0 ? 0 : 1;

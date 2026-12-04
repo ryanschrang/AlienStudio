@@ -496,12 +496,40 @@ private:
     // MIDI-09: the project tuning is one Undo step; the built-in synths take it for their next notes.
     void setProjectTuning(const alien::ProjectTuning& tuning) {
         const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetProjectTuning{
-            juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())), tuning.cents});
+            juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())), tuning.cents, tuning.mapping});
         topBar.setTuning(controller.document().tuning);
+        const auto& m = tuning.mapping;
+        const auto mapped = m.isDefault() ? juce::String(" notes per period, middle C unchanged)")
+            : " notes per period; keyboard mapping " + juce::String::fromUTF8(m.name.c_str(), static_cast<int>(m.name.size())) + ": key "
+              + juce::String(m.middle) + " plays the first note, key " + juce::String(m.reference) + " is " + juce::String(m.referenceHz, 2) + " Hz)";
         if (!result.ok) statusBar.setProjectStatus("The tuning was not changed: " + result.error, {});
         else statusBar.setProjectStatus(tuning.standard() ? juce::String("Tuning: standard 12-tone equal.")
             : "Tuning: " + juce::String::fromUTF8(tuning.name.c_str(), static_cast<int>(tuning.name.size())) + " (" + juce::String(static_cast<int>(tuning.cents.size()))
-              + " notes per period, middle C unchanged). The built-in synths and Channel Rack samples play it; plugins, drum pads and audio clips do not.", {});
+              + mapped + ". The built-in synths and Channel Rack samples play it; plugins, drum pads and audio clips do not.", {});
+    }
+    // MIDI-09 part 3: a Scala keyboard mapping for the current tuning (the standard one becomes 12-tone equal from a
+    // list, since a mapping needs degrees). One Undo step; a mapping that does not fit the tuning is refused with why.
+    void loadKeyboardMappingFile() {
+        tuningChooser = std::make_unique<juce::FileChooser>("Load a Scala keyboard mapping", juce::File{}, "*.kbm");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        const auto scope = controller.document().identityScope;
+        tuningChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe, scope](const juce::FileChooser& chooser) {
+            const auto file = chooser.getResult();
+            if (!safe || file == juce::File{} || safe->controller.document().identityScope != scope) return;
+            if (file.getSize() > 64 * 1024) { safe->statusBar.setProjectStatus("That file is too large to be a Scala keyboard mapping.", {}); return; }
+            alien::KeyboardMapping mapping;
+            std::string error;
+            if (!alien::tuning::parseKeyboardMapping(file.loadFileAsString().toStdString(), mapping, error)) {
+                safe->statusBar.setProjectStatus(file.getFileName() + ": " + juce::String(error), {});
+                return;
+            }
+            mapping.name = file.getFileNameWithoutExtension().toStdString().substr(0, alien::ProjectTuning::maxNameLength);
+            auto tuning = safe->controller.document().tuning;
+            if (tuning.standard()) tuning = alien::tuning::equalDivisions(12, "12-tone equal");
+            tuning.mapping = std::move(mapping);
+            if (!tuning.valid()) { safe->statusBar.setProjectStatus(file.getFileName() + ": " + juce::String(tuning.problem()), {}); return; }
+            safe->setProjectTuning(tuning);
+        });
     }
     void loadTuningFile() {
         tuningChooser = std::make_unique<juce::FileChooser>("Load a Scala tuning", juce::File{}, "*.scl");
@@ -563,6 +591,11 @@ private:
         topBar.onLoopRecordBars = [this](int bars) { controller.setLoopRecordBars(bars); };
         topBar.onTuning = [this](int choice) {   // MIDI-09
             if (choice == alien::TopBar::tuningLoadFile) { loadTuningFile(); return; }
+            if (choice == alien::TopBar::tuningLoadMapping) { loadKeyboardMappingFile(); return; }
+            if (choice == alien::TopBar::tuningClearMapping) {
+                auto tuning = controller.document().tuning; tuning.mapping = {};
+                setProjectTuning(tuning); return;
+            }
             const auto& builtIns = alien::tuning::builtIns();
             if (choice == 0) setProjectTuning({});
             else if (choice >= 1 && choice <= static_cast<int>(builtIns.size())) setProjectTuning(builtIns[static_cast<std::size_t>(choice - 1)]);

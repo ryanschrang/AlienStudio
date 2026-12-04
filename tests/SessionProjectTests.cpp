@@ -620,6 +620,24 @@ static void projectTuningSerializationTests() {
         if (edit == 3) t->setProperty("cents", juce::Array<juce::var>{juce::var("700")});
         require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error), "a malformed tuning is refused");
     }
+    // MIDI-09 part 3 (format 55): a keyboard mapping is saved with its tuning; the default mapping writes nothing.
+    require(!json.contains("\"mapping\""), "the default keyboard mapping writes nothing");
+    source.tuning.mapping = {"white keys", 12, 0, 127, 60, 69, 440.0, 12, {0, -1, 2, -1, 4, 5, -1, 7, -1, 9, -1, 11}};
+    require(source.tuning.valid(), "the test mapping fits the tuning");
+    const auto mappedJson = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(mappedJson, parsed, error) && parsed.tuning == source.tuning && parsed.tuning.mapping == source.tuning.mapping,
+            "a keyboard mapping round-trips exactly");
+    auto older = juce::JSON::parse(mappedJson); older.getDynamicObject()->setProperty("version", 54);
+    require(!alien::parseSessionProject(juce::JSON::toString(older), parsed, error) && error.contains("format 55"), "a format 54 file cannot hold a mapping");
+    for (const auto& edit : {0, 1, 2}) {
+        auto root = juce::JSON::parse(mappedJson);
+        auto* m = root.getDynamicObject()->getProperty("tuning").getDynamicObject()->getProperty("mapping").getDynamicObject();
+        if (edit == 0) m->setProperty("reference", 61);       // a silent key
+        if (edit == 1) m->setProperty("keys", juce::Array<juce::var>{juce::var("0")});
+        if (edit == 2) m->setProperty("referenceHz", "440");
+        require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error), "a malformed mapping is refused");
+    }
+    source.tuning.mapping = {};
     source.tuning.cents = {700, 500};
     require(alien::serializeSessionProject(source).isEmpty(), "an invalid tuning cannot be saved");
     std::cout << "PASS: project tunings are saved" << std::endl;

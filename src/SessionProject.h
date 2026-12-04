@@ -28,7 +28,7 @@ namespace alien {
 // Version 1-3 projects always contained exactly this grid.
 inline constexpr int sessionProjectTrackCount = 4;
 inline constexpr int sessionProjectSceneCount = 4;
-inline constexpr int sessionProjectFormatVersion = 54;   // 54: project tuning; 53: Channel Rack trigger conditions; 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
+inline constexpr int sessionProjectFormatVersion = 55;   // 55: tuning keyboard mappings; 54: project tuning; 53: Channel Rack trigger conditions; 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
 
 // A group bus slot. Slots keep their index while other buses come and go, so a track's output
 // (TrackSettings::output) and the bus's FX rack never need renumbering.
@@ -452,6 +452,17 @@ inline juce::String serializeSessionProject(const SessionProjectData& source) {
         juce::Array<juce::var> cents;
         for (const double c : project.tuning.cents) cents.add(c);
         tuning->setProperty("cents", cents);
+        if (const auto& m = project.tuning.mapping; !m.isDefault()) {   // MIDI-09 part 3 (format 55)
+            auto* mapping = new juce::DynamicObject();
+            mapping->setProperty("name", juce::String::fromUTF8(m.name.c_str(), static_cast<int>(m.name.size())));
+            mapping->setProperty("size", m.size); mapping->setProperty("first", m.first); mapping->setProperty("last", m.last);
+            mapping->setProperty("middle", m.middle); mapping->setProperty("reference", m.reference);
+            mapping->setProperty("referenceHz", m.referenceHz); mapping->setProperty("octaveDegree", m.octaveDegree);
+            juce::Array<juce::var> keys;
+            for (const int k : m.keys) keys.add(k);
+            mapping->setProperty("keys", keys);
+            tuning->setProperty("mapping", juce::var(mapping));
+        }
         rootObject->setProperty("tuning", juce::var(tuning));
     }
     rootObject->setProperty("synthPreset", project.synthPreset);
@@ -1135,6 +1146,33 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
         for (const auto& c : *cents) {
             if (!(c.isDouble() || c.isInt() || c.isInt64())) { error = "Invalid project tuning."; return false; }
             tuning.cents.push_back(static_cast<double>(c));
+        }
+        if (object->hasProperty("mapping")) {   // MIDI-09 part 3
+            if (static_cast<int>(version) < 55) { error = "Tuning keyboard mappings require format 55."; return false; }
+            const auto mv = object->getProperty("mapping");
+            const auto* m = mv.getDynamicObject();
+            const auto* keys = m ? m->getProperty("keys").getArray() : nullptr;
+            const auto whole = [](const juce::var& v) { return v.isInt() || v.isInt64(); };
+            if (!m || !m->getProperty("name").isString() || !keys || !(m->getProperty("referenceHz").isDouble() || whole(m->getProperty("referenceHz")))) {
+                error = "Invalid tuning keyboard mapping."; return false;
+            }
+            KeyboardMapping mapping;
+            mapping.name = m->getProperty("name").toString().toStdString();
+            int* fields[] = {&mapping.size, &mapping.first, &mapping.last, &mapping.middle, &mapping.reference, &mapping.octaveDegree};
+            const char* names[] = {"size", "first", "last", "middle", "reference", "octaveDegree"};
+            for (int i = 0; i < 6; ++i) {
+                const auto v = m->getProperty(names[i]);
+                if (!whole(v)) { error = "Invalid tuning keyboard mapping."; return false; }
+                *fields[i] = static_cast<int>(v);
+            }
+            mapping.referenceHz = static_cast<double>(m->getProperty("referenceHz"));
+            if (keys->size() > KeyboardMapping::maxSize) { error = "Invalid tuning keyboard mapping."; return false; }
+            for (const auto& k : *keys) {
+                if (!whole(k)) { error = "Invalid tuning keyboard mapping."; return false; }
+                mapping.keys.push_back(static_cast<int>(k));
+            }
+            if (mapping.isDefault()) { error = "Invalid tuning keyboard mapping."; return false; }
+            tuning.mapping = std::move(mapping);
         }
         if (tuning.name.empty() || !tuning.valid()) { error = "The project tuning is out of range."; return false; }
         parsed.tuning = std::move(tuning);
