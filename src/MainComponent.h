@@ -2055,7 +2055,7 @@ private:
         if (state == nullptr) return;
         const auto variations = state->macroVariations;
         const bool anyMapped = std::any_of(state->macros.begin(), state->macros.end(), [](const alien::RackMacro& m) { return !m.targets.empty(); });
-        juce::PopupMenu menu, remove;
+        juce::PopupMenu menu, remove, update;
         menu.addItem(1, "Keep the macros as a variation...", variations.size() < static_cast<std::size_t>(alien::maxMacroVariations));
         if (!variations.empty()) {
             menu.addSeparator();
@@ -2064,7 +2064,9 @@ private:
                                                 [](float v, const alien::RackMacro& m) { return v == m.value; });
                 menu.addItem(100 + static_cast<int>(i), "Recall \"" + variations[i].name + "\"", true, current);
                 remove.addItem(200 + static_cast<int>(i), variations[i].name);
+                update.addItem(300 + static_cast<int>(i), variations[i].name, !current);
             }
+            menu.addSubMenu("Update variation with current values", update);
             menu.addSubMenu("Forget a variation", remove);
         }
         menu.addSeparator();
@@ -2072,7 +2074,7 @@ private:
         const int where = pluginTarget();
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.macroVariationsButton()),
-            [safe, stage, rack, where, variations](int id) {
+            [safe, stage, rack, where, scope = controller.document().identityScope, variations](int id) {
             if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
             namespace cmd = alien::command;
             if (id == 1) {
@@ -2092,7 +2094,13 @@ private:
                 for (int m = 0; m < alien::rackMacroCount; ++m) edits.push_back(cmd::SetRackMacro{stage, rack, m, values[static_cast<std::size_t>(m)]});
                 safe->runMacroCommands(edits, label);
             };
-            if (id >= 200) safe->runMacroCommands({cmd::RemoveMacroVariation{stage, rack, id - 200}}, "Remove macro variation");
+            if (id >= 300) {
+                const auto slot = static_cast<std::size_t>(id - 300);
+                if (safe->controller.document().identityScope != scope || slot >= variations.size()
+                    || state->macroVariations != variations) return;
+                safe->runMacroCommands({cmd::StoreMacroVariation{stage, rack, {}, id - 300}}, "Update macro variation");
+            }
+            else if (id >= 200) safe->runMacroCommands({cmd::RemoveMacroVariation{stage, rack, id - 200}}, "Remove macro variation");
             else if (id >= 100) { if (const auto values = alien::macro_edit::variationValues(*state, id - 100)) setAll(*values, "Recall macro variation"); }
             else if (id == 2) setAll(alien::macro_edit::randomValues(*state, static_cast<std::uint32_t>(juce::Random::getSystemRandom().nextInt())), "Randomize macros");
         });

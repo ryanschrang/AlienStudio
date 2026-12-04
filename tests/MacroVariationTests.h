@@ -57,6 +57,18 @@ static void macroVariationChecks() {
     says(cmd::StoreMacroVariation{RackStage::bus, 99, "Nope"}, "There is no plugin rack");
     for (int i = 1; i < alien::maxMacroVariations; ++i) run(cmd::StoreMacroVariation{RackStage::track, 0, "V" + juce::String(i)}, "keep more variations");
     says(cmd::StoreMacroVariation{RackStage::track, 0, "Ninth"}, "at most 8 variations");
+    const auto beforeUpdate = c.document();
+    const cmd::StoreMacroVariation update{RackStage::track, 0, {}, 0};
+    juce::String updateError;
+    const auto parsedUpdate = cmd::parse("StoreMacroVariation", cmd::arguments(cmd::Command{update}), updateError);
+    require(parsedUpdate && std::get<cmd::StoreMacroVariation>(*parsedUpdate).variation == 0,
+        "the update slot round-trips through its script form");
+    require(commands.batch({update}, "Update macro variation").changed
+        && rack.macroVariations.size() == static_cast<std::size_t>(alien::maxMacroVariations)
+        && rack.macroVariations[0].name == "Verse" && rack.macroVariations[0].values[0] == 0.9f
+        && rack.macroVariations[1].name == "V1", "update overwrites the values in place even at capacity");
+    require(c.undo() && alien::sameContent(beforeUpdate, c.document()), "one Undo restores the previous variation");
+    says(cmd::StoreMacroVariation{RackStage::track, 0, {}, 8}, "no variation 9");
 
     // Saved and read back (format 48); a format 47 file cannot hold them.
     {
