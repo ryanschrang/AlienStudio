@@ -143,8 +143,16 @@ static void chordViewChecks() {
     rig.seeks.clear();
     clickButton(*chordsButton);
     const auto chordItems = rig.viewMenu.items();
-    require(chordItems.size() == 3 && chordItems.front().text == "C Major (bar 2)"
-        && chordItems.back().text == "G Minor 7 (bar 17)", "the menu lists harmony and bar in Song order");
+    require(chordItems.size() == 6 && chordItems.front().text == "C Major (bar 2)"
+        && chordItems[2].text == "G Minor 7 (bar 17)", "the menu lists harmony and bar in Song order");
+    if (chordItems.size() != 6) return;
+    rig.viewMenu.done(chordItems.back().id);
+    require(rig.t().loopEnabled && rig.t().loopStart == 16 * bar && rig.t().loopEnd == 17 * bar,
+        "Loop chord enables the offscreen chord's exact range");
+    require(rig.controller.undo() && alien::sameContent(beforeJump, rig.controller.document()),
+        "one Undo restores the previous Song loop");
+    rig.view.refresh();
+    clickButton(*chordsButton);
     rig.viewMenu.done(3);
     require(canvas.cursorTick() == 16 * bar && rig.seeks == std::vector<std::int64_t>{16 * bar}
         && canvas.scrollTicks() > 0 && alien::sameContent(beforeJump, rig.controller.document()),
