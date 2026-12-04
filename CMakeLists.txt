@@ -700,11 +700,13 @@ endif()
 
 # Tests that keep a whole ToneEngine (with its built-in synths) on the stack. The engine grows with each synth mode,
 # and a Debug build put TimelineViewTests past Windows' default 1 MB stack, so these get the same 8 MB as the others.
+# MIDI-08 part 2: Piano Roll clips are about 72 KB with note expression, and Debug suites that copy several overflowed too.
 if(BUILD_TESTING)
     set(ALIEN_ENGINE_STACK_TESTS
         CommandEngineTests FlexibleReturnTests GroupBusTests MidiCaptureTests MixerRoutingTests
         PluginAutomationPlaybackTests RackIntegrationTests RackPluginInstrumentTests SidechainTests
-        ToneEngineTests TrackCapacityTests PianoRollSequenceTests)
+        ToneEngineTests TrackCapacityTests PianoRollSequenceTests PianoRollProcessingTests PianoRollProgressionTests
+        TypingPianoFocusTests)
     foreach(target IN LISTS ALIEN_ENGINE_STACK_TESTS)
         if(TARGET ${target})
             target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
