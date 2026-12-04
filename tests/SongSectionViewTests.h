@@ -245,6 +245,20 @@ static void sectionViewChecks() {
     rig.rightClick(at(0)); choose("Create section from loop");
     require(rig.t().sections.size() == 1 && rig.t().sections[0].start == bar && rig.t().sections[0].end == 3 * bar, "real section menu creates named loop range");
     const auto original = rig.t().sections[0];
+    require(alien::test::run(rig.controller, {
+        alien::command::AddSongChord{0, bar + bar / 2, 5, alien::ChordType::major},
+        alien::command::AddSongChord{bar + bar / 2, 2 * bar, 11, alien::ChordType::minor7},
+        alien::command::AddSongChord{2 * bar, 3 * bar, 0, alien::ChordType::major}}), "prepare section harmony");
+    const auto beforeTranspose = rig.controller.document();
+    rig.rightClick(at(2 * bar)); choose("Up one semitone");
+    require(rig.t().chords[0].root == 5 && rig.t().chords[1].root == 0 && rig.t().chords[2].root == 1,
+        "transpose wraps pitch classes and skips a chord crossing the boundary");
+    rig.rightClick(at(2 * bar)); choose("Down one semitone");
+    require(alien::sameContent(beforeTranspose, rig.controller.document()), "descending restores all chord properties");
+    require(rig.controller.undo() && rig.controller.undo() && alien::sameContent(beforeTranspose, rig.controller.document()),
+        "each progression transpose is one Undo step");
+    require(rig.controller.undo(), "undo the chord fixture");
+    rig.view.refresh();
     require(c.hitTest(at(2 * bar)).section == original.id && c.sectionBounds(original).getY() >= TimelineCanvas::sectionTop
         && c.sectionBounds(original).getBottom() <= TimelineCanvas::topHeight, "section strip draws and hit-tests independently of ruler");
     rig.controller.undo(); rig.view.refresh(); require(rig.t().sections.empty(), "one Undo removes section");

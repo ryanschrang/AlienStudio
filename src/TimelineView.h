@@ -2152,7 +2152,7 @@ private:
             });
         } else if (hit.zone == Zone::sectionStrip) {
             enum { add = 7001, jump, loop, rename, resize, remove, moveHere, copyHere, swapPrevious, swapNext, selectClips, addFromSelection, zoomSection, fitSectionToClips, trackBase = 7100, arpeggioBase = 7300, bassBase = 7500, pulsesBase = 7700, descendingBase = 7900, octaveBassBase = 9500, upDownBase = 9900 };
-            constexpr int splitSection = 7050, joinNextSection = 7051;
+            constexpr int splitSection = 7050, joinNextSection = 7051, transposeUp = 7052, transposeDown = 7053;
             const auto target = cursor;   // where the play position was when the menu opened
             const auto scope = controller.document().identityScope;
             const auto* found = committed().findSection(hit.section);
@@ -2198,6 +2198,13 @@ private:
                     destinations.addItem(trackBase + row, juce::String(row + 1) + ". " + laneName(row),
                                          !controller.isTrackFrozen(row) && controller.canEditMidiClips());
                 }
+                const bool hasContainedChord = std::any_of(chords.begin(), chords.end(), [&](const auto& chord) {
+                    return chord.start >= expected.start && chord.end <= expected.end;
+                });
+                juce::PopupMenu transpose;
+                transpose.addItem(transposeUp, "Up one semitone");
+                transpose.addItem(transposeDown, "Down one semitone");
+                menu.addSubMenu("Transpose contained chords", transpose, hasContainedChord);
                 menu.addSubMenu("Create progression MIDI on", destinations, !chords.empty());
                 menu.addSubMenu("Create arpeggio MIDI on", styledDestinations(arpeggioBase), !chords.empty());
                 menu.addSubMenu("Create descending arpeggio MIDI on", styledDestinations(descendingBase), !chords.empty());
@@ -2223,6 +2230,19 @@ private:
                 auto next = expected;
                 if (id == jump) setCursor(expected.start);
                 else if (id == zoomSection) zoomToRange(expected.start, expected.end);
+                else if (id == transposeUp || id == transposeDown) {
+                    if (committed().chordsOverlapping(expected.start, expected.end) != chords) return;
+                    std::vector<command::Command> edits;
+                    for (const auto& chord : chords) {
+                        if (chord.start < expected.start || chord.end > expected.end) continue;
+                        const int root = (chord.root + (id == transposeUp ? 1 : 11)) % 12;
+                        edits.emplace_back(command::EditSongChord{chord.id, chord.start, chord.end, root, chord.quality});
+                    }
+                    if (edits.empty()) return;
+                    const auto result = command::CommandEngine(controller).batch(edits, "Transpose section chords");
+                    if (!result.ok) say(result.error);
+                    else if (result.changed) afterEdit();
+                }
                 else if (id == splitSection) {
                     if (cursor != target || target - expected.start < timeline::ticksPerStep
                         || expected.end - target < timeline::ticksPerStep) return;
