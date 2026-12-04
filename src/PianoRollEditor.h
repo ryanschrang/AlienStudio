@@ -251,6 +251,10 @@ public:
         randomizeChords.setButtonText("Song chords");
         randomizeChords.setName("Randomize follow Song chords");
         randomizeChords.setTooltip("In a Song clip, keep each randomized pitch on the tones of the Song chord where the note starts (the project scale, if on, where there is no chord).");
+        addChildComponent(doubleScale);   // MIDI-06 Double: count the Interval in scale steps (a diatonic harmonizer)
+        doubleScale.setButtonText("Scale steps");
+        doubleScale.setName("Double follow project scale");
+        doubleScale.setTooltip("Count the Interval in steps of the project scale (2 is a third, 5 a sixth, 7 an octave), so every copy stays in the key. Offered once a project scale is defined.");
         addChildComponent(connectScale);   // MIDI-05 Connect: keep passing notes in the project scale
         connectScale.setButtonText("Project scale");
         connectScale.setName("Connect follow project scale");
@@ -777,6 +781,8 @@ public:
             projectScaleSummary.setBounds(380, 113, juce::jmax(0, getWidth() - 580), 26);
         } else if (tools.getSelectedId() == 18) {
             connectScale.setBounds(16, 113, 170, 26);
+        } else if (tools.getSelectedId() == 22) {
+            doubleScale.setBounds(16, 113, 170, 26);
         } else if (tools.getSelectedId() == 17) {
             shapeContour.setBounds(16, 113, 150, 26);
             seedMelodyPitches.setBounds(174, 113, 190, 26);
@@ -1735,7 +1741,7 @@ private:
                                     : tool == 6 ? "Changes apply immediately. Snap affects newly drawn notes and pitch moves; existing notes stay unchanged."
                                     : tool == 10 ? "Sequence notes sharing a start time. Rate and gate use the 240-tick sixteenth grid."
                                     : tool == 23 ? "Scales the selected notes' timing and lengths from the first selected start: 200% plays them at half time, 50% at double time. Notes must still fit in the clip."
-                                    : tool == 22 ? "Adds a copy of each selected note Interval semitones away (12 is an octave up), at Velocity percent of the note. Copies onto notes already there are skipped."
+                                    : tool == 22 ? "Adds a copy of each selected note Interval semitones away (12 is an octave up), at Velocity percent of the note. With Scale steps on, the Interval counts project scale steps instead (2 is a third), so copies stay in the key. Copies onto notes already there are skipped."
                                     : tool == 20 ? "Fades the selected notes' velocities in a straight line from From at the first start to To at the last. Notes starting together get the same velocity."
                                     : tool == 19 ? "Speeds up or slows down the selected notes along a curve. The first start and the last end stay put. Above zero slows down; below zero speeds up."
                                     : tool == 18 ? "Fills the gaps between selected notes with passing notes, one every Rate, stepping toward the next note. New notes join the selection."
@@ -1757,6 +1763,9 @@ private:
         euclideanPitchMode.setVisible(tool == 12);
         if (tool != 12) updateEuclideanPitchControls();
         randomizeScale.setVisible(tool == 3);
+        doubleScale.setVisible(tool == 22);
+        doubleScale.setEnabled(projectMusicalScale.defined && projectMusicalScale.valid());
+        if (!doubleScale.isEnabled()) doubleScale.setToggleState(false, juce::dontSendNotification);
         connectScale.setVisible(tool == 18);
         connectScale.setEnabled(projectMusicalScale.defined && projectMusicalScale.valid());
         if (!connectScale.isEnabled()) connectScale.setToggleState(false, juce::dontSendNotification);
@@ -1929,7 +1938,7 @@ private:
         for (auto& degree : progressionDegrees) degree.setVisible(false);
         for (auto* child : std::initializer_list<juce::Component*> { &panelTitle, &panelHelp, &applyButton,
                                                                  &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &recombineMode, &shapeContour,
-                                                                 &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords, &connectScale,
+                                                                 &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords, &connectScale, &doubleScale,
                                                                  &chordType, &chordTypeLabel, &previewChordButton, &useSongChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
                                                                  &scaleHighlight, &scaleSnap, &followProjectScale, &useProjectScale, &projectScaleSummary, &chordSnap })
@@ -2106,7 +2115,8 @@ private:
             result = processStretch(pattern, selection, stretchSettings);
         } else if (tools.getSelectedId() == 22) {   // MIDI-05 Double
             doubleSettings = { static_cast<int>(value(0)), value(1) / 100.0 };
-            result = processDouble(pattern, selection, doubleSettings);
+            result = processDouble(pattern, selection, doubleSettings,
+                                   doubleScale.getToggleState() ? projectMusicalScale : ProjectMusicalScale{});
         } else if (tools.getSelectedId() == 20) {   // MIDI-05 Velocity ramp
             velocityRampSettings = { static_cast<int>(value(0)), static_cast<int>(value(1)) };
             result = processVelocityRamp(pattern, selection, velocityRampSettings);
@@ -2171,7 +2181,9 @@ private:
         ProcessingResult result;
         if (tool == 7) result = processInvertChord(pattern, selection, false);
         else if (tool == 8) result = processInvertChord(pattern, selection, true);
-        else if (tool == 21) result = processPitchMirror(pattern, selection);
+        // MIDI-06: Pitch mirror counts scale steps while the Piano Roll follows a defined project scale.
+        else if (tool == 21) result = processPitchMirror(pattern, selection,
+                                                         followsProjectScale() && projectMusicalScale.defined ? projectMusicalScale : ProjectMusicalScale{});
         else result = processReverse(pattern, selection);
         selection = result.selection;
         if (result.changed()) {
@@ -2351,7 +2363,7 @@ private:
     std::array<juce::Label, 3> parameterLabels;
     std::array<juce::Slider, 3> parameters;
     juce::Slider seed;
-    juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap, randomizeChords, connectScale;
+    juce::ToggleButton descending, previewChordButton, useSongChord, scaleHighlight, scaleSnap, randomizeScale, chordSnap, randomizeChords, connectScale, doubleScale;
     bool songChordAvailable{};
     juce::ComboBox euclideanPitchMode, euclideanDegree;
     juce::ComboBox seedMelodyPitches;   // MIDI-05
