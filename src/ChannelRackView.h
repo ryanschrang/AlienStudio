@@ -319,7 +319,8 @@ public:
     // Granular (T2-01): the toggle, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdGranular = granularBase, granularPosition = granularBase + 100, granularLength = granularBase + 200,
                          granularDensity = granularBase + 300, granularSpray = granularBase + 400, granularPreset = granularBase + 500;
-    static constexpr int cmdResetGranular = granularBase + 1, cmdGrainFromMeasurement = granularBase + 2;
+    static constexpr int cmdResetGranular = granularBase + 1, cmdGrainFromMeasurement = granularBase + 2,
+                         cmdCustomGrainPosition = granularBase + 3;
     static constexpr std::array<float, 11> granularPositions{0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f};
     static constexpr std::array<float, 7> granularLengths{rack::Granular::minGrainMs, 20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
     static constexpr std::array<float, 7> granularDensities{rack::Granular::minDensity, 5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
@@ -411,6 +412,7 @@ public:
                 spray.addItem(granularSpray + static_cast<int>(i), juce::String(juce::roundToInt(granularSprays[i] * 100.0f)) + "%", true, g.spray == granularSprays[i]);
             grains.addSeparator();
             position.addSeparator();
+            position.addItem(cmdCustomGrainPosition, "Custom position (" + juce::String(g.position * 100.0, 3) + "%)...", canGrain);
             position.addItem(cmdGrainFromMeasurement, "Use resynthesis position",
                              canGrain && channel.resynthesis.measured(),
                              g.on && channel.resynthesis.measured() && g.position == channel.resynthesis.position());
@@ -619,6 +621,10 @@ public:
             const auto& channel = project().channels[index];
             if (!project().info[index].isFile() || channel.isInstrument()) return;
             auto g = channel.granular;
+            if (id == cmdCustomGrainPosition) {
+                askForGrainPosition(row);
+                return;
+            }
             if (id == cmdResetGranular) {
                 rack::Granular defaults;
                 defaults.on = g.on;
@@ -825,6 +831,40 @@ public:
                 picked(std::move(files));
             });
     }
+    void askForGrainPosition(int row) {
+        const auto& document = controller.document();
+        const auto track = document.trackId(TrackRole::rack, row);
+        const auto index = static_cast<std::size_t>(row);
+        const auto expected = project().info[index];
+        const auto current = project().channels[index].granular.position;
+        juce::Component::SafePointer<ChannelRackGrid> safe(this);
+        const juce::String initialText(current * 100.0, 4);
+        askForName("Grain position (0 to 100 percent)", initialText,
+            [safe, track, scope = document.identityScope, expected, current, initialText](const juce::String& text) {
+                if (safe == nullptr) return;
+                const auto& document = safe->controller.document();
+                if (scope != document.identityScope) return;
+                const int row = document.trackSlot(track, TrackRole::rack);
+                if (row < 0) return;
+                const auto index = static_cast<std::size_t>(row);
+                const auto& channel = safe->project().channels[index];
+                if (safe->project().info[index] != expected || channel.isInstrument()) return;
+
+                const auto input = text.trim();
+                const double percent = input.getDoubleValue();
+                if (!input.containsAnyOf("0123456789") || !input.containsOnly("0123456789.")
+                    || input.indexOfChar('.') != input.lastIndexOfChar('.') || !(percent >= 0.0 && percent <= 100.0)) {
+                    if (safe->onMessage) safe->onMessage("Enter a grain position from 0 to 100 percent.");
+                    return;
+                }
+                const auto& grain = channel.granular;
+                if (grain.position != current) return;
+                const float position = input == initialText ? current : static_cast<float>(percent / 100.0);
+                if (safe->runCommands({command::SetRackChannelGranular{row, true, position,
+                                      grain.grainMs, grain.density, grain.spray}}, "Set grain position")) safe->changed();
+            });
+    }
+
     void askForName(const juce::String& title, const juce::String& current, std::function<void(const juce::String&)> done) {
         if (nameRequester) { nameRequester(title, current, std::move(done)); return; }
         auto* window = new juce::AlertWindow(title, "", juce::MessageBoxIconType::NoIcon, this);
