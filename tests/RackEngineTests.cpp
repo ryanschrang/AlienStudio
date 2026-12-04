@@ -1243,6 +1243,14 @@ static void sampleTuning() {
     const long expected = std::lround(4800.0 / std::exp2(12.0 / 19.0));
     check(std::abs(length(&table, 12) - expected) <= 3, "tuned: 12 keys up in 19-tone equal plays " + std::to_string(expected) + " samples ("
           + std::to_string(length(&table, 12)) + ")");
+    // MIDI-09 part 3: a key the keyboard mapping leaves silent plays nothing; a mapped key plays at its degree.
+    auto white = alien::tuning::fromRatios({{9, 8}, {5, 4}, {4, 3}, {3, 2}, {5, 3}, {15, 8}, {2, 1}}, "Just major");
+    white.mapping = {"white keys", 12, 0, 127, 60, 60, alien::ProjectTuning::rootHz, 7, {0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6}};
+    alien::TuningTable mapped; mapped.set(white);
+    RackPlayer mappedPlayer; mappedPlayer.setTuning(&mapped);
+    check(mappedPlayer.pitchRatio(60, 1) == 0.0 && std::abs(mappedPlayer.pitchRatio(60, 2) - 9.0 / 8.0) < 1e-12, "a silent key's ratio is 0; D is a 9/8 up");
+    check(length(&mapped, 1) == 0, "a sample on a silent key does not sound (" + std::to_string(length(&mapped, 1)) + ")");
+    check(std::abs(length(&mapped, 2) - std::lround(4800.0 * 8.0 / 9.0)) <= 3, "on a mapped key it plays at its degree (" + std::to_string(length(&mapped, 2)) + ")");
 }
 
 int main() {

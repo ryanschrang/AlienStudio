@@ -120,7 +120,10 @@ public:
         if (semitones == 0) return 1.0;
         const int key = root + semitones;
         if (tuning == nullptr || root < 0 || root > 127 || key < 0 || key > 127) return std::exp2(semitones / 12.0);
-        return tuning->frequency(key) / tuning->frequency(root);
+        // MIDI-09 part 3: 0 for a key the keyboard mapping leaves silent; a silent root keeps 12-tone intervals.
+        const double to = tuning->frequency(key), from = tuning->frequency(root);
+        if (!(to > 0.0)) return 0.0;
+        return from > 0.0 ? to / from : std::exp2(semitones / 12.0);
     }
     void prepare(double rate) noexcept {
         sampleRate = std::isfinite(rate) && rate > 0.0 ? rate : 44100.0;
@@ -611,6 +614,7 @@ private:
             synth.noteOn(chosen->note, 1.0f); // Velocity is applied once, by the rack's stereo gains.
         } else {
             chosen->rate = clip->sampleRate / sampleRate * pitchRatio(root, semitones);
+            if (!(chosen->rate > 0.0)) { *chosen = Voice{}; return nullptr; }   // a key the tuning's mapping leaves silent
             if (const auto& g = channel.granular; g.on && clip->frames > 0) {
                 // Grains of `grainMs`, `density` a second; their windows overlap by length / spacing on average, and
                 // the gain keeps that sum near one grain's level.

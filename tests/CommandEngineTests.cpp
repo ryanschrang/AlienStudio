@@ -652,6 +652,23 @@ static void projectTuningCommandChecks() {
     require(back && back->name == set.name && back->cents.size() == set.cents.size() && std::abs(back->cents[4] - set.cents[4]) < 1e-9,
             "SetProjectTuning round-trips through its script form");
     require(!cmd::parse("SetProjectTuning", juce::JSON::parse("{\"name\": \"x\", \"cents\": [\"700\"]}"), error), "cents must be numbers");
+    // MIDI-09 part 3: a keyboard mapping goes with the tuning, in one Undo step, and in the script form.
+    cmd::SetProjectTuning mapped{juce::String(just.name), just.cents};
+    mapped.mapping.name = "A432"; mapped.mapping.reference = 69; mapped.mapping.referenceHz = 432.0;
+    require(commands.execute(mapped).changed && d.tuning.mapping == mapped.mapping && std::abs(engine->tuning.frequency(69) - 432.0) < 1e-9,
+            "a mapping reaches the engine: A plays 432 Hz");
+    require(c.undo() && d.tuning.mapping.isDefault() && std::abs(engine->tuning.frequency(69) - 440.0) < 1e-9, "one Undo removes it");
+    require(c.redo() && d.tuning.mapping == mapped.mapping, "and Redo brings it back");
+    cmd::SetProjectTuning silentReference = mapped; silentReference.mapping.size = 2; silentReference.mapping.keys = {0, -1}; silentReference.mapping.reference = 61;
+    const auto refused = commands.execute(silentReference);
+    require(!refused.ok && refused.error.contains("reference") && d.tuning.mapping == mapped.mapping, "a silent reference key is refused, saying why");
+    cmd::SetProjectTuning noScale; noScale.mapping = mapped.mapping;
+    require(!commands.execute(noScale).ok, "a mapping with no tuning is refused");
+    const auto mappedBack = cmd::parse(cmd::name(cmd::Command{mapped}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{mapped}))), error);
+    const auto* mb = mappedBack ? std::get_if<cmd::SetProjectTuning>(&*mappedBack) : nullptr;
+    require(mb && mb->mapping == mapped.mapping, "a mapping round-trips through the script form");
+    require(!cmd::parse("SetProjectTuning", juce::JSON::parse("{\"name\": \"x\", \"cents\": [1200], \"mapping\": {\"keys\": []}}"), error),
+            "a malformed script mapping is refused");
     std::cout << "PASS: project tuning command" << std::endl;
 }
 

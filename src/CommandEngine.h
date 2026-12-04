@@ -76,7 +76,8 @@ struct MakeSongClipUnique { std::uint32_t clip{}; };
 struct SetProjectScale { int root{}; int type{}; };
 // MIDI-09: the project's tuning for the built-in synths: degrees in cents above middle C, rising, the last being the
 // period (see Tuning.h). No cents (and no name) is the standard 12-tone equal tuning.
-struct SetProjectTuning { juce::String name; std::vector<double> cents; };
+// Part 3: `mapping` is the Scala keyboard mapping that goes with it (the default: linear from middle C).
+struct SetProjectTuning { juce::String name; std::vector<double> cents; KeyboardMapping mapping{}; };
 struct SetRecordSettings { RecordSettings settings; };
 // A track's drum pads (see DrumPadEdit.h). A slice is in frames of the pad's source file, end exclusive, and {0, 0}
 // is the whole sample. SliceDrumPad cuts the pad's sample at `bounds` (N + 1 ascending frames) and gives the slices
@@ -345,6 +346,7 @@ namespace detail {
 // tuning given no name is called "Custom tuning", since a saved tuning always has one.
 inline ProjectTuning projectTuning(const SetProjectTuning& c) {
     ProjectTuning t;
+    t.mapping = c.mapping;   // a mapping with no cents is refused by valid()
     if (c.cents.empty()) return t;
     t.cents = c.cents;
     t.name = c.name.trim().isEmpty() ? std::string("Custom tuning") : c.name.trim().toStdString();
@@ -788,7 +790,8 @@ inline juce::String refusal(const ProjectDocument& d, const Command& command, co
     }
     if (const auto* c = std::get_if<SetProjectTuning>(&command))
         return detail::projectTuning(*c).valid() ? juce::String{}
-            : juce::String("A tuning lists 1 to 128 rising cents values with a name, up to eight octaves; none (and no name) is the standard tuning.");
+            : juce::String("A tuning lists 1 to 128 rising cents values with a name, up to eight octaves; none (and no name) is the standard tuning. ")
+              + detail::projectTuning(*c).problem();
     if (const auto* c = std::get_if<SetProjectScale>(&command))
         return c->root >= 0 && c->root < 12 && c->type >= 0 && c->type < 10 ? juce::String{} : juce::String("A key is a root from 0 (C) to 11 (B) and a scale from 0 to 9.");
     if (const auto* c = std::get_if<SetRecordSettings>(&command))
@@ -1128,7 +1131,8 @@ inline juce::String describe(const ProjectDocument& d, const Command& command) {
         return edit->range.whole() ? "Play the whole sample on " + where : "Play frames " + juce::String(edit->range.start) + " to " + juce::String(edit->range.end) + " on " + where;
     }
     if (const auto* c = std::get_if<SetProjectTuning>(&command))
-        return c->cents.empty() ? juce::String("Use the standard 12-tone equal tuning") : "Use the tuning \"" + c->name + "\"";
+        return c->cents.empty() ? juce::String("Use the standard 12-tone equal tuning") : "Use the tuning \"" + c->name + "\""
+            + (c->mapping.isDefault() ? juce::String() : " with the keyboard mapping \"" + juce::String(c->mapping.name) + "\"");
     if (const auto* c = std::get_if<SetProjectScale>(&command)) {
         static constexpr std::array<const char*, 12> roots{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
         static constexpr std::array<const char*, 10> scales{"major", "natural minor", "harmonic minor", "melodic minor", "Dorian", "Mixolydian", "major pentatonic", "minor pentatonic", "blues", "chromatic"};
@@ -1564,6 +1568,16 @@ inline juce::var arguments(const Command& command) {
         juce::Array<juce::var> cents;
         for (const double v : c->cents) cents.add(v);
         object->setProperty("cents", cents);
+        if (const auto& m = c->mapping; !m.isDefault()) {   // MIDI-09 part 3
+            auto* mapping = new juce::DynamicObject();
+            mapping->setProperty("name", juce::String(m.name)); mapping->setProperty("size", m.size);
+            mapping->setProperty("first", m.first); mapping->setProperty("last", m.last); mapping->setProperty("middle", m.middle);
+            mapping->setProperty("reference", m.reference); mapping->setProperty("referenceHz", m.referenceHz);
+            mapping->setProperty("octaveDegree", m.octaveDegree);
+            juce::Array<juce::var> keys; for (const int k : m.keys) keys.add(k);
+            mapping->setProperty("keys", keys);
+            object->setProperty("mapping", juce::var(mapping));
+        }
         return result;
     }
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) {
@@ -1731,7 +1745,7 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         juce::StringArray{"stage", "rack", "name"}, juce::StringArray{"stage", "rack", "variation"},
         juce::StringArray{"track", "scene", "loop"}, juce::StringArray{"track", "scene", "action", "bars"},
         juce::StringArray{"pattern", "channel", "length"}, juce::StringArray{"pattern", "channel", "rate"},
-        juce::StringArray{"name", "cents"}
+        juce::StringArray{"name", "cents", "mapping"}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::names.size(), "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -2126,6 +2140,30 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
                     error = commandName + " needs \"cents\" to list numbers."; ok = false; break;
                 }
                 t.cents.push_back(static_cast<double>(item));
+            }
+            if (ok && object != nullptr && object->hasProperty("mapping")) {   // MIDI-09 part 3: same fields as a saved project
+                const auto mv = object->getProperty("mapping");
+                const auto* m = mv.getDynamicObject();
+                const auto* keys = m ? m->getProperty("keys").getArray() : nullptr;
+                const auto whole = [](const juce::var& v) { return v.isInt() || v.isInt64(); };
+                const auto hz = m ? m->getProperty("referenceHz") : juce::var{};
+                if (!m || !keys || !(hz.isDouble() || whole(hz))) { error = commandName + " needs \"mapping\" to be a keyboard mapping."; ok = false; }
+                if (ok) {
+                    t.mapping.name = m->getProperty("name").toString().toStdString();
+                    int* fields[] = {&t.mapping.size, &t.mapping.first, &t.mapping.last, &t.mapping.middle, &t.mapping.reference, &t.mapping.octaveDegree};
+                    const char* names[] = {"size", "first", "last", "middle", "reference", "octaveDegree"};
+                    for (int i = 0; ok && i < 6; ++i) {
+                        const auto v = m->getProperty(names[i]);
+                        if (!whole(v)) { error = commandName + " needs mapping \"" + names[i] + "\" to be a whole number."; ok = false; }
+                        else *fields[i] = static_cast<int>(v);
+                    }
+                    t.mapping.referenceHz = static_cast<double>(hz);
+                    for (const auto& k : *keys) {
+                        if (!ok) break;
+                        if (!whole(k) || keys->size() > KeyboardMapping::maxSize) { error = commandName + " needs mapping \"keys\" to list degrees (-1 for none)."; ok = false; }
+                        else t.mapping.keys.push_back(static_cast<int>(k));
+                    }
+                }
             }
             command = std::move(t); break;
         }

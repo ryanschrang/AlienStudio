@@ -6,6 +6,12 @@
 // above or below moves one degree, so a 19-note scale spreads 19 keys across each period. An empty list is the
 // standard 12-tone equal tuning (A = 440 Hz). Tunings come from Scala .scl files or the built-in list.
 //
+// Part 3: a Scala keyboard mapping (.kbm) can go with a tuning. It names the key that plays the scale's first degree
+// (the middle note), a reference key and its frequency (A = 432 Hz, say), the range of keys that sound, and either a
+// linear mapping (each key one degree on) or a pattern of keys repeated every `size` keys, each playing a degree or
+// nothing (x), one formal octave further each repeat. The default mapping is the part 1 behaviour: linear, middle C
+// the first degree at its standard pitch. A key the mapping leaves out plays nothing (frequency 0).
+//
 // Pure C++ with no JUCE, so the parser and the table can be tested on their own.
 #include <algorithm>
 #include <array>
@@ -19,6 +25,20 @@
 
 namespace alien {
 
+struct KeyboardMapping {
+    static constexpr int maxSize = 128, maxDegree = 1023;
+    std::string name;             // the .kbm file's name, for display; empty for the default mapping
+    int size{0};                  // keys per repeat; 0 is linear
+    int first{0}, last{127};      // the keys that sound
+    int middle{60};               // the key that plays degree 0
+    int reference{60};            // the key tuned to referenceHz
+    double referenceHz{261.6255653005986};
+    int octaveDegree{0};          // the degree a repeat moves by; 0 is the scale's period
+    std::vector<int> keys;        // degree each key of a repeat plays (from the middle note), -1 for none; up to size
+    bool isDefault() const { return *this == KeyboardMapping{}; }
+    bool operator==(const KeyboardMapping&) const = default;
+};
+
 struct ProjectTuning {
     static constexpr int rootNote = 60;
     static constexpr double rootHz = 261.6255653005986;   // middle C in 12-tone equal tuning, A = 440 Hz
@@ -28,30 +48,66 @@ struct ProjectTuning {
 
     std::string name;            // the .scl description or a built-in tuning's name; empty for the standard tuning
     std::vector<double> cents;   // degrees 1..N in cents above the root, rising; the last is the period
+    KeyboardMapping mapping;     // part 3 (.kbm); the default is linear from middle C at its standard pitch
 
     bool standard() const noexcept { return cents.empty(); }
-    bool valid() const noexcept {
-        if (cents.size() > maxDegrees || name.size() > maxNameLength) return false;
-        if (cents.empty()) return name.empty();
+    bool valid() const noexcept { return *problem() == '\0'; }
+    // Why the tuning cannot be used, in words, or "" when it can. Static text: never allocates.
+    const char* problem() const noexcept {
+        if (cents.size() > maxDegrees) return "A tuning has 1 to 128 notes.";
+        if (name.size() > maxNameLength || mapping.name.size() > maxNameLength) return "The name is too long.";
+        if (cents.empty()) return !name.empty() ? "The standard tuning has no name."
+                                : !mapping.isDefault() ? "A keyboard mapping needs a tuning." : "";
         double previous = 0.0;
         for (const double c : cents) {
-            if (!std::isfinite(c) || c <= previous) return false;
+            if (!std::isfinite(c) || c <= previous) return "Each note of the tuning must be higher than the one before.";
             previous = c;
         }
-        return cents.back() <= maxPeriodCents;
+        if (cents.back() > maxPeriodCents) return "The tuning repeats over more than eight octaves.";
+        const auto& m = mapping;
+        if (m.size < 0 || m.size > KeyboardMapping::maxSize || static_cast<int>(m.keys.size()) > m.size)
+            return "A keyboard mapping repeats every 0 to 128 keys and lists at most that many.";
+        auto key = [](int k) { return k >= 0 && k <= 127; };
+        if (!key(m.first) || !key(m.last) || m.first > m.last || !key(m.middle) || !key(m.reference))
+            return "The keyboard mapping's keys must be MIDI notes 0-127, the first no higher than the last.";
+        if (!std::isfinite(m.referenceHz) || m.referenceHz < 1.0 || m.referenceHz > 20000.0)
+            return "The keyboard mapping's reference frequency must be 1 to 20,000 Hz.";
+        if (m.octaveDegree < 0 || m.octaveDegree > KeyboardMapping::maxDegree || (m.size > 0 && m.octaveDegree > static_cast<int>(cents.size()) * 8))
+            return "The keyboard mapping's octave degree is out of range.";
+        for (const int k : m.keys) if (k < -1 || k > KeyboardMapping::maxDegree) return "The keyboard mapping lists a degree out of range.";
+        double ignored = 0.0;
+        if (!centsAt(m.reference, ignored)) return "The keyboard mapping's reference key plays no note.";
+        return "";
     }
-    // The frequency a MIDI note plays at, in Hz. Never allocates; safe on any thread for a tuning nobody is changing.
+    // The frequency a MIDI note plays at, in Hz, or 0 for a key the mapping leaves silent. Never allocates; safe on
+    // any thread for a tuning nobody is changing.
     double frequency(int note) const noexcept {
         note = std::clamp(note, 0, 127);
         if (standard() || !valid()) return 440.0 * std::exp2((note - 69) / 12.0);
-        const int count = static_cast<int>(cents.size());
-        const int offset = note - rootNote;
-        const int period = offset >= 0 ? offset / count : -((-offset + count - 1) / count);   // floor division
-        const int degree = offset - period * count;                                             // 0 .. count - 1
-        const double above = period * cents.back() + (degree == 0 ? 0.0 : cents[static_cast<std::size_t>(degree - 1)]);
-        return std::clamp(rootHz * std::exp2(above / 1200.0), 0.01, 100000.0);
+        double above = 0.0, reference = 0.0;
+        if (!centsAt(note, above) || !centsAt(mapping.reference, reference)) return 0.0;
+        return std::clamp(mapping.referenceHz * std::exp2((above - reference) / 1200.0), 0.01, 100000.0);
     }
     bool operator==(const ProjectTuning&) const = default;
+private:
+    static int floorDiv(int a, int b) noexcept { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+    // Cents of scale degree `degree` (any whole number) above degree 0.
+    double degreeCents(int degree) const noexcept {
+        const int count = static_cast<int>(cents.size());
+        const int period = floorDiv(degree, count), step = degree - period * count;
+        return period * cents.back() + (step == 0 ? 0.0 : cents[static_cast<std::size_t>(step - 1)]);
+    }
+    // Cents of `note` above the mapping's middle note; false for a key the mapping leaves silent.
+    bool centsAt(int note, double& out) const noexcept {
+        const auto& m = mapping;
+        if (note < m.first || note > m.last) return false;
+        if (m.size == 0) { out = degreeCents(note - m.middle); return true; }
+        const int offset = note - m.middle, repeat = floorDiv(offset, m.size), index = offset - repeat * m.size;
+        if (index >= static_cast<int>(m.keys.size()) || m.keys[static_cast<std::size_t>(index)] < 0) return false;
+        const double octave = m.octaveDegree == 0 ? cents.back() : degreeCents(m.octaveDegree);
+        out = repeat * octave + degreeCents(m.keys[static_cast<std::size_t>(index)]);
+        return true;
+    }
 };
 
 namespace tuning {
@@ -128,6 +184,49 @@ inline bool parseScala(const std::string& text, ProjectTuning& out, std::string&
         return false;
     }
     out = std::move(result);
+    return true;
+}
+
+// Reads a Scala keyboard mapping (.kbm): after '!' comments, the map size, first and last keys, middle note,
+// reference key, reference frequency, formal octave degree, then one entry per key of the repeat (a degree or x).
+// Missing trailing entries are silent keys. Whether it fits a tuning is ProjectTuning::problem()'s to say.
+inline bool parseKeyboardMapping(const std::string& text, KeyboardMapping& out, std::string& error) {
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const auto end = text.find('\n', start);
+        auto line = trimmed(text.substr(start, end == std::string::npos ? std::string::npos : end - start));
+        if (!line.empty() && line.front() != '!') lines.push_back(line.substr(0, line.find_first_of(" \t")));
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    if (lines.size() < 7) { error = "This is not a Scala keyboard mapping: it needs seven settings before its keys."; return false; }
+    auto whole = [](const std::string& t, int& value) {
+        if (t.empty() || t.size() > 6) return false;
+        const bool negative = t.front() == '-';
+        const auto digits = t.substr(negative ? 1 : 0);
+        if (digits.empty() || !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; })) return false;
+        value = std::atoi(t.c_str());
+        return true;
+    };
+    KeyboardMapping m;
+    const char* names[] = {"map size", "first key", "last key", "middle note", "reference key"};
+    int* fields[] = {&m.size, &m.first, &m.last, &m.middle, &m.reference};
+    for (int i = 0; i < 5; ++i)
+        if (!whole(lines[static_cast<std::size_t>(i)], *fields[i])) { error = std::string("The keyboard mapping's ") + names[i] + " is not a whole number."; return false; }
+    char* stop = nullptr;
+    m.referenceHz = std::strtod(lines[5].c_str(), &stop);
+    if (stop != lines[5].c_str() + lines[5].size() || !std::isfinite(m.referenceHz)) { error = "The keyboard mapping's reference frequency is not a number."; return false; }
+    if (!whole(lines[6], m.octaveDegree)) { error = "The keyboard mapping's octave degree is not a whole number."; return false; }
+    if (m.size < 0 || m.size > KeyboardMapping::maxSize) { error = "A keyboard mapping repeats every 0 to 128 keys."; return false; }
+    for (std::size_t i = 7; i < lines.size() && static_cast<int>(m.keys.size()) < m.size; ++i) {
+        int degree = -1;
+        if (lines[i] != "x" && lines[i] != "X" && !whole(lines[i], degree)) {
+            error = "Key " + std::to_string(m.keys.size() + 1) + " of the keyboard mapping is not a degree or x."; return false;
+        }
+        m.keys.push_back(degree);
+    }
+    out = std::move(m);
     return true;
 }
 
