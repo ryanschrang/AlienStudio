@@ -15,21 +15,21 @@ struct Edit {
     double value{};        // value: 0 to 1
     juce::String name;     // rename: empty gives the macro its default name again
     MacroTarget target;    // map: the parameter and its range; unmap: the parameter (its range is ignored)
-    int variation{-1};     // removeVariation: which, from 0 (storeVariation keeps the macros' values under `name`)
+    int variation{-1};     // update or remove: which, from 0 (storeVariation keeps the macros' values under `name`)
 };
 
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     const auto* rack = sidechain_edit::rackOf(d, e.stage, e.rack);
     if (rack == nullptr) return "There is no plugin rack " + juce::String(e.rack) + " of that kind.";
     if (e.stage == RackStage::track && d.tracks[static_cast<std::size_t>(e.rack)].settings.frozen()) return "Unfreeze the track before changing its macros.";
-    if (e.kind == Kind::storeVariation) {
+    if (e.kind == Kind::storeVariation && e.variation == -1) {
         const auto name = e.name.trim();
         if (name.isEmpty() || name.length() > maxMacroNameChars) return "A variation needs a name of 1 to " + juce::String(maxMacroNameChars) + " characters.";
         if (rack->macroVariations.size() >= static_cast<std::size_t>(maxMacroVariations))
             return "A rack keeps at most " + juce::String(maxMacroVariations) + " variations; remove one first.";
         return {};
     }
-    if (e.kind == Kind::removeVariation) {
+    if (e.kind == Kind::removeVariation || e.kind == Kind::storeVariation) {
         if (e.variation < 0 || e.variation >= static_cast<int>(rack->macroVariations.size())) return "That rack has no variation " + juce::String(e.variation + 1) + ".";
         return {};
     }
@@ -66,9 +66,11 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (const auto why = refusal(d, e); why.isNotEmpty()) return why;
     auto& rack = *sidechain_edit::rackOf(d, e.stage, e.rack);
     if (e.kind == Kind::storeVariation) {
-        MacroVariation v; v.name = e.name.trim();
+        MacroVariation v;
+        v.name = e.variation == -1 ? e.name.trim() : rack.macroVariations[static_cast<std::size_t>(e.variation)].name;
         for (int m = 0; m < rackMacroCount; ++m) v.values[static_cast<std::size_t>(m)] = std::as_const(rack.macros)[static_cast<std::size_t>(m)].value;
-        rack.macroVariations.push_back(std::move(v));
+        if (e.variation == -1) rack.macroVariations.push_back(std::move(v));
+        else rack.macroVariations[static_cast<std::size_t>(e.variation)] = std::move(v);
         return {};
     }
     if (e.kind == Kind::removeVariation) { rack.macroVariations.erase(rack.macroVariations.begin() + e.variation); return {}; }

@@ -129,7 +129,7 @@ struct SetDeviceBypass { RackStage stage{RackStage::track}; int rack{-1}, slot{-
 struct SetRackMacro { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; double value{}; };
 // Macro variations (T2-02): keep the rack's eight macro values under a name, or forget one. Recalling a variation is a
 // batch of SetRackMacro (macro_edit::variationValues), so it is undone like any macro move.
-struct StoreMacroVariation { RackStage stage{RackStage::track}; int rack{-1}; juce::String name; };
+struct StoreMacroVariation { RackStage stage{RackStage::track}; int rack{-1}; juce::String name; int variation{-1}; };
 struct RemoveMacroVariation { RackStage stage{RackStage::track}; int rack{-1}, variation{-1}; };
 struct RenameRackMacro { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; juce::String name; };
 struct MapRackMacro { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; std::uint64_t instance{}; juce::String parameter; double from{0}, to{1}; };
@@ -488,7 +488,7 @@ inline std::optional<macro_edit::Edit> macroEdit(const Command& command) {
         return e;
     }
     if (const auto* c = std::get_if<UnmapRackMacro>(&command)) { e.kind = Kind::unmap; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro; e.target = {c->instance, c->parameter}; return e; }
-    if (const auto* c = std::get_if<StoreMacroVariation>(&command)) { e.kind = Kind::storeVariation; e.stage = c->stage; e.rack = c->rack; e.name = c->name; return e; }
+    if (const auto* c = std::get_if<StoreMacroVariation>(&command)) { e.kind = Kind::storeVariation; e.stage = c->stage; e.rack = c->rack; e.name = c->name; e.variation = c->variation; return e; }
     if (const auto* c = std::get_if<RemoveMacroVariation>(&command)) { e.kind = Kind::removeVariation; e.stage = c->stage; e.rack = c->rack; e.variation = c->variation; return e; }
     return std::nullopt;
 }
@@ -1065,9 +1065,12 @@ inline juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) return juce::String(c->bypassed ? "Bypass " : "Enable ") + detail::deviceTitle(d, c->stage, c->rack, c->slot);
     if (const auto edit = macroEdit(command); edit && (edit->kind == macro_edit::Kind::storeVariation || edit->kind == macro_edit::Kind::removeVariation)) {
         const auto rackName = detail::rackTitle(d, edit->stage, edit->rack);
-        if (edit->kind == macro_edit::Kind::storeVariation) return "Keep " + rackName + "'s macro values as the variation \"" + edit->name.trim() + "\"";
-        const auto& variations = sidechain_edit::rackOf(d, edit->stage, edit->rack)->macroVariations;
-        return "Forget " + rackName + "'s macro variation \"" + variations[static_cast<std::size_t>(edit->variation)].name + "\"";
+        if (edit->kind == macro_edit::Kind::storeVariation && edit->variation == -1) return "Keep " + rackName + "'s macro values as the variation \"" + edit->name.trim() + "\"";
+        const auto* rack = sidechain_edit::rackOf(d, edit->stage, edit->rack);
+        if (rack == nullptr || edit->variation < 0 || static_cast<std::size_t>(edit->variation) >= rack->macroVariations.size())
+            return "Invalid macro variation slot.";
+        const auto& variations = rack->macroVariations;
+        return juce::String(edit->kind == macro_edit::Kind::storeVariation ? "Update " : "Forget ") + rackName + "'s macro variation \"" + variations[static_cast<std::size_t>(edit->variation)].name + "\"";
     }
     if (const auto edit = macroEdit(command)) {
         const auto& macro = sidechain_edit::rackOf(d, edit->stage, edit->rack)->macros[static_cast<std::size_t>(edit->macro)];
@@ -1511,7 +1514,9 @@ inline juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<RemoveDevice>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); return result; }
     if (const auto* c = std::get_if<MoveDevice>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("to", c->to); return result; }
     if (const auto* c = std::get_if<StoreMacroVariation>(&command)) {
-        object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("name", c->name); return result;
+        object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("name", c->name);
+        if (c->variation != -1) object->setProperty("variation", c->variation);
+        return result;
     }
     if (const auto* c = std::get_if<RemoveMacroVariation>(&command)) {
         object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("variation", c->variation); return result;
@@ -1742,7 +1747,7 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
         juce::StringArray{"track", "layer", "low", "high", "gain", "velocityLow", "velocityHigh", "transpose"},
         juce::StringArray{"track", "layer", "description"}, juce::StringArray{"track", "layer", "effect"},
         juce::StringArray{"channel", "on", "position", "fundamental", "partials"}, juce::StringArray{"scene", "action", "bars"},
-        juce::StringArray{"stage", "rack", "name"}, juce::StringArray{"stage", "rack", "variation"},
+        juce::StringArray{"stage", "rack", "name", "variation"}, juce::StringArray{"stage", "rack", "variation"},
         juce::StringArray{"track", "scene", "loop"}, juce::StringArray{"track", "scene", "action", "bars"},
         juce::StringArray{"pattern", "channel", "length"}, juce::StringArray{"pattern", "channel", "rate"},
         juce::StringArray{"name", "cents", "mapping"}
@@ -2035,7 +2040,12 @@ inline std::optional<Command> parse(const juce::String& commandName, const juce:
             if (!ok) break;
             const auto stage = detail::stageNamed(stageText);
             if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
-            if (index == 182) { const auto name = text("name"); if (ok) command = StoreMacroVariation{*stage, rack, name}; break; }
+            if (index == 182) {
+                const int variation = object != nullptr && object->hasProperty("variation") ? integer("variation") : -1;
+                const auto name = variation == -1 ? text("name") : juce::String{};
+                if (ok) command = StoreMacroVariation{*stage, rack, name, variation};
+                break;
+            }
             const int variation = integer("variation"); if (ok) command = RemoveMacroVariation{*stage, rack, variation}; break;
         }
         case 163: case 164: case 165: case 166: {
