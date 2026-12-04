@@ -1870,6 +1870,34 @@ static void sectionExportChecks() {
     require(rig.exports.size() == 1 && stems.size() == 1, "removing a section invalidates both open export actions");
 }
 
+static void chordNavigationChecks() {
+    auto fixture = std::make_unique<Rig>();
+    auto& rig = *fixture;
+    auto& canvas = rig.c;
+    require(alien::test::run(rig.controller, {alien::command::SetSongLength{24},
+        alien::command::AddSongChord{bar, 2 * bar, 0, alien::ChordType::major},
+        alien::command::AddSongChord{16 * bar, 17 * bar, 7, alien::ChordType::major}}),
+        "set up separated chord starts");
+    rig.view.refresh();
+    canvas.setCursor(0, false);
+    canvas.setScrollTicks(0);
+    const auto before = rig.controller.document();
+    const int shortcut = juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier;
+    require(rig.key(juce::KeyPress::downKey, shortcut) && canvas.cursorTick() == bar,
+        "jump to the first chord start");
+    require(rig.key(juce::KeyPress::downKey, shortcut) && canvas.cursorTick() == 16 * bar
+        && canvas.scrollTicks() > 0 && canvas.scrollTicks() + canvas.visibleTicks() > 16 * bar,
+        "jump to and reveal the offscreen chord start");
+    require(rig.key(juce::KeyPress::downKey, shortcut)
+        && rig.seeks == std::vector<std::int64_t>{bar, 16 * bar},
+        "navigation stops at the last chord start");
+    canvas.setCursor(16 * bar + bar / 2, false);
+    require(rig.key(juce::KeyPress::upKey, shortcut) && canvas.cursorTick() == 16 * bar,
+        "jump back to the current chord start from inside it");
+    require(rig.key(juce::KeyPress::upKey, shortcut) && canvas.cursorTick() == bar
+        && alien::sameContent(before, rig.controller.document()), "jump across the gap without editing the Song");
+}
+
 static void sectionNavigationChecks() {
     auto fixture = std::make_unique<Rig>();
     auto& rig = *fixture;
@@ -2693,6 +2721,7 @@ int main() {
     meterChecks();
     playbackChecks();
     toolbarChecks();
+    chordNavigationChecks();
     sectionNavigationChecks();
     sectionExportChecks();
     robustnessChecks();

@@ -965,18 +965,17 @@ public:
         const int d = std::clamp(displayRowOf(focus) + direction, 0, displayRowCount() - 1);
         setFocusRow(timelineRow(d)); scrollRowIntoView(focus);
     }
-    void jumpToAdjacentSection(bool forward) {
-        const auto& sections = committed().sections;
+    void jumpToAdjacentStart(const auto& ranges, bool forward, const char* rangeName) {
         if (forward) {
-            const auto next = std::upper_bound(sections.begin(), sections.end(), cursor,
-                [](auto tick, const auto& section) { return tick < section.start; });
-            if (next != sections.end()) { seekAndReveal(next->start); return; }
+            const auto next = std::upper_bound(ranges.begin(), ranges.end(), cursor,
+                [](auto tick, const auto& range) { return tick < range.start; });
+            if (next != ranges.end()) { seekAndReveal(next->start); return; }
         } else {
-            const auto current = std::lower_bound(sections.begin(), sections.end(), cursor,
-                [](const auto& section, auto tick) { return section.start < tick; });
-            if (current != sections.begin()) { seekAndReveal(std::prev(current)->start); return; }
+            const auto current = std::lower_bound(ranges.begin(), ranges.end(), cursor,
+                [](const auto& range, auto tick) { return range.start < tick; });
+            if (current != ranges.begin()) { seekAndReveal(std::prev(current)->start); return; }
         }
-        say(forward ? "No section start after the play position." : "No section start before the play position.");
+        say("No " + juce::String(rangeName) + (forward ? " start after the play position." : " start before the play position."));
     }
     void jumpToMarker(bool forward) {
         const auto* m = forward ? committed().markerAfter(cursor) : committed().markerBefore(cursor);
@@ -1740,11 +1739,15 @@ public:
         if (code == juce::KeyPress::endKey) { setCursor(committed().length()); return true; }
         if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey) {
             const int dir = code == juce::KeyPress::rightKey ? 1 : -1;
-            if (command && shift) { jumpToAdjacentSection(dir > 0); return true; }
+            if (command && shift) { jumpToAdjacentStart(committed().sections, dir > 0, "section"); return true; }
             if (command) { jumpToMarker(dir > 0); return true; }
             nudge(dir, shift); return true;
         }
         if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey) {
+            if (command && shift) {
+                jumpToAdjacentStart(committed().chords, code == juce::KeyPress::downKey, "chord");
+                return true;
+            }
             if (command) return false;
             moveSelectionLanes(code == juce::KeyPress::downKey ? 1 : -1); return true;
         }

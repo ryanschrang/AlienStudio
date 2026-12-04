@@ -477,7 +477,8 @@ private:
                         "F10: open application menus (arrows to navigate, Escape to close)\n"
                         "Ctrl+,: audio device settings\nCtrl+N / O / S: new, open, save\n"
                         "Ctrl+Shift+S: save as\nCtrl+Z: undo\nCtrl+Shift+Z / Ctrl+Y: redo\n"
-                        "Shift+Tab: switch editor / devices\nZ / X: typing-piano octave\n\n"
+                        "Shift+Tab: switch editor / devices\nZ / X: typing-piano octave\n"
+                        "Song: Ctrl+Shift+Up / Down jumps between chord starts\n\n"
                         "Editors keep their own shortcuts. Text fields keep normal text editing.","OK",this);break;
                 case Menu::about:
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
