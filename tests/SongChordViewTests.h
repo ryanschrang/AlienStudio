@@ -12,6 +12,17 @@ static void chordViewChecks() {
     require(rig.t().chords.size() == 1 && rig.t().chords[0].root == 2 && rig.t().chords[0].quality == alien::ChordType::major
         && rig.t().chords[0].start == bar && rig.t().chords[0].end == 3 * bar, "chord menu creates explicit major quality with project-seeded root");
     const auto original = rig.t().chords[0];
+    canvas.zoomToFit();
+    canvas.setCursor(0, false);
+    const auto beforeZoom = rig.controller.document();
+    const auto seekCount = rig.seeks.size();
+    const auto visibleBefore = canvas.visibleTicks();
+    rig.rightClick(at(2 * bar)); choose("Zoom to chord");
+    require(canvas.visibleTicks() < visibleBefore && canvas.scrollTicks() <= original.start
+        && canvas.scrollTicks() + canvas.visibleTicks() >= original.end, "zoom frames the chord range");
+    require(canvas.cursorTick() == 0 && rig.seeks.size() == seekCount
+        && alien::sameContent(beforeZoom, rig.controller.document()), "zoom preserves play position and Song content");
+    canvas.zoomToFit();
     const auto track = rig.controller.document().trackId(alien::TrackRole::session, 0);
     const auto scope = rig.controller.document().identityScope;
     rig.rightClick(at(2 * bar));

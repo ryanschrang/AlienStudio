@@ -450,11 +450,11 @@ public:
         scrollX = 0.0;
         repaint(); notifyView();
     }
-    void zoomToSection(const timeline::Section& section) {
-        const auto span = static_cast<double>(section.end - section.start);
+    void zoomToRange(std::int64_t start, std::int64_t end) {
+        const auto span = static_cast<double>(end - start);
         ppt = std::clamp(laneAreaWidth() / (span * 1.02), minPixelsPerTick, maxPixelsPerTick);
         const auto padding = std::max(0.0, (visibleTicks() - span) / 2.0);
-        scrollX = std::clamp(static_cast<double>(section.start) - padding, 0.0, maxScrollTicks());
+        scrollX = std::clamp(static_cast<double>(start) - padding, 0.0, maxScrollTicks());
         repaint(); notifyView();
     }
     void scrollRowIntoView(int row) {
@@ -2028,6 +2028,7 @@ private:
         } else if (hit.zone == Zone::chordStrip) {
             enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
+            constexpr int zoomChord = 8050;
             const auto splitAt = cursor;
             const auto* found = committed().findChord(hit.chord);
             const auto expected = found ? *found : timeline::SongChord{};
@@ -2059,7 +2060,9 @@ private:
                 menu.addSubMenu("Create bass line MIDI on", styledDestinations(bassBase));
                 menu.addSubMenu("Create octave bass MIDI on", styledDestinations(octaveBassBase));
                 menu.addSubMenu("Create chord pulses MIDI on", styledDestinations(pulsesBase));
-                menu.addItem(jump, "Go to chord start"); menu.addItem(loop, "Loop this chord");
+                menu.addItem(jump, "Go to chord start");
+                menu.addItem(zoomChord, "Zoom to chord");
+                menu.addItem(loop, "Loop this chord");
                 menu.addItem(splitChord, "Split chord at play position",
                              splitAt - expected.start >= timeline::ticksPerStep
                                  && expected.end - splitAt >= timeline::ticksPerStep);
@@ -2084,6 +2087,7 @@ private:
                 if (!now || *now != expected) return;
                 auto next = expected;
                 if (id == jump) setCursor(expected.start);
+                else if (id == zoomChord) zoomToRange(expected.start, expected.end);
                 else if (id == loop) loopChord(expected, scope);
                 else if (id == splitChord) {
                     if (cursor != splitAt || splitAt - expected.start < timeline::ticksPerStep
@@ -2205,7 +2209,7 @@ private:
                 if (!now || *now != expected) return;
                 auto next = expected;
                 if (id == jump) setCursor(expected.start);
-                else if (id == zoomSection) zoomToSection(expected);
+                else if (id == zoomSection) zoomToRange(expected.start, expected.end);
                 else if (id == splitSection) {
                     if (cursor != target || target - expected.start < timeline::ticksPerStep
                         || expected.end - target < timeline::ticksPerStep) return;
