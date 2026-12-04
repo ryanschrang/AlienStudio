@@ -255,6 +255,25 @@ inline ProcessingResult processTranspose(PianoRollPattern& pattern, const PianoR
     return commit(pattern, edited, selection);
 }
 
+// MIDI-06: move selected notes by whole scale degrees, so a melody stays in key. A note outside the scale keeps its
+// chromatic offset from the nearest scale tone below it. Refuse the whole move at the MIDI boundaries, and refuse a
+// chromatic or undefined scale (use processTranspose for semitone moves).
+inline ProcessingResult processTransposeInScale(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                                int steps, const ProjectMusicalScale& context) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || !usesScale(context) || steps < -127 || steps > 127)
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    auto edited = pattern;
+    for (std::size_t i = 0; i < edited.count; ++i) {
+        auto& note = edited.notes[i];
+        if (!selection.contains(note.id)) continue;
+        const int pitch = shiftInScale(note.pitch, steps, context);
+        if (pitch < 0) return result(ProcessingStatus::invalidInput, pattern, selection);
+        note.pitch = pitch;
+    }
+    return commit(pattern, edited, selection);
+}
+
 // Split only selected notes that strictly cross the cursor. Keep the original
 // id on the left, allocate a fresh id on the right, and select both halves.
 inline ProcessingResult processSplit(PianoRollPattern& pattern, const PianoRollSelection& selection,

@@ -35,5 +35,29 @@ int main() {
     editor.transposeSelectedNotes(1);
     require(alien::samePianoRollPattern(editor.getPattern(), pattern) && !editor.canUndo(),
         "locked editor refuses a stale menu action");
+    // MIDI-06: scale-step transpose follows the Piano Roll's scale and is one undo step.
+    editor.setLocked(false);
+    editor.setSelection(ids);
+    const auto stepCommits = commits;
+    editor.setScaleSettings({0, alien::ScaleType::major, false, false});
+    editor.transposeSelectedNotesInScale(1);
+    require(commits == stepCommits + 1 && editor.getPattern().find(a)->pitch == 62 && editor.getPattern().find(b)->pitch == 69
+        && editor.getStatus().contains("up 1 step"), "a scale step up moves C to D and G to A in C major");
+    editor.undo();
+    require(alien::samePianoRollPattern(editor.getPattern(), pattern), "one undo restores the scale-step move");
+    editor.setScaleSettings({9, alien::ScaleType::naturalMinor, false, false});
+    editor.transposeSelectedNotesInScale(-1);
+    require(editor.getPattern().find(a)->pitch == 59 && editor.getPattern().find(b)->pitch == 65,
+        "in A minor, C steps down to B and G down to F");
+    editor.undo();
+    editor.setScaleSettings({0, alien::ScaleType::chromatic, false, false});
+    const auto beforeChromatic = commits;
+    editor.transposeSelectedNotesInScale(1);
+    require(commits == beforeChromatic && alien::samePianoRollPattern(editor.getPattern(), pattern)
+        && editor.getStatus().contains("chromatic"), "a chromatic scale explains why nothing moved");
+    editor.setScaleSettings({0, alien::ScaleType::major, false, false});
+    editor.setLocked(true);
+    editor.transposeSelectedNotesInScale(1);
+    require(alien::samePianoRollPattern(editor.getPattern(), pattern), "locked editor refuses a scale step");
     std::cout << "Piano-roll transpose history tests passed\n";
 }

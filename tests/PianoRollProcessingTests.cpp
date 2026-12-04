@@ -492,6 +492,7 @@ static void splitTests() {
 #include "PianoRollDoubleTests.h"
 #include "PianoRollStretchTests.h"
 #include "PianoRollInKeyTests.h"
+#include "PianoRollScaleStepTests.h"
 int main() {
     connectTests();
     timeWarpTests();
@@ -500,6 +501,7 @@ int main() {
     doubleTests();
     stretchTests();
     inKeyDoubleMirrorTests();
+    scaleStepTransposeTests();
     shapeMelodyTests();
     recombineTests();
     flamTests();
