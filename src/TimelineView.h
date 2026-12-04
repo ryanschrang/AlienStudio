@@ -3438,7 +3438,7 @@ public:
         addAndMakeVisible(chordsButton);
         chordsButton.setButtonText("Chords...");
         chordsButton.setName("Go to Song chord");
-        chordsButton.setTooltip("Jump to the start of a Song chord");
+        chordsButton.setTooltip("Jump to or loop a Song chord");
         chordsButton.onClick = [this] { showChordsMenu(); };
         addChildComponent(takesPanel);
         addAndMakeVisible(takesButton);
@@ -3635,23 +3635,32 @@ private:
         const auto& song = document.timeline;
         if (song.chords.empty()) return;
         const auto meter = song.meterMap();
-        juce::PopupMenu menu;
+        constexpr int loopBase = static_cast<int>(timeline::maxChords);
+        juce::PopupMenu menu, loops;
         const auto cursor = canvas.cursorTick();
         for (std::size_t i = 0; i < song.chords.size(); ++i) {
             const auto& chord = song.chords[i];
             const int bar = meter.barAt(static_cast<double>(chord.start)).index + 1;
             const auto label = juce::String(timeline::chordRootName(chord.root)) + " "
                 + timeline::chordQualityName(chord.quality) + " (bar " + juce::String(bar) + ")";
-            menu.addItem(static_cast<int>(i) + 1, label, true, chord.start <= cursor && cursor < chord.end);
+            const int id = static_cast<int>(i) + 1;
+            menu.addItem(id, label, true, chord.start <= cursor && cursor < chord.end);
+            loops.addItem(loopBase + id, label, true,
+                          song.loopEnabled && song.loopStart == chord.start && song.loopEnd == chord.end);
         }
+        menu.addSubMenu("Loop chord", loops);
         juce::Component::SafePointer<TimelineView> safe(this);
         std::function<void(int)> done = [safe, scope = document.identityScope, chords = song.chords](int id) {
-            if (safe == nullptr || id <= 0 || static_cast<std::size_t>(id) > chords.size()) return;
+            const bool loop = id > loopBase;
+            const int item = loop ? id - loopBase : id;
+            if (safe == nullptr || item <= 0 || static_cast<std::size_t>(item) > chords.size()) return;
             const auto& current = safe->controller.document();
             if (current.identityScope != scope) return;
-            const auto& expected = chords[static_cast<std::size_t>(id - 1)];
+            const auto& expected = chords[static_cast<std::size_t>(item - 1)];
             const auto* chord = current.timeline.findChord(expected.id);
-            if (chord != nullptr && *chord == expected) safe->canvas.seekAndReveal(chord->start);
+            if (chord == nullptr || *chord != expected) return;
+            if (loop) safe->canvas.loopChord(*chord, scope);
+            else safe->canvas.seekAndReveal(chord->start);
         };
         if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&chordsButton), std::move(done));
