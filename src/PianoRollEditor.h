@@ -619,6 +619,32 @@ public:
             updateSelection();
         }
     }
+    // MIDI-06: Edit menu and Alt+Up/Down; moves by degrees of the Piano Roll's scale (the project scale when following).
+    ProjectMusicalScale transposeScale() const noexcept { return { true, scaleSettings.rootPitchClass, scaleSettings.type }; }
+    bool canTransposeInScale() const noexcept { return selection.count != 0 && scaleSettings.type != ScaleType::chromatic; }
+    void transposeSelectedNotesInScale(int steps) {
+        if (locked) return;
+        prepareClipboardAction();
+        beginEdit();
+        const auto result = processTransposeInScale(pattern, selection, steps, transposeScale());
+        selection = result.selection;
+        if (result.changed()) {
+            changed();
+            if (const auto* moved = pattern.find(activeId)) revealPitch(moved->pitch);
+        }
+        endEdit();
+        if (result.changed())
+            statusMessage = "Moved " + juce::String(steps > 0 ? "up " : "down ") + juce::String(std::abs(steps))
+                + (std::abs(steps) == 1 ? " step of " : " steps of ") + scaleName();
+        else {
+            statusMessage = selection.count == 0 ? "Select notes before transposing."
+                : scaleSettings.type == ScaleType::chromatic ? "No changes: choose a scale other than chromatic to move by scale steps."
+                : result.status == ProcessingStatus::invalidInput
+                    ? "No changes: transposition would exceed MIDI pitches 0-127."
+                    : "No changes: the selected pitches are unchanged.";
+            updateSelection();
+        }
+    }
     bool canRedo() const noexcept { return historyPosition < history.size(); }
     void splitSelectedNotes() {
         if (locked) return;
@@ -1161,6 +1187,11 @@ public:
         if (panelOpen && code == juce::KeyPress::escapeKey && !textEntry) { closeToolPanel(); return true; }
         if (key.getModifiers().isAltDown() && !key.getModifiers().isCtrlDown()
             && !key.getModifiers().isCommandDown()) {
+            if ((code == juce::KeyPress::upKey || code == juce::KeyPress::downKey) && !textEntry
+                && !key.getModifiers().isShiftDown()) {
+                transposeSelectedNotesInScale(code == juce::KeyPress::upKey ? 1 : -1);
+                return true;
+            }
             const auto tool = letter == 'S' ? 1 : letter == 'U' ? 2 : letter == 'R' ? 3
                             : letter == 'Q' ? 4 : letter == 'C' ? 5 : letter == 'L' ? 6
                             : letter == 'I' ? (key.getModifiers().isShiftDown() ? 8 : 7)
@@ -1541,7 +1572,7 @@ private:
         editActionsButton.grabKeyboardFocus();
         grabKeyboardFocus();
         juce::PopupMenu menu;
-        const auto add = [&menu](int id, const char* label, const char* shortcut, bool enabled) {
+        const auto add = [&menu](int id, const juce::String& label, const char* shortcut, bool enabled) {
             juce::PopupMenu::Item item(label);
             item.itemID = id;
             item.shortcutKeyDescription = shortcut;
@@ -1558,6 +1589,8 @@ private:
         add(6, "Transpose down a semitone", "", selection.count != 0);
         add(7, "Transpose up an octave", "Shift+Up", selection.count != 0);
         add(8, "Transpose down an octave", "Shift+Down", selection.count != 0);
+        add(10, "Transpose up a scale step (" + scaleName() + ")", "Alt+Up", canTransposeInScale());
+        add(11, "Transpose down a scale step (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
         menu.addSeparator();
         add(9, "Split selected notes at cursor", "", selection.count != 0);
         menu.addSeparator();
@@ -1597,6 +1630,7 @@ private:
                 else if (action >= 5 && action <= 8)
                     safe->transposeSelectedNotes(action == 5 ? 1 : action == 6 ? -1 : action == 7 ? 12 : -12);
                 else if (action == 9) safe->splitSelectedNotes();
+                else if (action == 10 || action == 11) safe->transposeSelectedNotesInScale(action == 10 ? 1 : -1);
                 else if (action >= 20 && action <= 22)
                     safe->setGhostSource(action == 20 ? GhostNoteSource::off
                                          : action == 21 ? GhostNoteSource::sameScene : GhostNoteSource::sameTrack);
