@@ -1927,6 +1927,21 @@ static void zoneEditorChecks() {
 
         grid.runChannelCommand(1, ChannelRackGrid::granularPosition + 5);
         const auto beforePreset = granular();
+        std::function<void(const juce::String&)> enterPosition;
+        grid.nameRequester = [&](const auto&, const auto&, auto done) { enterPosition = std::move(done); };
+        require(entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdCustomGrainPosition)->enabled,
+                "the sample position menu offers custom entry");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdCustomGrainPosition);
+        require(enterPosition != nullptr, "custom position prompts for a percentage");
+        enterPosition("37.5");
+        auto expectedPosition = beforePreset;
+        expectedPosition.position = 0.375f;
+        require(granular() == expectedPosition && c.undoLabel() == "Set grain position", "decimal entry sets only the grain position");
+        require(c.undo() && granular() == beforePreset, "one Undo restores the previous position");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdCustomGrainPosition);
+        enterPosition("12.5.1");
+        require(granular() == beforePreset && c.canRedo(), "invalid syntax preserves settings and Redo");
+        grid.nameRequester = nullptr;
         const int softCloud = ChannelRackGrid::granularPreset + 1;
         const auto presetItems = entries(grid.channelMenu(1));
         const auto* preset = entry(presetItems, softCloud);
