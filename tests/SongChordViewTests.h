@@ -1,6 +1,8 @@
 #pragma once
 static void chordViewChecks() {
     Rig rig; auto& canvas = rig.c;
+    auto* chordsButton = childNamed<juce::TextButton>(rig.view, "Go to Song chord");
+    require(chordsButton != nullptr && !chordsButton->isEnabled(), "the chord menu is disabled without chords");
     const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(canvas.xForTick(tick)), TimelineCanvas::chordTop + 8}; };
     const auto choose = [&](const juce::String& label) {
         int id = 0; for (const auto& item : rig.menu.items()) if (item.text == label && item.enabled && id == 0) id = item.id;   // the first: chords, before the arpeggio and bass styles
@@ -130,4 +132,26 @@ static void chordViewChecks() {
     const auto select = std::find_if(items.begin(), items.end(),
         [](const auto& item) { return item.text == "Select clips in chord"; });
     require(select != items.end() && !select->enabled, "empty chord range disables clip selection");
+    require(alien::test::run(rig.controller, {alien::command::SetSongLength{24},
+        alien::command::AddSongChord{16 * bar, 17 * bar, 7, alien::ChordType::minor7}}),
+        "prepare an offscreen chord");
+    rig.view.refresh();
+    require(chordsButton != nullptr && chordsButton->isEnabled(), "the chord menu enables when chords exist");
+    if (chordsButton == nullptr) return;
+    canvas.setScrollTicks(0);
+    const auto beforeJump = rig.controller.document();
+    rig.seeks.clear();
+    clickButton(*chordsButton);
+    const auto chordItems = rig.viewMenu.items();
+    require(chordItems.size() == 3 && chordItems.front().text == "C Major (bar 2)"
+        && chordItems.back().text == "G Minor 7 (bar 17)", "the menu lists harmony and bar in Song order");
+    rig.viewMenu.done(3);
+    require(canvas.cursorTick() == 16 * bar && rig.seeks == std::vector<std::int64_t>{16 * bar}
+        && canvas.scrollTicks() > 0 && alien::sameContent(beforeJump, rig.controller.document()),
+        "the menu seeks to the offscreen chord without an edit");
+    clickButton(*chordsButton);
+    const auto target = rig.t().chords.back().id;
+    require(alien::test::run(rig.controller, {alien::command::RemoveSongChord{target}}), "remove the open menu's target");
+    rig.viewMenu.done(3);
+    require(rig.seeks.size() == 1, "the menu ignores a chord removed after it opened");
 }

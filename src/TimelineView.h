@@ -3435,6 +3435,11 @@ public:
         sectionsButton.setName("Go to Song section");
         sectionsButton.setTooltip("Jump to a Song section. On the Song canvas, use Ctrl+Shift+Left or Right to jump between section starts.");
         sectionsButton.onClick = [this] { showSectionsMenu(); };
+        addAndMakeVisible(chordsButton);
+        chordsButton.setButtonText("Chords...");
+        chordsButton.setName("Go to Song chord");
+        chordsButton.setTooltip("Jump to the start of a Song chord");
+        chordsButton.onClick = [this] { showChordsMenu(); };
         addChildComponent(takesPanel);
         addAndMakeVisible(takesButton);
         takesButton.setButtonText("Takes"); takesButton.setName("Show recording takes");
@@ -3577,6 +3582,7 @@ public:
         takesButton.setBounds(helpRow.removeFromLeft(68)); helpRow.removeFromLeft(8);
         clipsButton.setBounds(helpRow.removeFromRight(70)); helpRow.removeFromRight(8);
         sectionsButton.setBounds(helpRow.removeFromRight(88)); helpRow.removeFromRight(8);
+        chordsButton.setBounds(helpRow.removeFromRight(82)); helpRow.removeFromRight(8);
         help.setBounds(helpRow);
         if (takesPanel.isVisible()) takesPanel.setBounds(r.removeFromBottom(std::min(150, std::max(100, r.getHeight() / 3))));
         if (automationEditor.isVisible()) automationEditor.setBounds(r.removeFromBottom(std::min(180, std::max(80, r.getHeight() / 3))));
@@ -3622,6 +3628,33 @@ private:
         };
         if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sectionsButton), std::move(done));
+    }
+
+    void showChordsMenu() {
+        const auto& document = controller.document();
+        const auto& song = document.timeline;
+        if (song.chords.empty()) return;
+        const auto meter = song.meterMap();
+        juce::PopupMenu menu;
+        const auto cursor = canvas.cursorTick();
+        for (std::size_t i = 0; i < song.chords.size(); ++i) {
+            const auto& chord = song.chords[i];
+            const int bar = meter.barAt(static_cast<double>(chord.start)).index + 1;
+            const auto label = juce::String(timeline::chordRootName(chord.root)) + " "
+                + timeline::chordQualityName(chord.quality) + " (bar " + juce::String(bar) + ")";
+            menu.addItem(static_cast<int>(i) + 1, label, true, chord.start <= cursor && cursor < chord.end);
+        }
+        juce::Component::SafePointer<TimelineView> safe(this);
+        std::function<void(int)> done = [safe, scope = document.identityScope, chords = song.chords](int id) {
+            if (safe == nullptr || id <= 0 || static_cast<std::size_t>(id) > chords.size()) return;
+            const auto& current = safe->controller.document();
+            if (current.identityScope != scope) return;
+            const auto& expected = chords[static_cast<std::size_t>(id - 1)];
+            const auto* chord = current.timeline.findChord(expected.id);
+            if (chord != nullptr && *chord == expected) safe->canvas.seekAndReveal(chord->start);
+        };
+        if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&chordsButton), std::move(done));
     }
 
     enum ExportId { exportSong = 1, exportLoop, exportStems, exportLoopStems, exportSectionBase,
@@ -3684,6 +3717,7 @@ private:
     void updateControls() {
         const auto& t = controller.timeline();
         sectionsButton.setEnabled(!t.sections.empty());
+        chordsButton.setEnabled(!t.chords.empty());
         loopButton.setToggleState(t.loopEnabled, juce::dontSendNotification);
         loopButton.setColour(juce::TextButton::buttonColourId, t.loopEnabled ? ui::colours::accent.withAlpha(0.35f) : ui::colours::control);
         const auto tick = canvas.cursorTick();
@@ -3719,7 +3753,7 @@ private:
     juce::ScrollBar hBar, vBar;
     TrackAutomationEditor automationEditor;
     RecordingTakesPanel takesPanel;
-    juce::TextButton automationButton, clipsButton, takesButton, sectionsButton;
+    juce::TextButton automationButton, clipsButton, takesButton, sectionsButton, chordsButton;
     juce::Label snapLabel, lengthLabel, readout, help;
     juce::ComboBox snapBox;
     juce::TextButton zoomOutButton, zoomInButton, fitButton, loopButton, markerButton, placeButton, exportButton;
