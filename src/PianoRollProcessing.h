@@ -183,6 +183,35 @@ inline int latestStartTicks(const PianoRollPattern& pattern, const PianoRollNote
 inline void setStart(PianoRollNote& note, int ticks, const PianoRollPattern& pattern) noexcept {
     note.startStep = pattern.fromTicks(std::clamp(ticks, 0, latestStartTicks(pattern, note)));
 }
+// MIDI-06: scale-step arithmetic in a defined project scale. A pitch's degree is the number of scale tones below it
+// (from MIDI 0). A pitch outside the scale is measured from the nearest scale tone (down on a tie) and keeps its
+// chromatic offset, so a passing note moves with its neighbour. -1 means past the MIDI range.
+inline bool usesScale(const ProjectMusicalScale& context) noexcept {
+    return context.defined && context.valid() && context.type != ScaleType::chromatic && scaleMask(context.type) != 0;
+}
+inline bool inScale(int pitch, const ProjectMusicalScale& context) noexcept {
+    return (scaleMask(context.type) >> ((pitch - context.rootPitchClass + 120) % 12)) & 1u;
+}
+inline int scaleDegree(int tone, const ProjectMusicalScale& context) noexcept {
+    int degree = 0;
+    for (int p = 0; p < tone; ++p) degree += inScale(p, context) ? 1 : 0;
+    return degree;
+}
+inline int pitchAtDegree(int degree, const ProjectMusicalScale& context) noexcept {
+    if (degree < 0) return -1;
+    for (int p = 0; p <= 127; ++p) if (inScale(p, context) && degree-- == 0) return p;
+    return -1;
+}
+inline int nearestScaleTone(int pitch, const ProjectMusicalScale& context) noexcept {
+    return snapPitchToScale(pitch, ScaleSettings{context.rootPitchClass, context.type});
+}
+// `pitch` moved by `steps` scale degrees, or -1 past the MIDI range.
+inline int shiftInScale(int pitch, int steps, const ProjectMusicalScale& context) noexcept {
+    const int tone = nearestScaleTone(pitch, context);
+    const int moved = pitchAtDegree(scaleDegree(tone, context) + steps, context);
+    const int shifted = moved < 0 ? -1 : moved + (pitch - tone);
+    return shifted < 0 || shifted > 127 ? -1 : shifted;
+}
 inline float velocity(float original, double offset) noexcept {
     return static_cast<float>(std::clamp(static_cast<double>(original) + offset, 1.0 / 127.0, 1.0));
 }
@@ -731,7 +760,11 @@ inline ProcessingResult processVelocityRamp(PianoRollPattern& pattern, const Pia
 // and the lowest selected pitches swap and every interval turns the other way. Timing, velocity and unselected notes
 // are untouched; the result always stays within the selection's range, so it never leaves 0..127. A selection at one
 // pitch has nothing to flip.
-inline ProcessingResult processPitchMirror(PianoRollPattern& pattern, const PianoRollSelection& selection) noexcept {
+//
+// MIDI-06: with a defined project `context`, the flip counts scale steps instead of semitones, so notes in the key stay
+// in the key. A note outside the scale flips with its nearest scale tone, and its chromatic offset turns the other way.
+inline ProcessingResult processPitchMirror(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                           const ProjectMusicalScale& context = {}) noexcept {
     using namespace piano_roll_processing_detail;
     if (!validInputs(pattern, selection)) return result(ProcessingStatus::invalidInput, pattern, selection);
     int low = 127, high = 0;
@@ -740,16 +773,28 @@ inline ProcessingResult processPitchMirror(PianoRollPattern& pattern, const Pian
     }
     if (high <= low) return result(ProcessingStatus::unchanged, pattern, selection);
     auto edited = pattern;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id))
-        edited.notes[i].pitch = low + high - pattern.notes[i].pitch;
+    const bool scaled = usesScale(context);
+    const int degrees = scaled ? scaleDegree(nearestScaleTone(low, context), context) + scaleDegree(nearestScaleTone(high, context), context) : 0;
+    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+        const int pitch = pattern.notes[i].pitch;
+        if (!scaled) { edited.notes[i].pitch = low + high - pitch; continue; }
+        const int tone = nearestScaleTone(pitch, context);
+        const int mirrored = pitchAtDegree(degrees - scaleDegree(tone, context), context);
+        const int flipped = mirrored < 0 ? -1 : mirrored - (pitch - tone);
+        if (flipped < 0 || flipped > 127) return result(ProcessingStatus::invalidInput, pattern, selection);
+        edited.notes[i].pitch = flipped;
+    }
     return commit(pattern, edited, selection);
 }
 
 // MIDI-05 Double: each selected note gains a copy `semitones` away, with the same start, length and chance and a
 // share of its velocity. A copy that would land on a note already there (same pitch and start) is skipped, so doubling
 // twice adds nothing. Copies outside the MIDI pitch range refuse the whole edit. The selection stays on the originals.
+//
+// MIDI-06: with a defined project `context`, `semitones` counts scale steps instead (2 is a third, 5 a sixth, 7 an
+// octave in a seven-note scale), so each copy is the harmony the key gives that note: a diatonic harmonizer.
 inline ProcessingResult processDouble(PianoRollPattern& pattern, const PianoRollSelection& selection,
-                                      const DoubleSettings& settings = {}) noexcept {
+                                      const DoubleSettings& settings = {}, const ProjectMusicalScale& context = {}) noexcept {
     using namespace piano_roll_processing_detail;
     if (!validInputs(pattern, selection) || settings.semitones == 0 || settings.semitones < -24 || settings.semitones > 24
         || !within(settings.velocity, 0.05, 1))
@@ -762,7 +807,7 @@ inline ProcessingResult processDouble(PianoRollPattern& pattern, const PianoRoll
     auto edited = pattern;
     for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
         const auto note = pattern.notes[i];
-        const int pitch = note.pitch + settings.semitones;
+        const int pitch = usesScale(context) ? shiftInScale(note.pitch, settings.semitones, context) : note.pitch + settings.semitones;
         if (pitch < 0 || pitch > 127) return result(ProcessingStatus::invalidInput, pattern, selection);
         if (occupied(edited, pitch, pattern.toTicks(note.startStep))) continue;
         if (edited.count >= edited.maxNotes) return result(ProcessingStatus::capacityExceeded, pattern, selection);
