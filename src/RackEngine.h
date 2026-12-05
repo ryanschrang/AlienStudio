@@ -74,7 +74,18 @@ public:
     // them after each block (midiNotes), plays them into the plugins, and clears them. velocity 0 is a note-off.
     // T1-04 D9: a block's list keeps room for the note-off of every plugin note playing, so a note-off is never
     // lost: a plugin hit that would leave no room for its own note-off is not played, and is counted (droppedHits).
-    struct MidiNote { int channel{}, sample{}, note{}; float velocity{}; };
+    // MIDI-08 part 7: a note with MPE expression plays on a MIDI channel of its own (midiChannel 2..16; plain notes
+    // stay on 1). Its note-on carries the start of its curve (bend 0..16383 over +/-48 semitones, pressure and slide
+    // 0..127); while it plays, entries with note -1 carry whichever of the three changed (-1: unchanged).
+    struct MidiNote { int channel{}, sample{}, note{}; float velocity{}; int midiChannel{1}, bend{-1}, pressure{-1}, slide{-1}; };
+    struct MidiExpression { int bend{8192}, pressure{}, slide{64}; };
+    static MidiExpression midiExpression(NoteExpression::Value value) noexcept {
+        auto finite = [](double x) { return std::isfinite(x) ? x : 0.0; };
+        return {std::clamp(static_cast<int>(std::lround(8192.0 + finite(value.bendSemitones) / 48.0 * 8192.0)), 0, 16383),
+                std::clamp(static_cast<int>(std::lround(finite(value.pressure) * 127.0)), 0, 127),
+                std::clamp(static_cast<int>(std::lround(64.0 + finite(value.slide) * 63.0)), 0, 127)};
+    }
+    static constexpr int pluginExpressionInterval = 128;   // samples between a plug-in note's expression updates
     static constexpr int maxMidiNotes = 1024;
     static_assert(voiceCount * 2 <= maxMidiNotes, "every plugin voice's note-off, and as many new notes, fit in a block");
     const MidiNote* midiNotes() const noexcept { return midiStorage->data(); }
@@ -350,6 +361,12 @@ private:
         int instance{-1};
         std::uint8_t choke{};
         bool active{false}, releasing{false}, preview{false}, plugin{false};
+        // MIDI-08 part 6: a built-in synth note's MPE expression, how far into the note it is and how long the note is.
+        bool expressive{false};
+        NoteExpression expression{};
+        std::int64_t expressionAge{}, expressionLength{1};
+        int midiChannel{1};          // MIDI-08 part 7: a plug-in note's MIDI channel, and the expression it last sent
+        MidiExpression sent{};
         // Granular playback (T2-01): grains in flight, read from around `grainCentre` (source frames).
         struct Grain { double position{}; int age{}, length{}; bool on{}; };
         static constexpr int maxGrains = 12;
@@ -366,15 +383,22 @@ private:
         std::array<float, maxPartials> partialLevel{}, phaseX{}, phaseY{}, turnX{}, turnY{};
     };
 
+    // MIDI-08 part 7: a MIDI channel (2..16) no note of rack channel `index` is playing on, or 1 when all are taken.
+    int freePluginChannel(int index) const noexcept {
+        std::uint32_t used = 0;
+        for (const auto& v : voices) if (v.active && v.plugin && v.channel == index) used |= 1u << v.midiChannel;
+        for (int ch = 2; ch <= 16; ++ch) if ((used & (1u << ch)) == 0) return ch;
+        return 1;
+    }
     SynthEngine& synthFor(const Voice& voice) noexcept { return (*synthStorage)[static_cast<std::size_t>(&voice - voices.data())]; }
-    void emitNote(int channel, int note, float velocity) noexcept {
+    void emitNote(int channel, int note, float velocity, int midiChannel = 1, int bend = -1, int pressure = -1, int slide = -1) noexcept {
         if (midiCount >= maxMidiNotes) return;
-        (*midiStorage)[static_cast<std::size_t>(midiCount++)] = {channel, midiSample, note, velocity};
+        (*midiStorage)[static_cast<std::size_t>(midiCount++)] = {channel, midiSample, note, velocity, midiChannel, bend, pressure, slide};
     }
     void releaseVoice(Voice& v) noexcept {
         if (!v.active) return;
         // A plugin plays its own release: the note ends now and the voice is free.
-        if (v.plugin) { emitNote(v.channel, v.note, 0.0f); v.active = false; --pluginHeld; return; }
+        if (v.plugin) { emitNote(v.channel, v.note, 0.0f, v.midiChannel); v.active = false; --pluginHeld; return; }
         v.releasing = true;
         if (v.synthPreset >= 0) synthFor(v).noteOff(v.note);
     }
@@ -432,7 +456,8 @@ private:
         std::int64_t due{}, gate{-1};
         float velocity{}, pan{};
         int channel{}, pitch{};
-        int pattern{-1}; std::uint64_t sequence{};
+        int pattern{-1}, noteIndex{-1};   // MIDI-08 part 6: which note of the channel's notes (-1: a step hit)
+        std::uint64_t sequence{};
         std::uint64_t patternClip{};
         int instance{-1};
         std::uint64_t order{};
@@ -458,8 +483,9 @@ private:
                     if (delay < 0) continue; // No chase: only note-ons still ahead of the seek/trim point.
                     if (delay >= remainingSamples) continue;
                     const auto gate = std::min(std::max<std::int64_t>(1, std::llround(note.lengthSteps * stepSamples)), remainingSamples - delay) + 1;
-                    if (delay == 0) play(snap, clips, c, note.velocity, 0, note.pitch - stepPitchBaseNote, gate, patternIndex, token, instance);
-                    else schedule({now + delay, gate, note.velocity, 0, c, note.pitch - stepPitchBaseNote, patternIndex, token,
+                    if (delay == 0) play(snap, clips, c, note.velocity, 0, note.pitch - stepPitchBaseNote, gate, patternIndex, token, instance,
+                                         &note.expression, noteSamples(note));
+                    else schedule({now + delay, gate, note.velocity, 0, c, note.pitch - stepPitchBaseNote, patternIndex, static_cast<int>(n), token,
                                    snap.clips[static_cast<std::size_t>(patternIndex)], instance});
                 }
                 continue;
@@ -494,7 +520,7 @@ private:
                 const auto boundedGate = gate < 0 && remainingSamples == std::numeric_limits<std::int64_t>::max()
                     ? gate : std::min(gate < 0 ? remainingSamples - delay : gate, remainingSamples - delay);
                 if (delay <= 0) play(snap, clips, c, velocity, pan, s.pitch, boundedGate, patternIndex, 0, instance);
-                else schedule({now + delay, boundedGate, velocity, pan, c, s.pitch, patternIndex, 0,
+                else schedule({now + delay, boundedGate, velocity, pan, c, s.pitch, patternIndex, -1, 0,
                                snap.clips[static_cast<std::size_t>(patternIndex)], instance});
             }
             }   // each row step in this pattern step
@@ -516,13 +542,22 @@ private:
             pendingAt(0) = pendingAt(--pendingCount);
             siftDown(0);
             bool current = due.patternClip == 0 || snap.indexOfClip(due.patternClip) >= 0;
+            const NoteExpression* expression = nullptr;   // MIDI-08 part 6: the note's own, while its notes are unchanged
+            std::int64_t length = 0;
             if (due.sequence != 0) {
                 const auto* p = snap.pattern(due.patternClip != 0 ? snap.indexOfClip(due.patternClip) : due.pattern);
                 current = p && p->noteRevisions[static_cast<std::size_t>(due.channel)] == due.sequence;
+                if (current && due.noteIndex >= 0) {
+                    const auto& sequence = p->notes[static_cast<std::size_t>(due.channel)];
+                    if (sequence && static_cast<std::size_t>(due.noteIndex) < sequence->count) {
+                        const auto& note = sequence->notes[static_cast<std::size_t>(due.noteIndex)];
+                        expression = &note.expression; length = noteSamples(note);
+                    }
+                }
             }
             if (current && snap.audible(due.channel))
                 play(snap, clips, due.channel, due.velocity, due.pan, due.pitch, due.gate,
-                     due.patternClip != 0 ? snap.indexOfClip(due.patternClip) : due.pattern, due.sequence, due.instance);
+                     due.patternClip != 0 ? snap.indexOfClip(due.patternClip) : due.pattern, due.sequence, due.instance, expression, length);
         }
         nextDue = pendingCount > 0 ? pendingAt(0).due : std::numeric_limits<std::int64_t>::max();
     }
@@ -553,18 +588,23 @@ private:
             adoptedChunks[static_cast<std::size_t>(adoptedCount)] = pendingChunks[static_cast<std::size_t>(adoptedCount)].load(std::memory_order_relaxed);
         pendingCapacity = adoptedCount * pendingPerChannel;
     }
-    void play(const Snapshot& snap, const SampleTable& clips, int c, float velocity, float stepPan, int pitch, std::int64_t gate, int pattern = -1, std::uint64_t sequence = 0, int instance = -1) noexcept {
+    // A note's length in samples at the current tempo (MIDI-08 part 6: its expression runs over this).
+    std::int64_t noteSamples(const PianoRollNote& note) const noexcept {
+        return std::max<std::int64_t>(1, std::llround(note.lengthSteps * stepSamples));
+    }
+    void play(const Snapshot& snap, const SampleTable& clips, int c, float velocity, float stepPan, int pitch, std::int64_t gate, int pattern = -1, std::uint64_t sequence = 0, int instance = -1,
+              const NoteExpression* expression = nullptr, std::int64_t length = 0) noexcept {
         // A layer channel (T2-02) plays its member channels, each with its own sound, mix and choke, instead of itself.
         if (const auto rows = snap.layerRows[static_cast<std::size_t>(c)]; rows != 0) {
             for (int member = 0; member < snap.channelCount; ++member)
-                if (((rows >> member) & 1u) != 0) play(snap, clips, member, velocity, stepPan, pitch, gate, pattern, sequence, instance);
+                if (((rows >> member) & 1u) != 0) play(snap, clips, member, velocity, stepPan, pitch, gate, pattern, sequence, instance, expression, length);
             return;
         }
         const SessionAudioClip* clip = clips[static_cast<std::size_t>(c)].load(std::memory_order_relaxed);
         if (clip == nullptr && !snap.channels[static_cast<std::size_t>(c)].isInstrument()) return;
         int root = stepPitchBaseNote;
         if (clip != nullptr && clip->keyZones && !snap.channels[static_cast<std::size_t>(c)].resynthesis.on) { clip = zoneFor(*clip, pitch, root); if (clip == nullptr) return; }
-        Voice* started = start(snap.channels[static_cast<std::size_t>(c)], c, clip, velocity, stepPan, pitch, false, instance, root);
+        Voice* started = start(snap.channels[static_cast<std::size_t>(c)], c, clip, velocity, stepPan, pitch, false, instance, root, expression, length);
         if (started == nullptr) return;
         Voice& v = *started;
         v.gateLeft = (v.synthPreset >= 0 || v.plugin || v.granular || v.resynth) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate; v.pattern = pattern; v.sequence = sequence; v.instance = instance;
@@ -582,7 +622,8 @@ private:
 
     // Null when a plugin note has no room in this block's list (see maxMidiNotes); nothing changes then.
     Voice* start(const Channel& channel, int index, const SessionAudioClip* clip, float velocity, float stepPan, int semitones,
-                 bool preview = false, int instance = -1, int root = stepPitchBaseNote) noexcept {
+                 bool preview = false, int instance = -1, int root = stepPitchBaseNote,
+                 const NoteExpression* expression = nullptr, std::int64_t length = 0) noexcept {
         // Room for this note-on and its note-off, beside the note-off already owed to every plugin voice playing.
         if (channel.plugin && midiCount + pluginHeld + 2 > maxMidiNotes) {
             dropped.store(dropped.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
@@ -597,7 +638,7 @@ private:
             for (auto& v : voices) if (v.age < chosen->age) chosen = &v;
         }
         const auto c = static_cast<std::size_t>(index);
-        if (chosen->active && chosen->plugin) { emitNote(chosen->channel, chosen->note, 0.0f); --pluginHeld; }   // a stolen plugin note ends
+        if (chosen->active && chosen->plugin) { emitNote(chosen->channel, chosen->note, 0.0f, chosen->midiChannel); --pluginHeld; }   // a stolen plugin note ends
         *chosen = Voice{};
         chosen->clip = clip;
         chosen->synthPreset = channel.instrumentPreset;
@@ -605,12 +646,29 @@ private:
         chosen->note = std::clamp(stepPitchBaseNote + semitones, 0, 127);
         if (chosen->plugin) {
             // Velocity goes to the plugin with the note; the channel's fader and pan are applied to its output.
+            const int midiChannel = expression != nullptr && expression->present ? freePluginChannel(index) : 1;
+            if (midiChannel > 1) {   // MIDI-08 part 7: with the start of its expression, on a channel of its own
+                chosen->expressive = true; chosen->expression = *expression; chosen->midiChannel = midiChannel;
+                chosen->expressionLength = std::max<std::int64_t>(1, length);
+                const auto first = midiExpression(expression->at(0.0));
+                chosen->sent = first;
+                emitNote(index, chosen->note, std::clamp(velocity, 1.0f / 127.0f, 1.0f), midiChannel, first.bend, first.pressure, first.slide);
+            } else
             emitNote(index, chosen->note, std::clamp(velocity, 1.0f / 127.0f, 1.0f));
             ++pluginHeld;
         } else if (chosen->synthPreset >= 0) {
             auto& synth = synthFor(*chosen);
             synth.prepare(sampleRate);
             synth.setPatch(alien::presets[static_cast<std::size_t>(std::clamp(chosen->synthPreset, 0, alien::presetCount - 1))]);
+            if (expression != nullptr && expression->present) {
+                // MIDI-08 part 6: a note drawn or recorded with MPE expression plays it on an expression channel of
+                // its own synth, from the start of its curve; renderSample follows the curve over the note's length.
+                chosen->expressive = true; chosen->expression = *expression;
+                chosen->expressionLength = std::max<std::int64_t>(1, length);
+                const auto first = expression->at(0.0);
+                synth.setExpression(SynthEngine::expressionChannel, first.bendSemitones, first.pressure, first.slide);
+                synth.noteOn(chosen->note, 1.0f, SynthEngine::expressionChannel);
+            } else
             synth.noteOn(chosen->note, 1.0f); // Velocity is applied once, by the rack's stereo gains.
         } else {
             chosen->rate = clip->sampleRate / sampleRate * pitchRatio(root, semitones);
@@ -675,6 +733,16 @@ private:
         for (auto& v : voices) {
             if (!v.active) continue;
             if (v.plugin) {   // only its gate is kept here; the plugin makes the sound
+                // MIDI-08 part 7: an expressive note's curve, every pluginExpressionInterval samples, sending only what
+                // changed, and only while the list keeps room for every note-off still owed (D9).
+                if (v.expressive && ++v.expressionAge % pluginExpressionInterval == 0 && midiCount + pluginHeld + 1 <= maxMidiNotes) {
+                    const auto now = midiExpression(v.expression.at(static_cast<double>(v.expressionAge) / static_cast<double>(v.expressionLength)));
+                    if (now.bend != v.sent.bend || now.pressure != v.sent.pressure || now.slide != v.sent.slide) {
+                        emitNote(v.channel, -1, 0.0f, v.midiChannel, now.bend != v.sent.bend ? now.bend : -1,
+                                 now.pressure != v.sent.pressure ? now.pressure : -1, now.slide != v.sent.slide ? now.slide : -1);
+                        v.sent = now;
+                    }
+                }
                 if (v.gateLeft > 0 && --v.gateLeft == 0) releaseVoice(v);
                 continue;
             }
@@ -685,6 +753,13 @@ private:
             float l = 0, r = 0;
             if (v.synthPreset >= 0) {
                 auto& synth = synthFor(v);
+                if (v.expressive) {   // MIDI-08 part 6: the note's curve, every control interval
+                    if (v.expressionAge % controlInterval == 0) {
+                        const auto e = v.expression.at(static_cast<double>(v.expressionAge) / static_cast<double>(v.expressionLength));
+                        synth.setExpression(SynthEngine::expressionChannel, e.bendSemitones, e.pressure, e.slide);
+                    }
+                    ++v.expressionAge;
+                }
                 l = r = synth.nextSample();
                 if (synth.activeVoices() == 0) { v.active = false; continue; }
             } else if (v.resynth) {

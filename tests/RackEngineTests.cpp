@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1253,6 +1254,111 @@ static void sampleTuning() {
     check(std::abs(length(&mapped, 2) - std::lround(4800.0 * 8.0 / 9.0)) <= 3, "on a mapped key it plays at its degree (" + std::to_string(length(&mapped, 2)) + ")");
 }
 
+// MIDI-08 part 6: a built-in synth channel plays its notes' MPE expression (drawn or recorded in the piano roll).
+static void expressionPlayback() {
+    const auto presetNamed = [](const char* name) {
+        for (int i = 0; i < alien::presetCount; ++i) if (std::string(alien::presetNames[static_cast<std::size_t>(i)]) == name) return i;
+        return -1;
+    };
+    const auto crossings = [](const std::vector<float>& x, std::size_t from, std::size_t to) {
+        int count = 0;
+        for (std::size_t i = from + 1; i < std::min(to, x.size()); ++i) if (x[i - 1] < 0.0f && x[i] >= 0.0f) ++count;
+        return count;
+    };
+    // `start` 0.5 puts the note in the pending queue; 0 plays it at once.
+    const auto played = [](int preset, double start, const NoteExpression* expression, int block = 512) {
+        auto rig = std::make_unique<Rig>();
+        rig->project.setInstrumentPreset(0, preset);
+        PianoRollPattern notes; notes.loopSteps = 16;
+        const auto id = notes.add(48, start, 8, 1);
+        if (expression != nullptr) notes.setExpression(id, *expression);
+        rig->project.setChannelNotes(0, 0, notes); rig->publish(); rig->run(48000, true, 120, 4, block);
+        return rig;
+    };
+    const int sub = presetNamed("Sub Bass"), breath = presetNamed("MPE Breath Pad");
+    check(sub >= 0 && breath >= 0, "the expression test presets exist");
+    NoteExpression octave; octave.present = true; octave.pressure.fill(127); octave.bendCents.fill(1200);
+    NoteExpression rising = octave; for (int k = 0; k < NoteExpression::points; ++k) rising.bendCents[static_cast<std::size_t>(k)] = static_cast<std::int16_t>(k * 1200 / 7);
+    {   // Bend: an octave up throughout doubles the pitch; a rising bend starts at the note and ends an octave up.
+        const auto plain = played(sub, 0.0, nullptr), up = played(sub, 0.0, &octave), glide = played(sub, 0.0, &rising);
+        const int base = crossings(plain->master(), 12000, 36000);   // 130.8 Hz over half a second: about 65
+        near(base, 65, 2, "a plain note plays its own pitch");
+        near(crossings(up->master(), 12000, 36000), 2 * base, 3, "a note bent an octave up plays an octave up");
+        check(crossings(glide->master(), 0, 6000) < crossings(glide->master(), 40000, 46000) * 0.7,
+              "a rising bend glides up over the note's length");
+        const auto late = played(sub, 0.5, &octave);
+        near(crossings(late->master(), 15000, 39000), 2 * base, 3, "a note that waits in the pending queue keeps its expression");
+        const auto small = played(sub, 0.0, &rising, 1);
+        check(small->master() == glide->master(), "expression playback is independent of callback size");
+    }
+    {   // Pressure: on an MPE patch, no pressure is the patch's quiet floor; full pressure its full level.
+        NoteExpression none = octave; none.bendCents.fill(0); none.pressure.fill(0);
+        NoteExpression full = none; full.pressure.fill(127);
+        const auto soft = played(breath, 0.0, &none), loud = played(breath, 0.0, &full);
+        check(peakOf(soft->master(), 12000, 36000) < 0.5 * peakOf(loud->master(), 12000, 36000), "no pressure plays the patch's quiet floor");
+    }
+    {   // Allocation-free, and the note still ends.
+        auto rig = std::make_unique<Rig>();
+        rig->project.setInstrumentPreset(0, sub);
+        PianoRollPattern notes; notes.loopSteps = 16;
+        notes.setExpression(notes.add(48, 0.5, 2, 1), rising);
+        rig->project.setChannelNotes(0, 0, notes); rig->publish();
+        std::array<std::array<float, 512>, RackPlayer::busCount> left{}, right{};
+        std::array<float*, RackPlayer::busCount> pl{}, pr{};
+        for (std::size_t bus = 0; bus < pl.size(); ++bus) { pl[bus] = left[bus].data(); pr[bus] = right[bus].data(); }
+        const auto before = allocations;
+        double loudest = 0.0;
+        for (int block = 0; block < 40; ++block) {
+            rig->player.process(*rig->snap, rig->clips, true, 120, 4, 512, pl.data(), pr.data());
+            for (const float v : left[RackPlayer::masterBus]) loudest = std::max(loudest, static_cast<double>(std::abs(v)));
+        }
+        const auto after = allocations;   // read before check() builds its message string
+        check(after == before, "expressive notes play without allocating");
+        check(loudest > 0.01, "the expressive note sounds");
+        rig->run(20000, false);
+        check(!rig->player.busy(), "an expressive note ends at transport stop");
+    }
+}
+
+// MIDI-08 part 7: on a plug-in channel, each note with expression gets a MIDI channel of its own (2..16) and its curve
+// follows as change entries (note -1); plain notes stay on channel 1; a note's off goes to its own channel.
+static void pluginExpressionNotes() {
+    Rig rig;
+    PianoRollPattern notes; notes.loopSteps = 16;
+    NoteExpression rise; rise.present = true; rise.pressure.fill(90);
+    for (int k = 0; k < NoteExpression::points; ++k) rise.bendCents[static_cast<std::size_t>(k)] = static_cast<std::int16_t>(k * 600 / 7);
+    for (int n = 0; n < 17; ++n) notes.setExpression(notes.add(40 + n, 0.0, 2, 1.0f), rise);   // more than 15 channels
+    notes.add(70, 0.0, 2, 1.0f);
+    check(rig.project.setPlugin(0, "test instrument", 1) && rig.project.setChannelNotes(0, 0, notes), "a plugin channel with expressive notes");
+    rig.publish();
+    std::array<std::vector<float>, RackPlayer::busCount> bl, br;
+    std::array<float*, RackPlayer::busCount> pl{}, pr{};
+    for (std::size_t b = 0; b < bl.size(); ++b) { bl[b].assign(512, 0.0f); br[b].assign(512, 0.0f); pl[b] = bl[b].data(); pr[b] = br[b].data(); }
+    std::map<int, int> onChannel, offChannel;   // note -> MIDI channel
+    std::array<int, 17> lastBend{}; lastBend.fill(-1);
+    int changes = 0, startPressure = -1;
+    for (int block = 0; block < 30; ++block) {
+        rig.player.process(*rig.snap, rig.clips, true, 120.0, 4, 512, pl.data(), pr.data());
+        for (int i = 0; i < rig.player.midiNoteCount(); ++i) {
+            const auto& e = rig.player.midiNotes()[i];
+            if (e.note < 0) { ++changes; check(e.midiChannel > 1 && e.pressure == -1, "a change entry carries only what changed"); }
+            else if (e.velocity > 0.0f) { onChannel[e.note] = e.midiChannel; if (e.note == 40) startPressure = e.pressure; }
+            else offChannel[e.note] = e.midiChannel;
+            if (e.bend >= 0) lastBend[static_cast<std::size_t>(e.midiChannel)] = e.bend;
+        }
+        rig.player.clearMidiNotes();
+    }
+    std::set<int> used;
+    for (int n = 40; n < 55; ++n) used.insert(onChannel[n]);
+    check(used.size() == 15 && *used.begin() == 2 && *used.rbegin() == 16, "fifteen expressive notes take channels 2 to 16");
+    check(onChannel[55] == 1 && onChannel[56] == 1 && onChannel[70] == 1, "past fifteen, and plain notes, play on channel 1");
+    check(startPressure == 90 && changes > 0, "the note-on carries the curve's start; changes follow");
+    check(lastBend[2] >= 8192 + 8192 / 8 - 30 && lastBend[2] <= 8192 + 8192 / 8, "the bend reaches half an octave by the note's end");
+    bool sameOff = true;
+    for (const auto& [note, channel] : onChannel) sameOff = sameOff && offChannel.count(note) && offChannel[note] == channel;
+    check(sameOff && rig.player.activeVoices() == 0, "each note ends on the channel it started on");
+}
+
 int main() {
     sampleTuning();
     triggerConditionPlayback();
@@ -1261,6 +1367,8 @@ int main() {
     pluginNoteRoomTests();
     pendingQueueTests();
     synthChannels();
+    expressionPlayback();
+    pluginExpressionNotes();
     clockTests();
     melodicPlayback();
     timingTests();
