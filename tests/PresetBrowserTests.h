@@ -26,7 +26,7 @@ static void presetBrowserChecks() {
     clickButton(*audition); require(previewed == 1 && applied == -1 && applies == 0, "audition does not apply a preset");
     search->onReturnKey(); require(previewed == 1 && applies == 0, "search Return auditions rather than mutating the project");
     clickButton(*apply); require(applied == 1 && applies == 1 && !apply->isEnabled(), "Use preset explicitly applies once and identifies the current sound");
-    query("pad"); require(browser.resultCount() == 5, "category tags find soft pad, strings, the wavetable sweep pad, the additive glass pad and the MPE breath pad");
+    query("pad"); require(browser.resultCount() == 6, "category tags find soft pad, strings, the wavetable sweep pad, the additive glass pad and the MPE breath and morph pads");
     list->selectRow(1); require(browser.selectedPreset() == 6, "filtered row resolves original factory index");
     browser.setApplyEnabled(false); require(!apply->isEnabled() && audition->isEnabled(), "busy state blocks applying while independent preview remains available");
     browser.setApplyEnabled(true); clickButton(*apply); require(applied == 6 && applies == 2, "apply uses filtered factory identity");

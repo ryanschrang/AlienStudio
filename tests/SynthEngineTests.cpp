@@ -441,7 +441,7 @@ static void stringTests() {
 // filter that opens, and the sound itself (wavetable position, FM index). With MPE off, nothing changes.
 static void mpeInstrumentTests() {
     using namespace alien;
-    require(presetCount == 40 && std::string(presetNames[36]) == "MPE Breath Pad" && std::string(presetNames[39]) == "MPE Press Lead"
+    require(presetCount >= 40 && std::string(presetNames[36]) == "MPE Breath Pad" && std::string(presetNames[39]) == "MPE Press Lead"
             && presets[35].waveform == Waveform::string && presets[36].mpeFloor == 0.0 && presets[37].mpeTimbre > 0.0,
             "the MPE presets come after the strings, which keep their places");
     const double rate = 48000.0, a = 220.0;   // note 57
@@ -526,9 +526,71 @@ static void recordedExpressionTests() {
     require(std::all_of(safe.begin(), safe.end(), [](float v) { return std::isfinite(v); }), "out-of-range expression values are made safe");
 }
 
+// INST-09 part 2: each patch chooses what MPE slide moves (filter, tone or level) and how far.
+static void slideTargetTests() {
+    using namespace alien;
+    require(presetCount >= 42 && std::string(presetNames[40]) == "MPE Morph Pad" && std::string(presetNames[41]) == "MPE Slide Keys"
+            && presets[40].mpeSlideTarget == mpeslide::tone && presets[41].mpeSlideTarget == mpeslide::level
+            && presets[39].mpeSlideTarget == mpeslide::filter && presets[39].mpeSlideDepth == 2.0,
+            "the slide presets come last; earlier presets keep slide on the filter, two octaves");
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto rms = [](const std::vector<float>& x) { double e = 0; for (const float v : x) e += v * v; return std::sqrt(e / static_cast<double>(x.size())); };
+    const auto upper = [&](const std::vector<float>& x, int k) { return levelAt(x, k * a, rate) / levelAt(x, a, rate); };
+    const auto played = [&](const Patch& p, int slideValue) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.setMpe(true);
+        synth.setPressure(2, 127); synth.setSlide(2, slideValue);
+        synth.noteOn(57, 1.0f, 2); render(synth, 9600); return render(synth, 9600);
+    };
+    const auto patch = [](Waveform w, double cutoff, int target, double depth) {
+        Patch p{w, 0.001, 0.01, 1.0, 0.05, cutoff}; p.mpeFloor = 1.0; p.mpeSlideTarget = target; p.mpeSlideDepth = depth; return p;
+    };
+    {   // Filter: the depth sets how far; depth 0 leaves the filter alone.
+        const auto twoOctaves = played(patch(Waveform::saw, 500.0, mpeslide::filter, 2.0), 127);
+        const auto fourOctaves = played(patch(Waveform::saw, 500.0, mpeslide::filter, 4.0), 127);
+        const auto centre = played(patch(Waveform::saw, 500.0, mpeslide::filter, 4.0), 64);
+        const auto still = played(patch(Waveform::saw, 500.0, mpeslide::filter, 0.0), 127);
+        require(upper(fourOctaves, 10) > 1.25 * upper(twoOctaves, 10) && upper(twoOctaves, 10) > 1.5 * upper(centre, 10),
+                "slide opens the filter further with more depth");
+        require(std::abs(upper(still, 10) / upper(centre, 10) - 1.0) < 0.05, "depth 0 leaves the filter alone");
+    }
+    {   // Tone: slide moves the wavetable from the sine; the filter stays where it is.
+        Patch table = patch(Waveform::wavetable, 20000.0, mpeslide::tone, 4.0); table.wtPosition = 0.0;
+        require(upper(played(table, 64), 3) < 0.01 && upper(played(table, 127), 3) > 0.1, "slide moves the wavetable");
+        require(upper(played(table, 0), 3) < 0.01, "slide down cannot move the table below its start");
+        const auto toneSaw = played(patch(Waveform::saw, 500.0, mpeslide::tone, 4.0), 127);
+        const auto centreSaw = played(patch(Waveform::saw, 500.0, mpeslide::tone, 4.0), 64);
+        require(std::abs(upper(toneSaw, 10) / upper(centreSaw, 10) - 1.0) < 0.05, "with slide on tone, the filter stays put");
+        Patch fm = patch(Waveform::fm, 20000.0, mpeslide::tone, 4.0); fm.fmRatio = 1.0; fm.fmIndex = 0.5; fm.fmDecay = 10.0;
+        const auto low = played(fm, 0), high = played(fm, 127);
+        require(upper(high, 3) > 4.0 * upper(low, 3), "slide deepens the FM");
+        require(std::all_of(low.begin(), low.end(), [](float v) { return std::isfinite(v); }), "slide down to the bottom stays finite");
+    }
+    {   // Level: unchanged at or above the middle, quieter towards the bottom (silent at depth 4).
+        const auto sine = patch(Waveform::sine, 20000.0, mpeslide::level, 4.0);
+        const double top = rms(played(sine, 127)), middle = rms(played(sine, 64)), bottom = rms(played(sine, 0));
+        auto halfDepth = sine; halfDepth.mpeSlideDepth = 2.0;
+        const double half = rms(played(halfDepth, 0));
+        require(std::abs(top / middle - 1.0) < 0.01 && bottom < 0.02 * middle, "slide down fades the note away at depth 4");
+        require(std::abs(half / middle - 0.5) < 0.03, "depth 2 halves it at the bottom");
+    }
+    {   // Out-of-range settings are clamped; with MPE off slide does nothing whatever the target.
+        Patch wild = patch(Waveform::saw, 1000.0, 99, std::numeric_limits<double>::infinity());
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(wild); synth.setMpe(true); synth.setSlide(2, 0); synth.noteOn(60, 1.0f, 2);
+        require(energy(synth, 4800) > 0, "an unknown target and infinite depth are clamped");
+        for (int target = 0; target < mpeslide::targetCount; ++target) {
+            const auto p = patch(Waveform::saw, 500.0, target, 4.0);
+            SynthEngine on; on.prepare(rate); on.setPatch(p); on.setMpe(false); on.setSlide(2, 0); on.noteOn(57, 1.0f, 2);
+            SynthEngine off; off.prepare(rate); off.setPatch(p); off.setMpe(false); off.noteOn(57, 1.0f, 2);
+            require(render(on, 4800) == render(off, 4800), "with MPE off, slide changes nothing whatever it is routed to");
+        }
+    }
+    std::cout << "PASS: MPE slide targets" << std::endl;
+}
+
 int main() {
     using namespace alien;
     mpeInstrumentTests();
+    slideTargetTests();
     recordedExpressionTests();
     stringTests();
     mpeTests();
