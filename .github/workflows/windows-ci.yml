@@ -49,11 +49,13 @@ jobs:
       # but not with the app: Main.cpp and ChannelRackViewTests.cpp were still optimized together at --parallel 2.
       # Both remained unfinished when #643 and its base commit hit the 150-minute timeout; the base also had
       # compiler-heap failures in its capacity build. Serializing Release avoids overlapping these large compiles.
-      # Keep optimization, every build target/test and the timeout intact. Debug keeps 4 projects and two lanes.
-      # The step limit makes a build that starts paging fail in 2.5 hours rather than at the job's 5.
+      # Keep optimization and every build target/test. Debug keeps 4 projects and two lanes.
+      # Built one project at a time, Release no longer fits in 2.5 hours: #647 and #650 timed out at 150 minutes
+      # with 7 of about 97 projects left, still compiling rather than paging. Release gets 200 minutes (job: 300).
+      # The step limit still makes a build that starts paging fail well before the job's 5 hours.
       - name: Build
         id: build
-        timeout-minutes: 150
+        timeout-minutes: ${{ matrix.config == 'Release' && 200 || 150 }}
         run: cmake --build build --config ${{ matrix.config }} --parallel ${{ matrix.config == 'Release' && 1 || 4 }}
       # --timeout: no single test may run longer than 10 minutes. The slowest, TimelinePlaybackTests in
       # Debug, takes about 2.
