@@ -59,5 +59,20 @@ int main() {
     editor.setLocked(true);
     editor.transposeSelectedNotesInScale(1);
     require(alien::samePianoRollPattern(editor.getPattern(), pattern), "locked editor refuses a scale step");
+    // MIDI-08 part 4: an MPE shape from the Edit menu is one undo step; Clear MPE expression takes it away again.
+    editor.setLocked(false);
+    editor.setSelection(ids);
+    const auto shapeCommits = commits;
+    require(!editor.canClearExpression(), "nothing to clear on plain notes");
+    editor.applyExpressionShape(alien::ExpressionShape::swell);
+    require(commits == shapeCommits + 1 && editor.getPattern().find(a)->expression.present && editor.getPattern().find(b)->expression.present
+        && editor.canClearExpression() && editor.getStatus().contains("Swell"), "a swell on the selection is one edit");
+    editor.clearSelectedExpression();
+    require(commits == shapeCommits + 2 && !editor.getPattern().find(a)->expression.present, "clearing it is another");
+    editor.undo(); editor.undo();
+    require(alien::samePianoRollPattern(editor.getPattern(), pattern), "two undos restore the plain notes");
+    editor.setLocked(true);
+    editor.applyExpressionShape(alien::ExpressionShape::fade);
+    require(alien::samePianoRollPattern(editor.getPattern(), pattern), "locked editor refuses a shape");
     std::cout << "Piano-roll transpose history tests passed\n";
 }

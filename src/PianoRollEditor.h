@@ -660,6 +660,20 @@ public:
             : "No changes: the selected notes have no MPE expression.";
         if (!result.changed()) updateSelection();
     }
+    // MIDI-08 part 4: Edit menu > MPE expression; draws a ready-made shape onto the selected notes. One history entry.
+    void applyExpressionShape(ExpressionShape shape) {
+        if (locked) return;
+        prepareClipboardAction();
+        beginEdit();
+        const auto result = processShapeExpression(pattern, selection, shape);
+        selection = result.selection;
+        if (result.changed()) changed();
+        endEdit();
+        statusMessage = result.changed() ? juce::String("MPE expression: ") + expressionShapeName(shape)
+            : selection.count == 0 ? juce::String("Select notes before giving them MPE expression.")
+            : juce::String("No changes: the selected notes already have that shape.");
+        if (!result.changed()) updateSelection();
+    }
     bool canRedo() const noexcept { return historyPosition < history.size(); }
     void splitSelectedNotes() {
         if (locked) return;
@@ -1621,7 +1635,14 @@ private:
         add(11, "Transpose down a scale step (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
         menu.addSeparator();
         add(9, "Split selected notes at cursor", "", selection.count != 0);
-        add(12, "Clear MPE expression", "", canClearExpression());
+        {   // MIDI-08 part 4
+            juce::PopupMenu shapes;
+            for (int i = 0; i < expressionShapeCount; ++i)
+                shapes.addItem(expressionShapeBase + i, expressionShapeName(static_cast<ExpressionShape>(i)), selection.count != 0 && !locked);
+            shapes.addSeparator();
+            shapes.addItem(12, "Clear MPE expression", canClearExpression());
+            menu.addSubMenu("MPE expression", shapes, selection.count != 0);
+        }
         menu.addSeparator();
         if (onCaptureMidi) add(51, "Capture MIDI (what you just played)", "", !locked);
         if (onImportMidiFile) {
@@ -1661,6 +1682,8 @@ private:
                 else if (action == 9) safe->splitSelectedNotes();
                 else if (action == 10 || action == 11) safe->transposeSelectedNotesInScale(action == 10 ? 1 : -1);
                 else if (action == 12) safe->clearSelectedExpression();
+                else if (action >= expressionShapeBase && action < expressionShapeBase + expressionShapeCount)
+                    safe->applyExpressionShape(static_cast<ExpressionShape>(action - expressionShapeBase));
                 else if (action >= 20 && action <= 22)
                     safe->setGhostSource(action == 20 ? GhostNoteSource::off
                                          : action == 21 ? GhostNoteSource::sameScene : GhostNoteSource::sameTrack);
@@ -1674,6 +1697,7 @@ private:
             });
     }
     static constexpr int starterClipBase = 1000;
+    static constexpr int expressionShapeBase = 60;   // MIDI-08 part 4: Edit menu > MPE expression items
     // Edit > Import from Starter Pack: one submenu per folder ("Chord Progressions/Major" nests). The list is
     // read when the menu opens, so a pack added or removed while running is noticed.
     juce::PopupMenu starterClipMenu() {
