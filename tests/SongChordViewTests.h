@@ -153,15 +153,24 @@ static void chordViewChecks() {
     rig.seeks.clear();
     clickButton(*chordsButton);
     const auto chordItems = rig.viewMenu.items();
-    require(chordItems.size() == 6 && chordItems.front().text == "C Major (bar 2)"
+    require(chordItems.size() == 9 && chordItems.front().text == "C Major (bar 2)"
         && chordItems[2].text == "G Minor 7 (bar 17)", "the menu lists harmony and bar in Song order");
-    if (chordItems.size() != 6) return;
-    rig.viewMenu.done(chordItems.back().id);
+    rig.viewMenu.done(chordItems[5].id);
     require(rig.t().loopEnabled && rig.t().loopStart == 16 * bar && rig.t().loopEnd == 17 * bar,
         "Loop chord enables the offscreen chord's exact range");
     require(rig.controller.undo() && alien::sameContent(beforeJump, rig.controller.document()),
         "one Undo restores the previous Song loop");
     rig.view.refresh();
+    const auto beforePpt = canvas.pixelsPerTick();
+    const auto beforeCursor = canvas.cursorTick();
+    const auto beforeUndo = rig.controller.undoLabel();
+    clickButton(*chordsButton);
+    const auto zoomId = rig.viewMenu.items().back().id;
+    rig.viewMenu.done(zoomId);
+    require(canvas.pixelsPerTick() > beforePpt && canvas.scrollTicks() > 0 && canvas.scrollTicks() <= 16 * bar
+        && canvas.scrollTicks() + canvas.visibleTicks() >= 17 * bar && canvas.cursorTick() == beforeCursor
+        && rig.seeks.empty() && alien::sameContent(beforeJump, rig.controller.document()) && rig.controller.undoLabel() == beforeUndo,
+        "menu zoom frames the offscreen chord and preserves cursor, loop and history");
     clickButton(*chordsButton);
     rig.viewMenu.done(3);
     require(canvas.cursorTick() == 16 * bar && rig.seeks == std::vector<std::int64_t>{16 * bar}
@@ -170,6 +179,7 @@ static void chordViewChecks() {
     clickButton(*chordsButton);
     const auto target = rig.t().chords.back().id;
     require(alien::test::run(rig.controller, {alien::command::RemoveSongChord{target}}), "remove the open menu's target");
-    rig.viewMenu.done(3);
-    require(rig.seeks.size() == 1, "the menu ignores a chord removed after it opened");
+    canvas.setScrollTicks(0);
+    rig.viewMenu.done(zoomId);
+    require(canvas.scrollTicks() == 0 && rig.seeks.size() == 1, "the menu cannot frame a chord removed after it opened");
 }
