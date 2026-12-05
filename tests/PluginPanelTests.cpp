@@ -264,6 +264,28 @@ static void layerPanelTests() {
                   && spectrumView.referenceAverageShown().db == reference.db && spectrumView.displayed().db == mix.db,
                   "reset clears only the mix average and requests a fresh measurement");
             spectrumView.onResetMixAverage = {};
+            spectrumView.setAverages(mix, reference);
+            auto* liveSpectrum = button(spectrumView, "Live spectrum");
+            check(liveSpectrum != nullptr && liveSpectrum->isVisible() && liveSpectrum->getToggleState(),
+                  "the Master spectrum shows the live trace by default");
+            if (liveSpectrum != nullptr) {
+                const auto sampleCurvePixel = [&] {
+                    juce::Image image(juce::Image::ARGB, spectrumView.getWidth(), spectrumView.getHeight(), true);
+                    {
+                        juce::Graphics graphics(image);
+                        spectrumView.paint(graphics);
+                    }
+                    return image.getPixelAt(juce::roundToInt(spectrumView.xFor(500.0f)),
+                                            juce::roundToInt(spectrumView.yFor(-70.0f)));
+                };
+                const auto withLive = sampleCurvePixel();
+                liveSpectrum->setToggleState(false, juce::sendNotificationSync);
+                check(sampleCurvePixel() != withLive && spectrumView.mixAverageShown().db == mix.db
+                    && spectrumView.referenceAverageShown().db == reference.db,
+                    "hiding the live trace removes its fill and preserves both averages");
+                liveSpectrum->setToggleState(true, juce::sendNotificationSync);
+                check(sampleCurvePixel() == withLive, "showing the live trace restores its fill");
+            }
         }
         panel.setStereo({});
         check(panel.stereoText() == "Stereo   correlation --   width --   balance --", "a silent Master shows no stereo values: " + panel.stereoText());

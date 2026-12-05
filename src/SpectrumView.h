@@ -14,6 +14,11 @@ public:
         setName("Master spectrum");
         setTitle("Master spectrum");
         setOpaque(false);
+        addAndMakeVisible(liveSpectrum);
+        liveSpectrum.setClickingTogglesState(true);
+        liveSpectrum.setToggleState(true, juce::dontSendNotification);
+        liveSpectrum.setTooltip("Show the current Master spectrum alongside the average curves");
+        liveSpectrum.onClick = [this] { repaint(); };
         addAndMakeVisible(resetMixAverage);
         resetMixAverage.setTooltip("Start a fresh measurement of the mix spectrum average");
         resetMixAverage.onClick = [this] {
@@ -24,7 +29,10 @@ public:
     }
     std::function<void()> onResetMixAverage;
     void resized() override {
-        resetMixAverage.setBounds(getLocalBounds().reduced(4).removeFromTop(20).removeFromLeft(116));
+        auto controls = getLocalBounds().reduced(4).removeFromTop(20);
+        resetMixAverage.setBounds(controls.removeFromLeft(116));
+        controls.removeFromLeft(4);
+        liveSpectrum.setBounds(controls.removeFromLeft(104));
     }
     void setSpectrum(const Bands& next) {
         if (shown.frequency.size() != next.frequency.size()) shown = next;
@@ -51,7 +59,7 @@ public:
         for (const float db : {-30.0f, -60.0f}) {
             g.setColour(juce::Colours::white.withAlpha(0.1f)); g.drawHorizontalLine(juce::roundToInt(yFor(db)), 0.0f, static_cast<float>(getWidth()));
         }
-        if (shown.db.empty()) { drawAverages(g); return; }
+        if (!liveSpectrum.getToggleState() || shown.db.empty()) { drawAverages(g); return; }
         juce::Path curve;
         curve.startNewSubPath(0.0f, static_cast<float>(getHeight()));
         for (std::size_t i = 0; i < shown.db.size(); ++i) curve.lineTo(xFor(shown.frequency[i]), yFor(shown.db[i]));
@@ -83,7 +91,7 @@ private:
         if (!mixAverage.db.empty()) { g.setColour(juce::Colours::white.withAlpha(0.85f)); g.drawText("Mix average", x, 2, 70, 12, juce::Justification::left); }
         if (!referenceAverage.db.empty()) { g.setColour(juce::Colour(0xffffb74d)); g.drawText("Reference", x + 75, 2, 70, 12, juce::Justification::left); }
     }
-    juce::TextButton resetMixAverage{"Reset mix average"};
+    juce::TextButton resetMixAverage{"Reset mix average"}, liveSpectrum{"Live spectrum"};
     Bands shown, mixAverage, referenceAverage;
 };
 } // namespace alien::spectrum
