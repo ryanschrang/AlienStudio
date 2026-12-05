@@ -6,7 +6,7 @@
 // them, so what Preview predicts is what the live edit does. They change only the document: the host then sets the
 // mapped parameters of the loaded plugins from the macros (PluginHost::applyMacros).
 namespace alien::macro_edit {
-enum class Kind { value, rename, map, unmap, storeVariation, removeVariation };
+enum class Kind { value, rename, map, unmap, storeVariation, removeVariation, renameVariation };
 struct Edit {
     Kind kind{Kind::value};
     RackStage stage{RackStage::track};
@@ -15,21 +15,23 @@ struct Edit {
     double value{};        // value: 0 to 1
     juce::String name;     // rename: empty gives the macro its default name again
     MacroTarget target;    // map: the parameter and its range; unmap: the parameter (its range is ignored)
-    int variation{-1};     // update or remove: which, from 0 (storeVariation keeps the macros' values under `name`)
+    int variation{-1};     // update, rename or remove: which, from 0 (storeVariation keeps the macros' values under `name`)
 };
 
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     const auto* rack = sidechain_edit::rackOf(d, e.stage, e.rack);
     if (rack == nullptr) return "There is no plugin rack " + juce::String(e.rack) + " of that kind.";
     if (e.stage == RackStage::track && d.tracks[static_cast<std::size_t>(e.rack)].settings.frozen()) return "Unfreeze the track before changing its macros.";
-    if (e.kind == Kind::storeVariation && e.variation == -1) {
+    if ((e.kind == Kind::storeVariation && e.variation == -1) || e.kind == Kind::renameVariation) {
         const auto name = e.name.trim();
         if (name.isEmpty() || name.length() > maxMacroNameChars) return "A variation needs a name of 1 to " + juce::String(maxMacroNameChars) + " characters.";
+    }
+    if (e.kind == Kind::storeVariation && e.variation == -1) {
         if (rack->macroVariations.size() >= static_cast<std::size_t>(maxMacroVariations))
             return "A rack keeps at most " + juce::String(maxMacroVariations) + " variations; remove one first.";
         return {};
     }
-    if (e.kind == Kind::removeVariation || e.kind == Kind::storeVariation) {
+    if (e.kind == Kind::removeVariation || e.kind == Kind::storeVariation || e.kind == Kind::renameVariation) {
         if (e.variation < 0 || e.variation >= static_cast<int>(rack->macroVariations.size())) return "That rack has no variation " + juce::String(e.variation + 1) + ".";
         return {};
     }
@@ -74,6 +76,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         return {};
     }
     if (e.kind == Kind::removeVariation) { rack.macroVariations.erase(rack.macroVariations.begin() + e.variation); return {}; }
+    if (e.kind == Kind::renameVariation) { rack.macroVariations[static_cast<std::size_t>(e.variation)].name = e.name.trim(); return {}; }
     auto& macro = rack.macros[static_cast<std::size_t>(e.macro)];
     const auto same = [&](const MacroTarget& t) { return t.instance == e.target.instance && t.parameterId == e.target.parameterId; };
     switch (e.kind) {
@@ -84,7 +87,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         else macro.targets.push_back(e.target);
         break;
     case Kind::unmap: std::erase_if(macro.targets, same); break;
-    case Kind::storeVariation: case Kind::removeVariation: break;   // handled above
+    case Kind::storeVariation: case Kind::removeVariation: case Kind::renameVariation: break;   // handled above
     }
     return {};
 }

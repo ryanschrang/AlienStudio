@@ -45,15 +45,16 @@ jobs:
       - name: Configure
         timeout-minutes: 20
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=${{ matrix.config == 'Release' && 1 || 2 }} "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
-      # Release: 2 projects at a time, and ALIEN_HEAVY_TEST_LANES=1 (Configure) lets only one of the tests that
-      # include ProjectController.h compile at once. Each needs about 4-6 GB in Release; with 3 projects and two
-      # lanes the 16 GB runner first ran out of compiler heap (C1002), and as the code grew it began to page
-      # instead, leaving Release builds in this step for 3 hours or more. Debug keeps 4 projects and two lanes.
+      # Release: one project at a time on the 16 GB runner. The heavy-test lane serializes tests with each other,
+      # but not with the app: Main.cpp and ChannelRackViewTests.cpp were still optimized together at --parallel 2.
+      # Both remained unfinished when #643 and its base commit hit the 150-minute timeout; the base also had
+      # compiler-heap failures in its capacity build. Serializing Release avoids overlapping these large compiles.
+      # Keep optimization, every build target/test and the timeout intact. Debug keeps 4 projects and two lanes.
       # The step limit makes a build that starts paging fail in 2.5 hours rather than at the job's 5.
       - name: Build
         id: build
         timeout-minutes: 150
-        run: cmake --build build --config ${{ matrix.config }} --parallel ${{ matrix.config == 'Release' && 2 || 4 }}
+        run: cmake --build build --config ${{ matrix.config }} --parallel ${{ matrix.config == 'Release' && 1 || 4 }}
       # --timeout: no single test may run longer than 10 minutes. The slowest, TimelinePlaybackTests in
       # Debug, takes about 2.
       - name: Test
