@@ -48,6 +48,31 @@ public:
     const Bands& displayed() const noexcept { return shown; }
     float xFor(float hz) const { return static_cast<float>(getWidth()) * std::log(hz / 20.0f) / std::log(1000.0f); }
     float yFor(float db) const { return static_cast<float>(getHeight()) * (topDb - std::clamp(db, bottomDb, topDb)) / (topDb - bottomDb); }
+    juce::String bandReadoutAt(int x) const {
+        if (x < 0 || x >= getWidth()) return {};
+        const bool showLive = liveSpectrum.getToggleState() && !shown.db.empty();
+        const auto& frequencies = showLive ? shown.frequency : !mixAverage.db.empty() ? mixAverage.frequency : referenceAverage.frequency;
+        if (frequencies.empty()) return {};
+        const auto nearest = std::min_element(frequencies.begin(), frequencies.end(), [&](float a, float b) {
+            return std::abs(xFor(a) - x) < std::abs(xFor(b) - x);
+        });
+        const auto hz = *nearest;
+        juce::String readout = juce::String(hz, hz < 100.0f ? 1 : 0) + " Hz";
+        const auto appendLevel = [&](const Bands& bands, const char* label) {
+            const auto match = std::find(bands.frequency.begin(), bands.frequency.end(), hz);
+            if (match == bands.frequency.end()) return;
+            const auto index = static_cast<std::size_t>(match - bands.frequency.begin());
+            if (index < bands.db.size()) readout << "   " << label << " " << juce::String(bands.db[index], 1) << " dB";
+        };
+        if (showLive) appendLevel(shown, "Live");
+        appendLevel(mixAverage, "Mix");
+        appendLevel(referenceAverage, "Reference");
+        return readout;
+    }
+    void mouseMove(const juce::MouseEvent& event) override { hoverX = event.x; repaint(); }
+    void mouseEnter(const juce::MouseEvent& event) override { mouseMove(event); }
+    void mouseExit(const juce::MouseEvent&) override { hoverX = -1; repaint(); }
+
     void paint(juce::Graphics& g) override {
         g.setColour(juce::Colours::black.withAlpha(0.35f)); g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.0f);
         g.setFont(10.0f);
@@ -59,15 +84,27 @@ public:
         for (const float db : {-30.0f, -60.0f}) {
             g.setColour(juce::Colours::white.withAlpha(0.1f)); g.drawHorizontalLine(juce::roundToInt(yFor(db)), 0.0f, static_cast<float>(getWidth()));
         }
-        if (!liveSpectrum.getToggleState() || shown.db.empty()) { drawAverages(g); return; }
-        juce::Path curve;
-        curve.startNewSubPath(0.0f, static_cast<float>(getHeight()));
-        for (std::size_t i = 0; i < shown.db.size(); ++i) curve.lineTo(xFor(shown.frequency[i]), yFor(shown.db[i]));
-        curve.lineTo(static_cast<float>(getWidth()), static_cast<float>(getHeight()));
-        curve.closeSubPath();
-        g.setColour(juce::Colour(0xff4fc3f7).withAlpha(0.35f)); g.fillPath(curve);
-        g.setColour(juce::Colour(0xff4fc3f7)); g.strokePath(curve, juce::PathStrokeType(1.2f));
+        if (liveSpectrum.getToggleState() && !shown.db.empty()) {
+            juce::Path curve;
+            curve.startNewSubPath(0.0f, static_cast<float>(getHeight()));
+            for (std::size_t i = 0; i < shown.db.size(); ++i) curve.lineTo(xFor(shown.frequency[i]), yFor(shown.db[i]));
+            curve.lineTo(static_cast<float>(getWidth()), static_cast<float>(getHeight()));
+            curve.closeSubPath();
+            g.setColour(juce::Colour(0xff4fc3f7).withAlpha(0.35f)); g.fillPath(curve);
+            g.setColour(juce::Colour(0xff4fc3f7)); g.strokePath(curve, juce::PathStrokeType(1.2f));
+        }
         drawAverages(g);
+        const auto readout = bandReadoutAt(hoverX);
+        if (readout.isNotEmpty()) {
+            g.setColour(juce::Colours::white.withAlpha(0.35f));
+            g.drawVerticalLine(hoverX, 24.0f, static_cast<float>(getHeight() - 14));
+            const auto label = getLocalBounds().reduced(4, 0).withTrimmedTop(26).removeFromTop(18).removeFromLeft(370);
+            g.setColour(juce::Colours::black.withAlpha(0.8f));
+            g.fillRoundedRectangle(label.toFloat(), 3.0f);
+            g.setColour(juce::Colours::white);
+            g.setFont(12.0f);
+            g.drawFittedText(readout, label.reduced(5, 0), juce::Justification::centredLeft, 1);
+        }
     }
 private:
     void drawAverages(juce::Graphics& g) const {
@@ -92,6 +129,7 @@ private:
         if (!referenceAverage.db.empty()) { g.setColour(juce::Colour(0xffffb74d)); g.drawText("Reference", x + 75, 2, 70, 12, juce::Justification::left); }
     }
     juce::TextButton resetMixAverage{"Reset mix average"}, liveSpectrum{"Live spectrum"};
+    int hoverX = -1;
     Bands shown, mixAverage, referenceAverage;
 };
 } // namespace alien::spectrum

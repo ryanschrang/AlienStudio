@@ -258,7 +258,11 @@ static void layerPanelTests() {
             auto* resetMix = button(spectrumView, "Reset mix average");
             check(resetMix != nullptr && resetMix->isVisible() && !resetMix->getBounds().isEmpty(),
                   "the Master spectrum offers a mix average reset");
+            check(spectrumView.bandReadoutAt(-1).isEmpty(), "the spectrum has no readout outside its plot");
             spectrumView.setSpectrum(mix);
+            const int bandX = juce::roundToInt(spectrumView.xFor(800.0f));
+            check(spectrumView.bandReadoutAt(bandX) == "1000 Hz   Live -30.0 dB   Mix -30.0 dB   Reference -33.0 dB",
+                  "the readout reports the nearest band on the log scale for all visible traces");
             if (resetMix != nullptr) resetMix->onClick();
             check(spectrumResets == 1 && resets == 0 && spectrumView.mixAverageShown().db.empty()
                   && spectrumView.referenceAverageShown().db == reference.db && spectrumView.displayed().db == mix.db,
@@ -280,6 +284,8 @@ static void layerPanelTests() {
                 };
                 const auto withLive = sampleCurvePixel();
                 liveSpectrum->setToggleState(false, juce::sendNotificationSync);
+                check(spectrumView.bandReadoutAt(bandX) == "1000 Hz   Mix -30.0 dB   Reference -33.0 dB",
+                      "the readout omits the hidden live trace");
                 check(sampleCurvePixel() != withLive && spectrumView.mixAverageShown().db == mix.db
                     && spectrumView.referenceAverageShown().db == reference.db,
                     "hiding the live trace removes its fill and preserves both averages");
