@@ -587,12 +587,130 @@ static void slideTargetTests() {
     std::cout << "PASS: MPE slide targets" << std::endl;
 }
 
+// INST-09 part 3: a second sound in every voice, with MPE pressure crossfading between the two.
+static void layerTests() {
+    using namespace alien;
+    require(presetCount >= 44 && std::string(presetNames[42]) == "MPE Dual Lead" && std::string(presetNames[43]) == "Layer Wide Saw"
+            && presets[42].layerWave == layerwave::square && presets[43].layerWave == layerwave::saw,
+            "the layered presets come last");
+    for (int i = 0; i < 42; ++i) require(presets[static_cast<std::size_t>(i)].layerWave == layerwave::off, "earlier presets have no layer");
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto played = [&](const Patch& p, bool mpe, int pressure) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.setMpe(mpe);
+        if (pressure >= 0) synth.setPressure(2, pressure);
+        synth.noteOn(57, 1.0f, 2); render(synth, 4800); return render(synth, 9600);
+    };
+    const auto patch = [](int wave, double semis, double detune, double mix, double pressure) {
+        Patch p{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.mpeFloor = 1.0;
+        p.layerWave = wave; p.layerSemitones = semis; p.layerDetune = detune; p.layerMix = mix; p.layerPressure = pressure; return p;
+    };
+    // Off is exactly the patch's own sound, whatever the other layer settings say.
+    require(played(patch(layerwave::off, 12.0, 30.0, 1.0, 1.0), true, 127) == played(patch(layerwave::off, 0, 0, 0, 0), true, 127),
+            "with the layer off the voice is unchanged");
+    {
+        const auto all = played(patch(layerwave::sine, 12.0, 0.0, 1.0, 0.0), false, -1);
+        require(levelAt(all, 2 * a, rate) > 50.0 * levelAt(all, a, rate), "a full mix plays only the layer, an octave up");
+        const auto half = played(patch(layerwave::sine, 12.0, 0.0, 0.5, 0.0), false, -1);
+        require(std::abs(levelAt(half, 2 * a, rate) / levelAt(half, a, rate) - 1.0) < 0.1, "half and half plays both equally");
+        const auto detuned = played(patch(layerwave::sine, 0.0, 100.0, 1.0, 0.0), false, -1);
+        const double up = a * std::exp2(1.0 / 12.0);
+        require(levelAt(detuned, up, rate) > 5.0 * levelAt(detuned, a, rate), "100 cents of detune is a semitone up");
+        const auto square = played(patch(layerwave::square, 0.0, 0.0, 1.0, 0.0), false, -1);
+        const auto saw = played(patch(layerwave::saw, 0.0, 0.0, 1.0, 0.0), false, -1);
+        require(levelAt(square, 3 * a, rate) > 0.2 * levelAt(square, a, rate) && levelAt(square, 2 * a, rate) < 0.05 * levelAt(square, a, rate),
+                "a square layer has odd harmonics");
+        require(levelAt(saw, 2 * a, rate) > 0.3 * levelAt(saw, a, rate), "a saw layer has every harmonic");
+    }
+    {   // Pressure crossfades from the patch's sound to the layer; with MPE off it does nothing.
+        const auto toLayer = patch(layerwave::sine, 12.0, 0.0, 0.0, 1.0);
+        const auto none = played(toLayer, true, 0), full = played(toLayer, true, 127);
+        require(levelAt(none, a, rate) > 50.0 * levelAt(none, 2 * a, rate) && levelAt(full, 2 * a, rate) > 50.0 * levelAt(full, a, rate),
+                "no pressure plays the patch's sound, full pressure the layer");
+        require(played(toLayer, false, 127) == played(toLayer, false, -1), "with MPE off, pressure leaves the mix alone");
+        const auto back = played(patch(layerwave::sine, 12.0, 0.0, 1.0, -1.0), true, 127);
+        require(levelAt(back, a, rate) > 50.0 * levelAt(back, 2 * a, rate), "negative pressure amount moves back to the patch's sound");
+    }
+    {   // Wild settings are clamped; the layered presets sound under moving expression without allocating.
+        Patch wild = patch(99, 1e9, -1e9, std::numeric_limits<double>::quiet_NaN(), 50.0);
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(wild); synth.setMpe(true); synth.noteOn(127, 1.0f, 2);
+        const auto out = render(synth, 4800);
+        require(std::all_of(out.begin(), out.end(), [](float v) { return std::isfinite(v) && std::abs(v) <= 1.0f; }), "wild layer settings stay finite");
+        for (int preset = 42; preset < presetCount; ++preset) {
+            SynthEngine s; s.prepare(rate); s.setPatch(presets[static_cast<std::size_t>(preset)]); s.setMpe(true);
+            const auto before = allocations;
+            for (int ch = 1; ch <= 4; ++ch) s.noteOn(36 + 12 * ch, 1.0f, ch);
+            double e = 0.0;
+            for (int step = 0; step <= 127; step += 8) { s.setPressure(2, step); s.setPitchWheel(3, 8192 + step * 32); e += energy(s, 480); }
+            require(allocations == before && e > 0.01, "the layered presets sound without allocating");
+        }
+    }
+    std::cout << "PASS: synth layers" << std::endl;
+}
+
+// INST-05 part 3: a stiff string's harmonics run sharp (k sqrt(1 + B k^2) times the note), as a piano's do.
+static void stiffStringTests() {
+    using namespace alien;
+    require(presetCount >= 46 && std::string(presetNames[44]) == "String Piano" && std::string(presetNames[45]) == "Stiff Wire"
+            && presets[44].stringStiffness > 0.0 && presets[45].stringStiffness > presets[44].stringStiffness,
+            "the stiff-string presets come last");
+    for (int i = 0; i < 44; ++i) require(presets[static_cast<std::size_t>(i)].stringStiffness == 0.0, "earlier presets keep ideal strings");
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto patch = [](double stiffness, int bow) {
+        Patch p{Waveform::string, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.stringPosition = 0.3; p.hardness = 1.0; p.ring = 2.0;
+        p.stringBow = bow; p.stringStiffness = stiffness; return p;
+    };
+    const auto played = [&](const Patch& p, int note) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(note, 1.0f);
+        render(synth, 480); return render(synth, 9600);
+    };
+    const double b = 0.001, eighth = 8.0 * a * std::sqrt(1.0 + b * 64.0), third = 3.0 * a * std::sqrt(1.0 + b * 9.0);
+    const auto ideal = played(patch(0.0, 0), 57), stiff = played(patch(b, 0), 57);
+    require(levelAt(ideal, 8 * a, rate) > 5.0 * levelAt(ideal, eighth, rate), "an ideal string's eighth harmonic is exactly 8x");
+    require(levelAt(stiff, eighth, rate) > 5.0 * levelAt(stiff, 8 * a, rate), "a stiff string's eighth harmonic runs sharp by sqrt(1 + 64B)");
+    require(levelAt(stiff, third, rate) > 0.5 * levelAt(ideal, 3 * a, rate), "the third harmonic, stretched a little, keeps its level");
+    require(std::abs(levelAt(stiff, a, rate) / levelAt(ideal, a, rate) - 1.0) < 0.05, "the fundamental barely moves");
+    {   // A plucked stiff string still dies away and stops; a bowed one holds and bends.
+        Patch shortRing = patch(0.004, 0); shortRing.ring = 0.05;
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(shortRing); synth.noteOn(57, 1.0f); render(synth, 48000);
+        require(synth.silent(), "a plucked stiff string stops on its own once still");
+        SynthEngine bowed; bowed.prepare(rate); bowed.setPatch(patch(0.004, 1)); bowed.noteOn(57, 1.0f);
+        render(bowed, 240); bowed.setPitchWheel(0, 16383); render(bowed, 480);
+        const auto x = render(bowed, 9600);
+        const double bent = a * std::exp2(2.0 * 8191.0 / 8192.0 / 12.0) * std::sqrt(1.0 + 0.004);
+        require(levelAt(x, bent, rate) > 5.0 * levelAt(x, a, rate), "a bend moves a stiff string");
+    }
+    {   // Harmonics stretched past 0.45 of the rate are left out instead of folding back.
+        const double f = 440.0 * std::exp2(24 / 12.0) * std::sqrt(1.0 + 0.02), stretch = 6.0 * std::sqrt(1.0 + 0.02 * 36.0);   // the stretched fundamental of 1760 Hz; k = 6 near 0.29 of the rate
+        const auto high = played(patch(0.02, 0), 93);
+        const double eleventh = 11.0 * std::sqrt(1.0 + 0.02 * 121.0) * f / std::sqrt(1.0 + 0.02);   // past Nyquist
+        require(levelAt(high, stretch * f / std::sqrt(1.0 + 0.02), rate) > 0.0005 * levelAt(high, f, rate)
+                && levelAt(high, std::abs(rate - eleventh), rate) < 0.0005 * levelAt(high, f, rate), "stretched harmonics past Nyquist are left out");
+    }
+    {   // Wild stiffness is clamped; the presets sound across the keyboard without allocating.
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(patch(1e9, 0)); synth.noteOn(127, 1.0f);
+        require(energy(synth, 4800) > 0, "wild stiffness is clamped and stays finite");
+        Patch nan = patch(std::numeric_limits<double>::quiet_NaN(), 0);
+        require(played(nan, 57) == ideal, "NaN stiffness falls back to the ideal string");
+        for (int preset = 44; preset < 46; ++preset) {
+            SynthEngine s; s.prepare(rate); s.setPatch(presets[static_cast<std::size_t>(preset)]);
+            const auto before = allocations;
+            s.noteOn(21, 0.6f); s.noteOn(60, 1.0f); s.noteOn(96, 1.0f); s.noteOn(127, 1.0f);
+            s.setPitchWheel(0, 12000); s.setModulation(0, 127);
+            const double e = energy(s, 48000);
+            require(allocations == before && e > 0.01, "the stiff-string presets sound, bent and with vibrato, without allocating");
+        }
+    }
+    std::cout << "PASS: stiff strings" << std::endl;
+}
+
 int main() {
     using namespace alien;
     mpeInstrumentTests();
     slideTargetTests();
+    layerTests();
     recordedExpressionTests();
     stringTests();
+    stiffStringTests();
     mpeTests();
     additiveTests();
     fmTests();

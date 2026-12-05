@@ -2055,7 +2055,7 @@ private:
         if (state == nullptr) return;
         const auto variations = state->macroVariations;
         const bool anyMapped = std::any_of(state->macros.begin(), state->macros.end(), [](const alien::RackMacro& m) { return !m.targets.empty(); });
-        juce::PopupMenu menu, remove, update;
+        juce::PopupMenu menu, remove, update, rename;
         menu.addItem(1, "Keep the macros as a variation...", variations.size() < static_cast<std::size_t>(alien::maxMacroVariations));
         if (!variations.empty()) {
             menu.addSeparator();
@@ -2065,16 +2065,22 @@ private:
                 menu.addItem(100 + static_cast<int>(i), "Recall \"" + variations[i].name + "\"", true, current);
                 remove.addItem(200 + static_cast<int>(i), variations[i].name);
                 update.addItem(300 + static_cast<int>(i), variations[i].name, !current);
+                rename.addItem(400 + static_cast<int>(i), variations[i].name);
             }
             menu.addSubMenu("Update variation with current values", update);
+            menu.addSubMenu("Rename variation...", rename);
             menu.addSubMenu("Forget a variation", remove);
         }
         menu.addSeparator();
         menu.addItem(2, "Randomize the macros that move something", anyMapped);
         const int where = pluginTarget();
+        const auto role = stage == alien::RackStage::track ? alien::TrackRole::session
+            : stage == alien::RackStage::bus ? alien::TrackRole::bus
+            : stage == alien::RackStage::returnTrack ? alien::TrackRole::returnTrack : alien::TrackRole::master;
+        const auto owner = controller.document().trackId(role, rack);
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.macroVariationsButton()),
-            [safe, stage, rack, where, scope = controller.document().identityScope, variations](int id) {
+            [safe, stage, rack, where, role, owner, scope = controller.document().identityScope, variations](int id) {
             if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
             namespace cmd = alien::command;
             if (id == 1) {
@@ -2094,7 +2100,24 @@ private:
                 for (int m = 0; m < alien::rackMacroCount; ++m) edits.push_back(cmd::SetRackMacro{stage, rack, m, values[static_cast<std::size_t>(m)]});
                 safe->runMacroCommands(edits, label);
             };
-            if (id >= 300) {
+            if (id >= 400) {
+                const int slot = id - 400;
+                if (safe->controller.document().identityScope != scope || safe->controller.document().trackId(role, rack) != owner
+                    || static_cast<std::size_t>(slot) >= variations.size() || state->macroVariations != variations) return;
+                auto* window = new juce::AlertWindow("Rename macro variation", "", juce::MessageBoxIconType::NoIcon, safe.getComponent());
+                window->addTextEditor("name", variations[static_cast<std::size_t>(slot)].name);
+                window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+                window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+                window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, stage, rack, where, role, owner, scope, variations, slot](int ok) {
+                    if (safe == nullptr || ok != 1 || safe->pluginTarget() != where) return;
+                    const auto& doc = safe->controller.document();
+                    const auto* current = alien::sidechain_edit::rackOf(doc, stage, rack);
+                    if (doc.identityScope != scope || doc.trackId(role, rack) != owner || current == nullptr
+                        || current->macroVariations != variations) return;
+                    safe->runMacroCommands({cmd::RenameMacroVariation{stage, rack, slot, window->getTextEditorContents("name")}}, "Rename macro variation");
+                }), true);
+            }
+            else if (id >= 300) {
                 const auto slot = static_cast<std::size_t>(id - 300);
                 if (safe->controller.document().identityScope != scope || slot >= variations.size()
                     || state->macroVariations != variations) return;

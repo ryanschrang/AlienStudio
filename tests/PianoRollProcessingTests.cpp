@@ -547,7 +547,54 @@ static void expressionShapeTests() {
     require(processShapeExpression(pattern, none, ExpressionShape::swell).status == ProcessingStatus::unchanged, "no selection, no change");
 }
 
+// MIDI-08 part 5: drawing expression by hand, point by point, in the Piano Roll's lane.
+static void drawExpressionTests() {
+    PianoRollPattern pattern;
+    const auto a = pattern.add(60, 0, 4), b = pattern.add(62, 4, 4), c = pattern.add(64, 8, 4);
+    PianoRollSelection none, onlyA; onlyA.add(a);
+    // A click draws the nearest point of the note under it; the rest of a plain note starts neutral.
+    require(processDrawExpression(pattern, none, ExpressionLane::pressure, 2.0, 0.0, 2.0, 0.0).changed(), "a click draws");
+    const auto& clicked = pattern.find(a)->expression;
+    require(clicked.present && clicked.pressure[4] == 0 && clicked.pressure[3] == 127 && clicked.pressure.front() == 127
+            && clicked.bendCents == NoteExpression{}.bendCents && clicked.slide == NoteExpression{}.slide, "only the nearest pressure point moves");
+    require(!pattern.find(b)->expression.present && !pattern.find(c)->expression.present, "notes away from the click are untouched");
+    // A line sets every point it passes over to the line's value there; only selected notes change when some are.
+    require(processDrawExpression(pattern, onlyA, ExpressionLane::pressure, 0.0, 0.0, 4.0, 1.0).changed(), "a line draws");
+    for (int k = 0; k < NoteExpression::points; ++k)
+        require(pattern.find(a)->expression.pressure[static_cast<std::size_t>(k)] == std::lround(127.0 * k / 7.0), "a rising line through every point");
+    require(!pattern.find(b)->expression.present, "an unselected note under the line's end is left alone");
+    require(processDrawExpression(pattern, onlyA, ExpressionLane::pressure, 4.0, 1.0, 0.0, 0.0).status == ProcessingStatus::unchanged,
+            "the same line drawn backwards changes nothing");
+    // Bend: the lane's middle is no bend, its top an octave up, its bottom an octave down.
+    require(processDrawExpression(pattern, none, ExpressionLane::bend, 4.0, 0.5, 8.0, 1.0).changed(), "a bend line draws");
+    const auto& bent = pattern.find(b)->expression;
+    require(bent.bendCents.front() == 0 && bent.bendCents.back() == expressionLaneBendCents && bent.pressure.front() == 127,
+            "the bend rises from none to an octave over the note, at full pressure");
+    require(pattern.find(a)->expression.bendCents.back() == 0, "the note ending where the line starts gets no bend there");
+    require(processDrawExpression(pattern, none, ExpressionLane::bend, 8.0, 0.0, 8.0, 0.0).changed()
+            && pattern.find(c)->expression.bendCents.front() == -expressionLaneBendCents, "the lane's bottom is an octave down");
+    require(expressionLaneValue(pattern.find(c)->expression, ExpressionLane::bend, 0) == 0.0
+            && expressionLaneValue(NoteExpression{}, ExpressionLane::bend, 3) == 0.5
+            && expressionLaneValue(NoteExpression{}, ExpressionLane::pressure, 3) == 1.0, "lane values read back; no expression reads neutral");
+    // Slide, across several notes at once when none are selected.
+    require(processDrawExpression(pattern, none, ExpressionLane::slide, 0.0, 0.25, 12.0, 0.25).changed(), "a slide line draws");
+    for (const auto id : {a, b, c})
+        for (const auto v : pattern.find(id)->expression.slide) require(v == 32, "a flat slide line across every note");
+    require(pattern.valid(), "drawn expression stays valid");
+    // Bad input changes nothing.
+    const auto before = pattern;
+    require(processDrawExpression(pattern, none, ExpressionLane::slide, std::numeric_limits<double>::quiet_NaN(), 0.5, 2.0, 0.5).status
+            == ProcessingStatus::invalidInput, "a NaN position is refused");
+    require(processDrawExpression(pattern, none, static_cast<ExpressionLane>(7), 0.0, 0.5, 2.0, 0.5).status == ProcessingStatus::invalidInput,
+            "an unknown lane is refused");
+    require(processDrawExpression(pattern, none, ExpressionLane::pressure, 20.0, 0.5, 30.0, 0.5).status == ProcessingStatus::unchanged,
+            "a line past every note changes nothing");
+    require(samePianoRollPattern(pattern, before), "refused lines leave the pattern alone");
+    require(withExpressionLaneValue({}, ExpressionLane::pressure, 99, 5.0).pressure.back() == 127, "points and values are clamped");
+}
+
 int main() {
+    drawExpressionTests();
     expressionShapeTests();
     clearExpressionTests();
     connectTests();

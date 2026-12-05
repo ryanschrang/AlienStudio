@@ -70,6 +70,39 @@ static void macroVariationChecks() {
     require(c.undo() && alien::sameContent(beforeUpdate, c.document()), "one Undo restores the previous variation");
     says(cmd::StoreMacroVariation{RackStage::track, 0, {}, 8}, "no variation 9");
 
+    // Rename changes only the selected name, including when all eight slots are occupied.
+    const auto beforeRename = c.document();
+    const auto savedValues = rack.macroVariations[0].values;
+    const cmd::RenameMacroVariation rename{RackStage::track, 0, 0, "  Chorus  "};
+    const auto renamePreview = commands.preview(cmd::Command{rename});
+    require(renamePreview.ok && renamePreview.changed && alien::sameContent(beforeRename, c.document()), "rename Preview is side-effect free");
+    run(rename, "rename at capacity");
+    require(alien::sameContent(renamePreview.after, c.document()) && c.undoLabel() == "Rename macro variation"
+        && rack.macroVariations[0].name == "Chorus" && rack.macroVariations[0].values == savedValues
+        && rack.macroVariations[1].name == "V1" && rack.macros == beforeRename.tracks[0].plugins.macros,
+        "rename trims the name and preserves saved values, current macros and other slots");
+    const auto renamed = c.document();
+    const auto unchangedRename = commands.execute(rename);
+    require(unchangedRename.ok && !unchangedRename.changed, "renaming to the same trimmed name changes nothing");
+    require(c.undo() && alien::sameContent(beforeRename, c.document()), "one Undo restores the old name");
+    require(c.redo() && alien::sameContent(renamed, c.document()), "one Redo restores the renamed variation");
+    const auto renameHistory = historyOf(c);
+    says(cmd::RenameMacroVariation{RackStage::track, 0, 0, "   "}, "needs a name");
+    says(cmd::RenameMacroVariation{RackStage::track, 0, 0, juce::String::repeatedString("x", alien::maxMacroNameChars + 1)}, "needs a name");
+    says(cmd::RenameMacroVariation{RackStage::track, 0, -1, "Nope"}, "no variation");
+    says(cmd::RenameMacroVariation{RackStage::track, 0, 8, "Nope"}, "no variation 9");
+    says(cmd::RenameMacroVariation{RackStage::bus, 99, 0, "Nope"}, "There is no plugin rack");
+    require(alien::sameContent(renamed, c.document()) && historyOf(c) == renameHistory, "refused renames preserve the document and history");
+    juce::String renameError;
+    const auto parsedRename = cmd::parse("RenameMacroVariation", cmd::arguments(cmd::Command{rename}), renameError);
+    const auto* renameBack = parsedRename ? std::get_if<cmd::RenameMacroVariation>(&*parsedRename) : nullptr;
+    require(renameBack && renameBack->stage == rename.stage && renameBack->rack == rename.rack
+        && renameBack->variation == rename.variation && renameBack->name == rename.name, "rename round-trips through its script form");
+    require(cmd::describe(beforeRename, cmd::Command{rename}).contains("\"Verse\" to \"Chorus\""), "rename describes the old and new names");
+    auto missingName = cmd::arguments(cmd::Command{rename});
+    missingName.getDynamicObject()->removeProperty("name");
+    require(!cmd::parse("RenameMacroVariation", missingName, renameError), "rename scripts require a name");
+
     // Saved and read back (format 48); a format 47 file cannot hold them.
     {
         alien::PluginRackState read;
@@ -84,6 +117,8 @@ static void macroVariationChecks() {
         alien::SessionProjectData loaded; juce::String error;
         require(alien::parseSessionProject(json, loaded, error) && loaded.plugins[0].macroVariations.size() == static_cast<std::size_t>(alien::maxMacroVariations),
                 "a project keeps them");
+        require(loaded.plugins[0].macroVariations[0].name == "Chorus" && loaded.plugins[0].macroVariations[0].values == savedValues,
+                "the renamed variation and its original values survive a project round trip");
         auto old = juce::JSON::parse(json);
         old.getDynamicObject()->setProperty("version", 47);
         require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error) && error.contains("format 48"), "a format 47 file cannot hold them");
