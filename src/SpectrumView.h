@@ -3,6 +3,7 @@
 #include "SpectrumAnalyser.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
+#include <optional>
 
 namespace alien::spectrum {
 // Draws the bands: frequency on a log axis (20 Hz to 20 kHz), level from -90 to 0 dB. Each new frame rises at once
@@ -58,15 +59,24 @@ public:
         });
         const auto hz = *nearest;
         juce::String readout = juce::String(hz, hz < 100.0f ? 1 : 0) + " Hz";
-        const auto appendLevel = [&](const Bands& bands, const char* label) {
+        const auto appendLevel = [&](const Bands& bands, const char* label) -> std::optional<float> {
             const auto match = std::find(bands.frequency.begin(), bands.frequency.end(), hz);
-            if (match == bands.frequency.end()) return;
+            if (match == bands.frequency.end()) return {};
             const auto index = static_cast<std::size_t>(match - bands.frequency.begin());
-            if (index < bands.db.size()) readout << "   " << label << " " << juce::String(bands.db[index], 1) << " dB";
+            if (index >= bands.db.size()) return {};
+            readout << "   " << label << " " << juce::String(bands.db[index], 1) << " dB";
+            return bands.db[index];
         };
         if (showLive) appendLevel(shown, "Live");
-        appendLevel(mixAverage, "Mix");
-        appendLevel(referenceAverage, "Reference");
+        const auto mix = appendLevel(mixAverage, "Mix");
+        const auto reference = appendLevel(referenceAverage, "Reference");
+        // A floor-clamped band has no measured level to subtract. Compare only matching, measured averages,
+        // independently of the live trace (which may be showing reference playback).
+        if (mix && reference && std::isfinite(*mix) && std::isfinite(*reference) && *mix > floorDb && *reference > floorDb) {
+            const auto difference = std::round((*mix - *reference) * 10.0f) / 10.0f;
+            readout << "\nMix - reference " << (difference > 0.0f ? "+" : "")
+                    << juce::String(difference == 0.0f ? 0.0f : difference, 1) << " dB";
+        }
         return readout;
     }
     void mouseMove(const juce::MouseEvent& event) override { hoverX = event.x; repaint(); }
@@ -98,12 +108,12 @@ public:
         if (readout.isNotEmpty()) {
             g.setColour(juce::Colours::white.withAlpha(0.35f));
             g.drawVerticalLine(hoverX, 24.0f, static_cast<float>(getHeight() - 14));
-            const auto label = getLocalBounds().reduced(4, 0).withTrimmedTop(26).removeFromTop(18).removeFromLeft(370);
+            const auto label = getLocalBounds().reduced(4, 0).withTrimmedTop(26).removeFromTop(readout.containsChar('\n') ? 34 : 18).removeFromLeft(370);
             g.setColour(juce::Colours::black.withAlpha(0.8f));
             g.fillRoundedRectangle(label.toFloat(), 3.0f);
             g.setColour(juce::Colours::white);
             g.setFont(12.0f);
-            g.drawFittedText(readout, label.reduced(5, 0), juce::Justification::centredLeft, 1);
+            g.drawFittedText(readout, label.reduced(5, 0), juce::Justification::centredLeft, 2);
         }
     }
 private:
