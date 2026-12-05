@@ -74,7 +74,18 @@ public:
     // them after each block (midiNotes), plays them into the plugins, and clears them. velocity 0 is a note-off.
     // T1-04 D9: a block's list keeps room for the note-off of every plugin note playing, so a note-off is never
     // lost: a plugin hit that would leave no room for its own note-off is not played, and is counted (droppedHits).
-    struct MidiNote { int channel{}, sample{}, note{}; float velocity{}; };
+    // MIDI-08 part 7: a note with MPE expression plays on a MIDI channel of its own (midiChannel 2..16; plain notes
+    // stay on 1). Its note-on carries the start of its curve (bend 0..16383 over +/-48 semitones, pressure and slide
+    // 0..127); while it plays, entries with note -1 carry whichever of the three changed (-1: unchanged).
+    struct MidiNote { int channel{}, sample{}, note{}; float velocity{}; int midiChannel{1}, bend{-1}, pressure{-1}, slide{-1}; };
+    struct MidiExpression { int bend{8192}, pressure{}, slide{64}; };
+    static MidiExpression midiExpression(NoteExpression::Value value) noexcept {
+        auto finite = [](double x) { return std::isfinite(x) ? x : 0.0; };
+        return {std::clamp(static_cast<int>(std::lround(8192.0 + finite(value.bendSemitones) / 48.0 * 8192.0)), 0, 16383),
+                std::clamp(static_cast<int>(std::lround(finite(value.pressure) * 127.0)), 0, 127),
+                std::clamp(static_cast<int>(std::lround(64.0 + finite(value.slide) * 63.0)), 0, 127)};
+    }
+    static constexpr int pluginExpressionInterval = 128;   // samples between a plug-in note's expression updates
     static constexpr int maxMidiNotes = 1024;
     static_assert(voiceCount * 2 <= maxMidiNotes, "every plugin voice's note-off, and as many new notes, fit in a block");
     const MidiNote* midiNotes() const noexcept { return midiStorage->data(); }
@@ -354,6 +365,8 @@ private:
         bool expressive{false};
         NoteExpression expression{};
         std::int64_t expressionAge{}, expressionLength{1};
+        int midiChannel{1};          // MIDI-08 part 7: a plug-in note's MIDI channel, and the expression it last sent
+        MidiExpression sent{};
         // Granular playback (T2-01): grains in flight, read from around `grainCentre` (source frames).
         struct Grain { double position{}; int age{}, length{}; bool on{}; };
         static constexpr int maxGrains = 12;
@@ -370,15 +383,22 @@ private:
         std::array<float, maxPartials> partialLevel{}, phaseX{}, phaseY{}, turnX{}, turnY{};
     };
 
+    // MIDI-08 part 7: a MIDI channel (2..16) no note of rack channel `index` is playing on, or 1 when all are taken.
+    int freePluginChannel(int index) const noexcept {
+        std::uint32_t used = 0;
+        for (const auto& v : voices) if (v.active && v.plugin && v.channel == index) used |= 1u << v.midiChannel;
+        for (int ch = 2; ch <= 16; ++ch) if ((used & (1u << ch)) == 0) return ch;
+        return 1;
+    }
     SynthEngine& synthFor(const Voice& voice) noexcept { return (*synthStorage)[static_cast<std::size_t>(&voice - voices.data())]; }
-    void emitNote(int channel, int note, float velocity) noexcept {
+    void emitNote(int channel, int note, float velocity, int midiChannel = 1, int bend = -1, int pressure = -1, int slide = -1) noexcept {
         if (midiCount >= maxMidiNotes) return;
-        (*midiStorage)[static_cast<std::size_t>(midiCount++)] = {channel, midiSample, note, velocity};
+        (*midiStorage)[static_cast<std::size_t>(midiCount++)] = {channel, midiSample, note, velocity, midiChannel, bend, pressure, slide};
     }
     void releaseVoice(Voice& v) noexcept {
         if (!v.active) return;
         // A plugin plays its own release: the note ends now and the voice is free.
-        if (v.plugin) { emitNote(v.channel, v.note, 0.0f); v.active = false; --pluginHeld; return; }
+        if (v.plugin) { emitNote(v.channel, v.note, 0.0f, v.midiChannel); v.active = false; --pluginHeld; return; }
         v.releasing = true;
         if (v.synthPreset >= 0) synthFor(v).noteOff(v.note);
     }
@@ -618,7 +638,7 @@ private:
             for (auto& v : voices) if (v.age < chosen->age) chosen = &v;
         }
         const auto c = static_cast<std::size_t>(index);
-        if (chosen->active && chosen->plugin) { emitNote(chosen->channel, chosen->note, 0.0f); --pluginHeld; }   // a stolen plugin note ends
+        if (chosen->active && chosen->plugin) { emitNote(chosen->channel, chosen->note, 0.0f, chosen->midiChannel); --pluginHeld; }   // a stolen plugin note ends
         *chosen = Voice{};
         chosen->clip = clip;
         chosen->synthPreset = channel.instrumentPreset;
@@ -626,6 +646,14 @@ private:
         chosen->note = std::clamp(stepPitchBaseNote + semitones, 0, 127);
         if (chosen->plugin) {
             // Velocity goes to the plugin with the note; the channel's fader and pan are applied to its output.
+            const int midiChannel = expression != nullptr && expression->present ? freePluginChannel(index) : 1;
+            if (midiChannel > 1) {   // MIDI-08 part 7: with the start of its expression, on a channel of its own
+                chosen->expressive = true; chosen->expression = *expression; chosen->midiChannel = midiChannel;
+                chosen->expressionLength = std::max<std::int64_t>(1, length);
+                const auto first = midiExpression(expression->at(0.0));
+                chosen->sent = first;
+                emitNote(index, chosen->note, std::clamp(velocity, 1.0f / 127.0f, 1.0f), midiChannel, first.bend, first.pressure, first.slide);
+            } else
             emitNote(index, chosen->note, std::clamp(velocity, 1.0f / 127.0f, 1.0f));
             ++pluginHeld;
         } else if (chosen->synthPreset >= 0) {
@@ -705,6 +733,16 @@ private:
         for (auto& v : voices) {
             if (!v.active) continue;
             if (v.plugin) {   // only its gate is kept here; the plugin makes the sound
+                // MIDI-08 part 7: an expressive note's curve, every pluginExpressionInterval samples, sending only what
+                // changed, and only while the list keeps room for every note-off still owed (D9).
+                if (v.expressive && ++v.expressionAge % pluginExpressionInterval == 0 && midiCount + pluginHeld + 1 <= maxMidiNotes) {
+                    const auto now = midiExpression(v.expression.at(static_cast<double>(v.expressionAge) / static_cast<double>(v.expressionLength)));
+                    if (now.bend != v.sent.bend || now.pressure != v.sent.pressure || now.slide != v.sent.slide) {
+                        emitNote(v.channel, -1, 0.0f, v.midiChannel, now.bend != v.sent.bend ? now.bend : -1,
+                                 now.pressure != v.sent.pressure ? now.pressure : -1, now.slide != v.sent.slide ? now.slide : -1);
+                        v.sent = now;
+                    }
+                }
                 if (v.gateLeft > 0 && --v.gateLeft == 0) releaseVoice(v);
                 continue;
             }
