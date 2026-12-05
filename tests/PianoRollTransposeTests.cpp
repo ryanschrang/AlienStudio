@@ -74,5 +74,28 @@ int main() {
     editor.setLocked(true);
     editor.applyExpressionShape(alien::ExpressionShape::fade);
     require(alien::samePianoRollPattern(editor.getPattern(), pattern), "locked editor refuses a shape");
+    // MIDI-08 part 5: the lane under the notes draws MPE expression by hand; each line is one undo step.
+    editor.setLocked(false);
+    editor.setSelection(std::span<const std::uint32_t>{});
+    require(editor.getNoteLane() == alien::PianoRollEditor::NoteLane::velocity, "the lane starts on velocity");
+    const auto laneCommits = commits;
+    editor.drawExpression(0.0, 0.0, 2.0, 0.0);
+    require(commits == laneCommits && alien::samePianoRollPattern(editor.getPattern(), pattern), "the velocity lane draws no expression");
+    editor.setNoteLane(alien::PianoRollEditor::NoteLane::pressure);
+    require(editor.getNoteLane() == alien::PianoRollEditor::NoteLane::pressure && editor.getStatus().contains("pressure"), "the lane switches to pressure");
+    editor.drawExpression(0.0, 0.0, 2.0, 1.0);
+    require(commits == laneCommits + 1 && editor.getPattern().find(a)->expression.present && editor.getPattern().find(b)->expression.present
+        && editor.getPattern().find(a)->expression.pressure.front() == 0 && editor.getPattern().find(a)->expression.pressure.back() == 127,
+        "with nothing selected a line draws onto every note under it, as one edit");
+    editor.setNoteLane(alien::PianoRollEditor::NoteLane::bend);
+    editor.setSelection(std::array{a});
+    editor.drawExpression(0.0, 1.0, 2.0, 1.0);
+    require(commits == laneCommits + 2 && editor.getPattern().find(a)->expression.bendCents.back() == alien::expressionLaneBendCents
+        && editor.getPattern().find(b)->expression.bendCents.back() == 0, "with a note selected only it is drawn on");
+    editor.undo(); editor.undo();
+    require(alien::samePianoRollPattern(editor.getPattern(), pattern), "two undos take both lines away");
+    editor.setLocked(true);
+    editor.drawExpression(0.0, 1.0, 2.0, 1.0);
+    require(alien::samePianoRollPattern(editor.getPattern(), pattern), "locked editor refuses to draw");
     std::cout << "Piano-roll transpose history tests passed\n";
 }

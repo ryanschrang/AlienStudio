@@ -37,7 +37,7 @@ public:
     PianoRollEditor() {
         setName("Piano roll note editor");
         setTitle("Piano roll");
-        setDescription("Four bar MIDI note grid with a piano keyboard and velocity lane");
+        setDescription("Four bar MIDI note grid with a piano keyboard and a lane for velocity or MPE pressure, bend and slide");
         setHelpText("Left-click empty space to draw a note; right-click a note to erase it. "
                     "New notes reuse the last edited note length and velocity. Drag to move; drag its right edge to resize. "
                     "Ctrl-click toggles note selection; Shift-drag empty space to select a group. "
@@ -674,6 +674,37 @@ public:
             : juce::String("No changes: the selected notes already have that shape.");
         if (!result.changed()) updateSelection();
     }
+    // MIDI-08 part 5: the lane under the grid shows the notes' velocity or one part of their MPE expression; in an
+    // expression lane, dragging across notes draws their eight points by hand (see processDrawExpression).
+    enum class NoteLane { velocity, pressure, bend, slide };
+    NoteLane getNoteLane() const noexcept { return noteLane; }
+    void setNoteLane(NoteLane lane) {
+        if (static_cast<int>(lane) < 0 || static_cast<int>(lane) > 3 || lane == noteLane) return;
+        if (drag == Drag::expression) { drag = Drag::none; endEdit(); }
+        noteLane = lane;
+        statusMessage = juce::String("Lane: ") + noteLaneName(lane)
+            + (lane == NoteLane::velocity ? "" : ". Drag across notes to draw it; with notes selected, only those change.");
+        repaint();
+    }
+    static const char* noteLaneName(NoteLane lane) noexcept {
+        switch (lane) {
+        case NoteLane::velocity: return "Velocity";
+        case NoteLane::pressure: return "MPE pressure";
+        case NoteLane::bend: return "MPE pitch bend";
+        case NoteLane::slide: return "MPE slide";
+        }
+        return "";
+    }
+    // One drawn line, from (fromStep, fromValue) to (toStep, toValue), lane values 0 (bottom) to 1 (top), as one
+    // undo step. The velocity lane draws nothing here.
+    void drawExpression(double fromStep, double fromValue, double toStep, double toValue) {
+        if (locked || noteLane == NoteLane::velocity) return;
+        prepareClipboardAction();
+        beginEdit();
+        const bool drew = drawExpressionLine(fromStep, fromValue, toStep, toValue);
+        endEdit();
+        if (!drew) updateSelection();
+    }
     bool canRedo() const noexcept { return historyPosition < history.size(); }
     void splitSelectedNotes() {
         if (locked) return;
@@ -997,8 +1028,11 @@ public:
         g.fillRect(a.velocity);
         g.setFont(juce::FontOptions(10.5f));
         g.setColour(juce::Colour(0xff686d75));
-        g.drawText("VELOCITY", a.piano.getX(), a.velocity.getY() + 3, a.piano.getWidth(), 16,
+        g.drawText(noteLane == NoteLane::velocity ? "VELOCITY" : noteLane == NoteLane::pressure ? "PRESSURE"
+                   : noteLane == NoteLane::bend ? "BEND +/-12" : "SLIDE", a.piano.getX(), a.velocity.getY() + 3, a.piano.getWidth(), 16,
                    juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xff4a4e55));
+        g.drawText("click to switch", a.piano.getX(), a.velocity.getY() + 17, a.piano.getWidth(), 14, juce::Justification::centredLeft);
         for (int level = 0; level <= 2; ++level) {
             g.setColour(juce::Colour(0xff24262b));
             const auto y = velocityY(level / 2.0f, a);
@@ -1006,9 +1040,9 @@ public:
                                  static_cast<float>(a.velocity.getRight()));
         }
         for (std::size_t i = 0; i < pattern.count; ++i)
-            if (!selection.contains(pattern.notes[i].id)) paintVelocity(g, pattern.notes[i], a, false);
+            if (!selection.contains(pattern.notes[i].id)) paintLaneNote(g, pattern.notes[i], a, false);
         for (std::size_t i = 0; i < pattern.count; ++i)
-            if (selection.contains(pattern.notes[i].id)) paintVelocity(g, pattern.notes[i], a, true);
+            if (selection.contains(pattern.notes[i].id)) paintLaneNote(g, pattern.notes[i], a, true);
 
         const auto cursorX = juce::jlimit(static_cast<float>(a.grid.getX()) + 1.0f,
                                         static_cast<float>(a.grid.getRight()) - 1.0f, stepX(insertionStep, a));
@@ -1079,6 +1113,20 @@ public:
                 drag = Drag::audition;
                 preview(pitchAt(e.position.y, a));
             }
+            return;
+        }
+        if (e.position.x < a.velocity.getX() && e.position.y >= a.velocity.getY() && e.position.y < a.velocity.getBottom()
+            && !e.mods.isPopupMenu()) {   // MIDI-08 part 5: the lane's name switches what it shows
+            setNoteLane(static_cast<NoteLane>((static_cast<int>(noteLane) + 1) % 4));
+            return;
+        }
+        if (a.velocity.contains(e.getPosition()) && noteLane != NoteLane::velocity) {
+            if (e.mods.isPopupMenu()) return;
+            beginEdit();
+            drag = Drag::expression;
+            expressionFrom = { laneStep(e.position.x, a), laneValue(e.position.y, a) };
+            drawExpressionLine(expressionFrom.first, expressionFrom.second, expressionFrom.first, expressionFrom.second);
+            repaint();
             return;
         }
         if (a.velocity.contains(e.getPosition())) {
@@ -1168,6 +1216,13 @@ public:
             return;
         }
         if (drag == Drag::velocity) { changeVelocity(e.position.y, a); return; }
+        if (drag == Drag::expression) {   // MIDI-08 part 5: a line from the last position, so a fast drag leaves no gaps
+            const std::pair<double, double> to { laneStep(e.position.x, a), laneValue(e.position.y, a) };
+            drawExpressionLine(expressionFrom.first, expressionFrom.second, to.first, to.second);
+            expressionFrom = to;
+            repaint();
+            return;
+        }
         const auto* current = pattern.find(activeId);
         if (current == nullptr) return;
         const auto delta = (e.position.x - dragOrigin.x) / stepSize(a);
@@ -1280,7 +1335,7 @@ public:
 
 private:
     struct Areas { juce::Rectangle<int> ruler, piano, grid, velocity; };
-    enum class Drag { none, move, resize, velocity, audition, marquee };
+    enum class Drag { none, move, resize, velocity, audition, marquee, expression };
     static constexpr int lowestPitch = 0, highestPitch = 127, visiblePitches = 24;
     bool compactPanel() const { return panelOpen && getHeight() < 378; }
 
@@ -1408,6 +1463,39 @@ private:
         g.fillRoundedRectangle(bounds, 2.0f);
         g.setColour(juce::Colour(0x709ea3ab));
         g.drawRoundedRectangle(bounds.reduced(0.5f), 1.5f, 1.0f);
+    }
+    void paintLaneNote(juce::Graphics& g, const PianoRollNote& note, const Areas& a, bool isSelected) const {
+        if (noteLane == NoteLane::velocity) { paintVelocity(g, note, a, isSelected); return; }
+        // MIDI-08 part 5: the note's eight points across its length; a note without expression shows its neutral
+        // line faintly.
+        const auto lane = expressionLane();
+        juce::Path line;
+        for (int k = 0; k < NoteExpression::points; ++k) {
+            const float x = stepX(note.startStep + note.lengthSteps * k / (NoteExpression::points - 1), a);
+            const float y = velocityY(static_cast<float>(expressionLaneValue(note.expression, lane, k)), a);
+            if (k == 0) line.startNewSubPath(x, y); else line.lineTo(x, y);
+            if (note.expression.present) g.fillEllipse(x - 1.8f, y - 1.8f, 3.6f, 3.6f);
+        }
+        const auto colour = isSelected ? juce::Colour(0xffffd36b) : juce::Colour(0xffc9a24f);
+        g.setColour(note.expression.present ? colour : colour.withAlpha(0.3f));
+        g.strokePath(line, juce::PathStrokeType(isSelected ? 2.0f : 1.3f));
+    }
+    ExpressionLane expressionLane() const noexcept {
+        return noteLane == NoteLane::pressure ? ExpressionLane::pressure : noteLane == NoteLane::bend ? ExpressionLane::bend : ExpressionLane::slide;
+    }
+    double laneStep(float x, const Areas& a) const {
+        return juce::jlimit(0.0, static_cast<double>(pattern.loopSteps), static_cast<double>((x - a.grid.getX()) / stepSize(a)));
+    }
+    static double laneValue(float y, const Areas& a) {
+        return juce::jlimit(0.0, 1.0, static_cast<double>((a.velocity.getBottom() - 8.0f - y) / (a.velocity.getHeight() - 18.0f)));
+    }
+    bool drawExpressionLine(double fromStep, double fromValue, double toStep, double toValue) {
+        const auto result = processDrawExpression(pattern, selection, expressionLane(), fromStep, fromValue, toStep, toValue);
+        if (result.changed()) {
+            statusMessage = juce::String("Drew ") + noteLaneName(noteLane) + (selection.count != 0 ? " on the selected notes." : ".");
+            changed();
+        }
+        return result.changed();
     }
     void paintVelocity(juce::Graphics& g, const PianoRollNote& note, const Areas& a, bool isSelected) const {
         const auto x = velocityX(note, a), y = velocityY(note.velocity, a);
@@ -1643,6 +1731,12 @@ private:
             shapes.addItem(12, "Clear MPE expression", canClearExpression());
             menu.addSubMenu("MPE expression", shapes, selection.count != 0);
         }
+        {   // MIDI-08 part 5
+            juce::PopupMenu lanes;
+            for (int i = 0; i < 4; ++i)
+                lanes.addItem(noteLaneBase + i, noteLaneName(static_cast<NoteLane>(i)), true, static_cast<int>(noteLane) == i);
+            menu.addSubMenu("Lane below the notes", lanes);
+        }
         menu.addSeparator();
         if (onCaptureMidi) add(51, "Capture MIDI (what you just played)", "", !locked);
         if (onImportMidiFile) {
@@ -1682,6 +1776,7 @@ private:
                 else if (action == 9) safe->splitSelectedNotes();
                 else if (action == 10 || action == 11) safe->transposeSelectedNotesInScale(action == 10 ? 1 : -1);
                 else if (action == 12) safe->clearSelectedExpression();
+                else if (action >= noteLaneBase && action < noteLaneBase + 4) safe->setNoteLane(static_cast<NoteLane>(action - noteLaneBase));
                 else if (action >= expressionShapeBase && action < expressionShapeBase + expressionShapeCount)
                     safe->applyExpressionShape(static_cast<ExpressionShape>(action - expressionShapeBase));
                 else if (action >= 20 && action <= 22)
@@ -1698,6 +1793,7 @@ private:
     }
     static constexpr int starterClipBase = 1000;
     static constexpr int expressionShapeBase = 60;   // MIDI-08 part 4: Edit menu > MPE expression items
+    static constexpr int noteLaneBase = 70;          // MIDI-08 part 5: Edit menu > Lane below the notes
     // Edit > Import from Starter Pack: one submenu per folder ("Chord Progressions/Major" nests). The list is
     // read when the menu opens, so a pack added or removed while running is noticed.
     juce::PopupMenu starterClipMenu() {
@@ -2475,6 +2571,8 @@ private:
     juce::Point<float> dragOrigin;
     juce::Rectangle<float> marquee;
     Drag drag { Drag::none };
+    NoteLane noteLane { NoteLane::velocity };            // MIDI-08 part 5
+    std::pair<double, double> expressionFrom {};          // where an expression drag last drew (step, lane value)
     std::vector<HistoryEntry> history;
     std::size_t historyPosition {};
     Snapshot editBefore;

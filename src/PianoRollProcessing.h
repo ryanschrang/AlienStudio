@@ -319,6 +319,63 @@ inline ProcessingResult processShapeExpression(PianoRollPattern& pattern, const 
         if (selection.contains(edited.notes[i].id)) edited.notes[i].expression = shapedExpression(edited.notes[i].expression, shape);
     return commit(pattern, edited, selection);
 }
+// MIDI-08 part 5: drawing MPE expression by hand in the Piano Roll's lane, one of a note's eight points at a time.
+// A lane value runs from 0 (the lane's bottom) to 1 (its top): pressure 0 - 127, slide 0 - 127, and bend from an
+// octave down to an octave up with no bend in the middle. A note without expression starts from the neutral one.
+enum class ExpressionLane { pressure, bend, slide };
+inline constexpr int expressionLaneBendCents = 1200;
+inline double expressionLaneValue(const NoteExpression& expression, ExpressionLane lane, int point) noexcept {
+    const auto e = expression.present ? expression : neutralExpression();
+    const auto i = static_cast<std::size_t>(std::clamp(point, 0, NoteExpression::points - 1));
+    switch (lane) {
+    case ExpressionLane::pressure: return e.pressure[i] / 127.0;
+    case ExpressionLane::slide: return e.slide[i] / 127.0;
+    case ExpressionLane::bend: return std::clamp(0.5 + e.bendCents[i] / (2.0 * expressionLaneBendCents), 0.0, 1.0);
+    }
+    return 0.0;
+}
+inline NoteExpression withExpressionLaneValue(NoteExpression e, ExpressionLane lane, int point, double value) noexcept {
+    if (!e.present) e = neutralExpression();
+    const auto i = static_cast<std::size_t>(std::clamp(point, 0, NoteExpression::points - 1));
+    const double v = std::clamp(std::isfinite(value) ? value : 0.5, 0.0, 1.0);
+    switch (lane) {
+    case ExpressionLane::pressure: e.pressure[i] = static_cast<std::uint8_t>(std::lround(v * 127.0)); break;
+    case ExpressionLane::slide: e.slide[i] = static_cast<std::uint8_t>(std::lround(v * 127.0)); break;
+    case ExpressionLane::bend: e.bendCents[i] = static_cast<std::int16_t>(std::lround((v - 0.5) * 2.0 * expressionLaneBendCents)); break;
+    }
+    return e;
+}
+// Draws a straight line from (fromStep, fromValue) to (toStep, toValue) onto the selected notes (every note when
+// nothing is selected): each point of theirs the line passes over takes the line's value there, and a note under
+// either end has its nearest point set to that end's value, so a click on a note always draws.
+inline ProcessingResult processDrawExpression(PianoRollPattern& pattern, const PianoRollSelection& selection, ExpressionLane lane,
+                                              double fromStep, double fromValue, double toStep, double toValue) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || static_cast<int>(lane) < 0 || static_cast<int>(lane) > 2
+        || !std::isfinite(fromStep) || !std::isfinite(toStep) || !std::isfinite(fromValue) || !std::isfinite(toValue))
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    if (fromStep > toStep) { std::swap(fromStep, toStep); std::swap(fromValue, toValue); }
+    constexpr int last = NoteExpression::points - 1;
+    auto edited = pattern;
+    for (std::size_t n = 0; n < edited.count; ++n) {
+        auto& note = edited.notes[n];
+        if (selection.count != 0 && !selection.contains(note.id)) continue;
+        const double start = note.startStep, length = note.lengthSteps, end = start + length;
+        const auto pointAt = [&](int k) { return start + length * k / last; };
+        const auto nearest = [&](double step) { return static_cast<int>(std::lround(std::clamp((step - start) / length, 0.0, 1.0) * last)); };
+        auto expression = note.expression;
+        for (int k = 0; k <= last; ++k) {
+            const double at = pointAt(k);
+            if (at < fromStep || at > toStep) continue;
+            const double t = toStep > fromStep ? (at - fromStep) / (toStep - fromStep) : 1.0;
+            expression = withExpressionLaneValue(expression, lane, k, fromValue + (toValue - fromValue) * t);
+        }
+        if (fromStep >= start && fromStep <= end) expression = withExpressionLaneValue(expression, lane, nearest(fromStep), fromValue);
+        if (toStep >= start && toStep <= end) expression = withExpressionLaneValue(expression, lane, nearest(toStep), toValue);
+        note.expression = expression;
+    }
+    return commit(pattern, edited, selection);
+}
 inline bool anyExpression(const PianoRollPattern& pattern, const PianoRollSelection& selection) noexcept {
     for (std::size_t i = 0; i < std::min(pattern.count, PianoRollPattern::maxNotes); ++i)
         if (pattern.notes[i].expression.present && selection.contains(pattern.notes[i].id)) return true;
