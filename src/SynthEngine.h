@@ -159,10 +159,17 @@ struct Patch {
     // opens the filter, and `mpeTimbre` how far full pressure moves the sound itself: the wavetable position (up to the
     // whole table) or the FM index (up to four times). With MPE off they change nothing. The defaults are MIDI-08's.
     double mpeFloor{0.3}, mpeBrightness{0.0}, mpeTimbre{0.0};
+    // INST-09 part 2: what MPE slide (CC 74) moves, and how far at the top or bottom of its travel. `filter` (the
+    // default) moves the filter by `mpeSlideDepth` octaves either way (2 is MIDI-08's); `tone` moves the sound itself
+    // like pressure's timbre (the wavetable position or FM index), by mpeSlideDepth / 4 of the way either way; `level`
+    // leaves the note as it is with slide at or above the middle and quietens it towards the bottom, by mpeSlideDepth
+    // / 4 at the very bottom. Depth 0..4.
+    int mpeSlideTarget{0}; double mpeSlideDepth{2.0};
 };
+namespace mpeslide { inline constexpr int filter = 0, tone = 1, level = 2, targetCount = 3; }
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 40> presets{{
+inline constexpr std::array<Patch, 42> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -210,7 +217,10 @@ inline constexpr std::array<Patch, 40> presets{{
     {Waveform::wavetable, 0.05,  0.30,  1.00,   0.80,   1200.0,  1.0, 0.0, 1.0,  0.10, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.0, 3.0, 0.8},  // MPE Breath Pad
     {Waveform::fm,       0.02,   0.30,  1.00,   0.40,   6000.0,  2.0, 1.5, 10.0, 0.0,  0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.1, 1.0, 1.0},  // MPE FM Voice
     {Waveform::string,   0.05,   0.10,  1.00,   0.40,   1500.0,  1.0, 0.0, 1.0,  0.0,  0.0, 1.0, 0, 0.8, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 1, 0.12, 0.0, 3.0, 0.0},  // MPE Bowed Swell
-    {Waveform::saw,      0.005,  0.40,  0.60,   0.50,   800.0,   1.0, 0.0, 1.0,  0.0,  0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.4, 4.0, 0.0}   // MPE Press Lead
+    {Waveform::saw,      0.005,  0.40,  0.60,   0.50,   800.0,   1.0, 0.0, 1.0,  0.0,  0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.4, 4.0, 0.0},  // MPE Press Lead
+    // INST-09 part 2: slide moves the wavetable (Morph Pad) or fades the note (Slide Swell Keys)     floor bright timbre  slide target, depth
+    {Waveform::wavetable, 0.03,  0.30,  1.00,   0.60,   3000.0,  1.0, 0.0, 1.0,  0.40, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 1.0, 0.0, 1, 4.0},  // MPE Morph Pad
+    {Waveform::additive, 0.005,  0.80,  0.70,   0.50,   12000.0, 1.0, 0.0, 1.0,  0.0,  0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0.5f, 0.3f, 0.15f, 0.08f, 0, 0, 0}}, 1.5, 0, 0.2, 0.6, 0.0, 0.0, 2, 4.0}   // MPE Slide Keys
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -221,7 +231,8 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "Drum Kick", "Drum Snare", "Drum Closed Hat", "Drum Open Hat", "Drum Clap", "Drum Tom",
     "Additive Organ", "Additive Glass Pad", "Additive Bright Keys", "Additive Hollow Lead",
     "Nylon Guitar", "Harp", "Plucked Bass", "Bowed Cello",
-    "MPE Breath Pad", "MPE FM Voice", "MPE Bowed Swell", "MPE Press Lead"
+    "MPE Breath Pad", "MPE FM Voice", "MPE Bowed Swell", "MPE Press Lead",
+    "MPE Morph Pad", "MPE Slide Keys"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -316,6 +327,8 @@ public:
         p.mpeFloor = within(p.mpeFloor, 0.0, 1.0, 0.3);
         p.mpeBrightness = within(p.mpeBrightness, 0.0, 4.0, 0.0);
         p.mpeTimbre = within(p.mpeTimbre, 0.0, 1.0, 0.0);
+        p.mpeSlideTarget = std::clamp(p.mpeSlideTarget, 0, mpeslide::targetCount - 1);
+        p.mpeSlideDepth = within(p.mpeSlideDepth, 0.0, 4.0, 2.0);
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -410,6 +423,7 @@ public:
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
         chosen->cutoff = patch.cutoff;   // MIDI-08: slide moves the filter from here
         chosen->mpeFloor = patch.mpeFloor; chosen->mpeBrightness = patch.mpeBrightness; chosen->mpeTimbre = patch.mpeTimbre;   // INST-09
+        chosen->slideTarget = patch.mpeSlideTarget; chosen->slideDepth = patch.mpeSlideDepth; chosen->slideLevel = 1.0;   // INST-09 part 2
         if (channel >= 0 && channel < static_cast<int>(pressure.size())) {
             const bool m = mpe || expressive(channel);
             chosen->pressureNow = m ? pressure[static_cast<std::size_t>(channel)] : 0.0;
@@ -504,21 +518,26 @@ public:
                 v.pressureGain += 0.005 * (1.0 - v.pressureGain);
             }
             const double slideNow = voiceMpe ? slide[index] : 0.0;
+            // INST-09 part 2: slide goes where the patch sends it (the filter unless it chose tone or level).
+            const double filterSlide = v.slideTarget == mpeslide::filter ? slideNow * v.slideDepth : 0.0;
             const double opened = voiceMpe && v.mpeBrightness > 0.0 ? v.pressureNow : 0.0;
-            if (slideNow != v.slideApplied || std::abs(opened - v.pressureApplied) > 0.002) {
-                v.slideApplied = slideNow; v.pressureApplied = opened;
-                const double hz = std::min(v.cutoff * std::exp2(2.0 * slideNow + v.mpeBrightness * opened), sampleRate * 0.45);
+            if (filterSlide != v.slideApplied || std::abs(opened - v.pressureApplied) > 0.002) {
+                v.slideApplied = filterSlide; v.pressureApplied = opened;
+                const double hz = std::min(v.cutoff * std::exp2(filterSlide + v.mpeBrightness * opened), sampleRate * 0.45);
                 v.filterCoefficient = 1.0 - std::exp(-6.283185307179586 * hz / sampleRate);
             }
-            const double timbre = voiceMpe ? v.mpeTimbre * v.pressureNow : 0.0;   // INST-09
+            const double toneSlide = v.slideTarget == mpeslide::tone ? slideNow * v.slideDepth / 4.0 : 0.0;
+            const double timbre = voiceMpe ? v.mpeTimbre * v.pressureNow + toneSlide : 0.0;   // INST-09
+            if (v.slideTarget == mpeslide::level)
+                v.slideLevel += 0.005 * (std::max(0.0, 1.0 + std::min(0.0, slideNow) * v.slideDepth / 4.0) - v.slideLevel);
             double value = std::sin(6.283185307179586 * v.phase);
             if (v.waveform == Waveform::fm) {   // INST-04: the modulator follows the note's pitch, bends included
-                value = std::sin(6.283185307179586 * v.phase + v.fmDepth * (1.0 + 3.0 * timbre) * std::sin(6.283185307179586 * v.modulatorPhase));
+                value = std::sin(6.283185307179586 * v.phase + v.fmDepth * std::max(0.0, 1.0 + 3.0 * timbre) * std::sin(6.283185307179586 * v.modulatorPhase));
                 v.modulatorPhase += increment * v.fmRatio; v.modulatorPhase -= std::floor(v.modulatorPhase);
                 v.fmDepth *= v.fmFade;
             }
             if (v.waveform == Waveform::wavetable) {   // INST-03: the copy that cannot alias at the bent pitch
-                value = wavetable::read(wavetable::tables(), v.phase, std::min(1.0, v.wtPosition + timbre), wavetable::levelFor(increment));
+                value = wavetable::read(wavetable::tables(), v.phase, std::clamp(v.wtPosition + timbre, 0.0, 1.0), wavetable::levelFor(increment));
                 v.wtPosition += v.wtGlide * (v.wtTarget - v.wtPosition);
             }
             if (v.waveform == Waveform::modal) value = modalSample(v, increment);   // INST-05
@@ -541,7 +560,7 @@ public:
             v.filtered += v.filterCoefficient * (value - v.filtered);
             // Avoid denormal tails without changing global floating point state.
             if (std::abs(v.filtered) < 1e-20) v.filtered = 0;
-            sum += v.filtered * v.envelope.next() * v.velocity * v.pressureGain;
+            sum += v.filtered * v.envelope.next() * v.velocity * v.pressureGain * v.slideLevel;
         }
         while (span > 0 && !voices[span - 1].active()) --span;
         advanceModulation();
@@ -676,6 +695,7 @@ private:
         double modeIncrement{}; int material{}, strikeLeft{}, strikeLength{1};
         double cutoff{1000}, pressureGain{1.0}, slideApplied{};   // MIDI-08 MPE
         double pressureNow{}, pressureApplied{-1.0}, mpeFloor{0.3}, mpeBrightness{}, mpeTimbre{};   // INST-09: smoothed pressure, patch response
+        int slideTarget{}; double slideDepth{2.0}, slideLevel{1.0};   // INST-09 part 2: where slide goes, and its smoothed level
         // INST-06: the drum's body and noise levels and fades, the sweep, the filter, the hat's six phases and the age.
         double drumScale{1.0}, drumPhase{}, drumBody{}, drumNoise{}, drumBodyAmp{}, drumNoiseAmp{}, drumBodyFade{}, drumNoiseFade{},
             drumSweep{}, drumSweepFade{}, drumFilterF{}, drumLow{}, drumBand{};
