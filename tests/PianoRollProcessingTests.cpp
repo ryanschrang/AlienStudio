@@ -1,6 +1,7 @@
 #include "PianoRollProcessing.h"
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <limits>
 
@@ -508,7 +509,46 @@ static void clearExpressionTests() {
             "clearing again changes nothing");
 }
 
+// MIDI-08 part 4: ready-made MPE shapes drawn onto the selected notes.
+static void expressionShapeTests() {
+    PianoRollPattern pattern;
+    const auto a = pattern.add(60, 0, 4), b = pattern.add(62, 4, 4), c = pattern.add(64, 8, 4);
+    PianoRollSelection selected; selected.add(a); selected.add(b);
+    require(processShapeExpression(pattern, selected, ExpressionShape::swell).changed() && pattern.valid(), "a swell is drawn");
+    const auto& swell = pattern.find(a)->expression;
+    require(swell.present && swell.pressure.front() == 24 && swell.pressure.back() == 127 && swell.bendCents == NoteExpression{}.bendCents
+            && swell.slide == NoteExpression{}.slide, "a swell raises pressure only");
+    for (int k = 1; k < NoteExpression::points; ++k)
+        require(swell.pressure[static_cast<std::size_t>(k)] > swell.pressure[static_cast<std::size_t>(k - 1)], "the swell rises all the way");
+    require(!pattern.find(c)->expression.present, "notes outside the selection keep no expression");
+    require(processShapeExpression(pattern, selected, ExpressionShape::brighten).changed(), "a brighten is drawn");
+    const auto& both = pattern.find(b)->expression;
+    require(both.pressure.back() == 127 && both.pressure.front() == 24 && both.slide.front() == 64 && both.slide.back() == 127,
+            "shapes combine: the swell stays while the slide rises");
+    require(processShapeExpression(pattern, selected, ExpressionShape::brighten).status == ProcessingStatus::unchanged,
+            "drawing the same shape again changes nothing");
+    // A plain note gets a neutral expression first, so it keeps its ordinary level: full pressure, no bend.
+    PianoRollSelection third; third.add(c);
+    require(processShapeExpression(pattern, third, ExpressionShape::scoop).changed(), "a scoop is drawn");
+    const auto& scoop = pattern.find(c)->expression;
+    require(scoop.pressure.front() == 127 && scoop.pressure.back() == 127 && scoop.bendCents.front() == -100 && scoop.bendCents[3] == 0
+            && scoop.bendCents.back() == 0, "a scoop starts a semitone low on a plain note at full pressure");
+    const auto fall = shapedExpression({}, ExpressionShape::fall), up = shapedExpression({}, ExpressionShape::bendUp);
+    const auto fade = shapedExpression({}, ExpressionShape::fade), dark = shapedExpression({}, ExpressionShape::darken);
+    require(fall.bendCents.front() == 0 && fall.bendCents.back() == -1200 && up.bendCents[3] == 0 && up.bendCents.back() == 200,
+            "a fall drops an octave at the end; a bend up reaches a whole step");
+    require(fade.pressure.front() == 127 && fade.pressure.back() == 24 && dark.slide.front() == 64 && dark.slide.back() == 0,
+            "a fade and a darken fall");
+    for (int i = 0; i < expressionShapeCount; ++i) {
+        require(shapedExpression({}, static_cast<ExpressionShape>(i)).valid(), "every shape is a valid expression");
+        require(std::strlen(expressionShapeName(static_cast<ExpressionShape>(i))) > 0, "every shape has a name");
+    }
+    PianoRollSelection none;
+    require(processShapeExpression(pattern, none, ExpressionShape::swell).status == ProcessingStatus::unchanged, "no selection, no change");
+}
+
 int main() {
+    expressionShapeTests();
     clearExpressionTests();
     connectTests();
     timeWarpTests();

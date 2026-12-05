@@ -264,6 +264,61 @@ inline ProcessingResult processClearExpression(PianoRollPattern& pattern, const 
         if (selection.contains(edited.notes[i].id)) edited.notes[i].expression = {};
     return commit(pattern, edited, selection);
 }
+// MIDI-08 part 4: ready-made MPE shapes drawn onto the selected notes by hand. Each changes one part of a note's
+// expression and keeps the rest, so they combine (a swell that also brightens). A note without expression starts
+// from a neutral one: full pressure (its ordinary level), no bend, slide in the middle, so it sounds as before.
+enum class ExpressionShape { swell, fade, scoop, fall, bendUp, brighten, darken };
+inline constexpr int expressionShapeCount = 7;
+inline const char* expressionShapeName(ExpressionShape shape) noexcept {
+    switch (shape) {
+    case ExpressionShape::swell: return "Swell (pressure rises)";
+    case ExpressionShape::fade: return "Fade (pressure falls)";
+    case ExpressionShape::scoop: return "Scoop up into the note";
+    case ExpressionShape::fall: return "Fall off the end";
+    case ExpressionShape::bendUp: return "Bend up a whole step";
+    case ExpressionShape::brighten: return "Brighten (slide rises)";
+    case ExpressionShape::darken: return "Darken (slide falls)";
+    }
+    return "";
+}
+inline NoteExpression neutralExpression() noexcept {
+    NoteExpression e;
+    e.present = true;
+    e.pressure.fill(127);
+    return e;
+}
+// `shape` applied to `e` (or to a neutral expression when `e` has none).
+inline NoteExpression shapedExpression(NoteExpression e, ExpressionShape shape) noexcept {
+    if (!e.present) e = neutralExpression();
+    constexpr int last = NoteExpression::points - 1;
+    for (int k = 0; k <= last; ++k) {
+        const auto i = static_cast<std::size_t>(k);
+        const double t = static_cast<double>(k) / last;   // 0 at the note's start, 1 at its end
+        switch (shape) {
+        case ExpressionShape::swell: e.pressure[i] = static_cast<std::uint8_t>(std::lround(24 + 103 * t)); break;
+        case ExpressionShape::fade: e.pressure[i] = static_cast<std::uint8_t>(std::lround(127 - 103 * t)); break;
+        // A semitone below, reaching the note by a third of the way in.
+        case ExpressionShape::scoop: e.bendCents[i] = static_cast<std::int16_t>(k < 3 ? -100 + 50 * k : 0); break;
+        // Holds, then drops an octave over the last third.
+        case ExpressionShape::fall: e.bendCents[i] = static_cast<std::int16_t>(k < 5 ? 0 : -400 * (k - 4)); break;
+        // Holds for the first half, then glides up two semitones (reached three quarters of the way in).
+        case ExpressionShape::bendUp: e.bendCents[i] = static_cast<std::int16_t>(k < 4 ? 0 : std::min(200, 67 * (k - 3))); break;
+        case ExpressionShape::brighten: e.slide[i] = static_cast<std::uint8_t>(std::lround(64 + 63 * t)); break;
+        case ExpressionShape::darken: e.slide[i] = static_cast<std::uint8_t>(std::lround(64 - 64 * t)); break;
+        }
+    }
+    return e;
+}
+inline ProcessingResult processShapeExpression(PianoRollPattern& pattern, const PianoRollSelection& selection,
+                                               ExpressionShape shape) noexcept {
+    using namespace piano_roll_processing_detail;
+    if (!validInputs(pattern, selection) || static_cast<int>(shape) < 0 || static_cast<int>(shape) >= expressionShapeCount)
+        return result(ProcessingStatus::invalidInput, pattern, selection);
+    auto edited = pattern;
+    for (std::size_t i = 0; i < edited.count; ++i)
+        if (selection.contains(edited.notes[i].id)) edited.notes[i].expression = shapedExpression(edited.notes[i].expression, shape);
+    return commit(pattern, edited, selection);
+}
 inline bool anyExpression(const PianoRollPattern& pattern, const PianoRollSelection& selection) noexcept {
     for (std::size_t i = 0; i < std::min(pattern.count, PianoRollPattern::maxNotes); ++i)
         if (pattern.notes[i].expression.present && selection.contains(pattern.notes[i].id)) return true;
