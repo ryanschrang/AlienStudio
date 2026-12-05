@@ -1117,7 +1117,8 @@ private:
         for (int c = 0; c < alien::PluginRuntime::maxRackChannels; ++c) {
             if (!plugins->hasRackChannel(c)) continue;
             const auto* out = plugins->processRackChannel(c, samples, [&](auto&& add) {
-                for (int n = 0; n < noteCount; ++n) if (notes[n].channel == c) add(notes[n].sample, notes[n].note, notes[n].velocity);
+                for (int n = 0; n < noteCount; ++n)
+                    if (const auto& e = notes[n]; e.channel == c) add(e.sample, e.note, e.velocity, e.midiChannel, e.bend, e.pressure, e.slide);
             });
             auto& previous = rackPluginGains[static_cast<std::size_t>(c)];
             if (out == nullptr || c >= snap.channelCount) { previous = {}; continue; }

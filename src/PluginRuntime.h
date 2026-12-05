@@ -37,7 +37,11 @@ public:
     // Bytes a JUCE MidiBuffer takes for a three-byte message (time stamp, size, data), and the most a channel's
     // buffer holds in one block: the all-notes/sound-off panic on 16 channels, the live events and the notes.
     static constexpr std::size_t midiEventBytes = sizeof(std::int32_t) + sizeof(std::uint16_t) + 3;
-    static constexpr std::size_t rackChannelMidiBytes = (32 + rackLiveEvents + rackNotesPerBlock) * midiEventBytes;
+    // MIDI-08 part 7: room for the messages an MPE note brings besides itself (its bend range, bend, pressure and
+    // slide); past it in a block, notes still play and end on their own channels but without their expression.
+    static constexpr int rackExpressionEvents = 1024;
+    static constexpr int bendRange[6][2]{{101, 0}, {100, 0}, {6, 48}, {38, 0}, {101, 127}, {100, 127}};   // RPN 0 = 48, null RPN
+    static constexpr std::size_t rackChannelMidiBytes = (32 + rackLiveEvents + rackNotesPerBlock + rackExpressionEvents) * midiEventBytes;
     static constexpr bool isRackChannel(int rack) noexcept { return rack >= channelBase && rack < channelBase + maxRackChannels; }
     static constexpr bool isReturn(int rack) noexcept { return rack >= returnBase && rack < busBase; }
     static constexpr int busIndex(int b) noexcept { return busBase + b; }
@@ -476,11 +480,26 @@ public:
         if (channelPanic) for (int ch = 1; ch <= 16; ++ch) { messages.addEvent(juce::MidiMessage::allSoundOff(ch), 0); messages.addEvent(juce::MidiMessage::allNotesOff(ch), 0); }
         for (int e = 0; e < liveCount; ++e)
             if (const auto& live = liveEvents[static_cast<std::size_t>(e)]; live.channel == channel) messages.addEvent(live.message, 0);
-        int count = 0;
-        notes([&](int sample, int note, float velocity) {
+        int count = 0, extra = 0;
+        notes([&](int sample, int note, float velocity, int midiChannel = 1, int bend = -1, int pressure = -1, int slide = -1) {
             if (++count > rackNotesPerBlock) return;   // never reached: the rack player gives at most that many (D9)
             const int at = std::clamp(sample, 0, samples - 1);
-            messages.addEvent(velocity > 0.0f ? juce::MidiMessage::noteOn(1, note, velocity) : juce::MidiMessage::noteOff(1, note), at);
+            const int ch = std::clamp(midiChannel, 1, 16);
+            // MIDI-08 part 7: an MPE note's bend, pressure and slide (CC 74) on its own channel; a note-on first sets
+            // that channel's bend range (RPN 0) to 48 semitones, then the null RPN.
+            const auto expression = [&](bool range) {
+                const int needed = (range ? 6 : 0) + (bend >= 0) + (pressure >= 0) + (slide >= 0);
+                if (extra + needed > rackExpressionEvents) return;
+                extra += needed;
+                if (range)
+                    for (const auto& cc : bendRange) messages.addEvent(juce::MidiMessage::controllerEvent(ch, cc[0], cc[1]), at);
+                if (bend >= 0) messages.addEvent(juce::MidiMessage::pitchWheel(ch, std::clamp(bend, 0, 16383)), at);
+                if (pressure >= 0) messages.addEvent(juce::MidiMessage::channelPressureChange(ch, std::clamp(pressure, 0, 127)), at);
+                if (slide >= 0) messages.addEvent(juce::MidiMessage::controllerEvent(ch, 74, std::clamp(slide, 0, 127)), at);
+            };
+            if (note < 0) { expression(false); return; }
+            if (velocity > 0.0f && ch > 1) expression(true);
+            messages.addEvent(velocity > 0.0f ? juce::MidiMessage::noteOn(ch, note, velocity) : juce::MidiMessage::noteOff(ch, note), at);
         });
         channelScratch.clear(0, samples);
         process(slot, channelBase + channel, -1, channelScratch, messages, samples);
