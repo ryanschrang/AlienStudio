@@ -263,6 +263,10 @@ public:
     // MIDI-08 part 2 (audio thread): each MIDI channel's latest MPE expression (index 1..16) and which changed this block.
     std::array<alien::RecordEvent, 17> expressionNow{};
     std::uint32_t expressionChanged{};
+    // MIDI-08 part 3 (audio thread): what each track last sent its plug-in instrument on each MPE note channel.
+    static constexpr int pluginExpressionChannel = 3, pluginExpressionVoices = 14;
+    struct SentExpression { int bend{-1}, pressure{-1}, slide{-1}; };
+    std::array<std::array<SentExpression, pluginExpressionVoices>, sessionTracks> pluginExpressionSent{};
     // Held notes the repeat follows; audio-thread state, so read it only while no device is running (tests).
     int noteRepeatHeld() const noexcept { return noteRepeat.heldCount(); }
     // INTEL-01 live arpeggiator (Arpeggiator.h): while arpRate is on (an index into NoteRepeat::rateBeats, 0 off), held
@@ -2102,9 +2106,37 @@ private:
             engine->sendExpressivePattern(track, n, v, on, voice, x);
         }
     };
+    // MIDI-08 part 3: a plug-in instrument gets an expressive clip note MPE-style, on a MIDI channel of its own
+    // (pluginExpressionChannel + voice, 3..16; the clip's other notes stay on channel 2), with a 48-semitone bend
+    // range and its bend, pressure and slide (CC 74) sent before the note and, once a block, whenever they change.
+    void sendPluginExpression(std::size_t track, int voice, alien::NoteExpression::Value value, bool force) noexcept {
+        if (voice < 0 || voice >= pluginExpressionVoices) return;
+        const int channel = pluginExpressionChannel + voice;
+        auto finite = [](double x) { return std::isfinite(x) ? x : 0.0; };
+        const int bend = std::clamp(static_cast<int>(std::lround(8192.0 + finite(value.bendSemitones) / 48.0 * 8192.0)), 0, 16383);
+        const int pressure = std::clamp(static_cast<int>(std::lround(finite(value.pressure) * 127.0)), 0, 127);
+        const int slide = std::clamp(static_cast<int>(std::lround(64.0 + finite(value.slide) * 63.0)), 0, 127);
+        auto& sent = pluginExpressionSent[track][static_cast<std::size_t>(voice)];
+        if (force || bend != sent.bend) plugins->pitchWheel(track, channel, bend);
+        if (force || pressure != sent.pressure) plugins->channelPressure(track, channel, pressure);
+        if (force || slide != sent.slide) plugins->controller(track, channel, 74, slide);
+        sent = {bend, pressure, slide};
+    }
     void sendExpressivePattern(std::size_t track, int note, float velocity, bool on, int voice,
                                alien::NoteExpression::Value value) noexcept {
-        // Plug-in instruments and the drum sampler play the note as before, without its expression.
+        if (!plugins->racks[track].frozen && plugins->hasInstrument(track) && voice >= 0 && voice < pluginExpressionVoices) {
+            const int channel = pluginExpressionChannel + voice;
+            if (on) {
+                // Pitch-bend range (RPN 0) of 48 semitones on the note's channel, then the null RPN.
+                plugins->controller(track, channel, 101, 0); plugins->controller(track, channel, 100, 0);
+                plugins->controller(track, channel, 6, 48); plugins->controller(track, channel, 38, 0);
+                plugins->controller(track, channel, 101, 127); plugins->controller(track, channel, 100, 127);
+                sendPluginExpression(track, voice, value, true);
+                plugins->note(track, note, velocity, true, channel);
+            } else plugins->note(track, note, 0.0f, false, channel);
+            return;
+        }
+        // The drum sampler, and a plug-in note past the 14 MPE channels, play the note as before, without its expression.
         if (plugins->racks[track].frozen || plugins->hasInstrument(track) || instrumentModes[track] != 0
             || voice < 0 || voice >= alien::SynthEngine::expressionChannels) { sendPattern(track, note, velocity, on); return; }
         const int channel = alien::SynthEngine::expressionChannel + voice;
@@ -2116,6 +2148,10 @@ private:
     // Once a block: each note playing with its expression takes its value at the playhead.
     void updatePatternExpression(std::size_t track) noexcept {
         if (rolls[track].expressionVoicesInUse() == 0) return;
+        if (!plugins->racks[track].frozen && plugins->hasInstrument(track)) {
+            rolls[track].expression([this, track](int voice, alien::NoteExpression::Value x) { sendPluginExpression(track, voice, x, false); });
+            return;
+        }
         auto& voices = trackSynths[track];
         rolls[track].expression([&voices](int voice, alien::NoteExpression::Value x) {
             voices.setExpression(alien::SynthEngine::expressionChannel + voice, x.bendSemitones, x.pressure, x.slide);

@@ -940,6 +940,7 @@ static void lateNoteSlotTests() {
 #include "StereoMeterTests.h"
 #include "MasterCompareTests.h"
 #include "SessionAudioLoopEngineTests.h"
+#include "MpeClipPlaybackTests.h"
 // MIDI-08: with MPE on, a live MIDI note's channel pressure and slide reach the built-in synth; with it off they don't.
 static void mpeLiveTests() {
     const auto level = [](bool mpe, int pressure) {
@@ -967,6 +968,7 @@ static void mpeLiveTests() {
 
 int main() {
     mpeLiveTests();
+    mpeClipPlaybackTests();
     lateNoteSlotTests();
     liveLoudnessTests();
     spectrumTests();
