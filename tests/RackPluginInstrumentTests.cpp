@@ -31,7 +31,7 @@ static volatile std::uintptr_t zeroAddress = 0;
 
 // An instrument that plays a constant 0.5 while any note is held, and remembers the notes it was given.
 struct TestInstrument final : juce::AudioProcessor {
-    struct Event { std::int64_t at{}; int note{}; float velocity{}; };
+    struct Event { std::int64_t at{}; int note{}; float velocity{}; int channel{1}; };
     explicit TestInstrument(bool crashes) : juce::AudioProcessor(BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo())), crash(crashes) {
         events.reserve(4096);
     }
@@ -45,10 +45,11 @@ struct TestInstrument final : juce::AudioProcessor {
         for (const auto meta : midi) {
             const auto m = meta.getMessage();
             for (; next < meta.samplePosition; ++next) fill(buffer, next);
-            if (m.isNoteOn()) { ++held; if (events.size() < events.capacity()) events.push_back({rendered + meta.samplePosition, m.getNoteNumber(), m.getFloatVelocity()}); }
-            else if (m.isNoteOff()) { held = std::max(0, held - 1); if (events.size() < events.capacity()) events.push_back({rendered + meta.samplePosition, m.getNoteNumber(), 0.0f}); }
+            if (m.isNoteOn()) { ++held; if (events.size() < events.capacity()) events.push_back({rendered + meta.samplePosition, m.getNoteNumber(), m.getFloatVelocity(), m.getChannel()}); }
+            else if (m.isNoteOff()) { held = std::max(0, held - 1); if (events.size() < events.capacity()) events.push_back({rendered + meta.samplePosition, m.getNoteNumber(), 0.0f, m.getChannel()}); }
             else if (m.isAllNotesOff() || m.isAllSoundOff()) held = 0;
-            else if (m.isPitchWheel()) pitch = m.getPitchWheelValue();
+            else if (m.isPitchWheel()) { pitch = m.getPitchWheelValue(); ++pitchMessages; }
+            else if (m.isChannelPressure()) pressure = m.getChannelPressureValue();
             else if (m.isController()) controllers[static_cast<std::size_t>(m.getControllerNumber())] = m.getControllerValue();
             if (m.getChannel() > 1) ++otherChannels;
         }
@@ -72,7 +73,7 @@ struct TestInstrument final : juce::AudioProcessor {
     void setStateInformation(const void*, int) override {}
     std::vector<Event> events;
     std::int64_t rendered{};
-    int held{}, pitch{8192}, otherChannels{};
+    int held{}, pitch{8192}, otherChannels{}, pressure{-1}, pitchMessages{};
     std::array<int, 128> controllers{};
     bool crash{};
 };
@@ -622,6 +623,44 @@ static void streamReports() {
     std::puts("PASS: streamed audio that drops out or cannot be read is reported by track");
 }
 
+// MIDI-08 part 7: a Channel Rack note with MPE expression reaches its plug-in instrument MPE-style, on a MIDI channel
+// of its own with a 48-semitone bend range, its curve following while it plays; plain notes stay on channel 1.
+static void mpeNotes() {
+    Rig rig;
+    auto& instrument = rig.load("synth");
+    PianoRollPattern notes; notes.loopSteps = 16;
+    NoteExpression glide; glide.present = true; glide.pressure.fill(100);
+    for (int k = 0; k < NoteExpression::points; ++k) glide.bendCents[static_cast<std::size_t>(k)] = static_cast<std::int16_t>(k * 1200 / 7);
+    notes.setExpression(notes.add(64, 0.0, 4, 1.0f), glide);
+    notes.add(60, 0.0, 4, 1.0f);
+    require(rig.project.setChannelNotes(0, 0, notes), "an expressive and a plain note");
+    rig.engine.rackMailbox.publish(rig.project.snapshot());
+    rig.engine.patternMode.store(3);
+    rig.render(2);
+    rig.engine.playing.store(true);
+    rig.render(1);
+    const auto before = allocations;
+    rig.render(60);   // four steps are 24,000 samples
+    require(allocations == before, "expressive plugin notes do not allocate");
+    int expressiveOn = -1, plainOn = -1, expressiveOff = -1;
+    for (const auto& e : instrument.events) {
+        if (e.note == 64 && e.velocity > 0.0f && expressiveOn < 0) expressiveOn = e.channel;
+        if (e.note == 60 && e.velocity > 0.0f && plainOn < 0) plainOn = e.channel;
+        if (e.note == 64 && e.velocity == 0.0f && expressiveOff < 0) expressiveOff = e.channel;
+    }
+    require(expressiveOn == 2 && expressiveOff == 2, "the expressive note starts and ends on a channel of its own");
+    require(plainOn == 1, "the plain note stays on channel 1");
+    require(instrument.controllers[6] == 48 && instrument.controllers[101] == 127 && instrument.controllers[100] == 127,
+            "its channel gets a 48-semitone bend range, then the null RPN");
+    require(instrument.pressure == 100, "its pressure is sent");
+    require(instrument.pitchMessages > 10 && std::abs(instrument.pitch - (8192 + 8192 / 4)) <= 40,
+            "its bend glides up to an octave (a quarter of the 48-semitone range) over the note");
+    rig.engine.playing.store(false);
+    rig.render(4);
+    require(instrument.held == 0, "stopping leaves no note held");
+    std::puts("PASS: an expressive rack note reaches its plugin MPE-style");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     streamReports();
@@ -633,5 +672,6 @@ int main() {
     latency();
     liveInput();
     controller();
+    mpeNotes();
     return 0;
 }

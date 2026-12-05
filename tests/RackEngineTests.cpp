@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1319,6 +1320,45 @@ static void expressionPlayback() {
     }
 }
 
+// MIDI-08 part 7: on a plug-in channel, each note with expression gets a MIDI channel of its own (2..16) and its curve
+// follows as change entries (note -1); plain notes stay on channel 1; a note's off goes to its own channel.
+static void pluginExpressionNotes() {
+    Rig rig;
+    PianoRollPattern notes; notes.loopSteps = 16;
+    NoteExpression rise; rise.present = true; rise.pressure.fill(90);
+    for (int k = 0; k < NoteExpression::points; ++k) rise.bendCents[static_cast<std::size_t>(k)] = static_cast<std::int16_t>(k * 600 / 7);
+    for (int n = 0; n < 17; ++n) notes.setExpression(notes.add(40 + n, 0.0, 2, 1.0f), rise);   // more than 15 channels
+    notes.add(70, 0.0, 2, 1.0f);
+    check(rig.project.setPlugin(0, "test instrument", 1) && rig.project.setChannelNotes(0, 0, notes), "a plugin channel with expressive notes");
+    rig.publish();
+    std::array<std::vector<float>, RackPlayer::busCount> bl, br;
+    std::array<float*, RackPlayer::busCount> pl{}, pr{};
+    for (std::size_t b = 0; b < bl.size(); ++b) { bl[b].assign(512, 0.0f); br[b].assign(512, 0.0f); pl[b] = bl[b].data(); pr[b] = br[b].data(); }
+    std::map<int, int> onChannel, offChannel;   // note -> MIDI channel
+    std::array<int, 17> lastBend{}; lastBend.fill(-1);
+    int changes = 0, startPressure = -1;
+    for (int block = 0; block < 30; ++block) {
+        rig.player.process(*rig.snap, rig.clips, true, 120.0, 4, 512, pl.data(), pr.data());
+        for (int i = 0; i < rig.player.midiNoteCount(); ++i) {
+            const auto& e = rig.player.midiNotes()[i];
+            if (e.note < 0) { ++changes; check(e.midiChannel > 1 && e.pressure == -1, "a change entry carries only what changed"); }
+            else if (e.velocity > 0.0f) { onChannel[e.note] = e.midiChannel; if (e.note == 40) startPressure = e.pressure; }
+            else offChannel[e.note] = e.midiChannel;
+            if (e.bend >= 0) lastBend[static_cast<std::size_t>(e.midiChannel)] = e.bend;
+        }
+        rig.player.clearMidiNotes();
+    }
+    std::set<int> used;
+    for (int n = 40; n < 55; ++n) used.insert(onChannel[n]);
+    check(used.size() == 15 && *used.begin() == 2 && *used.rbegin() == 16, "fifteen expressive notes take channels 2 to 16");
+    check(onChannel[55] == 1 && onChannel[56] == 1 && onChannel[70] == 1, "past fifteen, and plain notes, play on channel 1");
+    check(startPressure == 90 && changes > 0, "the note-on carries the curve's start; changes follow");
+    check(lastBend[2] >= 8192 + 8192 / 8 - 30 && lastBend[2] <= 8192 + 8192 / 8, "the bend reaches half an octave by the note's end");
+    bool sameOff = true;
+    for (const auto& [note, channel] : onChannel) sameOff = sameOff && offChannel.count(note) && offChannel[note] == channel;
+    check(sameOff && rig.player.activeVoices() == 0, "each note ends on the channel it started on");
+}
+
 int main() {
     sampleTuning();
     triggerConditionPlayback();
@@ -1328,6 +1368,7 @@ int main() {
     pendingQueueTests();
     synthChannels();
     expressionPlayback();
+    pluginExpressionNotes();
     clockTests();
     melodicPlayback();
     timingTests();
