@@ -587,10 +587,71 @@ static void slideTargetTests() {
     std::cout << "PASS: MPE slide targets" << std::endl;
 }
 
+// INST-09 part 3: a second sound in every voice, with MPE pressure crossfading between the two.
+static void layerTests() {
+    using namespace alien;
+    require(presetCount >= 44 && std::string(presetNames[42]) == "MPE Dual Lead" && std::string(presetNames[43]) == "Layer Wide Saw"
+            && presets[42].layerWave == layerwave::square && presets[43].layerWave == layerwave::saw,
+            "the layered presets come last");
+    for (int i = 0; i < 42; ++i) require(presets[static_cast<std::size_t>(i)].layerWave == layerwave::off, "earlier presets have no layer");
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto played = [&](const Patch& p, bool mpe, int pressure) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.setMpe(mpe);
+        if (pressure >= 0) synth.setPressure(2, pressure);
+        synth.noteOn(57, 1.0f, 2); render(synth, 4800); return render(synth, 9600);
+    };
+    const auto patch = [](int wave, double semis, double detune, double mix, double pressure) {
+        Patch p{Waveform::sine, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.mpeFloor = 1.0;
+        p.layerWave = wave; p.layerSemitones = semis; p.layerDetune = detune; p.layerMix = mix; p.layerPressure = pressure; return p;
+    };
+    // Off is exactly the patch's own sound, whatever the other layer settings say.
+    require(played(patch(layerwave::off, 12.0, 30.0, 1.0, 1.0), true, 127) == played(patch(layerwave::off, 0, 0, 0, 0), true, 127),
+            "with the layer off the voice is unchanged");
+    {
+        const auto all = played(patch(layerwave::sine, 12.0, 0.0, 1.0, 0.0), false, -1);
+        require(levelAt(all, 2 * a, rate) > 50.0 * levelAt(all, a, rate), "a full mix plays only the layer, an octave up");
+        const auto half = played(patch(layerwave::sine, 12.0, 0.0, 0.5, 0.0), false, -1);
+        require(std::abs(levelAt(half, 2 * a, rate) / levelAt(half, a, rate) - 1.0) < 0.1, "half and half plays both equally");
+        const auto detuned = played(patch(layerwave::sine, 0.0, 100.0, 1.0, 0.0), false, -1);
+        const double up = a * std::exp2(1.0 / 12.0);
+        require(levelAt(detuned, up, rate) > 5.0 * levelAt(detuned, a, rate), "100 cents of detune is a semitone up");
+        const auto square = played(patch(layerwave::square, 0.0, 0.0, 1.0, 0.0), false, -1);
+        const auto saw = played(patch(layerwave::saw, 0.0, 0.0, 1.0, 0.0), false, -1);
+        require(levelAt(square, 3 * a, rate) > 0.2 * levelAt(square, a, rate) && levelAt(square, 2 * a, rate) < 0.05 * levelAt(square, a, rate),
+                "a square layer has odd harmonics");
+        require(levelAt(saw, 2 * a, rate) > 0.3 * levelAt(saw, a, rate), "a saw layer has every harmonic");
+    }
+    {   // Pressure crossfades from the patch's sound to the layer; with MPE off it does nothing.
+        const auto toLayer = patch(layerwave::sine, 12.0, 0.0, 0.0, 1.0);
+        const auto none = played(toLayer, true, 0), full = played(toLayer, true, 127);
+        require(levelAt(none, a, rate) > 50.0 * levelAt(none, 2 * a, rate) && levelAt(full, 2 * a, rate) > 50.0 * levelAt(full, a, rate),
+                "no pressure plays the patch's sound, full pressure the layer");
+        require(played(toLayer, false, 127) == played(toLayer, false, -1), "with MPE off, pressure leaves the mix alone");
+        const auto back = played(patch(layerwave::sine, 12.0, 0.0, 1.0, -1.0), true, 127);
+        require(levelAt(back, a, rate) > 50.0 * levelAt(back, 2 * a, rate), "negative pressure amount moves back to the patch's sound");
+    }
+    {   // Wild settings are clamped; the layered presets sound under moving expression without allocating.
+        Patch wild = patch(99, 1e9, -1e9, std::numeric_limits<double>::quiet_NaN(), 50.0);
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(wild); synth.setMpe(true); synth.noteOn(127, 1.0f, 2);
+        const auto out = render(synth, 4800);
+        require(std::all_of(out.begin(), out.end(), [](float v) { return std::isfinite(v) && std::abs(v) <= 1.0f; }), "wild layer settings stay finite");
+        for (int preset = 42; preset < presetCount; ++preset) {
+            SynthEngine s; s.prepare(rate); s.setPatch(presets[static_cast<std::size_t>(preset)]); s.setMpe(true);
+            const auto before = allocations;
+            for (int ch = 1; ch <= 4; ++ch) s.noteOn(36 + 12 * ch, 1.0f, ch);
+            double e = 0.0;
+            for (int step = 0; step <= 127; step += 8) { s.setPressure(2, step); s.setPitchWheel(3, 8192 + step * 32); e += energy(s, 480); }
+            require(allocations == before && e > 0.01, "the layered presets sound without allocating");
+        }
+    }
+    std::cout << "PASS: synth layers" << std::endl;
+}
+
 int main() {
     using namespace alien;
     mpeInstrumentTests();
     slideTargetTests();
+    layerTests();
     recordedExpressionTests();
     stringTests();
     mpeTests();
