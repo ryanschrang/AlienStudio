@@ -261,12 +261,30 @@ static void layerPanelTests() {
             check(spectrumView.bandReadoutAt(-1).isEmpty(), "the spectrum has no readout outside its plot");
             spectrumView.setSpectrum(mix);
             const int bandX = juce::roundToInt(spectrumView.xFor(800.0f));
-            check(spectrumView.bandReadoutAt(bandX) == "1000 Hz   Live -30.0 dB   Mix -30.0 dB   Reference -33.0 dB",
+            check(spectrumView.bandReadoutAt(bandX) == "1000 Hz   Live -30.0 dB   Mix -30.0 dB   Reference -33.0 dB\nMix - reference +3.0 dB",
                   "the readout reports the nearest band on the log scale for all visible traces");
+            const int lowBandX = juce::roundToInt(spectrumView.xFor(100.0f));
+            check(spectrumView.bandReadoutAt(lowBandX).endsWith("\nMix - reference -2.0 dB"),
+                  "a quieter mix band shows a negative difference");
+            spectrumView.setAverages(mix, mix);
+            check(spectrumView.bandReadoutAt(bandX).endsWith("\nMix - reference 0.0 dB"), "equal averages show zero difference");
+            spectrumView.setAverages(mix, {{100.0f, 1000.0f}, {-20.0f, -29.99f}});
+            check(spectrumView.bandReadoutAt(bandX).endsWith("\nMix - reference 0.0 dB"), "rounded zero has no minus sign");
+            for (const auto& unavailable : std::vector<spectrum::Bands>{{}, {{100.0f}, {-18.0f}},
+                     {{100.0f, 1000.0f}, {-18.0f}}, {{100.0f, 1000.0f}, {-18.0f, spectrum::floorDb}}}) {
+                spectrumView.setAverages(mix, unavailable);
+                check(!spectrumView.bandReadoutAt(bandX).contains("Mix - reference"),
+                      "missing, unmatched, incomplete and floor-clamped reference bands have no difference");
+                spectrumView.setAverages(unavailable, reference);
+                check(!spectrumView.bandReadoutAt(bandX).contains("Mix - reference"),
+                      "an unavailable mix band also has no difference");
+            }
+            spectrumView.setAverages(mix, reference);
             if (resetMix != nullptr) resetMix->onClick();
             check(spectrumResets == 1 && resets == 0 && spectrumView.mixAverageShown().db.empty()
                   && spectrumView.referenceAverageShown().db == reference.db && spectrumView.displayed().db == mix.db,
                   "reset clears only the mix average and requests a fresh measurement");
+            check(!spectrumView.bandReadoutAt(bandX).contains("Mix - reference"), "reset removes the stale difference");
             spectrumView.onResetMixAverage = {};
             spectrumView.setAverages(mix, reference);
             auto* liveSpectrum = button(spectrumView, "Live spectrum");
@@ -284,7 +302,7 @@ static void layerPanelTests() {
                 };
                 const auto withLive = sampleCurvePixel();
                 liveSpectrum->setToggleState(false, juce::sendNotificationSync);
-                check(spectrumView.bandReadoutAt(bandX) == "1000 Hz   Mix -30.0 dB   Reference -33.0 dB",
+                check(spectrumView.bandReadoutAt(bandX) == "1000 Hz   Mix -30.0 dB   Reference -33.0 dB\nMix - reference +3.0 dB",
                       "the readout omits the hidden live trace");
                 check(sampleCurvePixel() != withLive && spectrumView.mixAverageShown().db == mix.db
                     && spectrumView.referenceAverageShown().db == reference.db,
