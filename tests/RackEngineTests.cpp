@@ -1044,6 +1044,50 @@ static void synthChannels() {
     check(before == after, "synth start, render, note-off and transport stop allocate no memory on the audio thread");
 }
 
+// INST-06 part 3: a drum-synth channel plays its preset with the channel's drum settings. The cowbell's body is two
+// steady square waves (540 and about 800 Hz at note 60), so its pitch and ring are easy to measure.
+static void drumSettingsPlayback() {
+    constexpr int cowbell = 47;
+    const auto hit = [](const alien::rack::Drum& drum) {
+        Rig rig; rig.project.setInstrumentPreset(0, cowbell);
+        auto settings = rig.project.channels[0]; settings.drum = drum; rig.project.setChannel(0, settings); rig.publish();
+        rig.player.audition(*rig.snap, 0, 1, nullptr); rig.run(48000, false);
+        return rig.master();
+    };
+    const auto power = [](const std::vector<float>& x, std::size_t from, std::size_t to, double hz) {
+        double c = 0, s = 0;
+        for (std::size_t i = from; i < to && i < x.size(); ++i) {
+            const double phase = 2.0 * 3.14159265358979323846 * hz * static_cast<double>(i) / 48000.0;
+            c += x[i] * std::cos(phase); s += x[i] * std::sin(phase);
+        }
+        return (c * c + s * s) / static_cast<double>(to - from);
+    };
+    const auto plain = hit({});
+    check(peakOf(plain, 0, 4800) > 0.01, "the cowbell channel sounds");
+    alien::rack::Drum up; up.tune = 12.0f;
+    const auto octave = hit(up);
+    check(power(octave, 0, 4800, 1080.0) > 10.0 * power(octave, 0, 4800, 540.0) && power(plain, 0, 4800, 540.0) > 10.0 * power(plain, 0, 4800, 1080.0),
+          "tune +12 moves the drum up an octave");
+    alien::rack::Drum shorter; shorter.decay = 0.25f;
+    const auto quick = hit(shorter);
+    check(peakOf(quick, 0, 2400) > 0.5 * peakOf(plain, 0, 2400) && peakOf(quick, 9600, 14400) < 0.25 * peakOf(plain, 9600, 14400),
+          "a quarter of the decay starts as loud and dies away sooner");
+    alien::rack::Drum unchanged; unchanged.tone = 0.0f;
+    check(hit(unchanged) == plain, "default drum settings play the preset as it is");
+
+    // Changing a setting while the drum rings and hitting again, without allocating on the audio thread.
+    Rig rt; rt.project.setInstrumentPreset(0, cowbell);
+    auto settings = rt.project.channels[0]; settings.drum.tune = 7.0f; settings.drum.noise = 2.0f; settings.drum.tone = 1.0f;
+    rt.project.setChannel(0, settings); rt.on(0, 0); rt.publish();
+    std::array<std::array<float, 512>, RackPlayer::busCount> left{}, right{};
+    std::array<float*, RackPlayer::busCount> pl{}, pr{};
+    for (std::size_t bus = 0; bus < pl.size(); ++bus) { pl[bus] = left[bus].data(); pr[bus] = right[bus].data(); }
+    const auto before = allocations;
+    for (int block = 0; block < 100; ++block) rt.player.process(*rt.snap, rt.clips, true, 120, 4, 512, pl.data(), pr.data());
+    const auto after = allocations;   // read before check() builds its message
+    check(after == before, "drum settings allocate nothing on the audio thread");
+}
+
 // T1-04 D8: the pending-hit queue is reserved a channel at a time. Two plugin channels with 700 notes
 // each inside one step (on the piano roll's 240-tick grid, 25 samples a tick here) put 1,400 hits in the
 // queue at once, more than one channel's room, so the heap spans two chunks; every note must still
@@ -1471,6 +1515,7 @@ int main() {
     pluginNoteRoomTests();
     pendingQueueTests();
     synthChannels();
+    drumSettingsPlayback();
     expressionPlayback();
     pluginExpressionNotes();
     sampleExpressionPlayback();

@@ -1787,6 +1787,36 @@ static void synthChannelChecks() {
     require(rig.rack().channels[4].instrumentPreset == 5 && rig.rack().isNoteChannel(0, 4), "changing presets keeps the note sequence");
     grid.runChannelCommand(4, ChannelRackGrid::builtinBase);
     require(!rig.rack().channels[4].isSynth() && rig.rack().info[4].sample == "builtin:kick", "choosing a drum switches the instrument source back to samples");
+    // Drum settings (INST-06 part 3): offered on drum-synth channels only, each choice one Undo step.
+    {
+        const auto* tune = entry(entries(grid.channelMenu(4)), ChannelRackGrid::drumTune + 10);
+        require(tune != nullptr && !tune->enabled, "a sample channel has no drum settings");
+        grid.runChannelCommand(4, ChannelRackGrid::synthBase + 22);   // Drum Kick
+        const auto drum = [&] { return rig.rack().channels[4].drum; };
+        auto shown = entries(grid.channelMenu(4));
+        require(entry(shown, ChannelRackGrid::drumTune + 5)->enabled && entry(shown, ChannelRackGrid::drumTune + 5)->ticked
+                && entry(shown, ChannelRackGrid::drumDecay + 3)->ticked && !entry(shown, ChannelRackGrid::cmdResetDrum)->enabled,
+                "a drum-synth channel offers its settings, at the preset's own");
+        grid.runChannelCommand(4, ChannelRackGrid::drumTune + 10);   // +12 semitones
+        grid.runChannelCommand(4, ChannelRackGrid::drumDecay + 0);   // a quarter
+        grid.runChannelCommand(4, ChannelRackGrid::drumNoise + 0);   // no noise
+        grid.runChannelCommand(4, ChannelRackGrid::drumTone + 6);    // +2 octaves
+        grid.runChannelCommand(4, ChannelRackGrid::drumPunch + 4);   // twice the punch
+        require(drum().tune == 12.0f && drum().decay == 0.25f && drum().noise == 0.0f && drum().tone == 2.0f && drum().punch == 2.0f
+                && rig.controller.undoLabel() == "Change drum settings", "each list sets its setting");
+        shown = entries(grid.channelMenu(4));
+        require(entry(shown, ChannelRackGrid::drumTune + 10)->ticked && !entry(shown, ChannelRackGrid::drumTune + 5)->ticked
+                && entry(shown, ChannelRackGrid::cmdResetDrum)->enabled, "the menu ticks the chosen values");
+        require(rig.controller.undo() && drum().punch == 1.0f && drum().tone == 2.0f, "each choice is undone on its own");
+        grid.runChannelCommand(4, ChannelRackGrid::cmdResetDrum);
+        require(drum().isDefault() && rig.controller.undoLabel() == "Reset drum settings", "Reset to the preset");
+        require(rig.controller.undo() && drum().tune == 12.0f, "and Undo brings them back");
+        grid.runChannelCommand(4, ChannelRackGrid::synthBase + 9);   // Organ
+        require(!entry(entries(grid.channelMenu(4)), ChannelRackGrid::drumTune + 10)->enabled && drum().tune == 12.0f,
+                "a synth that is not a drum offers none, and keeps them for when it is a drum again");
+        grid.runChannelCommand(4, ChannelRackGrid::drumTune + 0);
+        require(drum().tune == 12.0f, "a drum setting chosen on a channel that is not a drum changes nothing");
+    }
     grid.onOpenPianoRoll = {};
 }
 
