@@ -592,6 +592,7 @@ static void relinkAudioCommandChecks() {
 #include "ProjectSettingCommandTests.h"
 #include "StepCommandTests.h"
 #include "TrackSoundCommandTests.h"
+#include "TrackSoundSettingsTests.h"
 #include "TrackRecordingCommandTests.h"
 #include "SongPlacementCommandTests.h"
 #include "ProjectSettingsCommandTests.h"
@@ -711,6 +712,7 @@ int main() {
     projectSettingCommandChecks();
     stepCommandChecks();
     trackSoundCommandChecks();
+    trackSoundSettingsChecks();
     songAudioImportCommandChecks();
     trackRecordingCommandChecks();
     songPlacementCommandChecks();

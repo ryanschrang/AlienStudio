@@ -280,6 +280,17 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<UnfreezeTrack>(&command)) { object->setProperty("track", c->track); return result; }
     if (const auto* c = std::get_if<SetTrackInput>(&command)) { object->setProperty("track", c->track); object->setProperty("input", c->input); object->setProperty("stereo", c->stereo); return result; }
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) { object->setProperty("track", c->track); object->setProperty("mode", c->mode); return result; }
+    if (const auto* c = std::get_if<SetTrackDrum>(&command)) {
+        object->setProperty("track", c->track); object->setProperty("tune", c->tune); object->setProperty("decay", c->decay);
+        object->setProperty("punch", c->punch); object->setProperty("noise", c->noise); object->setProperty("tone", c->tone);
+        return result;
+    }
+    if (const auto* c = std::get_if<SetTrackStrings>(&command)) {
+        object->setProperty("track", c->track); object->setProperty("position", c->position); object->setProperty("brightness", c->brightness);
+        object->setProperty("ring", c->ring); object->setProperty("stiffness", c->stiffness);
+        object->setProperty("pressure", c->pressure); object->setProperty("speed", c->speed);
+        return result;
+    }
     if (const auto* c = std::get_if<SetTrackSound>(&command)) { object->setProperty("track", c->track); object->setProperty("preset", c->preset); object->setProperty("drumKit", c->drumKit); return result; }
     if (const auto* c = std::get_if<ClearDrumPad>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); return result; }
     if (const auto* c = std::get_if<SetDrumPadSlice>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("start", c->start); object->setProperty("end", c->end); return result; }
@@ -428,7 +439,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (index == 143) { error = "ImportSongAudio takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
-    static const std::array<juce::StringArray, 192> allowed{
+    static const std::array<juce::StringArray, 194> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
         juce::StringArray{"track", "name"}, juce::StringArray{"track", "colour"},
         juce::StringArray{"track", "gain"}, juce::StringArray{"track", "pan"},
@@ -473,7 +484,9 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"pattern", "channel", "length"}, juce::StringArray{"pattern", "channel", "rate"},
         juce::StringArray{"name", "cents", "mapping"}, {"stage", "rack", "variation", "name"},
         juce::StringArray{"channel", "tune", "decay", "punch", "noise", "tone"},
-        juce::StringArray{"channel", "position", "brightness", "ring", "stiffness", "pressure", "speed"}
+        juce::StringArray{"channel", "position", "brightness", "ring", "stiffness", "pressure", "speed"},
+        juce::StringArray{"track", "tune", "decay", "punch", "noise", "tone"},
+        juce::StringArray{"track", "position", "brightness", "ring", "stiffness", "pressure", "speed"}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::names.size(), "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -814,6 +827,19 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             const double position = optional("position", 1), brightness = optional("brightness", 0), ring = optional("ring", 1);
             const double stiffness = optional("stiffness", 0), pressure = optional("pressure", 0);
             command = SetRackChannelStrings{channel, position, brightness, ring, stiffness, pressure, optional("speed", 0)}; break;
+        }
+        case 192: case 193: {   // a track's drum or string settings: every setting is optional and defaults to the preset's own
+            const int track = integer("track");
+            const auto optional = [&](const char* name, double fallback) { return object != nullptr && object->hasProperty(name) ? number(name) : fallback; };
+            if (index == 192) {
+                const double tune = optional("tune", 0), decay = optional("decay", 1), punch = optional("punch", 1), noise = optional("noise", 1);
+                command = SetTrackDrum{track, tune, decay, punch, noise, optional("tone", 0)};
+            } else {
+                const double position = optional("position", 1), brightness = optional("brightness", 0), ring = optional("ring", 1);
+                const double stiffness = optional("stiffness", 0), pressure = optional("pressure", 0);
+                command = SetTrackStrings{track, position, brightness, ring, stiffness, pressure, optional("speed", 0)};
+            }
+            break;
         }
         case 173: {
             const int channel = integer("channel"); const bool on = boolean("on"); const double position = number("position");

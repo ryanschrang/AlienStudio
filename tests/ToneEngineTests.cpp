@@ -479,6 +479,38 @@ static void hardwareMidiTests() {
     require(offline.render(512) == 0 && !e.midi.isNoteOn(64), "source switch clears MIDI state coherently");
 }
 
+// INST-05 / INST-06: a track's synth plays its preset with the track's string settings, without allocating.
+static void trackSoundSettingsTests() {
+    const auto pluck = [](const alien::StringSettings& strings) {
+        ToneEngine e;
+        e.prepare(48000);
+        e.patternMode.store(1); e.playing.store(true);
+        e.tracks[0].preset.store(32);   // Nylon Guitar
+        e.tracks[0].setSound({}, strings);
+        e.pianoRollNotes[0].publish(heldPattern(60));
+        std::array<float, 256> l{}, r{};
+        std::vector<float> out;
+        for (int b = 0; b < 120; ++b) {
+            float* channels[]{l.data(), r.data()};
+            const auto allocationsBefore = allocationCount;
+            e.audioDeviceIOCallbackWithContext(nullptr, 0, channels, 2, 256, {});
+            require(allocationCount == allocationsBefore, "a track's sound settings allocate nothing");
+            out.insert(out.end(), l.begin(), l.end());
+        }
+        return out;
+    };
+    const auto peak = [](const std::vector<float>& x, std::size_t from, std::size_t to) {
+        float p = 0; for (std::size_t i = from; i < to && i < x.size(); ++i) p = std::max(p, std::abs(x[i])); return p;
+    };
+    const auto plain = pluck({});
+    require(peak(plain, 0, 4800) > 0.01f, "the string track sounds");
+    alien::StringSettings shorter; shorter.ring = 0.25f;
+    const auto quick = pluck(shorter);
+    require(peak(quick, 0, 4800) > 0.5f * peak(plain, 0, 4800) && peak(quick, 19200, 24000) < 0.75f * peak(plain, 19200, 24000),
+            "a quarter of the ring dies away sooner");
+    require(pluck(alien::StringSettings{}) == plain, "default settings play the preset as it is");
+}
+
 static void independentTrackMixerTests() {
     ToneEngine e;
     e.prepare(48000);
@@ -984,6 +1016,7 @@ int main() {
     arrangementCaptureRealtimeTests();
     drumTrackIntegrationTests();
     independentTrackMixerTests();
+    trackSoundSettingsTests();
     perStepPitchAndVelocityTests();
     playbackStopAndRestartTests();
     activeEditingTests();

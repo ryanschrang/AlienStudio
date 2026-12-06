@@ -6,6 +6,7 @@
 #include "SampleDrag.h"
 #include "SessionClipButton.h"
 #include "SessionTrackStrip.h"
+#include "SoundSettingsMenu.h"
 #include "AudioClipWaveform.h"
 #include "StudioWidgets.h"
 #include "SynthEngine.h"
@@ -972,9 +973,24 @@ private:
         menu.addSeparator();
         menu.addItem(4, "Add track", d.canAddTrack());
         menu.addItem(5, "Delete track", d.trackCount() > 1);
+        // Drum or string settings (INST-06, INST-05) when the track's synth plays a drum or string preset.
+        const auto& settings = d.tracks[static_cast<std::size_t>(track)].settings;
+        const auto plays = [&settings](Waveform kind) {
+            return settings.instrument == 0 && presets[static_cast<std::size_t>(settings.preset)].waveform == kind;
+        };
+        const bool editable = !settings.frozen();
+        if (plays(Waveform::drum)) {
+            menu.addSeparator();
+            menu.addSubMenu("Drum settings", sound_menu::drumMenu(soundMenuBase, settings.drum, editable), true, nullptr, !settings.drum.isDefault());
+        } else if (plays(Waveform::string)) {
+            menu.addSeparator();
+            const bool bowed = presets[static_cast<std::size_t>(settings.preset)].stringBow != 0;
+            menu.addSubMenu("String settings", sound_menu::stringMenu(soundMenuBase, settings.strings, editable, bowed), true, nullptr, !settings.strings.isDefault());
+        }
         juce::Component::SafePointer<SessionView> safe(this);
         std::function<void(int)> done = [safe, track](int result) {
             if (safe == nullptr) return;
+            if (result >= soundMenuBase && result < soundMenuBase + sound_menu::span) { safe->chooseSoundSetting(track, result); return; }
             if (result == 1) safe->renameTrackAt(track);
             else if (result == 2) safe->executeTrackCommand(command::MoveTrack{track, track - 1});
             else if (result == 3) safe->executeTrackCommand(command::MoveTrack{track, track + 1});
@@ -1161,6 +1177,18 @@ private:
         report(linked ? "Captured linked clips in a new scene." : "Captured the playing clips in a new scene.");
     }
 
+    // A Drum settings or String settings choice from a track's menu, as one Undo step (read against the track as it is now).
+    static constexpr int soundMenuBase = 10000;
+    void chooseSoundSetting(int track, int id) {
+        const auto& d = controller.document();
+        if (track < 0 || track >= d.trackCount()) return;
+        const auto& s = d.tracks[static_cast<std::size_t>(track)].settings;
+        const bool bowed = s.preset >= 0 && s.preset < presetCount && presets[static_cast<std::size_t>(s.preset)].stringBow != 0;
+        if (const auto drum = sound_menu::chooseDrum(soundMenuBase, id, s.drum))
+            executeTrackCommand(command::SetTrackDrum{track, drum->tune, drum->decay, drum->punch, drum->noise, drum->tone});
+        else if (const auto strings = sound_menu::chooseStrings(soundMenuBase, id, s.strings, bowed))
+            executeTrackCommand(command::SetTrackStrings{track, strings->position, strings->brightness, strings->ring, strings->stiffness, strings->pressure, strings->speed});
+    }
     void executeTrackCommand(const command::Command& edit) {
         const auto result = command::CommandEngine(controller).execute(edit);
         if (result.ok && result.changed) structureChanged(true);

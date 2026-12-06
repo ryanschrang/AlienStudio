@@ -504,6 +504,15 @@ bool ProjectController::setTrackSound(int track, int preset, bool drumKit) {
     return true;
 }
 
+bool ProjectController::setTrackSoundSettings(int track, const DrumSettings& drum, const StringSettings& strings) {
+    if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size()) || isTrackFrozen(track)
+        || !drum.valid() || !strings.valid()) return false;
+    auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    settings.drum = drum; settings.strings = strings;
+    engine.tracks[static_cast<std::size_t>(track)].setSound(drum, strings);
+    return true;
+}
+
 bool ProjectController::setTrackSolo(int track, bool soloed) {
     if (busy || track < 0 || track >= doc.trackCount()) return false;
     doc.tracks[static_cast<std::size_t>(track)].settings.solo = soloed;
