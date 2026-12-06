@@ -33,6 +33,14 @@ namespace strings {
 inline constexpr int harmonics = 16;
 inline constexpr double loss = 0.02;        // how much faster each higher harmonic dies: k = 16 dies ~6x faster
 inline constexpr double bowNoise = 0.04;    // the bow's rosin noise, relative to the string's level
+// INST-05 part 5: how far each octave of bow pressure over bow speed tilts the harmonics (harmonic k is scaled by
+// 2^(bowTilt r (k - 1)), r = log2(pressure / speed), clamped to +-3), so a heavier bow sounds brighter and a lighter
+// one darker, keeping the same peak level.
+inline constexpr double bowTilt = 0.08;
+// A bow's pressure, relative to its speed, outside the octave either side of the balance (a real player's playable
+// range) adds noise: per octave past it, `bowCrush` times the rosin noise for a bow pressed too hard (a crushed,
+// scratchy note) and `bowAir` times for one too light (a thin, airy note).
+inline constexpr double bowCrush = 4.0, bowAir = 3.0;
 }
 
 // INST-06: the drum synth (Waveform::drum). Each voice is a one-shot drum: a body (a sine whose pitch falls from
@@ -186,12 +194,18 @@ struct Patch {
     // stiffer than its long bass ones. A note plays with stiffness B 2^(track (note - 60) / 12), up to 0.02: at 1 it
     // doubles every octave above middle C and halves every octave below; 0, the default, keeps B on every note. 0..3.
     double stringStiffnessTrack{0.0};
+    // INST-05 part 5: a bowed string's bow pressure and bow speed (0..1). Speed sets the level (0.5 + speed times; a
+    // bow barely pressed, under 0.25, also fades the note out); pressure over speed tilts the harmonics, brighter for
+    // a heavier bow, and adds noise once it is more than double or under half (see strings::bowTilt). With
+    // `stringBowLive` on and MPE expression on the note, its pressure is the bow pressure and its slide the bow speed
+    // (the middle of the slide is 0.5). 0.5 and 0.5, the defaults, sound exactly as before. Bowed strings only.
+    double stringBowPressure{0.5}, stringBowSpeed{0.5}; int stringBowLive{0};
 };
 namespace mpeslide { inline constexpr int filter = 0, tone = 1, level = 2, targetCount = 3; }
 namespace layerwave { inline constexpr int off = 0, sine = 1, saw = 2, square = 3, count = 4; }
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 49> presets{{
+inline constexpr std::array<Patch, 50> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -253,7 +267,9 @@ inline constexpr std::array<Patch, 49> presets{{
     {Waveform::drum,     0.001,  0.01,  1.00,   0.05,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::rim,     455.0, 0.012, 0.3, 1.0, 0.40, 0.008, 5000.0},  // Drum Rim
     {Waveform::drum,     0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::cowbell, 540.0, 0.300, 0.0, 1.0, 0.00, 0.010, 1400.0},  // Drum Cowbell
     // INST-05 part 4: a piano whose stiffness rises with pitch                                                                                                                                                                                       stiffness track
-    {Waveform::string,   0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.60, 3.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.12, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0004, 1.5}   // Concert Piano
+    {Waveform::string,   0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.60, 3.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.12, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0004, 1.5},  // Concert Piano
+    // INST-05 part 5: an MPE violin; pressure is the bow pressure and slide the bow speed (slide moves no filter)                                                                  floor                     (slide, layer, stiffness)            bow pressure, speed, live
+    {Waveform::string,   0.08,   0.10,  1.00,   0.30,   9000.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.80, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 1, 0.10, 1.0, 0.0, 0.0, 0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 1}   // MPE Bowed Violin
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -267,7 +283,7 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "MPE Breath Pad", "MPE FM Voice", "MPE Bowed Swell", "MPE Press Lead",
     "MPE Morph Pad", "MPE Slide Keys", "MPE Dual Lead", "Layer Wide Saw",
     "String Piano", "Stiff Wire",
-    "Drum Rim", "Drum Cowbell", "Concert Piano"
+    "Drum Rim", "Drum Cowbell", "Concert Piano", "MPE Bowed Violin"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -371,6 +387,9 @@ public:
         p.layerPressure = within(p.layerPressure, -1.0, 1.0, 0.0);
         p.stringStiffness = within(p.stringStiffness, 0.0, 0.02, 0.0);
         p.stringStiffnessTrack = within(p.stringStiffnessTrack, 0.0, 3.0, 0.0);
+        p.stringBowPressure = within(p.stringBowPressure, 0.0, 1.0, 0.5);
+        p.stringBowSpeed = within(p.stringBowSpeed, 0.0, 1.0, 0.5);
+        p.stringBowLive = std::clamp(p.stringBowLive, 0, 1);
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -479,6 +498,13 @@ public:
             chosen->pressureGain = m ? patch.mpeFloor + (1.0 - patch.mpeFloor) * chosen->pressureNow : 1.0;
         }
         chosen->pressureApplied = -1.0;   // the filter takes this note's pressure on its first sample
+        if (patch.waveform == Waveform::string) {   // INST-05 part 5: the bow's starting pressure and speed
+            chosen->bowLive = patch.stringBow != 0 && patch.stringBowLive != 0;
+            chosen->bowBasePressure = patch.stringBowPressure; chosen->bowBaseSpeed = patch.stringBowSpeed;
+            const bool live = chosen->bowLive && channel >= 0 && channel < static_cast<int>(slide.size()) && (mpe || expressive(channel));
+            chosen->bowSpeedNow = live ? 0.5 + 0.5 * slide[static_cast<std::size_t>(channel)] : patch.stringBowSpeed;
+            shapeBow(*chosen, live ? chosen->pressureNow : patch.stringBowPressure, chosen->bowSpeedNow);
+        }
         chosen->envelope.start(patch, sampleRate);
     }
     void noteOff(int note, int channel = 0) noexcept {
@@ -592,6 +618,13 @@ public:
             if (v.waveform == Waveform::modal) value = modalSample(v, increment);   // INST-05
             if (v.waveform == Waveform::additive) value = additiveSample(v, increment);   // INST-04
             if (v.waveform == Waveform::string) {   // INST-05 strings
+                if (v.bowLive) {   // part 5: MPE pressure presses the bow and slide (smoothed) moves it
+                    const double target = voiceMpe ? 0.5 + 0.5 * slideNow : v.bowBaseSpeed;
+                    v.bowSpeedNow += 0.005 * (target - v.bowSpeedNow);
+                    const double pressed = voiceMpe ? v.pressureNow : v.bowBasePressure;
+                    if (std::abs(pressed - v.bowPressureApplied) > 0.002 || std::abs(v.bowSpeedNow - v.bowSpeedApplied) > 0.002)
+                        shapeBow(v, pressed, v.bowSpeedNow);
+                }
                 double level = 0.0;
                 value = stringSample(v, increment, level);
                 if (!v.strBow && level < 1e-4) { v.envelope.finish(); continue; }   // the pluck has died away
@@ -730,47 +763,65 @@ private:
     // INST-05 strings: the sum of the string's harmonics by the same sine recurrence as additiveSample. `level` is the
     // sum of the harmonics' levels, so a plucked voice can stop once its string is still. A bowed string adds its noise,
     // a one-pole low-passed white noise at the string's level.
+    // INST-05 part 5: a bowed string's harmonics are tilted by the bow (bowTilt per harmonic, 1 leaves them as they
+    // are) and rescaled to the same peak, its noise is `bowNoiseLevel` and the whole is scaled by `bowLevel`.
     static double stringSample(auto& v, double increment, double& level) noexcept {
         if (v.strStiff) return stiffStringSample(v, increment, level);
         const double x = 6.283185307179586 * v.phase, twoCos = 2.0 * std::cos(x);
         double previous = 0.0, current = std::sin(x), value = 0.0;
+        const double tilt = v.strBow ? v.bowTilt : 1.0;
+        double gain = 1.0, plain = 0.0, tilted = 0.0;
         level = 0.0;
         for (std::size_t k = 0; k < v.strAmp.size(); ++k) {
-            if (static_cast<double>(k + 1) * increment < 0.45) value += static_cast<double>(v.strAmp[k]) * current;
+            const double a = static_cast<double>(v.strAmp[k]);
+            if (static_cast<double>(k + 1) * increment < 0.45) value += a * gain * current;
+            plain += std::abs(a); tilted += std::abs(a) * gain; gain *= tilt;
             const double next = twoCos * current - previous; previous = current; current = next;
             v.strAmp[k] *= v.strFade[k];
             if (std::abs(v.strAmp[k]) < 1e-20f) v.strAmp[k] = 0.0f;
             level += std::abs(static_cast<double>(v.strAmp[k]));
         }
-        if (v.strBow) {
-            v.drumNoiseState ^= v.drumNoiseState << 13; v.drumNoiseState ^= v.drumNoiseState >> 17; v.drumNoiseState ^= v.drumNoiseState << 5;
-            const double white = static_cast<double>(v.drumNoiseState) / 2147483648.0 - 1.0;
-            v.drumLow += 0.1 * (white - v.drumLow);
-            value += strings::bowNoise * v.drumLow;
-        }
-        return value;
+        return bowed(v, value, tilt, plain, tilted);
+    }
+    // The bow's part of a string sample: the tilt's rescale, the rosin noise and the bow's level. A plucked string
+    // passes through unchanged.
+    static double bowed(auto& v, double value, double tilt, double plain, double tilted) noexcept {
+        if (!v.strBow) return value;
+        if (tilt != 1.0 && tilted > 0.0) value *= plain / tilted;
+        v.drumNoiseState ^= v.drumNoiseState << 13; v.drumNoiseState ^= v.drumNoiseState >> 17; v.drumNoiseState ^= v.drumNoiseState << 5;
+        const double white = static_cast<double>(v.drumNoiseState) / 2147483648.0 - 1.0;
+        v.drumLow += 0.1 * (white - v.drumLow);
+        value += v.bowNoiseLevel * v.drumLow;
+        return value * v.bowLevel;
+    }
+    // INST-05 part 5: the bow's tilt, noise and level for a pressure and speed (0..1). 0.5 and 0.5 give a tilt of
+    // exactly 1, the plain rosin noise and a level of exactly 1, so a bow left at its defaults sounds as before.
+    static void shapeBow(auto& v, double pressure, double speed) noexcept {
+        v.bowPressureApplied = pressure; v.bowSpeedApplied = speed;
+        const double r = std::clamp(std::log2(std::max(pressure, 1e-3) / std::max(speed, 1e-3)), -3.0, 3.0);
+        v.bowTilt = std::exp2(strings::bowTilt * r);
+        v.bowNoiseLevel = strings::bowNoise * (1.0 + strings::bowCrush * std::max(0.0, r - 1.0) + strings::bowAir * std::max(0.0, -r - 1.0));
+        v.bowLevel = (0.5 + speed) * std::min(1.0, 4.0 * pressure);
     }
     // INST-05 part 3: a stiff string's harmonics are not whole multiples of the note, so each keeps its own phase.
     // Each still fades as stringSample's do; those stretched to 0.45 of the rate or past are left out.
     static double stiffStringSample(auto& v, double increment, double& level) noexcept {
         double value = 0.0;
+        const double tilt = v.strBow ? v.bowTilt : 1.0;
+        double gain = 1.0, plain = 0.0, tilted = 0.0;
         level = 0.0;
         for (std::size_t k = 0; k < v.strAmp.size(); ++k) {
+            const double a = static_cast<double>(v.strAmp[k]);
             const double step = increment * static_cast<double>(v.strStretch[k]);
-            if (step < 0.45) value += static_cast<double>(v.strAmp[k]) * std::sin(6.283185307179586 * static_cast<double>(v.strPhase[k]));
+            if (step < 0.45) value += a * gain * std::sin(6.283185307179586 * static_cast<double>(v.strPhase[k]));
+            plain += std::abs(a); tilted += std::abs(a) * gain; gain *= tilt;
             const double next = static_cast<double>(v.strPhase[k]) + std::min(step, 0.45);
             v.strPhase[k] = static_cast<float>(next - std::floor(next));
             v.strAmp[k] *= v.strFade[k];
             if (std::abs(v.strAmp[k]) < 1e-20f) v.strAmp[k] = 0.0f;
             level += std::abs(static_cast<double>(v.strAmp[k]));
         }
-        if (v.strBow) {
-            v.drumNoiseState ^= v.drumNoiseState << 13; v.drumNoiseState ^= v.drumNoiseState >> 17; v.drumNoiseState ^= v.drumNoiseState << 5;
-            const double white = static_cast<double>(v.drumNoiseState) / 2147483648.0 - 1.0;
-            v.drumLow += 0.1 * (white - v.drumLow);
-            value += strings::bowNoise * v.drumLow;
-        }
-        return value;
+        return bowed(v, value, tilt, plain, tilted);
     }
     static double blep(double t, double dt) noexcept {
         if (t < dt) { t /= dt; return t + t - t * t - 1; }
@@ -798,6 +849,11 @@ private:
         std::uint32_t drumNoiseState{1}; int drumKind{}, drumAge{}, drumBurstLength{1};
         std::array<double, 8> addAmp{}; double addFade{1.0};   // INST-04 additive: each harmonic's level now
         std::array<float, strings::harmonics> strAmp{}, strFade{}; bool strBow{};
+        // INST-05 part 5: the bow (see shapeBow), whether MPE plays it, its patch pressure and speed, the smoothed
+        // speed and the pressure and speed the tilt, noise and level were last worked out for.
+        double bowTilt{1.0}, bowNoiseLevel{strings::bowNoise}, bowLevel{1.0}, bowBasePressure{0.5}, bowBaseSpeed{0.5},
+            bowSpeedNow{0.5}, bowPressureApplied{0.5}, bowSpeedApplied{0.5};
+        bool bowLive{};
         std::array<float, strings::harmonics> strStretch{}, strPhase{}; bool strStiff{};   // INST-05 part 3: stiff strings (floats keep the voice small)   // INST-05 strings (noise: drumNoiseState, drumLow)
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
