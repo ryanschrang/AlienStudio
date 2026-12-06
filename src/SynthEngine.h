@@ -39,16 +39,23 @@ inline constexpr double bowNoise = 0.04;    // the bow's rosin noise, relative t
 // `punch` octaves above its tune, or for hats six detuned square waves) and filtered white noise, each fading on its
 // own. The kind picks the pitch sweep's speed, the noise filter (band-pass or high-pass) and, for the clap, three
 // quick bursts before the tail. The noise is seeded from the note, so a hit sounds the same every time.
+// INST-06 part 2: a rim's body is two sines (the classic rim resonators' spread) that fall very fast under a noise
+// click; a cowbell's is two square waves through the band-pass, loud for a moment and then ringing on.
 namespace drum {
-enum Kind { kick, snare, hat, clap, tom, kindCount };
+enum Kind { kick, snare, hat, clap, tom, rim, cowbell, kindCount };   // new kinds go last: presets keep their kinds
 struct Shape { double sweepSeconds; bool highPass; };
 inline constexpr std::array<Shape, kindCount> shapes{{
     {0.040, false},   // kick: a fast fall to the tune; a little band-passed click
     {0.020, true},    // snare: a short body drop under bright noise
     {0.020, true},    // hat: metal and noise above the filter
     {0.020, false},   // clap: band-passed noise bursts
-    {0.060, false}    // tom: a slower fall
+    {0.060, false},   // tom: a slower fall
+    {0.003, true},    // rim: an almost instant fall under a high-passed click
+    {0.015, false}    // cowbell: sweepSeconds is how fast its first loud moment drops to the ringing tail
 }};
+inline constexpr double rimRatio = 3.664;       // the rim's second sine to its tune (about 1667 Hz over 455 Hz)
+inline constexpr double cowbellRatio = 1.4815;  // the cowbell's second square to its tune (about 800 Hz over 540 Hz)
+inline constexpr double cowbellTail = 0.4;      // the cowbell's ringing level after its first loud moment
 // Ratios of the six hat oscillators to the tune (a classic analogue cymbal's spread of square waves).
 inline constexpr std::array<double, 6> metal{{1.0, 1.4826, 1.8003, 2.5460, 2.6302, 3.8967}};
 inline constexpr double burstSeconds = 0.010;   // the clap's three bursts start 10 ms apart
@@ -180,7 +187,7 @@ namespace mpeslide { inline constexpr int filter = 0, tone = 1, level = 2, targe
 namespace layerwave { inline constexpr int off = 0, sine = 1, saw = 2, square = 3, count = 4; }
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 46> presets{{
+inline constexpr std::array<Patch, 48> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -237,7 +244,10 @@ inline constexpr std::array<Patch, 46> presets{{
     {Waveform::saw,      0.01,   0.40,  0.80,   0.50,   5000.0,  1.0, 0.0, 1.0,  0.0,  0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 2, 0.0, 14.0, 0.5, 0.0},  // Layer Wide Saw
     // INST-05 part 3: stiff strings  attack decay sustain release cutoff  (FM .. additive unused)                                                        hard  ring                                                                       bow position (MPE, slide, layer defaults)           stiffness
     {Waveform::string,   0.001,  0.01,  1.00,   0.25,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.55, 3.5, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.12, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0004},  // String Piano
-    {Waveform::string,   0.001,  0.01,  1.00,   0.60,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.80, 2.5, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.23, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.006}   // Stiff Wire
+    {Waveform::string,   0.001,  0.01,  1.00,   0.60,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.80, 2.5, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.23, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.006},  // Stiff Wire
+    // INST-06 part 2 drum attack  decay  sustain release cutoff   (FM, wavetable and modal unused)              kind          tune   decay  punch body noise nDecay color
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.05,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::rim,     455.0, 0.012, 0.3, 1.0, 0.40, 0.008, 5000.0},  // Drum Rim
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::cowbell, 540.0, 0.300, 0.0, 1.0, 0.00, 0.010, 1400.0}   // Drum Cowbell
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -250,7 +260,8 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "Nylon Guitar", "Harp", "Plucked Bass", "Bowed Cello",
     "MPE Breath Pad", "MPE FM Voice", "MPE Bowed Swell", "MPE Press Lead",
     "MPE Morph Pad", "MPE Slide Keys", "MPE Dual Lead", "Layer Wide Saw",
-    "String Piano", "Stiff Wire"
+    "String Piano", "Stiff Wire",
+    "Drum Rim", "Drum Cowbell"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -407,7 +418,7 @@ public:
             chosen->drumKind = patch.drumKind;
             chosen->drumScale = patch.drumTune / middle;   // body cycles per note cycle, so bends and tuning follow
             chosen->drumBody = patch.drumBody; chosen->drumNoise = patch.drumNoise;
-            chosen->drumBodyAmp = 1.0; chosen->drumNoiseAmp = 1.0;
+            chosen->drumBodyAmp = 1.0; chosen->drumNoiseAmp = 1.0; chosen->drumStrike = 1.0;
             chosen->drumBodyFade = std::exp(-1.0 / (patch.drumDecay * sampleRate));
             chosen->drumNoiseFade = std::exp(-1.0 / (patch.drumNoiseDecay * sampleRate));
             chosen->drumSweep = patch.drumPunch * (0.6 + 0.4 * static_cast<double>(chosen->velocity));
@@ -654,7 +665,18 @@ private:
         const auto& shape = drum::shapes[static_cast<std::size_t>(v.drumKind)];
         const double bodyIncrement = std::min(0.45, increment * v.drumScale * std::exp2(v.drumSweep));
         double body = 0.0;
-        if (v.drumKind == drum::hat) {
+        const bool throughFilter = v.drumKind == drum::hat || v.drumKind == drum::cowbell;   // metal bodies are filtered
+        if (v.drumKind == drum::rim || v.drumKind == drum::cowbell) {   // INST-06 part 2: two oscillators
+            const bool rim = v.drumKind == drum::rim;
+            const double first = v.drumPhase, second = v.drumMetal[0];
+            body = rim ? 0.6 * std::sin(6.283185307179586 * first) + 0.4 * std::sin(6.283185307179586 * second)
+                       : 0.5 * ((first < 0.5 ? 1.0 : -1.0) + (second < 0.5 ? 1.0 : -1.0))
+                             * (drum::cowbellTail + (1.0 - drum::cowbellTail) * v.drumStrike);
+            v.drumPhase += bodyIncrement; v.drumPhase -= std::floor(v.drumPhase);
+            v.drumMetal[0] += std::min(0.45, bodyIncrement * (rim ? drum::rimRatio : drum::cowbellRatio));
+            v.drumMetal[0] -= std::floor(v.drumMetal[0]);
+            v.drumStrike *= v.drumSweepFade;
+        } else if (v.drumKind == drum::hat) {
             for (std::size_t i = 0; i < drum::metal.size(); ++i) {
                 body += v.drumMetal[i] < 0.5 ? 1.0 : -1.0;
                 v.drumMetal[i] += std::min(0.45, bodyIncrement * drum::metal[i]); v.drumMetal[i] -= std::floor(v.drumMetal[i]);
@@ -669,15 +691,15 @@ private:
         double noiseLevel = v.drumNoiseAmp;
         if (v.drumKind == drum::clap && v.drumAge < drum::bursts * v.drumBurstLength)   // three quick bursts first
             noiseLevel = std::exp(-static_cast<double>(v.drumAge % v.drumBurstLength) / (0.3 * v.drumBurstLength));
-        // The hat's metal goes through the filter with its noise; other bodies stay clean.
-        const double input = white * noiseLevel * v.drumNoise + (v.drumKind == drum::hat ? body * v.drumBodyAmp * v.drumBody : 0.0);
+        // The hat's and cowbell's metal goes through the filter with the noise; other bodies stay clean.
+        const double input = white * noiseLevel * v.drumNoise + (throughFilter ? body * v.drumBodyAmp * v.drumBody : 0.0);
         v.drumLow += v.drumFilterF * v.drumBand;
         const double high = input - v.drumLow - v.drumBand;
         v.drumBand += v.drumFilterF * high;
         if (std::abs(v.drumBand) < 1e-20) v.drumBand = 0.0;
         if (std::abs(v.drumLow) < 1e-20) v.drumLow = 0.0;
         double value = shape.highPass ? high : v.drumBand * 2.0;
-        if (v.drumKind != drum::hat) value += body * v.drumBodyAmp * v.drumBody;
+        if (!throughFilter) value += body * v.drumBodyAmp * v.drumBody;
         v.drumBodyAmp *= v.drumBodyFade; v.drumSweep *= v.drumSweepFade;
         if (v.drumKind != drum::clap || v.drumAge >= drum::bursts * v.drumBurstLength) v.drumNoiseAmp *= v.drumNoiseFade;
         ++v.drumAge;
@@ -762,7 +784,8 @@ private:
         // INST-06: the drum's body and noise levels and fades, the sweep, the filter, the hat's six phases and the age.
         double drumScale{1.0}, drumPhase{}, drumBody{}, drumNoise{}, drumBodyAmp{}, drumNoiseAmp{}, drumBodyFade{}, drumNoiseFade{},
             drumSweep{}, drumSweepFade{}, drumFilterF{}, drumLow{}, drumBand{};
-        std::array<double, 6> drumMetal{};
+        std::array<double, 6> drumMetal{};   // the hat's six phases; the rim's and cowbell's second oscillator uses [0]
+        double drumStrike{};                  // INST-06 part 2: the cowbell's first loud moment, falling to its tail
         std::uint32_t drumNoiseState{1}; int drumKind{}, drumAge{}, drumBurstLength{1};
         std::array<double, 8> addAmp{}; double addFade{1.0};   // INST-04 additive: each harmonic's level now
         std::array<float, strings::harmonics> strAmp{}, strFade{}; bool strBow{};

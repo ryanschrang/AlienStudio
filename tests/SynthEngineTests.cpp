@@ -299,7 +299,43 @@ static void drumTests() {
     Patch wild{Waveform::drum, 0.001, 0.01, 1.0, 0.05, 20000.0};
     wild.drumKind = 42; wild.drumTune = std::numeric_limits<double>::quiet_NaN(); wild.drumDecay = -1; wild.drumPunch = 99; wild.drumColor = 1e9;
     clamp.setPatch(wild); clamp.noteOn(60, 1.0f); render(clamp, 4800);
-    for (int preset = 22; preset < 28; ++preset) {
+    // INST-06 part 2: rim and cowbell, added after every earlier preset, which keep their places.
+    constexpr int rim = 46, cowbell = 47;
+    require(presetCount >= 48 && std::string(presetNames[rim]) == "Drum Rim" && std::string(presetNames[cowbell]) == "Drum Cowbell"
+            && presets[rim].drumKind == drum::rim && presets[cowbell].drumKind == drum::cowbell && std::string(presetNames[45]) == "Stiff Wire",
+            "the rim and cowbell presets come last");
+    require(rms(hit(rim, 60, 1.0f, 0.06, 0.1)) < 0.02 * rms(hit(rim, 60, 1.0f, 0.0, 0.01)), "a rim shot is over in a few tens of milliseconds");
+    require(crossings(hit(rim, 60, 1.0f, 0.004, 0.02)) > 500, "a rim shot is brighter than its 455 Hz tune (its second sine and click)");
+    // Energy at one frequency (Goertzel): pitch for bodies whose zero crossings are not a clean pitch.
+    const auto power = [&](const std::vector<float>& x, double hz) {
+        const double w = 2.0 * std::cos(6.283185307179586 * hz / rate);
+        double a = 0.0, b = 0.0;
+        for (const float v : x) { const double c = v + w * a - b; b = a; a = c; }
+        return a * a + b * b - w * a * b;
+    };
+    {   // The click is noise at a fixed colour; the body under it (455 and about 1667 Hz at note 60) follows the note.
+        Patch body = presets[rim]; body.drumNoise = 0.0; body.drumPunch = 0.0;
+        const auto bodyHit = [&](int note) { SynthEngine synth; synth.prepare(rate); synth.setPatch(body); synth.noteOn(note, 1.0f); return render(synth, 960); };
+        const auto low = bodyHit(60), high = bodyHit(72);
+        require(power(low, 455.0) > 4.0 * power(low, 910.0) && power(high, 910.0) > 4.0 * power(high, 455.0), "the rim's body follows the note");
+    }
+    {
+        const double first = rms(hit(cowbell, 60, 1.0f, 0.0, 0.005)), later = rms(hit(cowbell, 60, 1.0f, 0.05, 0.055));
+        const double tail = rms(hit(cowbell, 60, 1.0f, 0.3, 0.305));
+        require(first > 1.8 * later, "a cowbell is loud for a moment");
+        require(tail > 0.25 * later && tail < 0.5 * later, "and then rings on, falling over its decay");
+        const auto low = hit(cowbell, 60, 1.0f, 0.05, 0.25), high = hit(cowbell, 72, 1.0f, 0.05, 0.25);   // 540 and 800 Hz at note 60
+        require(power(low, 540.0) > 4.0 * power(low, 1080.0) && power(high, 1080.0) > 4.0 * power(high, 540.0), "the cowbell follows the note");
+        require(hit(cowbell, 64, 0.7f, 0.0, 0.1) == hit(cowbell, 64, 0.7f, 0.0, 0.1) && hit(rim, 64, 0.7f, 0.0, 0.05) == hit(rim, 64, 0.7f, 0.0, 0.05),
+                "rim and cowbell hits sound the same every time");
+        for (const int preset : {rim, cowbell}) {
+            SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]); synth.noteOn(60, 1.0f);
+            render(synth, static_cast<int>(3.5 * rate));
+            require(synth.activeVoices() == 0, "a finished rim or cowbell hit frees its voice while the note is held");
+        }
+    }
+    constexpr std::array<int, 8> drumPresets{{22, 23, 24, 25, 26, 27, rim, cowbell}};
+    for (const int preset : drumPresets) {
         SynthEngine synth; synth.prepare(rate); synth.setPatch(presets[static_cast<std::size_t>(preset)]);
         const auto before = allocations;
         synth.noteOn(36, 0.8f); synth.noteOn(60, 1.0f); synth.noteOn(84, 1.0f); synth.noteOn(127, 1.0f);
