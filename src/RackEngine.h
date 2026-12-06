@@ -367,6 +367,10 @@ private:
         std::int64_t expressionAge{}, expressionLength{1};
         int midiChannel{1};          // MIDI-08 part 7: a plug-in note's MIDI channel, and the expression it last sent
         MidiExpression sent{};
+        // MIDI-08 part 8: a sampled note's expression: its unbent rate, the level its pressure gives it, and the
+        // low-pass its slide closes (coefficient 1: open; the filter's state follows the sound while open).
+        double baseRate{};
+        float pressureGain{1.0f}, slideCoefficient{1.0f}, slideL{}, slideR{};
         // Granular playback (T2-01): grains in flight, read from around `grainCentre` (source frames).
         struct Grain { double position{}; int age{}, length{}; bool on{}; };
         static constexpr int maxGrains = 12;
@@ -377,10 +381,16 @@ private:
         float grainGain{1.0f};
         // Resynthesis (T2-01): a sine per partial, each a unit phasor turned by its own step every sample.
         static constexpr int maxPartials = Resynthesis::maxPartials;
+        static_assert(maxPartials <= 32, "partialMuted holds one bit per partial");
         bool resynth{false};
         int partialCount{}, partialTick{};
         float partialRamp{};
         std::array<float, maxPartials> partialLevel{}, phaseX{}, phaseY{}, turnX{}, turnY{};
+        // MIDI-08 part 8: each partial's harmonic number, the fundamental (Hz) and bend they were turned for, and the
+        // partials a bend has pushed to 0.45 of the output rate or above (left out until it comes back down).
+        std::array<std::uint8_t, maxPartials> partialHarmonic{};
+        std::uint32_t partialMuted{};
+        double partialFundamental{}, partialBend{1.0};
     };
 
     // MIDI-08 part 7: a MIDI channel (2..16) no note of rack channel `index` is playing on, or 1 when all are taken.
@@ -436,7 +446,7 @@ private:
             if (v.synthPreset >= 0) v.bus = busFor(snap.channels[c].output, tracksInUse);
             const float position = std::clamp(pan[c] + v.stepPan, -1.0f, 1.0f);
             const float angle = (position + 1.0f) * 0.78539816339744830962f; // 0 .. pi/2
-            const float amplitude = v.velocity * gain[c];
+            const float amplitude = v.velocity * gain[c] * v.pressureGain;
             // Gains glide to their new values across the next 16 samples, so a
             // fader or pan move never steps.
             v.dl = (std::cos(angle) * amplitude - v.gl) * (1.0f / controlInterval);
@@ -692,18 +702,23 @@ private:
             } else if (const auto& rs = channel.resynthesis; rs.on && rs.measured()) {
                 // The measured harmonics, from the note's pitch; any at or above 0.45 of the output rate are left out.
                 chosen->resynth = true;
-                const double fundamental = static_cast<double>(rs.fundamental()) * pitchRatio(root, semitones);
+                chosen->partialFundamental = static_cast<double>(rs.fundamental()) * pitchRatio(root, semitones);
                 for (int k = 0; k < Resynthesis::maxPartials; ++k) {
-                    const double frequency = fundamental * (k + 1);
-                    if (frequency >= 0.45 * sampleRate) break;
                     const float level = rs.partial(k);
                     if (level <= 0.0f) continue;
                     const auto n = static_cast<std::size_t>(chosen->partialCount++);
-                    const double step = 6.283185307179586 * frequency / sampleRate;
                     chosen->partialLevel[n] = level;
+                    chosen->partialHarmonic[n] = static_cast<std::uint8_t>(k + 1);
                     chosen->phaseX[n] = 1.0f; chosen->phaseY[n] = 0.0f;
-                    chosen->turnX[n] = static_cast<float>(std::cos(step)); chosen->turnY[n] = static_cast<float>(std::sin(step));
                 }
+                turnPartials(*chosen, 1.0);
+            }
+            if (expression != nullptr && expression->present) {
+                // MIDI-08 part 8: a sampled note follows its curve too; renderSample moves along it over its length.
+                chosen->expressive = true; chosen->expression = *expression;
+                chosen->expressionLength = std::max<std::int64_t>(1, length);
+                chosen->baseRate = chosen->rate;
+                applySampleExpression(*chosen, expression->at(0.0));
             }
         }
         chosen->velocity = velocity; chosen->stepPan = stepPan;
@@ -713,9 +728,38 @@ private:
         chosen->age = ++ageCounter; chosen->active = true; chosen->preview = preview;
         const float position = std::clamp(pan[c] + stepPan, -1.0f, 1.0f);
         const float angle = (position + 1.0f) * 0.78539816339744830962f;
-        chosen->gl = std::cos(angle) * velocity * gain[c];
-        chosen->gr = std::sin(angle) * velocity * gain[c];
+        chosen->gl = std::cos(angle) * velocity * gain[c] * chosen->pressureGain;
+        chosen->gr = std::sin(angle) * velocity * gain[c] * chosen->pressureGain;
         return chosen;
+    }
+
+    // MIDI-08 part 8: how a sampled note (plain, sliced, zoned, granular or resynthesized) answers its expression.
+    // Bend moves its pitch over 48 semitones either way; pressure its level from samplePressureFloor at none to full
+    // at full (a neutral note, at full pressure, plays exactly as a plain one); slide below the middle closes a
+    // one-pole low-pass from 20 kHz down to about 160 Hz, and the middle and above leave the sample open.
+    static constexpr float samplePressureFloor = 0.3f;
+    void applySampleExpression(Voice& v, const NoteExpression::Value& e) noexcept {
+        const double ratio = e.bendSemitones == 0.0 ? 1.0 : std::exp2(e.bendSemitones / 12.0);
+        v.rate = v.baseRate * ratio;
+        const auto pressure = static_cast<float>(std::clamp(e.pressure, 0.0, 1.0));
+        v.pressureGain = pressure >= 1.0f ? 1.0f : samplePressureFloor + (1.0f - samplePressureFloor) * pressure;
+        if (e.slide < 0.0) {
+            const double cutoff = 20000.0 * std::exp2(7.0 * std::max(-1.0, e.slide));
+            v.slideCoefficient = static_cast<float>(std::min(1.0, 1.0 - std::exp(-6.283185307179586 * cutoff / sampleRate)));
+        } else v.slideCoefficient = 1.0f;
+        if (v.resynth && ratio != v.partialBend) turnPartials(v, ratio);
+    }
+    // Each partial's step for a bend of `ratio`; a partial at or above 0.45 of the output rate is left out.
+    void turnPartials(Voice& v, double ratio) noexcept {
+        v.partialBend = ratio;
+        v.partialMuted = 0;
+        for (int k = 0; k < v.partialCount; ++k) {
+            const auto n = static_cast<std::size_t>(k);
+            const double frequency = v.partialFundamental * ratio * v.partialHarmonic[n];
+            if (frequency >= 0.45 * sampleRate) { v.partialMuted |= 1u << k; continue; }
+            const double step = 6.283185307179586 * frequency / sampleRate;
+            v.turnX[n] = static_cast<float>(std::cos(step)); v.turnY[n] = static_cast<float>(std::sin(step));
+        }
     }
 
     static float hermite(const float* x, std::size_t frames, std::size_t i, float f) noexcept {
@@ -750,6 +794,11 @@ private:
                 if (v.synthPreset >= 0) synthFor(v).noteOff(v.note);
                 else v.releasing = true;
             }
+            if (v.expressive && v.synthPreset < 0) {   // MIDI-08 part 8: a sampled note's curve, every control interval
+                if (v.expressionAge % controlInterval == 0)
+                    applySampleExpression(v, v.expression.at(static_cast<double>(v.expressionAge) / static_cast<double>(v.expressionLength)));
+                ++v.expressionAge;
+            }
             float l = 0, r = 0;
             if (v.synthPreset >= 0) {
                 auto& synth = synthFor(v);
@@ -765,6 +814,7 @@ private:
             } else if (v.resynth) {
                 float sum = 0.0f;
                 for (int k = 0; k < v.partialCount; ++k) {
+                    if ((v.partialMuted >> k) & 1u) continue;
                     const auto n = static_cast<std::size_t>(k);
                     const float x = v.phaseX[n], y = v.phaseY[n];
                     v.phaseX[n] = x * v.turnX[n] - y * v.turnY[n];
@@ -823,6 +873,10 @@ private:
                     const float* rightPcm = pcm.right.data() + offset;
                     r = f == 0.0f ? rightPcm[i] : hermite(rightPcm, clip.frames, i, f);
                 } else r = l;
+            }
+            if (v.synthPreset < 0) {   // MIDI-08 part 8: the slide low-pass, its state following the sound while open
+                if (v.slideCoefficient < 1.0f) { v.slideL += (l - v.slideL) * v.slideCoefficient; v.slideR += (r - v.slideR) * v.slideCoefficient; l = v.slideL; r = v.slideR; }
+                else { v.slideL = l; v.slideR = r; }
             }
             float fade = 1.0f;
             if (v.releasing) {
