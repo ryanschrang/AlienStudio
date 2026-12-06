@@ -1,5 +1,7 @@
 #include "ProjectController.h"
 #include "AudioFileWrite.h"
+#include <algorithm>
+#include <utility>
 
 // Out-of-line members of ProjectController (moved from ProjectController.h so they compile once instead of in
 // every file that includes the header).
@@ -137,6 +139,92 @@ juce::File ProjectController::recoveredOriginalFile() {
         if (path.isNotEmpty() && juce::File::isAbsolutePath(path)) return juce::File(path);
     }
     return {};
+}
+
+bool ProjectController::keepsVersionHistory() {
+    const auto settings = juce::JSON::parse(versionSettingsFile().loadFileAsString());
+    return settings.getDynamicObject() != nullptr && static_cast<bool>(settings.getProperty("keepVersions", false));
+}
+
+bool ProjectController::setKeepVersionHistory(bool keep) {
+    auto settings = std::make_unique<juce::DynamicObject>();
+    settings->setProperty("keepVersions", keep);
+    const auto file = versionSettingsFile();
+    return file.getParentDirectory().createDirectory().wasOk()
+        && file.replaceWithText(juce::JSON::toString(juce::var(settings.release())));
+}
+
+juce::File ProjectController::versionDirectory(const juce::File& project) {
+    return project.getParentDirectory().getChildFile(project.getFileNameWithoutExtension() + " versions");
+}
+
+namespace {
+// A kept version is named "<Name> yyyy-mm-dd hh-mm-ss[ (n)].alienstudio"; its order is the time, then n.
+std::optional<std::pair<juce::String, int>> versionKey(const juce::File& project, const juce::File& version) {
+    const auto prefix = project.getFileNameWithoutExtension() + " ";
+    const auto name = version.getFileNameWithoutExtension();
+    if (!version.hasFileExtension("alienstudio") || !name.startsWith(prefix)) return std::nullopt;
+    const auto rest = name.substring(prefix.length());
+    const auto stamp = rest.substring(0, 19);
+    if (stamp.length() != 19 || !stamp.containsOnly("0123456789- ")) return std::nullopt;
+    const auto suffix = rest.substring(19);
+    if (suffix.isEmpty()) return std::make_pair(stamp, 1);
+    if (!suffix.startsWith(" (") || !suffix.endsWith(")")) return std::nullopt;
+    const auto count = suffix.substring(2, suffix.length() - 1);
+    if (count.isEmpty() || !count.containsOnly("0123456789") || count.length() > 4) return std::nullopt;
+    return std::make_pair(stamp, count.getIntValue());
+}
+}
+
+std::vector<juce::File> ProjectController::projectVersions(const juce::File& project) {
+    std::vector<std::pair<std::pair<juce::String, int>, juce::File>> found;
+    if (project == juce::File{}) return {};
+    for (const auto& entry : juce::RangedDirectoryIterator(versionDirectory(project), false, "*.alienstudio", juce::File::findFiles))
+        if (const auto key = versionKey(project, entry.getFile())) found.emplace_back(*key, entry.getFile());
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
+        return a.first.first != b.first.first ? a.first.first > b.first.first : a.first.second > b.first.second;
+    });
+    std::vector<juce::File> versions;
+    for (auto& [key, file] : found) versions.push_back(file);
+    return versions;
+}
+
+juce::String ProjectController::versionLabel(const juce::File& version) {
+    const auto name = version.getFileNameWithoutExtension();
+    const int at = name.length() - 19 - (name.endsWithChar(')') ? name.length() - name.lastIndexOf(" (") : 0);
+    if (at < 0) return name;
+    const auto stamp = name.substring(at, at + 19);
+    auto label = stamp.substring(0, 11) + stamp.substring(11).replaceCharacter('-', ':');
+    if (name.endsWithChar(')')) label << name.substring(at + 19);
+    return label;
+}
+
+bool ProjectController::keepProjectVersion(const juce::File& project, const SessionProjectData& data, juce::String& error) {
+    const auto folder = versionDirectory(project);
+    if (!folder.createDirectory().wasOk()) { error = "could not create " + folder.getFileName(); return false; }
+    const auto previous = projectVersions(project);
+    const auto stamp = project.getFileNameWithoutExtension() + " " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S");
+    // Within one second the newest so far has the highest number; pruning frees lower ones, which must not be reused.
+    int n = 1;
+    if (!previous.empty())
+        if (const auto key = versionKey(project, previous.front()); key && project.getFileNameWithoutExtension() + " " + key->first == stamp) n = key->second + 1;
+    const auto named = [&] { return folder.getChildFile(n == 1 ? stamp + ".alienstudio" : stamp + " (" + juce::String(n) + ").alienstudio"); };
+    auto version = named();
+    while (version.exists() && n < 10000) { ++n; version = named(); }
+    if (version.exists()) { error = "too many versions in one second"; return false; }
+    SessionProjectData written;
+    if (!writeSessionProjectFile(version, data, false, written, error)) { version.deleteFile(); return false; }
+    // Saving again without a change keeps no second copy.
+    if (!previous.empty() && previous.front().loadFileAsString() == version.loadFileAsString()) version.deleteFile();
+    const auto kept = projectVersions(project);
+    for (std::size_t i = maxProjectVersions; i < kept.size(); ++i) kept[i].deleteFile();
+    return true;
+}
+
+void ProjectController::openVersion(const juce::File& version) {
+    if (busy || projectFile == juce::File{} || !version.existsAsFile()) return;
+    openingVersionOf = projectFile;
+    openProject(version, false);
 }
 
 void ProjectController::deleteRecoveryFiles() {
@@ -1367,14 +1455,17 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
     history.breakCoalescing();
     const auto savingId = history.currentId();
     const auto target = file.hasFileExtension("alienstudio") ? file : file.withFileExtension("alienstudio");
+    const bool keepVersion = !portable && keepsVersionHistory();
     setBusy(true);
     status(portable ? ui8("Collecting audio\xe2\x80\xa6") : ui8("Saving project\xe2\x80\xa6"), {});
     std::weak_ptr<int> token = alive;
-    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, target, project, portable, savingId, done] {
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, target, project, portable, keepVersion, savingId, done] {
         auto saved = std::make_shared<SessionProjectData>();
-        juce::String error;
+        juce::String error, versionError;
         const bool success = writeSessionProjectFile(target, project, portable, *saved, error);
-        juce::MessageManager::callAsync([this, token, target, success, saved, project, error, savingId, done] {
+        // CLOUD-01: a version that cannot be kept is reported, but the save itself stands.
+        if (success && keepVersion) keepProjectVersion(target, project, versionError);
+        juce::MessageManager::callAsync([this, token, target, success, saved, project, error, versionError, savingId, done] {
             if (token.lock() == nullptr) return;
             setBusy(false);
             if (!success) { status("Save failed: " + error, error); if (done) done(false); return; }
@@ -1417,7 +1508,9 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
             projectFile = target;
             savedId = savingId;
             if (!isDirty()) discardRecovery();
-            status("Saved " + target.getFileName(), target.getFullPathName());
+            if (versionError.isNotEmpty())
+                status("Saved " + target.getFileName() + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 could not keep a version: ")) + versionError, target.getFullPathName());
+            else status("Saved " + target.getFileName(), target.getFullPathName());
             historyChanged();
             if (done) done(true);
         });
@@ -2641,6 +2734,8 @@ ProjectController::LoadResult ProjectController::loadProjectFile(const juce::Fil
 
 void ProjectController::finishLoad(const juce::File& file, const LoadResult& result, bool recovered) {
     setBusy(false);
+    const auto versionOf = std::exchange(openingVersionOf, juce::File{});
+    const bool asVersion = versionOf != juce::File{} && !recovered;
     if (result.error.isNotEmpty()) { status("Open failed: " + result.error, result.error); return; }
     releaseReplacedAudio();   // what earlier opens replaced, if the engine has let go of it
     if (result.decodedBytes > maxSessionAudioBytes - retainedBytes) {
@@ -2705,14 +2800,14 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
     for (const auto& [path, clip] : result.rackClips) { rackAudio[path] = clip; retained.push_back(clip); }
     retainedBytes += result.decodedBytes;
     doc = std::move(loaded);
-    projectFile = recovered ? recoveringFrom : file;
+    projectFile = recovered ? recoveringFrom : asVersion ? versionOf : file;
     pushDocumentToEngine();
     runtimeDirty = false;
     history.reset(doc);
     // The replaced project's audio, and the rack samples only it used (D14), freed once the engine lets go of them.
     awaitAudioRelease(setAsideRetainedAudio(forgetUnusedRackAudio()));
     // A recovered session has never been saved by the user.
-    savedId = recovered ? 0 : history.currentId();
+    savedId = recovered || asVersion ? 0 : history.currentId();   // nor has a version opened in the project's place
     autosavedId = 0;
     if (!recovered) discardRecovery();
     if (onDocumentReplaced) onDocumentReplaced();
@@ -2723,6 +2818,8 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
     const auto offlineDetail = describeOffline(result.missing);
     if (recovered) status("Recovered unsaved work" + (projectFile != juce::File{} ? " for " + projectFile.getFileName() : juce::String{})
                           + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, offlineDetail);
+    else if (asVersion) status("Opened the version of " + projectFile.getFileName() + " from " + versionLabel(file)
+                               + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
     else status("Opened " + file.getFileName() + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
 }
 

@@ -183,6 +183,24 @@ public:
     // The project the autosave belonged to, if it had been saved before.
     static juce::File recoveredOriginalFile();
 
+    // CLOUD-01 local version history (opt-in, off by default) ------------
+    // When on, each successful save also keeps a copy in a "<Name> versions" folder next to the project
+    // (the newest 20; a save identical to the newest version adds none). Keeping a version can fail
+    // without failing the save. The choice is an app setting, kept beside the autosave.
+    static constexpr int maxProjectVersions = 20;
+    static juce::File versionSettingsFile() { return recoveryDirectory().getChildFile("VersionHistory.json"); }
+    static bool keepsVersionHistory();
+    static bool setKeepVersionHistory(bool keep);
+    static juce::File versionDirectory(const juce::File& project);
+    // The project's kept versions, newest first.
+    static std::vector<juce::File> projectVersions(const juce::File& project);
+    // When a version was saved, as the person reads it ("2026-12-06 14:03:22").
+    static juce::String versionLabel(const juce::File& version);
+    // Keep `data` as the newest version of `project` and prune the oldest. Any thread; touches only files.
+    static bool keepProjectVersion(const juce::File& project, const SessionProjectData& data, juce::String& error);
+    // Open a kept version of the open project in its place, unsaved: saving writes it over the project.
+    void openVersion(const juce::File& version);
+
     static void deleteRecoveryFiles();
 
     // Serialise cleanup with an in-flight writer. A queued writer and its UI
@@ -970,6 +988,7 @@ private:
     std::mutex recoveryMutex;
     std::atomic<std::uint64_t> recoveryGeneration{};
     juce::File recoveringFrom;
+    juce::File openingVersionOf;   // the project whose kept version is opening (CLOUD-01)
     std::shared_ptr<int> alive = std::make_shared<int>(0);
     // Scene follow actions: the scene launch waiting to start (by scene identity; 0 a stop), the scene being timed
     // from where the engine says it started, and the engine's count of scene starts last seen.
