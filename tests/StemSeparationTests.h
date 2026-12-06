@@ -1,0 +1,113 @@
+#pragma once
+#include "StemSeparation.h"
+#include "StemModelManifest.h"
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+
+inline void requireStem(bool condition, const char* message) {
+    if (!condition) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
+}
+
+inline void stemSeparationTests() {
+    using namespace alien::stem_separation;
+    constexpr std::size_t frames = 11, window = 8, overlap = 2;
+    std::array<std::array<std::vector<float>, 2>, stemCount> rendered;
+    const auto read = [](std::size_t start, std::size_t valid, StereoBuffer& audio) {
+        for (std::size_t i = 0; i < valid; ++i) {
+            audio[0][i] = static_cast<float>(start + i) * 0.1f;
+            audio[1][i] = -audio[0][i];
+        }
+        return true;
+    };
+    const auto identity = [](const StereoBuffer& input, StemBuffer& stems) {
+        for (auto& stem : stems)
+            for (std::size_t channel = 0; channel < 2; ++channel)
+                std::copy(input[channel].begin(), input[channel].end(), stem[channel].begin());
+        return true;
+    };
+    const auto write = [&](Stem stem, std::size_t start, StereoView audio) {
+        const auto index = static_cast<std::size_t>(stem);
+        requireStem(start == rendered[index][0].size() && start == rendered[index][1].size(), "stem chunks arrive in order");
+        rendered[index][0].insert(rendered[index][0].end(), audio.left, audio.left + audio.frames);
+        rendered[index][1].insert(rendered[index][1].end(), audio.right, audio.right + audio.frames);
+        return true;
+    };
+    const auto result = process(frames, window, overlap, read, identity, write);
+    requireStem(result && result.framesWritten == frames, "stem pipeline streams every source frame");
+    for (std::size_t stem = 0; stem < stemCount; ++stem) {
+        requireStem(rendered[stem][0].size() == frames && rendered[stem][1].size() == frames, "each stem has the exact source length");
+        for (std::size_t i = 0; i < frames; ++i) {
+            const float expected = static_cast<float>(i) * 0.1f;
+            requireStem(std::abs(rendered[stem][0][i] - expected) < 1e-6f
+                        && std::abs(rendered[stem][1][i] + expected) < 1e-6f,
+                    "overlap-add preserves identity audio and its tail");
+        }
+    }
+
+    // The final window may contain fewer frames than the overlap. Its edge still has normalized weight.
+    std::array<std::array<std::vector<float>, 2>, stemCount> shortTail;
+    const auto shortWrite = [&](Stem stem, std::size_t start, StereoView audio) {
+        const auto index = static_cast<std::size_t>(stem);
+        requireStem(start == shortTail[index][0].size(), "short-tail chunks stay ordered");
+        shortTail[index][0].insert(shortTail[index][0].end(), audio.left, audio.left + audio.frames);
+        shortTail[index][1].insert(shortTail[index][1].end(), audio.right, audio.right + audio.frames);
+        return true;
+    };
+    const auto shortResult = process(7, window, overlap, read, identity, shortWrite);
+    requireStem(shortResult && shortResult.framesWritten == 7, "a final partial window writes its exact frame count");
+    for (std::size_t stem = 0; stem < stemCount; ++stem)
+        for (std::size_t i = 0; i < 7; ++i)
+            requireStem(std::abs(shortTail[stem][0][i] - static_cast<float>(i) * 0.1f) < 1e-6f,
+                        "a final tail shorter than the overlap remains normalized");
+
+    int inferences = 0;
+    const auto cancel = [&] { return inferences > 0; };
+    const auto countInfer = [&](const StereoBuffer& input, StemBuffer& stems) {
+        ++inferences;
+        return identity(input, stems);
+    };
+    const auto cancelled = process(frames, window, overlap, read, countInfer,
+                                   [](Stem, std::size_t, StereoView) { return true; }, cancel);
+    requireStem(cancelled.status == Status::cancelled && cancelled.framesWritten == window - overlap,
+            "cancellation stops between chunks and reports the flushed prefix");
+
+    const auto invalid = process(frames, window, window, read, identity, write);
+    requireStem(invalid.status == Status::invalidInput, "invalid overlap is refused before processing");
+    const auto failure = process(frames, window, overlap, read,
+                                 [](const StereoBuffer&, StemBuffer&) { return false; }, write);
+    requireStem(failure.status == Status::inferenceFailed && failure.framesWritten == 0,
+            "model inference failure is returned without claiming completed frames");
+    const auto readFailure = process(frames, window, overlap,
+                                     [](std::size_t, std::size_t, StereoBuffer&) { return false; }, identity, write);
+    requireStem(readFailure.status == Status::readFailed && readFailure.framesWritten == 0,
+                "source read failure is surfaced before output");
+    const auto writeFailure = process(frames, window, overlap, read, identity,
+                                      [](Stem, std::size_t, StereoView) { return false; });
+    requireStem(writeFailure.status == Status::writeFailed && writeFailure.framesWritten == 0,
+                "stem write failure is surfaced");
+
+    const auto manifestJson = juce::String(R"({
+        "schemaVersion": 1, "modelFile": "separator.onnx", "inputName": "mix", "outputName": "sources",
+        "license": "MIT", "licenseUrl": "https://example.test/license",
+        "sampleRate": 44100, "windowFrames": 8, "overlapFrames": 2,
+        "inputShape": [1, 2, 8], "outputShape": [1, 4, 2, 8],
+        "stems": ["vocals", "other", "bass", "drums"]
+    })");
+    const auto validManifest = model::parse(juce::JSON::parse(manifestJson));
+    requireStem(validManifest && validManifest.manifest.outputOrder[0] == Stem::vocals
+                    && validManifest.manifest.outputOrder[3] == Stem::drums
+                    && validManifest.manifest.sampleRate == 44100,
+                "user-supplied model manifest records tensor metadata and output stem order");
+    auto wrongShape = manifestJson.replace("[1, 4, 2, 8]", "[1, 4, 1, 8]");
+    requireStem(!model::parse(juce::JSON::parse(wrongShape)), "a mono or otherwise incompatible output tensor is refused");
+    auto duplicateStem = manifestJson.replace("[\"vocals\", \"other\", \"bass\", \"drums\"]",
+                                               "[\"vocals\", \"other\", \"bass\", \"bass\"]");
+    requireStem(!model::parse(juce::JSON::parse(duplicateStem)), "a duplicated output stem is refused");
+    auto unsafeModelPath = manifestJson.replace("separator.onnx", "../separator.onnx");
+    requireStem(!model::parse(juce::JSON::parse(unsafeModelPath)), "model paths cannot escape the manifest folder");
+    auto noLicense = manifestJson.replace("\"license\": \"MIT\",", "\"license\": \"\",");
+    requireStem(!model::parse(juce::JSON::parse(noLicense)), "a model must identify its license and terms URL");
+    std::cout << "PASS: stem separation pipeline\n";
+}
