@@ -182,12 +182,16 @@ struct Patch {
     // the note instead of exactly k times, so the upper ones run sharp, as on a piano (B is about 0.0001 - 0.001 there;
     // larger is wire or bell-like). 0, the default, is the ideal string and sounds exactly as before. Strings only.
     double stringStiffness{0.0};
+    // INST-05 part 4: how fast stiffness rises with pitch, as on a real piano, whose short treble strings are much
+    // stiffer than its long bass ones. A note plays with stiffness B 2^(track (note - 60) / 12), up to 0.02: at 1 it
+    // doubles every octave above middle C and halves every octave below; 0, the default, keeps B on every note. 0..3.
+    double stringStiffnessTrack{0.0};
 };
 namespace mpeslide { inline constexpr int filter = 0, tone = 1, level = 2, targetCount = 3; }
 namespace layerwave { inline constexpr int off = 0, sine = 1, saw = 2, square = 3, count = 4; }
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 48> presets{{
+inline constexpr std::array<Patch, 49> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -247,7 +251,9 @@ inline constexpr std::array<Patch, 48> presets{{
     {Waveform::string,   0.001,  0.01,  1.00,   0.60,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.80, 2.5, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.23, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.006},  // Stiff Wire
     // INST-06 part 2 drum attack  decay  sustain release cutoff   (FM, wavetable and modal unused)              kind          tune   decay  punch body noise nDecay color
     {Waveform::drum,     0.001,  0.01,  1.00,   0.05,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::rim,     455.0, 0.012, 0.3, 1.0, 0.40, 0.008, 5000.0},  // Drum Rim
-    {Waveform::drum,     0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::cowbell, 540.0, 0.300, 0.0, 1.0, 0.00, 0.010, 1400.0}   // Drum Cowbell
+    {Waveform::drum,     0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, drum::cowbell, 540.0, 0.300, 0.0, 1.0, 0.00, 0.010, 1400.0},  // Drum Cowbell
+    // INST-05 part 4: a piano whose stiffness rises with pitch                                                                                                                                                                                       stiffness track
+    {Waveform::string,   0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.60, 3.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.12, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0004, 1.5}   // Concert Piano
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -261,7 +267,7 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "MPE Breath Pad", "MPE FM Voice", "MPE Bowed Swell", "MPE Press Lead",
     "MPE Morph Pad", "MPE Slide Keys", "MPE Dual Lead", "Layer Wide Saw",
     "String Piano", "Stiff Wire",
-    "Drum Rim", "Drum Cowbell"
+    "Drum Rim", "Drum Cowbell", "Concert Piano"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -364,6 +370,7 @@ public:
         p.layerMix = within(p.layerMix, 0.0, 1.0, 0.0);
         p.layerPressure = within(p.layerPressure, -1.0, 1.0, 0.0);
         p.stringStiffness = within(p.stringStiffness, 0.0, 0.02, 0.0);
+        p.stringStiffnessTrack = within(p.stringStiffnessTrack, 0.0, 3.0, 0.0);
         patch = p;
     }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
@@ -443,19 +450,21 @@ public:
             const double bright = std::clamp(patch.hardness * (0.6 + 0.4 * static_cast<double>(chosen->velocity))
                                              + 0.25 * static_cast<double>(chosen->velocity), 0.0, 1.0);
             double total = 0.0;
+            // Part 4: this note's stiffness, rising with pitch when the patch tracks it.
+            const double stiffness = std::min(0.02, patch.stringStiffness * std::exp2(patch.stringStiffnessTrack * (note - 60) / 12.0));
             for (int k = 1; k <= strings::harmonics; ++k) {
                 const auto i = static_cast<std::size_t>(k - 1);
                 const double a = std::sin(3.141592653589793 * k * patch.stringPosition) / std::pow(k, 2.0 - bright);
                 chosen->strAmp[i] = static_cast<float>(a); total += std::abs(a);
                 const double seconds = patch.ring / (1.0 + strings::loss * (k * k - 1));
                 chosen->strFade[i] = patch.stringBow != 0 ? 1.0f : static_cast<float>(std::exp(-1.0 / (seconds * sampleRate)));
-                chosen->strStretch[i] = static_cast<float>(k * std::sqrt(1.0 + patch.stringStiffness * k * k));   // part 3: stiffness
+                chosen->strStretch[i] = static_cast<float>(k * std::sqrt(1.0 + stiffness * k * k));   // part 3: stiffness
                 chosen->strPhase[i] = 0.0f;
             }
             const double normal = total > 0 ? 1.0 / total : 0.0;   // every harmonic in phase peaks at the sum of levels
             for (auto& a : chosen->strAmp) a = static_cast<float>(a * normal);
             chosen->strBow = patch.stringBow != 0;
-            chosen->strStiff = patch.stringStiffness > 0.0;
+            chosen->strStiff = stiffness > 0.0;
             chosen->drumNoiseState = 0x9E3779B9u ^ (static_cast<std::uint32_t>(note + 1) * 2654435761u);   // the bow's noise
         }
         chosen->filterCoefficient = 1.0 - std::exp(-6.283185307179586 * patch.cutoff / sampleRate);
