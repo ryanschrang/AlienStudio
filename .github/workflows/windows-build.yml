@@ -25,9 +25,11 @@ jobs:
         uses: ./.github/actions/juce-source
       - name: Configure
         timeout-minutes: 20
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=2 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
-      - name: Build
-        run: cmake --build build --config Release --parallel 3
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON -DALIEN_BUILD_TEST_PLUGIN=ON "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
+      # The test plugin target is registered under BUILD_TESTING. Explicit targets
+      # build it without also compiling the test executables covered by Windows CI.
+      - name: Build artifact targets
+        run: cmake --build build --config Release --target AlienStudio AlienPluginCheck AlienTestPlugin_VST3 --parallel 1
       - name: Upload executable
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
