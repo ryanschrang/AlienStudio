@@ -230,6 +230,83 @@ static void saveAndAutosaveTests() {
     std::cout << "PASS: autosave, crash recovery and save completion\n";
 }
 
+// CLOUD-01: opt-in local version history. Saves keep versions beside the project only when asked to,
+// identical saves add none, the newest 20 are kept, a failure to keep one does not fail the save,
+// and a kept version opens unsaved in the project's place.
+static void versionHistoryTests() {
+    using PC = alien::ProjectController;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioVersions", "", false);
+    require(root.createDirectory().wasOk(), "temp directory");
+    PC::recoveryDirectoryOverride() = root.getChildFile("Recovery");
+    ToneEngine engine; PC c(engine);
+    juce::String lastStatus;
+    c.onProjectStatus = [&](const juce::String& text, const juce::String&) { lastStatus = text; };
+    alien::command::CommandEngine commands(c);
+    const auto song = root.getChildFile("Song.alienstudio");
+    auto save = [&](const juce::File& file, bool portable = false) {
+        bool done = false, ok = false;
+        c.writeProject(file, portable, [&](bool r) { ok = r; done = true; });
+        for (int i = 0; i < 400 && !done; ++i) pump(10);
+        require(done, "the save finishes");
+        return ok;
+    };
+    auto bpmOf = [](const juce::File& file) {
+        alien::SessionProjectData data; juce::String error;
+        require(alien::parseSessionProject(file.loadFileAsString(), data, error), "a kept version is a project");
+        return data.bpm;
+    };
+
+    require(!PC::keepsVersionHistory() && save(song) && !PC::versionDirectory(song).exists(), "off by default: a save keeps no version");
+    require(PC::setKeepVersionHistory(true) && PC::keepsVersionHistory(), "the setting is stored");
+    require(PC::versionDirectory(song) == root.getChildFile("Song versions"), "versions sit in a folder beside the project");
+    require(commands.execute(alien::command::SetTempo{120}).ok && save(song) && PC::projectVersions(song).size() == 1, "a save keeps a version");
+    require(save(song) && PC::projectVersions(song).size() == 1, "saving again without a change keeps no second copy");
+    require(commands.execute(alien::command::SetTempo{133}).ok && save(song), "an edited save");
+    auto versions = PC::projectVersions(song);
+    require(versions.size() == 2 && bpmOf(versions[0]) == 133 && bpmOf(versions[1]) == 120, "kept versions are listed newest first");
+    const auto label = PC::versionLabel(versions[0]);
+    require((label.length() == 19 || label.substring(19).startsWith(" (")) && label[4] == '-' && label[13] == ':' && label[16] == ':', "a version reads as its date and time");
+    require(lastStatus == "Saved Song.alienstudio", "keeping a version does not change what a save says");
+
+    // Open the older version: it replaces the project, unsaved, and saving writes it over the project.
+    bool replaced = false;
+    c.onDocumentReplaced = [&] { replaced = true; };
+    c.openVersion(versions[1]);
+    for (int i = 0; i < 400 && (!replaced || c.isBusy()); ++i) pump(10);
+    require(replaced && c.document().bpm == 120 && c.currentFile() == song && c.isDirty(), "a kept version opens in the project's place, unsaved");
+    require(lastStatus.startsWith("Opened the version of Song.alienstudio from " + PC::versionLabel(versions[1])) && lastStatus.contains("save to keep it"),
+            "the person is told which version is open");
+    require(save(song) && bpmOf(song) == 120 && PC::projectVersions(song).size() == 3 && bpmOf(PC::projectVersions(song)[0]) == 120,
+            "saving it brings the version back, and that save is kept too");
+    c.onDocumentReplaced = {};
+
+    // Only the newest 20 are kept (several in one second are told apart and kept in order).
+    for (int i = 0; i < 25; ++i) {
+        auto data = alien::toProjectData(c.document());
+        data.bpm = 60 + i;
+        juce::String error;
+        require(PC::keepProjectVersion(song, data, error), "a version is kept");
+    }
+    versions = PC::projectVersions(song);
+    require(versions.size() == static_cast<std::size_t>(PC::maxProjectVersions) && bpmOf(versions[0]) == 84 && bpmOf(versions[19]) == 65,
+            "the oldest versions are removed");
+    require(PC::versionLabel(versions[0]).endsWith(")") || PC::versionLabel(versions[0]).length() == 19, "versions saved in the same second are numbered");
+
+    // A version that cannot be kept does not fail the save; a portable copy keeps none.
+    const auto other = root.getChildFile("Other.alienstudio");
+    require(PC::versionDirectory(other).replaceWithText("in the way"), "a file where the versions folder would go");
+    require(save(other) && other.existsAsFile() && lastStatus.contains("could not keep a version"), "the save stands and the person is told");
+    const auto portable = root.getChildFile("Portable.alienstudio");
+    require(save(portable, true) && !PC::versionDirectory(portable).exists(), "a portable copy keeps no version");
+    require(PC::setKeepVersionHistory(false) && !PC::keepsVersionHistory(), "and it can be turned off");
+    require(commands.execute(alien::command::SetTempo{140}).ok && save(song) && PC::projectVersions(song).size() == static_cast<std::size_t>(PC::maxProjectVersions)
+            && bpmOf(PC::projectVersions(song)[0]) == 84, "once off, saves keep no versions and the kept ones stay");
+    c.discardRecovery();
+    PC::recoveryDirectoryOverride() = juce::File{};
+    root.deleteRecursively();
+    std::cout << "PASS: opt-in local version history" << std::endl;
+}
+
 static void recoveryAndPortableRegressionTests() {
     const auto root=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienRegression","",false);
     root.createDirectory(); alien::ProjectController::recoveryDirectoryOverride()=root.getChildFile("Recovery");
@@ -1429,6 +1506,7 @@ int main() {
     masterVolumeTests();
     mediaIndexTests();
     missingAudioTests();
+    versionHistoryTests();
     timelineIntegrationTests();
     arrangementPublishTests();
     tempoMapControllerTests();

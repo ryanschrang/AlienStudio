@@ -16,9 +16,10 @@ public:
         newProject = 1000, openProject, save, saveAs, savePortable, exportSong, exportLoop, quit,
         undo, redo, devices, keyboard, playStop, record, metronome, songMode,
         audioSettings, midiSettings, recordingOptions, plugins, recoverTakes, shortcuts, about,
-        detachView, dockView, dockAllViews, saveWindowLayout, resetWindowLayout,
+        detachView, dockView, dockAllViews, saveWindowLayout, resetWindowLayout, keepVersionHistory,
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
-        viewBase = 2000, viewCount = 9
+        viewBase = 2000, viewCount = 9,
+        versionBase = 2100, versionCount = 20   // File > Open previous version, newest first (CLOUD-01)
     };
     struct State {
         bool busy{}, recording{}, playing{}, deviceView{}, keyboardVisible{};
@@ -28,6 +29,10 @@ public:
         juce::String undoLabel, redoLabel;
     };
     std::function<State()> queryState;
+    // CLOUD-01: whether saves keep versions, and the open project's kept versions (newest first). Asked only
+    // when the File menu opens, since it reads the disk.
+    struct Versions { bool keep{}; juce::StringArray labels; };
+    std::function<Versions()> queryVersions;
     std::function<void(int)> onCommand;
 
     ApplicationToolbar() : menus(this) {
@@ -59,6 +64,7 @@ public:
     static bool enabled(int id,const State& s) {
         if(id>=viewBase&&id<viewBase+viewCount)return true;
         const bool idle=!s.busy&&!s.recording;
+        if(id>=versionBase&&id<versionBase+versionCount)return idle;
         switch(id) {
             case newProject:case openProject:case save:case saveAs:case savePortable:
             case saveWindowLayout:case resetWindowLayout:return idle;
@@ -69,7 +75,8 @@ public:
             case audioSettings:case recordingOptions:case recoverTakes:case songMode:return idle;
             case record:return !s.busy||s.recording;
             case devices:case keyboard:case playStop:case metronome:case midiSettings:
-            case plugins:case sampleBrowser:case presetBrowser:case pluginBrowser:case shortcuts:case about:case quit:return true;
+            case plugins:case sampleBrowser:case presetBrowser:case pluginBrowser:case shortcuts:case about:case quit:
+            case keepVersionHistory:return true;
             case detachView:return !s.deviceView&&s.view>=0&&s.view<viewCount;
             case dockView:return !s.deviceView&&s.viewDetached;
             case dockAllViews:return s.hasDetachedViews;
@@ -87,6 +94,17 @@ public:
                 item(newProject,"New project","Ctrl+N");item(openProject,"Open project...","Ctrl+O");
                 menu.addSeparator();item(save,"Save","Ctrl+S");item(saveAs,"Save as...","Ctrl+Shift+S");
                 item(savePortable,"Save portable copy...");menu.addSeparator();
+                {
+                    const auto versions=queryVersions?queryVersions():Versions{};
+                    item(keepVersionHistory,"Keep version history",{},versions.keep);
+                    juce::PopupMenu earlier;
+                    for(int i=0;i<versions.labels.size()&&i<versionCount;++i){
+                        juce::PopupMenu::Item entry(versions.labels[i]);entry.itemID=versionBase+i;entry.isEnabled=enabled(versionBase+i,s);
+                        earlier.addItem(std::move(entry));
+                    }
+                    menu.addSubMenu("Open previous version",earlier,versions.labels.size()>0&&enabled(versionBase,s));
+                }
+                menu.addSeparator();
                 item(exportSong,"Export song WAV...");item(exportLoop,"Export loop WAV...");
                 menu.addSeparator();item(quit,"Exit Alien Studio");break;
             case 1:

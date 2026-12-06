@@ -434,15 +434,30 @@ private:
             if(controller.canRedo())s.redoLabel=controller.redoLabel();
             return s;
         };
+        applicationToolbar.queryVersions=[this] {
+            Menu::Versions v;
+            v.keep=alien::ProjectController::keepsVersionHistory();
+            for(const auto& version:alien::ProjectController::projectVersions(controller.currentFile()))
+                v.labels.add(alien::ProjectController::versionLabel(version));
+            return v;
+        };
         applicationToolbar.onCommand=[this](int id) {
             using Menu=alien::ApplicationToolbar;
             if(id>=Menu::viewBase&&id<Menu::viewBase+Menu::viewCount){showView(id-Menu::viewBase);return;}
+            if(id>=Menu::versionBase&&id<Menu::versionBase+Menu::versionCount){openProjectVersion(id-Menu::versionBase);return;}
             switch(id) {
                 case Menu::newProject:newProject();break;
                 case Menu::openProject:openProject();break;
                 case Menu::save:controller.save();break;
                 case Menu::saveAs:controller.chooseSavePath(false);break;
                 case Menu::savePortable:controller.chooseSavePath(true);break;
+                case Menu::keepVersionHistory: {
+                    const bool keep=!alien::ProjectController::keepsVersionHistory();
+                    if(!alien::ProjectController::setKeepVersionHistory(keep))
+                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Version history",
+                            "Alien Studio could not store this setting.","OK",this);
+                    break;
+                }
                 case Menu::exportSong:showView(5);chooseWavExport();break;
                 case Menu::exportLoop:showView(5);chooseWavExport(controller.timeline().loopStart,controller.timeline().loopEnd);break;
                 case Menu::quit:if(auto* app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();break;
@@ -1251,6 +1266,13 @@ private:
     void redo() { if (projectBusy || controller.isBusy() || controller.isRecording()) return; snapshotPlugins(SnapshotReason::whenEdited); releaseNotes(); controller.redo(); }
     void newProject() { confirmDiscardChanges("start a new session", [this] { controller.newProject(); }); }
     void openProject() { confirmDiscardChanges("open another session", [this] { controller.chooseProjectToOpen(); }); }
+    // CLOUD-01: open the project's kept version `index` (newest first) in its place, unsaved.
+    void openProjectVersion(int index) {
+        const auto versions=alien::ProjectController::projectVersions(controller.currentFile());
+        if(index<0||index>=static_cast<int>(versions.size()))return;
+        const auto version=versions[static_cast<size_t>(index)];
+        confirmDiscardChanges("open an earlier version", [this,version] { controller.openVersion(version); });
+    }
 
     juce::String projectName() const {
         const auto& file = controller.currentFile();

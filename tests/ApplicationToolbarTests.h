@@ -46,6 +46,30 @@ static void applicationToolbarChecks() {
     require(commands.empty(),"stale/unknown menu commands are rejected at selection time");
     state={};state.hasSong=true;state.hasLoop=true;state.undoLabel="Edit";state.redoLabel="Edit";
     state.viewDetached=true;state.hasDetachedViews=true;
+    {   // CLOUD-01: Keep version history, and File > Open previous version listing the kept versions newest first.
+        Menu::Versions versions;toolbar.queryVersions=[&]{return versions;};
+        auto earlier=[&]{
+            std::vector<juce::PopupMenu::Item> items;bool submenuEnabled=false;
+            auto menu=toolbar.getMenuForIndex(0,{});
+            for(juce::PopupMenu::MenuItemIterator top(menu);top.next();)
+                if(top.getItem().text=="Open previous version"){
+                    submenuEnabled=top.getItem().isEnabled;
+                    if(auto* sub=top.getItem().subMenu.get())for(juce::PopupMenu::MenuItemIterator it(*sub);it.next();)items.push_back(it.getItem());
+                }
+            return std::make_pair(submenuEnabled,items);
+        };
+        require(!entry(0,Menu::keepVersionHistory).isTicked&&entry(0,Menu::keepVersionHistory).isEnabled,"version history is offered, off");
+        require(!earlier().first&&earlier().second.empty(),"no kept versions: the submenu is greyed out");
+        versions.keep=true;versions.labels={"2026-12-06 14:03:22","2026-12-06 13:00:00"};
+        const auto [enabled,items]=earlier();
+        require(entry(0,Menu::keepVersionHistory).isTicked&&enabled&&items.size()==2&&items[0].text=="2026-12-06 14:03:22"
+                &&items[0].itemID==Menu::versionBase&&items[1].itemID==Menu::versionBase+1,"the kept versions are listed newest first");
+        commands.clear();toolbar.menuItemSelected(Menu::versionBase+1,0);toolbar.menuItemSelected(Menu::keepVersionHistory,0);
+        require((commands==std::vector<int>{Menu::versionBase+1,Menu::keepVersionHistory}),"choosing a version or the toggle reaches the callback");
+        state.busy=true;commands.clear();toolbar.menuItemSelected(Menu::versionBase,0);
+        require(commands.empty()&&!earlier().first,"no version opens while the project is busy");
+        state.busy=false;commands.clear();
+    }
     require(entry(2,Menu::detachView).text=="Show detached view"&&entry(2,Menu::dockView).isEnabled&&entry(2,Menu::dockAllViews).isEnabled,"View menu exposes raise and docking actions for detached windows");
     std::set<int> ids;
     for(int index=0;index<6;++index) {
@@ -58,7 +82,7 @@ static void applicationToolbarChecks() {
             require(commands.size()==before+1&&commands.back()==item.itemID,"every listed action reaches callback with its own ID");
         }}
     }
-    require(ids.size()==40,"all application commands and nine views are reachable");
+    require(ids.size()==41,"all application commands and nine views are reachable");
     for(int index:{-1,6,99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
     for(int width:{960,1180,1280,1920}) {
         toolbar.setSize(width,Menu::height);
