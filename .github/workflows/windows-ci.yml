@@ -8,7 +8,7 @@ on:
       - 'roadmap-status.html'
   pull_request:
     # labeled: adding the "capacity" label starts the run that includes the 32/64 build, and adding the
-    # "release" label starts one that includes the Release build (see the matrix below).
+    # "release" label starts one that includes the Release jobs.
     types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - 'docs/**'
@@ -26,17 +26,9 @@ concurrency:
 # so a moved tag can't change what runs here.
 jobs:
   build:
+    name: build (Debug)
     runs-on: windows-2022
-    # Upper bound for a hung job instead of GitHub's 6 hours. Before the shared JUCE library a Release
-    # build took up to 4 hours, so this is generous; tighten it once build times settle.
     timeout-minutes: 300
-    strategy:
-      fail-fast: false
-      matrix:
-        # A pull request builds and tests Debug only (about 20-30 minutes) unless it has the "release" label;
-        # the Release build takes well over an hour on the 16 GB runner. Every push to main, and every manual
-        # run, builds both, so Release is still checked on each merge.
-        config: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release')) && '["Debug", "Release"]' || '["Debug"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: JUCE source
@@ -44,31 +36,56 @@ jobs:
         uses: ./.github/actions/juce-source
       - name: Configure
         timeout-minutes: 20
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=${{ matrix.config == 'Release' && 1 || 2 }} "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
-      # Release: one project at a time on the 16 GB runner. The heavy-test lane serializes tests with each other,
-      # but not with the app: Main.cpp and ChannelRackViewTests.cpp were still optimized together at --parallel 2.
-      # Both remained unfinished when #643 and its base commit hit the 150-minute timeout; the base also had
-      # compiler-heap failures in its capacity build. Serializing Release avoids overlapping these large compiles.
-      # Keep optimization, every build target/test and the timeout intact. Debug keeps 4 projects and two lanes.
-      # The step limit makes a build that starts paging fail in 2.5 hours rather than at the job's 5.
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_HEAVY_TEST_LANES=2 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
       - name: Build
         id: build
         timeout-minutes: 150
-        run: cmake --build build --config ${{ matrix.config }} --parallel ${{ matrix.config == 'Release' && 1 || 4 }}
+        run: cmake --build build --config Debug --parallel 4
       # --timeout: no single test may run longer than 10 minutes. The slowest, TimelinePlaybackTests in
       # Debug, takes about 2.
       - name: Test
         timeout-minutes: 45
-        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --no-tests=error --timeout 600
+        run: ctest --test-dir build -C Debug --output-on-failure --no-tests=error --timeout 600
       # The fault guard regression runs 50 times in a row to catch intermittent failures. It used to be
       # its own pair of jobs that configured and compiled again; here it reuses this job's build, and it
       # still runs when another test failed.
       - name: Fault guard regression (50 runs)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 15
-        run: ctest --test-dir build -R "^FaultGuardTests$" -C ${{ matrix.config }} --output-on-failure --no-tests=error --timeout 120 --repeat until-fail:50
+        run: ctest --test-dir build -R "^FaultGuardTests$" -C Debug --output-on-failure --no-tests=error --timeout 120 --repeat until-fail:50
+
+  release:
+    name: Release (${{ matrix.group }})
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release')
+    runs-on: windows-2022
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [ReleaseAppChecks, ReleaseTestGroupA, ReleaseTestGroupB]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: JUCE source
+        id: juce
+        uses: ./.github/actions/juce-source
+      - name: Configure
+        timeout-minutes: 20
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DALIEN_WINDOWS_RELEASE_CI_GROUPS=ON "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
+      # Separate runners do the parallel work. Concurrent optimized compiles on a
+      # single 16 GB runner have caused compiler heap failures and build timeouts.
+      - name: Build
+        id: build
+        timeout-minutes: 150
+        run: cmake --build build --config Release --target ${{ matrix.group }} --parallel 1
+      - name: Test
+        timeout-minutes: 45
+        run: ctest --test-dir build -C Release -L '^${{ matrix.group }}$' --output-on-failure --no-tests=error --timeout 600
+      - name: Fault guard regression (50 runs)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'ReleaseTestGroupB' }}
+        timeout-minutes: 15
+        run: ctest --test-dir build -R "^FaultGuardTests$" -C Release --output-on-failure --no-tests=error --timeout 120 --repeat until-fail:50
       - name: Upload Windows Release
-        if: matrix.config == 'Release'
+        if: matrix.group == 'ReleaseAppChecks'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: AlienStudio-Windows-Release
