@@ -290,7 +290,9 @@ public:
     // PITCH-01: where audio made from a clip (a pitch-corrected copy) is saved; the app's takes folder.
     std::function<juce::File()> generatedAudioFolder;
     std::function<void()> onCancelAudioLoop;
-    static constexpr int recordAudioLoopBase = 3000, cancelAudioLoopId = 3100;
+    // T2-05 live looping part 3: add one pass of the track's audio input to the loop playing in this cell.
+    std::function<void(int, int)> onOverdubAudioLoop;
+    static constexpr int recordAudioLoopBase = 3000, cancelAudioLoopId = 3100, overdubAudioLoopId = 3101;
     std::function<void(std::uint64_t)> onEditRackClip;
     std::function<void(juce::PopupMenu, std::function<void(int)>)> rackMenuLauncher;
     void showRackClipMenu() {
@@ -396,7 +398,8 @@ public:
                 loop.addItem(recordAudioLoopBase + bars, juce::String(bars) + (bars == 1 ? " bar" : " bars"), canEdit && !controller.audioLoopActive());
             menu.addSubMenu("Record audio loop here", loop, canEdit && !controller.audioLoopActive());
         }
-        if (controller.audioLoopActive()) menu.addItem(cancelAudioLoopId, "Cancel the audio loop recording");
+        if (controller.audioLoopActive())
+            menu.addItem(cancelAudioLoopId, controller.audioOverdubActive() ? "Cancel the overdub" : "Cancel the audio loop recording");
         if (sourceClip.isAudioClip())
             menu.addItem(audioToMidi, "Audio to MIDI (melody) in the next empty cell", canEdit && sourceClip.audio != nullptr);   // CONV-01
         if (sourceClip.isAudioClip())
@@ -417,6 +420,8 @@ public:
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && d.musicalScale.defined && generatedAudioFolder != nullptr);
         if (sourceClip.isAudioClip())
             menu.addItem(loopAudio, "Loop audio (play over and over)", canEdit && !d.tracks[static_cast<std::size_t>(track)].settings.frozen(), sourceClip.audioLoop);
+        if (sourceClip.isAudioClip() && sourceClip.audioLoop)   // T2-05: enabled while this loop plays
+            menu.addItem(overdubAudioLoopId, "Overdub one pass of the track's input", canEdit && controller.audioOverdubRefusal(track, scene).isEmpty());
         if (sourceClip.isAudioClip())
             menu.addItem(sliceToPads, "Slice audio to 8 drum pads (replace track kit)", controller.canSliceSessionAudio(track, scene));
         if (sourceClip.isAudioClip()) {
@@ -434,7 +439,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis;
-            if (moving || choice == loopAudio || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == loopAudio || choice == overdubAudioLoopId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -485,6 +490,7 @@ public:
                 return;
             }
             if (choice == cancelAudioLoopId) { if (safe->onCancelAudioLoop) safe->onCancelAudioLoop(); return; }
+            if (choice == overdubAudioLoopId) { if (safe->onOverdubAudioLoop) safe->onOverdubAudioLoop(track, scene); return; }
             if (choice > recordAudioLoopBase && choice <= recordAudioLoopBase + 16) {
                 if (safe->onRecordAudioLoop) safe->onRecordAudioLoop(track, scene, choice - recordAudioLoopBase);
                 return;

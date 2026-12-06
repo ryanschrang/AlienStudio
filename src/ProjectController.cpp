@@ -870,6 +870,7 @@ void ProjectController::publishClip(int track, int scene) {
     launch.pattern = clip.isAudioClip() ? PianoRollPattern{} : clip.notes();
     launch.audio = clip.audio.get();
     launch.loop = clip.audioLoop;
+    launch.keepPlaying = launch.audio != nullptr && launch.audio == seamlessLoop;   // T2-05 overdub
     launch.clipIndex = scene;
     engine.pianoRollLaunches[index].publish(launch);
 }
@@ -952,6 +953,46 @@ ProjectController::RecordStart ProjectController::startAudioLoop(int track, int 
     return {true, {}};
 }
 
+juce::String ProjectController::audioOverdubRefusal(int track, int scene) const {
+    if (loopCapture) return "An audio loop is already being recorded.";
+    if (take.active || songTake.active || engine.recording.active()) return "Finish the current take first.";
+    if (busy) return "Wait for the current operation to finish.";
+    if (engine.patternMode.load() != sessionMode) return "Open the Session view to overdub an audio loop.";
+    if (!doc.isValidCell(track, scene) || track >= static_cast<int>(ToneEngine::sessionTracks)) return "Choose a Session cell to overdub.";
+    if (isTrackFrozen(track)) return "Unfreeze the track before recording.";
+    const auto& clip = doc.clip(track, scene);
+    if (!clip.isAudioClip() || clip.audio == nullptr || !clip.audioLoop) return "Overdub needs a looping audio clip. Turn on Loop audio in the clip's menu first.";
+    if (clip.audio->streamed() || clip.audio->sliceSource || clip.audio->keyZones) return "This clip is too long to overdub in memory.";
+    if (!engine.playing.load() || engine.activePianoRollClip[static_cast<std::size_t>(track)].load() != scene)
+        return "Launch the loop first: overdub adds to a loop while it plays.";
+    return {};
+}
+
+ProjectController::RecordStart ProjectController::startAudioOverdub(int track, int scene, const juce::File& folder, double sampleRate, int deviceInputs) {
+    if (const auto why = audioOverdubRefusal(track, scene); why.isNotEmpty()) return {false, why};
+    if (!(sampleRate > 0.0)) return {false, "No audio device is open. Choose one in Audio settings."};
+    const auto source = doc.clip(track, scene).audio;
+    if (source->sampleRate != sampleRate)
+        return {false, "The loop was made at " + juce::String(source->sampleRate, 0) + " Hz and the device runs at " + juce::String(sampleRate, 0)
+                     + " Hz. Overdub needs them to match."};
+    const auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    if (settings.input < 0 || settings.input + (settings.stereoInput ? 1 : 0) >= deviceInputs)
+        return {false, "This track's audio input is not enabled. Turn it on in Audio settings, or choose another input for the track."};
+    if (!folder.createDirectory().wasOk()) return {false, "Cannot create the folder for recordings: " + folder.getFullPathName()};
+    auto capture = std::make_unique<SessionLoopCapture>();
+    try { capture->clip = std::make_shared<SessionAudioClip>(*source); }
+    catch (const std::bad_alloc&) { return {false, "There is not enough memory to overdub this loop."}; }
+    capture->source = source;
+    capture->track = track; capture->scene = scene;
+    capture->input = settings.input; capture->stereo = settings.stereoInput;
+    capture->quantization = doc.launchQuantizationSteps;
+    capture->latency = engine.deviceInputLatencySamples.load() + engine.deviceLatencySamples.load();
+    loopCapture = std::move(capture);
+    loopFolder = folder;
+    engine.sessionLoop.store(loopCapture.get(), std::memory_order_release);
+    return {true, {}};
+}
+
 void ProjectController::cancelAudioLoop() {
     if (!loopCapture) return;
     if (engine.sessionLoop.exchange(nullptr, std::memory_order_acq_rel) == loopCapture.get()) {   // the engine never took it
@@ -968,23 +1009,30 @@ void ProjectController::pollAudioLoop() {
     const int state = loopCapture->state.load(std::memory_order_acquire);
     if (state != SessionLoopCapture::done && state != SessionLoopCapture::cancelled) return;
     AudioLoopOutcome outcome{loopCapture->track, loopCapture->scene};
+    outcome.overdub = loopCapture->overdub();
     auto clip = loopCapture->clip;
     loopCapture.reset();
+    // The engine may still hold the copy (an overdub cancelled while its track handed it on), so it is kept alive.
+    if (outcome.overdub || state == SessionLoopCapture::done) recordedLoops.push_back(clip);
     if (state == SessionLoopCapture::cancelled) {
         outcome.cancelled = true;
         if (onAudioLoopFinished) onAudioLoopFinished(outcome);
         return;
     }
-    recordedLoops.push_back(clip);   // the engine is playing it
     clip->buildWaveform();
     const auto name = doc.isValidCell(outcome.track, outcome.scene) ? doc.tracks[static_cast<std::size_t>(outcome.track)].name : juce::String("Track");
-    outcome.file = loopFolder.getNonexistentChildFile(juce::File::createLegalFileName(name + " loop"), ".wav", false);
+    outcome.file = loopFolder.getNonexistentChildFile(juce::File::createLegalFileName(name + (outcome.overdub ? " overdub" : " loop")), ".wav", false);
     const std::atomic<bool> never{false};
+    const auto& commit = outcome.overdub ? overdubAudioLoop : recordAudioLoop;
     if (!writeClipWav(outcome.file, *clip, never, outcome.error)) outcome.error = "The loop could not be saved: " + outcome.error;
-    else outcome.error = recordAudioLoop ? recordAudioLoop(outcome.track, outcome.scene, outcome.file, clip) : juce::String("Audio loop commands are not connected.");
+    else outcome.error = commit ? commit(outcome.track, outcome.scene, outcome.file, clip) : juce::String("Audio loop commands are not connected.");
     outcome.recorded = outcome.error.isEmpty();
-    // A loop that could not be kept stops playing at the next boundary.
-    if (!outcome.recorded && doc.isValidCell(outcome.track, outcome.scene)) publishStop(static_cast<std::size_t>(outcome.track));
+    // A loop that could not be kept stops playing at the next boundary; an overdub that could not goes back to the
+    // cell's own audio there.
+    if (!outcome.recorded && doc.isValidCell(outcome.track, outcome.scene)) {
+        if (outcome.overdub && engine.activePianoRollClip[static_cast<std::size_t>(outcome.track)].load() == outcome.scene) publishClip(outcome.track, outcome.scene);
+        else if (!outcome.overdub) publishStop(static_cast<std::size_t>(outcome.track));
+    }
     if (onAudioLoopFinished) onAudioLoopFinished(outcome);
 }
 

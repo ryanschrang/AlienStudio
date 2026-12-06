@@ -747,6 +747,7 @@ int main() {
     clipTempoChecks();
     clipTempoOnImportChecks();
     audioLoopRecordingChecks();
+    audioLoopOverdubChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();
     relinkAudioCommandChecks();
