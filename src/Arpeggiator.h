@@ -12,6 +12,7 @@
 // Block-accurate (one strike per block, at the start of the block holding the line). Fixed storage: no allocation,
 // no locks.
 #include "NoteRepeat.h"
+#include "MusicalContext.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -59,7 +60,7 @@ public:
     // The block (from, to] in beats. rate indexes NoteRepeat::rateBeats (0 off). emit(note, velocity, source):
     // velocity 0 is a note-off.
     template <class Emit>
-    int advance(double from, double to, int rate, int orderIndex, int octaves, Emit&& emit) noexcept {
+    int advance(double from, double to, int rate, int orderIndex, int octaves, Emit&& emit, std::uint16_t pitchMask = 0) noexcept {
         if (!(to > from) || !std::isfinite(from) || !std::isfinite(to)) return 0;
         const bool on = rate > 0 && rate < NoteRepeat::rateCount;
         if (!on) {   // turned off: end the sounding note and let the keys go (their releases then pass through)
@@ -111,6 +112,8 @@ public:
         int source = 0; float velocity = 0.0f;
         int note = noteAt(index, source, velocity);
         while (note > 127) note -= 12;   // octaves past the top of the keyboard fold back down
+        // Re-evaluate the Song chord at every strike, so a held key follows a changing progression.
+        note = music::nearestIn(note, pitchMask);
         stopSounding(emit);
         emit(note, velocity, source);
         sounding = {true, note, source, line + step * gate};

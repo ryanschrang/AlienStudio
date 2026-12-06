@@ -1444,6 +1444,19 @@ void arpeggiatorTests() {
         const auto high = run(top, 0.0, 2, 0, 2);
         require(high.size() == 2 && high[1] <= 127, "an octave past the top folds back down");
     }
+    {   // INTEL-01: a held arpeggio follows each chord in a moving Song progression.
+        Arp arp; arp.press(60, 0.5f, 1); arp.press(64, 0.5f, 1); arp.press(67, 0.5f, 1);
+        Heard heard;
+        const auto emit = [&](int n, float v, int src) { heard.emplace_back(n, v, src); };
+        const auto cMajor = alien::music::chordClasses(0, alien::ChordType::major);
+        const auto gMajor = alien::music::chordClasses(7, alien::ChordType::major);
+        arp.advance(0.0, 0.25, 4, 0, 1, emit, cMajor);
+        arp.advance(0.25, 0.5, 4, 0, 1, emit, gMajor);
+        require(heard.size() == 3 && std::get<0>(heard[0]) == 60 && std::get<1>(heard[0]) == 0.5f
+                    && std::get<0>(heard[1]) == 60 && std::get<1>(heard[1]) == 0.0f
+                    && std::get<0>(heard[2]) == 62 && std::get<1>(heard[2]) == 0.5f,
+                "a changed chord remaps the next arpeggio strike and releases the prior snapped pitch");
+    }
     {
         Arp a, b; for (int n : {60, 62, 64, 65, 67}) { a.press(n, 0.5f, 1); b.press(n, 0.5f, 1); }
         const auto first = run(a, 0.0, 16, 4, 2), second = run(b, 0.0, 16, 4, 2);
