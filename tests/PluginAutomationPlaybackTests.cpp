@@ -314,16 +314,16 @@ static void editor() {
     require(parameter->getSelectedId() == 1 && parameter->getNumItems() == 2 + 4 + 8, "a track without plugins offers its own lanes and its macros");
 
     // The master and the Channel Rack (T1-09 part 5): only their plugins' parameters, and no track lane is ever made.
-    editor.pluginTargets = [] { return std::vector<std::pair<int, juce::String>>{{16, "Master"}, {1064, "Channel Rack"}}; };
+    editor.pluginTargets = [] { return std::vector<std::pair<int, juce::String>>{{PluginRuntime::masterIndex, "Master"}, {PluginHost::channelRackChoices, "Channel Rack"}}; };
     editor.pluginParameters = [](int rack) {
         std::vector<TrackAutomationEditor::PluginParameter> list;
-        if (rack == 1064) list.push_back({{501, "cutoff"}, "Channel 1: Keys", "Cutoff"});
+        if (rack == PluginHost::channelRackChoices) list.push_back({{501, "cutoff"}, "Channel 1: Keys", "Cutoff"});
         return list;
     };
     editor.refresh();
     require(track->getItemText(track->getNumItems() - 2) == "Master" && track->getItemText(track->getNumItems() - 1) == "Channel Rack",
             "the master and the Channel Rack are offered after the tracks");
-    track->setSelectedId(TrackAutomationEditor::targetBase + 1064, juce::sendNotificationSync);
+    track->setSelectedId(TrackAutomationEditor::targetBase + PluginHost::channelRackChoices, juce::sendNotificationSync);
     require(parameter->getNumItems() == 1 && parameter->getSelectedId() == TrackAutomationEditor::pluginBase,
             "the Channel Rack offers its instruments' parameters only, the first one chosen");
     const auto lanesBefore = c.timeline().parameterLanes.size();
@@ -331,14 +331,14 @@ static void editor() {
     editor.mouseUp(mouse(editor, {450, 100}));
     require(c.timeline().parameterLanes.size() == lanesBefore + 1 && c.timeline().parameterLanes.back().target == automation::ParameterTarget{501, "cutoff"}
             && c.timeline().automationLanes.empty(), "drawing there makes the instrument's lane");
-    track->setSelectedId(TrackAutomationEditor::targetBase + 16, juce::sendNotificationSync);
+    track->setSelectedId(TrackAutomationEditor::targetBase + PluginRuntime::masterIndex, juce::sendNotificationSync);
     require(parameter->getNumItems() == 8 && parameter->getSelectedId() == TrackAutomationEditor::macroBase, "the master without plugins offers its macros");
     editor.mouseDown(mouse(editor, {450, 100}));
     editor.mouseUp(mouse(editor, {450, 100}));
     require(c.timeline().macroLanes.size() == 2 && c.timeline().macroLanes[1].track == c.document().trackId(TrackRole::master).value
             && c.timeline().automationLanes.empty(), "and drawing there makes the master's macro lane");
     editor.pluginParameters = [](int) { return std::vector<TrackAutomationEditor::PluginParameter>{}; };
-    track->setSelectedId(TrackAutomationEditor::targetBase + 1064, juce::sendNotificationSync);
+    track->setSelectedId(TrackAutomationEditor::targetBase + PluginHost::channelRackChoices, juce::sendNotificationSync);
     require(parameter->getNumItems() == 1 && parameter->getSelectedId() == TrackAutomationEditor::noParameter, "a place without plugins or macros says so");
     const auto snapshot = c.timeline();
     editor.mouseDown(mouse(editor, {450, 100}));
