@@ -661,7 +661,7 @@ private:
             arpeggiator.advance(repeatBlockBeat, to, arpRate.load(std::memory_order_relaxed), arpOrder.load(std::memory_order_relaxed),
                                 arpOctaves.load(std::memory_order_relaxed), [this](int n, float v, int source) {
                 if (source == keyboardRepeatSource) playKeyboardNote(n, v); else playMidiNote(n, v, source);
-            });
+            }, liveKeyMask());
             repeatFreeBeat = playNow ? 0.0 : to;
         }
         for (std::size_t track = 0; track < blockTracks; ++track) {
