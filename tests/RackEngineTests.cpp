@@ -1046,6 +1046,39 @@ static void synthChannels() {
 
 // INST-06 part 3: a drum-synth channel plays its preset with the channel's drum settings. The cowbell's body is two
 // steady square waves (540 and about 800 Hz at note 60), so its pitch and ring are easy to measure.
+// INST-05 part 6: a string channel plays its preset with the channel's string settings.
+static void stringSettingsPlayback() {
+    constexpr int nylon = 32;
+    const auto pluck = [](const alien::rack::Strings& strings) {
+        Rig rig; rig.project.setInstrumentPreset(0, nylon);
+        auto settings = rig.project.channels[0]; settings.strings = strings; rig.project.setChannel(0, settings); rig.publish();
+        rig.player.audition(*rig.snap, 0, 1, nullptr); rig.run(48000, false);
+        return rig.master();
+    };
+    const auto plain = pluck({});
+    check(peakOf(plain, 0, 4800) > 0.01, "the string channel sounds");
+    alien::rack::Strings shorter; shorter.ring = 0.25f;
+    const auto quick = pluck(shorter);
+    check(peakOf(quick, 0, 2400) > 0.5 * peakOf(plain, 0, 2400) && peakOf(quick, 14400, 19200) < 0.75 * peakOf(plain, 14400, 19200),
+          "a quarter of the ring starts as loud and dies away sooner");
+    alien::rack::Strings moved; moved.position = 0.5f;
+    check(pluck(moved) != plain, "moving the pluck changes the sound");
+    alien::rack::Strings unchanged; unchanged.brightness = 0.0f;
+    check(pluck(unchanged) == plain, "default string settings play the preset as it is");
+
+    // Playing with string settings, without allocating on the audio thread.
+    Rig rt; rt.project.setInstrumentPreset(0, nylon);
+    auto settings = rt.project.channels[0]; settings.strings.stiffness = 0.003f; settings.strings.brightness = 0.3f;
+    rt.project.setChannel(0, settings); rt.on(0, 0); rt.publish();
+    std::array<std::array<float, 512>, RackPlayer::busCount> left{}, right{};
+    std::array<float*, RackPlayer::busCount> pl{}, pr{};
+    for (std::size_t bus = 0; bus < pl.size(); ++bus) { pl[bus] = left[bus].data(); pr[bus] = right[bus].data(); }
+    const auto before = allocations;
+    for (int block = 0; block < 100; ++block) rt.player.process(*rt.snap, rt.clips, true, 120, 4, 512, pl.data(), pr.data());
+    const auto after = allocations;   // read before check() builds its message
+    check(after == before, "string settings allocate nothing on the audio thread");
+}
+
 static void drumSettingsPlayback() {
     constexpr int cowbell = 47;
     const auto hit = [](const alien::rack::Drum& drum) {
@@ -1516,6 +1549,7 @@ int main() {
     pendingQueueTests();
     synthChannels();
     drumSettingsPlayback();
+    stringSettingsPlayback();
     expressionPlayback();
     pluginExpressionNotes();
     sampleExpressionPlayback();

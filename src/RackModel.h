@@ -224,6 +224,37 @@ struct Granular {
 // `decay` scales how long the body and the noise ring, `punch` scales how far above its tune the body starts, `noise`
 // scales the noise's level and `tone` moves the noise's filter by octaves. The defaults leave the preset as it is, and
 // presets that are not drums ignore them.
+// String settings of a synth channel playing a string preset (INST-05 part 6, format 58). Like Drum they are relative
+// to the preset, so they carry over when the channel changes to another string sound: `position` scales where the
+// string is plucked or bowed, `brightness` moves the pluck's or bow's brightness (hardness 0..1) up or down, `ring`
+// scales how long a plucked string rings, `stiffness` adds to the string's stiffness B, and `pressure` and `speed` move
+// the bow's pressure and speed (0..1) up or down. The defaults leave the preset as it is, and presets that are not
+// strings ignore them.
+struct Strings {
+    static constexpr float minPosition = 0.25f, maxPosition = 2.0f, maxBrightness = 0.5f, minRing = 0.25f, maxRing = 4.0f,
+                           maxStiffness = 0.01f, maxBow = 0.5f;
+    float position{1.0f}, brightness{0.0f}, ring{1.0f}, stiffness{0.0f}, pressure{0.0f}, speed{0.0f};
+    bool operator==(const Strings&) const = default;
+    bool isDefault() const noexcept { return *this == Strings{}; }
+    bool valid() const noexcept {
+        const auto in = [](float x, float low, float high) { return std::isfinite(x) && x >= low && x <= high; };
+        return in(position, minPosition, maxPosition) && in(brightness, -maxBrightness, maxBrightness) && in(ring, minRing, maxRing)
+            && in(stiffness, 0.0f, maxStiffness) && in(pressure, -maxBow, maxBow) && in(speed, -maxBow, maxBow);
+    }
+    // The preset with these settings applied (SynthEngine::setPatch keeps each value in its range); a preset that is
+    // not a string comes back as it was. Called on the audio thread: no allocation.
+    alien::Patch applied(alien::Patch p) const noexcept {
+        if (p.waveform != alien::Waveform::string || isDefault()) return p;
+        p.stringPosition *= position;
+        p.hardness += brightness;
+        p.ring *= ring;
+        p.stringStiffness += stiffness;
+        p.stringBowPressure += pressure;
+        p.stringBowSpeed += speed;
+        return p;
+    }
+};
+
 struct Drum {
     static constexpr float maxTune = 24.0f, minDecay = 0.25f, maxDecay = 4.0f, maxPunch = 2.0f, maxNoise = 2.0f, maxTone = 2.0f;
     float tune{0.0f}, decay{1.0f}, punch{1.0f}, noise{1.0f}, tone{0.0f};
@@ -303,6 +334,7 @@ struct Channel {
     Granular granular;        // a sample channel's granular playback (T2-01); off by default
     Resynthesis resynthesis;  // a sample channel's resynthesis (T2-01); off by default, and never with granular
     Drum drum;                // a drum-synth channel's settings (INST-06); kept, and ignored, on other presets
+    Strings strings;          // a string channel's settings (INST-05 part 6); kept, and ignored, on other presets
     bool isSynth() const noexcept { return instrumentPreset >= 0; }
     // Plays notes rather than a sample: the built-in synth or a plugin instrument.
     bool isInstrument() const noexcept { return isSynth() || plugin; }
@@ -313,7 +345,7 @@ struct Channel {
             && output >= masterOutput && output <= maxOutputTrack && chokeGroup <= maxChokeGroup
             && instrumentPreset >= -1 && instrumentPreset < alien::presetCount && !(plugin && instrumentPreset >= 0)
             && granular.valid() && !(granular.on && isInstrument())
-            && resynthesis.valid() && !(resynthesis.on && (isInstrument() || granular.on)) && drum.valid();
+            && resynthesis.valid() && !(resynthesis.on && (isInstrument() || granular.on)) && drum.valid() && strings.valid();
     }
 };
 
