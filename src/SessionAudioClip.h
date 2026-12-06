@@ -107,6 +107,9 @@ struct SessionClipLaunch {
     const SessionAudioClip* audio{};
     int clipIndex{-1};
     bool loop{};   // the audio plays over and over (T2-05)
+    // T2-05 overdub: this clip is already playing as the track's loop (the engine swapped it in while recording), so
+    // the track carries on where it is instead of starting it again on the next launch boundary.
+    bool keepPlaying{};
     SessionClipLaunch() = default;
     SessionClipLaunch(const PianoRollPattern& midiPattern) : pattern(midiPattern), clipIndex(-2) {}
 };
@@ -287,6 +290,18 @@ public:
         fadeInTotal = fadeInDone = releaseTotal = releaseLeft = 0; reversed = looped = false; loopFrame = 0.0;
     }
     bool isPlaying() const noexcept { return activeClip != nullptr; }
+    const SessionAudioClip* playingClip() const noexcept { return activeClip; }
+    // The frame the next sample plays from.
+    double position() const noexcept { return cursor; }
+    // T2-05 overdub: plays `to` in place of the playing `from` from the same frame, without a fade or a gap. Only for a
+    // decoded loop playing forwards from its start, and a clip of the same rate and length: true when it was swapped.
+    bool replaceActive(const SessionAudioClip* from, const SessionAudioClip* to) noexcept {
+        if (from == nullptr || to == nullptr || activeClip != from || !looped || reversed || loopFrame != 0.0 || releaseTotal > 0
+            || from->streamed() || to->streamed() || from->sliceSource || to->sliceSource
+            || to->frames != from->frames || to->sampleRate != from->sampleRate) return false;
+        activeClip = to;
+        return true;
+    }
     std::uint64_t underrunCount() const noexcept { return underruns.load(std::memory_order_relaxed); }
     bool streamFailed() const noexcept { return failure.load(std::memory_order_relaxed); }
     // Any thread: streams that could not be read since the player was made, whether before they started or

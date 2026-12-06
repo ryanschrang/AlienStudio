@@ -82,3 +82,120 @@ static void audioLoopRecordingChecks() {
     folder.deleteRecursively();
     std::cout << "PASS: recording Session audio loops" << std::endl;
 }
+
+// T2-05 live looping part 3: one pass of the input added to a looping audio clip while it plays, from the next launch
+// boundary and after the device latency, without restarting it; the result replaces the cell's audio as one Undo step.
+static void audioLoopOverdubChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000.0);
+    alien::ProjectController c(*engine);
+    cmd::routeAudioLoopRecording(c);
+    c.pushDocumentToEngine();
+    engine->patternMode.store(1);
+    engine->deviceInputLatencySamples.store(60); engine->deviceLatencySamples.store(40);   // 100 samples in all
+    std::vector<alien::ProjectController::AudioLoopOutcome> outcomes;
+    c.onAudioLoopFinished = [&](const alien::ProjectController::AudioLoopOutcome& o) { outcomes.push_back(o); };
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienAudioOverdubTest", "", false);
+
+    std::int64_t at = 0;
+    const auto first = [](std::int64_t n) { return static_cast<float>(n % 997 + 1) / 2000.0f; };
+    const auto layer = [](std::int64_t n) { return static_cast<float>(n % 101 + 1) / 4000.0f; };
+    bool overdubbing = false;
+    std::vector<float> in(480), left(480), right(480);
+    const auto render = [&](int blocks) {
+        for (int b = 0; b < blocks; ++b) {
+            for (int i = 0; i < 480; ++i) in[static_cast<std::size_t>(i)] = overdubbing ? layer(at + i) : first(at + i);
+            const float* inputs[]{in.data()};
+            float* outputs[]{left.data(), right.data()};
+            engine->audioDeviceIOCallbackWithContext(inputs, 1, outputs, 2, 480, {});
+            at += 480;
+            c.pollAudioLoop();
+        }
+    };
+    const auto renderUntilOutcome = [&] { for (int guard = 0; guard < 800 && outcomes.empty(); ++guard) render(1); };
+
+    require(c.audioOverdubRefusal(0, 0).isNotEmpty(), "an empty cell cannot be overdubbed");
+    // A one-bar loop (96 000 samples), launched again as an ordinary cell so the engine plays it like any other.
+    require(c.startAudioLoop(0, 0, 1, folder, 48000.0, 1).started, "a one-bar loop");
+    renderUntilOutcome();
+    require(outcomes.size() == 1 && outcomes[0].recorded && !outcomes[0].overdub, "the loop is recorded");
+    outcomes.clear();
+    c.launchCell(0, 0);
+    render(220);
+    const auto original = c.document().clip(0, 0).audio;
+    require(original != nullptr && engine->playingSessionAudio(0) == original.get(), "the loop plays in its cell");
+
+    // Refusals.
+    require(cmd::CommandEngine(c).execute(cmd::CreateClip{1, 1}).changed, "a MIDI clip in another cell");
+    require(c.audioOverdubRefusal(1, 1).contains("looping audio"), "a MIDI clip cannot be overdubbed");
+    require(c.audioOverdubRefusal(0, 1).isNotEmpty(), "nor an empty cell");
+    require(c.startAudioOverdub(0, 0, folder, 44100.0, 1).reason.contains("match"), "the device must run at the loop's rate");
+    require(!c.startAudioOverdub(0, 0, folder, 48000.0, 0).started, "a track whose input is not enabled is refused");
+
+    // On a beat boundary, so the overdub starts part-way into the loop.
+    require(cmd::CommandEngine(c).execute(cmd::SetLaunchQuantization{4}).ok, "launch on the beat");
+    const auto labelBefore = c.undoLabel();
+    const auto startAt = at;
+    const auto startFrame = static_cast<std::int64_t>(engine->sessionAudioPosition(0));
+    overdubbing = true;
+    require(c.startAudioOverdub(0, 0, folder, 48000.0, 1).started && c.audioOverdubActive(), "the overdub starts");
+    require(!c.startAudioLoop(0, 2, 1, folder, 48000.0, 1).started && !c.startAudioOverdub(0, 0, folder, 48000.0, 1).started,
+            "one loop recording at a time");
+    render(60);
+    require(engine->playingSessionAudio(0) != original.get() && engine->playingSessionAudio(0) != nullptr && c.document().clip(0, 0).audio == original,
+            "on the beat the engine plays the copy it writes into; the cell is unchanged until the pass is done");
+    renderUntilOutcome();
+    overdubbing = false;
+    require(outcomes.size() == 1 && outcomes[0].recorded && outcomes[0].overdub && outcomes[0].error.isEmpty() && outcomes[0].file.existsAsFile(),
+            "the pass finishes by itself and is saved as a WAV");
+    const auto now = c.document().clip(0, 0);
+    require(now.audio != nullptr && now.audio != original && now.audioLoop && now.audio->frames == 96000, "the cell holds the overdubbed loop, still looping");
+    require(c.undoLabel() == "Overdub audio loop", "the overdub is one Undo step");
+    // The beat the overdub began on, and the frame of the loop each later input sample was heard against.
+    const std::int64_t beat = 24000, boundary = (startAt + beat - 1) / beat * beat;
+    const auto expectedLayer = [&](std::int64_t frame) {
+        auto heard = startAt + ((frame - startFrame) % 96000 + 96000) % 96000;
+        while (heard < boundary) heard += 96000;
+        return layer(heard + 100);
+    };
+    for (const std::int64_t frame : {std::int64_t{0}, std::int64_t{5000}, std::int64_t{47999}, std::int64_t{95999}}) {
+        const auto f = static_cast<std::size_t>(frame);
+        require(std::abs(now.audio->left[f] - (original->left[f] + expectedLayer(frame))) < 1.0e-6f,
+                "each frame holds the loop plus the input heard against it, moved by the device latency");
+    }
+    // It plays on: the same clip, carrying on from where it was rather than starting again.
+    require(engine->playingSessionAudio(0) == now.audio.get(), "the engine plays the overdubbed loop");
+    const auto position = engine->sessionAudioPosition(0);
+    render(1);
+    require(std::abs(engine->sessionAudioPosition(0) - std::fmod(position + 480.0, 96000.0)) < 0.5, "without a jump");
+    render(250);
+    require(engine->playingSessionAudio(0) == now.audio.get()
+                && std::abs(engine->sessionAudioPosition(0) - std::fmod(position + 251.0 * 480.0, 96000.0)) < 0.5,
+            "and on, past the next boundaries, never starting again");
+
+    // Undo brings back the loop as it was; the cell plays it again from the next boundary.
+    require(c.undo() && c.document().clip(0, 0).audio == original && c.undoLabel() == labelBefore, "one Undo removes the layer");
+    render(60);
+    require(engine->playingSessionAudio(0) == original.get(), "and the original loop plays again");
+
+    // Cancelling part-way, or stopping the transport, keeps nothing and plays the original on.
+    outcomes.clear();
+    overdubbing = true;
+    require(c.startAudioOverdub(0, 0, folder, 48000.0, 1).started, "another overdub");
+    render(60);
+    require(engine->playingSessionAudio(0) != original.get(), "it has begun");
+    c.cancelAudioLoop();
+    render(1);
+    require(outcomes.size() == 1 && outcomes[0].cancelled && outcomes[0].overdub && c.document().clip(0, 0).audio == original
+                && engine->playingSessionAudio(0) == original.get() && !c.audioLoopActive(),
+            "cancelling puts the original back where the copy was playing");
+    outcomes.clear();
+    require(c.startAudioOverdub(0, 0, folder, 48000.0, 1).started, "and another");
+    render(60);
+    engine->playing.store(false);
+    render(2);
+    require(outcomes.size() == 1 && outcomes[0].cancelled && c.document().clip(0, 0).audio == original, "stopping keeps nothing");
+    overdubbing = false;
+    folder.deleteRecursively();
+    std::cout << "PASS: overdubbing Session audio loops" << std::endl;
+}

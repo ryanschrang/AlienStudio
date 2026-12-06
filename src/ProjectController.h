@@ -370,17 +370,29 @@ public:
     // in `folder` and put in the cell, looping, as one Undo step. The track stops at the boundary recording begins on.
     // Stopping the transport (or cancelAudioLoop) before the loop is full keeps nothing.
     static constexpr std::array<int, 5> audioLoopChoices{1, 2, 4, 8, 16};
-    struct AudioLoopOutcome { int track{-1}, scene{-1}; bool recorded{}, cancelled{}; juce::File file; juce::String error; };
+    struct AudioLoopOutcome { int track{-1}, scene{-1}; bool recorded{}, cancelled{}, overdub{}; juce::File file; juce::String error; };
     RecordStart startAudioLoop(int track, int scene, int bars, const juce::File& folder, double sampleRate, int deviceInputs);
     bool audioLoopActive() const noexcept { return loopCapture != nullptr; }
     bool audioLoopRecording() const noexcept { return loopCapture && loopCapture->state.load() == SessionLoopCapture::recording; }
     void cancelAudioLoop();
+    // Overdub (T2-05, live looping part 3): adds one pass of the track's audio input to the looping audio clip the
+    // track is playing in this cell, from the next launch boundary, without stopping or restarting it; the new layer
+    // is heard from the next pass. Once the pass is done the clip is saved as a WAV in `folder` and replaces the cell's
+    // audio as one Undo step. Stopping the transport (or cancelAudioLoop) before the pass is done keeps nothing.
+    RecordStart startAudioOverdub(int track, int scene, const juce::File& folder, double sampleRate, int deviceInputs);
+    juce::String audioOverdubRefusal(int track, int scene) const;   // why this cell cannot be overdubbed now, or nothing
+    bool audioOverdubActive() const noexcept { return loopCapture && loopCapture->overdub(); }
     // Message-thread timer: finishes a loop the engine has filled, or forgets one it cancelled.
     void pollAudioLoop();
     std::function<void(const AudioLoopOutcome&)> onAudioLoopFinished;
     // Installed by the command adapter (routeAudioLoopRecording): puts the recorded file and clip in the cell, looping,
     // as one Undo step. Returns why not, or nothing.
     std::function<juce::String(int, int, const juce::File&, std::shared_ptr<SessionAudioClip>)> recordAudioLoop;
+    // Installed by the command adapter (routeAudioLoopRecording): replaces the cell's audio with the overdubbed clip
+    // as one Undo step, while the engine plays it on. Returns why not, or nothing.
+    std::function<juce::String(int, int, const juce::File&, std::shared_ptr<SessionAudioClip>)> overdubAudioLoop;
+    // While an overdub is committed: publishClip tells the engine this clip already plays (see SessionClipLaunch).
+    const SessionAudioClip* seamlessLoop{};
     // Installed by the command adapter. A completed take is one SetClipNotes transaction.
     std::function<juce::String(int, int, const PianoRollPattern&)> recordMidiNotes;
 

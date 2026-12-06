@@ -4,6 +4,11 @@
 // track's audio input into the clip for that many frames (later by the device's input and output latency, so the loop
 // lines up with what was heard), and on the boundary where the loop ends starts playing the same clip as a loop, so
 // it carries on without a gap. The message thread reads the clip only once the capture is done or cancelled.
+//
+// Overdub (live looping part 3): `source` is a looping clip the track is playing and `clip` a copy of it. On the next
+// launch boundary the engine plays the copy in its place from the same frame, then adds the input to the copy for one
+// pass of the loop, each input sample at the frame that was playing when it was heard (the device latency earlier), so
+// the new layer is heard from the next pass on. If the track stops playing the copy first, the source plays again.
 #include "SessionAudioClip.h"
 #include <atomic>
 #include <cstdint>
@@ -17,6 +22,7 @@ struct SessionLoopCapture {
     std::shared_ptr<SessionAudioClip> clip;   // left (and right, in stereo) already `frames` long
     int track{}, scene{}, input{}, quantization{16};
     bool stereo{};
+    std::shared_ptr<const SessionAudioClip> source;   // overdub: the loop the copy replaces (kept alive here)
     std::int64_t latency{};                   // samples the writing starts after the boundary
     std::atomic<int> state{waiting};
     std::atomic<bool> cancelRequested{false};
@@ -24,6 +30,8 @@ struct SessionLoopCapture {
     std::int64_t sinceStart{};
     std::size_t written{};
     bool playing{};
+    std::size_t startFrame{};                 // overdub: the loop's frame on the boundary the overdub began on
+    bool overdub() const noexcept { return source != nullptr; }
 };
 
 } // namespace alien

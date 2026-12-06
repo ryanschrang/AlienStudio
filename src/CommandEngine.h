@@ -864,6 +864,19 @@ inline void routeAudioLoopRecording(ProjectController& controller) {
         controller.audioImportFinished(*prepared, result.error);
         return result.error;
     };
+    // Live looping part 3: the overdubbed copy replaces the cell's audio (it stays looping) as one Undo step. The
+    // engine is already playing that copy, so the cell carries on rather than starting again.
+    controller.overdubAudioLoop = [&controller](int track, int scene, const juce::File& file, std::shared_ptr<SessionAudioClip> clip) -> juce::String {
+        const auto plan = controller.prepareAudioImport(file, track, scene);
+        if (!plan || !controller.document().clip(track, scene).isAudioClip()) return "That Session cell no longer holds the loop.";
+        const auto* playing = clip.get();
+        const auto prepared = std::make_shared<const session_audio_import::Prepared>(session_audio_import::Prepared{*plan, {std::move(clip), {}}});
+        controller.seamlessLoop = playing;
+        const auto result = CommandEngine(controller).batch({ImportClipAudio{prepared}}, "Overdub audio loop");
+        controller.seamlessLoop = nullptr;
+        controller.audioImportFinished(*prepared, result.error);
+        return result.error;
+    };
 }
 
 // Sends the controller's drum pad edits (the Drums page's load, clear, slice range and slice-to-pads actions, which

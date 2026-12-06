@@ -346,6 +346,11 @@ public:
     bool sessionStreamFailed(std::size_t track) const noexcept {
         return track < sessionTracks && (audioPlayers[track].streamFailed() || tailPlayers[track].streamFailed());
     }
+    // The Session audio a track is playing and the frame it plays next. Audio thread, or a test between callbacks.
+    const alien::SessionAudioClip* playingSessionAudio(std::size_t track) const noexcept {
+        return track < sessionTracks ? audioPlayers[track].playingClip() : nullptr;
+    }
+    double sessionAudioPosition(std::size_t track) const noexcept { return track < sessionTracks ? audioPlayers[track].position() : 0.0; }
     // Streams on a track that could not be read, before or while they played, since the engine was made (T1-04 D12).
     std::uint64_t sessionStreamFailures(std::size_t track) const noexcept {
         return track < sessionTracks ? audioPlayers[track].failureCount() + tailPlayers[track].failureCount() : 0;
@@ -666,7 +671,9 @@ private:
         }
         for (std::size_t track = 0; track < blockTracks; ++track) {
             auto& requestedClip = *launchScratch;
-            if (modeNow != 2 && pianoRollLaunches.ready(track).consume(requestedClip)) {
+            if (modeNow != 2 && pianoRollLaunches.ready(track).consume(requestedClip)
+                && !(requestedClip.keepPlaying && requestedClip.audio != nullptr && !audioPlayers[track].hasPending()
+                     && audioPlayers[track].playingClip() == requestedClip.audio)) {   // T2-05: an overdub plays on
                 const int quantization = synchronizedScenePending
                     ? synchronizedSceneQuantizationSteps : launchQuantizationSteps.load();
                 const int clipIndex = requestedClip.clipIndex == -2
@@ -1397,6 +1404,7 @@ private:
         if (loopTake == nullptr) return;
         const bool valid = loopTake->clip != nullptr && loopTake->track >= 0 && static_cast<std::size_t>(loopTake->track) < boundSlots;
         if (!valid || loopTake->cancelRequested.load(std::memory_order_relaxed) || !playing.load(std::memory_order_relaxed) || patternMode.load() != 1) {
+            if (loopTake->overdub()) { endSessionOverdub(false); return; }
             // A loop already playing keeps playing; only the recording ends.
             loopTake->state.store(loopTake->playing && loopTake->written >= loopTake->clip->frames ? alien::SessionLoopCapture::done
                                                                                                     : alien::SessionLoopCapture::cancelled, std::memory_order_release);
@@ -1406,6 +1414,7 @@ private:
     // T2-05: one sample of an audio loop recording: it begins on a launch boundary, writes the track's input (after the
     // latency) until the loop is full, and on the boundary where the loop ends starts playing the clip as a loop.
     void recordSessionLoop(int i, int offset) noexcept {
+        if (loopTake->overdub()) { overdubSessionLoop(i, offset); return; }
         auto& take = *loopTake;
         auto& clip = *take.clip;
         if (take.state.load(std::memory_order_relaxed) == alien::SessionLoopCapture::waiting) {
@@ -1433,6 +1442,43 @@ private:
             take.state.store(alien::SessionLoopCapture::done, std::memory_order_release);
             loopTake = nullptr;
         }
+    }
+    // T2-05 overdub: ends the capture. One that did not finish puts the source loop back where the copy was playing.
+    void endSessionOverdub(bool finished) noexcept {
+        auto& take = *loopTake;
+        if (!finished && take.playing && take.track >= 0 && static_cast<std::size_t>(take.track) < sessionTracks)
+            audioPlayers[static_cast<std::size_t>(take.track)].replaceActive(take.clip.get(), take.source.get());
+        take.state.store(finished ? alien::SessionLoopCapture::done : alien::SessionLoopCapture::cancelled, std::memory_order_release);
+        loopTake = nullptr;
+    }
+    // T2-05 overdub: one sample. On the launch boundary the copy takes the source's place; from then on the input is
+    // added to it at the frame heard when it was played (the device latency earlier), for one pass of the loop.
+    void overdubSessionLoop(int i, int offset) noexcept {
+        auto& take = *loopTake;
+        auto& clip = *take.clip;
+        auto& player = audioPlayers[static_cast<std::size_t>(take.track)];
+        if (take.state.load(std::memory_order_relaxed) == alien::SessionLoopCapture::waiting) {
+            if (!rolls[0].launchBoundaryDue(take.quantization)) return;
+            const double at = player.position();
+            if (!player.replaceActive(take.source.get(), &clip) || !(at >= 0.0)) { endSessionOverdub(false); return; }
+            take.playing = true;
+            take.startFrame = static_cast<std::size_t>(at) % clip.frames;
+            take.state.store(alien::SessionLoopCapture::recording, std::memory_order_relaxed);
+        }
+        if (player.playingClip() != &clip) { endSessionOverdub(false); return; }   // the track moved on
+        if (take.sinceStart >= take.latency && take.written < clip.frames) {
+            const float* left = inputChannel(take.input);
+            const float* right = take.stereo ? inputChannel(take.input + 1) : nullptr;
+            float l = left != nullptr ? left[offset + i] : 0.0f;
+            float r = right != nullptr ? right[offset + i] : l;
+            l = std::isfinite(l) ? l : 0.0f; r = std::isfinite(r) ? r : 0.0f;
+            const auto frame = (take.startFrame + take.written) % clip.frames;
+            if (clip.channels == 2) { clip.left[frame] += l; clip.right[frame] += r; }
+            else clip.left[frame] += take.stereo ? 0.5f * (l + r) : l;
+            ++take.written;
+        }
+        ++take.sinceStart;
+        if (take.written >= clip.frames) endSessionOverdub(true);
     }
     // Stops everything a track is playing for the timeline. A hard cut also silences
     // the voices' release tails, as when the playhead jumps somewhere else.
