@@ -670,7 +670,8 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
 
     # Code moved out of headers into .cpp files, compiled once into a library for the test executables
     # that share AlienJuceShared (same JUCE settings, so one compiled copy is valid for all of them).
-    add_library(AlienCore STATIC src/ProjectController.cpp src/CommandEngine.cpp)
+    # The app does not use the command script codec. Compile it once for the shared tests.
+    add_library(AlienCore STATIC src/ProjectController.cpp src/CommandEngine.cpp src/CommandScript.cpp)
     target_include_directories(AlienCore PUBLIC src)
     target_link_libraries(AlienCore PUBLIC AlienJuceShared)
 endif()
@@ -693,6 +694,9 @@ if(BUILD_TESTING)
             set_property(TARGET ${target} APPEND PROPERTY LINK_LIBRARIES AlienCore)
         else()
             target_sources(${target} PRIVATE src/ProjectController.cpp src/CommandEngine.cpp)
+            if(target STREQUAL "CommandEngineTests" OR target STREQUAL "MixerRoutingTests")
+                target_sources(${target} PRIVATE src/CommandScript.cpp)
+            endif()
         endif()
     endforeach()
 endif()
