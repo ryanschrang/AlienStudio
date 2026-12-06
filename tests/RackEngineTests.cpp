@@ -1320,6 +1320,110 @@ static void expressionPlayback() {
     }
 }
 
+// MIDI-08 part 8: a note with expression on a sampled channel bends its playback rate, takes its level from its
+// pressure (0.3 at none, full at full) and closes a low-pass as its slide goes below the middle. The test tones last
+// four seconds, so a note bent up does not run out of sample inside the one second measured.
+static void sampleExpressionPlayback() {
+    const auto sine = [](double hz) {
+        return makeClip(4 * 48000, 48000.0, [hz](std::size_t i) { return static_cast<float>(0.4 * std::sin(6.283185307179586 * hz * static_cast<double>(i) / 48000.0)); });
+    };
+    const auto crossings = [](const std::vector<float>& x, std::size_t from, std::size_t to) {
+        int count = 0;
+        for (std::size_t i = from + 1; i < std::min(to, x.size()); ++i) if (x[i - 1] < 0.0f && x[i] >= 0.0f) ++count;
+        return count;
+    };
+    // `start` 0.5 puts the note in the pending queue; 0 plays it at once. `resynthesis` replaces the sample's playback.
+    const auto played = [](const std::shared_ptr<SessionAudioClip>& clip, double start, const NoteExpression* expression,
+                           int block = 512, const Resynthesis* resynthesis = nullptr) {
+        auto rig = std::make_unique<Rig>();
+        rig->setClip(0, clip);
+        if (resynthesis != nullptr) { auto channel = rig->project.channels[0]; channel.resynthesis = *resynthesis; rig->project.setChannel(0, channel); }
+        PianoRollPattern notes; notes.loopSteps = 16;
+        const auto id = notes.add(stepPitchBaseNote, start, 8, 1);
+        if (expression != nullptr) notes.setExpression(id, *expression);
+        rig->project.setChannelNotes(0, 0, notes); rig->publish(); rig->run(48000, true, 120, 4, block);
+        return rig;
+    };
+    const auto tone = sine(480.0);
+    NoteExpression neutral; neutral.present = true; neutral.pressure.fill(127);
+    NoteExpression octave = neutral; octave.bendCents.fill(1200);
+    NoteExpression rising = neutral; for (int k = 0; k < NoteExpression::points; ++k) rising.bendCents[static_cast<std::size_t>(k)] = static_cast<std::int16_t>(k * 1200 / 7);
+    const auto plain = played(tone, 0.0, nullptr);
+    const int base = crossings(plain->master(), 12000, 36000);   // 480 Hz over half a second
+    near(base, 240, 2, "a plain sampled note plays at its own rate");
+    check(played(tone, 0.0, &neutral)->master() == plain->master(), "a neutral curve plays exactly as a plain note");
+    {   // Bend
+        near(crossings(played(tone, 0.0, &octave)->master(), 12000, 36000), 2 * base, 3, "a sampled note bent an octave up plays an octave up");
+        NoteExpression down = neutral; down.bendCents.fill(-1200);
+        near(crossings(played(tone, 0.0, &down)->master(), 12000, 36000), base / 2, 2, "and bent an octave down, an octave down");
+        const auto glide = played(tone, 0.0, &rising);
+        check(crossings(glide->master(), 0, 6000) < crossings(glide->master(), 40000, 46000) * 0.7, "a rising bend glides up over the note's length");
+        near(crossings(played(tone, 0.5, &octave)->master(), 15000, 39000), 2 * base, 3, "a note that waits in the pending queue keeps its expression");
+        check(played(tone, 0.0, &rising, 1)->master() == glide->master(), "sampled expression is independent of callback size");
+    }
+    {   // Pressure
+        NoteExpression none = neutral; none.pressure.fill(0);
+        NoteExpression half = neutral; half.pressure.fill(64);
+        const double full = peakOf(plain->master(), 12000, 36000);
+        near(peakOf(played(tone, 0.0, &none)->master(), 12000, 36000), 0.3 * full, 0.01, "no pressure plays the note at 0.3 of its level");
+        const double middle = peakOf(played(tone, 0.0, &half)->master(), 12000, 36000);
+        check(middle > 0.6 * full && middle < 0.7 * full, "half pressure plays it in between");
+    }
+    {   // Slide
+        const auto bright = sine(6000.0);
+        const double open = peakOf(played(bright, 0.0, nullptr)->master(), 12000, 36000);
+        NoteExpression closed = neutral; closed.slide.fill(0);
+        NoteExpression up = neutral; up.slide.fill(127);
+        NoteExpression part = neutral; part.slide.fill(40);
+        const double shut = peakOf(played(bright, 0.0, &closed)->master(), 12000, 36000);
+        const double partly = peakOf(played(bright, 0.0, &part)->master(), 12000, 36000);
+        check(shut < 0.1 * open, "slide all the way down takes the top off a 6 kHz tone");
+        check(partly > shut && partly < open, "slide part way down takes off less");
+        check(played(bright, 0.0, &up)->master() == played(bright, 0.0, nullptr)->master(), "slide above the middle leaves the sample open");
+        const auto low = played(tone, 0.0, &part);
+        check(peakOf(low->master(), 12000, 36000) > 0.9 * peakOf(plain->master(), 12000, 36000), "a low tone passes the part-closed filter");
+    }
+    {   // Resynthesis follows the bend; partials a bend pushes too high are left out and come back below.
+        Resynthesis::Measurement m; m.position = 0.5f; m.fundamental = 480.0f; m.partials.fill(0.0f); m.partials[0] = 0.5f;
+        const Resynthesis single = Resynthesis::of(true, m);
+        const auto plainSines = played(tone, 0.0, nullptr, 512, &single);
+        near(crossings(played(tone, 0.0, &octave, 512, &single)->master(), 12000, 36000),
+             2 * crossings(plainSines->master(), 12000, 36000), 3, "a resynthesized note bent an octave up plays an octave up");
+        check(played(tone, 0.0, &neutral, 512, &single)->master() == plainSines->master(), "a neutral curve leaves resynthesis as it was");
+        m.partials.fill(0.02f);
+        const Resynthesis full = Resynthesis::of(true, m);
+        NoteExpression far = neutral; far.bendCents.fill(4800);
+        const auto high = played(tone, 0.0, &far, 512, &full);
+        const double peak = peakOf(high->master(), 0, 48000);
+        check(std::isfinite(peak) && peak > 0.0 && peak <= 2 * 0.02 * kCenter + 1e-3, "four octaves up only the partials below 0.45 of the rate play");
+        NoteExpression dive = neutral; for (int k = 0; k < NoteExpression::points; ++k) dive.bendCents[static_cast<std::size_t>(k)] = static_cast<std::int16_t>(4800 - k * 4800 / 7);
+        const auto back = played(tone, 0.0, &dive, 512, &full);
+        check(peakOf(back->master(), 40000, 46000) > peakOf(back->master(), 1000, 6000), "partials come back as the bend comes down");
+    }
+    {   // Allocation-free, and the note still ends.
+        auto rig = std::make_unique<Rig>();
+        rig->setClip(0, tone);
+        PianoRollPattern notes; notes.loopSteps = 16;
+        NoteExpression all = rising; all.slide.fill(20); all.pressure.fill(70);
+        notes.setExpression(notes.add(stepPitchBaseNote, 0.5, 2, 1), all);
+        rig->project.setChannelNotes(0, 0, notes); rig->publish();
+        std::array<std::array<float, 512>, RackPlayer::busCount> left{}, right{};
+        std::array<float*, RackPlayer::busCount> pl{}, pr{};
+        for (std::size_t bus = 0; bus < pl.size(); ++bus) { pl[bus] = left[bus].data(); pr[bus] = right[bus].data(); }
+        const auto before = allocations;
+        double loudest = 0.0;
+        for (int block = 0; block < 40; ++block) {
+            rig->player.process(*rig->snap, rig->clips, true, 120, 4, 512, pl.data(), pr.data());
+            for (const float v : left[RackPlayer::masterBus]) loudest = std::max(loudest, static_cast<double>(std::abs(v)));
+        }
+        const auto after = allocations;   // read before check() builds its message string
+        check(after == before, "expressive sampled notes play without allocating");
+        check(loudest > 0.01, "the expressive sampled note sounds");
+        rig->run(20000, false);
+        check(!rig->player.busy(), "an expressive sampled note ends at transport stop");
+    }
+}
+
 // MIDI-08 part 7: on a plug-in channel, each note with expression gets a MIDI channel of its own (2..16) and its curve
 // follows as change entries (note -1); plain notes stay on channel 1; a note's off goes to its own channel.
 static void pluginExpressionNotes() {
@@ -1369,6 +1473,7 @@ int main() {
     synthChannels();
     expressionPlayback();
     pluginExpressionNotes();
+    sampleExpressionPlayback();
     clockTests();
     melodicPlayback();
     timingTests();
