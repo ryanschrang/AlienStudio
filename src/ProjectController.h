@@ -504,6 +504,8 @@ public:
     timeline::TempoMap songTempo() const noexcept { return {doc.timeline.tempoChanges, static_cast<double>(doc.bpm)}; }
     // Live side of SetLivePreset and SetLaunchQuantization. CommandEngine owns the history entry.
     bool setLivePreset(int preset);
+    // Live side of SetLiveDrum and SetLiveStrings: the live synth's drum and string settings, heard from the next block.
+    bool setLiveSoundSettings(const DrumSettings& drum, const StringSettings& strings);
     bool setLaunchQuantization(int steps);
 
     // Startup only, before markAsNewBaseline: gives an empty Session cell the notes a new project starts with. It is

@@ -50,6 +50,50 @@ static void presetBrowserChecks() {
         held.clear(); root.getPeer()->handleKeyUpOrDown(false);
     }
     root.removeChildComponent(&browser); root.removeFromDesktop();
+    // INST-06 / INST-05: Settings... offers the live synth's drum or string settings for its current sound.
+    {
+        juce::Button* settings = nullptr;
+        for (auto* child : browser.getChildren()) if (child->getName() == "Live synth sound settings") settings = dynamic_cast<juce::Button*>(child);
+        require(settings != nullptr, "the browser has a sound settings button");
+        std::vector<std::pair<int, juce::String>> items; std::vector<juce::String> headings; std::function<void(int)> chosen;
+        browser.menuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
+            items.clear(); headings.clear();
+            juce::PopupMenu::MenuItemIterator it(menu, true);
+            while (it.next()) {
+                const auto& item = it.getItem();
+                if (item.subMenu != nullptr) headings.push_back(item.text);
+                else if (item.itemID != 0 && item.isEnabled) items.emplace_back(item.itemID, item.text);
+            }
+            chosen = std::move(done);
+        };
+        const auto idOf = [&](const juce::String& text) { for (const auto& [id, t] : items) if (t == text) return id; return 0; };
+        const auto has = [&](const juce::String& text) { return std::find(headings.begin(), headings.end(), text) != headings.end(); };
+        alien::DrumSettings drum; alien::StringSettings strings; int drumCalls = 0, stringCalls = 0;
+        browser.onDrumSettings = [&](const alien::DrumSettings& d) { drum = d; ++drumCalls; };
+        browser.onStringSettings = [&](const alien::StringSettings& s) { strings = s; ++stringCalls; };
+        browser.setCurrentPreset(9);   // Organ
+        require(!settings->isEnabled(), "a sound that is not a drum or a string has no settings");
+        browser.setCurrentPreset(22);  // Drum Kick
+        require(settings->isEnabled(), "a drum sound has settings");
+        clickButton(*settings);
+        require(has("Tune") && idOf("+7 semitones") != 0, "the drum settings are offered");
+        chosen(idOf("+7 semitones"));
+        require(drumCalls == 1 && drum.tune == 7.0f && stringCalls == 0, "a choice reports the new drum settings");
+        browser.setSoundSettings(drum, {});
+        clickButton(*settings);
+        require(idOf("Reset to the preset") != 0, "changed settings can be reset");
+        chosen(0);
+        require(drumCalls == 1, "dismissing the menu changes nothing");
+        browser.setCurrentPreset(35);  // Bowed Cello
+        clickButton(*settings);
+        require(has("Bow pressure") && idOf("+0.30") != 0, "a bowed string offers its bow");
+        chosen(idOf("+0.30"));
+        require(stringCalls == 1 && strings.brightness == 0.3f, "a choice reports the new string settings");
+        browser.setApplyEnabled(false);
+        require(!settings->isEnabled(), "a busy project blocks sound settings");
+        browser.setApplyEnabled(true);
+        browser.menuLauncher = {}; browser.onDrumSettings = {}; browser.onStringSettings = {};
+    }
     // Clear callbacks before referenced local counters leave scope.
     browser.onStop = {}; browser.onAudition = {}; browser.onApply = {};
     std::cout << "PASS: factory preset search, stable filtered IDs, explicit apply, empty states and audition controls\n";

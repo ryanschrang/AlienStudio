@@ -953,6 +953,19 @@ private:
         };
         devicesView.presets().onAudition = [this](int preset) { if (workspace.isDeviceView()) { devicesView.samples().stop(); engine.factoryPresetPreview.request(preset); } };
         devicesView.presets().onStop = [this] { engine.factoryPresetPreview.stop(); };
+        // INST-06 / INST-05: the live synth's drum or string settings, each one Undo step.
+        const auto liveSound = [this](const alien::command::Command& edit) {
+            if (projectBusy || controller.isBusy() || controller.isRecording() || activeCapture) return;
+            if (!alien::command::CommandEngine(controller).execute(edit).changed) return;
+            const auto& d = controller.document();
+            devicesView.presets().setSoundSettings(d.liveDrum, d.liveStrings);
+        };
+        devicesView.presets().onDrumSettings = [liveSound](const alien::DrumSettings& s) {
+            liveSound(alien::command::SetLiveDrum{s.tune, s.decay, s.punch, s.noise, s.tone});
+        };
+        devicesView.presets().onStringSettings = [liveSound](const alien::StringSettings& s) {
+            liveSound(alien::command::SetLiveStrings{s.position, s.brightness, s.ring, s.stiffness, s.pressure, s.speed});
+        };
         devicesView.onPresetChanged = [this](int preset) {
             if (projectBusy || controller.isBusy() || controller.isRecording() || activeCapture || preset == controller.document().livePreset) return;
             releaseNotes();
@@ -970,6 +983,7 @@ private:
         topBar.setTempo(d.bpm);
         topBar.setRecordSettings(d.recording);
         devicesView.setPreset(d.livePreset);
+        devicesView.presets().setSoundSettings(d.liveDrum, d.liveStrings);
         mixerPanel.rebuild();
         stepsView.refresh();
         rackView.refresh();

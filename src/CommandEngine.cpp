@@ -4,12 +4,35 @@ namespace alien::command {
 
 namespace {
 // SetTrackDrum and SetTrackStrings as the settings they give a track.
-DrumSettings drumOf(const SetTrackDrum& c) {
+template <typename C> DrumSettings drumOf(const C& c) {
     return {static_cast<float>(c.tune), static_cast<float>(c.decay), static_cast<float>(c.punch), static_cast<float>(c.noise), static_cast<float>(c.tone)};
 }
-StringSettings stringsOf(const SetTrackStrings& c) {
+template <typename C> StringSettings stringsOf(const C& c) {
     return {static_cast<float>(c.position), static_cast<float>(c.brightness), static_cast<float>(c.ring),
             static_cast<float>(c.stiffness), static_cast<float>(c.pressure), static_cast<float>(c.speed)};
+}
+// Why drum or string settings are out of range, or empty when they are in range.
+juce::String drumRangeRefusal(const DrumSettings& dr) {
+    using D = DrumSettings;
+    if (!std::isfinite(dr.tune) || std::abs(dr.tune) > D::maxTune) return "A drum's tune moves it up to 24 semitones either way.";
+    if (!std::isfinite(dr.decay) || dr.decay < D::minDecay || dr.decay > D::maxDecay) return "A drum's decay is 0.25 to 4 times the preset's.";
+    if (!std::isfinite(dr.punch) || dr.punch < 0 || dr.punch > D::maxPunch) return "A drum's punch is 0 to 2 times the preset's.";
+    if (!std::isfinite(dr.noise) || dr.noise < 0 || dr.noise > D::maxNoise) return "A drum's noise is 0 to 2 times the preset's.";
+    if (!std::isfinite(dr.tone) || std::abs(dr.tone) > D::maxTone) return "A drum's tone moves its noise up to 2 octaves either way.";
+    return {};
+}
+juce::String stringRangeRefusal(const StringSettings& s) {
+    using S = StringSettings;
+    const auto in = [](float x, float low, float high) { return std::isfinite(x) && x >= low && x <= high; };
+    if (!in(s.position, S::minPosition, S::maxPosition)) return "A string's position is 0.25 to 2 times the preset's.";
+    if (!in(s.brightness, -S::maxBrightness, S::maxBrightness)) return "A string's brightness moves up to 0.5 either way.";
+    if (!in(s.ring, S::minRing, S::maxRing)) return "A string's ring is 0.25 to 4 times the preset's.";
+    if (!in(s.stiffness, 0.0f, S::maxStiffness)) return "A string's added stiffness is 0 to 0.01.";
+    if (!in(s.pressure, -S::maxBow, S::maxBow) || !in(s.speed, -S::maxBow, S::maxBow)) return "A bow's pressure and speed move up to 0.5 either way.";
+    return {};
+}
+bool presetIs(int preset, Waveform kind) {
+    return preset >= 0 && preset < presetCount && presets[static_cast<std::size_t>(preset)].waveform == kind;
 }
 // Whether a track plays a synth preset of this kind (not the drum kit).
 bool tracksPlay(const TrackSettings& s, Waveform kind) {
@@ -341,6 +364,19 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             + ", ring x" + juce::String(s.ring, 2) + ", stiffness +" + juce::String(s.stiffness, 4) + ", bow pressure "
             + juce::String(s.pressure, 2) + " and bow speed " + juce::String(s.speed, 2);
     }
+    if (const auto* c = std::get_if<SetLiveDrum>(&command)) {
+        const auto dr = drumOf(*c);
+        if (dr.isDefault()) return "Play the live synth's drum as its preset sounds";
+        return "Set the live synth's drum to tune " + juce::String(dr.tune, 1) + " semitones, decay x" + juce::String(dr.decay, 2)
+            + ", punch x" + juce::String(dr.punch, 2) + ", noise x" + juce::String(dr.noise, 2) + ", tone " + juce::String(dr.tone, 1) + " octaves";
+    }
+    if (const auto* c = std::get_if<SetLiveStrings>(&command)) {
+        const auto s = stringsOf(*c);
+        if (s.isDefault()) return "Play the live synth's string as its preset sounds";
+        return "Set the live synth's string to position x" + juce::String(s.position, 2) + ", brightness " + juce::String(s.brightness, 2)
+            + ", ring x" + juce::String(s.ring, 2) + ", stiffness +" + juce::String(s.stiffness, 4) + ", bow pressure "
+            + juce::String(s.pressure, 2) + " and bow speed " + juce::String(s.speed, 2);
+    }
     if (const auto* c = std::get_if<SetTrackSound>(&command))
         return "Play " + detail::trackTitle(d, c->track) + (c->drumKit ? juce::String(" with the drum kit")
             : c->preset >= 0 && c->preset < alien::presetCount ? " with the sound " + juce::String(alien::presetNames[static_cast<std::size_t>(c->preset)])
@@ -469,6 +505,8 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetTrackInput>(&command)) { auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings; settings.input = c->input; settings.stereoInput = c->stereo; return {}; }
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.monitor = c->mode; return {}; }
     if (const auto* c = std::get_if<SetTrackDrum>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.drum = drumOf(*c); return {}; }
+    if (const auto* c = std::get_if<SetLiveDrum>(&command)) { d.liveDrum = drumOf(*c); return {}; }
+    if (const auto* c = std::get_if<SetLiveStrings>(&command)) { d.liveStrings = stringsOf(*c); return {}; }
     if (const auto* c = std::get_if<SetTrackStrings>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.strings = stringsOf(*c); return {}; }
     if (const auto* c = std::get_if<SetTrackSound>(&command)) {
         auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
@@ -618,12 +656,7 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         const auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
         if (settings.frozen()) return "Unfreeze the track before changing its sound.";
         const auto dr = drumOf(*c);
-        using D = DrumSettings;
-        if (!std::isfinite(dr.tune) || std::abs(dr.tune) > D::maxTune) return "A drum's tune moves it up to 24 semitones either way.";
-        if (!std::isfinite(dr.decay) || dr.decay < D::minDecay || dr.decay > D::maxDecay) return "A drum's decay is 0.25 to 4 times the preset's.";
-        if (!std::isfinite(dr.punch) || dr.punch < 0 || dr.punch > D::maxPunch) return "A drum's punch is 0 to 2 times the preset's.";
-        if (!std::isfinite(dr.noise) || dr.noise < 0 || dr.noise > D::maxNoise) return "A drum's noise is 0 to 2 times the preset's.";
-        if (!std::isfinite(dr.tone) || std::abs(dr.tone) > D::maxTone) return "A drum's tone moves its noise up to 2 octaves either way.";
+        if (const auto why = drumRangeRefusal(dr); why.isNotEmpty()) return why;
         if (!dr.isDefault() && !tracksPlay(settings, Waveform::drum)) return "Drum settings change a drum synth: this track does not play one.";
         return {};
     }
@@ -632,15 +665,19 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         const auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
         if (settings.frozen()) return "Unfreeze the track before changing its sound.";
         const auto s = stringsOf(*c);
-        using S = StringSettings;
-        const auto in = [](float x, float low, float high) { return std::isfinite(x) && x >= low && x <= high; };
-        if (!in(s.position, S::minPosition, S::maxPosition)) return "A string's position is 0.25 to 2 times the preset's.";
-        if (!in(s.brightness, -S::maxBrightness, S::maxBrightness)) return "A string's brightness moves up to 0.5 either way.";
-        if (!in(s.ring, S::minRing, S::maxRing)) return "A string's ring is 0.25 to 4 times the preset's.";
-        if (!in(s.stiffness, 0.0f, S::maxStiffness)) return "A string's added stiffness is 0 to 0.01.";
-        if (!in(s.pressure, -S::maxBow, S::maxBow) || !in(s.speed, -S::maxBow, S::maxBow)) return "A bow's pressure and speed move up to 0.5 either way.";
+        if (const auto why = stringRangeRefusal(s); why.isNotEmpty()) return why;
         if (!s.isDefault() && !tracksPlay(settings, Waveform::string)) return "String settings change a string synth: this track does not play one.";
         return {};
+    }
+    if (const auto* c = std::get_if<SetLiveDrum>(&command)) {
+        const auto dr = drumOf(*c);
+        if (const auto why = drumRangeRefusal(dr); why.isNotEmpty()) return why;
+        return dr.isDefault() || presetIs(d.livePreset, Waveform::drum) ? juce::String{} : "Drum settings change a drum synth: the live synth does not play one.";
+    }
+    if (const auto* c = std::get_if<SetLiveStrings>(&command)) {
+        const auto s = stringsOf(*c);
+        if (const auto why = stringRangeRefusal(s); why.isNotEmpty()) return why;
+        return s.isDefault() || presetIs(d.livePreset, Waveform::string) ? juce::String{} : "String settings change a string synth: the live synth does not play one.";
     }
     if (const auto* c = std::get_if<SetTrackSound>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
@@ -898,6 +935,8 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackInput>(&command)) return controller.setTrackInput(c->track, c->input, c->stereo);
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) return controller.setTrackMonitor(c->track, c->mode);
     if (const auto* c = std::get_if<SetTrackSound>(&command)) return controller.setTrackSound(c->track, c->preset, c->drumKit);
+    if (const auto* c = std::get_if<SetLiveDrum>(&command)) return controller.setLiveSoundSettings(drumOf(*c), controller.document().liveStrings);
+    if (const auto* c = std::get_if<SetLiveStrings>(&command)) return controller.setLiveSoundSettings(controller.document().liveDrum, stringsOf(*c));
     if (const auto* c = std::get_if<SetTrackDrum>(&command)) {
         const int t = c->track;
         return t >= 0 && t < controller.document().trackCount() && controller.setTrackSoundSettings(t, drumOf(*c), controller.document().tracks[static_cast<std::size_t>(t)].settings.strings);

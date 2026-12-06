@@ -62,6 +62,27 @@ inline float crossfadeGain(CrossfadeSide side, float position) noexcept {
     return 1.0f;
 }
 
+// Drum settings (tune, decay, punch, noise, tone) and string settings (position, brightness, ring, stiffness, pressure,
+// speed) as one atomic each, so the GUI can change them while the audio thread reads them once per block.
+struct SoundControls {
+    std::array<std::atomic<float>, 5> drumValues{};
+    std::array<std::atomic<float>, 6> stringValues{};
+    SoundControls() noexcept { set({}, {}); }
+    void set(const DrumSettings& d, const StringSettings& g) noexcept {
+        drumValues[0].store(d.tune); drumValues[1].store(d.decay); drumValues[2].store(d.punch); drumValues[3].store(d.noise); drumValues[4].store(d.tone);
+        stringValues[0].store(g.position); stringValues[1].store(g.brightness); stringValues[2].store(g.ring);
+        stringValues[3].store(g.stiffness); stringValues[4].store(g.pressure); stringValues[5].store(g.speed);
+    }
+    DrumSettings drum() const noexcept {
+        return {drumValues[0].load(), drumValues[1].load(), drumValues[2].load(), drumValues[3].load(), drumValues[4].load()};
+    }
+    StringSettings strings() const noexcept {
+        return {stringValues[0].load(), stringValues[1].load(), stringValues[2].load(), stringValues[3].load(), stringValues[4].load(), stringValues[5].load()};
+    }
+    // A preset with these settings applied; a copy on the stack, so the audio thread may call it.
+    Patch applied(const Patch& preset) const noexcept { return strings().applied(drum().applied(preset)); }
+};
+
 struct TrackControls {
     std::atomic<CrossfadeSide> crossfadeSide{CrossfadeSide::off};
     std::atomic<int> preset{0}, instrument{0}, input{0}, monitor{0}, freezeScene{-1}, output{-1};
@@ -70,19 +91,14 @@ struct TrackControls {
     std::atomic<bool> mute{false}, solo{false}, armed{false}, stereoInput{false};
     std::array<std::atomic<float>, maxReturns> send{};
     std::array<std::atomic<bool>, maxReturns> sendPre{};
-    // Drum settings (tune, decay, punch, noise, tone) and string settings (position, brightness, ring, stiffness,
-    // pressure, speed), one atomic each; the audio thread reads them once per block.
-    std::array<std::atomic<float>, 5> drum{};
-    std::array<std::atomic<float>, 6> strings{};
-    TrackControls() noexcept { set(TrackSettings{}); }
+    SoundControls sound;   // the track's drum and string settings
     TrackSettings snapshot() const noexcept {
         TrackSettings s{preset.load(), gain.load(), pan.load(), mute.load(), solo.load(), instrument.load(),
                         armed.load(), input.load(), stereoInput.load(), monitor.load()};
         for (std::size_t r = 0; r < s.send.size(); ++r) { s.send[r] = send[r].load(); s.sendPre[r] = sendPre[r].load(); }
         s.freezeScene = freezeScene.load();
         s.output = output.load();
-        s.drum = {drum[0].load(), drum[1].load(), drum[2].load(), drum[3].load(), drum[4].load()};
-        s.strings = {strings[0].load(), strings[1].load(), strings[2].load(), strings[3].load(), strings[4].load(), strings[5].load()};
+        s.drum = sound.drum(); s.strings = sound.strings();
         return s;
     }
     void set(const TrackSettings& s) noexcept {
@@ -93,11 +109,7 @@ struct TrackControls {
         for (std::size_t r = 0; r < s.send.size(); ++r) { send[r].store(s.send[r]); sendPre[r].store(s.sendPre[r]); }
         setSound(s.drum, s.strings);
     }
-    void setSound(const DrumSettings& d, const StringSettings& g) noexcept {
-        drum[0].store(d.tune); drum[1].store(d.decay); drum[2].store(d.punch); drum[3].store(d.noise); drum[4].store(d.tone);
-        strings[0].store(g.position); strings[1].store(g.brightness); strings[2].store(g.ring);
-        strings[3].store(g.stiffness); strings[4].store(g.pressure); strings[5].store(g.speed);
-    }
+    void setSound(const DrumSettings& d, const StringSettings& g) noexcept { sound.set(d, g); }
 };
 
 // A return track's own strip: level (0..2, like a track fader), pan and mute. Track solo never

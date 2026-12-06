@@ -152,6 +152,8 @@ struct ProjectDocument {
     float masterGain{1.0f}; // whole-mix level, 0..maxMasterGain
     RecordSettings recording; // metronome, count-in and recording options
     int livePreset{};
+    DrumSettings liveDrum;       // how the live synth plays a drum preset (format 60)
+    StringSettings liveStrings;  // and a string preset
     int selectedTrack{};
     int selectedScene{};
     StepSequence steps;
@@ -557,7 +559,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
-    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset
+    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
         || a.steps.on != b.steps.on || a.steps.pitch != b.steps.pitch || a.steps.velocity != b.steps.velocity
         || a.tracks.size() != b.tracks.size() || a.scenes.size() != b.scenes.size())
         return false;
@@ -620,7 +622,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.bpm = doc.bpm;
     data.musicalScale = doc.musicalScale;
     data.tuning = doc.tuning;
-    data.synthPreset = doc.livePreset;
+    data.synthPreset = doc.livePreset; data.synthDrum = doc.liveDrum; data.synthStrings = doc.liveStrings;
     for (int t = 0; t < doc.trackCount(); ++t) {
         const auto& track = doc.tracks[static_cast<std::size_t>(t)];
         data.plugins[t] = track.plugins;
@@ -691,7 +693,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.bpm = data.bpm;
     doc.musicalScale = data.musicalScale;
     doc.tuning = data.tuning;
-    doc.livePreset = data.synthPreset;
+    doc.livePreset = data.synthPreset; doc.liveDrum = data.synthDrum; doc.liveStrings = data.synthStrings;
     for (int t = 0; t < data.trackCount(); ++t) {
         auto& track = doc.tracks[static_cast<std::size_t>(t)];
         track.plugins = data.plugins[t];

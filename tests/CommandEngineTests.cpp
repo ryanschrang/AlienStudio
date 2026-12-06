@@ -713,6 +713,7 @@ int main() {
     stepCommandChecks();
     trackSoundCommandChecks();
     trackSoundSettingsChecks();
+    liveSoundSettingsChecks();
     songAudioImportCommandChecks();
     trackRecordingCommandChecks();
     songPlacementCommandChecks();
