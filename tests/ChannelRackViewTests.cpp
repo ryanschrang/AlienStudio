@@ -1789,7 +1789,8 @@ static void synthChannelChecks() {
     require(!rig.rack().channels[4].isSynth() && rig.rack().info[4].sample == "builtin:kick", "choosing a drum switches the instrument source back to samples");
     // Drum settings (INST-06 part 3): offered on drum-synth channels only, each choice one Undo step.
     {
-        const auto* tune = entry(entries(grid.channelMenu(4)), ChannelRackGrid::drumTune + 10);
+        const auto sampleMenu = entries(grid.channelMenu(4));   // keep the list alive while the pointer is read
+        const auto* tune = entry(sampleMenu, ChannelRackGrid::drumTune + 10);
         require(tune != nullptr && !tune->enabled, "a sample channel has no drum settings");
         grid.runChannelCommand(4, ChannelRackGrid::synthBase + 22);   // Drum Kick
         const auto drum = [&] { return rig.rack().channels[4].drum; };
