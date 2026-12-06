@@ -635,8 +635,13 @@ static void rackQueueTests() {
                   << static_cast<double>(made) / (1024.0 * 1024.0) << " MiB (rack hit queue "
                   << static_cast<double>(chunk * static_cast<std::size_t>(defaultChannels)) / (1024.0 * 1024.0) << " MiB of it)\n";
         // MIDI-08 part 2 raised this from 8 MiB: note expression makes each track's clip buffers larger (about 9.3 MiB
-        // in all). Holding every rack channel's hit queue as well would still pass 10 MiB.
-        require(made < 10 * 1024 * 1024, "the engine no longer holds every rack channel's hit queue");
+        // in all). A larger session profile reserves more track storage at construction, so allow 64 KiB per track
+        // above the supported 16-track profile while keeping the limit below the cost of reserving every rack queue.
+        constexpr std::size_t baseTrackCount = 16;
+        constexpr std::size_t baseEngineLimit = 10 * 1024 * 1024;
+        const auto extraTracks = static_cast<std::size_t>(std::max(0, alien::maxSessionTracks - static_cast<int>(baseTrackCount)));
+        const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024;
+        require(made < engineLimit, "the engine no longer holds every rack channel's hit queue");
         engine->prepare(48000);
         auto rack = alien::rack::Project::createDefault();
         while (rack.channelCount < 12) rack.addChannel("x", "");
