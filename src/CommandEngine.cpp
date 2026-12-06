@@ -45,6 +45,13 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             return "Set " + channel + "'s drum to tune " + juce::String(dr.tune, 1) + " semitones, decay x" + juce::String(dr.decay, 2)
                 + ", punch x" + juce::String(dr.punch, 2) + ", noise x" + juce::String(dr.noise, 2) + ", tone " + juce::String(dr.tone, 1) + " octaves";
         }
+        case Kind::strings: {
+            const auto& s = edit->strings;
+            if (s.isDefault()) return "Play " + channel + "'s string as its preset sounds";
+            return "Set " + channel + "'s string to position x" + juce::String(s.position, 2) + ", brightness " + juce::String(s.brightness, 2)
+                + ", ring x" + juce::String(s.ring, 2) + ", stiffness +" + juce::String(s.stiffness, 4) + ", bow pressure "
+                + juce::String(s.pressure, 2) + " and bow speed " + juce::String(s.speed, 2);
+        }
         case Kind::resynthesis: {
             const auto& r = edit->resynthesis;
             if (!r.on) return "Play " + channel + "'s sample normally (resynthesis off)";

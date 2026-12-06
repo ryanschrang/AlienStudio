@@ -1818,6 +1818,43 @@ static void synthChannelChecks() {
         grid.runChannelCommand(4, ChannelRackGrid::drumTune + 0);
         require(drum().tune == 12.0f, "a drum setting chosen on a channel that is not a drum changes nothing");
     }
+    // String settings (INST-05 part 6): offered on string channels only; ring for plucked strings, the bow for bowed.
+    {
+        const auto strings = [&] { return rig.rack().channels[4].strings; };
+        const auto organMenu = entries(grid.channelMenu(4));   // Organ: not a string
+        require(!entry(organMenu, ChannelRackGrid::stringPosition + 3)->enabled, "a synth that is not a string has no string settings");
+        grid.runChannelCommand(4, ChannelRackGrid::stringPosition + 0);
+        require(strings().isDefault(), "a string setting chosen on a channel that is not a string changes nothing");
+        grid.runChannelCommand(4, ChannelRackGrid::synthBase + 32);   // Nylon Guitar: plucked
+        auto shown = entries(grid.channelMenu(4));
+        require(entry(shown, ChannelRackGrid::stringPosition + 3)->enabled && entry(shown, ChannelRackGrid::stringPosition + 3)->ticked
+                && entry(shown, ChannelRackGrid::stringRing + 3)->enabled && entry(shown, ChannelRackGrid::stringStiffness + 0)->ticked
+                && !entry(shown, ChannelRackGrid::stringPressure + 3)->enabled && !entry(shown, ChannelRackGrid::cmdResetStrings)->enabled,
+                "a plucked string offers its settings at the preset's own, without the bow");
+        grid.runChannelCommand(4, ChannelRackGrid::stringPosition + 1);     // half
+        grid.runChannelCommand(4, ChannelRackGrid::stringBrightness + 6);   // +0.5
+        grid.runChannelCommand(4, ChannelRackGrid::stringRing + 6);         // four times
+        grid.runChannelCommand(4, ChannelRackGrid::stringStiffness + 3);    // +0.001
+        require(strings().position == 0.5f && strings().brightness == 0.5f && strings().ring == 4.0f && strings().stiffness == 0.001f
+                && rig.controller.undoLabel() == "Change string settings", "each list sets its setting");
+        shown = entries(grid.channelMenu(4));
+        require(entry(shown, ChannelRackGrid::stringPosition + 1)->ticked && !entry(shown, ChannelRackGrid::stringPosition + 3)->ticked
+                && entry(shown, ChannelRackGrid::cmdResetStrings)->enabled, "the menu ticks the chosen values");
+        require(rig.controller.undo() && strings().stiffness == 0.0f && strings().ring == 4.0f, "each choice is undone on its own");
+        grid.runChannelCommand(4, ChannelRackGrid::stringPressure + 6);
+        require(strings().pressure == 0.0f, "a plucked string's bow cannot be set");
+        grid.runChannelCommand(4, ChannelRackGrid::synthBase + 35);   // Bowed Cello
+        shown = entries(grid.channelMenu(4));
+        require(entry(shown, ChannelRackGrid::stringPressure + 3)->enabled && entry(shown, ChannelRackGrid::stringSpeed + 3)->enabled
+                && !entry(shown, ChannelRackGrid::stringRing + 3)->enabled && strings().position == 0.5f,
+                "a bowed string offers the bow instead of ring, and keeps the other settings");
+        grid.runChannelCommand(4, ChannelRackGrid::stringPressure + 5);   // +0.3
+        grid.runChannelCommand(4, ChannelRackGrid::stringSpeed + 0);      // -0.5
+        require(strings().pressure == 0.3f && strings().speed == -0.5f, "the bow's pressure and speed are set");
+        grid.runChannelCommand(4, ChannelRackGrid::cmdResetStrings);
+        require(strings().isDefault() && rig.controller.undoLabel() == "Reset string settings", "Reset to the preset");
+        require(rig.controller.undo() && strings().speed == -0.5f, "and Undo brings them back");
+    }
     grid.onOpenPianoRoll = {};
 }
 

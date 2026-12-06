@@ -670,7 +670,8 @@ private:
             auto& synth = synthFor(*chosen);
             synth.prepare(sampleRate);
             // INST-06 part 3: a drum preset plays with the channel's drum settings (a copy on the stack, no allocation).
-            synth.setPatch(channel.drum.applied(alien::presets[static_cast<std::size_t>(std::clamp(chosen->synthPreset, 0, alien::presetCount - 1))]));
+            // INST-05 part 6: a string preset plays with the channel's string settings the same way.
+            synth.setPatch(channel.strings.applied(channel.drum.applied(alien::presets[static_cast<std::size_t>(std::clamp(chosen->synthPreset, 0, alien::presetCount - 1))])));
             if (expression != nullptr && expression->present) {
                 // MIDI-08 part 6: a note drawn or recorded with MPE expression plays it on an expression channel of
                 // its own synth, from the start of its curve; renderSample follows the curve over the note's length.
