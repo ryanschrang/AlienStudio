@@ -43,6 +43,11 @@ juce::var arguments(const Command& command) {
         object->setProperty("members", members);
         return result;
     }
+    if (const auto* c = std::get_if<SetRackChannelDrum>(&command)) {
+        object->setProperty("channel", c->channel); object->setProperty("tune", c->tune); object->setProperty("decay", c->decay);
+        object->setProperty("punch", c->punch); object->setProperty("noise", c->noise); object->setProperty("tone", c->tone);
+        return result;
+    }
     if (const auto* c = std::get_if<SetRackChannelGranular>(&command)) {
         object->setProperty("channel", c->channel); object->setProperty("on", c->on); object->setProperty("position", c->position);
         object->setProperty("grainMs", c->grainMs); object->setProperty("density", c->density); object->setProperty("spray", c->spray);
@@ -417,7 +422,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (index == 143) { error = "ImportSongAudio takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
-    static const std::array<juce::StringArray, 190> allowed{
+    static const std::array<juce::StringArray, 191> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
         juce::StringArray{"track", "name"}, juce::StringArray{"track", "colour"},
         juce::StringArray{"track", "gain"}, juce::StringArray{"track", "pan"},
@@ -460,7 +465,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"stage", "rack", "name", "variation"}, juce::StringArray{"stage", "rack", "variation"},
         juce::StringArray{"track", "scene", "loop"}, juce::StringArray{"track", "scene", "action", "bars"},
         juce::StringArray{"pattern", "channel", "length"}, juce::StringArray{"pattern", "channel", "rate"},
-        juce::StringArray{"name", "cents", "mapping"}, {"stage", "rack", "variation", "name"}
+        juce::StringArray{"name", "cents", "mapping"}, {"stage", "rack", "variation", "name"},
+        juce::StringArray{"channel", "tune", "decay", "punch", "noise", "tone"}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::names.size(), "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -789,6 +795,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 168: { const int channel = integer("channel"); command = RemoveRackChannelKeyZone{channel, integer("zone")}; break; }
         case 169: { const auto id = marker("section"); command = CopySongSection{id, wide("start")}; break; }
         case 171: { const auto first = marker("first"); command = SwapSongSections{first, marker("second")}; break; }
+        case 190: {   // every setting is optional and defaults to the preset's own
+            const int channel = integer("channel");
+            const auto optional = [&](const char* name, double fallback) { return object != nullptr && object->hasProperty(name) ? number(name) : fallback; };
+            const double tune = optional("tune", 0), decay = optional("decay", 1), punch = optional("punch", 1), noise = optional("noise", 1);
+            command = SetRackChannelDrum{channel, tune, decay, punch, noise, optional("tone", 0)}; break;
+        }
         case 173: {
             const int channel = integer("channel"); const bool on = boolean("on"); const double position = number("position");
             const double grain = number("grainMs"); const double density = number("density");
@@ -975,5 +987,6 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (!ok) return std::nullopt;
     return command;
 }
+
 
 } // namespace alien::command

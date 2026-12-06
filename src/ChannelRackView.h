@@ -312,7 +312,7 @@ public:
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
                   synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
-                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, starterBase = 50000 };
+                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, starterBase = 50000 };
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
     static constexpr int cmdResynth = resynthBase, cmdClearResynth = resynthBase + 1,
                          cmdMeasureAtGrain = resynthBase + 2, cmdMeasureCustom = resynthBase + 3, resynthMeasure = resynthBase + 100;
@@ -326,6 +326,18 @@ public:
     static constexpr std::array<float, 7> granularLengths{rack::Granular::minGrainMs, 20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
     static constexpr std::array<float, 7> granularDensities{rack::Granular::minDensity, 5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
     static constexpr std::array<float, 7> granularSprays{0.0f, 0.02f, 0.05f, 0.1f, 0.25f, 0.5f, 1.0f};
+
+    // Drum settings (INST-06): Reset, then one block of ids per setting, each choosing an entry of its list.
+    static constexpr int cmdResetDrum = drumBase, drumTune = drumBase + 100, drumDecay = drumBase + 200, drumPunch = drumBase + 300,
+                         drumNoise = drumBase + 400, drumTone = drumBase + 500;
+    static constexpr std::array<float, 11> drumTunes{-12.0f, -7.0f, -5.0f, -3.0f, -1.0f, 0.0f, 1.0f, 3.0f, 5.0f, 7.0f, 12.0f};
+    static constexpr std::array<float, 7> drumDecays{0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 4.0f};
+    static constexpr std::array<float, 5> drumPunches{0.0f, 0.5f, 1.0f, 1.5f, 2.0f};
+    static constexpr std::array<float, 5> drumNoises{0.0f, 0.5f, 1.0f, 1.5f, 2.0f};
+    static constexpr std::array<float, 7> drumTones{-2.0f, -1.0f, -0.5f, 0.0f, 0.5f, 1.0f, 2.0f};
+    static bool playsDrum(const rack::Channel& c) {
+        return c.isSynth() && alien::presets[static_cast<std::size_t>(c.instrumentPreset)].waveform == alien::Waveform::drum;
+    }
 
     struct GranularPreset { const char* name; float grainMs, density, spray; };
     static constexpr std::array<GranularPreset, 3> granularPresets{{
@@ -443,6 +455,34 @@ public:
                             "Measure at grain position (" + juce::String(g.position * 100.0f, 1) + "%)", canGrain);
             resynth.addItem(cmdClearResynth, "Clear measurement", canGrain && rs.measured());
             menu.addSubMenu("Resynthesis", resynth, canGrain, nullptr, rs.on);
+        }
+        // Drum settings (INST-06): a drum-synth channel's tune, decay, punch, noise and tone, relative to its preset.
+        {
+            const auto& d = channel.drum;
+            const bool canDrum = playsDrum(channel);
+            juce::PopupMenu drum, tune, decay, punch, noise, tone;
+            const auto times = [](float x) { return juce::String(x, x == std::round(x) ? 0 : 2) + "x" + (x == 1.0f ? " (preset)" : ""); };
+            for (std::size_t i = 0; i < drumTunes.size(); ++i) {
+                const float x = drumTunes[i];
+                tune.addItem(drumTune + static_cast<int>(i), x == 0.0f ? juce::String("0 (preset)") : (x > 0 ? "+" : "") + juce::String(x, 0) + " semitones",
+                             canDrum, d.tune == x);
+            }
+            for (std::size_t i = 0; i < drumDecays.size(); ++i) decay.addItem(drumDecay + static_cast<int>(i), times(drumDecays[i]), canDrum, d.decay == drumDecays[i]);
+            for (std::size_t i = 0; i < drumPunches.size(); ++i) punch.addItem(drumPunch + static_cast<int>(i), times(drumPunches[i]), canDrum, d.punch == drumPunches[i]);
+            for (std::size_t i = 0; i < drumNoises.size(); ++i) noise.addItem(drumNoise + static_cast<int>(i), times(drumNoises[i]), canDrum, d.noise == drumNoises[i]);
+            for (std::size_t i = 0; i < drumTones.size(); ++i) {
+                const float x = drumTones[i];
+                tone.addItem(drumTone + static_cast<int>(i), x == 0.0f ? juce::String("0 (preset)") : (x > 0 ? "+" : "") + juce::String(x, x == std::round(x) ? 0 : 1) + " octaves",
+                             canDrum, d.tone == x);
+            }
+            drum.addSubMenu("Tune", tune, canDrum);
+            drum.addSubMenu("Decay", decay, canDrum);
+            drum.addSubMenu("Punch", punch, canDrum);
+            drum.addSubMenu("Noise", noise, canDrum);
+            drum.addSubMenu("Tone", tone, canDrum);
+            drum.addSeparator();
+            drum.addItem(cmdResetDrum, "Reset to the preset", canDrum && !d.isDefault());
+            menu.addSubMenu("Drum settings", drum, canDrum, nullptr, canDrum && !d.isDefault());
         }
         // Layer (T2-02): this channel's notes play the ticked channels together instead of a sound of its own.
         {
@@ -613,6 +653,24 @@ public:
             runForRows(rows, steps == 0 ? "Row follows the pattern" : "Set row length", [steps, pattern = project().selectedPattern](int r) -> command::Command {
                 return command::SetRackRowLength{pattern, r, steps}; });
             changed(); return;
+        }
+        if (id >= drumBase && id < drumBase + 600) {   // INST-06
+            const auto& channel = project().channels[static_cast<std::size_t>(row)];
+            if (!playsDrum(channel)) return;
+            auto d = channel.drum;
+            if (id == cmdResetDrum) d = rack::Drum{};
+            const auto pick = [&](int base, const auto& list, float& field) {
+                const auto i = static_cast<std::size_t>(id - base);
+                if (id >= base && i < list.size()) field = list[i];
+            };
+            pick(drumTune, drumTunes, d.tune);
+            pick(drumDecay, drumDecays, d.decay);
+            pick(drumPunch, drumPunches, d.punch);
+            pick(drumNoise, drumNoises, d.noise);
+            pick(drumTone, drumTones, d.tone);
+            if (runCommands({command::SetRackChannelDrum{row, d.tune, d.decay, d.punch, d.noise, d.tone}},
+                            id == cmdResetDrum ? "Reset drum settings" : "Change drum settings")) changed();
+            return;
         }
         if (id >= granularPreset && id < granularPreset + static_cast<int>(granularPresets.size())) {
             const auto index = static_cast<std::size_t>(row);
