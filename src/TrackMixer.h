@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include "SessionCapacity.h"
+#include "SoundSettings.h"
 #include "SynthEngine.h"
 
 namespace alien {
@@ -28,12 +29,16 @@ struct TrackSettings {
     std::array<bool, maxReturns> sendPre{};
     int freezeScene{-1}; // >=0: rendered Session cell; original regions live in the timeline archive.
     int output{-1};      // where the track's fader goes: -1 the master, 0.. that group bus
+    // Drum and string settings (format 59): how the track's synth preset plays when it is a drum or a string sound.
+    DrumSettings drum;
+    StringSettings strings;
     bool frozen() const noexcept { return freezeScene >= 0; }
     bool valid() const noexcept {
         for (const float level : send) if (!std::isfinite(level) || level < 0 || level > 1) return false;
         return output >= -1 && output < maxBuses && freezeScene >= -1 && freezeScene < maxSessionScenes && instrument >= 0 && instrument <= 1 && preset >= 0 && preset < presetCount && std::isfinite(gain) && gain >= 0 && gain <= 2
             && std::isfinite(pan) && pan >= -1 && pan <= 1
-            && input >= 0 && input + (stereoInput ? 1 : 0) < maxTrackInputs && monitor >= 0 && monitor <= 2;
+            && input >= 0 && input + (stereoInput ? 1 : 0) < maxTrackInputs && monitor >= 0 && monitor <= 2
+            && drum.valid() && strings.valid();
     }
     // Whether the track plays its input now.
     bool monitoring() const noexcept {
@@ -65,12 +70,19 @@ struct TrackControls {
     std::atomic<bool> mute{false}, solo{false}, armed{false}, stereoInput{false};
     std::array<std::atomic<float>, maxReturns> send{};
     std::array<std::atomic<bool>, maxReturns> sendPre{};
+    // Drum settings (tune, decay, punch, noise, tone) and string settings (position, brightness, ring, stiffness,
+    // pressure, speed), one atomic each; the audio thread reads them once per block.
+    std::array<std::atomic<float>, 5> drum{};
+    std::array<std::atomic<float>, 6> strings{};
+    TrackControls() noexcept { set(TrackSettings{}); }
     TrackSettings snapshot() const noexcept {
         TrackSettings s{preset.load(), gain.load(), pan.load(), mute.load(), solo.load(), instrument.load(),
                         armed.load(), input.load(), stereoInput.load(), monitor.load()};
         for (std::size_t r = 0; r < s.send.size(); ++r) { s.send[r] = send[r].load(); s.sendPre[r] = sendPre[r].load(); }
         s.freezeScene = freezeScene.load();
         s.output = output.load();
+        s.drum = {drum[0].load(), drum[1].load(), drum[2].load(), drum[3].load(), drum[4].load()};
+        s.strings = {strings[0].load(), strings[1].load(), strings[2].load(), strings[3].load(), strings[4].load(), strings[5].load()};
         return s;
     }
     void set(const TrackSettings& s) noexcept {
@@ -79,6 +91,12 @@ struct TrackControls {
         mute.store(s.mute); solo.store(s.solo); instrument.store(s.instrument);
         armed.store(s.armed); input.store(s.input); stereoInput.store(s.stereoInput); monitor.store(s.monitor);
         for (std::size_t r = 0; r < s.send.size(); ++r) { send[r].store(s.send[r]); sendPre[r].store(s.sendPre[r]); }
+        setSound(s.drum, s.strings);
+    }
+    void setSound(const DrumSettings& d, const StringSettings& g) noexcept {
+        drum[0].store(d.tune); drum[1].store(d.decay); drum[2].store(d.punch); drum[3].store(d.noise); drum[4].store(d.tone);
+        strings[0].store(g.position); strings[1].store(g.brightness); strings[2].store(g.ring);
+        strings[3].store(g.stiffness); strings[4].store(g.pressure); strings[5].store(g.speed);
     }
 };
 

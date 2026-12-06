@@ -28,7 +28,7 @@ namespace alien {
 // Version 1-3 projects always contained exactly this grid.
 inline constexpr int sessionProjectTrackCount = 4;
 inline constexpr int sessionProjectSceneCount = 4;
-inline constexpr int sessionProjectFormatVersion = 58;   // 58: Channel Rack string settings; 57: Channel Rack drum settings; 56: MPE expression on piano-roll notes; 55: tuning keyboard mappings; 54: project tuning; 53: Channel Rack trigger conditions; 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
+inline constexpr int sessionProjectFormatVersion = 59;   // 59: Session track drum and string settings; 58: Channel Rack string settings; 57: Channel Rack drum settings; 56: MPE expression on piano-roll notes; 55: tuning keyboard mappings; 54: project tuning; 53: Channel Rack trigger conditions; 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
 
 // A group bus slot. Slots keep their index while other buses come and go, so a track's output
 // (TrackSettings::output) and the bus's FX rack never need renumbering.
@@ -568,6 +568,9 @@ inline juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("armed", track.armed); object->setProperty("input", track.input);
         object->setProperty("stereoInput", track.stereoInput); object->setProperty("monitor", track.monitor);
         object->setProperty("output", track.output);
+        // Drum and string settings (format 59), written only when they differ from the default.
+        if (!track.drum.isDefault()) object->setProperty("drum", rack::detail::drumToVar(track.drum));
+        if (!track.strings.isDefault()) object->setProperty("strings", rack::detail::stringsToVar(track.strings));
         juce::Array<juce::var> sends;   // [level, pre-fader] for each return
         for (std::size_t r = 0; r < track.send.size(); ++r) {
             juce::Array<juce::var> send;
@@ -1317,6 +1320,10 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
                     track.send[static_cast<std::size_t>(r)] = static_cast<float>(static_cast<double>((*send)[0]));
                     track.sendPre[static_cast<std::size_t>(r)] = static_cast<bool>((*send)[1]);
                 }
+            }
+            if ((object->hasProperty("drum") && !rack::detail::drumFromVar(object->getProperty("drum"), track.drum))
+                || (object->hasProperty("strings") && !rack::detail::stringsFromVar(object->getProperty("strings"), track.strings))) {
+                error = "Invalid track drum or string settings."; return false;   // format 59
             }
             if (!track.valid()) { error = "Track settings outside supported range."; return false; }
             const auto name = object->getProperty("name"), colour = object->getProperty("colour");

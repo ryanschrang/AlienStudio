@@ -29,6 +29,36 @@ inline bool floatIn(const juce::var& v, float low, float high, float& out) {
     if (!std::isfinite(value) || value < low || value > high) return false;
     out = static_cast<float>(value); return true;
 }
+// Drum and string settings (formats 57 and 58 on channels, 59 on Session tracks), as JSON objects and back.
+inline juce::var drumToVar(const DrumSettings& d) {
+    auto drum = juce::var(new juce::DynamicObject()); auto* o = drum.getDynamicObject();
+    o->setProperty("tune", static_cast<double>(d.tune)); o->setProperty("decay", static_cast<double>(d.decay));
+    o->setProperty("punch", static_cast<double>(d.punch)); o->setProperty("noise", static_cast<double>(d.noise));
+    o->setProperty("tone", static_cast<double>(d.tone));
+    return drum;
+}
+inline bool drumFromVar(const juce::var& value, DrumSettings& d) {
+    using D = DrumSettings;
+    const auto* o = value.getDynamicObject();
+    return o != nullptr && floatIn(o->getProperty("tune"), -D::maxTune, D::maxTune, d.tune)
+        && floatIn(o->getProperty("decay"), D::minDecay, D::maxDecay, d.decay) && floatIn(o->getProperty("punch"), 0.0f, D::maxPunch, d.punch)
+        && floatIn(o->getProperty("noise"), 0.0f, D::maxNoise, d.noise) && floatIn(o->getProperty("tone"), -D::maxTone, D::maxTone, d.tone);
+}
+inline juce::var stringsToVar(const StringSettings& s) {
+    auto strings = juce::var(new juce::DynamicObject()); auto* o = strings.getDynamicObject();
+    o->setProperty("position", static_cast<double>(s.position)); o->setProperty("brightness", static_cast<double>(s.brightness));
+    o->setProperty("ring", static_cast<double>(s.ring)); o->setProperty("stiffness", static_cast<double>(s.stiffness));
+    o->setProperty("pressure", static_cast<double>(s.pressure)); o->setProperty("speed", static_cast<double>(s.speed));
+    return strings;
+}
+inline bool stringsFromVar(const juce::var& value, StringSettings& s) {
+    using S = StringSettings;
+    const auto* o = value.getDynamicObject();
+    return o != nullptr && floatIn(o->getProperty("position"), S::minPosition, S::maxPosition, s.position)
+        && floatIn(o->getProperty("brightness"), -S::maxBrightness, S::maxBrightness, s.brightness)
+        && floatIn(o->getProperty("ring"), S::minRing, S::maxRing, s.ring) && floatIn(o->getProperty("stiffness"), 0.0f, S::maxStiffness, s.stiffness)
+        && floatIn(o->getProperty("pressure"), -S::maxBow, S::maxBow, s.pressure) && floatIn(o->getProperty("speed"), -S::maxBow, S::maxBow, s.speed);
+}
 } // namespace detail
 
 inline std::uint64_t savedClipId(const Project& project, int slot) {
@@ -91,21 +121,9 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
             channel->setProperty("granular", granular);
         }
         // Drum settings (format 57), written only when they differ from the default.
-        if (const auto& d = project.channels[i].drum; !d.isDefault()) {
-            auto drum = juce::var(new juce::DynamicObject()); auto* dobj = drum.getDynamicObject();
-            dobj->setProperty("tune", static_cast<double>(d.tune)); dobj->setProperty("decay", static_cast<double>(d.decay));
-            dobj->setProperty("punch", static_cast<double>(d.punch)); dobj->setProperty("noise", static_cast<double>(d.noise));
-            dobj->setProperty("tone", static_cast<double>(d.tone));
-            channel->setProperty("drum", drum);
-        }
+        if (const auto& d = project.channels[i].drum; !d.isDefault()) channel->setProperty("drum", detail::drumToVar(d));
         // String settings (format 58), written only when they differ from the default.
-        if (const auto& s = project.channels[i].strings; !s.isDefault()) {
-            auto strings = juce::var(new juce::DynamicObject()); auto* so = strings.getDynamicObject();
-            so->setProperty("position", static_cast<double>(s.position)); so->setProperty("brightness", static_cast<double>(s.brightness));
-            so->setProperty("ring", static_cast<double>(s.ring)); so->setProperty("stiffness", static_cast<double>(s.stiffness));
-            so->setProperty("pressure", static_cast<double>(s.pressure)); so->setProperty("speed", static_cast<double>(s.speed));
-            channel->setProperty("strings", strings);
-        }
+        if (const auto& s = project.channels[i].strings; !s.isDefault()) channel->setProperty("strings", detail::stringsToVar(s));
         // Resynthesis (format 46), written only when it differs from the default.
         if (const auto& r = project.channels[i].resynthesis; !r.isDefault()) {
             auto resynthesis = juce::var(new juce::DynamicObject()); auto* ro = resynthesis.getDynamicObject();
@@ -241,27 +259,10 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
             g.on = static_cast<bool>(go->getProperty("on"));
             if (g.on && settings.isSynth()) return fail("A synth channel cannot also play granular.");
         }
-        if (channel->hasProperty("drum")) {   // format 57
-            const auto* dobj = channel->getProperty("drum").getDynamicObject();
-            auto& d = settings.drum;
-            if (dobj == nullptr || !detail::floatIn(dobj->getProperty("tune"), -Drum::maxTune, Drum::maxTune, d.tune)
-                || !detail::floatIn(dobj->getProperty("decay"), Drum::minDecay, Drum::maxDecay, d.decay)
-                || !detail::floatIn(dobj->getProperty("punch"), 0.0f, Drum::maxPunch, d.punch)
-                || !detail::floatIn(dobj->getProperty("noise"), 0.0f, Drum::maxNoise, d.noise)
-                || !detail::floatIn(dobj->getProperty("tone"), -Drum::maxTone, Drum::maxTone, d.tone))
-                return fail("A Channel Rack channel's drum settings are invalid.");
-        }
-        if (channel->hasProperty("strings")) {   // format 58
-            const auto* so = channel->getProperty("strings").getDynamicObject();
-            auto& s = settings.strings;
-            if (so == nullptr || !detail::floatIn(so->getProperty("position"), Strings::minPosition, Strings::maxPosition, s.position)
-                || !detail::floatIn(so->getProperty("brightness"), -Strings::maxBrightness, Strings::maxBrightness, s.brightness)
-                || !detail::floatIn(so->getProperty("ring"), Strings::minRing, Strings::maxRing, s.ring)
-                || !detail::floatIn(so->getProperty("stiffness"), 0.0f, Strings::maxStiffness, s.stiffness)
-                || !detail::floatIn(so->getProperty("pressure"), -Strings::maxBow, Strings::maxBow, s.pressure)
-                || !detail::floatIn(so->getProperty("speed"), -Strings::maxBow, Strings::maxBow, s.speed))
-                return fail("A Channel Rack channel's string settings are invalid.");
-        }
+        if (channel->hasProperty("drum") && !detail::drumFromVar(channel->getProperty("drum"), settings.drum))   // format 57
+            return fail("A Channel Rack channel's drum settings are invalid.");
+        if (channel->hasProperty("strings") && !detail::stringsFromVar(channel->getProperty("strings"), settings.strings))   // format 58
+            return fail("A Channel Rack channel's string settings are invalid.");
         if (channel->hasProperty("resynthesis")) {   // format 46
             const auto* ro = channel->getProperty("resynthesis").getDynamicObject();
             auto& r = settings.resynthesis;

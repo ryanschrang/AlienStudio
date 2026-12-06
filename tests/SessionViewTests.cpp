@@ -570,6 +570,49 @@ static void selectionAndStructure() {
     require(rig.controller.document().tracks[0].name == "Track 3" && image.getWidth() > 0, "tracks keep their order after a move");
 }
 
+// INST-06 / INST-05: a track playing a drum or string preset offers its drum or string settings in its menu.
+static void soundSettingsMenu() {
+    Rig rig;
+    namespace cmd = alien::command;
+    require(cmd::CommandEngine(rig.controller).execute(cmd::SetTrackSound{0, 22, false}).ok
+            && cmd::CommandEngine(rig.controller).execute(cmd::SetTrackSound{1, 35, false}).ok
+            && cmd::CommandEngine(rig.controller).execute(cmd::SetTrackSound{2, 9, false}).ok, "a drum, a bowed string and an organ track");
+    rig.view.rebuildGrid();
+    std::vector<std::pair<int, juce::String>> items;   // id and text of every enabled item
+    std::vector<juce::String> headings;               // submenus
+    std::function<void(int)> chosen;
+    rig.view.trackMenuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
+        items.clear(); headings.clear();
+        juce::PopupMenu::MenuItemIterator it(menu, true);
+        while (it.next()) {
+            const auto& item = it.getItem();
+            if (item.subMenu != nullptr) headings.push_back(item.text);
+            else if (item.itemID != 0 && item.isEnabled) items.emplace_back(item.itemID, item.text);
+        }
+        chosen = std::move(done);
+    };
+    const auto has = [&](const juce::String& text) { return std::find(headings.begin(), headings.end(), text) != headings.end(); };
+    const auto idOf = [&](const juce::String& text) {
+        for (const auto& [id, t] : items) if (t == text) return id;
+        return 0;
+    };
+    const auto& d = rig.controller.document();
+    rig.click(centre(rig.strip().nameRect(0)), rightButton);
+    require(has("Drum settings") && !has("String settings") && idOf("+7 semitones") != 0, "a drum track offers drum settings");
+    chosen(idOf("+7 semitones"));
+    require(d.tracks[0].settings.drum.tune == 7.0f && rig.engine.tracks[0].snapshot().drum.tune == 7.0f
+            && rig.controller.undoLabel() == "Set track drum settings", "choosing one sets it as one Undo step, and the engine plays it");
+    rig.click(centre(rig.strip().nameRect(1)), rightButton);
+    require(has("String settings") && has("Bow pressure") && idOf("+0.30") != 0, "a bowed string track offers string settings with the bow");
+    chosen(idOf("+0.30"));   // the first +0.30 is brightness
+    require(d.tracks[1].settings.strings.brightness == 0.3f, "a string setting is set");
+    rig.click(centre(rig.strip().nameRect(2)), rightButton);
+    require(!has("Drum settings") && !has("String settings"), "an organ track offers neither");
+    require(rig.controller.undo() && d.tracks[1].settings.strings.isDefault(), "Undo takes it back");
+    rig.view.trackMenuLauncher = {};
+    std::puts("PASS: Session track sound settings menu");
+}
+
 static void muteSoloCommandHistory() {
     Rig rig;
     auto& c = rig.controller;
@@ -1590,6 +1633,7 @@ int main() {
     engineStopsOneTrack();
     headerControls();
     muteSoloCommandHistory();
+    soundSettingsMenu();
     volumePanCommandHistory();
     lightHitArea();
     knobReadouts();

@@ -541,7 +541,9 @@ private:
                 if(!settings.frozen())plugins->silence(t);
                 rack.frozen=settings.frozen();
             }
-            trackSynths[t].setPatch(alien::presets[static_cast<std::size_t>(std::clamp(settings.preset, 0, alien::presetCount - 1))]);
+            // A drum or string preset plays with the track's drum or string settings (a copy on the stack, no allocation).
+            trackSynths[t].setPatch(settings.strings.applied(settings.drum.applied(
+                alien::presets[static_cast<std::size_t>(std::clamp(settings.preset, 0, alien::presetCount - 1))])));
             trackMixers[t].setTarget(settings, anySolo);
             // A pre-fader send skips the fader but not mute or solo; a post-fader one hears all three.
             const float gate = settings.mute || (anySolo && !settings.solo) ? 0.0f : 1.0f;

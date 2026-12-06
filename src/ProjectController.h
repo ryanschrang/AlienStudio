@@ -284,6 +284,8 @@ public:
     bool setTrackMute(int track, bool muted);
     // Live side of SetTrackSound. CommandEngine owns the history entry.
     bool setTrackSound(int track, int preset, bool drumKit);
+    // Live side of SetTrackDrum and SetTrackStrings: the track's drum and string settings, heard from the next block.
+    bool setTrackSoundSettings(int track, const DrumSettings& drum, const StringSettings& strings);
     bool setTrackSolo(int track, bool soloed);
 
     void trackSettingsEdited(int track);
