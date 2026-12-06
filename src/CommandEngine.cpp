@@ -39,6 +39,12 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             return "Play " + channel + " as grains of " + juce::String(g.grainMs, 0) + " ms, " + juce::String(g.density, 0) + " a second, from "
                 + juce::String(juce::roundToInt(g.position * 100.0f)) + "% of the sample with " + juce::String(juce::roundToInt(g.spray * 100.0f)) + "% spray";
         }
+        case Kind::drum: {
+            const auto& dr = edit->drum;
+            if (dr.isDefault()) return "Play " + channel + "'s drum as its preset sounds";
+            return "Set " + channel + "'s drum to tune " + juce::String(dr.tune, 1) + " semitones, decay x" + juce::String(dr.decay, 2)
+                + ", punch x" + juce::String(dr.punch, 2) + ", noise x" + juce::String(dr.noise, 2) + ", tone " + juce::String(dr.tone, 1) + " octaves";
+        }
         case Kind::resynthesis: {
             const auto& r = edit->resynthesis;
             if (!r.on) return "Play " + channel + "'s sample normally (resynthesis off)";

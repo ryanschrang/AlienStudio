@@ -12,7 +12,7 @@
 // mixing them. The controller and command Preview share them, so what Preview predicts is
 // what the live edit does. They never touch a plugin; the host rebuilds after the commit.
 namespace alien::rack_channel {
-enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular, layers, resynthesis };
+enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular, layers, resynthesis, drum };
 struct Edit {
     Kind kind{Kind::remove};
     int channel{-1};
@@ -29,6 +29,7 @@ struct Edit {
     std::int64_t frameStart{-1}, frameEnd{-1};   // zone: its new source frames (end exclusive; {0, 0} the whole file), or -1 to keep them
     rack::Granular granular;            // granular (T2-01): the channel's new granular settings
     rack::Resynthesis resynthesis;      // resynthesis (T2-01): the channel's new resynthesis
+    rack::Drum drum;                    // drum (INST-06): the channel's new drum settings
     bool partialsFit{true};             // resynthesis: false when more partials were given than a channel holds
     std::vector<int> members;           // layers (T2-02): the rows the layer channel plays; none makes it ordinary again
 };
@@ -192,6 +193,7 @@ inline bool editRack(rack::Project& p, const Edit& e) {
     // Granular and resynthesis are two ways to play the sample: turning one on turns the other off.
     case Kind::granular: return with([&](rack::Channel& c) { c.granular = e.granular; if (e.granular.on) c.resynthesis.on = false; });
     case Kind::resynthesis: return with([&](rack::Channel& c) { c.resynthesis = e.resynthesis; if (e.resynthesis.on) c.granular.on = false; });
+    case Kind::drum: return with([&](rack::Channel& c) { c.drum = e.drum; });
     case Kind::layers: return p.setLayers(e.channel, e.members);
     case Kind::sound: {
         const auto id = e.text.toStdString();
@@ -290,6 +292,18 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return "Grains come 1 to 100 times a second.";
         if (!std::isfinite(g.spray) || g.spray < 0 || g.spray > 1) return "Spray runs from 0 to 1 of the sample.";
         if (g.on && p.channels[static_cast<std::size_t>(e.channel)].isInstrument()) return "Granular plays a sample: this channel plays an instrument.";
+        break;
+    }
+    case Kind::drum: {
+        const auto& d = e.drum;
+        if (!std::isfinite(d.tune) || std::abs(d.tune) > rack::Drum::maxTune) return "A drum's tune moves it up to 24 semitones either way.";
+        if (!std::isfinite(d.decay) || d.decay < rack::Drum::minDecay || d.decay > rack::Drum::maxDecay) return "A drum's decay is 0.25 to 4 times the preset's.";
+        if (!std::isfinite(d.punch) || d.punch < 0 || d.punch > rack::Drum::maxPunch) return "A drum's punch is 0 to 2 times the preset's.";
+        if (!std::isfinite(d.noise) || d.noise < 0 || d.noise > rack::Drum::maxNoise) return "A drum's noise is 0 to 2 times the preset's.";
+        if (!std::isfinite(d.tone) || std::abs(d.tone) > rack::Drum::maxTone) return "A drum's tone moves its noise up to 2 octaves either way.";
+        const auto& c = p.channels[static_cast<std::size_t>(e.channel)];
+        if (!d.isDefault() && (!c.isSynth() || alien::presets[static_cast<std::size_t>(c.instrumentPreset)].waveform != alien::Waveform::drum))
+            return "Drum settings change a drum synth: this channel does not play one.";
         break;
     }
     case Kind::resynthesis: {

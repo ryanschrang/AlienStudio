@@ -219,6 +219,34 @@ struct Granular {
     }
 };
 
+// Drum settings of a synth channel playing a drum-synth preset (INST-06 part 3, format 57). They are relative to the
+// preset, so they carry over when the channel changes to another drum: `tune` moves the body's pitch by semitones,
+// `decay` scales how long the body and the noise ring, `punch` scales how far above its tune the body starts, `noise`
+// scales the noise's level and `tone` moves the noise's filter by octaves. The defaults leave the preset as it is, and
+// presets that are not drums ignore them.
+struct Drum {
+    static constexpr float maxTune = 24.0f, minDecay = 0.25f, maxDecay = 4.0f, maxPunch = 2.0f, maxNoise = 2.0f, maxTone = 2.0f;
+    float tune{0.0f}, decay{1.0f}, punch{1.0f}, noise{1.0f}, tone{0.0f};
+    bool operator==(const Drum&) const = default;
+    bool isDefault() const noexcept { return *this == Drum{}; }
+    bool valid() const noexcept {
+        const auto in = [](float x, float low, float high) { return std::isfinite(x) && x >= low && x <= high; };
+        return in(tune, -maxTune, maxTune) && in(decay, minDecay, maxDecay) && in(punch, 0.0f, maxPunch)
+            && in(noise, 0.0f, maxNoise) && in(tone, -maxTone, maxTone);
+    }
+    // The preset with these settings applied (SynthEngine::setPatch keeps each value in its range); a preset that is
+    // not a drum comes back as it was. Called on the audio thread: no allocation.
+    alien::Patch applied(alien::Patch p) const noexcept {
+        if (p.waveform != alien::Waveform::drum || isDefault()) return p;
+        p.drumTune *= std::exp2(static_cast<double>(tune) / 12.0);
+        p.drumDecay *= decay; p.drumNoiseDecay *= decay;
+        p.drumPunch *= punch;
+        p.drumNoise = std::min(1.0, p.drumNoise * noise);
+        p.drumColor *= std::exp2(static_cast<double>(tone));
+        return p;
+    }
+};
+
 // Resynthesis of a sample channel (T2-01, format 46): the sample's pitch around `position` (0 its start, 1 its end) and
 // the amplitude of each of its first 32 harmonics, measured once (Resynthesis.h) and saved, so the channel plays that
 // sound as a sum of sine waves at any note for as long as the note is held. `fundamental` is 0 until it is measured.
@@ -274,6 +302,7 @@ struct Channel {
     bool plugin{false};       // a VST3 instrument (T1-09) plays this channel; ChannelInfo says which
     Granular granular;        // a sample channel's granular playback (T2-01); off by default
     Resynthesis resynthesis;  // a sample channel's resynthesis (T2-01); off by default, and never with granular
+    Drum drum;                // a drum-synth channel's settings (INST-06); kept, and ignored, on other presets
     bool isSynth() const noexcept { return instrumentPreset >= 0; }
     // Plays notes rather than a sample: the built-in synth or a plugin instrument.
     bool isInstrument() const noexcept { return isSynth() || plugin; }
@@ -284,7 +313,7 @@ struct Channel {
             && output >= masterOutput && output <= maxOutputTrack && chokeGroup <= maxChokeGroup
             && instrumentPreset >= -1 && instrumentPreset < alien::presetCount && !(plugin && instrumentPreset >= 0)
             && granular.valid() && !(granular.on && isInstrument())
-            && resynthesis.valid() && !(resynthesis.on && (isInstrument() || granular.on));
+            && resynthesis.valid() && !(resynthesis.on && (isInstrument() || granular.on)) && drum.valid();
     }
 };
 

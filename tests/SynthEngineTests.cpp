@@ -727,7 +727,7 @@ static void stiffStringTests() {
         require(energy(synth, 4800) > 0, "wild stiffness is clamped and stays finite");
         Patch nan = patch(std::numeric_limits<double>::quiet_NaN(), 0);
         require(played(nan, 57) == ideal, "NaN stiffness falls back to the ideal string");
-        for (int preset = 44; preset < 46; ++preset) {
+        for (const int preset : {44, 45, 48}) {
             SynthEngine s; s.prepare(rate); s.setPatch(presets[static_cast<std::size_t>(preset)]);
             const auto before = allocations;
             s.noteOn(21, 0.6f); s.noteOn(60, 1.0f); s.noteOn(96, 1.0f); s.noteOn(127, 1.0f);
@@ -739,6 +739,46 @@ static void stiffStringTests() {
     std::cout << "PASS: stiff strings" << std::endl;
 }
 
+// INST-05 part 4: stiffness that rises with pitch, as a piano's does: B 2^(track (note - 60) / 12), up to 0.02.
+static void stiffnessTrackTests() {
+    using namespace alien;
+    require(presetCount >= 49 && std::string(presetNames[48]) == "Concert Piano" && presets[48].waveform == Waveform::string
+            && presets[48].stringStiffness > 0.0 && presets[48].stringStiffnessTrack > 0.0, "Concert Piano comes after every earlier preset");
+    for (int i = 0; i < 48; ++i) require(presets[static_cast<std::size_t>(i)].stringStiffnessTrack == 0.0, "earlier presets keep one stiffness on every note");
+    const double rate = 48000.0;
+    const auto patch = [](double stiffness, double track) {
+        Patch p{Waveform::string, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.stringPosition = 0.3; p.hardness = 1.0; p.ring = 2.0;
+        p.stringStiffness = stiffness; p.stringStiffnessTrack = track; return p;
+    };
+    const auto played = [&](const Patch& p, int note) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(note, 1.0f);
+        render(synth, 480); return render(synth, 9600);
+    };
+    const auto hz = [](int note) { return 440.0 * std::exp2((note - 69) / 12.0); };
+    // Where a note's eighth harmonic sounds with stiffness b (the fundamental is stretched by sqrt(1 + b) too).
+    const auto eighth = [&](int note, double b) { return 8.0 * hz(note) * std::sqrt(1.0 + 64.0 * b); };
+    const double b = 0.001;
+    require(played(patch(b, 1.0), 60) == played(patch(b, 0.0), 60),
+            "at middle C tracking changes nothing");
+    {
+        const auto high = played(patch(b, 1.0), 72);   // an octave up: B doubles
+        require(levelAt(high, eighth(72, 2 * b), rate) > 5.0 * levelAt(high, eighth(72, b), rate), "an octave above middle C the stiffness doubles");
+        const auto flat = played(patch(b, 0.0), 72);
+        require(levelAt(flat, eighth(72, b), rate) > 5.0 * levelAt(flat, eighth(72, 2 * b), rate), "without tracking it stays the same");
+        const auto low = played(patch(b, 1.0), 48);    // an octave down: B halves
+        require(levelAt(low, eighth(48, b / 2), rate) > 5.0 * levelAt(low, eighth(48, b), rate), "an octave below it halves");
+        const auto steep = played(patch(b, 2.0), 72);  // track 2: four times an octave up
+        require(levelAt(steep, eighth(72, 4 * b), rate) > 5.0 * levelAt(steep, eighth(72, 2 * b), rate), "a steeper track rises faster");
+    }
+    {   // The stiffness tops out at 0.02, and wild or NaN tracks are kept in range.
+        const auto capped = played(patch(0.01, 3.0), 84);
+        require(capped == played(patch(0.02, 0.0), 84), "rising stiffness stops at 0.02");
+        require(played(patch(b, std::numeric_limits<double>::quiet_NaN()), 72) == played(patch(b, 0.0), 72), "a NaN track falls back to none");
+        require(played(patch(b, 1e9), 72) == played(patch(b, 3.0), 72), "a wild track is clamped to 3");
+    }
+    std::cout << "PASS: stiffness rising with pitch" << std::endl;
+}
+
 int main() {
     using namespace alien;
     mpeInstrumentTests();
@@ -747,6 +787,7 @@ int main() {
     recordedExpressionTests();
     stringTests();
     stiffStringTests();
+    stiffnessTrackTests();
     mpeTests();
     additiveTests();
     fmTests();

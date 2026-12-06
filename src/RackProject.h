@@ -90,6 +90,14 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
             go->setProperty("spray", static_cast<double>(g.spray));
             channel->setProperty("granular", granular);
         }
+        // Drum settings (format 57), written only when they differ from the default.
+        if (const auto& d = project.channels[i].drum; !d.isDefault()) {
+            auto drum = juce::var(new juce::DynamicObject()); auto* dobj = drum.getDynamicObject();
+            dobj->setProperty("tune", static_cast<double>(d.tune)); dobj->setProperty("decay", static_cast<double>(d.decay));
+            dobj->setProperty("punch", static_cast<double>(d.punch)); dobj->setProperty("noise", static_cast<double>(d.noise));
+            dobj->setProperty("tone", static_cast<double>(d.tone));
+            channel->setProperty("drum", drum);
+        }
         // Resynthesis (format 46), written only when it differs from the default.
         if (const auto& r = project.channels[i].resynthesis; !r.isDefault()) {
             auto resynthesis = juce::var(new juce::DynamicObject()); auto* ro = resynthesis.getDynamicObject();
@@ -224,6 +232,16 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
                 return fail("A Channel Rack channel's granular settings are invalid.");
             g.on = static_cast<bool>(go->getProperty("on"));
             if (g.on && settings.isSynth()) return fail("A synth channel cannot also play granular.");
+        }
+        if (channel->hasProperty("drum")) {   // format 57
+            const auto* dobj = channel->getProperty("drum").getDynamicObject();
+            auto& d = settings.drum;
+            if (dobj == nullptr || !detail::floatIn(dobj->getProperty("tune"), -Drum::maxTune, Drum::maxTune, d.tune)
+                || !detail::floatIn(dobj->getProperty("decay"), Drum::minDecay, Drum::maxDecay, d.decay)
+                || !detail::floatIn(dobj->getProperty("punch"), 0.0f, Drum::maxPunch, d.punch)
+                || !detail::floatIn(dobj->getProperty("noise"), 0.0f, Drum::maxNoise, d.noise)
+                || !detail::floatIn(dobj->getProperty("tone"), -Drum::maxTone, Drum::maxTone, d.tone))
+                return fail("A Channel Rack channel's drum settings are invalid.");
         }
         if (channel->hasProperty("resynthesis")) {   // format 46
             const auto* ro = channel->getProperty("resynthesis").getDynamicObject();
