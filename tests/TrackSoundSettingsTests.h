@@ -77,3 +77,55 @@ static void trackSoundSettingsChecks() {
     require(cmd::describe(c.document(), cmd::Command{drum}).contains("tune 7.0 semitones"), "it describes itself");
     std::cout << "PASS: Session track drum and string settings" << std::endl;
 }
+
+// SetLiveDrum and SetLiveStrings: the live synth's settings, as one Undo step each, heard at once and saved in format 60.
+static void liveSoundSettingsChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    constexpr int kick = 22, cello = 35, organ = 9;
+    require(commands.execute(cmd::SetLivePreset{kick}).ok, "the live synth plays a drum");
+    c.markAsNewBaseline();
+    const auto before = c.document();
+    const auto& d = c.document();
+    const cmd::SetLiveDrum drum{-5, 2, 1, 0.5, 1};
+    const auto preview = commands.preview(cmd::Command{drum});
+    require(preview.ok && preview.changed && alien::sameContent(before, d) && engine->liveSound.drum().isDefault(), "Preview changes nothing, live or saved");
+    require(commands.execute(drum).changed && d.liveDrum.tune == -5.0f && d.liveDrum.decay == 2.0f && engine->liveSound.drum() == d.liveDrum
+            && c.undoLabel() == "Set live drum settings", "SetLiveDrum sets the live synth's drum, and the engine plays it");
+    {   // The engine applies them to the preset it plays.
+        const auto& preset = alien::presets[kick];
+        const auto patch = engine->liveSound.applied(preset);
+        require(std::abs(patch.drumTune - preset.drumTune * std::exp2(-5.0 / 12.0)) < 1e-9 && patch.drumDecay == preset.drumDecay * 2.0,
+                "the live synth's preset is played with them");
+    }
+    {
+        const auto json = alien::serializeSessionProject(alien::toProjectData(d));
+        alien::SessionProjectData read; juce::String error;
+        require(json.contains("\"synthDrum\"") && !json.contains("\"synthStrings\"") && alien::parseSessionProject(json, read, error)
+                && read.synthDrum == d.liveDrum && read.synthStrings.isDefault(), "the live synth's settings are saved");
+        auto bad = juce::JSON::parse(json);
+        bad.getDynamicObject()->getProperty("synthDrum").getDynamicObject()->setProperty("tune", 99.0);
+        alien::SessionProjectData rejected;
+        require(!alien::parseSessionProject(juce::JSON::toString(bad), rejected, error) && error.contains("live synth"), "out-of-range live settings are refused on load");
+        const auto reopened = alien::fromProjectData(read);
+        require(reopened.liveDrum == d.liveDrum, "and come back with the project");
+    }
+    require(c.undo() && alien::sameContent(before, d) && engine->liveSound.drum().isDefault() && c.redo() && engine->liveSound.drum().tune == -5.0f, "Undo and Redo, live too");
+    const auto refused = commands.execute(cmd::SetLiveStrings{0.5});
+    require(!refused.ok && refused.error.contains("does not play one"), "string settings are refused while the live synth plays a drum");
+    require(commands.execute(cmd::SetLivePreset{cello}).ok && commands.execute(cmd::SetLiveStrings{1, 0, 1, 0, 0.3, -0.2}).changed
+            && d.liveStrings.pressure == 0.3f && engine->liveSound.strings() == d.liveStrings && d.liveDrum.tune == -5.0f,
+            "a string preset takes string settings, and the drum settings are kept");
+    require(commands.execute(cmd::SetLivePreset{organ}).ok && !commands.execute(cmd::SetLiveDrum{3}).ok && commands.execute(cmd::SetLiveDrum{}).ok,
+            "an organ takes no settings, but they can be reset");
+    require(!commands.execute(cmd::SetLiveStrings{1, 0, 1, 0, 0, 0.9}).ok, "out-of-range settings are refused");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{drum}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{drum}))), error);
+    require(parsed && std::get<cmd::SetLiveDrum>(*parsed).tune == -5 && std::get<cmd::SetLiveDrum>(*parsed).noise == 0.5, "SetLiveDrum round-trips through its script form");
+    const auto partial = cmd::parse("SetLiveStrings", juce::JSON::parse("{\"ring\": 2}"), error);
+    require(partial && std::get<cmd::SetLiveStrings>(*partial).ring == 2 && std::get<cmd::SetLiveStrings>(*partial).position == 1, "settings left out keep the preset's own");
+    require(cmd::describe(d, cmd::Command{drum}).contains("live synth"), "it describes itself");
+    std::cout << "PASS: live synth drum and string settings" << std::endl;
+}

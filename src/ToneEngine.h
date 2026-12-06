@@ -130,6 +130,7 @@ public:
     std::atomic<bool> playing{false};
     std::atomic<bool> arrangementPreparing{false}; // background warp cache is not ready
     std::atomic<int> bpm{120}, currentStep{-1}, preset{0};
+    alien::SoundControls liveSound;   // the live synth's drum and string settings (INST-06, INST-05)
     // MIDI-09: the project tuning every built-in synth (live keyboard, Session tracks, rack channels) plays.
     alien::TuningTable tuning;
     std::array<alien::TrackControls, sessionTracks> tracks;
@@ -508,7 +509,7 @@ private:
             else if (request >= 0) setTimelineTick(timelineStart);
         }
         wasPlaying = playNow; wasMode = modeNow;
-        synth.setPatch(alien::presets[static_cast<std::size_t>(juce::jlimit(0, alien::presetCount - 1, preset.load()))]);
+        synth.setPatch(liveSound.applied(alien::presets[static_cast<std::size_t>(juce::jlimit(0, alien::presetCount - 1, preset.load()))]));
         // Where each track goes this block (a missing bus means the master), and who solo leaves audible.
         soloState = {};
         for (std::size_t t = 0; t < blockTracks; ++t) {

@@ -211,6 +211,7 @@ void ProjectController::pushDocumentToEngine() {
     engine.bpm.store(doc.bpm);
     engine.launchQuantizationSteps.store(doc.launchQuantizationSteps);
     engine.preset.store(doc.livePreset);
+    engine.liveSound.set(doc.liveDrum, doc.liveStrings);
     engine.tuning.set(doc.tuning);   // MIDI-09
     for (std::size_t i = 0; i < doc.steps.on.size(); ++i) {
         engine.steps[i].store(doc.steps.on[i]);
@@ -1231,6 +1232,13 @@ bool ProjectController::setLivePreset(int preset) {
     if (busy || preset < 0 || preset >= presetCount) return false;
     doc.livePreset = preset;
     engine.preset.store(preset);
+    return true;
+}
+
+bool ProjectController::setLiveSoundSettings(const DrumSettings& drum, const StringSettings& strings) {
+    if (busy || !drum.valid() || !strings.valid()) return false;
+    doc.liveDrum = drum; doc.liveStrings = strings;
+    engine.liveSound.set(drum, strings);
     return true;
 }
 
