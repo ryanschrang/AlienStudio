@@ -779,6 +779,78 @@ static void stiffnessTrackTests() {
     std::cout << "PASS: stiffness rising with pitch" << std::endl;
 }
 
+// INST-05 part 5: a bow that answers its pressure and speed. Speed sets the level; pressure over speed tilts the
+// harmonics and, outside the playable octave either side, adds noise. With MPE, pressure presses the bow and slide moves it.
+static void bowTests() {
+    using namespace alien;
+    require(presetCount >= 50 && std::string(presetNames[49]) == "MPE Bowed Violin" && presets[49].waveform == Waveform::string
+            && presets[49].stringBow == 1 && presets[49].stringBowLive == 1, "MPE Bowed Violin comes after every earlier preset");
+    for (int i = 0; i < 49; ++i) {
+        const auto& p = presets[static_cast<std::size_t>(i)];
+        require(p.stringBowPressure == 0.5 && p.stringBowSpeed == 0.5 && p.stringBowLive == 0, "earlier presets keep the bow as it was");
+    }
+    const double rate = 48000.0, a = 220.0;   // note 57
+    const auto patch = [](double pressure, double speed, int live = 0) {
+        Patch p{Waveform::string, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.stringPosition = 0.3; p.hardness = 1.0; p.ring = 2.0;
+        p.stringBow = 1; p.stringBowPressure = pressure; p.stringBowSpeed = speed; p.stringBowLive = live; p.mpeSlideDepth = 0.0; return p;
+    };
+    const auto played = [&](const Patch& p, bool mpe = false, int pressure = 0, int slide = 64) {
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.setMpe(mpe);
+        synth.setPressure(2, pressure); synth.setSlide(2, slide); synth.noteOn(57, 1.0f, 2);
+        render(synth, 4800); return render(synth, 9600);
+    };
+    // How bright a note is (its eighth harmonic over its fundamental), and how much noise lies between its harmonics.
+    const auto brightness = [&](const std::vector<float>& x) { return levelAt(x, 8 * a, rate) / levelAt(x, a, rate); };
+    const auto between = [&](const std::vector<float>& x) { double n = 0; for (int k = 1; k <= 6; ++k) n += levelAt(x, 110.0 + 220.0 * k, rate); return n; };
+    const auto balanced = played(patch(0.5, 0.5));
+    Patch untouched{Waveform::string, 0.001, 0.01, 1.0, 0.05, 20000.0}; untouched.stringPosition = 0.3; untouched.hardness = 1.0; untouched.ring = 2.0; untouched.stringBow = 1;
+    require(played(untouched) == balanced, "a bow left at its defaults sounds as before");
+    {   // Speed: a faster bow at the same balance is louder and keeps its tone.
+        const auto fast = played(patch(1.0, 1.0)), slow = played(patch(0.25, 0.25));
+        require(levelAt(fast, a, rate) > 1.8 * levelAt(slow, a, rate), "a faster bow is louder");
+        require(std::abs(brightness(fast) / brightness(slow) - 1.0) < 0.1, "and keeps its tone");
+    }
+    {   // Pressure over speed: heavier is brighter, lighter darker.
+        const auto heavy = played(patch(1.0, 0.25)), light = played(patch(0.25, 1.0));
+        require(brightness(heavy) > 1.8 * brightness(balanced), "a heavier bow sounds brighter");
+        require(brightness(light) < 0.6 * brightness(balanced), "a lighter bow sounds darker");
+    }
+    {   // Past the playable range: a crushed or airy note is noisy, relative to its level.
+        const auto crushed = played(patch(1.0, 0.125)), airy = played(patch(0.125, 1.0));
+        const auto noisy = [&](const std::vector<float>& x) { return between(x) / levelAt(x, a, rate); };
+        require(noisy(crushed) > 3.0 * noisy(balanced), "a bow pressed far too hard scratches");
+        require(noisy(airy) > 3.0 * noisy(balanced), "a bow far too light is airy");
+        const auto none = played(patch(0.0, 0.5));
+        double e = 0; for (const float v : none) e += v * v;
+        require(e < 1e-12, "a bow not pressed at all is silent");
+    }
+    {   // Wild and NaN settings are kept in range.
+        require(played(patch(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN())) == balanced, "NaN bow settings fall back to the balance");
+        require(played(patch(9.0, -3.0)) == played(patch(1.0, 0.0)), "wild bow settings are clamped");
+    }
+    {   // Live: with MPE, pressure presses the bow and slide moves it; without MPE the patch's bow plays.
+        require(played(patch(0.5, 0.5, 1)) == balanced, "without MPE a live bow plays the patch's pressure and speed");
+        const auto hard = played(patch(0.5, 0.5, 1), true, 127), soft = played(patch(0.5, 0.5, 1), true, 40);
+        require(brightness(hard) > 1.3 * brightness(soft), "MPE pressure presses the bow harder");
+        const auto up = played(patch(0.5, 0.5, 1), true, 50, 127), down = played(patch(0.5, 0.5, 1), true, 50, 20);
+        require(levelAt(up, a, rate) > 1.5 * levelAt(down, a, rate), "MPE slide moves the bow faster");
+        require(played(patch(0.5, 0.5, 0), true, 127, 127) == played(patch(0.5, 0.5, 0), true, 127, 0), "a bow that is not live ignores slide");
+        require(std::abs(brightness(played(patch(0.5, 0.5, 0), true, 127)) / brightness(played(patch(0.5, 0.5, 0), true, 40)) - 1.0) < 0.05,
+                "and pressure does not press it");
+    }
+    {   // The violin sounds, pressed, slid and bent, without allocating.
+        SynthEngine s; s.prepare(rate); s.setPatch(presets[49]); s.setMpe(true);
+        const auto before = allocations;
+        s.setPressure(1, 100); s.setSlide(1, 90); s.noteOn(55, 0.8f, 1); s.noteOn(76, 1.0f, 2); s.noteOn(103, 1.0f, 3);
+        double e = energy(s, 4800);
+        s.setPressure(1, 10); s.setSlide(1, 10); s.setPitchWheel(1, 12000); s.setPressure(2, 127); s.setSlide(2, 127);
+        e += energy(s, 24000);
+        const auto after = allocations;
+        require(after == before && e > 0.01, "the MPE violin sounds, pressed, slid and bent, without allocating");
+    }
+    std::cout << "PASS: bow pressure and speed" << std::endl;
+}
+
 int main() {
     using namespace alien;
     mpeInstrumentTests();
@@ -788,6 +860,7 @@ int main() {
     stringTests();
     stiffStringTests();
     stiffnessTrackTests();
+    bowTests();
     mpeTests();
     additiveTests();
     fmTests();
