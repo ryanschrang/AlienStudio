@@ -312,7 +312,7 @@ public:
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
                   synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
-                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, starterBase = 50000 };
+                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, stringBase = 45000, starterBase = 50000 };
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
     static constexpr int cmdResynth = resynthBase, cmdClearResynth = resynthBase + 1,
                          cmdMeasureAtGrain = resynthBase + 2, cmdMeasureCustom = resynthBase + 3, resynthMeasure = resynthBase + 100;
@@ -335,6 +335,21 @@ public:
     static constexpr std::array<float, 5> drumPunches{0.0f, 0.5f, 1.0f, 1.5f, 2.0f};
     static constexpr std::array<float, 5> drumNoises{0.0f, 0.5f, 1.0f, 1.5f, 2.0f};
     static constexpr std::array<float, 7> drumTones{-2.0f, -1.0f, -0.5f, 0.0f, 0.5f, 1.0f, 2.0f};
+    // String settings (INST-05 part 6): Reset, then one block of ids per setting, each choosing an entry of its list.
+    static constexpr int cmdResetStrings = stringBase, stringPosition = stringBase + 100, stringBrightness = stringBase + 200,
+                         stringRing = stringBase + 300, stringStiffness = stringBase + 400, stringPressure = stringBase + 500,
+                         stringSpeed = stringBase + 600;
+    static constexpr std::array<float, 7> stringPositions{0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+    static constexpr std::array<float, 7> stringBrightnesses{-0.5f, -0.3f, -0.15f, 0.0f, 0.15f, 0.3f, 0.5f};
+    static constexpr std::array<float, 7> stringRings{0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 4.0f};
+    static constexpr std::array<float, 6> stringStiffnesses{0.0f, 0.0001f, 0.0003f, 0.001f, 0.003f, 0.01f};
+    static constexpr std::array<float, 7> stringBows{-0.5f, -0.3f, -0.15f, 0.0f, 0.15f, 0.3f, 0.5f};
+    static bool playsString(const rack::Channel& c) {
+        return c.isSynth() && alien::presets[static_cast<std::size_t>(c.instrumentPreset)].waveform == alien::Waveform::string;
+    }
+    static bool bowsString(const rack::Channel& c) {
+        return playsString(c) && alien::presets[static_cast<std::size_t>(c.instrumentPreset)].stringBow != 0;
+    }
     static bool playsDrum(const rack::Channel& c) {
         return c.isSynth() && alien::presets[static_cast<std::size_t>(c.instrumentPreset)].waveform == alien::Waveform::drum;
     }
@@ -483,6 +498,39 @@ public:
             drum.addSeparator();
             drum.addItem(cmdResetDrum, "Reset to the preset", canDrum && !d.isDefault());
             menu.addSubMenu("Drum settings", drum, canDrum, nullptr, canDrum && !d.isDefault());
+        }
+        // String settings (INST-05 part 6): a string channel's position, brightness, ring, stiffness and bow, relative
+        // to its preset. Ring is for plucked strings and the bow's pressure and speed for bowed ones.
+        {
+            const auto& s = channel.strings;
+            const bool canString = playsString(channel), bowed = bowsString(channel);
+            juce::PopupMenu strings, position, brightness, ring, stiffness, pressure, speed;
+            const auto times = [](float x) { return juce::String(x, x == std::round(x) ? 0 : 2) + "x" + (x == 1.0f ? " (preset)" : ""); };
+            const auto moved = [](float x) { return x == 0.0f ? juce::String("0 (preset)") : (x > 0 ? "+" : "") + juce::String(x, 2); };
+            for (std::size_t i = 0; i < stringPositions.size(); ++i)
+                position.addItem(stringPosition + static_cast<int>(i), times(stringPositions[i]), canString, s.position == stringPositions[i]);
+            for (std::size_t i = 0; i < stringBrightnesses.size(); ++i)
+                brightness.addItem(stringBrightness + static_cast<int>(i), moved(stringBrightnesses[i]), canString, s.brightness == stringBrightnesses[i]);
+            for (std::size_t i = 0; i < stringRings.size(); ++i)
+                ring.addItem(stringRing + static_cast<int>(i), times(stringRings[i]), canString && !bowed, s.ring == stringRings[i]);
+            for (std::size_t i = 0; i < stringStiffnesses.size(); ++i) {
+                const float x = stringStiffnesses[i];
+                stiffness.addItem(stringStiffness + static_cast<int>(i), x == 0.0f ? juce::String("+0 (preset)") : "+" + juce::String(x, 4),
+                                  canString, s.stiffness == x);
+            }
+            for (std::size_t i = 0; i < stringBows.size(); ++i) {
+                pressure.addItem(stringPressure + static_cast<int>(i), moved(stringBows[i]), bowed, s.pressure == stringBows[i]);
+                speed.addItem(stringSpeed + static_cast<int>(i), moved(stringBows[i]), bowed, s.speed == stringBows[i]);
+            }
+            strings.addSubMenu("Position", position, canString);
+            strings.addSubMenu("Brightness", brightness, canString);
+            strings.addSubMenu("Ring (plucked)", ring, canString && !bowed);
+            strings.addSubMenu("Stiffness", stiffness, canString);
+            strings.addSubMenu("Bow pressure", pressure, bowed);
+            strings.addSubMenu("Bow speed", speed, bowed);
+            strings.addSeparator();
+            strings.addItem(cmdResetStrings, "Reset to the preset", canString && !s.isDefault());
+            menu.addSubMenu("String settings", strings, canString, nullptr, canString && !s.isDefault());
         }
         // Layer (T2-02): this channel's notes play the ticked channels together instead of a sound of its own.
         {
@@ -670,6 +718,28 @@ public:
             pick(drumTone, drumTones, d.tone);
             if (runCommands({command::SetRackChannelDrum{row, d.tune, d.decay, d.punch, d.noise, d.tone}},
                             id == cmdResetDrum ? "Reset drum settings" : "Change drum settings")) changed();
+            return;
+        }
+        if (id >= stringBase && id < stringBase + 700) {   // INST-05 part 6
+            const auto& channel = project().channels[static_cast<std::size_t>(row)];
+            if (!playsString(channel)) return;
+            // As the menu shows them: the bow only on a bowed string, ring only on a plucked one.
+            const bool bowChoice = id >= stringPressure, ringChoice = id >= stringRing && id < stringStiffness;
+            if ((bowChoice && !bowsString(channel)) || (ringChoice && bowsString(channel))) return;
+            auto s = channel.strings;
+            if (id == cmdResetStrings) s = rack::Strings{};
+            const auto pick = [&](int base, const auto& list, float& field) {
+                const auto i = static_cast<std::size_t>(id - base);
+                if (id >= base && i < list.size()) field = list[i];
+            };
+            pick(stringPosition, stringPositions, s.position);
+            pick(stringBrightness, stringBrightnesses, s.brightness);
+            pick(stringRing, stringRings, s.ring);
+            pick(stringStiffness, stringStiffnesses, s.stiffness);
+            pick(stringPressure, stringBows, s.pressure);
+            pick(stringSpeed, stringBows, s.speed);
+            if (runCommands({command::SetRackChannelStrings{row, s.position, s.brightness, s.ring, s.stiffness, s.pressure, s.speed}},
+                            id == cmdResetStrings ? "Reset string settings" : "Change string settings")) changed();
             return;
         }
         if (id >= granularPreset && id < granularPreset + static_cast<int>(granularPresets.size())) {

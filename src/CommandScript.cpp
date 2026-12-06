@@ -48,6 +48,12 @@ juce::var arguments(const Command& command) {
         object->setProperty("punch", c->punch); object->setProperty("noise", c->noise); object->setProperty("tone", c->tone);
         return result;
     }
+    if (const auto* c = std::get_if<SetRackChannelStrings>(&command)) {
+        object->setProperty("channel", c->channel); object->setProperty("position", c->position); object->setProperty("brightness", c->brightness);
+        object->setProperty("ring", c->ring); object->setProperty("stiffness", c->stiffness);
+        object->setProperty("pressure", c->pressure); object->setProperty("speed", c->speed);
+        return result;
+    }
     if (const auto* c = std::get_if<SetRackChannelGranular>(&command)) {
         object->setProperty("channel", c->channel); object->setProperty("on", c->on); object->setProperty("position", c->position);
         object->setProperty("grainMs", c->grainMs); object->setProperty("density", c->density); object->setProperty("spray", c->spray);
@@ -422,7 +428,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (index == 143) { error = "ImportSongAudio takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
-    static const std::array<juce::StringArray, 191> allowed{
+    static const std::array<juce::StringArray, 192> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
         juce::StringArray{"track", "name"}, juce::StringArray{"track", "colour"},
         juce::StringArray{"track", "gain"}, juce::StringArray{"track", "pan"},
@@ -466,7 +472,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "scene", "loop"}, juce::StringArray{"track", "scene", "action", "bars"},
         juce::StringArray{"pattern", "channel", "length"}, juce::StringArray{"pattern", "channel", "rate"},
         juce::StringArray{"name", "cents", "mapping"}, {"stage", "rack", "variation", "name"},
-        juce::StringArray{"channel", "tune", "decay", "punch", "noise", "tone"}
+        juce::StringArray{"channel", "tune", "decay", "punch", "noise", "tone"},
+        juce::StringArray{"channel", "position", "brightness", "ring", "stiffness", "pressure", "speed"}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::names.size(), "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -800,6 +807,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             const auto optional = [&](const char* name, double fallback) { return object != nullptr && object->hasProperty(name) ? number(name) : fallback; };
             const double tune = optional("tune", 0), decay = optional("decay", 1), punch = optional("punch", 1), noise = optional("noise", 1);
             command = SetRackChannelDrum{channel, tune, decay, punch, noise, optional("tone", 0)}; break;
+        }
+        case 191: {   // every setting is optional and defaults to the preset's own
+            const int channel = integer("channel");
+            const auto optional = [&](const char* name, double fallback) { return object != nullptr && object->hasProperty(name) ? number(name) : fallback; };
+            const double position = optional("position", 1), brightness = optional("brightness", 0), ring = optional("ring", 1);
+            const double stiffness = optional("stiffness", 0), pressure = optional("pressure", 0);
+            command = SetRackChannelStrings{channel, position, brightness, ring, stiffness, pressure, optional("speed", 0)}; break;
         }
         case 173: {
             const int channel = integer("channel"); const bool on = boolean("on"); const double position = number("position");
