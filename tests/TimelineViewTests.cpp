@@ -1917,7 +1917,7 @@ static void sectionNavigationChecks() {
         rig.seeks.clear();
         clickButton(*sections);
         const auto items = rig.viewMenu.items();
-        require(items.size() == 4 && items.front().text == "Intro (bar 1)" && items[1].text == "Outro (bar 17)",
+        require(items.size() == 6 && items.front().text == "Intro (bar 1)" && items[1].text == "Outro (bar 17)",
             "the menu lists the sections in Song order with their bars");
         rig.viewMenu.done(2);
         require(c.cursorTick() == 16 * bar && rig.seeks == std::vector<std::int64_t>{16 * bar}
@@ -1936,16 +1936,29 @@ static void sectionNavigationChecks() {
             && rig.controller.undoLabel() == undo, "the next section shortcut reveals the section without editing the Song");
         clickButton(*sections);
         const auto loopItems = rig.viewMenu.items();
-        require(loopItems.size() == 4, "the menu also offers one loop action per section");
-        if (loopItems.size() == 4) rig.viewMenu.done(loopItems.back().id);
+        require(loopItems.size() == 6, "the menu offers a jump, loop and zoom action per section");
+        rig.viewMenu.done(loopItems[3].id);
         require(rig.t().loopEnabled && rig.t().loopStart == 16 * bar && rig.t().loopEnd == 17 * bar,
             "loop selection uses the offscreen section's exact range");
         require(rig.controller.undo() && !rig.t().loopEnabled, "one Undo restores the previous loop");
+        c.setCursor(0, false);
+        c.setScrollTicks(0);
+        rig.seeks.clear();
+        const auto beforeZoom = rig.controller.document();
+        const auto beforePpt = c.pixelsPerTick();
+        clickButton(*sections);
+        const auto zoomId = rig.viewMenu.items().back().id;
+        rig.viewMenu.done(zoomId);
+        require(c.pixelsPerTick() > beforePpt && c.scrollTicks() > 0 && c.scrollTicks() <= 16 * bar
+            && c.scrollTicks() + c.visibleTicks() >= 17 * bar && c.cursorTick() == 0 && rig.seeks.empty()
+            && alien::sameContent(beforeZoom, rig.controller.document()) && rig.controller.undoLabel() == undo,
+            "menu zoom frames the offscreen section and preserves cursor, loop and history");
         clickButton(*sections);
         rig.controller.undo();
         rig.seeks.clear();
-        rig.viewMenu.done(2);
-        require(rig.seeks.empty(), "an open menu cannot seek to a section removed by Undo");
+        c.setScrollTicks(0);
+        rig.viewMenu.done(zoomId);
+        require(c.scrollTicks() == 0 && rig.seeks.empty(), "an open menu cannot frame a section removed by Undo");
         rig.view.refresh();
     }
 }

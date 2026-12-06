@@ -3461,12 +3461,12 @@ public:
         addAndMakeVisible(sectionsButton);
         sectionsButton.setButtonText("Sections...");
         sectionsButton.setName("Go to Song section");
-        sectionsButton.setTooltip("Jump to a Song section. On the Song canvas, use Ctrl+Shift+Left or Right to jump between section starts.");
+        sectionsButton.setTooltip("Jump to, loop, or zoom to a Song section. On the Song canvas, use Ctrl+Shift+Left or Right to jump between section starts.");
         sectionsButton.onClick = [this] { showSectionsMenu(); };
         addAndMakeVisible(chordsButton);
         chordsButton.setButtonText("Chords...");
         chordsButton.setName("Go to Song chord");
-        chordsButton.setTooltip("Jump to or loop a Song chord");
+        chordsButton.setTooltip("Jump to, loop, or zoom to a Song chord");
         chordsButton.onClick = [this] { showChordsMenu(); };
         addChildComponent(takesPanel);
         addAndMakeVisible(takesButton);
@@ -3629,7 +3629,8 @@ private:
         if (song.sections.empty()) return;
         const auto meter = song.meterMap();
         constexpr int loopBase = static_cast<int>(timeline::maxSections);
-        juce::PopupMenu menu, loops;
+        constexpr int zoomBase = 2 * loopBase;
+        juce::PopupMenu menu, loops, zooms;
         for (std::size_t i = 0; i < song.sections.size(); ++i) {
             const auto& section = song.sections[i];
             const int bar = meter.barAt(static_cast<double>(section.start)).index + 1;
@@ -3637,21 +3638,25 @@ private:
             const auto id = static_cast<int>(i) + 1;
             loops.addItem(loopBase + id, label, true,
                           song.loopEnabled && song.loopStart == section.start && song.loopEnd == section.end);
+            zooms.addItem(zoomBase + id, label);
             menu.addItem(id, label,
                          true, section.start <= canvas.cursorTick() && canvas.cursorTick() < section.end);
         }
         menu.addSubMenu("Loop section", loops);
+        menu.addSubMenu("Zoom to section", zooms);
         juce::Component::SafePointer<TimelineView> safe(this);
         std::function<void(int)> done = [safe, scope = document.identityScope, sections = song.sections](int id) {
-            const bool loop = id > loopBase;
-            const int item = loop ? id - loopBase : id;
+            const bool zoom = id > zoomBase;
+            const bool loop = !zoom && id > loopBase;
+            const int item = id - (zoom ? zoomBase : loop ? loopBase : 0);
             if (safe == nullptr || item <= 0 || static_cast<std::size_t>(item) > sections.size()) return;
             const auto& current = safe->controller.document();
             if (current.identityScope != scope) return;
             const auto& expected = sections[static_cast<std::size_t>(item - 1)];
             const auto* section = current.timeline.findSection(expected.id);
             if (section == nullptr || *section != expected) return;
-            if (loop) safe->canvas.loopSection(*section, scope);
+            if (zoom) safe->canvas.zoomToRange(section->start, section->end);
+            else if (loop) safe->canvas.loopSection(*section, scope);
             else safe->canvas.seekAndReveal(section->start);
         };
         if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }
@@ -3664,7 +3669,8 @@ private:
         if (song.chords.empty()) return;
         const auto meter = song.meterMap();
         constexpr int loopBase = static_cast<int>(timeline::maxChords);
-        juce::PopupMenu menu, loops;
+        constexpr int zoomBase = 2 * loopBase;
+        juce::PopupMenu menu, loops, zooms;
         const auto cursor = canvas.cursorTick();
         for (std::size_t i = 0; i < song.chords.size(); ++i) {
             const auto& chord = song.chords[i];
@@ -3675,19 +3681,23 @@ private:
             menu.addItem(id, label, true, chord.start <= cursor && cursor < chord.end);
             loops.addItem(loopBase + id, label, true,
                           song.loopEnabled && song.loopStart == chord.start && song.loopEnd == chord.end);
+            zooms.addItem(zoomBase + id, label);
         }
         menu.addSubMenu("Loop chord", loops);
+        menu.addSubMenu("Zoom to chord", zooms);
         juce::Component::SafePointer<TimelineView> safe(this);
         std::function<void(int)> done = [safe, scope = document.identityScope, chords = song.chords](int id) {
-            const bool loop = id > loopBase;
-            const int item = loop ? id - loopBase : id;
+            const bool zoom = id > zoomBase;
+            const bool loop = !zoom && id > loopBase;
+            const int item = id - (zoom ? zoomBase : loop ? loopBase : 0);
             if (safe == nullptr || item <= 0 || static_cast<std::size_t>(item) > chords.size()) return;
             const auto& current = safe->controller.document();
             if (current.identityScope != scope) return;
             const auto& expected = chords[static_cast<std::size_t>(item - 1)];
             const auto* chord = current.timeline.findChord(expected.id);
             if (chord == nullptr || *chord != expected) return;
-            if (loop) safe->canvas.loopChord(*chord, scope);
+            if (zoom) safe->canvas.zoomToRange(chord->start, chord->end);
+            else if (loop) safe->canvas.loopChord(*chord, scope);
             else safe->canvas.seekAndReveal(chord->start);
         };
         if (menuLauncher) { menuLauncher(std::move(menu), std::move(done)); return; }

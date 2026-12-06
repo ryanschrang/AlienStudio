@@ -20,6 +20,13 @@ public:
         liveSpectrum.setToggleState(true, juce::dontSendNotification);
         liveSpectrum.setTooltip("Show the current Master spectrum alongside the average curves");
         liveSpectrum.onClick = [this] { repaint(); };
+        addAndMakeVisible(peakHold);
+        peakHold.setClickingTogglesState(true);
+        peakHold.setTooltip("Keep the highest level seen in each Master output band. Switch off to reset.");
+        peakHold.onClick = [this] {
+            heldPeaks = {};
+            repaint();
+        };
         addAndMakeVisible(resetMixAverage);
         resetMixAverage.setTooltip("Start a fresh measurement of the mix spectrum average");
         resetMixAverage.onClick = [this] {
@@ -34,13 +41,20 @@ public:
         resetMixAverage.setBounds(controls.removeFromLeft(116));
         controls.removeFromLeft(4);
         liveSpectrum.setBounds(controls.removeFromLeft(104));
+        controls.removeFromLeft(4);
+        peakHold.setBounds(controls.removeFromLeft(80));
     }
     void setSpectrum(const Bands& next) {
-        if (shown.frequency.size() != next.frequency.size()) shown = next;
+        if (peakHold.getToggleState()) {
+            if (heldPeaks.frequency != next.frequency) heldPeaks = next;
+            else for (std::size_t i = 0; i < next.db.size(); ++i)
+                heldPeaks.db[i] = std::max(heldPeaks.db[i], next.db[i]);
+        }
+        if (shown.frequency != next.frequency) shown = next;
         else for (std::size_t i = 0; i < next.db.size(); ++i) shown.db[i] = std::max(next.db[i], shown.db[i] - fallPerFrame);
         repaint();
     }
-    void clear() { shown = {}; repaint(); }
+    void clear() { shown = {}; heldPeaks = {}; repaint(); }
     // The long-term curves: the mix's running average and the reference's average at its playback level. Either may
     // be empty (not measured yet, or no reference).
     void setAverages(const Bands& mix, const Bands& reference) { mixAverage = mix; referenceAverage = reference; repaint(); }
@@ -52,7 +66,9 @@ public:
     juce::String bandReadoutAt(int x) const {
         if (x < 0 || x >= getWidth()) return {};
         const bool showLive = liveSpectrum.getToggleState() && !shown.db.empty();
-        const auto& frequencies = showLive ? shown.frequency : !mixAverage.db.empty() ? mixAverage.frequency : referenceAverage.frequency;
+        const bool showPeaks = peakHold.getToggleState() && !heldPeaks.db.empty();
+        const auto& frequencies = showLive ? shown.frequency : showPeaks ? heldPeaks.frequency
+            : !mixAverage.db.empty() ? mixAverage.frequency : referenceAverage.frequency;
         if (frequencies.empty()) return {};
         const auto nearest = std::min_element(frequencies.begin(), frequencies.end(), [&](float a, float b) {
             return std::abs(xFor(a) - x) < std::abs(xFor(b) - x);
@@ -68,6 +84,7 @@ public:
             return bands.db[index];
         };
         if (showLive) appendLevel(shown, "Live");
+        if (showPeaks) appendLevel(heldPeaks, "Peak");
         const auto mix = appendLevel(mixAverage, "Mix");
         const auto reference = appendLevel(referenceAverage, "Reference");
         // A floor-clamped band has no measured level to subtract. Compare only matching, measured averages,
@@ -103,12 +120,13 @@ public:
             g.setColour(juce::Colour(0xff4fc3f7).withAlpha(0.35f)); g.fillPath(curve);
             g.setColour(juce::Colour(0xff4fc3f7)); g.strokePath(curve, juce::PathStrokeType(1.2f));
         }
-        drawAverages(g);
+        drawOverlays(g);
         const auto readout = bandReadoutAt(hoverX);
         if (readout.isNotEmpty()) {
             g.setColour(juce::Colours::white.withAlpha(0.35f));
             g.drawVerticalLine(hoverX, 24.0f, static_cast<float>(getHeight() - 14));
-            const auto label = getLocalBounds().reduced(4, 0).withTrimmedTop(26).removeFromTop(readout.containsChar('\n') ? 34 : 18).removeFromLeft(370);
+            const auto label = getLocalBounds().reduced(4, 0).withTrimmedTop(legendY() == 2 ? 26 : 38)
+                .removeFromTop(readout.containsChar('\n') ? 34 : 18).removeFromLeft(450);
             g.setColour(juce::Colours::black.withAlpha(0.8f));
             g.fillRoundedRectangle(label.toFloat(), 3.0f);
             g.setColour(juce::Colours::white);
@@ -117,7 +135,8 @@ public:
         }
     }
 private:
-    void drawAverages(juce::Graphics& g) const {
+    int legendY() const noexcept { return getWidth() < 470 ? 24 : 2; }
+    void drawOverlays(juce::Graphics& g) const {
         const auto line = [&](const Bands& b, juce::Colour colour, bool dashed) {
             if (b.db.empty()) return;
             juce::Path p;
@@ -133,13 +152,14 @@ private:
         };
         line(mixAverage, juce::Colours::white.withAlpha(0.85f), false);
         line(referenceAverage, juce::Colour(0xffffb74d), true);
+        if (peakHold.getToggleState()) line(heldPeaks, juce::Colour(0xffb39ddb), false);
         g.setFont(10.0f);
         const int x = getWidth() - 150;
-        if (!mixAverage.db.empty()) { g.setColour(juce::Colours::white.withAlpha(0.85f)); g.drawText("Mix average", x, 2, 70, 12, juce::Justification::left); }
-        if (!referenceAverage.db.empty()) { g.setColour(juce::Colour(0xffffb74d)); g.drawText("Reference", x + 75, 2, 70, 12, juce::Justification::left); }
+        if (!mixAverage.db.empty()) { g.setColour(juce::Colours::white.withAlpha(0.85f)); g.drawText("Mix average", x, legendY(), 70, 12, juce::Justification::left); }
+        if (!referenceAverage.db.empty()) { g.setColour(juce::Colour(0xffffb74d)); g.drawText("Reference", x + 75, legendY(), 70, 12, juce::Justification::left); }
     }
-    juce::TextButton resetMixAverage{"Reset mix average"}, liveSpectrum{"Live spectrum"};
+    juce::TextButton resetMixAverage{"Reset mix average"}, liveSpectrum{"Live spectrum"}, peakHold{"Peak hold"};
     int hoverX = -1;
-    Bands shown, mixAverage, referenceAverage;
+    Bands shown, heldPeaks, mixAverage, referenceAverage;
 };
 } // namespace alien::spectrum

@@ -310,6 +310,29 @@ static void layerPanelTests() {
                 liveSpectrum->setToggleState(true, juce::sendNotificationSync);
                 check(sampleCurvePixel() == withLive, "showing the live trace restores its fill");
             }
+            auto* peakHold = button(spectrumView, "Peak hold");
+            check(peakHold != nullptr && !peakHold->getToggleState(), "peak hold is off by default");
+            if (peakHold != nullptr && liveSpectrum != nullptr) {
+                peakHold->setToggleState(true, juce::sendNotificationSync);
+                spectrumView.setSpectrum({mix.frequency, {-40.0f, -45.0f}});
+                check(spectrumView.bandReadoutAt(bandX).contains("Peak -45.0 dB"),
+                      "the hold starts with a new frame and ignores the previous smoothed live level");
+                spectrumView.setSpectrum({mix.frequency, {-50.0f, -10.0f}});
+                spectrumView.setSpectrum({mix.frequency, {-60.0f, -25.0f}});
+                check(spectrumView.bandReadoutAt(bandX).contains("Peak -10.0 dB")
+                      && spectrumView.bandReadoutAt(lowBandX).contains("Peak -40.0 dB"),
+                      "each band keeps its own highest observed frame");
+                liveSpectrum->setToggleState(false, juce::sendNotificationSync);
+                check(spectrumView.bandReadoutAt(bandX).contains("Peak -10.0 dB"),
+                      "the held peak is independently visible with the live trace hidden");
+                peakHold->setToggleState(false, juce::sendNotificationSync);
+                check(!spectrumView.bandReadoutAt(bandX).contains("Peak"), "switching off hides the held peak");
+                peakHold->setToggleState(true, juce::sendNotificationSync);
+                spectrumView.setSpectrum({mix.frequency, {-55.0f, -65.0f}});
+                check(spectrumView.bandReadoutAt(bandX).contains("Peak -65.0 dB"), "re-enabling starts a fresh hold");
+                spectrumView.clear();
+                check(!spectrumView.bandReadoutAt(bandX).contains("Peak"), "clearing the live spectrum also clears the hold");
+            }
         }
         panel.setStereo({});
         check(panel.stereoText() == "Stereo   correlation --   width --   balance --", "a silent Master shows no stereo values: " + panel.stereoText());
