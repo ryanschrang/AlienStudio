@@ -14,7 +14,7 @@ static void legatoTests() {
     require(edited.find(e)->lengthSteps == 2 && edited.find(c)->lengthSteps == 2, "each note ends where the next selected one starts");
     require(edited.find(d)->lengthSteps == 8, "notes at the last selected start keep their length");
     require(edited.find(lone)->lengthSteps == 1, "unselected notes are neither changed nor used as the next start");
-    require(edited.find(a)->startStep == 0 && edited.find(c)->pitch == 67 && edited.count == pattern.count, "only lengths change");
+    require(edited.find(a)->startStep == 0 && edited.find(c)->pitch == 67 && edited.notes.size() == pattern.notes.size(), "only lengths change");
     // A gap shortens each note before the next start; a gap as long as the distance leaves one tick.
     edited = pattern;
     require(processLegato(edited, selection, {0.5}).changed() && edited.find(a)->lengthSteps == 1.5

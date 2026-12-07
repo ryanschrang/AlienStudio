@@ -203,7 +203,7 @@ private:
                 Row r; r.type = Row::Type::item;
                 r.item = {clipbin::Item::Kind::clip, track, scene};
                 r.left = d.tracks[static_cast<std::size_t>(track)].name + ui::utf8("  \xc2\xb7  ") + d.scenes[static_cast<std::size_t>(scene)].name;
-                r.right = clip.isAudioClip() ? juce::String("audio") : juce::String(static_cast<int>(clip.notes().count)) + (clip.notes().count == 1 ? " note" : " notes");
+                r.right = clip.isAudioClip() ? juce::String("audio") : juce::String(static_cast<int>(clip.notes().notes.size())) + (clip.notes().notes.size() == 1 ? " note" : " notes");
                 r.colour = ui::trackColour(d.tracks[static_cast<std::size_t>(track)].colour);
                 r.placed = placedClips(track, scene);
                 rows.push_back(r);

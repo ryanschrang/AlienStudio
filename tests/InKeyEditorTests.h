@@ -31,7 +31,7 @@ static void inKeyEditorTests() {
     require(steps->isEnabled() && roll.getLocalBounds().contains(steps->getBounds()) && !steps->getBounds().intersects(apply->getBounds()),
             "Scale steps is offered once a project scale is defined, beside Apply");
     steps->setToggleState(true, juce::dontSendNotification); interval->setValue(2, juce::sendNotificationSync); click(apply);
-    require(!roll.isProcessingPanelOpen() && commits == 1 && roll.getPattern().count == 6, "Apply adds the in-key thirds as one edit");
+    require(!roll.isProcessingPanelOpen() && commits == 1 && roll.getPattern().notes.size() == 6, "Apply adds the in-key thirds as one edit");
     PianoRollPattern expected = initial; PianoRollSelection three; for (const auto id : ids) three.add(id);
     processDouble(expected, three, {2, 0.8}, {true, 0, ScaleType::major});
     require(samePianoRollPattern(expected, roll.getPattern()), "the editor's thirds are the function's: E, G and B");

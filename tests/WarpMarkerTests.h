@@ -137,7 +137,7 @@ static void warpEditorChecks() {
     const auto during=alien::command::CommandEngine(c).execute(alien::test::notes(0,0,notes));
     require(!during.ok && during.error.contains("busy") && alien::samePianoRollPattern(c.document().clip(0,0).notes(),kept),"a note edit during warp preparation is refused");
     waitForWarp(c);rig->engine.arrangementMailbox.consume();
-    require(rig->engine.arrangementMailbox.publishedCount()==publications+1 && rig->engine.arrangementMailbox.current()->clips[0][0].pattern->count==kept.count,
+    require(rig->engine.arrangementMailbox.publishedCount()==publications+1 && rig->engine.arrangementMailbox.current()->clips[0][0].pattern->notes.size()==kept.notes.size(),
         "the prepared song is published once, with the notes it was prepared from");
     rig->engine.recording.phase.store(RecordControls::recording);
     require(!alien::command::CommandEngine(c).batch({alien::command::AddSongWarpMarker{id,bar/2}}, "Recording warp edit").changed,"warp edits refuse during count-in or recording");

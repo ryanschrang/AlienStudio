@@ -31,7 +31,7 @@ static void flamEditorTests() {
         require(control->isVisible() && roll.getLocalBounds().contains(control->getBounds())
                 && !control->getBounds().intersects(apply->getBounds()), "flam controls fit beside Apply");
     before->setValue(60, juce::sendNotificationSync); pitch->setValue(-1, juce::sendNotificationSync); click(apply);
-    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().count == 4, "Apply adds two grace notes as one edit");
+    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().notes.size() == 4, "Apply adds two grace notes as one edit");
     PianoRollPattern expected = initial;
     PianoRollSelection both; both.add(first); both.add(second);
     require(processFlam(expected, both, {0.25, 0.6, -1}).changed() && samePianoRollPattern(expected, roll.getPattern()),
@@ -39,7 +39,7 @@ static void flamEditorTests() {
     require(samePianoRollPattern(roll.getPattern(), *c.document().clip(0, 0).pattern), "the owner receives the grace notes");
     require(roll.getSelectedIds().size() == 2, "the original notes stay selected");
     c.undo(); require(samePianoRollPattern(roll.getPattern(), initial), "one Undo removes every grace note");
-    c.redo(); require(roll.getPattern().count == 4, "one Redo brings them back");
+    c.redo(); require(roll.getPattern().notes.size() == 4, "one Redo brings them back");
     PianoRollPattern atStart; const auto zero = atStart.add(60, 0, 1);
     alien::test::setNotes(c, 0, 0, atStart, "Start note"); roll.setPattern(atStart);
     roll.setSelection(std::array<std::uint32_t, 1>{zero});

@@ -35,13 +35,13 @@ static void shapeMelodyEditorTests() {
     steps->setValue(8, juce::sendNotificationSync); every->setValue(2, juce::sendNotificationSync);
     lowest->setValue(60, juce::sendNotificationSync); contour->setSelectedId(1, juce::sendNotificationSync);
     roll.setInsertionStep(4); click(apply);
-    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().count == 5, "Apply writes four notes as one edit");
+    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().notes.size() == 5, "Apply writes four notes as one edit");
     PianoRollPattern expected = initial;
     require(insertShapeMelody(expected, 4, {8, 2, 60, ShapeContour::rise}).changed() && samePianoRollPattern(expected, roll.getPattern()),
             "the editor's melody is the generator's");
     require(samePianoRollPattern(roll.getPattern(), *c.document().clip(0, 0).pattern), "the owner receives the melody");
     c.undo(); require(samePianoRollPattern(roll.getPattern(), initial), "one Undo removes the whole melody");
-    c.redo(); require(roll.getPattern().count == 5, "one Redo brings it back");
+    c.redo(); require(roll.getPattern().notes.size() == 5, "one Redo brings it back");
     const auto before = roll.getPattern();
     click(open); roll.setInsertionStep(60); click(apply);
     require(roll.isProcessingPanelOpen() && samePianoRollPattern(before, roll.getPattern()) && commits == 1,

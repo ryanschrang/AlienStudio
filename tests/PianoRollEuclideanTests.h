@@ -8,7 +8,7 @@ static void euclideanTests() {
         std::vector<std::uint16_t> classes(static_cast<std::size_t>(chords.loopSteps), 0);
         classes[0] = classes[1] = static_cast<std::uint16_t>((1u << 0) | (1u << 4) | (1u << 7));
         classes[2] = classes[3] = static_cast<std::uint16_t>((1u << 7) | (1u << 11) | (1u << 2));
-        require(insertEuclidean(chords, 0, {4, 4, 0, 62, false}, {}, &classes).changed() && chords.count == 4
+        require(insertEuclidean(chords, 0, {4, 4, 0, 62, false}, {}, &classes).changed() && chords.notes.size() == 4
                 && chords.notes[0].pitch == 60 && chords.notes[1].pitch == 60 && chords.notes[2].pitch == 62 && chords.notes[3].pitch == 62,
                 "each hit takes the nearest tone of the Song chord at its step");
         require(euclideanNearestIn(62, 0) == 62, "where there is no chord, a hit keeps its pitch");
@@ -18,16 +18,16 @@ static void euclideanTests() {
         for (int rotation : {0, steps / 2, steps - 1}) {
             PianoRollPattern pattern; pattern.loopSteps = 64;
             const auto result = insertEuclidean(pattern, 0, {steps, hits, rotation, 60, false});
-            require(pattern.valid() && pattern.count == static_cast<std::size_t>(hits), "Euclidean hit count matches every valid steps/hits combination");
-            require(result.changed() == (hits != 0) && result.selection.count == pattern.count, "generated notes are the entire returned selection");
+            require(pattern.valid() && pattern.notes.size() == static_cast<std::size_t>(hits), "Euclidean hit count matches every valid steps/hits combination");
+            require(result.changed() == (hits != 0) && result.selection.count == pattern.notes.size(), "generated notes are the entire returned selection");
             int minGap = 65, maxGap = 0;
-            for (std::size_t i = 0; i < pattern.count; ++i) {
+            for (std::size_t i = 0; i < pattern.notes.size(); ++i) {
                 const auto& note = pattern.notes[i];
                 const int cell = static_cast<int>(note.startStep);
                 require(note.pitch == 60 && note.lengthSteps == .5 && note.probability == 1.f && result.selection.contains(note.id), "Euclidean gates, chance and identities are valid");
                 const int original = (cell - rotation + steps) % steps;
                 require((original * hits) % steps < hits, "positive rotation shifts the rhythm right");
-                const int next = static_cast<int>(pattern.notes[(i + 1) % pattern.count].startStep) + (i + 1 == pattern.count ? steps : 0);
+                const int next = static_cast<int>(pattern.notes[(i + 1) % pattern.notes.size()].startStep) + (i + 1 == pattern.notes.size() ? steps : 0);
                 const int gap = next - cell; minGap = std::min(minGap, gap); maxGap = std::max(maxGap, gap);
             }
             require(!hits || maxGap - minGap <= 1, "cyclic hit gaps differ by at most one step");
@@ -36,7 +36,7 @@ static void euclideanTests() {
     PianoRollPattern pattern;
     const auto old = pattern.add(42, 2, 3, .4f); const auto original = pattern;
     auto result = insertEuclidean(pattern, 4.25, {8, 3, 0, 61, false});
-    require(result.changed() && pattern.count == 4 && pattern.notes[1].startStep == 4.25
+    require(result.changed() && pattern.notes.size() == 4 && pattern.notes[1].startStep == 4.25
         && pattern.notes[2].startStep == 7.25 && pattern.notes[3].startStep == 10.25, "3/8 rhythm inserts at fractional cursor with known positions");
     require(sameNote(*pattern.find(old), *original.find(old)), "Euclidean insertion preserves existing notes");
     auto duplicate = original; insertEuclidean(duplicate, 4.25, {8, 3, 0, 61, false});

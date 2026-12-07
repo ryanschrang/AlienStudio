@@ -24,7 +24,7 @@ static void sectionProgressionChecks() {
     require(region.ownsClip() && region.row == 0 && region.start == bar && region.end() == 4 * bar,
         "progression placement covers the section");
     const auto notes = rig.controller.document().contentOf(alien::library::ClipId{region.clip}).pattern;
-    require(notes->count == 7 && notes->notes[0].startStep == 0 && notes->notes[0].lengthSteps == 8
+    require(notes->notes.size() == 7 && notes->notes[0].startStep == 0 && notes->notes[0].lengthSteps == 8
         && notes->notes[3].startStep == 16 && notes->notes[3].lengthSteps == 32
         && notes->notes[3].pitch == 67, "progression clips both ends and preserves the gap");
     rig.rightClick(point);

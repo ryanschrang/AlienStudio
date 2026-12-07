@@ -11,7 +11,7 @@ int main() {
     PianoRollPattern pattern;
     ProgressionSettings settings;
     auto result = insertProgression(pattern, 0, settings);
-    require(result.changed() && pattern.count == 12 && result.selection.count == 12,
+    require(result.changed() && pattern.notes.size() == 12 && result.selection.count == 12,
             "four triads are inserted and selected");
     const std::array<int, 12> expected {48,52,55,55,59,62,57,60,64,53,57,60};
     for (std::size_t i = 0; i < expected.size(); ++i)
@@ -21,12 +21,12 @@ int main() {
         PianoRollPattern written;
         const std::vector<ClipChord> chords{{0, 8, 0, ChordType::major}, {8, 8, 9, ChordType::minor}};
         const auto made = insertClipChords(written, chords, 50, 0.7f);
-        require(made.changed() && written.count == 6 && made.selection.count == 6, "two chords, six notes, selected");
+        require(made.changed() && written.notes.size() == 6 && made.selection.count == 6, "two chords, six notes, selected");
         require(written.notes[0].pitch == 48 && written.notes[1].pitch == 52 && written.notes[2].pitch == 55 && written.notes[0].lengthSteps == 8
                 && written.notes[3].pitch == 57 && written.notes[4].pitch == 60 && written.notes[5].pitch == 64 && written.notes[3].startStep == 8,
                 "C major then A minor, from the C at or below the tonic, for as long as each lasts");
         PianoRollPattern high;
-        require(!insertClipChords(high, {{0, 4, 11, ChordType::major7}}, 124, 0.7f).changed() && high.count == 0, "a chord that leaves the MIDI range changes nothing");
+        require(!insertClipChords(high, {{0, 4, 11, ChordType::major7}}, 124, 0.7f).changed() && high.notes.size() == 0, "a chord that leaves the MIDI range changes nothing");
         require(!insertClipChords(high, {}, 60, 0.7f).changed(), "no chords, no change");
     }
     pattern = {};
@@ -54,7 +54,7 @@ int main() {
     require(!insertProgression(pattern, 0, settings).changed(), "infinite duration is rejected before conversion");
     settings.chordSteps = 4.0;
     PianoRollPattern full;
-    while (full.count + 11 < PianoRollPattern::maxNotes) full.add(60, 0, 1);
+    while (full.notes.size() + 11 < PianoRollPattern::maxNotes) full.add(60, 0, 1);
     const auto fullBefore = full;
     require(insertProgression(full, 0, settings).status == ChordStampStatus::capacityExceeded
             && samePianoRollPattern(full, fullBefore), "capacity failure on final chord is atomic");
@@ -75,7 +75,7 @@ int main() {
             settings.degrees.fill(degree);
             require(insertProgression(pattern, 0, settings, ProjectMusicalScale{true, 2, type}).changed(),
                     "every degree can generate in each supported scale");
-            for (std::size_t i = 0; i < pattern.count; ++i)
+            for (std::size_t i = 0; i < pattern.notes.size(); ++i)
                 require(isPitchInScale(pattern.notes[i].pitch, {2, type}), "all generated notes belong to the project scale");
         }
     }

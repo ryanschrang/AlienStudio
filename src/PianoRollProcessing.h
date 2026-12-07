@@ -53,7 +53,7 @@ struct PianoRollSelection {
     }
     void selectAll(const PianoRollPattern& pattern) noexcept {
         clear();
-        for (std::size_t i = 0; i < std::min(pattern.count, pattern.maxNotes); ++i) add(pattern.notes[i].id);
+        for (std::size_t i = 0; i < std::min(pattern.notes.size(), pattern.maxNotes); ++i) add(pattern.notes[i].id);
     }
     bool valid() const noexcept {
         if (count > ids.size()) return false;
@@ -66,8 +66,8 @@ struct PianoRollSelection {
 };
 
 inline bool samePianoRollPattern(const PianoRollPattern& a, const PianoRollPattern& b) noexcept {
-    if (a.count != b.count || a.loopSteps != b.loopSteps || a.count > a.maxNotes) return false;
-    for (std::size_t i = 0; i < a.count; ++i) {
+    if (a.notes.size() != b.notes.size() || a.loopSteps != b.loopSteps || a.notes.size() > a.maxNotes) return false;
+    for (std::size_t i = 0; i < a.notes.size(); ++i) {
         const auto& x = a.notes[i];
         const auto& y = b.notes[i];
         if (x.id != y.id || x.pitch != y.pitch || x.startStep != y.startStep
@@ -245,7 +245,7 @@ inline ProcessingResult processTranspose(PianoRollPattern& pattern, const PianoR
     if (!validInputs(pattern, selection) || semitones < -127 || semitones > 127)
         return result(ProcessingStatus::invalidInput, pattern, selection);
     auto edited = pattern;
-    for (std::size_t i = 0; i < edited.count; ++i) {
+    for (std::size_t i = 0; i < edited.notes.size(); ++i) {
         auto& note = edited.notes[i];
         if (!selection.contains(note.id)) continue;
         const int pitch = note.pitch + semitones;
@@ -260,7 +260,7 @@ inline ProcessingResult processClearExpression(PianoRollPattern& pattern, const 
     using namespace piano_roll_processing_detail;
     if (!validInputs(pattern, selection)) return result(ProcessingStatus::invalidInput, pattern, selection);
     auto edited = pattern;
-    for (std::size_t i = 0; i < edited.count; ++i)
+    for (std::size_t i = 0; i < edited.notes.size(); ++i)
         if (selection.contains(edited.notes[i].id)) edited.notes[i].expression = {};
     return commit(pattern, edited, selection);
 }
@@ -315,7 +315,7 @@ inline ProcessingResult processShapeExpression(PianoRollPattern& pattern, const 
     if (!validInputs(pattern, selection) || static_cast<int>(shape) < 0 || static_cast<int>(shape) >= expressionShapeCount)
         return result(ProcessingStatus::invalidInput, pattern, selection);
     auto edited = pattern;
-    for (std::size_t i = 0; i < edited.count; ++i)
+    for (std::size_t i = 0; i < edited.notes.size(); ++i)
         if (selection.contains(edited.notes[i].id)) edited.notes[i].expression = shapedExpression(edited.notes[i].expression, shape);
     return commit(pattern, edited, selection);
 }
@@ -357,7 +357,7 @@ inline ProcessingResult processDrawExpression(PianoRollPattern& pattern, const P
     if (fromStep > toStep) { std::swap(fromStep, toStep); std::swap(fromValue, toValue); }
     constexpr int last = NoteExpression::points - 1;
     auto edited = pattern;
-    for (std::size_t n = 0; n < edited.count; ++n) {
+    for (std::size_t n = 0; n < edited.notes.size(); ++n) {
         auto& note = edited.notes[n];
         if (selection.count != 0 && !selection.contains(note.id)) continue;
         const double start = note.startStep, length = note.lengthSteps, end = start + length;
@@ -377,7 +377,7 @@ inline ProcessingResult processDrawExpression(PianoRollPattern& pattern, const P
     return commit(pattern, edited, selection);
 }
 inline bool anyExpression(const PianoRollPattern& pattern, const PianoRollSelection& selection) noexcept {
-    for (std::size_t i = 0; i < std::min(pattern.count, PianoRollPattern::maxNotes); ++i)
+    for (std::size_t i = 0; i < std::min(pattern.notes.size(), PianoRollPattern::maxNotes); ++i)
         if (pattern.notes[i].expression.present && selection.contains(pattern.notes[i].id)) return true;
     return false;
 }
@@ -391,7 +391,7 @@ inline ProcessingResult processTransposeInScale(PianoRollPattern& pattern, const
     if (!validInputs(pattern, selection) || !usesScale(context) || steps < -127 || steps > 127)
         return result(ProcessingStatus::invalidInput, pattern, selection);
     auto edited = pattern;
-    for (std::size_t i = 0; i < edited.count; ++i) {
+    for (std::size_t i = 0; i < edited.notes.size(); ++i) {
         auto& note = edited.notes[i];
         if (!selection.contains(note.id)) continue;
         const int pitch = shiftInScale(note.pitch, steps, context);
@@ -415,14 +415,14 @@ inline ProcessingResult processSplit(PianoRollPattern& pattern, const PianoRollS
             && cursor < start + pattern.toTicks(note.lengthSteps);
     };
     std::size_t required = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i) required += crosses(pattern.notes[i]) ? 1 : 0;
-    if (required > pattern.maxNotes - pattern.count)
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) required += crosses(pattern.notes[i]) ? 1 : 0;
+    if (required > pattern.maxNotes - pattern.notes.size())
         return result(ProcessingStatus::capacityExceeded, pattern, selection);
     if (required == 0) return result(ProcessingStatus::unchanged, pattern, selection);
     auto edited = pattern;
     auto selected = selection;
     selected.retain(pattern);
-    for (std::size_t i = 0; i < pattern.count; ++i) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) {
         const auto& note = pattern.notes[i];
         if (!crosses(note)) continue;
         const int start = pattern.toTicks(note.startStep);
@@ -449,7 +449,7 @@ inline ProcessingResult processStrum(PianoRollPattern& pattern, const PianoRollS
     auto edited = pattern;
     std::array<std::size_t, PianoRollPattern::maxNotes> indices{};
     std::size_t count = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i)
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i)
         if (selection.contains(pattern.notes[i].id)) indices[count++] = i;
     std::sort(indices.begin(), indices.begin() + static_cast<std::ptrdiff_t>(count),
         [&](std::size_t a, std::size_t b) {
@@ -482,8 +482,8 @@ inline ProcessingResult processChop(PianoRollPattern& pattern, const PianoRollSe
         || !within(settings.gate, 0.05, 1))
         return result(ProcessingStatus::invalidInput, pattern, selection);
     const int division = pattern.toTicks(settings.divisionSteps);
-    std::size_t required = pattern.count;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    std::size_t required = pattern.notes.size();
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const int length = pattern.toTicks(pattern.notes[i].lengthSteps);
         const auto fragments = static_cast<std::size_t>((length + division - 1) / division);
         if (fragments - 1 > pattern.maxNotes - required)
@@ -493,7 +493,7 @@ inline ProcessingResult processChop(PianoRollPattern& pattern, const PianoRollSe
     auto edited = pattern;
     auto selected = selection;
     selected.retain(pattern);
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const auto& original = pattern.notes[i];
         const int length = pattern.toTicks(original.lengthSteps);
         const int onset = pattern.toTicks(original.startStep);
@@ -530,7 +530,7 @@ inline ProcessingResult processRandomize(PianoRollPattern& pattern, const PianoR
         return result(ProcessingStatus::unchanged, pattern, selection);
     auto edited = pattern;
     Random random(settings.seed);
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const auto& original = pattern.notes[i];
         auto& note = edited.notes[i];
         const double timing = random.signedUnit() * settings.timingSteps * pattern.ticksPerStep;
@@ -572,7 +572,7 @@ inline ProcessingResult processQuantize(PianoRollPattern& pattern, const PianoRo
     if (settings.strength == 0) return result(ProcessingStatus::unchanged, pattern, selection);
     auto edited = pattern;
     const int grid = pattern.toTicks(settings.gridSteps);
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const auto& original = pattern.notes[i];
         const int onset = pattern.toTicks(original.startStep);
         const int nearestStraight = onset / grid;
@@ -603,14 +603,14 @@ inline ProcessingResult processInvertChord(PianoRollPattern& pattern, const Pian
     auto edited = pattern;
     std::array<int, PianoRollPattern::maxNotes> onsets{};
     std::size_t onsetCount = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const int onset = pattern.toTicks(pattern.notes[i].startStep);
         if (std::find(onsets.begin(), onsets.begin() + static_cast<std::ptrdiff_t>(onsetCount), onset)
             == onsets.begin() + static_cast<std::ptrdiff_t>(onsetCount)) onsets[onsetCount++] = onset;
     }
     for (std::size_t onsetIndex = 0; onsetIndex < onsetCount; ++onsetIndex) {
         std::size_t chosen = pattern.maxNotes, members = 0;
-        for (std::size_t i = 0; i < pattern.count; ++i)
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
             if (selection.contains(pattern.notes[i].id)
                 && pattern.toTicks(pattern.notes[i].startStep) == onsets[onsetIndex]) {
                 ++members;
@@ -629,14 +629,14 @@ inline ProcessingResult processReverse(PianoRollPattern& pattern, const PianoRol
     using namespace piano_roll_processing_detail;
     if (!validInputs(pattern, selection)) return result(ProcessingStatus::invalidInput, pattern, selection);
     int first = pattern.loopSteps * pattern.ticksPerStep, last = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const auto& note = pattern.notes[i];
         const int start = pattern.toTicks(note.startStep);
         first = std::min(first, start);
         last = std::max(last, start + pattern.toTicks(note.lengthSteps));
     }
     auto edited = pattern;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const auto& note = pattern.notes[i];
         const int reversed = first + last - pattern.toTicks(note.startStep) - pattern.toTicks(note.lengthSteps);
         setStart(edited.notes[i], reversed, edited);
@@ -652,7 +652,7 @@ inline ProcessingResult processArpeggiate(PianoRollPattern& pattern, const Piano
     auto edited = pattern;
     std::array<std::size_t, PianoRollPattern::maxNotes> indices{};
     std::size_t count = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i)
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i)
         if (selection.contains(pattern.notes[i].id)) indices[count++] = i;
     std::sort(indices.begin(), indices.begin() + static_cast<std::ptrdiff_t>(count),
         [&](std::size_t a, std::size_t b) {
@@ -691,12 +691,12 @@ inline ProcessingResult processLegato(PianoRollPattern& pattern, const PianoRoll
         return result(ProcessingStatus::invalidInput, pattern, selection);
     std::array<int, PianoRollPattern::maxNotes> starts{};
     std::size_t count = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i)
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i)
         if (selection.contains(pattern.notes[i].id)) starts[count++] = pattern.toTicks(pattern.notes[i].startStep);
     std::sort(starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>(count));
     const int gap = pattern.toTicks(settings.gapSteps);
     auto edited = pattern;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const int start = pattern.toTicks(pattern.notes[i].startStep);
         const auto later = std::upper_bound(starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>(count), start);
         if (later == starts.begin() + static_cast<std::ptrdiff_t>(count)) continue;
@@ -717,7 +717,7 @@ inline ProcessingResult processFlam(PianoRollPattern& pattern, const PianoRollSe
         return result(ProcessingStatus::invalidInput, pattern, selection);
     const int before = pattern.toTicks(settings.beforeSteps);
     std::size_t added = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const auto& note = pattern.notes[i];
         if (pattern.toTicks(note.startStep) < before) continue;
         const int pitch = note.pitch + settings.semitones;
@@ -725,9 +725,9 @@ inline ProcessingResult processFlam(PianoRollPattern& pattern, const PianoRollSe
         ++added;
     }
     if (added == 0) return result(ProcessingStatus::unchanged, pattern, selection);
-    if (added > pattern.maxNotes - pattern.count) return result(ProcessingStatus::capacityExceeded, pattern, selection);
+    if (added > pattern.maxNotes - pattern.notes.size()) return result(ProcessingStatus::capacityExceeded, pattern, selection);
     auto edited = pattern;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const auto& note = pattern.notes[i];
         const int onset = pattern.toTicks(note.startStep);
         if (onset < before) continue;
@@ -751,7 +751,7 @@ inline ProcessingResult processRecombine(PianoRollPattern& pattern, const PianoR
         return result(ProcessingStatus::invalidInput, pattern, selection);
     std::array<std::size_t, PianoRollPattern::maxNotes> indices{};
     std::size_t count = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i)
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i)
         if (selection.contains(pattern.notes[i].id)) indices[count++] = i;
     if (count < 2) return result(ProcessingStatus::unchanged, pattern, selection);
     std::sort(indices.begin(), indices.begin() + static_cast<std::ptrdiff_t>(count),
@@ -797,7 +797,7 @@ inline ProcessingResult processConnect(PianoRollPattern& pattern, const PianoRol
     std::size_t count = 0;
     std::array<std::size_t, PianoRollPattern::maxNotes> indices{};
     std::size_t selected = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) indices[selected++] = i;
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) indices[selected++] = i;
     std::sort(indices.begin(), indices.begin() + static_cast<std::ptrdiff_t>(selected), [&](std::size_t a, std::size_t b) {
         return pattern.toTicks(pattern.notes[a].startStep) < pattern.toTicks(pattern.notes[b].startStep);
     });
@@ -821,7 +821,7 @@ inline ProcessingResult processConnect(PianoRollPattern& pattern, const PianoRol
     for (std::size_t g = 0; g + 1 < count; ++g)
         if (groups[g + 1].start > groups[g].end) added += static_cast<std::size_t>((groups[g + 1].start - groups[g].end) / rate);
     if (added == 0) return result(ProcessingStatus::unchanged, pattern, selection);
-    if (added > pattern.maxNotes - pattern.count) return result(ProcessingStatus::capacityExceeded, pattern, selection);
+    if (added > pattern.maxNotes - pattern.notes.size()) return result(ProcessingStatus::capacityExceeded, pattern, selection);
     auto edited = pattern;
     auto grown = selection;
     grown.retain(pattern);
@@ -856,7 +856,7 @@ inline ProcessingResult processTimeWarp(PianoRollPattern& pattern, const PianoRo
     if (!validInputs(pattern, selection) || !within(settings.amount, -1, 1))
         return result(ProcessingStatus::invalidInput, pattern, selection);
     int first = 0, last = 0; bool any = false;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const int start = pattern.toTicks(pattern.notes[i].startStep);
         const int end = start + pattern.toTicks(pattern.notes[i].lengthSteps);
         first = any ? std::min(first, start) : start; last = any ? std::max(last, end) : end; any = true;
@@ -867,7 +867,7 @@ inline ProcessingResult processTimeWarp(PianoRollPattern& pattern, const PianoRo
         return first + static_cast<int>(std::lround(span * std::pow((ticks - first) / span, exponent)));
     };
     auto edited = pattern;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const int start = pattern.toTicks(pattern.notes[i].startStep);
         const int end = start + pattern.toTicks(pattern.notes[i].lengthSteps);
         const int warpedStart = warp(start);
@@ -888,13 +888,13 @@ inline ProcessingResult processVelocityRamp(PianoRollPattern& pattern, const Pia
     if (!validInputs(pattern, selection) || settings.from < 1 || settings.from > 127 || settings.to < 1 || settings.to > 127)
         return result(ProcessingStatus::invalidInput, pattern, selection);
     int first = 0, last = 0; bool any = false;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const int start = pattern.toTicks(pattern.notes[i].startStep);
         first = any ? std::min(first, start) : start; last = any ? std::max(last, start) : start; any = true;
     }
     if (!any || last <= first) return result(ProcessingStatus::unchanged, pattern, selection);
     auto edited = pattern;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const double fraction = static_cast<double>(pattern.toTicks(pattern.notes[i].startStep) - first) / (last - first);
         const long level = std::lround(settings.from + (settings.to - settings.from) * fraction);
         edited.notes[i].velocity = static_cast<float>(std::clamp(level, 1L, 127L)) / 127.0f;
@@ -914,14 +914,14 @@ inline ProcessingResult processPitchMirror(PianoRollPattern& pattern, const Pian
     using namespace piano_roll_processing_detail;
     if (!validInputs(pattern, selection)) return result(ProcessingStatus::invalidInput, pattern, selection);
     int low = 127, high = 0;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         low = std::min(low, pattern.notes[i].pitch); high = std::max(high, pattern.notes[i].pitch);
     }
     if (high <= low) return result(ProcessingStatus::unchanged, pattern, selection);
     auto edited = pattern;
     const bool scaled = usesScale(context);
     const int degrees = scaled ? scaleDegree(nearestScaleTone(low, context), context) + scaleDegree(nearestScaleTone(high, context), context) : 0;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const int pitch = pattern.notes[i].pitch;
         if (!scaled) { edited.notes[i].pitch = low + high - pitch; continue; }
         const int tone = nearestScaleTone(pitch, context);
@@ -946,17 +946,17 @@ inline ProcessingResult processDouble(PianoRollPattern& pattern, const PianoRoll
         || !within(settings.velocity, 0.05, 1))
         return result(ProcessingStatus::invalidInput, pattern, selection);
     const auto occupied = [](const PianoRollPattern& p, int pitch, int start) noexcept {
-        for (std::size_t j = 0; j < p.count; ++j)
+        for (std::size_t j = 0; j < p.notes.size(); ++j)
             if (p.notes[j].pitch == pitch && p.toTicks(p.notes[j].startStep) == start) return true;
         return false;
     };
     auto edited = pattern;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const auto note = pattern.notes[i];
         const int pitch = usesScale(context) ? shiftInScale(note.pitch, settings.semitones, context) : note.pitch + settings.semitones;
         if (pitch < 0 || pitch > 127) return result(ProcessingStatus::invalidInput, pattern, selection);
         if (occupied(edited, pitch, pattern.toTicks(note.startStep))) continue;
-        if (edited.count >= edited.maxNotes) return result(ProcessingStatus::capacityExceeded, pattern, selection);
+        if (edited.notes.size() >= edited.maxNotes) return result(ProcessingStatus::capacityExceeded, pattern, selection);
         const auto id = edited.add(pitch, note.startStep, note.lengthSteps, note.velocity, note.probability);
         if (id == 0) return result(ProcessingStatus::capacityExceeded, pattern, selection);
         edited.find(id)->velocity = velocity(static_cast<float>(note.velocity * settings.velocity), 0);
@@ -974,14 +974,14 @@ inline ProcessingResult processStretch(PianoRollPattern& pattern, const PianoRol
     if (!validInputs(pattern, selection) || !within(settings.factor, 0.25, 4))
         return result(ProcessingStatus::invalidInput, pattern, selection);
     int first = 0; bool any = false;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const int start = pattern.toTicks(pattern.notes[i].startStep);
         first = any ? std::min(first, start) : start; any = true;
     }
     if (!any || settings.factor == 1) return result(ProcessingStatus::unchanged, pattern, selection);
     const int clipEnd = pattern.loopSteps * pattern.ticksPerStep;
     auto edited = pattern;
-    for (std::size_t i = 0; i < pattern.count; ++i) if (selection.contains(pattern.notes[i].id)) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (selection.contains(pattern.notes[i].id)) {
         const int start = pattern.toTicks(pattern.notes[i].startStep);
         const int length = pattern.toTicks(pattern.notes[i].lengthSteps);
         const int stretchedStart = first + static_cast<int>(std::lround((start - first) * settings.factor));

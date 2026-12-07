@@ -73,7 +73,7 @@ struct SessionClip {
     bool audioOffline() const noexcept { return audio == nullptr && audioFilePath.isNotEmpty(); }
     // An audio clip, loaded or offline, as opposed to a MIDI clip.
     bool isAudioClip() const noexcept { return audio != nullptr || audioFilePath.isNotEmpty(); }
-    bool isEmpty() const noexcept { return rackClip == 0 && audio == nullptr && audioFilePath.isEmpty() && pattern->count == 0; }
+    bool isEmpty() const noexcept { return rackClip == 0 && audio == nullptr && audioFilePath.isEmpty() && pattern->notes.size() == 0; }
 };
 
 // An audio file a clip plays: the decoded audio (null when the file is offline) and where it is.
@@ -344,7 +344,7 @@ struct ProjectDocument {
         if (clip(track, scene).rackClip != 0) cells[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)] = {};
         const auto& blank = *emptyPattern();
         const bool nothing = !content.isAudioClip() && (content.pattern == nullptr
-            || (content.pattern->count == 0 && content.pattern->loopSteps == blank.loopSteps));
+            || (content.pattern->notes.size() == 0 && content.pattern->loopSteps == blank.loopSteps));
         if (nothing && !keepEmpty) { clearClip(track, scene); return; }
         auto data = std::make_shared<library::PatternData>();
         const auto& notes = content.pattern != nullptr ? content.pattern : emptyPattern();
@@ -651,7 +651,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
             destination.follow = doc.clipFollow(t, s);
             destination.rackClip = doc.clip(t, s).rackClip;
             if (const auto link = doc.linkOf(t, s); destination.rackClip == 0 && link != 0
-                && (uses[link] > 1 || (doc.cellClip(t,s) && !doc.clip(t,s).isAudioClip() && destination.pattern->count==0
+                && (uses[link] > 1 || (doc.cellClip(t,s) && !doc.clip(t,s).isAudioClip() && destination.pattern->notes.size()==0
                     && destination.pattern->loopSteps==emptyPattern()->loopSteps))) destination.link = link;
         }
     for (const auto id : doc.placementClips()) {

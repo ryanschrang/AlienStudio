@@ -1121,16 +1121,16 @@ public:
             g.reduceClipRegion(headerWidth(), bounds.getY(), getWidth() - headerWidth(), rh);
             if (const auto& sequence = pattern.notes[static_cast<std::size_t>(row)]) {
                 int low = 127, high = 0;
-                for (std::size_t n = 0; n < sequence->count; ++n) { low = std::min(low, sequence->notes[n].pitch); high = std::max(high, sequence->notes[n].pitch); }
+                for (std::size_t n = 0; n < sequence->notes.size(); ++n) { low = std::min(low, sequence->notes[n].pitch); high = std::max(high, sequence->notes[n].pitch); }
                 g.setColour(colour.withAlpha(audible ? 0.9f : 0.35f));
-                for (std::size_t n = 0; n < sequence->count; ++n) {
+                for (std::size_t n = 0; n < sequence->notes.size(); ++n) {
                     const auto& note = sequence->notes[n];
                     const float x = static_cast<float>(stepLeft(0) + note.startStep * cellWidth());
                     const float y = static_cast<float>(bounds.getBottom() - 6)
                         - static_cast<float>(note.pitch - low) / static_cast<float>(std::max(1, high - low)) * static_cast<float>(rh - 14);
                     g.fillRoundedRectangle(x, y, std::max(2.0f, static_cast<float>(note.lengthSteps * cellWidth()) - 1), 3.0f, 1.0f);
                 }
-                if (sequence->count == 0) g.drawText("Piano roll (empty) - click to edit", bounds.withTrimmedLeft(headerWidth() + 8), juce::Justification::centredLeft);
+                if (sequence->notes.size() == 0) g.drawText("Piano roll (empty) - click to edit", bounds.withTrimmedLeft(headerWidth() + 8), juce::Justification::centredLeft);
                 continue;
             }
             // PROD-04: a shorter row shows its loop again, faded, past its end; its own playhead wraps with it.

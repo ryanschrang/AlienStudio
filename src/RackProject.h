@@ -190,7 +190,7 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
             auto rowValue = juce::var(new juce::DynamicObject());
             rowValue.getDynamicObject()->setProperty("channel", c);
             juce::Array<juce::var> events;
-            for (std::size_t n = 0; n < sequence->count; ++n) {
+            for (std::size_t n = 0; n < sequence->notes.size(); ++n) {
                 const auto& note = sequence->notes[n];
                 juce::Array<juce::var> event;
                 event.add(static_cast<juce::int64>(note.id)); event.add(note.pitch);
@@ -417,7 +417,7 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
                         || !detail::floatIn((*event)[5], 0, 1, probability)) return fail("Invalid rack note event.");
                     if (!sequence->add(pitch, PianoRollPattern::fromTicks(start), PianoRollPattern::fromTicks(duration), velocity, probability))
                         return fail("Cannot load rack note event.");
-                    auto& note = sequence->notes[sequence->count - 1];
+                    auto& note = sequence->notes[sequence->notes.size() - 1];
                     note.id = static_cast<std::uint32_t>(static_cast<juce::int64>((*event)[0]));
                     note.velocity = velocity; note.probability = probability;
                 }

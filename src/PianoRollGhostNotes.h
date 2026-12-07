@@ -41,7 +41,7 @@ std::size_t forEachGhostNote(std::span<const PianoRollGhostClip> clips, int loop
         if (clip.pattern == nullptr || !clip.pattern->valid()) continue;
         const auto& source = *clip.pattern;
         for (int offset = 0; offset < loopSteps; offset += source.loopSteps)
-            for (std::size_t i = 0; i < source.count; ++i) {
+            for (std::size_t i = 0; i < source.notes.size(); ++i) {
                 const auto& note = source.notes[i];
                 const double start = note.startStep + offset;
                 if (start >= loopSteps) continue;

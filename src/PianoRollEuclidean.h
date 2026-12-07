@@ -71,7 +71,7 @@ inline EuclideanResult insertEuclidean(PianoRollPattern& pattern, double start,
     if (firstTick + settings.steps * PianoRollPattern::ticksPerStep > pattern.loopSteps * PianoRollPattern::ticksPerStep) {
         result.status = EuclideanStatus::outOfBounds; return result;
     }
-    if (pattern.count + static_cast<std::size_t>(settings.hits) > PianoRollPattern::maxNotes) {
+    if (pattern.notes.size() + static_cast<std::size_t>(settings.hits) > PianoRollPattern::maxNotes) {
         result.status = EuclideanStatus::capacityExceeded; return result;
     }
     auto candidate = pattern;

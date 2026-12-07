@@ -2,11 +2,13 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <type_traits>
+#include <vector>
 
 namespace alien {
 // MIDI-08 part 2: a note's recorded MPE expression, as `points` evenly spaced values from the note's start to its
@@ -54,6 +56,11 @@ struct PianoRollNote {
 // Message-thread model. One time unit is a sixteenth note, divided into 240
 // integer ticks (960 PPQ). Notes end at the clip boundary, never across it.
 // Public times remain doubles for editor geometry and processing operations.
+// The notes live on the heap, so an empty clip is a few bytes rather than a
+// 1024-note array; maxNotes is a limit that valid() and add() enforce. Copying a
+// pattern allocates, so the audio thread never holds one by value: it reads a
+// snapshot through a pointer (PianoRollMailbox, SharedPianoRoll) and the
+// scheduler copies the notes into storage of its own.
 struct PianoRollPattern {
     static constexpr std::size_t maxNotes = 1024;
     static constexpr int defaultLoopSteps = 64, maxLoopSteps = 256, ticksPerStep = 240;
@@ -64,44 +71,48 @@ struct PianoRollPattern {
             static_cast<double>(maxLoopSteps)) * ticksPerStep));
     }
     static constexpr double fromTicks(int ticks) noexcept { return static_cast<double>(ticks) / ticksPerStep; }
-    std::array<PianoRollNote, maxNotes> notes{};
-    std::size_t count{};
+    std::vector<PianoRollNote> notes;
     int loopSteps{defaultLoopSteps};
 
+    // The whole-pattern check: every note, and that IDs are unique. Allocation-free
+    // (the ID sort uses a 4 KiB stack array), so the audio thread may call it on a
+    // snapshot it reads. Edits do not run it; they check only what they change.
     bool valid() const noexcept {
-        if (count > maxNotes || loopSteps < 1 || loopSteps > maxLoopSteps) return false;
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto& n = notes[i];
-            if (n.id == 0 || n.pitch < 0 || n.pitch > 127 || !std::isfinite(n.startStep)
-                || !std::isfinite(n.lengthSteps) || n.startStep < 0 || n.startStep >= loopSteps
-                || n.lengthSteps < minLength || n.lengthSteps > loopSteps
-                || !std::isfinite(n.velocity) || n.velocity <= 0 || n.velocity > 1
-                || !std::isfinite(n.probability) || n.probability < 0 || n.probability > 1
-                || !n.expression.valid()) return false;
-            const int start = toTicks(n.startStep), length = toTicks(n.lengthSteps);
-            if (std::abs(n.startStep * ticksPerStep - start) > 1e-7
-                || std::abs(n.lengthSteps * ticksPerStep - length) > 1e-7
-                || length < 1 || length > loopSteps * ticksPerStep - start) return false;
-        }
-        // IDs must be unique. Sorting a fixed-size copy keeps this O(n log n)
-        // and allocation-free, so it is also safe on the audio thread.
+        const std::size_t count = notes.size();
+        if (count > maxNotes || !loopValid()) return false;
+        for (const auto& n : notes) if (!noteValid(n)) return false;
         std::array<std::uint32_t, maxNotes> ids{};
         for (std::size_t i = 0; i < count; ++i) ids[i] = notes[i].id;
         std::sort(ids.begin(), ids.begin() + static_cast<std::ptrdiff_t>(count));
         return std::adjacent_find(ids.begin(), ids.begin() + static_cast<std::ptrdiff_t>(count)) == ids.begin() + static_cast<std::ptrdiff_t>(count);
     }
+    // One note, against this pattern's loop length (ID uniqueness aside).
+    bool noteValid(const PianoRollNote& n) const noexcept {
+        if (n.id == 0 || n.pitch < 0 || n.pitch > 127 || !std::isfinite(n.startStep)
+            || !std::isfinite(n.lengthSteps) || n.startStep < 0 || n.startStep >= loopSteps
+            || n.lengthSteps < minLength || n.lengthSteps > loopSteps
+            || !std::isfinite(n.velocity) || n.velocity <= 0 || n.velocity > 1
+            || !std::isfinite(n.probability) || n.probability < 0 || n.probability > 1
+            || !n.expression.valid()) return false;
+        const int start = toTicks(n.startStep), length = toTicks(n.lengthSteps);
+        return std::abs(n.startStep * ticksPerStep - start) <= 1e-7
+            && std::abs(n.lengthSteps * ticksPerStep - length) <= 1e-7
+            && length >= 1 && length <= loopSteps * ticksPerStep - start;
+    }
     const PianoRollNote* find(std::uint32_t id) const noexcept {
-        for (std::size_t i = 0; i < std::min(count, maxNotes); ++i)
-            if (notes[i].id == id) return &notes[i];
+        for (const auto& n : notes) if (n.id == id) return &n;
         return nullptr;
     }
     PianoRollNote* find(std::uint32_t id) noexcept {
         return const_cast<PianoRollNote*>(static_cast<const PianoRollPattern&>(*this).find(id));
     }
+    // Adds a note, clamped into the loop, with a fresh ID. Returns 0 (and changes
+    // nothing) when the pattern is full or an argument is not finite. Allocates.
     std::uint32_t add(int pitch, double start, double length, float velocity = 0.8f,
-                      float probability = 1.0f) noexcept {
-        if (count == maxNotes || !valid() || !std::isfinite(velocity) || !std::isfinite(probability)
+                      float probability = 1.0f) {
+        if (notes.size() >= maxNotes || !loopValid() || !std::isfinite(velocity) || !std::isfinite(probability)
             || !std::isfinite(start) || !std::isfinite(length)) return 0;
+        const EditCheck check{*this};
         // The bounded search also handles ID wrap without reusing a live ID.
         for (std::size_t tries = 0; tries <= maxNotes; ++tries) {
             if (++nextId == 0) ++nextId;
@@ -109,13 +120,16 @@ struct PianoRollPattern {
         }
         const int startTicks = std::clamp(toTicks(start), 0, loopSteps * ticksPerStep - 1);
         const int lengthTicks = std::clamp(toTicks(length), 1, loopSteps * ticksPerStep - startTicks);
-        notes[count++] = {nextId, std::clamp(pitch, 0, 127), fromTicks(startTicks),
-                         fromTicks(lengthTicks), boundedVelocity(velocity), boundedProbability(probability)};
+        notes.push_back({nextId, std::clamp(pitch, 0, 127), fromTicks(startTicks),
+                         fromTicks(lengthTicks), boundedVelocity(velocity), boundedProbability(probability)});
         return nextId;
     }
+    // Moving and resizing check only the note they change: it must be valid before
+    // the edit, and clamping keeps it valid after.
     bool move(std::uint32_t id, int pitch, double start) noexcept {
-        if (!std::isfinite(start) || !valid()) return false;
-        if (auto* note = find(id)) {
+        if (!std::isfinite(start) || !loopValid()) return false;
+        if (auto* note = find(id); note != nullptr && noteValid(*note)) {
+            const EditCheck check{*this};
             note->pitch = std::clamp(pitch, 0, 127);
             // Moving preserves duration; resizing is a separate operation.
             note->startStep = fromTicks(std::clamp(toTicks(start), 0,
@@ -125,8 +139,9 @@ struct PianoRollPattern {
         return false;
     }
     bool resize(std::uint32_t id, double length) noexcept {
-        if (!std::isfinite(length) || !valid()) return false;
-        if (auto* note = find(id)) {
+        if (!std::isfinite(length) || !loopValid()) return false;
+        if (auto* note = find(id); note != nullptr && noteValid(*note)) {
+            const EditCheck check{*this};
             note->lengthSteps = fromTicks(std::clamp(toTicks(length), 1,
                 loopSteps * ticksPerStep - toTicks(note->startStep)));
             return true;
@@ -150,40 +165,48 @@ struct PianoRollPattern {
         return false;
     }
     bool erase(std::uint32_t id) noexcept {
-        for (std::size_t i = 0; i < count; ++i) if (notes[i].id == id) {
-            for (std::size_t j = i + 1; j < count; ++j) notes[j - 1] = notes[j];
-            notes[--count] = {};
-            return true;
-        }
-        return false;
+        const auto it = std::find_if(notes.begin(), notes.end(), [id](const PianoRollNote& n) { return n.id == id; });
+        if (it == notes.end()) return false;
+        notes.erase(it);   // keeps the other notes in order
+        return true;
     }
-    void clear() noexcept { notes = {}; count = 0; }
+    void clear() noexcept { notes.clear(); }
     void setLoopSteps(int length) noexcept {
         loopSteps = std::clamp(length, 1, maxLoopSteps);
-        for (std::size_t i = 0; i < count; ++i) {
-            auto& n = notes[i];
+        for (auto& n : notes) {
             const int start = std::min(toTicks(n.startStep), loopSteps * ticksPerStep - 1);
             n.startStep = fromTicks(start);
             n.lengthSteps = fromTicks(std::min(toTicks(n.lengthSteps), loopSteps * ticksPerStep - start));
         }
     }
 private:
+    bool loopValid() const noexcept { return loopSteps >= 1 && loopSteps <= maxLoopSteps; }
+    // Debug builds: an edit of a valid pattern leaves it valid (the whole-pattern
+    // check, before and after). Release builds check only what the edit touches.
+    struct EditCheck {
+#ifndef NDEBUG
+        explicit EditCheck(const PianoRollPattern& p) noexcept : pattern(p), wasValid(p.valid()) {}
+        ~EditCheck() { assert(!wasValid || pattern.valid()); }
+        const PianoRollPattern& pattern;
+        bool wasValid;
+#else
+        explicit EditCheck(const PianoRollPattern&) noexcept {}
+#endif
+    };
     static float boundedVelocity(float value) noexcept { return std::clamp(value, 1.0f / 127.0f, 1.0f); }
     static float boundedProbability(float value) noexcept { return std::clamp(value, 0.0f, 1.0f); }
     std::uint32_t nextId{};
 };
-static_assert(std::is_trivially_copyable_v<PianoRollPattern>);
 
-// The empty clip. It is constant-initialised, so reading it never runs a constructor
-// or takes an initialisation guard, and the audio thread may use it.
-inline const PianoRollPattern& emptyPianoRoll() noexcept {
-    static constinit const PianoRollPattern empty{};
-    return empty;
-}
+// The empty clip. A namespace-scope object, built before main() (an empty vector
+// holds no notes; MSVC's debug vector still allocates, so it can't be constinit),
+// so reading it never takes an initialisation guard and the audio thread may use it.
+inline const PianoRollPattern emptyPianoRollPattern{};
+inline const PianoRollPattern& emptyPianoRoll() noexcept { return emptyPianoRollPattern; }
 
 // A clip's notes as a shared, immutable pattern. Copying one copies a pointer,
 // so a song snapshot or a project's save data refers to the notes the document
-// already holds instead of carrying a 32 KiB copy of every clip. Empty (null)
+// already holds instead of carrying a copy of every clip. Empty (null)
 // reads as emptyPianoRoll(). Assigning a pattern makes one shared copy, so that
 // and destruction belong on the message thread; reading never allocates.
 class SharedPianoRoll {
@@ -204,19 +227,30 @@ private:
 // One GUI producer, one audio consumer. Each owns a buffer; the third is
 // exchanged atomically. The producer can overwrite an unread snapshot, but the
 // latest edit is always available, including a final deletion/clear. Neither
-// side touches the other's buffer, retries, waits, allocates, or takes a lock.
+// side touches the other's buffer, retries, waits, or takes a lock. Publishing
+// copies the pattern into the producer's buffer, which may allocate (message
+// thread); the consumer only reads its own buffer in place, so it never allocates
+// or frees memory.
 class PianoRollMailbox {
 public:
-    bool publish(const PianoRollPattern& pattern) noexcept {
+    bool publish(const PianoRollPattern& pattern) {
         if (!pattern.valid()) return false;
         buffers[back] = pattern;
         back = middle.exchange(back | dirty, std::memory_order_acq_rel) & indexMask;
         return true;
     }
-    bool consume(PianoRollPattern& destination) noexcept {
-        if ((middle.load(std::memory_order_acquire) & dirty) == 0) return false;
+    // Audio thread: the newest snapshot, or null when nothing changed since the last
+    // call. It stays readable, and unchanged, until the next consume().
+    const PianoRollPattern* consume() noexcept {
+        if ((middle.load(std::memory_order_acquire) & dirty) == 0) return nullptr;
         front = middle.exchange(front, std::memory_order_acq_rel) & indexMask;
-        destination = buffers[front];
+        return &buffers[front];
+    }
+    // A copy of the newest snapshot. Copying allocates: for tests and the message thread, never the audio thread.
+    bool consume(PianoRollPattern& destination) {
+        const auto* fresh = consume();
+        if (fresh == nullptr) return false;
+        destination = *fresh;
         return true;
     }
 private:
@@ -258,7 +292,7 @@ public:
         sampleRate = std::isfinite(rate) && rate > 0 ? rate : 44100.0;
         bpm = std::isfinite(tempo) && tempo > 0 ? std::clamp(tempo, 1.0, 1000.0) : 120.0;
         if (!play) stop(send);
-        if (mailbox.consume(incoming)) replace(incoming, send);
+        if (const auto* fresh = mailbox.consume()) replace(*fresh, send);
         if (play && !running) {
             running = true; untilStep = 0; step = -1; nextStep = 0; nextEvent = 0; cycle = 0;
             activeClip = loadedClip;
@@ -295,7 +329,7 @@ public:
     bool startAt(const PianoRollPattern& replacement, int clipIndex, double startStep, Send&& send) noexcept {
         if (!replacement.valid() || clipIndex < -1 || !std::isfinite(startStep) || startStep < 0.0) return false;
         stop(send);
-        pattern = replacement;
+        pattern.assign(replacement);
         active.fill(false);
         held.fill(0); clearVoices();
         pending = false; synchronizedPending = false;
@@ -327,7 +361,7 @@ public:
     bool queuePattern(const PianoRollPattern& replacement, int clipIndex, bool waitForSynchronizedLaunch = false,
                       int launchQuantizationSteps = 64) noexcept {
         if (!replacement.valid() || clipIndex < -1) return false;
-        pendingPattern = replacement;
+        pendingPattern.assign(replacement);
         pendingClip = clipIndex;
         pendingQuantizationSteps = launchQuantizationSteps > 0 ? launchQuantizationSteps : 64;
         pending = true;
@@ -400,6 +434,19 @@ public:
     std::uint32_t cycleCount() const noexcept { return cycle; }
     int loopLengthSteps() const noexcept { return pattern.loopSteps; }
 private:
+    // The notes the scheduler plays, in fixed storage it owns: loading a pattern
+    // copies its notes in, so the audio thread never allocates or frees memory.
+    struct Loaded {
+        std::array<PianoRollNote, PianoRollPattern::maxNotes> notes{};
+        std::size_t count{};
+        int loopSteps{PianoRollPattern::defaultLoopSteps};
+        void assign(const PianoRollPattern& source) noexcept {
+            count = std::min(source.notes.size(), PianoRollPattern::maxNotes);
+            std::copy_n(source.notes.begin(), static_cast<std::ptrdiff_t>(count), notes.begin());
+            loopSteps = source.loopSteps;
+        }
+        void clear() noexcept { count = 0; }
+    };
     struct Event { int ticks{}; std::size_t note{}; bool on{}; };
     static constexpr double tickTolerance = 1e-9;
     static bool covers(const PianoRollNote& n, double position) noexcept {
@@ -520,7 +567,7 @@ private:
             for (std::size_t i = 0; i < pattern.count; ++i) if (active[i]) {
                 const auto& old = pattern.notes[i];
                 bool keep = false;
-                for (std::size_t j = 0; j < replacement.count; ++j) {
+                for (std::size_t j = 0; j < replacement.notes.size(); ++j) {
                     const auto& n = replacement.notes[j];
                     if (n.id == old.id && n.pitch == old.pitch && n.startStep == old.startStep
                         && n.lengthSteps == old.lengthSteps && covers(n, samplePosition())) {
@@ -536,16 +583,15 @@ private:
             for (std::size_t i = 0; i < pattern.count; ++i) if (active[i]) release(i, send);
             step = -1; nextStep = 0; untilStep = 0;
         }
-        pattern = replacement;
+        pattern.assign(replacement);
         active = retained;
         voiceNote = moved; voicesInUse = 0;
         for (const int owner : voiceNote) if (owner >= 0) ++voicesInUse;
         reconcile = running && step >= 0;
         rebuildEvents();
     }
-    PianoRollPattern pattern;
-    PianoRollPattern pendingPattern;
-    PianoRollPattern incoming; // Mailbox scratch: kept off the audio thread's stack.
+    Loaded pattern;
+    Loaded pendingPattern;
     std::array<bool, PianoRollPattern::maxNotes> active{};
     std::array<unsigned, 128> held{};
     std::array<int, expressionVoices> voiceNote{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // MIDI-08 part 2

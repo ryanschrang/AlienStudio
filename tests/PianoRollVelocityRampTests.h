@@ -16,7 +16,7 @@ static void velocityRampTests() {
     require(level(edited, chord) == level(edited, b), "notes sharing a start get the same velocity");
     require(edited.find(lone)->velocity == 0.5f, "unselected notes keep their velocity");
     require(edited.find(b)->startStep == 4 && edited.find(b)->lengthSteps == 4 && edited.find(b)->pitch == 62
-            && edited.count == pattern.count, "timing, pitch and the note count are kept");
+            && edited.notes.size() == pattern.notes.size(), "timing, pitch and the note count are kept");
     // A falling ramp works the same way down.
     edited = pattern;
     require(processVelocityRamp(edited, selection, {127, 1}).changed() && level(edited, a) == 127 && level(edited, d) == 1

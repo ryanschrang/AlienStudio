@@ -35,7 +35,7 @@ using namespace alien;
 
 static void modelTests() {
     PianoRollPattern pattern;
-    require(pattern.valid() && pattern.count == 0 && pattern.loopSteps == 64, "empty four-bar clip");
+    require(pattern.valid() && pattern.notes.size() == 0 && pattern.loopSteps == 64, "empty four-bar clip");
     const auto first = pattern.add(-12, -9, 0, -2.0f);
     require(first != 0 && pattern.find(first)->pitch == 0 && pattern.find(first)->startStep == 0
         && pattern.find(first)->lengthSteps == PianoRollPattern::minLength && pattern.find(first)->velocity > 0, "creation clamps lower bounds");
@@ -61,7 +61,7 @@ static void modelTests() {
     for (std::size_t i = 0; i < PianoRollPattern::maxNotes; ++i)
         require(pattern.add(static_cast<int>(i), 0, 1) != 0, "fixed note capacity");
     require(pattern.valid() && pattern.add(0, 0, 1) == 0, "capacity cannot overflow storage");
-    pattern.clear(); require(pattern.valid() && pattern.count == 0, "clear valid empty pattern");
+    pattern.clear(); require(pattern.valid() && pattern.notes.size() == 0, "clear valid empty pattern");
 }
 
 static void probabilityTests() {
@@ -171,7 +171,7 @@ static void mailboxTests() {
     require(mailbox.consume(received) && received.find(id)->pitch == 9999 % 128
         && received.find(id)->startStep == 9999 % 64, "latest snapshot survives producer overrun");
     require(!mailbox.consume(received), "snapshot consumed once");
-    pattern.count = PianoRollPattern::maxNotes + 1;
+    pattern.notes.resize(PianoRollPattern::maxNotes + 1);
     require(!mailbox.publish(pattern) && !mailbox.consume(received), "malformed snapshot never reaches audio");
 
     // Stress publication/consumption concurrently. Every note encodes the same
@@ -182,7 +182,7 @@ static void mailboxTests() {
         PianoRollPattern value;
         for (int i = 0; i < 8; ++i) value.add(60, 0, 1);
         for (std::uint32_t revision = 1; revision <= 12000; ++revision) {
-            for (std::size_t i = 0; i < value.count; ++i) {
+            for (std::size_t i = 0; i < value.notes.size(); ++i) {
                 value.notes[i].id = revision * 16 + static_cast<std::uint32_t>(i);
                 value.notes[i].pitch = static_cast<int>(revision % 128);
                 value.notes[i].startStep = static_cast<int>(revision % 64);
@@ -195,8 +195,8 @@ static void mailboxTests() {
     auto read = [&] {
         if (!concurrent.consume(received)) return;
         const auto revision = received.notes[0].id / 16;
-        require(revision >= previous && received.count == 8 && received.valid(), "snapshots are coherent and monotonic");
-        for (std::size_t i = 0; i < received.count; ++i)
+        require(revision >= previous && received.notes.size() == 8 && received.valid(), "snapshots are coherent and monotonic");
+        for (std::size_t i = 0; i < received.notes.size(); ++i)
             require(received.notes[i].id == revision * 16 + static_cast<std::uint32_t>(i)
                 && received.notes[i].pitch == static_cast<int>(revision % 128)
                 && received.notes[i].startStep == static_cast<int>(revision % 64), "snapshot not torn");
@@ -272,9 +272,9 @@ static void fractionalTimingTests() {
         if (record.sample % 113 == 0) scheduler.beginBlock(mailbox, true, 48000, 137, record);
         scheduler.nextSample(record);
     }
-    require(record.count == pattern.count * 2 * 3, "all fractional notes release across three loop wraps");
+    require(record.count == pattern.notes.size() * 2 * 3, "all fractional notes release across three loop wraps");
     for (int cycle = 0; cycle < 3; ++cycle) {
-        for (std::size_t n = 0; n < pattern.count; ++n) {
+        for (std::size_t n = 0; n < pattern.notes.size(); ++n) {
             const auto& note = pattern.notes[n];
             for (int gate = 0; gate < 2; ++gate) {
                 const double ideal = (cycle * 4 + note.startStep + (gate == 0 ? 0 : note.lengthSteps)) * interval;
@@ -558,29 +558,32 @@ static void editingAndAllocationTests() {
     auto send = [&](int pitch, float velocity, bool on) noexcept {
         if (on) synth.noteOn(pitch, velocity, 2); else synth.noteOff(pitch, 2);
     };
-    const auto before = allocations.load();
+    // Editing and publishing run on the message thread and may allocate (the notes
+    // live on the heap); only what the audio thread does is counted.
+    std::size_t audioAllocations = 0;
+    auto audio = [&](auto&& work) { const auto before = allocations.load(); work(); audioAllocations += allocations.load() - before; };
     pattern.clear();
     pattern.add(60, 0, 1);
     mailbox.publish(pattern);
-    scheduler.beginBlock(mailbox, true, 48000, 120, send);
-    scheduler.nextSample(send);
+    audio([&] { scheduler.beginBlock(mailbox, true, 48000, 120, send); scheduler.nextSample(send); });
     require(synth.activeVoices() == 2, "clip and computer keyboard can hold same pitch on distinct channels");
-    scheduler.stop(send);
-    for (int i = 0; i < 100; ++i) synth.nextSample();
+    audio([&] { scheduler.stop(send); for (int i = 0; i < 100; ++i) synth.nextSample(); });
     require(synth.activeVoices() == 1, "clip stop leaves computer keyboard note held");
     for (int iteration = 0; iteration < 100; ++iteration) {
         pattern.clear();
         for (int n = 0; n < 16; ++n) pattern.add(n + 48, n % 4 + (n % 3) * PianoRollPattern::timeQuantum,
                 0.5 + (n % 5) * PianoRollPattern::timeQuantum, .8f, n % 2 == 0 ? .5f : 1.0f);
         mailbox.publish(pattern);
-        scheduler.beginBlock(mailbox, true, 48000, 137, send);
-        for (int sample = 0; sample < 1000; ++sample) {
-            scheduler.nextSample(send);
-            synth.nextSample();
-        }
-        scheduler.stop(send);
+        audio([&] {
+            scheduler.beginBlock(mailbox, true, 48000, 137, send);
+            for (int sample = 0; sample < 1000; ++sample) {
+                scheduler.nextSample(send);
+                synth.nextSample();
+            }
+            scheduler.stop(send);
+        });
     }
-    require(allocations.load() == before, "audio scheduler, snapshot delivery and DSP never allocate");
+    require(audioAllocations == 0, "audio scheduler, snapshot delivery and DSP never allocate");
 }
 
 // MIDI-08 part 2: notes that carry recorded MPE expression.

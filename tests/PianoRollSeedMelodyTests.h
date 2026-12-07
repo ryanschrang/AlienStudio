@@ -5,7 +5,7 @@
 // MIDI-05 Seed melody: repeatable from its seed, on the allowed pitches, in range, keeping existing notes.
 static void seedMelodyTests() {
     using namespace alien;
-    auto pitchesOf = [](const PianoRollPattern& p) { std::vector<int> v; for (std::size_t i = 0; i < p.count; ++i) v.push_back(p.notes[i].pitch); return v; };
+    auto pitchesOf = [](const PianoRollPattern& p) { std::vector<int> v; for (std::size_t i = 0; i < p.notes.size(); ++i) v.push_back(p.notes[i].pitch); return v; };
     {   // The same seed gives the same melody; another seed a different one.
         PianoRollPattern a, b, c;
         require(insertSeedMelody(a, 0, {16, 60, 60, 7}).changed() && insertSeedMelody(b, 0, {16, 60, 60, 7}).changed()
@@ -17,9 +17,9 @@ static void seedMelodyTests() {
         for (std::uint32_t seed = 1; seed <= 40; ++seed) {
             PianoRollPattern p;
             const auto result = insertSeedMelody(p, 2, {32, 70, 55, seed});
-            require(result.changed() && p.valid() && p.count >= 1 && result.selection.count == p.count, "a melody is generated and selected");
+            require(result.changed() && p.valid() && p.notes.size() >= 1 && result.selection.count == p.notes.size(), "a melody is generated and selected");
             bool first = false;
-            for (std::size_t i = 0; i < p.count; ++i) {
+            for (std::size_t i = 0; i < p.notes.size(); ++i) {
                 const auto& n = p.notes[i];
                 require(n.pitch >= 55 && n.pitch <= 55 + seedMelodySpan, "pitches stay within an octave and a fifth of the lowest");
                 require(n.startStep >= 2 && n.startStep < 34 && n.startStep == std::floor(n.startStep), "notes start on sixteenth cells after the cursor");
@@ -35,10 +35,10 @@ static void seedMelodyTests() {
     {   // Density shapes how many notes there are.
         PianoRollPattern sparse, busy, full;
         insertSeedMelody(sparse, 0, {64, 15, 60, 3}); insertSeedMelody(busy, 0, {64, 85, 60, 3}); insertSeedMelody(full, 0, {64, 100, 60, 3});
-        require(sparse.count < busy.count && full.count == 64, "density sets how many cells start a note (100% fills every cell)");
+        require(sparse.notes.size() < busy.notes.size() && full.notes.size() == 64, "density sets how many cells start a note (100% fills every cell)");
         std::set<int> distinct; for (int p : pitchesOf(full)) distinct.insert(p);
         int bigLeaps = 0;
-        for (std::size_t i = 1; i < full.count; ++i) bigLeaps += std::abs(full.notes[i].pitch - full.notes[i - 1].pitch) > 7 ? 1 : 0;
+        for (std::size_t i = 1; i < full.notes.size(); ++i) bigLeaps += std::abs(full.notes[i].pitch - full.notes[i - 1].pitch) > 7 ? 1 : 0;
         require(distinct.size() >= 5 && bigLeaps <= 8, "the melody moves around, mostly in small steps");
     }
     {   // Project scale: D dorian has no C#, F# or G#; every pitch is in the scale.
@@ -48,7 +48,7 @@ static void seedMelodyTests() {
         require(insertSeedMelody(p, 0, {64, 90, 50, 11, SeedMelodyPitches::projectScale}, dorian).changed(), "scale melody generates");
         for (int pitch : pitchesOf(p)) require(((classes >> (pitch % 12)) & 1u) != 0, "every pitch is in the project scale");
         PianoRollPattern none;
-        require(insertSeedMelody(none, 0, {16, 60, 60, 1, SeedMelodyPitches::projectScale}).status == SeedMelodyStatus::noScale && none.count == 0,
+        require(insertSeedMelody(none, 0, {16, 60, 60, 1, SeedMelodyPitches::projectScale}).status == SeedMelodyStatus::noScale && none.notes.size() == 0,
                 "without a project scale the scale melody is refused");
     }
     {   // INTEL-01 Song chords: C major over the first eight steps, A minor over the next eight, nothing after.
@@ -56,8 +56,8 @@ static void seedMelodyTests() {
         std::vector<std::uint16_t> chords(static_cast<std::size_t>(p.loopSteps), 0);
         for (int s = 0; s < 8; ++s) chords[static_cast<std::size_t>(s)] = static_cast<std::uint16_t>((1u << 0) | (1u << 4) | (1u << 7));
         for (int s = 8; s < 16; ++s) chords[static_cast<std::size_t>(s)] = static_cast<std::uint16_t>((1u << 9) | (1u << 0) | (1u << 4));
-        require(insertSeedMelody(p, 0, {24, 100, 60, 5, SeedMelodyPitches::songChords}, {}, &chords).changed() && p.count == 24, "chord melody generates");
-        for (std::size_t i = 0; i < p.count; ++i) {
+        require(insertSeedMelody(p, 0, {24, 100, 60, 5, SeedMelodyPitches::songChords}, {}, &chords).changed() && p.notes.size() == 24, "chord melody generates");
+        for (std::size_t i = 0; i < p.notes.size(); ++i) {
             const auto& n = p.notes[i];
             const int pc = n.pitch % 12;
             if (n.startStep < 8) require(pc == 0 || pc == 4 || pc == 7, "notes under C major are its tones");
@@ -74,7 +74,7 @@ static void seedMelodyTests() {
         const auto full = crowded;
         require(insertSeedMelody(crowded, 0, {16, 100, 60, 1}).status == SeedMelodyStatus::capacityExceeded && samePianoRollPattern(crowded, full),
                 "a melody past the clip note limit is refused whole");
-        require(insertSeedMelody(p, 4, {8, 100, 60, 1}).changed() && p.count == 9 && p.notes[0].pitch == 40, "a melody keeps the notes already there");
+        require(insertSeedMelody(p, 4, {8, 100, 60, 1}).changed() && p.notes.size() == 9 && p.notes[0].pitch == 40, "a melody keeps the notes already there");
     }
     std::cout << "PASS: seed melody" << std::endl;
 }

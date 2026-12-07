@@ -898,7 +898,7 @@ ProjectController::RecordStart ProjectController::startRecording() {
     int passes = 0;
     if (loopRecordBars > 0) {
         const int steps = loopRecordBars * 16;
-        if (clip.notes().count == 0) { take.fixedSteps = steps; passes = 1; }
+        if (clip.notes().notes.size() == 0) { take.fixedSteps = steps; passes = 1; }
         else passes = std::max(1, (steps + clip.notes().loopSteps - 1) / clip.notes().loopSteps);
     }
     take.assembler.reset(take.fixedSteps > 0 ? take.fixedSteps : clip.notes().loopSteps);
@@ -2998,7 +2998,7 @@ void ProjectController::finishTake() {
     bool truncated = false;
     const auto merged = assembler.mergeInto(takeClip, take.replace, truncated);   // with a loop recording length, the clip takes it
     outcome.noteLimitReached = outcome.noteLimitReached || truncated;
-    outcome.notesAdded = static_cast<int>(merged.count) - (take.replace ? 0 : static_cast<int>(base.count));
+    outcome.notesAdded = static_cast<int>(merged.notes.size()) - (take.replace ? 0 : static_cast<int>(base.notes.size()));
     const bool changes = !samePianoRollPattern(base, merged);
     outcome.error = recordMidiNotes ? recordMidiNotes(track, scene, merged)
                                     : juce::String("MIDI recording commands are not connected.");

@@ -74,7 +74,7 @@ inline ChordStampResult stampChord(PianoRollPattern& pattern, double start,
         result.status = ChordStampStatus::outOfBounds;
         return result;
     }
-    if (pattern.count + pitches.count > PianoRollPattern::maxNotes) {
+    if (pattern.notes.size() + pitches.count > PianoRollPattern::maxNotes) {
         result.status = ChordStampStatus::capacityExceeded;
         return result;
     }

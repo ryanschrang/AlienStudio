@@ -21,13 +21,13 @@ int main() {
     editor.onEditCommitted = [&] { ++commits; };
     editor.splitSelectedNotes();
     const auto split = editor.getPattern();
-    for (std::size_t i=0;i<split.count;++i) {
+    for (std::size_t i=0;i<split.notes.size();++i) {
         const auto& note=split.notes[i];
         const auto* original=pattern.find(note.pitch==60?a:note.pitch==67?b:other);
         require(note.velocity==original->velocity && note.probability==original->probability,
             "editor split preserves exact low velocity and probability on both fragments");
     }
-    require(commits == 1 && editor.canUndo() && split.count == 5 && editor.getSelectedIds().size() == 4
+    require(commits == 1 && editor.canUndo() && split.notes.size() == 5 && editor.getSelectedIds().size() == 4
         && split.find(a)->lengthSteps == 1.5 && split.find(b)->lengthSteps == .5
         && split.find(other)->lengthSteps == 8 && editor.getInsertionStep() == 2.5,
         "editor splits every selected crossing note in one commit, preserving cursor and unselected notes");

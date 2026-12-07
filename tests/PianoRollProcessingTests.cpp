@@ -72,7 +72,7 @@ static void strumTests() {
     require(processStrum(pattern, selected, settings).changed()
         && processStrum(repeat, selected, settings).changed() && samePianoRollPattern(pattern, repeat),
         "strum velocities repeat exactly from a seed");
-    for (std::size_t i = 0; i < pattern.count; ++i)
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i)
         require(std::abs(pattern.notes[i].velocity - original.notes[i].velocity) <= .200001f,
                 "strum velocity variation respects amount");
 
@@ -95,10 +95,10 @@ static void chopExpressionTests() {
         PianoRollSelection selected; selected.add(original);
         ChopSettings settings; settings.divisionSteps=.5; settings.gate=.5;
         const auto result=processChop(pattern,selected,settings);
-        require(result.changed() && result.selection.count==3 && pattern.count==4 && pattern.valid()
+        require(result.changed() && result.selection.count==3 && pattern.notes.size()==4 && pattern.valid()
             && sameNote(*pattern.find(other),untouched),"Chop retains selection, unique IDs and unselected content");
         int fragment=0;
-        for (std::size_t i=0;i<pattern.count;++i) if (result.selection.contains(pattern.notes[i].id)) {
+        for (std::size_t i=0;i<pattern.notes.size();++i) if (result.selection.contains(pattern.notes[i].id)) {
             const auto& note=pattern.notes[i];
             require(note.velocity==velocity && note.probability==probability && note.pitch==60,
                 "all Chop fragments preserve exact source expression");
@@ -117,7 +117,7 @@ static void chopTests() {
     PianoRollSelection selected; selected.add(id);
     ChopSettings settings; settings.divisionSteps = 1; settings.gate = 1;
     auto result = processChop(pattern, selected, settings);
-    require(result.changed() && result.selection.count == 3 && pattern.count == 4 && pattern.valid(),
+    require(result.changed() && result.selection.count == 3 && pattern.notes.size() == 4 && pattern.valid(),
             "chop selects all fragments and preserves valid unique IDs");
     require(pattern.find(id) && pattern.find(id)->startStep == 2 && pattern.find(id)->lengthSteps == 1,
             "chop keeps the first fragment's original ID");
@@ -133,14 +133,14 @@ static void chopTests() {
     PianoRollPattern gated;
     const auto gateId = gated.add(60, 0, 1.25);
     selected.clear(); selected.add(gateId); settings.divisionSteps = .5; settings.gate = .5;
-    require(processChop(gated, selected, settings).changed() && gated.count == 3
+    require(processChop(gated, selected, settings).changed() && gated.notes.size() == 3
         && near(gated.notes[0].lengthSteps, .25) && near(gated.notes[1].startStep, .5)
         && near(gated.notes[2].startStep, 1) && near(gated.notes[2].lengthSteps, .125),
         "gate shortens each slice, including the tail, while keeping its onset");
     PianoRollPattern tiny;
     tiny.add(60, 0, 2 * tiny.timeQuantum); selected.selectAll(tiny);
     settings.divisionSteps = tiny.timeQuantum; settings.gate = .05;
-    require(processChop(tiny, selected, settings).changed() && tiny.count == 2
+    require(processChop(tiny, selected, settings).changed() && tiny.notes.size() == 2
         && tiny.notes[0].lengthSteps == tiny.timeQuantum && tiny.notes[1].lengthSteps == tiny.timeQuantum,
         "small gated fragments retain the one-tick minimum");
 
@@ -306,7 +306,7 @@ static void invalidAndEmptyTests() {
     selected.ids[1] = selected.ids[0]; selected.count = 2;
     require(processChop(pattern, selected).status == ProcessingStatus::invalidInput
         && samePianoRollPattern(pattern, before), "duplicate selection IDs cannot process notes twice");
-    auto invalid = before; invalid.count = invalid.maxNotes + 1;
+    auto invalid = before; invalid.notes.resize(invalid.maxNotes + 1);
     require(processRandomize(invalid, empty).status == ProcessingStatus::invalidInput,
             "malformed patterns are rejected without reading past storage");
 }
@@ -393,14 +393,14 @@ static void splitTests() {
     PianoRollSelection selected;
     for (const auto id : {a, b, endsHere, startsHere}) selected.add(id);
     const auto result = processSplit(pattern, selected, 2.5);
-    require(result.changed() && pattern.count == before.count + 2 && result.selection.count == selected.count + 2
+    require(result.changed() && pattern.notes.size() == before.notes.size() + 2 && result.selection.count == selected.count + 2
         && pattern.valid(), "split only notes that strictly cross the cursor and select both halves");
     require(pattern.find(a)->lengthSteps == 1.25 && pattern.find(b)->lengthSteps == .5
         && sameNote(*pattern.find(untouched), *before.find(untouched))
         && sameNote(*pattern.find(endsHere), *before.find(endsHere))
         && sameNote(*pattern.find(startsHere), *before.find(startsHere)),
         "left halves keep IDs, boundaries are no-ops and unselected crossing notes stay unchanged");
-    for (std::size_t i = before.count; i < pattern.count; ++i) {
+    for (std::size_t i = before.notes.size(); i < pattern.notes.size(); ++i) {
         const auto& right = pattern.notes[i];
         const auto& original = right.pitch == 60 ? *before.find(a) : *before.find(b);
         const auto* left = pattern.find(original.id);
@@ -426,14 +426,14 @@ static void splitTests() {
     auto invalidSelection = selected; invalidSelection.ids[1] = invalidSelection.ids[0];
     require(processSplit(pattern, invalidSelection, 3).status == ProcessingStatus::invalidInput
         && samePianoRollPattern(pattern, split), "duplicate IDs cannot split a note twice");
-    auto invalid = pattern; invalid.count = pattern.maxNotes + 1;
+    auto invalid = pattern; invalid.notes.resize(pattern.maxNotes + 1);
     require(processSplit(invalid, selected, 3).status == ProcessingStatus::invalidInput,
         "invalid patterns are refused before walking storage");
 
     PianoRollPattern tiny;
     const auto id = tiny.add(60, 0, tiny.fromTicks(2));
     selected.clear(); selected.add(id);
-    require(processSplit(tiny, selected, tiny.timeQuantum).changed() && tiny.count == 2
+    require(processSplit(tiny, selected, tiny.timeQuantum).changed() && tiny.notes.size() == 2
         && tiny.notes[0].lengthSteps == tiny.timeQuantum && tiny.notes[1].lengthSteps == tiny.timeQuantum,
         "a two-tick note can split into two minimum-length notes");
 
@@ -444,7 +444,7 @@ static void splitTests() {
     require(processSplit(full, selected, 1).status == ProcessingStatus::capacityExceeded
         && samePianoRollPattern(full, almostFull), "insufficient room for every split leaves the whole pattern unchanged");
     selected.remove(full.notes[1].id);
-    require(processSplit(full, selected, 1).changed() && full.count == full.maxNotes && full.valid(),
+    require(processSplit(full, selected, 1).changed() && full.notes.size() == full.maxNotes && full.valid(),
         "exactly enough room permits the entire split");
 
     // Exercise the actual scheduler on generated halves: at this rate one tick
