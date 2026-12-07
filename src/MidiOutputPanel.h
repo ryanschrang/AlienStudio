@@ -7,6 +7,8 @@
 #include <functional>
 
 namespace alien {
+// One MIDI output pipe per Session track slot (ToneEngine::midiOutputs).
+inline constexpr std::size_t midiOutputTracks = static_cast<std::size_t>(maxSessionTracks);
 
 class JuceMidiOutputBackend final : public MidiOutputBackend {
     class Connection final : public MidiOutputConnection, private juce::Thread {
@@ -90,18 +92,18 @@ public:
 
 class MidiOutputPanel final : public juce::Component {
 public:
-    explicit MidiOutputPanel(std::array<MidiOutputPipe, sessionTracks>& outputPipes, MidiOutputBackend* fakeBackend = nullptr)
+    explicit MidiOutputPanel(std::array<MidiOutputPipe, midiOutputTracks>& outputPipes, MidiOutputBackend* fakeBackend = nullptr)
         : pipes(outputPipes), backend(), deviceBackend(fakeBackend ? *fakeBackend : static_cast<MidiOutputBackend&>(backend)) {
         const auto available = deviceBackend.available();
-        for (std::size_t i = 0; i < sessionTracks; ++i)
+        for (std::size_t i = 0; i < midiOutputTracks; ++i)
             managers[i] = std::make_unique<MidiOutputDeviceManager>(deviceBackend, pipes[i]);
         for (auto& outputManager : managers) outputManager->refresh(available);
         setName("Per-track MIDI output routing");
         addAndMakeVisible(label); label.setText("MIDI OUT", juce::dontSendNotification);
         addAndMakeVisible(track); track.setName("Track MIDI output target");
-        for (std::size_t i = 0; i < sessionTracks; ++i) track.addItem("Track " + juce::String(static_cast<int>(i + 1)), static_cast<int>(i + 1));
+        for (std::size_t i = 0; i < midiOutputTracks; ++i) track.addItem("Track " + juce::String(static_cast<int>(i + 1)), static_cast<int>(i + 1));
         track.setSelectedId(1, juce::dontSendNotification);
-        track.onChange = [this] { currentTrack = juce::jlimit(0, static_cast<int>(sessionTracks) - 1, track.getSelectedId() - 1); rebuild(); updateStatus(); };
+        track.onChange = [this] { currentTrack = juce::jlimit(0, static_cast<int>(midiOutputTracks) - 1, track.getSelectedId() - 1); rebuild(); updateStatus(); };
         addAndMakeVisible(outputs); outputs.setName("MIDI output device");
         outputs.setTooltip("Choose the external MIDI port for this track. The internal instrument continues to play too.");
         outputs.onChange = [this] {
@@ -131,9 +133,9 @@ public:
 
     std::function<void(int, const MidiOutputTarget&)> onTargetChanged;
 
-    void setTrackTargets(const std::array<MidiOutputTarget, sessionTracks>& next) {
+    void setTrackTargets(const std::array<MidiOutputTarget, midiOutputTracks>& next) {
         bool rebuildCurrent = false;
-        for (std::size_t i = 0; i < sessionTracks; ++i) {
+        for (std::size_t i = 0; i < midiOutputTracks; ++i) {
             const auto oldId = targets[i].deviceIdentifier;
             targets[i] = next[i];
             if (oldId != targets[i].deviceIdentifier) {
@@ -165,7 +167,7 @@ private:
     void refreshDevices(bool retry) {
         bool changed = false;
         const auto available = deviceBackend.available();
-        for (std::size_t i = 0; i < sessionTracks; ++i) {
+        for (std::size_t i = 0; i < midiOutputTracks; ++i) {
             const auto previous = managers[i]->getState();
             const auto oldDevices = managers[i]->getDevices();
             managers[i]->refresh(available, retry);
@@ -209,11 +211,11 @@ private:
             : "Track notes and controllers are queued to a dedicated output worker. Stopping or changing its port sends all-notes-off.");
     }
 
-    std::array<MidiOutputPipe, sessionTracks>& pipes;
+    std::array<MidiOutputPipe, midiOutputTracks>& pipes;
     JuceMidiOutputBackend backend;
     MidiOutputBackend& deviceBackend;
-    std::array<std::unique_ptr<MidiOutputDeviceManager>, sessionTracks> managers;
-    std::array<MidiOutputTarget, sessionTracks> targets{};
+    std::array<std::unique_ptr<MidiOutputDeviceManager>, midiOutputTracks> managers;
+    std::array<MidiOutputTarget, midiOutputTracks> targets{};
     std::vector<MidiOutputDevice> listed;
     juce::Label label, status;
     juce::ComboBox track, outputs, channels;

@@ -1347,7 +1347,7 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
             const auto output = object->getProperty("output");
             if ((formatVersion >= 19 && !output.isInt()) || (!output.isVoid() && !output.isInt())) { error = "Invalid track output."; return false; }
             if (output.isInt()) track.output = static_cast<int>(output);
-            if (formatVersion >= 61 && object->hasProperty("midiOut")) {
+            if (formatVersion >= 62 && object->hasProperty("midiOut")) {
                 const auto midiValue = object->getProperty("midiOut");
                 const auto* midi = midiValue.getDynamicObject();
                 if (midi == nullptr) { error = "Invalid track MIDI output target."; return false; }

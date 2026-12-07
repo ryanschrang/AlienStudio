@@ -143,7 +143,7 @@ private:
 // Devices page: the live/step synth preset and the MIDI input selector.
 class DevicesView final : public juce::Component {
 public:
-    DevicesView(MidiInputPipe& pipe, std::array<MidiOutputPipe, sessionTracks>& outputPipes) : midiInput(pipe), midiOutput(outputPipes) {
+    DevicesView(MidiInputPipe& pipe, std::array<MidiOutputPipe, midiOutputTracks>& outputPipes) : midiInput(pipe), midiOutput(outputPipes) {
         namespace col = ui::colours;
         addAndMakeVisible(deviceHelp);
         deviceHelp.setText("Browse sounds and local samples, or choose MIDI devices. Session instruments are in Mixer. Shift+Tab returns.",

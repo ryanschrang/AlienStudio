@@ -425,7 +425,7 @@ public:
 
 private:
     void syncMidiOutputTargets() {
-        std::array<alien::MidiOutputTarget, alien::sessionTracks> targets{};
+        std::array<alien::MidiOutputTarget, alien::midiOutputTracks> targets{};
         const auto& document = controller.document();
         for (int i = 0; i < std::min(document.trackCount(), static_cast<int>(targets.size())); ++i)
             targets[static_cast<std::size_t>(i)] = document.tracks[static_cast<std::size_t>(i)].settings.midiOut;
