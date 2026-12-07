@@ -1725,10 +1725,41 @@ private:
     void chooseWavExport(std::int64_t from = 0, std::int64_t to = -1) {
         if (exportCancellation) { exportCancellation->store(true); return; }
         if (projectBusy || controller.isBusy()) return;
-        exportFileChooser = std::make_unique<juce::FileChooser>("Export arrangement WAV", juce::File{}, "*.wav");
+        // P0-04: format, bit depth and dither first, then where to save. The choice is kept for the next export this session.
+        auto* window = new juce::AlertWindow("Export song", "48 kHz stereo. Dither adds low noise when reducing to 16 or 24 bits.",
+                                             juce::MessageBoxIconType::NoIcon, this);
+        window->addComboBox("format", {"WAV", "FLAC", "AIFF"}, "Format");
+        window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
+        window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
+        const auto& last = exportFileSettings;
+        window->getComboBoxComponent("format")->setSelectedItemIndex(static_cast<int>(last.format), juce::dontSendNotification);
+        window->getComboBoxComponent("bits")->setSelectedItemIndex(last.bitDepth == 16 ? 0 : last.bitDepth == 24 ? 1 : 2, juce::dontSendNotification);
+        window->getComboBoxComponent("dither")->setSelectedItemIndex(last.dither ? 0 : 1, juce::dontSendNotification);
+        window->addButton("Choose file...", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<MainComponent> safe(this);
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, from, to](int result) {
+            if (safe == nullptr || result != 1) return;
+            alien::ExportFileSettings settings;
+            settings.format = static_cast<alien::ExportFormat>(std::clamp(window->getComboBoxComponent("format")->getSelectedItemIndex(), 0, 2));
+            const int bits = window->getComboBoxComponent("bits")->getSelectedItemIndex();
+            settings.bitDepth = bits == 0 ? 16 : bits == 2 ? 32 : 24;
+            settings.dither = window->getComboBoxComponent("dither")->getSelectedItemIndex() == 0;
+            if (!settings.valid()) { safe->timelineView.setStatus("32-bit float is only available as WAV. Choose WAV, or 16 or 24 bits."); return; }
+            safe->exportFileSettings = settings;
+            safe->chooseExportFile(settings, from, to);
+        }), true);
+    }
+    void chooseExportFile(alien::ExportFileSettings settings, std::int64_t from, std::int64_t to) {
+        if (exportCancellation || projectBusy || controller.isBusy()) return;
+        const juce::String extension = settings.extension();
+        exportFileChooser = std::make_unique<juce::FileChooser>("Export song as " + settings.describe(), juce::File{}, "*" + extension);
         juce::Component::SafePointer<MainComponent> safe(this);
         exportFileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-            [safe, from, to](const juce::FileChooser& chooser) { if (safe && chooser.getResult() != juce::File{}) safe->exportWav(chooser.getResult().withFileExtension("wav"), from, to); });
+            [safe, from, to, settings, extension](const juce::FileChooser& chooser) {
+                if (safe && chooser.getResult() != juce::File{})
+                    safe->exportWav(chooser.getResult().withFileExtension(extension), from, to, false, false, settings);
+            });
     }
     void startTrackFreeze(int track) {
         if(exportCancellation || projectBusy || controller.isBusy())return;
@@ -1801,12 +1832,14 @@ private:
     }
     // `analyse` (T2-03, FINISH-02): the mastering assistant's render. The Song is rendered with Master FX left out, to a
     // temporary file, and what it measures sets a mastering chain on Master FX instead of being reported.
-    void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false) {
+    void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false,
+                   alien::ExportFileSettings fileSettings = {}) {
         if (projectBusy || controller.isBusy()) return;
         snapshotPlugins();
         auto song = controller.captureArrangement();
         alien::WavExportOptions options;
         options.fromTick = from; options.toTick = to; options.stems = stems;
+        if (!stems && !analyse) options.file = fileSettings;
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
         options.rackClips = controller.rackClipsForExport(*keepAlive);
         auto project = std::make_shared<alien::SessionProjectData>(alien::toProjectData(controller.document()));
@@ -1829,7 +1862,8 @@ private:
         exportCancellation = std::make_shared<std::atomic<bool>>(false); auto cancel = exportCancellation;
         setProjectBusy(true); timelineView.setExporting(true);
         timelineView.setStatus(analyse ? "Listening to the mix before Master FX. Click Cancel export to stop."
-                               : stems ? "Exporting stems. Click Cancel export to stop." : "Exporting WAV. Click Cancel export to stop.");
+                               : stems ? "Exporting stems. Click Cancel export to stop."
+                               : "Exporting " + fileSettings.describe() + ". Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
         // The engine and host are handed to the message thread when the render ends, so the plugins are destroyed there (plugins expect that).
         std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive, analyse]() mutable {
@@ -2879,6 +2913,7 @@ private:
     std::shared_ptr<alien::DiskRecording> activeCapture;
     int takeTrack{}, takeScene{};
     std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
+    alien::ExportFileSettings exportFileSettings{alien::ExportFormat::wav, 24, true};   // P0-04: the last Song export's format, offered again next time
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
     std::shared_ptr<std::atomic<bool>> audioWorkCancellation, exportCancellation;
     juce::ThreadPool audioWorkPool{1};

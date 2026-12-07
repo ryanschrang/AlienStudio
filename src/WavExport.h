@@ -20,12 +20,53 @@ using DrumSamplePointers = std::array<std::array<const SessionAudioClip*, drumPa
 inline constexpr float exportSilence = 1.0e-5f;
 inline constexpr double exportQuietSeconds = 0.25;
 
+// P0-04: the file a Song export writes: its format, bit depth and dither. Always 48 kHz stereo for now (the sample rate is a
+// later part). The defaults are what every export wrote before, a 24-bit WAV with no dither, so stems, freezes and the
+// deterministic export tests are unchanged.
+enum class ExportFormat { wav, flac, aiff };
+struct ExportFileSettings {
+    ExportFormat format{ExportFormat::wav};
+    int bitDepth{24};     // 16 or 24 bits; 32 is floating point and WAV only
+    bool dither{false};   // TPDF dither of one step at the reduction to 16 or 24 bits; nothing at 32-bit float
+    bool floatingPoint() const noexcept { return bitDepth == 32; }
+    bool dithered() const noexcept { return dither && !floatingPoint(); }
+    bool valid() const noexcept {
+        if (format != ExportFormat::wav && format != ExportFormat::flac && format != ExportFormat::aiff) return false;
+        return bitDepth == 16 || bitDepth == 24 || (bitDepth == 32 && format == ExportFormat::wav);
+    }
+    const char* extension() const noexcept { return format == ExportFormat::flac ? ".flac" : format == ExportFormat::aiff ? ".aiff" : ".wav"; }
+    const char* formatName() const noexcept { return format == ExportFormat::flac ? "FLAC" : format == ExportFormat::aiff ? "AIFF" : "WAV"; }
+    // "48 kHz, 16-bit FLAC, dithered"
+    juce::String describe() const {
+        return juce::String("48 kHz, ") + (floatingPoint() ? "32-bit float " : juce::String(bitDepth) + "-bit ") + formatName()
+            + (dithered() ? ", dithered" : "");
+    }
+    bool operator==(const ExportFileSettings&) const = default;
+};
+
+// Triangular (TPDF) dither: two uniform values of half a step each, summed, so the noise spans one step either side. Its
+// generator starts from the same seed in every export, so exporting the same song twice writes the same file.
+class ExportDither {
+public:
+    explicit ExportDither(int bitDepth) noexcept : step(1.0f / static_cast<float>(1 << (bitDepth - 1))) {}   // JUCE writes 1.0 as 2^(bits-1)
+    float next() noexcept { return (uniform() + uniform()) * step; }
+    float stepSize() const noexcept { return step; }
+private:
+    float uniform() noexcept {   // xorshift32, in [-0.5, 0.5)
+        state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+        return static_cast<float>(state >> 8) * (1.0f / 16777216.0f) - 0.5f;
+    }
+    float step;
+    std::uint32_t state{0x9e3779b9u};
+};
+
 struct WavExportOptions {
     std::int64_t fromTick{0};   // timeline ticks (960 to a quarter note)
     std::int64_t toTick{-1};    // -1: the end of the song
     std::array<const SessionAudioClip*, rack::maxChannels> rackClips{};
     int freezeTrack{-1};       // >=0: one post-FX, pre-fader Session track WAV.
     bool stems{false};         // target is a new folder; capture aligned buses before master processing.
+    ExportFileSettings file{};  // P0-04: the format of a Song export's one file (stems and freezes keep their own)
     int blockFrames{512};       // frames per render call (1..512); the result is the same for any size
 };
 
@@ -59,12 +100,33 @@ struct StemExportFolder {
         created = false; return true;
     }
 };
-inline std::unique_ptr<juce::AudioFormatWriter> openExportWriter(const juce::File& file, bool floatingPoint=false) {
+inline std::unique_ptr<juce::AudioFormatWriter> openExportWriter(const juce::File& file, const ExportFileSettings& settings) {
+    if (!settings.valid()) return {};
     std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
     if (!stream) return {};
-    return juce::WavAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions{}
-        .withSampleRate(48000).withNumChannels(2).withBitsPerSample(floatingPoint?32:24)
-        .withSampleFormat(floatingPoint?juce::AudioFormatWriterOptions::SampleFormat::floatingPoint:juce::AudioFormatWriterOptions::SampleFormat::automatic));
+    const auto options = juce::AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(2).withBitsPerSample(settings.bitDepth)
+        .withSampleFormat(settings.floatingPoint() ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
+                                                   : juce::AudioFormatWriterOptions::SampleFormat::automatic);
+    switch (settings.format) {
+        case ExportFormat::flac: return juce::FlacAudioFormat().createWriterFor(stream, options);
+        case ExportFormat::aiff: return juce::AiffAudioFormat().createWriterFor(stream, options);
+        case ExportFormat::wav: break;
+    }
+    return juce::WavAudioFormat().createWriterFor(stream, options);
+}
+// Stems and freezes: a 24-bit WAV, or a 32-bit float WAV for a freeze.
+inline std::unique_ptr<juce::AudioFormatWriter> openExportWriter(const juce::File& file, bool floatingPoint=false) {
+    return openExportWriter(file, ExportFileSettings{ExportFormat::wav, floatingPoint ? 32 : 24, false});
+}
+
+// The length a finished export file says it holds, or -1 when it does not open as that format.
+inline std::int64_t exportedFrames(const juce::File& file, ExportFormat format) {
+    std::unique_ptr<juce::AudioFormat> reading;
+    if (format == ExportFormat::flac) reading = std::make_unique<juce::FlacAudioFormat>();
+    else if (format == ExportFormat::aiff) reading = std::make_unique<juce::AiffAudioFormat>();
+    else reading = std::make_unique<juce::WavAudioFormat>();
+    std::unique_ptr<juce::AudioFormatReader> reader(reading->createReaderFor(file.createInputStream().release(), true));
+    return reader ? reader->lengthInSamples : -1;
 }
 
 // How many 64-bit output frames `ticks` of timeline take at `bpm`: an 18-hour song is over three billion.
@@ -101,6 +163,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         || (freezing && project.trackSettings[static_cast<std::size_t>(options.freezeTrack)].frozen())) {
         error="Invalid freeze target.";return false;
     }
+    if (!options.file.valid()) { error="That bit depth is not available in that format."; return false; }
     if (!project.valid() || !livesong.timeline.valid(project.trackCount(), project.sceneCount(), project.channelRack.patternCount)
         || !livesong.timeline.hasRegions()) {
         error="Add at least one clip or pattern to the Arrangement before exporting."; return false;
@@ -294,12 +357,16 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         if (!add(StemCapture::directBus,"Channel Rack - Master.wav")) { error="Cannot create rack stem."; return false; }
     } else {
         temporary=std::make_unique<juce::TemporaryFile>(target);
-        writer=openExportWriter(temporary->getFile(),freezing);
-        if (!writer) { error="Cannot create WAV writer."; return false; }
+        writer=freezing ? openExportWriter(temporary->getFile(),true) : openExportWriter(temporary->getFile(),options.file);
+        if (!writer) { error=juce::String("Cannot create the ")+(freezing ? "WAV" : options.file.formatName())+" writer."; return false; }
     }
 
     const int block = std::clamp(options.blockFrames, 1, 512);
     juce::AudioBuffer<float> buffer(2,block);
+    // The written copy of each block takes the dither; the master levels below measure the mix itself.
+    const bool dithering = !capture && options.file.dithered();
+    juce::AudioBuffer<float> dithered(2, dithering ? block : 0);
+    ExportDither dither(options.file.bitDepth);
     const auto latency = static_cast<std::int64_t>(engine->plugins->latencySamples()
         - (options.stems ? engine->plugins->rackLatency(engine->plugins->racks[PluginRuntime::masterIndex]) : 0));
     const auto tail = static_cast<std::int64_t>(std::ceil(tailSeconds * exportRate));
@@ -316,7 +383,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const auto renderedSongEnd = frames + latency;
     const auto tailLimit = measureTail ? std::max(total, renderedSongEnd + static_cast<std::int64_t>(std::ceil(measuredTailSeconds * exportRate))) : total;
     const auto quietWindow = static_cast<std::int64_t>(std::ceil(exportQuietSeconds * exportRate));
-    std::int64_t quietFor = 0, rendered = 0;
+    std::int64_t quietFor = 0, rendered = 0, written = 0;
     const bool measureMaster = masterLevels && !capture;
     bool finiteMaster = true;
     double peak = 0, squares = 0;
@@ -373,9 +440,18 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
                         error="Stem write failed (invalid audio or unavailable disk)."; return false;
                     }
                 }
-            } else if ((freezing && (!allFinite(buffer.getReadPointer(0)+start,count-start) || !allFinite(buffer.getReadPointer(1)+start,count-start)))
-                || !writer->writeFromAudioSampleBuffer(buffer,start,count-start)) {
-                error="WAV write failed (check available space)."; return false;
+            } else {
+                const juce::AudioBuffer<float>* source = &buffer;
+                if (dithering) {
+                    for (int i = start; i < count; ++i)   // interleaved, so each channel's noise is its own
+                        for (int c = 0; c < 2; ++c) dithered.setSample(c, i, buffer.getSample(c, i) + dither.next());
+                    source = &dithered;
+                }
+                if ((freezing && (!allFinite(buffer.getReadPointer(0)+start,count-start) || !allFinite(buffer.getReadPointer(1)+start,count-start)))
+                    || !writer->writeFromAudioSampleBuffer(*source,start,count-start)) {
+                    error="Audio write failed (check available space)."; return false;
+                }
+                written += count - start;
             }
             if (measureMaster && finiteMaster) {
                 juce::ScopedNoDenormals noDenormals;
@@ -410,14 +486,19 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             error="Cannot write stem notes."; return false;
         }
     } else {
-        if(!writer->flush()) { error="WAV flush failed.";return false; }
+        // FLAC and AIFF writers finish their file when destroyed and have no flush, so the finished file is read back instead.
+        const bool wav = freezing || options.file.format == ExportFormat::wav;
+        if(wav && !writer->flush()) { error="Audio flush failed.";return false; }
         writer.reset();
+        if (!wav && exportedFrames(temporary->getFile(), options.file.format) != written) {
+            error=juce::String("Cannot finish the ")+options.file.formatName()+" file (check available space)."; return false;
+        }
     }
     if(cancelled.load()) {
         error=options.stems ? "Stem export cancelled; no folder published." : "Export cancelled; existing file unchanged.";return false;
     }
     if (options.stems ? !folder->publish() : !temporary->overwriteTargetFileWithTemporary()) {
-        error=options.stems ? "Cannot publish stem folder; destination may already exist." : "Cannot replace destination WAV.";return false;
+        error=options.stems ? "Cannot publish stem folder; destination may already exist." : "Cannot replace the destination file.";return false;
     }
     if (measureMaster && finiteMaster)
         *masterLevels = MasterExportLevels{peak, std::sqrt(squares / (2.0 * static_cast<double>(std::max<std::int64_t>(1, rendered - latency)))),
