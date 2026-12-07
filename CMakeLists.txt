@@ -28,8 +28,11 @@ if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
         IMPORTED_LOCATION "${ONNXRUNTIME_LIBRARY}"
         INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}")
 endif()
+# The Command Engine's compiled code. Command's copy, move and destructor are in files of their own (see Command in
+# CommandEngine.h): together they are the largest compile in the project, so they are compiled once and split up.
+set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/CommandCopyAssign.cpp src/CommandMoveAssign.cpp)
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
-target_sources(AlienStudio PRIVATE src/Main.cpp src/ProjectController.cpp src/CommandEngine.cpp)
+target_sources(AlienStudio PRIVATE src/Main.cpp src/ProjectController.cpp ${ALIEN_COMMAND_SOURCES})
 target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
     target_sources(AlienStudio PRIVATE src/OnnxStemModelCompile.cpp)
@@ -704,7 +707,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
     # Code moved out of headers into .cpp files, compiled once into a library for the test executables
     # that share AlienJuceShared (same JUCE settings, so one compiled copy is valid for all of them).
     # The app does not use the command script codec. Compile it once for the shared tests.
-    add_library(AlienCore STATIC src/ProjectController.cpp src/CommandEngine.cpp src/CommandScript.cpp)
+    add_library(AlienCore STATIC src/ProjectController.cpp ${ALIEN_COMMAND_SOURCES} src/CommandScript.cpp)
     target_include_directories(AlienCore PUBLIC src)
     target_link_libraries(AlienCore PUBLIC AlienJuceShared)
 endif()
@@ -726,7 +729,7 @@ if(BUILD_TESTING)
         if(shared)
             set_property(TARGET ${target} APPEND PROPERTY LINK_LIBRARIES AlienCore)
         else()
-            target_sources(${target} PRIVATE src/ProjectController.cpp src/CommandEngine.cpp)
+            target_sources(${target} PRIVATE src/ProjectController.cpp ${ALIEN_COMMAND_SOURCES})
             if(target STREQUAL "CommandEngineTests" OR target STREQUAL "MixerRoutingTests")
                 target_sources(${target} PRIVATE src/CommandScript.cpp)
             endif()
