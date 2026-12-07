@@ -39,7 +39,7 @@ static void projectScaleTests() {
     follow->setToggleState(true, juce::dontSendNotification); follow->onClick();
     require(roll.getScaleSettings().rootPitchClass == 4 && roll.getScaleSettings().snap && roll.keyScale(64) == alien::ScaleRole::root, "following applies project root while preserving local guide/snap preferences");
     roll.setPitchView(alien::PitchView::scale); const auto shown = roll.shownPitches();
-    require(roll.getPattern().count == 1 && roll.getPattern().notes[0].pitch == 60 && c.document().selectedClip().notes().notes[0].pitch == 60 && edits == 0, "key changes never rewrite existing notes or emit note edits");
+    require(roll.getPattern().notes.size() == 1 && roll.getPattern().notes[0].pitch == 60 && c.document().selectedClip().notes().notes[0].pitch == 60 && edits == 0, "key changes never rewrite existing notes or emit note edits");
     require(std::find(shown.begin(), shown.end(), 60) != shown.end(), "out-of-scale existing notes remain visible when folded");
     const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienProjectScale", ".alienstudio", false);
     bool done = false, ok = false; c.writeProject(file, false, [&](bool result) { done = true; ok = result; });

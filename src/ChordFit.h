@@ -44,7 +44,7 @@ inline Fit fit(const timeline::Timeline& song, const timeline::Region& region, c
     result.notes = clip;
     const auto loop = static_cast<std::int64_t>(clip.loopSteps) * PianoRollPattern::ticksPerStep;
     std::array<bool, PianoRollPattern::maxNotes> changed{};
-    for (std::size_t i = 0; i < result.notes.count; ++i) {
+    for (std::size_t i = 0; i < result.notes.notes.size(); ++i) {
         auto& note = result.notes.notes[i];
         const auto* chord = song.chordForPlacementCursor(region.id, region.clip, PianoRollPattern::toTicks(note.startStep), loop);
         if (chord == nullptr) continue;
@@ -54,15 +54,15 @@ inline Fit fit(const timeline::Timeline& song, const timeline::Region& region, c
     }
     // A moved note that lands on another at the same start becomes one note with the longer length. Notes that were
     // already doubled before the fit are left as they were.
-    for (std::size_t i = 0; i < result.notes.count; ++i)
-        for (std::size_t j = result.notes.count; j-- > i + 1;) {
+    for (std::size_t i = 0; i < result.notes.notes.size(); ++i)
+        for (std::size_t j = result.notes.notes.size(); j-- > i + 1;) {
             const auto& a = result.notes.notes[i];
             const auto& b = result.notes.notes[j];
             if ((!changed[i] && !changed[j]) || a.pitch != b.pitch
                 || PianoRollPattern::toTicks(a.startStep) != PianoRollPattern::toTicks(b.startStep)) continue;
             if (b.lengthSteps > a.lengthSteps) result.notes.notes[i].lengthSteps = b.lengthSteps;
             result.notes.erase(b.id);
-            for (std::size_t k = j + 1; k <= result.notes.count; ++k) changed[k - 1] = changed[k];
+            for (std::size_t k = j + 1; k <= result.notes.notes.size(); ++k) changed[k - 1] = changed[k];
             ++result.merged;
         }
     return result;

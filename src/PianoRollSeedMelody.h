@@ -67,7 +67,7 @@ inline SeedMelodyResult insertSeedMelody(PianoRollPattern& pattern, double start
         starts[static_cast<std::size_t>(cell)] = cell == 0 || static_cast<int>(next() % 100u) < settings.density;
         count += starts[static_cast<std::size_t>(cell)] ? 1 : 0;
     }
-    if (pattern.count + static_cast<std::size_t>(count) > PianoRollPattern::maxNotes) {
+    if (pattern.notes.size() + static_cast<std::size_t>(count) > PianoRollPattern::maxNotes) {
         result.status = SeedMelodyStatus::capacityExceeded; return result;
     }
     auto candidate = pattern;

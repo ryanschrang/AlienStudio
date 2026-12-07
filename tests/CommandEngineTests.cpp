@@ -80,7 +80,7 @@ static void singleCommandTests() {
     r = commands.execute(cmd::MoveTrack{0, 3});
     const std::vector<std::uint32_t> moved{ids[1], ids[2], ids[3], ids[0], ids[4]};
     require(r.ok && trackIds(d) == moved, "MoveTrack shifts the tracks in between");
-    require(d.clip(3, 0).notes().count == 1 && d.clip(3, 0).notes().notes[0].pitch == 60, "clips move with their track");
+    require(d.clip(3, 0).notes().notes.size() == 1 && d.clip(3, 0).notes().notes[0].pitch == 60, "clips move with their track");
     require(c.undoLabel() == "Move track", "a long move is one undo step");
     require(commands.undo() && trackIds(d) == ids && d.clip(0, 0).notes().notes[0].pitch == 60, "undo MoveTrack");
     require(c.undoLabel() == "Edit clip", "undo MoveTrack took exactly one step");
@@ -166,7 +166,7 @@ static void crossFamilyBatchTests() {
             "cross-family Batch matches Preview");
     const auto& notes = document.clip(0, 0).notes();
     const auto& regions = document.timeline.regions;
-    require(notes.count == 1 && notes.notes[0].pitch == 60 && regions.size() == 1
+    require(notes.notes.size() == 1 && notes.notes[0].pitch == 60 && regions.size() == 1
             && regions.front().row == 0 && regions.front().source == 0 && regions.front().start == start
             && engine->tracks[0].output.load() == 0 && controller.undoLabel() == "Set up Song track",
             "Batch creates a MIDI clip, places it in Song and routes its track to the new bus");

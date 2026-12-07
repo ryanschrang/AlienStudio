@@ -230,19 +230,19 @@ static void structureEditsAtTheLimits() {
 
     // The last cell is an ordinary cell: a clip moves out of it and back, and undo follows.
     require(commands.execute(alien::command::MoveClip{lastTrack, lastScene, 0, lastScene - 1}).ok
-            && d.clip(0, lastScene - 1).notes().count == 3 && d.clip(lastTrack, lastScene).notes().count == 0,
+            && d.clip(0, lastScene - 1).notes().notes.size() == 3 && d.clip(lastTrack, lastScene).notes().notes.size() == 0,
             "a clip moves out of the last cell");
     require(c.undo() && saved() == full, "undo puts it back in the last cell");
-    require(c.redo() && d.clip(0, lastScene - 1).notes().count == 3, "redo moves it again");
+    require(c.redo() && d.clip(0, lastScene - 1).notes().notes.size() == 3, "redo moves it again");
     require(c.undo() && saved() == full, "fixture: the clip is back in the last cell");
 
     // The last track and the last scene move to the front, and back with undo. The first track and scene are
     // selected, so the selection follows them to second place and, on undo, back to the front.
-    require(commands.execute(alien::command::MoveTrack{lastTrack, 0}).ok && d.clip(0, lastScene).notes().count == 3
-            && d.clip(lastTrack, lastScene).notes().count == 0, "the last track moves to the front with its clip");
+    require(commands.execute(alien::command::MoveTrack{lastTrack, 0}).ok && d.clip(0, lastScene).notes().notes.size() == 3
+            && d.clip(lastTrack, lastScene).notes().notes.size() == 0, "the last track moves to the front with its clip");
     require(c.undo() && saved() == full && d.selectedTrack == 0, "undo moves it back to the end, and the same track stays selected");
-    require(commands.execute(alien::command::MoveScene{lastScene, 0}).ok && d.clip(lastTrack, 0).notes().count == 3
-            && d.clip(lastTrack, lastScene).notes().count == 0, "the last scene moves to the front with its clip");
+    require(commands.execute(alien::command::MoveScene{lastScene, 0}).ok && d.clip(lastTrack, 0).notes().notes.size() == 3
+            && d.clip(lastTrack, lastScene).notes().notes.size() == 0, "the last scene moves to the front with its clip");
     require(c.undo() && saved() == full && d.selectedScene == 0, "undo moves it back to the end, and the same scene stays selected");
 
     // Deleting the last track and undoing it: the clip comes back and the engine uses the slot again.
@@ -288,7 +288,7 @@ static void clipboardAtTheLimits() {
     c.selectClip(lastTrack - 1, 0);   // undoing an edit of this clip selects it
     const auto before = saved();
     require(c.copyCell(lastTrack - 1, 0), "fixture: copy a clip");
-    require(commands.execute(alien::command::PasteClip{lastTrack, lastScene}).changed && d.clip(lastTrack, lastScene).notes().count == 3
+    require(commands.execute(alien::command::PasteClip{lastTrack, lastScene}).changed && d.clip(lastTrack, lastScene).notes().notes.size() == 3
             && d.linkOf(lastTrack, lastScene) != d.linkOf(lastTrack - 1, 0), "a copy pastes into the last cell, independent of its source");
     require(c.undo() && saved() == before, "undo empties the last cell again");
     require(commands.execute(alien::command::PasteLinkedClip{lastTrack, lastScene}).changed
@@ -299,12 +299,12 @@ static void clipboardAtTheLimits() {
             && d.linkOf(lastTrack, lastScene) != d.linkOf(lastTrack - 1, 0), "the last cell is made unique");
     require(c.undo() && d.linkOf(lastTrack, lastScene) == d.linkOf(lastTrack - 1, 0), "undo links the last cell again");
     require(c.undo() && d.clip(lastTrack, lastScene).notes().notes[0].pitch == 48, "undo takes back the source edit in both cells");
-    require(c.undo() && d.clip(lastTrack, lastScene).notes().count == 0, "undo empties the last cell");
+    require(c.undo() && d.clip(lastTrack, lastScene).notes().notes.size() == 0, "undo empties the last cell");
     require(saved() == before, "each step undoes on its own, back to the project before the paste");
     require(commands.execute(alien::command::DuplicateClip{lastTrack - 1, 0, lastTrack, lastScene}).changed
-            && d.clip(lastTrack, lastScene).notes().count == 3 && d.linkOf(lastTrack, lastScene) != d.linkOf(lastTrack - 1, 0),
+            && d.clip(lastTrack, lastScene).notes().notes.size() == 3 && d.linkOf(lastTrack, lastScene) != d.linkOf(lastTrack - 1, 0),
             "a clip duplicates into the last cell");
-    require(commands.execute(alien::command::DuplicateClip{lastTrack, lastScene, 0, lastScene}).changed && d.clip(0, lastScene).notes().count == 3,
+    require(commands.execute(alien::command::DuplicateClip{lastTrack, lastScene, 0, lastScene}).changed && d.clip(0, lastScene).notes().notes.size() == 3,
             "and out of it");
     require(c.undo() && c.undo() && saved() == before, "undo removes both duplicates");
 

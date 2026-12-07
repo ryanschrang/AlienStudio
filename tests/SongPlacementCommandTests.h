@@ -132,7 +132,7 @@ static void harmonicMidiCommandChecks() {
         "harmonic execute creates the same placement as preview");
     const auto region = controller.timeline().regions.front();
     const auto notes = controller.document().contentOf(alien::library::ClipId{region.clip}).pattern;
-    require(region.start == beat && region.end() == 4 * beat && notes->count == 6
+    require(region.start == beat && region.end() == 4 * beat && notes->notes.size() == 6
         && notes->notes[0].pitch == 60 && notes->notes[0].lengthSteps == 4
         && notes->notes[3].pitch == 67 && notes->notes[3].startStep == 8,
         "section clips both chord edges and preserves the gap");
@@ -150,7 +150,7 @@ static void harmonicMidiCommandChecks() {
         const auto& r = controller.timeline().regions.front();
         const auto clip = controller.document().contentOf(alien::library::ClipId{r.clip}).pattern;
         std::vector<std::pair<double, int>> at;
-        for (std::size_t i = 0; i < clip->count; ++i) at.emplace_back(clip->notes[i].startStep, clip->notes[i].pitch);
+        for (std::size_t i = 0; i < clip->notes.size(); ++i) at.emplace_back(clip->notes[i].startStep, clip->notes[i].pitch);
         std::sort(at.begin(), at.end());
         return at;
     };
@@ -176,8 +176,8 @@ static void harmonicMidiCommandChecks() {
         alien::library::ClipId{controller.timeline().regions.front().clip}).pattern;
     const auto previewClip = predicted.after.contentOf(
         alien::library::ClipId{predicted.after.timeline.regions.front().clip}).pattern;
-    require(previewClip && previewClip->count == clip->count, "Preview predicts the same pulse note count");
-    for (std::size_t i = 0; i < clip->count; ++i) {
+    require(previewClip && previewClip->notes.size() == clip->notes.size(), "Preview predicts the same pulse note count");
+    for (std::size_t i = 0; i < clip->notes.size(); ++i) {
         const auto& actual = clip->notes[i];
         const auto& expected = previewClip->notes[i];
         require(actual.lengthSteps == 1.0 && actual.pitch == expected.pitch

@@ -21,8 +21,8 @@ static std::shared_ptr<const PianoRollPattern> notes(int loopSteps, std::initial
     return p;
 }
 static bool same(const PianoRollPattern& a, const PianoRollPattern& b) {
-    if (a.count != b.count || a.loopSteps != b.loopSteps) return false;
-    for (std::size_t i = 0; i < a.count; ++i) {
+    if (a.notes.size() != b.notes.size() || a.loopSteps != b.loopSteps) return false;
+    for (std::size_t i = 0; i < a.notes.size(); ++i) {
         const auto& x = a.notes[i]; const auto* y = b.find(x.id);
         if (y == nullptr || y->pitch != x.pitch || y->startStep != x.startStep || y->lengthSteps != x.lengthSteps
             || y->velocity != x.velocity || y->probability != x.probability) return false;
@@ -30,7 +30,7 @@ static bool same(const PianoRollPattern& a, const PianoRollPattern& b) {
     return true;
 }
 static std::uint32_t idOf(const PianoRollPattern& p, int pitch) {
-    for (std::size_t i = 0; i < p.count; ++i) if (p.notes[i].pitch == pitch) return p.notes[i].id;
+    for (std::size_t i = 0; i < p.notes.size(); ++i) if (p.notes[i].pitch == pitch) return p.notes[i].id;
     return 0;
 }
 
@@ -69,7 +69,7 @@ static void mergeAndSplit() {
     MultiClipEdit edit;
     require(edit.begin({{0, 0, bass}, {1, 0, chords}, {2, 0, lead}}) && edit.active(), "three clips of one length merge");
     const auto& merged = edit.combined();
-    require(merged.count == 6 && merged.loopSteps == 16 && merged.valid(), "every note is in the merged pattern");
+    require(merged.notes.size() == 6 && merged.loopSteps == 16 && merged.valid(), "every note is in the merged pattern");
     require(edit.ownerOf(idOf(merged, 40)) == 0 && edit.ownerOf(idOf(merged, 64)) == 1 && edit.ownerOf(idOf(merged, 72)) == 2,
             "each note knows its clip");
 
@@ -84,9 +84,9 @@ static void mergeAndSplit() {
     const auto added = edited.add(48, 12, 2);
     require(added != 0, "add a note");
     require(edit.split(edited, parts), "split the edit");
-    require(same(*parts[0], *bass) == false && parts[0]->count == 3 && same(*parts[2], *notes(16, {})) , "the new note joins the opened clip; the third clip is empty");
+    require(same(*parts[0], *bass) == false && parts[0]->notes.size() == 3 && same(*parts[2], *notes(16, {})) , "the new note joins the opened clip; the third clip is empty");
     const auto* moved = parts[1]->find(chords->find(idOf(*chords, 64))->id);
-    require(moved != nullptr && moved->pitch == 65 && moved->startStep == 2 && parts[1]->count == 3, "the moved note keeps its id in its own clip");
+    require(moved != nullptr && moved->pitch == 65 && moved->startStep == 2 && parts[1]->notes.size() == 3, "the moved note keeps its id in its own clip");
     const auto newId = idOf(*parts[0], 48);
     require(newId != 0 && bass->find(newId) == nullptr, "the new note has an id of its own in the opened clip");
     // A later edit of the new note keeps that id.
@@ -102,9 +102,9 @@ static void mergeAndSplit() {
     require(!refused.begin({{0, 0, bass}, {1, 0, notes(32, {{60, 0}})}}), "clips of another length are not merged");
     auto full = std::make_shared<PianoRollPattern>(); full->loopSteps = 16;
     for (int i = 0; i < 1024; ++i) full->add(i % 128, (i / 128) * 2.0, 1);
-    require(full->count == 1024 && !refused.begin({{0, 0, full}, {1, 0, bass}}), "more notes than one pattern holds is refused");
+    require(full->notes.size() == 1024 && !refused.begin({{0, 0, full}, {1, 0, bass}}), "more notes than one pattern holds is refused");
     edit.end();
-    require(!edit.active() && edit.combined().count == 0, "ending leaves nothing behind");
+    require(!edit.active() && edit.combined().notes.size() == 0, "ending leaves nothing behind");
     std::puts("PASS: merging clips and splitting edits back");
 }
 

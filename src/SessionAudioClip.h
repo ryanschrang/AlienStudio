@@ -113,20 +113,28 @@ struct SessionClipLaunch {
     SessionClipLaunch() = default;
     SessionClipLaunch(const PianoRollPattern& midiPattern) : pattern(midiPattern), clipIndex(-2) {}
 };
-static_assert(std::is_trivially_copyable_v<SessionClipLaunch>);
 
+// Like PianoRollMailbox: publishing copies the launch (and its notes, which may
+// allocate) on the message thread; the audio thread reads its own buffer in place.
 class SessionClipMailbox {
 public:
-    bool publish(const SessionClipLaunch& clip) noexcept {
+    bool publish(const SessionClipLaunch& clip) {
         if (!clip.pattern.valid() || clip.clipIndex < -2) return false;
         buffers[back] = clip;
         back = middle.exchange(back | dirty, std::memory_order_acq_rel) & indexMask;
         return true;
     }
-    bool consume(SessionClipLaunch& destination) noexcept {
-        if ((middle.load(std::memory_order_acquire) & dirty) == 0) return false;
+    // Audio thread: the newest launch, or null. It stays readable until the next consume().
+    const SessionClipLaunch* consume() noexcept {
+        if ((middle.load(std::memory_order_acquire) & dirty) == 0) return nullptr;
         front = middle.exchange(front, std::memory_order_acq_rel) & indexMask;
-        destination = buffers[front];
+        return &buffers[front];
+    }
+    // A copy, which allocates: for tests and the message thread.
+    bool consume(SessionClipLaunch& destination) {
+        const auto* fresh = consume();
+        if (fresh == nullptr) return false;
+        destination = *fresh;
         return true;
     }
 private:

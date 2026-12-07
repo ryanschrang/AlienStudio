@@ -661,7 +661,7 @@ static void noteExpressionSerializationTests() {
             "only the note with expression writes it");
     require(alien::parseSessionProject(json, parsed, error), "a project with expression opens");
     const alien::PianoRollPattern& loaded = parsed.clips[0][0].pattern;
-    require(loaded.count == 2 && loaded.notes[0].expression == e && !loaded.notes[1].expression.present, "the shape round-trips exactly");
+    require(loaded.notes.size() == 2 && loaded.notes[0].expression == e && !loaded.notes[1].expression.present, "the shape round-trips exactly");
     auto noteObject = [](juce::var& root) {
         auto* clip = root.getDynamicObject()->getProperty("scenes")[0][0].getDynamicObject();
         return clip->getProperty("notes")[0].getDynamicObject()->getProperty("expression").getDynamicObject();
@@ -807,14 +807,14 @@ int main() {
         require(!alien::parseSessionProject(juce::JSON::toString(older), reloaded, error), "an input past the last one is rejected");
     }
     const alien::PianoRollPattern& restoredMidi = restored.clips[1][2].pattern;
-    require(restoredMidi.loopSteps == 128 && restoredMidi.count == 1
+    require(restoredMidi.loopSteps == 128 && restoredMidi.notes.size() == 1
         && restoredMidi.notes[0].pitch == 67 && restoredMidi.notes[0].startStep == 7.25
         && restoredMidi.notes[0].lengthSteps == 2.5
         && std::abs(restoredMidi.notes[0].velocity - 0.63f) < 1.0e-6f
         && std::abs(restoredMidi.notes[0].probability - 0.42f) < 1.0e-6f,
         "MIDI timing, pitch, velocity, probability and loop length round-trip");
     require(restored.clips[3][1].audioFilePath == audio.audioFilePath
-        && restored.clips[3][1].pattern->count == 1,
+        && restored.clips[3][1].pattern->notes.size() == 1,
         "audio source reference and the clip's underlying MIDI pattern round-trip");
 
     const auto projectFile = juce::File::getSpecialLocation(juce::File::tempDirectory)

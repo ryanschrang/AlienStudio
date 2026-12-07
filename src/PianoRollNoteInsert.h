@@ -51,7 +51,7 @@ inline NoteInsertResult insertNotes(PianoRollPattern& pattern, std::span<const P
     for (const auto& note : notes) {
         const int start = offset + PianoRollPattern::toTicks(note.startStep);
         const int length = std::max(1, PianoRollPattern::toTicks(note.lengthSteps));
-        if (start < offset || start >= loopTicks || pattern.count == PianoRollPattern::maxNotes) { ++result.skipped; continue; }
+        if (start < offset || start >= loopTicks || pattern.notes.size() == PianoRollPattern::maxNotes) { ++result.skipped; continue; }
         const int kept = std::min(length, loopTicks - start);
         if (kept < length) ++result.trimmed;
         const auto id = pattern.add(note.pitch, PianoRollPattern::fromTicks(start), PianoRollPattern::fromTicks(kept),

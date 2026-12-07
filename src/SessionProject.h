@@ -204,8 +204,8 @@ struct SessionProjectData {
                 const auto found = std::find_if(firsts.begin(), firsts.end(), [&](const auto& f) { return f.first == clip.link; });
                 if (found == firsts.end()) { firsts.push_back({clip.link, &clip}); continue; }
                 const PianoRollPattern& a = clip.pattern; const PianoRollPattern& b = found->second->pattern;
-                if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.count != b.count) return false;
-                for (std::size_t i = 0; i < a.count; ++i)
+                if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.notes.size() != b.notes.size()) return false;
+                for (std::size_t i = 0; i < a.notes.size(); ++i)
                     if (a.notes[i].pitch != b.notes[i].pitch || a.notes[i].startStep != b.notes[i].startStep || a.notes[i].lengthSteps != b.notes[i].lengthSteps
                         || a.notes[i].velocity != b.notes[i].velocity || a.notes[i].probability != b.notes[i].probability) return false;
             }
@@ -278,7 +278,7 @@ struct SessionProjectData {
             for (const auto& clip : scene) {
                 if (!clip.pattern->valid()) return false;
                 if (clip.rackClip != 0) {
-                    if (rackIndex(clip.rackClip) < 0 || clip.pattern->count != 0 || clip.pattern->loopSteps != PianoRollPattern::defaultLoopSteps
+                    if (rackIndex(clip.rackClip) < 0 || clip.pattern->notes.size() != 0 || clip.pattern->loopSteps != PianoRollPattern::defaultLoopSteps
                         || clip.audioFilePath.isNotEmpty() || clip.link != 0) return false;
                 }
             }
@@ -343,7 +343,7 @@ inline juce::var projectClipToVar(const SessionProjectClip& clip) {
     if (clip.link != 0) clipObject->setProperty("link", instanceIdString(clip.link));
 
     juce::Array<juce::var> notes;
-    for (std::size_t i = 0; i < pattern.count; ++i) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) {
         const auto& note = pattern.notes[i];
         auto noteValue = juce::var(new juce::DynamicObject());
         auto* noteObject = noteValue.getDynamicObject();
@@ -864,7 +864,7 @@ inline bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProje
         }
     }
     if (!built->valid()) { error = "A project clip contains an invalid piano-roll pattern."; return false; }
-    if (built->count > 0 || built->loopSteps != PianoRollPattern::defaultLoopSteps)
+    if (built->notes.size() > 0 || built->loopSteps != PianoRollPattern::defaultLoopSteps)
         clip.pattern = std::shared_ptr<const PianoRollPattern>(std::move(built));
     return true;
 }

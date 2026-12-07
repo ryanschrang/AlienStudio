@@ -34,7 +34,7 @@ static void chordViewChecks() {
     require(region.ownsClip() && region.row == 0 && region.start == bar && region.end() == 3 * bar,
         "MIDI placement covers the exact chord range on the chosen track");
     const auto notes = rig.controller.document().contentOf(alien::library::ClipId{region.clip}).pattern;
-    require(notes->count == 3 && notes->notes[0].pitch == 62 && notes->notes[1].pitch == 66
+    require(notes->notes.size() == 3 && notes->notes[0].pitch == 62 && notes->notes[1].pitch == 66
         && notes->notes[2].pitch == 69 && notes->notes[0].lengthSteps == 32,
         "placement voices D major for the chord duration");
     const auto refused = alien::command::CommandEngine(rig.controller).execute(alien::command::PlaceHarmonicMidi{scope, track, original});

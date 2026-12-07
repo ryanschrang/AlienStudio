@@ -14,7 +14,7 @@ static void pitchMirrorTests() {
     require(edited.find(b)->pitch == 68 && edited.find(c)->pitch == 65, "every interval turns the other way");
     require(edited.find(lone)->pitch == 40, "unselected notes keep their pitch");
     require(edited.find(b)->startStep == 1 && edited.find(b)->velocity == 0.3f && edited.find(c)->lengthSteps == 2
-            && edited.count == pattern.count, "timing, velocity and the note count are kept");
+            && edited.notes.size() == pattern.notes.size(), "timing, velocity and the note count are kept");
     require(processPitchMirror(edited, selection).changed() && samePianoRollPattern(edited, pattern), "mirroring twice restores the notes");
     // The range edges stay in range.
     PianoRollPattern edges; const auto bottom = edges.add(0, 0, 1), top = edges.add(127, 1, 1);

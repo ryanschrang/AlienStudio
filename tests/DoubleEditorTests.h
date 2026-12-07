@@ -33,14 +33,14 @@ static void doubleEditorTests() {
     click(apply);
     require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1, "Apply is one edit and closes the panel");
     const auto& edited = roll.getPattern();
-    require(edited.count == 6 && roll.getSelectedIds().size() == 3, "three copies are added and the originals stay selected");
+    require(edited.notes.size() == 6 && roll.getSelectedIds().size() == 3, "three copies are added and the originals stay selected");
     int octaves = 0;
-    for (std::size_t i = 0; i < edited.count; ++i)
+    for (std::size_t i = 0; i < edited.notes.size(); ++i)
         if (edited.notes[i].pitch == 72 || edited.notes[i].pitch == 76 || edited.notes[i].pitch == 79) ++octaves;
     require(octaves == 3, "the copies are an octave up");
     require(samePianoRollPattern(edited, *c.document().clip(0, 0).pattern), "the owner receives the copies");
     c.undo(); require(samePianoRollPattern(roll.getPattern(), initial), "one Undo removes every copy");
-    c.redo(); require(roll.getPattern().count == 6, "one Redo adds them again");
+    c.redo(); require(roll.getPattern().notes.size() == 6, "one Redo adds them again");
     const auto before = roll.getPattern();
     roll.setSelection(ids); click(open); click(apply);
     require(roll.isProcessingPanelOpen() && samePianoRollPattern(before, roll.getPattern()) && commits == 1,

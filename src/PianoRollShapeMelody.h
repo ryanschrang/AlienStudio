@@ -48,7 +48,7 @@ inline SeedMelodyResult insertShapeMelody(PianoRollPattern& pattern, double star
         result.status = SeedMelodyStatus::outOfBounds; return result;
     }
     const int count = (settings.steps + settings.every - 1) / settings.every;
-    if (pattern.count + static_cast<std::size_t>(count) > PianoRollPattern::maxNotes) {
+    if (pattern.notes.size() + static_cast<std::size_t>(count) > PianoRollPattern::maxNotes) {
         result.status = SeedMelodyStatus::capacityExceeded; return result;
     }
     auto candidate = pattern;

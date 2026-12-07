@@ -38,7 +38,7 @@ static void deleteClipCommandChecks() {
     require(c.document().selectedTrack == 2 && c.document().selectedScene == 2
         && engine->playing.load() && engine->requestedPianoRollClip[1].load() == 0,
         "delete preserves selection, transport and unrelated launches");
-    require(engine->pianoRollLaunches[0].consume(launch) && launch.pattern.count == 0 && launch.audio == nullptr
+    require(engine->pianoRollLaunches[0].consume(launch) && launch.pattern.notes.size() == 0 && launch.audio == nullptr
         && !engine->pianoRollLaunches[1].consume(launch), "only the addressed live cell receives an empty launch");
     require(c.document().timeline == before.timeline && c.document().placementContent(c.document().timeline.regions[0]).isEmpty(),
         "Song cell placement remains in place and falls silent");

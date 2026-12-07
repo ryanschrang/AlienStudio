@@ -57,7 +57,7 @@ static void checkPianoRollEditor() {
     roll.onAudition = [&](int pitch, float velocity) { audition.emplace_back(pitch, velocity); };
     roll.mouseDown(event(point(60, 8.5f)));
     roll.mouseUp(event(point(60, 8.5f)));
-    require(roll.getPattern().count == 1, "one left-click must create a piano roll note");
+    require(roll.getPattern().notes.size() == 1, "one left-click must create a piano roll note");
     const auto firstId = roll.getPattern().notes[0].id;
     auto first = [&]() -> const alien::PianoRollNote& { return *roll.getPattern().find(firstId); };
     require(first().pitch == 60 && first().startStep == 8 && first().lengthSteps == 1,
@@ -94,13 +94,13 @@ static void checkPianoRollEditor() {
             "selected velocity control must publish the edited note velocity");
     roll.grabKeyboardFocus();
     pump();
-    require(roll.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)) && roll.getPattern().count == 0,
+    require(roll.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)) && roll.getPattern().notes.size() == 0,
             "Delete must erase only the selected piano roll note");
 
     snap->setSelectedId(2, juce::sendNotificationSync);
     roll.mouseDown(event(point(60, 9.5f)));
     roll.mouseUp(event(point(60, 9.5f)));
-    require(roll.getPattern().count == 1 && roll.getPattern().notes[0].startStep == 8
+    require(roll.getPattern().notes.size() == 1 && roll.getPattern().notes[0].startStep == 8
             && roll.getPattern().notes[0].lengthSteps == 2,
             "eighth-note snap must quantize both note start and initial length");
 
@@ -127,20 +127,20 @@ static void checkPianoRollEditor() {
     roll.mouseUp(event({ gridX + 10.0f * stepWidth + 3.0f, 350.0f }));
     require(roll.getPattern().find(dragId)->velocity == 1.0f, "velocity lane drag must clamp at full velocity");
     roll.mouseDown(event(point(61, 10.5f), false, juce::ModifierKeys::rightButtonModifier));
-    require(roll.getPattern().count == 0, "right-click must erase the clicked note");
+    require(roll.getPattern().notes.size() == 0, "right-click must erase the clicked note");
     roll.mouseDown(event(point(65, 20.5f)));
     roll.mouseUp(event(point(65, 20.5f)));
-    require(roll.getPattern().count == 1 && roll.getPattern().notes[0].pitch == 65
+    require(roll.getPattern().notes.size() == 1 && roll.getPattern().notes[0].pitch == 65
             && roll.getPattern().notes[0].lengthSteps == 6 && roll.getPattern().notes[0].velocity == 1.0f,
             "new notes must inherit the last edited note length and velocity");
     roll.undo();
-    require(roll.getPattern().count == 0, "one undo must remove one click-created note");
+    require(roll.getPattern().notes.size() == 0, "one undo must remove one click-created note");
     roll.redo();
-    require(roll.getPattern().count == 1, "redo must restore the click-created note and its inherited properties");
+    require(roll.getPattern().notes.size() == 1, "redo must restore the click-created note and its inherited properties");
     roll.mouseDoubleClick(event(point(65, 20.5f)));
-    require(roll.getPattern().count == 1, "double-click callback must not add a duplicate note");
+    require(roll.getPattern().notes.size() == 1, "double-click callback must not add a duplicate note");
     roll.mouseDown(event(point(65, 20.5f), false, juce::ModifierKeys::rightButtonModifier));
-    require(roll.getPattern().count == 0, "inherited note remains immediately erasable");
+    require(roll.getPattern().notes.size() == 0, "inherited note remains immediately erasable");
     snap->setSelectedId(4, juce::sendNotificationSync);
     alien::PianoRollPattern boundaryPattern;
     const auto boundaryId = boundaryPattern.add(60, 8, 3, 0.8f);
@@ -152,7 +152,7 @@ static void checkPianoRollEditor() {
             && roll.getPattern().find(boundaryId)->lengthSteps == 3,
             "dragging to the loop boundary must preserve both grid snap and note duration");
     roll.mouseDown(event(point(60, 60.5f), false, juce::ModifierKeys::rightButtonModifier));
-    require(roll.getPattern().count == 0, "boundary drag note must remain editable");
+    require(roll.getPattern().notes.size() == 0, "boundary drag note must remain editable");
     require(publications >= 10, "piano roll edits must publish their pattern changes");
 
     // Preview ownership must close on every lifecycle path, and a held pointer
@@ -196,7 +196,7 @@ static void checkPianoRollEditor() {
     roll.mouseWheelMove(event(point(60, 0)), wheel);
     roll.mouseDown(event({ gridX + 0.5f * stepWidth, gridY + 0.5f * rowHeight }));
     roll.mouseUp(event({ gridX + 0.5f * stepWidth, gridY + 0.5f * rowHeight }));
-    require(roll.getPattern().count == 1 && roll.getPattern().notes[0].pitch == 74,
+    require(roll.getPattern().notes.size() == 1 && roll.getPattern().notes[0].pitch == 74,
             "mouse wheel must scroll the editable pitch range");
     host.removeFromDesktop();
     std::cout << "PASS: piano roll drawing, editing, snap, velocity, focus and safe preview release\n";
@@ -353,7 +353,7 @@ static void checkPianoRollProcessing() {
     setValue("Chop slice ticks", 120);
     setValue("Chop gate percent", 50);
     click("Apply piano roll processing");
-    require(roll.getPattern().count == 17 && roll.getSelectedIds().size() == 16
+    require(roll.getPattern().notes.size() == 17 && roll.getSelectedIds().size() == 16
         && roll.getPattern().find(untouched)->lengthSteps == 4, "Chop selects all fragments and preserves unselected melody");
     roll.undo();
     require(alien::samePianoRollPattern(roll.getPattern(), strummed) && roll.getSelectedIds().size() == 2,
@@ -414,9 +414,9 @@ static void checkPianoRollProcessing() {
     shortcut('a', juce::ModifierKeys::ctrlModifier);
     require(roll.getSelectedIds().size() == 3, "Ctrl-A selects the entire clip outside text fields");
     shortcut(juce::KeyPress::deleteKey, {});
-    require(roll.getPattern().count == 0, "Delete removes the selected group");
+    require(roll.getPattern().notes.size() == 0, "Delete removes the selected group");
     shortcut('z', juce::ModifierKeys::ctrlModifier);
-    require(roll.getPattern().count == 3, "group deletion is one undo step");
+    require(roll.getPattern().notes.size() == 3, "group deletion is one undo step");
     held.insert('A');
     host.getPeer()->handleKeyUpOrDown(true);
     shortcut('a', {});
@@ -432,8 +432,8 @@ static void checkPianoRollProcessing() {
     roll.grabKeyboardFocus(); shortcut('u',juce::ModifierKeys::altModifier);
     setValue("Chop slice ticks",120); setValue("Chop gate percent",50); click("Apply piano roll processing");
     const auto quietChopped=roll.getPattern();
-    require(quietChopped.count==3 && roll.getSelectedIds().size()==3,"low velocity Chop creates and selects all fragments");
-    for (std::size_t i=0;i<quietChopped.count;++i)
+    require(quietChopped.notes.size()==3 && roll.getSelectedIds().size()==3,"low velocity Chop creates and selects all fragments");
+    for (std::size_t i=0;i<quietChopped.notes.size();++i)
         require(quietChopped.notes[i].velocity==.001f && quietChopped.notes[i].probability==.4f,"Chop UI preserves quiet expression");
     roll.undo(); require(alien::samePianoRollPattern(roll.getPattern(),quiet) && roll.getSelectedIds().size()==1,"one Chop Undo restores quiet source and selection");
     roll.redo(); require(alien::samePianoRollPattern(roll.getPattern(),quietChopped) && roll.getSelectedIds().size()==3,"one Chop Redo preserves fragment IDs and expression");
@@ -492,7 +492,7 @@ static void checkPianoRollProcessing() {
     require(previewHeld.empty(), "turning preview off releases every chord tone");
     previewChord->triggerClick();
     click("Apply piano roll processing");
-    require(previewHeld.empty() && !roll.isProcessingPanelOpen() && roll.getPattern().count == 3
+    require(previewHeld.empty() && !roll.isProcessingPanelOpen() && roll.getPattern().notes.size() == 3
         && roll.getSelectedIds().size() == 3, "Apply releases preview and selects the complete stamped chord");
     require(roll.getPattern().notes[0].pitch == 63 && roll.getPattern().notes[1].pitch == 67
         && roll.getPattern().notes[2].pitch == 72 && roll.getPattern().notes[0].startStep == 8
@@ -500,9 +500,9 @@ static void checkPianoRollProcessing() {
         && std::abs(roll.getPattern().notes[0].velocity - 90.0f / 127.0f) < 0.00001f,
         "stamp preserves its root voicing, cursor position, length and velocity");
     roll.undo();
-    require(roll.getPattern().count == 0, "one undo removes the entire stamped chord");
+    require(roll.getPattern().notes.size() == 0, "one undo removes the entire stamped chord");
     roll.redo();
-    require(roll.getPattern().count == 3, "redo restores the same stamped chord");
+    require(roll.getPattern().notes.size() == 3, "redo restores the same stamped chord");
 
     roll.setPattern(empty);
     roll.songChordAtCursor = [](std::int64_t cursor, std::int64_t) -> std::optional<alien::timeline::SongChord> {
@@ -546,14 +546,14 @@ static void checkPianoRollProcessing() {
     roll.setInsertionStep(4);
     require(previewHeld.empty(), "cursor in a gap releases the preview");
     click("Apply piano roll processing");
-    require(roll.isProcessingPanelOpen() && !roll.canUndo() && roll.getPattern().count == 0, "gap refuses without creating history");
+    require(roll.isProcessingPanelOpen() && !roll.canUndo() && roll.getPattern().notes.size() == 0, "gap refuses without creating history");
     roll.setInsertionStep(0);
     click("Apply piano roll processing");
     std::set<int> stamped;
-    for (std::size_t i = 0; i < roll.getPattern().count; ++i) stamped.insert(roll.getPattern().notes[i].pitch);
+    for (std::size_t i = 0; i < roll.getPattern().notes.size(); ++i) stamped.insert(roll.getPattern().notes[i].pitch);
     require(stamped == std::set<int>({67, 71, 74, 77}), "Song chord stamp matches the preview");
     roll.undo();
-    require(roll.getPattern().count == 0, "one undo removes the Song chord");
+    require(roll.getPattern().notes.size() == 0, "one undo removes the Song chord");
     roll.setSongChordAvailable(false);
     roll.songChordAtCursor = {};
     require(roll.songChordSpans().empty(), "a Session clip shows no Song chords");
@@ -587,7 +587,7 @@ static void checkPianoRollProcessing() {
             "enabling scale highlighting visibly changes the tonic row background");
     roll.mouseDown(event(point(61, 20.5f)));
     roll.mouseUp(event(point(61, 20.5f)));
-    require(roll.getPattern().count == 1 && roll.getPattern().notes[0].pitch == 60,
+    require(roll.getPattern().notes.size() == 1 && roll.getPattern().notes[0].pitch == 60,
             "drawing with scale snap chooses the nearest D-natural-minor pitch with a stable lower tie");
     roll.mouseDown(event(point(60, 20.5f)));
     roll.mouseDrag(event(point(61, 20.5f), true));
@@ -605,7 +605,7 @@ static void checkPianoRollProcessing() {
     click("Apply piano roll processing");
     roll.mouseDown(event(point(61, 24.5f)));
     roll.mouseUp(event(point(61, 24.5f)));
-    require(roll.getPattern().count == 2 && roll.getPattern().notes[1].pitch == 61,
+    require(roll.getPattern().notes.size() == 2 && roll.getPattern().notes[1].pitch == 61,
             "disabling scale snap restores chromatic note entry without changing existing notes");
 
     const std::array<std::uint32_t, 1> oneNote{low};
@@ -653,7 +653,7 @@ static void checkPianoRollProcessing() {
     require(roll.getInsertionStep() == 12 && roll.getSelectedIds().size() == 2,
         "ruler click snaps the insertion cursor without changing selection");
     shortcut('v', juce::ModifierKeys::ctrlModifier);
-    require(roll.getPattern().count == 5 && roll.getSelectedIds().size() == 2
+    require(roll.getPattern().notes.size() == 5 && roll.getSelectedIds().size() == 2
         && clipboardPublications == 1 && roll.getInsertionStep() == 17, "Paste selects new notes and advances to the next phrase boundary");
     const auto pastedLow = roll.getSelectedIds()[0], pastedHigh = roll.getSelectedIds()[1];
     require(pastedLow != phraseLow && pastedHigh != phraseHigh
@@ -670,11 +670,11 @@ static void checkPianoRollProcessing() {
     require(alien::samePianoRollPattern(roll.getPattern(), pastedPattern)
         && roll.getInsertionStep() == 17, "redo restores the same pasted IDs and cursor");
     shortcut('v', juce::ModifierKeys::ctrlModifier);
-    require(roll.getPattern().count == 7 && roll.getPattern().find(roll.getSelectedIds()[0])->startStep == 17
+    require(roll.getPattern().notes.size() == 7 && roll.getPattern().find(roll.getSelectedIds()[0])->startStep == 17
         && roll.getInsertionStep() == 22, "repeated Paste advances and creates another distinct phrase");
     shortcut('z', juce::ModifierKeys::ctrlModifier);
     shortcut('d', juce::ModifierKeys::ctrlModifier);
-    require(roll.getPattern().count == 7 && roll.getPattern().find(roll.getSelectedIds()[0])->startStep == 17
+    require(roll.getPattern().notes.size() == 7 && roll.getPattern().find(roll.getSelectedIds()[0])->startStep == 17
         && roll.getPattern().find(roll.getSelectedIds()[1])->startStep == 19.5,
         "Duplicate starts after the selected phrase and preserves internal spacing");
     shortcut('z', juce::ModifierKeys::ctrlModifier);
@@ -683,10 +683,10 @@ static void checkPianoRollProcessing() {
     const std::array<std::uint32_t, 1> otherOnly{other};
     roll.setSelection(otherOnly);
     shortcut('d', juce::ModifierKeys::ctrlModifier);
-    require(roll.getPattern().count == 6 && roll.getPattern().find(roll.getSelectedIds()[0])->startStep == 20,
+    require(roll.getPattern().notes.size() == 6 && roll.getPattern().find(roll.getSelectedIds()[0])->startStep == 20,
         "Duplicate uses the current selection rather than copied material");
     shortcut('v', juce::ModifierKeys::ctrlModifier);
-    require(roll.getPattern().count == 8 && roll.getSelectedIds().size() == 2
+    require(roll.getPattern().notes.size() == 8 && roll.getSelectedIds().size() == 2
         && roll.getPattern().find(roll.getSelectedIds()[0])->pitch == 60
         && roll.getPattern().find(roll.getSelectedIds()[0])->startStep == 24,
         "Duplicate leaves the previous Copy available for Paste");
@@ -696,7 +696,7 @@ static void checkPianoRollProcessing() {
     shortcut('c', juce::ModifierKeys::ctrlModifier); // Empty copy retains the last phrase.
     roll.setInsertionStep(0);
     shortcut('v', juce::ModifierKeys::ctrlModifier);
-    require(roll.getPattern().count == 2 && roll.getPattern().find(roll.getSelectedIds()[0])->startStep == 0
+    require(roll.getPattern().notes.size() == 2 && roll.getPattern().find(roll.getSelectedIds()[0])->startStep == 0
         && roll.getPattern().find(roll.getSelectedIds()[1])->startStep == 2.5,
         "copied notes survive deleting originals and an empty-selection Copy");
 

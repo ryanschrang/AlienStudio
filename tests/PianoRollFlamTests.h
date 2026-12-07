@@ -9,7 +9,7 @@ static void flamTests() {
     for (const auto id : {a, b, c, d}) selection.add(id);
     auto edited = pattern;
     const auto result = processFlam(edited, selection, {0.25, 0.5, 0});
-    require(result.changed() && edited.count == pattern.count + 3, "a grace note for each selected note with room before it");
+    require(result.changed() && edited.notes.size() == pattern.notes.size() + 3, "a grace note for each selected note with room before it");
     require(result.selection.count == 4 && result.selection.contains(a) && result.selection.contains(d), "the selection stays on the original notes");
     for (const auto id : {a, b, c, d, other}) {
         const auto* before = pattern.find(id); const auto* after = edited.find(id);
@@ -17,7 +17,7 @@ static void flamTests() {
                 && after->pitch == before->pitch && after->velocity == before->velocity, "the original notes are kept as they were");
     }
     int graces = 0;
-    for (std::size_t i = 0; i < edited.count; ++i) {
+    for (std::size_t i = 0; i < edited.notes.size(); ++i) {
         const auto& n = edited.notes[i];
         if (pattern.find(n.id) != nullptr) continue;
         ++graces;
@@ -29,7 +29,7 @@ static void flamTests() {
     edited = pattern;
     require(processFlam(edited, selection, {1.0 / 240.0, 1, -2}).changed(), "a one-tick grace note a whole step below is allowed");
     bool below = false;
-    for (std::size_t i = 0; i < edited.count; ++i)
+    for (std::size_t i = 0; i < edited.notes.size(); ++i)
         if (pattern.find(edited.notes[i].id) == nullptr && edited.notes[i].pitch == 70) below = std::abs(edited.notes[i].startStep - (8 - 1.0 / 240.0)) < 1e-9;
     require(below, "the grace note takes the pitch offset and one-tick lead");
     PianoRollSelection first; first.add(c);

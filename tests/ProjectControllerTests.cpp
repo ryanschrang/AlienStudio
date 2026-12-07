@@ -40,7 +40,7 @@ static void structureTests() {
     alien::test::setNotes(c, 5, 0, patternWith(65));
     c.selectClip(5, 2);
     require(c.deleteTrack(2), "delete a middle track");
-    require(d.trackCount() == alien::maxSessionTracks - 1 && d.tracks[4].name == "Track 6" && d.clip(4, 0).notes().count == 1
+    require(d.trackCount() == alien::maxSessionTracks - 1 && d.tracks[4].name == "Track 6" && d.clip(4, 0).notes().notes.size() == 1
             && d.clip(4, 0).notes().notes[0].pitch == 65, "content moves with its track");
     require(d.selectedTrack == 4 && d.selectedScene == 2, "selection follows the moved track");
     while (d.trackCount() > 1) require(c.deleteTrack(0), "delete tracks");
@@ -95,7 +95,7 @@ static void fileFormatTests() {
             "save data shares each clip's notes with the document");
     std::size_t kept = 0;
     for (const auto& scene : parsed.clips) for (const auto& clip : scene) kept += clip.pattern.shared() != nullptr ? 1u : 0u;
-    require(kept == 1 && parsed.clips[10][8].pattern->count == 1 && parsed.clips[0][0].pattern->count == 0
+    require(kept == 1 && parsed.clips[10][8].pattern->notes.size() == 1 && parsed.clips[0][0].pattern->notes.size() == 0
             && parsed.clips[0][0].pattern->loopSteps == alien::PianoRollPattern::defaultLoopSteps,
             "a loaded project keeps notes only for the clip that has some; empty clips read as empty");
     require(back.clip(0, 0).pattern == alien::emptyPattern() && back.clip(3, 7).pattern == alien::emptyPattern(),
@@ -119,7 +119,7 @@ static void fileFormatTests() {
     alien::PianoRollPattern big;
     for (std::size_t i = 0; i < alien::PianoRollPattern::maxNotes; ++i)
         require(big.add(static_cast<int>(i % 128), static_cast<double>(i % 64), 0.5) != 0, "fill a clip to 1024 notes");
-    require(big.count == 1024 && big.valid() && big.add(60, 0, 1) == 0, "clips hold exactly 1024 notes");
+    require(big.notes.size() == 1024 && big.valid() && big.add(60, 0, 1) == 0, "clips hold exactly 1024 notes");
     std::cout << "PASS: version 4 project format and 1024-note clips\n";
 }
 
@@ -147,7 +147,7 @@ static void undoTests() {
 
     require(c.undo() && d.trackCount() == 4 && engine.activeTracks.load() == 4, "undo add track restores the engine too");
     require(c.redoLabel() == "Add track" && c.canRedo(), "redo is available");
-    require(c.undo() && d.clip(1, 2).notes().count == 0 && d.selectedTrack == 1 && d.selectedScene == 2,
+    require(c.undo() && d.clip(1, 2).notes().notes.size() == 0 && d.selectedTrack == 1 && d.selectedScene == 2,
             "undoing a clip edit restores the notes and shows that clip");
     require(c.undo() && !d.steps.on[3] && engine.steps[3].load() == false && !c.canUndo(),
             "undo the first edit; the engine step follows");
@@ -514,7 +514,7 @@ static void missingAudioTests() {
     juce::String lastStatus, lastTip;
     c.onProjectStatus = [&](const juce::String& text, const juce::String& tip) { lastStatus = text; lastTip = tip; };
     c.openProject(song); waitIdle(c);
-    require(c.currentFile() == song && c.document().bpm == 133 && c.document().clip(0, 0).notes().count == 1,
+    require(c.currentFile() == song && c.document().bpm == 133 && c.document().clip(0, 0).notes().notes.size() == 1,
         "the project opens even though audio is missing, with everything else intact");
     const auto missing = c.missingMedia();
     require(missing.size() == 2 && !missing[0].drumPad && missing[0].track == 1 && missing[0].slot == 2
@@ -657,15 +657,15 @@ static void timelineIntegrationTests() {
             for (int i = 0; i < 200 && !done; ++i) pump(10);
             require(done && ok, "save");
             const auto live = c.captureArrangement();
-            require(live->clips[0][0].audio != nullptr && live->clips[1][1].pattern->count == 1, "the live song has the audio and the MIDI clip");
+            require(live->clips[0][0].audio != nullptr && live->clips[1][1].pattern->notes.size() == 1, "the live song has the audio and the MIDI clip");
         }
         require(wav.deleteFile(), "the audio goes missing");
         ToneEngine engine; alien::ProjectController c(engine);
         c.openProject(song); waitIdle(c);
-        require(c.document().clip(0, 0).audioOffline() && c.document().clip(0, 0).notes().count == 1, "the clip is offline and still holds its notes");
+        require(c.document().clip(0, 0).audioOffline() && c.document().clip(0, 0).notes().notes.size() == 1, "the clip is offline and still holds its notes");
         const auto captured = c.captureArrangement();
-        require(captured->clips[0][0].audio == nullptr && captured->clips[0][0].pattern->count == 0, "but the song plays nothing for it");
-        require(captured->clips[1][1].pattern->count == 1, "an ordinary MIDI clip keeps its notes");
+        require(captured->clips[0][0].audio == nullptr && captured->clips[0][0].pattern->notes.size() == 0, "but the song plays nothing for it");
+        require(captured->clips[1][1].pattern->notes.size() == 1, "an ordinary MIDI clip keeps its notes");
         require(captured->clips[1][1].pattern.shared() == c.document().clip(1, 1).pattern,
                 "the song snapshot shares the clip's notes with the document instead of copying them");
         c.discardRecovery();
@@ -792,7 +792,7 @@ static void linkedClipTests() {
     ToneEngine engine;
     alien::ProjectController c(engine);
     const auto& d = c.document();
-    const auto pitch = [&](int t, int s) { return d.clip(t, s).notes().count != 0 ? d.clip(t, s).notes().notes[0].pitch : -1; };
+    const auto pitch = [&](int t, int s) { return d.clip(t, s).notes().notes.size() != 0 ? d.clip(t, s).notes().notes[0].pitch : -1; };
     alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     require(!c.canPasteLinked() && !alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 1}).changed && c.copyCell(0, 0) && c.canPasteLinked(), "Copy enables the pastes");
     // Paste linked: a new clip sharing the content.
@@ -1095,7 +1095,7 @@ static void savedRackBindingTests() {
     alien::test::setNotes(c, 2, 0, patternWith(66), "Ordinary notes");
     require(c.duplicateScene(0), "duplicate scene with a composite assignment"); c.commit("Duplicate scene");
     const auto sceneCopy = d.clip(0, 1).rackClip;
-    require(sceneCopy != source && c.rackPatternForClip(sceneCopy) >= 0 && d.clip(2, 1).notes().count == 1
+    require(sceneCopy != source && c.rackPatternForClip(sceneCopy) >= 0 && d.clip(2, 1).notes().notes.size() == 1
         && d.clip(2, 1).notes().notes[0].pitch == 66 && c.undo() && c.redo(),
             "scene copies get independent rack sources, with undo and redo");
     require(alien::command::CommandEngine(c).execute(alien::command::MakeSongClipUnique{region}).changed && d.timeline.find(region)->rackClip != source && c.undo()
@@ -1111,7 +1111,7 @@ static void savedRackBindingTests() {
         && reopened.timeline.regions[0].rackClip == reopenedSource && reopened.clip(1, 3).rackClip != reopenedSource
         && reopened.rackMatchesLibrary() && alien::toProjectData(reopened).valid(), "saved references rebind together; copies stay independent");
     require(reopened.channelRack.lanes == data.channelRack.lanes && reopened.channelRack.pattern(0).steps[0][100].ratchet == 3
-        && reopened.channelRack.pattern(0).notes[1]->count == 2, "lane identities, dormant steps and full note rows survive");
+        && reopened.channelRack.pattern(0).notes[1]->notes.size() == 2, "lane identities, dormant steps and full note rows survive");
     const auto beforeDamage = alien::serializeSessionProject(parsed);
     const auto damage = [&](const auto& edit, const char* message) {
         auto broken = juce::JSON::parse(json); edit(broken);

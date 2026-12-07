@@ -30,14 +30,14 @@ static void connectEditorTests() {
     for (auto* control : std::array<juce::Component*, 3>{rate, velocity, scale})
         require(roll.getLocalBounds().contains(control->getBounds()) && !control->getBounds().intersects(apply->getBounds()), "connect controls fit beside Apply");
     rate->setValue(480, juce::sendNotificationSync); click(apply);
-    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().count == 5, "Apply adds three passing notes as one edit");
+    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().notes.size() == 5, "Apply adds three passing notes as one edit");
     PianoRollPattern expected = initial;
     PianoRollSelection both; both.add(first); both.add(second);
     require(processConnect(expected, both, {2.0, 0.85}).changed() && samePianoRollPattern(expected, roll.getPattern()), "the editor's notes are the function's");
     require(roll.getSelectedIds().size() == 5, "the passing notes join the selection");
     require(samePianoRollPattern(roll.getPattern(), *c.document().clip(0, 0).pattern), "the owner receives the passing notes");
     c.undo(); require(samePianoRollPattern(roll.getPattern(), initial), "one Undo removes every passing note");
-    c.redo(); require(roll.getPattern().count == 5, "one Redo brings them back");
+    c.redo(); require(roll.getPattern().notes.size() == 5, "one Redo brings them back");
     c.undo();
     roll.setSelection(std::array<std::uint32_t, 1>{second});
     click(open); click(apply);

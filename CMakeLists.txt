@@ -41,8 +41,6 @@ endif()
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
 target_link_libraries(AlienStudio PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
-# MIDI-08 part 2: Piano Roll clips (about 72 KB each with note expression) are copied on the message thread while editing.
-target_link_options(AlienStudio PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
 juce_generate_juce_header(AlienStudio)
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
@@ -189,8 +187,6 @@ if(BUILD_TESTING)
     target_link_libraries(TimelinePlaybackTests PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats)
     add_test(NAME TimelinePlaybackTests COMMAND TimelinePlaybackTests)
     set_tests_properties(TimelinePlaybackTests PROPERTIES TIMEOUT 1200)   # about 8 minutes in a Debug build on CI runners
-    # A test function here holds many engines, patterns and projects, and a Debug build gives each its own stack space; Windows' default 1 MB is not enough (it crashed in CI).
-    target_link_options(TimelinePlaybackTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
 
     # VST3 instruments on Channel Rack channels (T1-09 part 2): model, notes, engine, containment, controller.
     add_executable(RackPluginInstrumentTests tests/RackPluginInstrumentTests.cpp)
@@ -222,8 +218,6 @@ if(BUILD_TESTING)
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME ProjectControllerTests COMMAND ProjectControllerTests)
     set_tests_properties(ProjectControllerTests PROPERTIES TIMEOUT 60)
-    # Its test functions hold many projects, and the rack model grew with key zones (T2-01): a Debug build overflowed Windows' default 1 MB stack.
-    target_link_options(ProjectControllerTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     # T1-04 D4: peak C++ heap while a full project is saved, opened, edited and exported (--report prints it).
     add_executable(MemoryPeakTests tests/MemoryPeakTests.cpp)
     target_include_directories(MemoryPeakTests PRIVATE src)
@@ -232,7 +226,6 @@ if(BUILD_TESTING)
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME MemoryPeakTests COMMAND MemoryPeakTests)
     set_tests_properties(MemoryPeakTests PROPERTIES TIMEOUT 300)
-    target_link_options(MemoryPeakTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_executable(CommandEngineTests tests/CommandEngineTests.cpp)
     target_include_directories(CommandEngineTests PRIVATE src)
     target_compile_definitions(CommandEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
@@ -242,9 +235,6 @@ if(BUILD_TESTING)
     set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 60)
     add_executable(RackProjectTests tests/RackProjectTests.cpp)
     target_include_directories(RackProjectTests PRIVATE src)
-    # The rack model grew with granular settings on every channel (T2-01): like ProjectControllerTests, a Debug build of
-    # these test functions, which hold many rack projects, overflowed Windows' default 1 MB stack (CI SegFault).
-    target_link_options(RackProjectTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     target_compile_definitions(RackProjectTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(RackProjectTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
@@ -252,15 +242,10 @@ if(BUILD_TESTING)
     set_tests_properties(RackProjectTests PROPERTIES TIMEOUT 90)
     add_executable(ChannelRackViewTests tests/ChannelRackViewTests.cpp)
     target_include_directories(ChannelRackViewTests PRIVATE src)
-    # Each rig holds an engine, controller and rack projects; with layer lists on every channel (T2-02) a Debug build
-    # overflowed Windows' default 1 MB stack (CI SegFault), as RackProjectTests did.
-    target_link_options(ChannelRackViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     target_compile_definitions(ChannelRackViewTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
     target_link_libraries(ChannelRackViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
-    # Debug rack view fixtures and command snapshots can exceed the default MSVC stack.
-    target_link_options(ChannelRackViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME ChannelRackViewTests COMMAND ChannelRackViewTests)
     set_tests_properties(ChannelRackViewTests PROPERTIES TIMEOUT 120)
     add_executable(SongFlowTests tests/SongFlowTests.cpp)
@@ -274,7 +259,6 @@ if(BUILD_TESTING)
     add_executable(TimelineViewTests tests/TimelineViewTests.cpp)
     target_include_directories(TimelineViewTests PRIVATE src)
     target_compile_definitions(TimelineViewTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_options(TimelineViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     target_link_libraries(TimelineViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME TimelineViewTests COMMAND TimelineViewTests)
@@ -298,8 +282,6 @@ if(BUILD_TESTING)
     target_compile_definitions(SessionViewTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(SessionViewTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
-    # Each test keeps a whole engine, controller and view on the stack; larger capacity profiles need more than 1 MiB.
-    target_link_options(SessionViewTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME SessionViewTests COMMAND SessionViewTests)
     set_tests_properties(SessionViewTests PROPERTIES TIMEOUT 120)
 endif()
@@ -734,22 +716,6 @@ if(BUILD_TESTING)
             if(target STREQUAL "CommandEngineTests" OR target STREQUAL "MixerRoutingTests")
                 target_sources(${target} PRIVATE src/CommandScript.cpp)
             endif()
-        endif()
-    endforeach()
-endif()
-
-# Tests that keep a whole ToneEngine (with its built-in synths) on the stack. The engine grows with each synth mode,
-# and a Debug build put TimelineViewTests past Windows' default 1 MB stack, so these get the same 8 MB as the others.
-# MIDI-08 part 2: Piano Roll clips are about 72 KB with note expression, and Debug suites that copy several overflowed too.
-if(BUILD_TESTING)
-    set(ALIEN_ENGINE_STACK_TESTS
-        CommandEngineTests FlexibleReturnTests GroupBusTests MidiCaptureTests MixerRoutingTests
-        PluginAutomationPlaybackTests RackIntegrationTests RackPluginInstrumentTests SidechainTests
-        ToneEngineTests TrackCapacityTests PianoRollSequenceTests PianoRollProcessingTests PianoRollProgressionTests
-        TypingPianoFocusTests)
-    foreach(target IN LISTS ALIEN_ENGINE_STACK_TESTS)
-        if(TARGET ${target})
-            target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
         endif()
     endforeach()
 endif()

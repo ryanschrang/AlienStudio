@@ -44,7 +44,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     auto returnName = [&](int r) { return "\"" + d.returns[static_cast<std::size_t>(r)].name + "\""; };
     auto busName = [&](int b) { return "\"" + d.buses[static_cast<std::size_t>(b)].name + "\""; };
     if (const auto edit = clipNotesEdit(command)) {
-        const int count = edit->notes != nullptr ? static_cast<int>(edit->notes->count) : 0;
+        const int count = edit->notes != nullptr ? static_cast<int>(edit->notes->notes.size()) : 0;
         const auto notes = " (" + juce::String(count) + (count == 1 ? " note)" : " notes)");
         if (edit->kind == clip_notes::Kind::placement) return "Set the notes of placement clip " + juce::String(static_cast<juce::int64>(edit->placement)) + notes;
         return "Set the notes of the clip on track " + juce::String(edit->track + 1) + ", scene " + juce::String(edit->scene + 1) + notes;

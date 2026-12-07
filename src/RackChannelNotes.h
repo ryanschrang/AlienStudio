@@ -42,7 +42,7 @@ inline Project::StepRow stepsFromNotes(const PianoRollPattern& notes, const Patt
     const auto original = row;
     for (int s = 0; s < pattern.length; ++s) row[static_cast<std::size_t>(s)].on = false;
     std::array<std::uint32_t, maxSteps> placedBy{};
-    for (std::size_t i = 0; i < notes.count; ++i) {
+    for (std::size_t i = 0; i < notes.notes.size(); ++i) {
         const auto& note = notes.notes[i];
         const int s = static_cast<int>(std::lround(note.startStep));
         if (s < 0 || s >= pattern.length) { result.clamped = true; continue; }

@@ -979,7 +979,7 @@ inline AudioToMidiResult audioToMidi(ProjectController& controller, int track, i
     const auto notes = drums ? audio_to_midi::detectDrums(*clip.audio) : audio_to_midi::detect(*clip.audio);
     if (notes.empty()) return refuse(drums ? "No drum hits were found in that audio." : "No melody was found in that audio (it needs one clear pitch at a time).");
     auto pattern = std::make_shared<PianoRollPattern>(audio_to_midi::toPattern(notes, d.bpm, out.truncated));
-    out.notes = static_cast<int>(pattern->count);
+    out.notes = static_cast<int>(pattern->notes.size());
     out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, drums ? "Drums to MIDI" : "Audio to MIDI");
     return out;
 }
@@ -1021,7 +1021,7 @@ inline AudioToMidiResult chordsToMidi(ProjectController& controller, int track, 
         const double start = static_cast<double>(c.start) / timeline::ticksPerStep, length = static_cast<double>(c.end - c.start) / timeline::ticksPerStep;
         for (std::size_t i = 0; i < pitches.count; ++i) pattern->add(pitches.values[i], start, length, 0.75f);
     }
-    out.notes = static_cast<int>(pattern->count);
+    out.notes = static_cast<int>(pattern->notes.size());
     out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, "Chords to MIDI");
     return out;
 }
