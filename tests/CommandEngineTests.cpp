@@ -1,6 +1,7 @@
 #include "CommandEngine.h"
 #include "PlaceSongClipFixture.h"
 #include "RackPreset.h"
+#include "StemSeparationTests.h"
 #include <cstdlib>
 #include <iostream>
 
@@ -676,6 +677,7 @@ static void projectTuningCommandChecks() {
 }
 
 int main() {
+    stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
     projectTuningCommandChecks();
     masterVolumeCommandChecks();

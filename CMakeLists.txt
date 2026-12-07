@@ -11,9 +11,31 @@ add_compile_definitions(ALIEN_MAX_SESSION_TRACKS=${ALIEN_SESSION_TRACKS} ALIEN_M
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
+# CONV-02's optional ONNX adapter uses a user-installed ONNX Runtime. The default
+# build stays dependency-free; no runtime or model weights are downloaded or shipped.
+option(ALIEN_ENABLE_ONNX_STEM_SEPARATION "Compile the optional user-supplied ONNX stem model adapter" OFF)
+if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
+    set(ONNXRUNTIME_ROOT "" CACHE PATH "Root of a local ONNX Runtime installation")
+    find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
+        HINTS "${ONNXRUNTIME_ROOT}/include" "${ONNXRUNTIME_ROOT}/include/onnxruntime/core/session")
+    find_library(ONNXRUNTIME_LIBRARY NAMES onnxruntime
+        HINTS "${ONNXRUNTIME_ROOT}/lib" "${ONNXRUNTIME_ROOT}/lib64")
+    if(NOT ONNXRUNTIME_INCLUDE_DIR OR NOT ONNXRUNTIME_LIBRARY)
+        message(FATAL_ERROR "ALIEN_ENABLE_ONNX_STEM_SEPARATION requires ONNXRUNTIME_ROOT with headers and the onnxruntime library")
+    endif()
+    add_library(AlienOnnxRuntime UNKNOWN IMPORTED)
+    set_target_properties(AlienOnnxRuntime PROPERTIES
+        IMPORTED_LOCATION "${ONNXRUNTIME_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}")
+endif()
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
 target_sources(AlienStudio PRIVATE src/Main.cpp src/ProjectController.cpp src/CommandEngine.cpp)
 target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
+if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
+    target_sources(AlienStudio PRIVATE src/OnnxStemModelCompile.cpp)
+    target_compile_definitions(AlienStudio PRIVATE ALIEN_ENABLE_ONNX_STEM_SEPARATION=1)
+    target_link_libraries(AlienStudio PRIVATE AlienOnnxRuntime)
+endif()
 # Branding artwork embedded for the splash screen and in-app logo (the Windows
 # executable icon is embedded separately from the ICO below).
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
