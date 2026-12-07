@@ -1725,16 +1725,23 @@ private:
     void chooseWavExport(std::int64_t from = 0, std::int64_t to = -1) {
         if (exportCancellation) { exportCancellation->store(true); return; }
         if (projectBusy || controller.isBusy()) return;
-        // P0-04: format, bit depth and dither first, then where to save. The choice is kept for the next export this session.
-        auto* window = new juce::AlertWindow("Export song", "48 kHz stereo. Dither adds low noise when reducing to 16 or 24 bits.",
+        // P0-04: format, bit depth, dither and sample rate first, then where to save. The project keeps the choice
+        // (SetExportSettings, one Undo step, saved with it), so the next export offers it again.
+        auto* window = new juce::AlertWindow("Export song", "Stereo. The song is rendered at the chosen rate. Dither adds low noise when reducing to 16 or 24 bits.",
                                              juce::MessageBoxIconType::NoIcon, this);
+        juce::StringArray rates;
+        for (const int rate : alien::ExportFileSettings::sampleRates) rates.add(alien::ExportFileSettings::rateName(rate));
         window->addComboBox("format", {"WAV", "FLAC", "AIFF"}, "Format");
         window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
         window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
-        const auto& last = exportFileSettings;
+        window->addComboBox("rate", rates, "Sample rate");
+        const auto last = controller.document().exportSettings;
+        const auto& offered = alien::ExportFileSettings::sampleRates;
         window->getComboBoxComponent("format")->setSelectedItemIndex(static_cast<int>(last.format), juce::dontSendNotification);
         window->getComboBoxComponent("bits")->setSelectedItemIndex(last.bitDepth == 16 ? 0 : last.bitDepth == 24 ? 1 : 2, juce::dontSendNotification);
         window->getComboBoxComponent("dither")->setSelectedItemIndex(last.dither ? 0 : 1, juce::dontSendNotification);
+        window->getComboBoxComponent("rate")->setSelectedItemIndex(static_cast<int>(std::find(offered.begin(), offered.end(), last.sampleRate) - offered.begin()),
+                                                                     juce::dontSendNotification);
         window->addButton("Choose file...", 1, juce::KeyPress(juce::KeyPress::returnKey));
         window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<MainComponent> safe(this);
@@ -1745,8 +1752,12 @@ private:
             const int bits = window->getComboBoxComponent("bits")->getSelectedItemIndex();
             settings.bitDepth = bits == 0 ? 16 : bits == 2 ? 32 : 24;
             settings.dither = window->getComboBoxComponent("dither")->getSelectedItemIndex() == 0;
+            const auto& rateChoices = alien::ExportFileSettings::sampleRates;
+            settings.sampleRate = rateChoices[static_cast<std::size_t>(std::clamp(window->getComboBoxComponent("rate")->getSelectedItemIndex(), 0,
+                                                                                   static_cast<int>(rateChoices.size()) - 1))];
             if (!settings.valid()) { safe->timelineView.setStatus("32-bit float is only available as WAV. Choose WAV, or 16 or 24 bits."); return; }
-            safe->exportFileSettings = settings;
+            if (!(settings == safe->controller.document().exportSettings))
+                alien::command::CommandEngine(safe->controller).execute(alien::command::SetExportSettings{settings});
             safe->chooseExportFile(settings, from, to);
         }), true);
     }
@@ -1843,15 +1854,17 @@ private:
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
         options.rackClips = controller.rackClipsForExport(*keepAlive);
         auto project = std::make_shared<alien::SessionProjectData>(alien::toProjectData(controller.document()));
+        // P0-04: a Song file is rendered at its own rate, its plugins prepared at it; stems and the analysis stay at 48 kHz.
+        const double renderRate = stems || analyse ? 48000.0 : static_cast<double>(options.file.sampleRate);
         auto renderEngine = std::make_shared<ToneEngine>();
-        renderEngine->prepare(48000);
+        renderEngine->prepare(renderRate);
         // Kept until the export ends: a plugin that fails during the render is reported through it.
         auto renderHost = std::make_shared<alien::PluginHost>(*renderEngine->plugins, hostLogFile());
         auto exportRacks=pluginStates();
         for(std::size_t t=0;t<exportRacks.size();++t)if(controller.isTrackFrozen(static_cast<int>(t)))exportRacks[t]={};
         const bool withMaster = !stems && !analyse;
-        { auto errors=renderHost->restore(exportRacks,withMaster ? controller.document().masterPlugins : alien::PluginRackState{},controller.returnRacks(),controller.busRacks(),48000);
-          errors+=renderHost->restoreRackChannels(controller.rackPlugins(),48000);
+        { auto errors=renderHost->restore(exportRacks,withMaster ? controller.document().masterPlugins : alien::PluginRackState{},controller.returnRacks(),controller.busRacks(),renderRate);
+          errors+=renderHost->restoreRackChannels(controller.rackPlugins(),renderRate);
           for (const auto& [rack, state] : documentRacks())   // the render's plugins follow the macros too
               if (withMaster || rack != alien::PluginRuntime::masterIndex) renderHost->applyMacros(rack, state);
 
@@ -2913,7 +2926,6 @@ private:
     std::shared_ptr<alien::DiskRecording> activeCapture;
     int takeTrack{}, takeScene{};
     std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
-    alien::ExportFileSettings exportFileSettings{alien::ExportFormat::wav, 24, true};   // P0-04: the last Song export's format, offered again next time
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
     std::shared_ptr<std::atomic<bool>> audioWorkCancellation, exportCancellation;
     juce::ThreadPool audioWorkPool{1};
