@@ -1,0 +1,3 @@
+# ToneEngine's larger methods are compiled once in ToneEngine.cpp instead of in every file that includes ToneEngine.h.
+checklist-id: CORE-01
+checklist: Build time, part 3: the 80 ToneEngine methods of 4 lines or more moved unchanged from ToneEngine.h into the new src/ToneEngine.cpp (ToneEngine.h 2361 -> 655 lines); short accessors stay inline. ToneEngine.cpp is part of AlienCore, the app and AlienDeviceTiming, and the 28 tests that use ToneEngine (ALIEN_TONE_ENGINE_TESTS in CMakeLists.txt) link AlienCore or compile it. Linux GCC Release per test file: CommandEngineTests ~105 -> 86 s, TimelineViewTests 75 -> 55 s, ProjectControllerTests ~64 -> 54 s, ToneEngineTests 23 -> 12 s; peak memory changes little (2.3 GB at most). No behaviour change. Windows CI is the real check.

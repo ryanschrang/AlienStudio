@@ -33,7 +33,7 @@ endif()
 set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/CommandCopyAssign.cpp src/CommandMoveAssign.cpp
     src/CommandConvert1.cpp src/CommandConvert2.cpp src/CommandConvert3.cpp)
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
-target_sources(AlienStudio PRIVATE src/Main.cpp src/ProjectController.cpp ${ALIEN_COMMAND_SOURCES})
+target_sources(AlienStudio PRIVATE src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp ${ALIEN_COMMAND_SOURCES})
 target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
     target_sources(AlienStudio PRIVATE src/OnnxStemModelCompile.cpp)
@@ -64,7 +64,7 @@ target_link_libraries(AlienPluginCheck PRIVATE Threads::Threads ${CMAKE_DL_LIBS}
 # AlienDeviceTiming: times the shared playback callback on a real audio device, one capacity workload at
 # a time (T1-04 D31, docs/DEVICE_TIMING.md). Built with the app so it can be run on the machine being measured.
 juce_add_console_app(AlienDeviceTiming PRODUCT_NAME "AlienDeviceTiming" COMPANY_NAME "Alien Studio")
-target_sources(AlienDeviceTiming PRIVATE src/DeviceTimingMain.cpp)
+target_sources(AlienDeviceTiming PRIVATE src/DeviceTimingMain.cpp src/ToneEngine.cpp)
 target_include_directories(AlienDeviceTiming PRIVATE src)
 target_compile_definitions(AlienDeviceTiming PRIVATE JUCE_APPLICATION_NAME_STRING="AlienDeviceTiming" JUCE_APPLICATION_VERSION_STRING="0.1")
 target_link_libraries(AlienDeviceTiming PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
@@ -716,7 +716,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
     # Code moved out of headers into .cpp files, compiled once into a library for the test executables
     # that share AlienJuceShared (same JUCE settings, so one compiled copy is valid for all of them).
     # The app does not use the command script codec. Compile it once for the shared tests.
-    add_library(AlienCore STATIC src/ProjectController.cpp ${ALIEN_COMMAND_SOURCES} src/CommandScript.cpp)
+    add_library(AlienCore STATIC src/ProjectController.cpp src/ToneEngine.cpp ${ALIEN_COMMAND_SOURCES} src/CommandScript.cpp)
     target_include_directories(AlienCore PUBLIC src)
     target_link_libraries(AlienCore PUBLIC AlienJuceShared)
 endif()
@@ -742,6 +742,33 @@ if(BUILD_TESTING)
             if(target STREQUAL "CommandEngineTests" OR target STREQUAL "MixerRoutingTests")
                 target_sources(${target} PRIVATE src/CommandScript.cpp)
             endif()
+        endif()
+    endforeach()
+endif()
+
+# Test executables whose sources include ToneEngine.h (directly or through another header), so they need the
+# engine's compiled methods (src/ToneEngine.cpp). With shared JUCE they link AlienCore; otherwise each builds it.
+# A new test that includes ToneEngine.h and fails to link with undefined ToneEngine methods belongs in this list.
+if(BUILD_TESTING)
+    set(ALIEN_TONE_ENGINE_TESTS
+        ArrangementTests AudioToolsTests ChannelRackViewTests CommandEngineTests DeterministicStreamedExportTests ExportFormatTests
+        FlexibleReturnTests GroupBusTests LongRecordingTests MemoryPeakTests MidiCaptureTests MidiRecordingTests
+        MixerRoutingTests PianoRollKeyboardTests PluginAutomationPlaybackTests PluginExportParityTests
+        PluginRuntimeTests ProjectControllerTests RackIntegrationTests RackPluginInstrumentTests RackProjectTests
+        SessionViewTests SidechainTests SongRecordingTests TimelinePlaybackTests TimelineViewTests ToneEngineTests
+        TrackCapacityTests)
+    foreach(target IN LISTS ALIEN_TONE_ENGINE_TESTS)
+        if(NOT TARGET ${target})
+            continue()
+        endif()
+        get_target_property(shared ${target} ALIEN_SHARED_JUCE_USER)
+        if(shared)
+            get_target_property(libraries ${target} LINK_LIBRARIES)
+            if(NOT "AlienCore" IN_LIST libraries)
+                set_property(TARGET ${target} APPEND PROPERTY LINK_LIBRARIES AlienCore)
+            endif()
+        else()
+            target_sources(${target} PRIVATE src/ToneEngine.cpp)
         endif()
     endforeach()
 endif()
