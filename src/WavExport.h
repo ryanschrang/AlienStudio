@@ -5,6 +5,7 @@
 #include "TruePeak48k.h"
 #include "SpectralBalance48k.h"
 #include "IntegratedLoudness48k.h"
+#include "ExportSettings.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cmath>
 #include <limits>
@@ -19,30 +20,6 @@ using DrumSamplePointers = std::array<std::array<const SessionAudioClip*, drumPa
 // T1-09: an export with an outside plugin ends once its output has stayed below this level (-100 dBFS) for this long.
 inline constexpr float exportSilence = 1.0e-5f;
 inline constexpr double exportQuietSeconds = 0.25;
-
-// P0-04: the file a Song export writes: its format, bit depth and dither. Always 48 kHz stereo for now (the sample rate is a
-// later part). The defaults are what every export wrote before, a 24-bit WAV with no dither, so stems, freezes and the
-// deterministic export tests are unchanged.
-enum class ExportFormat { wav, flac, aiff };
-struct ExportFileSettings {
-    ExportFormat format{ExportFormat::wav};
-    int bitDepth{24};     // 16 or 24 bits; 32 is floating point and WAV only
-    bool dither{false};   // TPDF dither of one step at the reduction to 16 or 24 bits; nothing at 32-bit float
-    bool floatingPoint() const noexcept { return bitDepth == 32; }
-    bool dithered() const noexcept { return dither && !floatingPoint(); }
-    bool valid() const noexcept {
-        if (format != ExportFormat::wav && format != ExportFormat::flac && format != ExportFormat::aiff) return false;
-        return bitDepth == 16 || bitDepth == 24 || (bitDepth == 32 && format == ExportFormat::wav);
-    }
-    const char* extension() const noexcept { return format == ExportFormat::flac ? ".flac" : format == ExportFormat::aiff ? ".aiff" : ".wav"; }
-    const char* formatName() const noexcept { return format == ExportFormat::flac ? "FLAC" : format == ExportFormat::aiff ? "AIFF" : "WAV"; }
-    // "48 kHz, 16-bit FLAC, dithered"
-    juce::String describe() const {
-        return juce::String("48 kHz, ") + (floatingPoint() ? "32-bit float " : juce::String(bitDepth) + "-bit ") + formatName()
-            + (dithered() ? ", dithered" : "");
-    }
-    bool operator==(const ExportFileSettings&) const = default;
-};
 
 // Triangular (TPDF) dither: two uniform values of half a step each, summed, so the noise spans one step either side. Its
 // generator starts from the same seed in every export, so exporting the same song twice writes the same file.
@@ -104,7 +81,7 @@ inline std::unique_ptr<juce::AudioFormatWriter> openExportWriter(const juce::Fil
     if (!settings.valid()) return {};
     std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
     if (!stream) return {};
-    const auto options = juce::AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(2).withBitsPerSample(settings.bitDepth)
+    const auto options = juce::AudioFormatWriterOptions{}.withSampleRate(settings.sampleRate).withNumChannels(2).withBitsPerSample(settings.bitDepth)
         .withSampleFormat(settings.floatingPoint() ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
                                                    : juce::AudioFormatWriterOptions::SampleFormat::automatic);
     switch (settings.format) {
@@ -156,9 +133,10 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const std::atomic<bool>& cancelled, juce::String& error, ToneEngine* preparedEngine = nullptr,
     const WavExportOptions& options = {}, std::optional<MasterExportLevels>* masterLevels = nullptr) {
     if (masterLevels) masterLevels->reset();
-    constexpr double exportRate = 48000.0;
     const bool freezing=options.freezeTrack>=0;
     const bool capture=options.stems || freezing;
+    // P0-04: the Song file is rendered at its own rate (the engine and its plugins run at it); stems and freezes stay 48 kHz.
+    const double exportRate = capture ? 48000.0 : static_cast<double>(options.file.sampleRate);
     if(options.freezeTrack < -1 || options.freezeTrack>=project.trackCount() || (freezing && options.stems)
         || (freezing && project.trackSettings[static_cast<std::size_t>(options.freezeTrack)].frozen())) {
         error="Invalid freeze target.";return false;
@@ -387,9 +365,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const bool measureMaster = masterLevels && !capture;
     bool finiteMaster = true;
     double peak = 0, squares = 0;
-    std::array<TruePeak48k, 2> truePeak;
-    IntegratedLoudness48k loudness;
-    SpectralBalance48k balance;
+    std::array<TruePeak48k, 2> truePeak;   // four-times oversampling at any rate
+    IntegratedLoudness48k loudness(exportRate);
+    SpectralBalance48k balance(exportRate);
     for(std::int64_t offset=0;offset<total || (offset<tailLimit && quietFor<quietWindow);offset+=block) {
         if(cancelled.load()) {
             error=options.stems ? "Stem export cancelled; no folder published." : "Export cancelled; existing file unchanged.";return false;
