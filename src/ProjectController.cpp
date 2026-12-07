@@ -1175,6 +1175,12 @@ bool ProjectController::applyRecordSettings(const RecordSettings& settings) {
     return true;
 }
 
+bool ProjectController::applyExportSettings(const ExportFileSettings& settings) {
+    if (busy || !settings.valid()) return false;
+    doc.exportSettings = settings;
+    return true;
+}
+
 void ProjectController::republishLinked(int track, int scene) {
     const auto link = doc.isValidCell(track, scene) ? doc.linkOf(track, scene) : 0;
     if (link == 0) return;
