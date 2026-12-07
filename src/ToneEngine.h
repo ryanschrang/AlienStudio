@@ -228,8 +228,9 @@ public:
     // count published is the slots that exist, and the answer is false: the controller checks with
     // prepareTracks() before it commits a larger project, so this happens only to a caller that did not.
     bool setActiveTracks(int tracks) {
-        const bool ready = prepareTracks(tracks);
-        activeTracks.store(ready ? tracks : preparedTracks());
+        const int clamped = std::clamp(tracks, 1, static_cast<int>(sessionTracks));
+        const bool ready = prepareTracks(clamped);
+        activeTracks.store(ready ? clamped : preparedTracks());
         return ready;
     }
     // Stream voices the engine holds, of DiskAudioStreamService::voiceCount (four per reserved slot).
@@ -723,7 +724,8 @@ private:
                 // Rack rendering consumes the collected events after this sample loop.
                 // End its instances at this exact sample, retaining earlier hits in the block.
                 for (int lane = 0; lane < alien::timeline::rackLanes; ++lane)
-                    rackHits[static_cast<std::size_t>(rackHitCount++)] = {i, -1, 0, 0, 0, alien::rack::RackPlayer::launchSlots + lane, true};
+                    if (rackHitCount < static_cast<int>(rackHits.size()))
+                        rackHits[static_cast<std::size_t>(rackHitCount++)] = {i, -1, 0, 0, 0, alien::rack::RackPlayer::launchSlots + lane, true};
                 allSoundOff(false); playing.store(false); playNow = false;   // the song reached its end
             }
             if (clockRunning) {
@@ -1608,15 +1610,17 @@ private:
         const auto& clip = song->clipFor(*region, track);
         // The same content keeps playing through any edit that does not move it: a region made longer or
         // shorter, or trimmed at the front, is the same sound starting or stopping elsewhere.
+        const bool effectiveReversed = region->reversed && (clip.audio == nullptr || !clip.audio->streamed());
+        const bool effectiveLoopSource = region->loopSource && (clip.audio == nullptr || !clip.audio->streamed());
         const bool same = lane.active && lane.source == region->source && lane.clip == region->clip && lane.audio == clip.audio
-            && lane.reversed == region->reversed && lane.loopSource == region->loopSource
+            && lane.reversed == effectiveReversed && lane.loopSource == effectiveLoopSource
             && sameOrigin(lane, *region, clip.audio != nullptr);
         if (same) {
             lane.start = region->start; lane.end = region->end(); lane.offset = region->offset; lane.audioOffset = region->audioOffset;
             lane.gain = region->gain; lane.fadeIn = region->fadeIn; lane.fadeOut = region->fadeOut;
             lane.fadeInCurve = region->fadeInCurve; lane.fadeOutCurve = region->fadeOutCurve; lane.crossfadeCurve = region->crossfadeCurve;
             if (tails[track].active) tails[track].curve = region->crossfadeCurve;
-            lane.loopSource = region->loopSource; lane.reversed = region->reversed;
+            lane.loopSource = effectiveLoopSource; lane.reversed = effectiveReversed;
             lane.crossfade = clip.audio != nullptr ? region->crossfade : 0;
             if (tails[track].active) {
                 if (lane.crossfade == 0 || static_cast<double>(region->start) != tails[track].start) endTail(track, false);

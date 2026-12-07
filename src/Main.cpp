@@ -23,15 +23,15 @@ public:
             quit(); return;
         }
         splash = std::make_unique<alien::branding::SplashWindow>(getApplicationVersion());
-        splash->onClick = [this] { finishStartup(); };
+        splash->onClick = [this, alive = this->alive] { if (*alive) finishStartup(); };
         splash->setStatus("Loading interface and audio engine");
         splash->setProgress(0.55f);
         splash->showCentred();
         startedAt = juce::Time::getMillisecondCounter();
         // Let the splash paint before the (synchronous) main window construction.
-        juce::Timer::callAfterDelay(90, [this] { createMainWindow(); });
+        juce::Timer::callAfterDelay(90, [this, alive = this->alive] { if (*alive) createMainWindow(); });
     }
-    void shutdown() override { splash.reset(); window.reset(); }
+    void shutdown() override { *alive = false; splash.reset(); window.reset(); }
 
     // Closing the window, Alt+F4 or a system shutdown request: offer to save
     // unsaved changes first. The user can cancel.
@@ -56,7 +56,7 @@ private:
         if (splash != nullptr) { splash->setStatus("Ready"); splash->setProgress(1.0f); }
         const auto elapsed = juce::Time::getMillisecondCounter() - startedAt;
         const int remaining = elapsed >= minimumSplashMs ? 0 : static_cast<int>(minimumSplashMs - elapsed);
-        juce::Timer::callAfterDelay(remaining, [this] { finishStartup(); });
+        juce::Timer::callAfterDelay(remaining, [this, alive = this->alive] { if (*alive) finishStartup(); });
     }
 
     void finishStartup() {
@@ -67,7 +67,7 @@ private:
         window->restoreWorkspace();
         if (auto* content = dynamic_cast<MainComponent*>(window->getContentComponent())) content->startBackgroundWork();
         if (splash != nullptr) {
-            splash->onDismissed = [this] { splash.reset(); };
+            splash->onDismissed = [this, alive = this->alive] { if (*alive) splash.reset(); };
             splash->dismiss();
         }
     }
@@ -80,7 +80,8 @@ private:
             alien::ui::applyBrandTitleBar(*this);
             setContentOwned(new MainComponent(), true);
             setResizable(true, true);
-            setResizeLimits(960, 650, 1920, 1440);
+            setResizeLimits(alien::layout::mainLimits.minWidth, alien::layout::mainLimits.minHeight,
+                            alien::layout::mainLimits.maxWidth, alien::layout::mainLimits.maxHeight);
             if (const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
                 centreWithSize(juce::jmin(getWidth(), display->userArea.getWidth() - 40),
                                juce::jmin(getHeight(), display->userArea.getHeight() - 40));
@@ -122,6 +123,7 @@ private:
         alien::layout::State saved = alien::layout::load(alien::layout::defaultFile());
         bool restored{};
     };
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     std::unique_ptr<Window> window;
     std::unique_ptr<alien::branding::SplashWindow> splash;
     juce::uint32 startedAt{};
