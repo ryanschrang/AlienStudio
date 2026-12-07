@@ -710,6 +710,27 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
     add_library(AlienCore STATIC src/ProjectController.cpp ${ALIEN_COMMAND_SOURCES} src/CommandScript.cpp)
     target_include_directories(AlienCore PUBLIC src)
     target_link_libraries(AlienCore PUBLIC AlienJuceShared)
+
+    # Precompiled header (src/AlienPch.h: JUCE module and standard headers). Every test that shares
+    # AlienJuceShared compiles with the same JUCE settings, so one precompiled copy, made once by
+    # AlienPch, serves them all (REUSE_FROM) instead of each test parsing the JUCE headers again.
+    # Set ALIEN_PRECOMPILED_HEADERS=OFF to build without it.
+    option(ALIEN_PRECOMPILED_HEADERS "Share one precompiled JUCE header among the test executables" ON)
+    if(ALIEN_PRECOMPILED_HEADERS)
+        add_library(AlienPch STATIC src/AlienPch.cpp)
+        target_link_libraries(AlienPch PRIVATE AlienJuceShared)
+        target_precompile_headers(AlienPch PRIVATE src/AlienPch.h)
+        target_precompile_headers(AlienCore REUSE_FROM AlienPch)
+        set(alien_pch_count 0)
+        foreach(target IN LISTS alien_targets)
+            get_target_property(shared ${target} ALIEN_SHARED_JUCE_USER)
+            if(shared)
+                target_precompile_headers(${target} REUSE_FROM AlienPch)
+                math(EXPR alien_pch_count "${alien_pch_count} + 1")
+            endif()
+        endforeach()
+        message(STATUS "AlienPch: ${alien_pch_count} test executables share one precompiled header")
+    endif()
 endif()
 
 # Test executables whose sources include ProjectController.h (directly or through another header), so
