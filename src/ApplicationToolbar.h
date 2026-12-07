@@ -105,7 +105,7 @@ public:
                     menu.addSubMenu("Open previous version",earlier,versions.labels.size()>0&&enabled(versionBase,s));
                 }
                 menu.addSeparator();
-                item(exportSong,"Export song WAV...");item(exportLoop,"Export loop WAV...");
+                item(exportSong,"Export song...");item(exportLoop,"Export loop...");
                 menu.addSeparator();item(quit,"Exit Alien Studio");break;
             case 1:
                 item(undo,s.undoLabel.isEmpty()?juce::String("Undo"):"Undo "+s.undoLabel,"Ctrl+Z");

@@ -3514,7 +3514,7 @@ public:
         markerButton.onClick = [this] { canvas.addMarkerAtCursor(); };
         placeButton.setButtonText("Place..."); placeButton.setName("Place clip"); placeButton.setTooltip("Put a clip or pattern at the play position, on the selected row");
         placeButton.onClick = [this] { canvas.showPlaceMenu(canvas.focusRow(), canvas.cursorTick()); };
-        exportButton.setButtonText("Export WAV"); exportButton.setName("Export WAV"); exportButton.setTooltip("Render the song, or just the loop range, to a WAV file");
+        exportButton.setButtonText("Export audio"); exportButton.setName("Export WAV"); exportButton.setTooltip("Render the song, or just the loop range, to a WAV, FLAC or AIFF file");
         exportButton.onClick = [this] { if (exporting) { if (onExport) onExport(0, -1); } else showExportMenu(); };
         addAndMakeVisible(lengthSlider);
         lengthSlider.setName("Song length"); lengthSlider.setSliderStyle(juce::Slider::IncDecButtons);
@@ -3556,7 +3556,7 @@ public:
     // While a render is running the Export button becomes a cancel button.
     void setExporting(bool on) {
         exporting = on;
-        exportButton.setButtonText(on ? "Cancel export" : "Export WAV");
+        exportButton.setButtonText(on ? "Cancel export" : "Export audio");
         exportButton.setTooltip(on ? "Stop rendering" : "Render the song, or just the loop range, to a WAV file");
     }
 
