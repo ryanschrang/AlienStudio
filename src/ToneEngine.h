@@ -1402,7 +1402,7 @@ private:
     void adoptSessionLoop() noexcept {
         if (loopTake == nullptr) {
             loopTake = sessionLoop.exchange(nullptr, std::memory_order_acq_rel);
-            if (loopTake != nullptr) { loopTake->sinceStart = 0; loopTake->written = 0; loopTake->playing = false; }
+            if (loopTake != nullptr) { loopTake->sinceStart = 0; loopTake->written = 0; loopTake->playing = false; loopTake->finishAt = -1; }
         }
         if (loopTake == nullptr) return;
         const bool valid = loopTake->clip != nullptr && loopTake->track >= 0 && static_cast<std::size_t>(loopTake->track) < boundSlots;
@@ -1461,6 +1461,7 @@ private:
         auto& clip = *take.clip;
         auto& player = audioPlayers[static_cast<std::size_t>(take.track)];
         if (take.state.load(std::memory_order_relaxed) == alien::SessionLoopCapture::waiting) {
+            if (take.finishRequested.load(std::memory_order_relaxed)) { endSessionOverdub(false); return; }   // before it began
             if (!rolls[0].launchBoundaryDue(take.quantization)) return;
             const double at = player.position();
             if (!player.replaceActive(take.source.get(), &clip) || !(at >= 0.0)) { endSessionOverdub(false); return; }
@@ -1469,7 +1470,12 @@ private:
             take.state.store(alien::SessionLoopCapture::recording, std::memory_order_relaxed);
         }
         if (player.playingClip() != &clip) { endSessionOverdub(false); return; }   // the track moved on
-        if (take.sinceStart >= take.latency && take.written < clip.frames) {
+        // Overdub until stopped (part 4): once asked to stop, the input heard up to that moment still arrives for the
+        // device latency, so the writing ends that much later. Nothing written yet keeps nothing.
+        if (take.continuous && take.finishAt < 0 && take.finishRequested.load(std::memory_order_relaxed))
+            take.finishAt = take.sinceStart + take.latency;
+        if (take.finishAt >= 0 && take.sinceStart >= take.finishAt) { endSessionOverdub(take.written > 0); return; }
+        if (take.sinceStart >= take.latency && (take.continuous || take.written < clip.frames)) {
             const float* left = inputChannel(take.input);
             const float* right = take.stereo ? inputChannel(take.input + 1) : nullptr;
             float l = left != nullptr ? left[offset + i] : 0.0f;
@@ -1481,7 +1487,7 @@ private:
             ++take.written;
         }
         ++take.sinceStart;
-        if (take.written >= clip.frames) endSessionOverdub(true);
+        if (!take.continuous && take.written >= clip.frames) endSessionOverdub(true);
     }
     // Stops everything a track is playing for the timeline. A hard cut also silences
     // the voices' release tails, as when the playhead jumps somewhere else.

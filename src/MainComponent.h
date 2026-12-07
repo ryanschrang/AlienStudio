@@ -84,19 +84,25 @@ public:
             statusBar.setProjectStatus(start.started ? "Recording a " + juce::String(bars) + "-bar audio loop from the next launch boundary. Stop to cancel."
                                                      : start.reason, start.reason);
         };
-        sessionView.onOverdubAudioLoop = [this](int track, int scene) {
+        sessionView.onOverdubAudioLoop = [this](int track, int scene, bool continuous) {
             if (projectBusy || controller.isBusy()) return;
             auto* device = audio.getCurrentAudioDevice();
             if (device == nullptr) { statusBar.setProjectStatus("No audio device is open. Choose one in Audio settings.", {}); return; }
             const auto start = controller.startAudioOverdub(track, scene, songTakeFolder(), device->getCurrentSampleRate(),
-                                                            device->getActiveInputChannels().countNumberOfSetBits());
-            statusBar.setProjectStatus(start.started ? "Overdubbing one pass of the loop from the next launch boundary. Stop to cancel."
-                                                     : start.reason, start.reason);
+                                                            device->getActiveInputChannels().countNumberOfSetBits(), continuous);
+            statusBar.setProjectStatus(!start.started ? start.reason
+                                       : continuous ? juce::String("Overdubbing the loop from the next launch boundary, pass after pass. Stop overdubbing in the clip's menu keeps the layers.")
+                                                    : juce::String("Overdubbing one pass of the loop from the next launch boundary. Stop to cancel."),
+                                       start.reason);
         };
+        sessionView.onFinishAudioOverdub = [this] { controller.finishAudioOverdub(); };
         sessionView.onCancelAudioLoop = [this] { controller.cancelAudioLoop(); };
         controller.onAudioLoopFinished = [this](const alien::ProjectController::AudioLoopOutcome& outcome) {
-            if (outcome.cancelled && outcome.overdub) statusBar.setProjectStatus("The overdub was not kept: it was stopped before the pass was done.", {});
-            else if (outcome.recorded && outcome.overdub) statusBar.setProjectStatus("Overdubbed the loop; it plays on. One Undo removes the new layer.", "Saved as " + outcome.file.getFullPathName());
+            if (outcome.cancelled && outcome.overdub) statusBar.setProjectStatus("The overdub was not kept: it was cancelled or stopped before it was done.", {});
+            else if (outcome.recorded && outcome.overdub)
+                statusBar.setProjectStatus(outcome.passes > 1 ? "Overdubbed " + juce::String(outcome.passes) + " passes of the loop; it plays on. One Undo removes them all."
+                                                              : juce::String("Overdubbed the loop; it plays on. One Undo removes the new layer."),
+                                           "Saved as " + outcome.file.getFullPathName());
             else if (outcome.cancelled) statusBar.setProjectStatus("The audio loop was not kept: it was stopped before it was full.", {});
             else if (outcome.recorded) statusBar.setProjectStatus("Recorded an audio loop; it plays on. One Undo removes it.", "Saved as " + outcome.file.getFullPathName());
             else statusBar.setProjectStatus("The audio loop was not kept: " + outcome.error, outcome.error);

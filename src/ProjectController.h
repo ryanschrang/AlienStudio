@@ -390,7 +390,7 @@ public:
     // in `folder` and put in the cell, looping, as one Undo step. The track stops at the boundary recording begins on.
     // Stopping the transport (or cancelAudioLoop) before the loop is full keeps nothing.
     static constexpr std::array<int, 5> audioLoopChoices{1, 2, 4, 8, 16};
-    struct AudioLoopOutcome { int track{-1}, scene{-1}; bool recorded{}, cancelled{}, overdub{}; juce::File file; juce::String error; };
+    struct AudioLoopOutcome { int track{-1}, scene{-1}; bool recorded{}, cancelled{}, overdub{}; int passes{}; juce::File file; juce::String error; };
     RecordStart startAudioLoop(int track, int scene, int bars, const juce::File& folder, double sampleRate, int deviceInputs);
     bool audioLoopActive() const noexcept { return loopCapture != nullptr; }
     bool audioLoopRecording() const noexcept { return loopCapture && loopCapture->state.load() == SessionLoopCapture::recording; }
@@ -399,7 +399,13 @@ public:
     // track is playing in this cell, from the next launch boundary, without stopping or restarting it; the new layer
     // is heard from the next pass. Once the pass is done the clip is saved as a WAV in `folder` and replaces the cell's
     // audio as one Undo step. Stopping the transport (or cancelAudioLoop) before the pass is done keeps nothing.
-    RecordStart startAudioOverdub(int track, int scene, const juce::File& folder, double sampleRate, int deviceInputs);
+    // With `continuous` (part 4, Overdub until stopped) it layers pass after pass instead, until finishAudioOverdub
+    // keeps every layer so far (the last pass perhaps in part) as one Undo step; cancelling or stopping still keeps nothing.
+    RecordStart startAudioOverdub(int track, int scene, const juce::File& folder, double sampleRate, int deviceInputs, bool continuous = false);
+    bool audioOverdubContinuous() const noexcept { return loopCapture && loopCapture->overdub() && loopCapture->continuous; }
+    // Ends an Overdub until stopped and keeps its layers: the input heard up to now is still written (the device latency
+    // later), then the loop is saved and committed as for one pass. Before the first boundary it keeps nothing.
+    void finishAudioOverdub();
     juce::String audioOverdubRefusal(int track, int scene) const;   // why this cell cannot be overdubbed now, or nothing
     bool audioOverdubActive() const noexcept { return loopCapture && loopCapture->overdub(); }
     // Message-thread timer: finishes a loop the engine has filled, or forgets one it cancelled.

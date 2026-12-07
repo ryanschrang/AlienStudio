@@ -9,6 +9,7 @@
 // launch boundary the engine plays the copy in its place from the same frame, then adds the input to the copy for one
 // pass of the loop, each input sample at the frame that was playing when it was heard (the device latency earlier), so
 // the new layer is heard from the next pass on. If the track stops playing the copy first, the source plays again.
+// With `continuous` (part 4) it layers pass after pass until finishRequested, and keeps what it wrote up to then.
 #include "SessionAudioClip.h"
 #include <atomic>
 #include <cstdint>
@@ -31,6 +32,12 @@ struct SessionLoopCapture {
     std::size_t written{};
     bool playing{};
     std::size_t startFrame{};                 // overdub: the loop's frame on the boundary the overdub began on
+    // Overdub until stopped (live looping part 4): layers pass after pass until finishRequested, instead of one pass.
+    bool continuous{};
+    std::atomic<bool> finishRequested{false};
+    std::int64_t finishAt{-1};                // audio thread: the sample the writing ends on, once asked to finish
+    // Passes of the loop the input was added to, the last perhaps in part (message thread, once done).
+    std::size_t passes() const noexcept { return clip && clip->frames > 0 ? (written + clip->frames - 1) / clip->frames : 0; }
     bool overdub() const noexcept { return source != nullptr; }
 };
 
