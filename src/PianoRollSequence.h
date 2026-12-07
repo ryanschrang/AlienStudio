@@ -198,13 +198,11 @@ private:
     std::uint32_t nextId{};
 };
 
-// The empty clip. It is constant-initialised (an empty vector holds no memory), so
-// reading it never runs a constructor or takes an initialisation guard, and the
-// audio thread may use it.
-inline const PianoRollPattern& emptyPianoRoll() noexcept {
-    static constinit const PianoRollPattern empty{};
-    return empty;
-}
+// The empty clip. A namespace-scope object, built before main() (an empty vector
+// holds no notes; MSVC's debug vector still allocates, so it can't be constinit),
+// so reading it never takes an initialisation guard and the audio thread may use it.
+inline const PianoRollPattern emptyPianoRollPattern{};
+inline const PianoRollPattern& emptyPianoRoll() noexcept { return emptyPianoRollPattern; }
 
 // A clip's notes as a shared, immutable pattern. Copying one copies a pointer,
 // so a song snapshot or a project's save data refers to the notes the document
