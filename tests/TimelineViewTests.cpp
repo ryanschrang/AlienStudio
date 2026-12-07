@@ -466,7 +466,7 @@ static void newClipChecks() {
     // Editing one clip's notes leaves the other empty.
     PianoRollPattern notes; notes.add(60, 0, 4);
     alien::test::setNotes(d, 3, aSource, notes);
-    require(d.document().clip(3, aSource).notes().count == 1 && d.document().clip(3, bSource).isEmpty(), "writing notes into one does not touch the other");
+    require(d.document().clip(3, aSource).notes().notes.size() == 1 && d.document().clip(3, bSource).isEmpty(), "writing notes into one does not touch the other");
     alien::test::setNotes(d, 3, aSource, PianoRollPattern{});
 
     // Double-click on the new clip opens it.
@@ -2495,7 +2495,7 @@ static void placementClipChecks() {
             && rig.controller.document().library.clip(library::ClipId{clip}) == nullptr, "cutting the only region drops the clip");
     require(rig.c.paste(8 * bar) && rig.c.selection().size() == 1, "paste it back");
     const auto pasted = rig.reg(rig.c.selection()[0]);
-    require(pasted.ownsClip() && pasted.start == 8 * bar && rig.controller.document().placementContent(pasted).notes().count == 3
+    require(pasted.ownsClip() && pasted.start == 8 * bar && rig.controller.document().placementContent(pasted).notes().notes.size() == 3
             && rig.valid(), "the paste plays a clip with the copied notes");
     // A copy pasted while the clip is still there shares it.
     rig.c.setSelection({pasted.id});

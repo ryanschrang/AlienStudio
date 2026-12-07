@@ -35,12 +35,12 @@ static void seedMelodyEditorTests() {
     steps->setValue(8, juce::sendNotificationSync); density->setValue(100, juce::sendNotificationSync);
     lowest->setValue(60, juce::sendNotificationSync); seed->setValue(42, juce::sendNotificationSync);
     roll.setInsertionStep(4); click(apply);
-    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().count == 9, "Apply writes eight notes as one edit");
+    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().notes.size() == 9, "Apply writes eight notes as one edit");
     require(samePianoRollPattern(roll.getPattern(), *c.document().clip(0, 0).pattern), "the owner receives the generated notes");
     PianoRollPattern expected = initial;
     require(insertSeedMelody(expected, 4, {8, 100, 60, 42}).changed() && samePianoRollPattern(expected, roll.getPattern()), "the editor's melody is the generator's for that seed");
     c.undo(); require(samePianoRollPattern(roll.getPattern(), initial), "one Undo removes the whole melody");
-    c.redo(); require(roll.getPattern().count == 9, "one Redo brings it back");
+    c.redo(); require(roll.getPattern().notes.size() == 9, "one Redo brings it back");
     c.undo();
     const auto before = roll.getPattern();
     click(open); roll.setInsertionStep(60); click(apply);
@@ -51,8 +51,8 @@ static void seedMelodyEditorTests() {
     require(pitches->isItemEnabled(2), "with a project scale, Project scale is offered");
     pitches->setSelectedId(2, juce::sendNotificationSync); roll.setInsertionStep(0); click(apply);
     const auto classes = seedMelodyScaleClasses(c.document().musicalScale);
-    require(commits == 2 && roll.getPattern().count == 9, "the scale melody is written");
-    for (std::size_t i = 1; i < roll.getPattern().count; ++i)
+    require(commits == 2 && roll.getPattern().notes.size() == 9, "the scale melody is written");
+    for (std::size_t i = 1; i < roll.getPattern().notes.size(); ++i)
         require(((classes >> (roll.getPattern().notes[i].pitch % 12)) & 1u) != 0, "every generated pitch is in the project scale");
     std::cout << "PASS: seed melody editor" << std::endl;
 }

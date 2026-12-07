@@ -371,7 +371,7 @@ static void processedPatternTests() {
     chop.divisionSteps = 0.25;
     chop.gate = 0.5;
     const auto chopped = alien::processChop(pattern, selection, chop);
-    require(chopped.changed() && pattern.count == 36, "chop creates bounded fractional fragments");
+    require(chopped.changed() && pattern.notes.size() == 36, "chop creates bounded fractional fragments");
     require(engine.pianoRollNotes[0].publish(pattern), "publish chopped active clip");
     require(offline.render(24000) > 0.001, "rapid chopped notes render finite audio");
     alien::RandomizeSettings randomize;

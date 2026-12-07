@@ -21,7 +21,7 @@ inline std::vector<PianoRollGhostClip> ghostClipsFor(const ProjectDocument& doc,
         if (t == track && s == scene) return;
         if (link != 0 && doc.linkOf(t, s) == link) return;
         const auto clip = doc.clip(t, s);
-        if (clip.isAudioClip() || clip.notes().count == 0) return;
+        if (clip.isAudioClip() || clip.notes().notes.size() == 0) return;
         clips.push_back({clip.pattern, t, s});
     };
     if (source == GhostNoteSource::sameScene)

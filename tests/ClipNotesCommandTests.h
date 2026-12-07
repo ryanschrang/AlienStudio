@@ -10,7 +10,7 @@ static void clipNotesCommandChecks() {
     c.pushDocumentToEngine();
     const auto& d = c.document();
     const auto notes = [](int pitch) { return std::make_shared<const alien::PianoRollPattern>(patternWith(pitch)); };
-    const auto pitchAt = [&](int track, int scene) { return d.clip(track, scene).notes().count > 0 ? d.clip(track, scene).notes().notes[0].pitch : -1; };
+    const auto pitchAt = [&](int track, int scene) { return d.clip(track, scene).notes().notes.size() > 0 ? d.clip(track, scene).notes().notes[0].pitch : -1; };
     alien::test::setNotes(c, 0, 0, patternWith(60), "Notes");
     require(c.copyCell(0, 0) && alien::command::CommandEngine(c).execute(alien::command::PasteLinkedClip{1, 0}).changed, "a linked copy of the clip");
     c.markAsNewBaseline();

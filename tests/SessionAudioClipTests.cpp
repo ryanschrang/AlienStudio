@@ -78,7 +78,7 @@ static void mailboxTests() {
     request.clipIndex = 3;
     require(mailbox.publish(request), "session mailbox accepts a MIDI clip launch");
     alien::SessionClipLaunch received;
-    require(mailbox.consume(received) && received.clipIndex == 3 && received.pattern.count == 1
+    require(mailbox.consume(received) && received.clipIndex == 3 && received.pattern.notes.size() == 1
         && received.audio == nullptr, "audio-thread mailbox transfers MIDI launch without changing clip data");
 
     auto clip = monoClip();

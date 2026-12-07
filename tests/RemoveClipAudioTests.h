@@ -16,7 +16,7 @@ static void removeClipAudioChecks() {
     alien::SessionClipLaunch launch; for (std::size_t t = 0; t < engine->pianoRollLaunches.size(); ++t) engine->pianoRollLaunches[t].consume(launch);
     require(commands.batch(edits,"Remove audio and mix").changed && alien::sameContent(preview.after,c.document()) && engine->tracks[0].pan.load()==.27f
         && engine->playing.load() && engine->requestedPianoRollClip[1].load()==2,"live removal matches Preview and preserves unrelated pending launch");
-    require(engine->pianoRollLaunches[0].consume(launch) && !launch.audio && launch.pattern.count==1
+    require(engine->pianoRollLaunches[0].consume(launch) && !launch.audio && launch.pattern.notes.size()==1
         && !engine->pianoRollLaunches[1].consume(launch),"only affected requested content is republished");
     require(c.undo() && !c.canUndo() && alien::sameContent(before,c.document()) && c.document().clip(1,0).audio==audio
         && engine->tracks[0].pan.load()==static_cast<float>(before.tracks[0].settings.pan)

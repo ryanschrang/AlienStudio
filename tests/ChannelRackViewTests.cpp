@@ -1058,7 +1058,7 @@ static void snapshots() {
         Rig rig(1180, 480); rig.view.addChannelCommand(ChannelRackView::addSynthBase + 9);
         PianoRollPattern notes; notes.loopSteps = 16;
         for (const int root : {48, 53, 55, 48}) {
-            const double start = static_cast<double>(notes.count / 3) * 4;
+            const double start = static_cast<double>(notes.notes.size() / 3) * 4;
             notes.add(root, start, 3.75); notes.add(root + 4, start, 3.75); notes.add(root + 7, start, 3.75);
         }
         require(alien::command::CommandEngine(rig.controller).execute(alien::command::SetRackChannelNotes{0, 4, std::make_shared<const PianoRollPattern>(notes)}).changed,
@@ -1070,7 +1070,7 @@ static void snapshots() {
         Rig rig(1180, 480);
         PianoRollPattern notes; notes.loopSteps = 16;
         for (int root : {48, 53, 55, 48}) {
-            const double start = static_cast<double>(notes.count / 3) * 4;
+            const double start = static_cast<double>(notes.notes.size() / 3) * 4;
             notes.add(root, start, 3.75); notes.add(root + 4, start, 3.75); notes.add(root + 7, start, 3.75);
         }
         require(alien::command::CommandEngine(rig.controller).execute(alien::command::SetRackChannelNotes{0, 1, std::make_shared<const PianoRollPattern>(notes)}).changed,
@@ -1254,7 +1254,7 @@ static void channelPianoRollChecks() {
             rack_cmd::SetRackStepValue{c.channelRack().selectedPattern, 1, 15, "probability", 100}}, "Fixture").changed;
     const auto& pattern = rig.rack().pattern(rig.rack().selectedPattern);
     auto notes = rack::channelNotes(pattern, 1);
-    require(notes.count == 3 && notes.loopSteps == pattern.length, "each lit step is a note, over the pattern's length");
+    require(notes.notes.size() == 3 && notes.loopSteps == pattern.length, "each lit step is a note, over the pattern's length");
     require(notes.notes[0].startStep == 0.0 && notes.notes[0].lengthSteps == 1.0 && notes.notes[0].pitch == channelRootPitch,
             "a step is a one-step note; pitch 0 is middle C");
     require(notes.notes[1].pitch == channelRootPitch + 7 && std::abs(notes.notes[1].velocity - 1.0f) < 1.0e-6f
@@ -1294,10 +1294,10 @@ static void channelPianoRollChecks() {
     };
     auto edited = rack::channelNotes(rig.rack().pattern(rig.rack().selectedPattern), 1);
     edited.add(channelRootPitch + 5, 2.0, 1.0);
-    require(setNotes(rig.rack().selectedPattern, 1, edited, "gesture-1").changed && rig.rack().isNoteChannel(0, 1) && rack::channelNotes(rig.rack().pattern(0), 1).count == edited.count,
+    require(setNotes(rig.rack().selectedPattern, 1, edited, "gesture-1").changed && rig.rack().isNoteChannel(0, 1) && rack::channelNotes(rig.rack().pattern(0), 1).notes.size() == edited.notes.size(),
             "the command stores the channel note sequence");
     edited.add(channelRootPitch + 1, 3.0, 1.0);
-    require(setNotes(rig.rack().selectedPattern, 1, edited, "gesture-1").changed && rack::channelNotes(rig.rack().pattern(0), 1).count == edited.count, "a second change in the same gesture");
+    require(setNotes(rig.rack().selectedPattern, 1, edited, "gesture-1").changed && rack::channelNotes(rig.rack().pattern(0), 1).notes.size() == edited.notes.size(), "a second change in the same gesture");
     require(c.undoLabel() == "Edit channel notes" && c.undo() && !rig.rack().isNoteChannel(0, 1) && !rig.step(1, 2).on && !rig.step(1, 3).on, "one gesture is one undo step");
     const auto unchanged = setNotes(rig.rack().selectedPattern, 1, rack::channelNotes(rig.rack().pattern(rig.rack().selectedPattern), 1));
     require(unchanged.ok && !unchanged.changed && c.canRedo(), "unchanged notes are accepted without losing redo");

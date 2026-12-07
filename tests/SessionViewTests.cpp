@@ -41,8 +41,7 @@ static void clickButton(juce::Button& button) { button.triggerClick(); pump(); }
 
 static PianoRollPattern oneNote() {
     PianoRollPattern p;
-    p.notes[0] = PianoRollNote{1, 60, 0.0, 1.0, 0.8f, 1.0f};
-    p.count = 1;
+    p.notes.push_back(PianoRollNote{1, 60, 0.0, 1.0, 0.8f, 1.0f});
     return p;
 }
 
@@ -1525,7 +1524,7 @@ static void clearClipCommandButton() {
     clickButton(*clear);
     require(!c.document().cellClip(0, 0) && c.undoLabel() == "Clear clip" && refreshed == 1 && !clear->isEnabled(),
         "real clear control commits the command and only notifies its host to refresh");
-    require(c.undo() && !c.canUndo() && c.document().clip(0, 0).notes().count == 1,
+    require(c.undo() && !c.canUndo() && c.document().clip(0, 0).notes().notes.size() == 1,
         "button clear has exactly one undo step");
     rig.view.refreshSelectedClip();
     rig.engine.recording.phase.store(RecordControls::countIn); clickButton(*clear);

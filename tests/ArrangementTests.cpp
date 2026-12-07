@@ -202,12 +202,12 @@ int main() {
     static_assert(sizeof(alien::ArrangementPlayback) < 64 * 1024, "a song snapshot holds pointers, not notes");
     {
         alien::SharedPianoRoll none;
-        check(none.shared() == nullptr && none->count == 0 && none->valid() && &none.get() == &alien::emptyPianoRoll(),
+        check(none.shared() == nullptr && none->notes.size() == 0 && none->valid() && &none.get() == &alien::emptyPianoRoll(),
               "an empty shared clip reads as the one empty pattern");
         alien::PianoRollPattern p; p.add(60, 0, 1);
         alien::SharedPianoRoll one; one = p;
         const alien::SharedPianoRoll copy = one;
-        check(one->count == 1 && copy.shared() == one.shared(), "assigning a pattern stores it once; copies share it");
+        check(one->notes.size() == 1 && copy.shared() == one.shared(), "assigning a pattern stores it once; copies share it");
     }
     alien::timeline::Timeline a; a.setLengthBars(3);
     check(a.placeBars(0,0,0,1),"add region");

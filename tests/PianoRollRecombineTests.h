@@ -15,7 +15,7 @@ static void recombineTests() {
             const auto* x = pattern.find(id); const auto* y = edited.find(id);
             if (!y || x->startStep != y->startStep || x->lengthSteps != y->lengthSteps || x->probability != y->probability) return false;
         }
-        return edited.find(other)->pitch == 50 && edited.find(other)->velocity == pattern.find(other)->velocity && edited.count == pattern.count;
+        return edited.find(other)->pitch == 50 && edited.find(other)->velocity == pattern.find(other)->velocity && edited.notes.size() == pattern.notes.size();
     };
     auto rotated = pattern;
     RecombineSettings rotate{RecombineMode::rotatePitches, 1, 1};

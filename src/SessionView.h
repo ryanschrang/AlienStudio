@@ -936,7 +936,7 @@ public:
                 if (button->getButtonText() != text) button->setButtonText(text);
 
                 SessionClipButton::Visual visual;
-                const auto noteCount = static_cast<int>(clip.notes().count);
+                const auto noteCount = static_cast<int>(clip.notes().notes.size());
                 visual.kind = clip.hasAudio() ? SessionClipButton::Kind::audio
                     : clip.audioOffline() ? SessionClipButton::Kind::offline
                     : clip.rackClip != 0 ? SessionClipButton::Kind::rack

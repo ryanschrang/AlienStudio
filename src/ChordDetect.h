@@ -113,14 +113,14 @@ inline std::optional<Guess> detect(const std::vector<TimedNote>& notes, std::int
 // offset and every note is cut at the region's edges. Empty when there would be more than maxNotes.
 inline std::vector<TimedNote> regionNotes(const timeline::Region& region, const PianoRollPattern& pattern) {
     std::vector<TimedNote> out;
-    if (pattern.count == 0 || region.length <= 0 || pattern.loopSteps < 1) return out;
+    if (pattern.notes.size() == 0 || region.length <= 0 || pattern.loopSteps < 1) return out;
     const std::int64_t loop = static_cast<std::int64_t>(pattern.loopSteps) * timeline::ticksPerStep;
     const std::int64_t offset = std::max<std::int64_t>(0, region.offset);
     const std::int64_t firstCycle = offset / loop, lastCycle = (offset + region.length - 1) / loop;
-    if (static_cast<double>(lastCycle - firstCycle + 1) * static_cast<double>(pattern.count) > static_cast<double>(maxNotes)) return out;
+    if (static_cast<double>(lastCycle - firstCycle + 1) * static_cast<double>(pattern.notes.size()) > static_cast<double>(maxNotes)) return out;
     for (std::int64_t cycle = firstCycle; cycle <= lastCycle; ++cycle) {
         const std::int64_t cycleStart = region.start + cycle * loop - offset;
-        for (std::size_t i = 0; i < pattern.count; ++i) {
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i) {
             const auto& n = pattern.notes[i];
             const std::int64_t a = cycleStart + std::llround(n.startStep * timeline::ticksPerStep);
             const std::int64_t b = a + std::llround(n.lengthSteps * timeline::ticksPerStep);

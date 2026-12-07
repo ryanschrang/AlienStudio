@@ -485,7 +485,7 @@ private:
             if (sequence) {
                 if (!snap.audible(c)) continue;
                 const auto token = p->noteRevisions[static_cast<std::size_t>(c)];
-                for (std::size_t n = 0; n < sequence->count; ++n) {
+                for (std::size_t n = 0; n < sequence->notes.size(); ++n) {
                     const auto& note = sequence->notes[n];
                     if (note.startStep < step || note.startStep >= step + 1) continue;
                     if (note.probability < 1.0f && static_cast<double>(nextRandom(instance)) / 4294967296.0 >= note.probability) continue;
@@ -559,7 +559,7 @@ private:
                 current = p && p->noteRevisions[static_cast<std::size_t>(due.channel)] == due.sequence;
                 if (current && due.noteIndex >= 0) {
                     const auto& sequence = p->notes[static_cast<std::size_t>(due.channel)];
-                    if (sequence && static_cast<std::size_t>(due.noteIndex) < sequence->count) {
+                    if (sequence && static_cast<std::size_t>(due.noteIndex) < sequence->notes.size()) {
                         const auto& note = sequence->notes[static_cast<std::size_t>(due.noteIndex)];
                         expression = &note.expression; length = noteSamples(note);
                     }

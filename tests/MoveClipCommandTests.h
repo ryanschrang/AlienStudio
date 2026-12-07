@@ -56,10 +56,10 @@ static void moveClipCommandChecks() {
     require(commands.execute(cmd::MoveClip{1,0,1,1}).changed && engine->playing.load() && engine->requestedPianoRollClip[1].load() == 2
         && !engine->pianoRollLaunches[1].consume(launch), "moving active source preserves another scene's queued request");
     engine->requestedPianoRollClip[1].store(1);
-    require(commands.execute(cmd::MoveClip{1,1,1,2}).changed && engine->pianoRollLaunches[1].consume(launch) && launch.pattern.count == 0,
+    require(commands.execute(cmd::MoveClip{1,1,1,2}).changed && engine->pianoRollLaunches[1].consume(launch) && launch.pattern.notes.size() == 0,
         "moving requested source publishes silence instead of leaving its old content");
     engine->requestedPianoRollClip[1].store(3);
-    require(commands.execute(cmd::MoveClip{1,2,1,3}).changed && engine->pianoRollLaunches[1].consume(launch) && launch.pattern.count == 1,
+    require(commands.execute(cmd::MoveClip{1,2,1,3}).changed && engine->pianoRollLaunches[1].consume(launch) && launch.pattern.notes.size() == 1,
         "already-queued destination receives moved content without being auto-launched elsewhere");
     juce::String error; const cmd::Command move = cmd::MoveClip{1,3,0,2}; const auto parsed = cmd::parse(cmd::name(move),cmd::arguments(move),error);
     require(parsed && cmd::name(*parsed) == "MoveClip" && juce::JSON::toString(cmd::arguments(*parsed)) == juce::JSON::toString(cmd::arguments(move)), "move arguments round trip");

@@ -14,7 +14,7 @@ int main() {
     settings.lengthSteps = 3.5;
     settings.velocity = 64.0f / 127.0f;
     auto result = stampChord(pattern, 4.25, settings);
-    require(result.changed() && result.selection.count == 3 && pattern.count == 3,
+    require(result.changed() && result.selection.count == 3 && pattern.notes.size() == 3,
             "major triad stamps transactionally and selects its notes");
     require(pattern.notes[0].pitch == 60 && pattern.notes[1].pitch == 64 && pattern.notes[2].pitch == 67,
             "major stamp uses root, third and fifth");

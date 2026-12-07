@@ -28,12 +28,12 @@ static void progressionEditorChecks(const juce::File& preview = {}) {
     int edits = 0;
     editor.onChange = [&] { ++edits; };
     clickButton(*apply);
-    require(editor.getPattern().count == 12 && edits == 1 && !editor.isProcessingPanelOpen(),
+    require(editor.getPattern().notes.size() == 12 && edits == 1 && !editor.isProcessingPanelOpen(),
             "apply publishes one edit containing all chords");
     editor.undo();
-    require(editor.getPattern().count == 0, "one undo removes the entire progression");
+    require(editor.getPattern().notes.size() == 0, "one undo removes the entire progression");
     editor.redo();
-    require(editor.getPattern().count == 12, "one redo restores all chords");
+    require(editor.getPattern().notes.size() == 12, "one redo restores all chords");
     tools->setSelectedId(11, juce::sendNotificationSync);
     clickButton(*open);
     auto* tonic = dynamic_cast<juce::Slider*>(find("Progression tonic MIDI note"));
@@ -56,13 +56,13 @@ static void progressionEditorChecks(const juce::File& preview = {}) {
     scale->setSelectedId(3, juce::sendNotificationSync);
     tonic->setValue(48, juce::sendNotificationSync);
     clickButton(*apply);
-    require(editor.isProcessingPanelOpen() && editor.getPattern().count == 0,
+    require(editor.isProcessingPanelOpen() && editor.getPattern().notes.size() == 0,
             "undefined project scale refuses without falling back");
     editor.setProjectScaleContext({true, 2, alien::ScaleType::dorian}, 1);
     clickButton(*apply);
-    require(editor.getPattern().count == 12 && editor.getPattern().notes[0].pitch == 50 &&
+    require(editor.getPattern().notes.size() == 12 && editor.getPattern().notes[0].pitch == 50 &&
             editor.getPattern().notes[1].pitch == 53 && !editor.isProcessingPanelOpen(),
             "Apply reads the current project root and mode");
     editor.undo();
-    require(editor.getPattern().count == 0, "project scale progression is one undo step");
+    require(editor.getPattern().notes.size() == 0, "project scale progression is one undo step");
 }

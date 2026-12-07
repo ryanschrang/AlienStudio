@@ -123,23 +123,23 @@ static void editorTests() {
     editor.mouseDown(mouse(editor, ghostPoint.translated(-30.0f, -8.0f), shiftLeft));
     editor.mouseDrag(mouse(editor, ghostPoint.translated(40.0f, 8.0f), shiftLeft));
     editor.mouseUp(mouse(editor, ghostPoint.translated(40.0f, 8.0f), shiftLeft));
-    require(editor.getSelectedIds().empty() && editor.getPattern().count == 1, "a marquee over ghosts selects nothing");
+    require(editor.getSelectedIds().empty() && editor.getPattern().notes.size() == 1, "a marquee over ghosts selects nothing");
     const std::array everything { ownId };
     editor.setSelection(everything);
     require(editor.getSelectedIds().size() == 1 && editor.getSelectedIds()[0] == ownId, "only the open clip's notes can be selected");
     editor.setSelection({});
     editor.mouseDown(mouse(editor, ghostPoint, juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier)));
     editor.mouseUp(mouse(editor, ghostPoint, juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier)));
-    require(editor.getPattern().count == 1 && changes == 0 && commits == 0, "right-clicking a ghost erases nothing");
+    require(editor.getPattern().notes.size() == 1 && changes == 0 && commits == 0, "right-clicking a ghost erases nothing");
     // A left click on a ghost is a click on empty grid: it draws a new note of the edited clip.
     editor.mouseDown(mouse(editor, ghostPoint, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
     editor.mouseUp(mouse(editor, ghostPoint, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
-    require(editor.getPattern().count == 2 && editor.getSelectedIds().size() == 1
+    require(editor.getPattern().notes.size() == 2 && editor.getSelectedIds().size() == 1
             && editor.getPattern().find(editor.getSelectedIds()[0])->pitch == 64 && commits == 1
             && editor.ghostNoteCount() == 1 && editor.getGhostClips()[0].pattern == clips[0].pattern
-            && clips[0].pattern->count == 1, "clicking a ghost edits only the open clip; the ghost clip is untouched");
+            && clips[0].pattern->notes.size() == 1, "clicking a ghost edits only the open clip; the ghost clip is untouched");
     editor.undo();
-    require(editor.getPattern().count == 1 && editor.ghostNoteCount() == 1, "undo leaves ghosts in place");
+    require(editor.getPattern().notes.size() == 1 && editor.ghostNoteCount() == 1, "undo leaves ghosts in place");
 
     // Ghosts follow the editor's loop, and loading a pattern keeps the owner's ghosts.
     PianoRollPattern shortLoop;

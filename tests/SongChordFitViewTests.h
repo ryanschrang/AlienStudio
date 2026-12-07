@@ -30,7 +30,7 @@ static void chordFitViewChecks() {
     const auto pitchesAt = [&](double step) {
         std::vector<int> pitches;
         const auto notes = notesOf(region);
-        for (std::size_t i = 0; i < notes.count; ++i) if (notes.notes[i].startStep == step) pitches.push_back(notes.notes[i].pitch);
+        for (std::size_t i = 0; i < notes.notes.size(); ++i) if (notes.notes[i].startStep == step) pitches.push_back(notes.notes[i].pitch);
         std::sort(pitches.begin(), pitches.end());
         return pitches;
     };
@@ -51,7 +51,7 @@ static void chordFitViewChecks() {
     require(pitchesAt(32) == std::vector<int>{61}, "a note with no chord above it keeps its pitch");
     {
         const auto notes = notesOf(region);
-        for (std::size_t i = 0; i < notes.count; ++i)
+        for (std::size_t i = 0; i < notes.notes.size(); ++i)
             if (notes.notes[i].pitch == 60) require(notes.notes[i].lengthSteps == 8, "the joined note keeps the longer length");
     }
     require(!rig.messages.empty() && rig.messages.back() == "Fitted 4 notes to the chord track; 1 note landed on another and joined it.", "the status says what moved");

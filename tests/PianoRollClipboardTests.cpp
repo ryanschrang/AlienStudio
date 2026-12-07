@@ -33,10 +33,10 @@ static void copyPasteTests() {
         && samePianoRollPattern(source, original), "copy snapshots selected data without editing source");
 
     const auto pasted = clipboard.paste(source, 12.5);
-    require(pasted.changed() && source.valid() && source.count == 7 && pasted.selection.count == 3
+    require(pasted.changed() && source.valid() && source.notes.size() == 7 && pasted.selection.count == 3
         && pasted.startStep == 12.5 && pasted.endStep == 16.125,
         "paste returns only fresh pasted IDs and placed block bounds");
-    for (std::size_t i = 0; i < original.count; ++i)
+    for (std::size_t i = 0; i < original.notes.size(); ++i)
         require(sameNote(source.notes[i], original.notes[i]), "paste preserves all existing notes");
     const auto* a = source.find(pasted.selection.ids[0]);
     const auto* b = source.find(pasted.selection.ids[1]);
@@ -49,18 +49,18 @@ static void copyPasteTests() {
     require(!pasted.selection.contains(first) && !pasted.selection.contains(other),
             "source notes are not selected by paste");
     const auto again = clipboard.paste(source, 12.5);
-    require(again.changed() && source.count == 10 && source.valid(), "one snapshot can be pasted repeatedly");
+    require(again.changed() && source.notes.size() == 10 && source.valid(), "one snapshot can be pasted repeatedly");
     for (std::size_t i = 0; i < again.selection.count; ++i)
         require(!pasted.selection.contains(again.selection.ids[i]), "repeated paste always allocates new stable IDs");
 
     // Deletion and editing of the originals cannot change already copied data.
     source.clear();
     const auto afterDelete = clipboard.paste(source, 0);
-    require(afterDelete.changed() && source.count == 3 && source.notes[0].startStep == 0
+    require(afterDelete.changed() && source.notes.size() == 3 && source.notes[0].startStep == 0
         && source.notes[2].startStep == 3.375 && source.notes[2].pitch == 64,
         "clipboard remains usable after all source notes are deleted");
     PianoRollPattern empty;
-    require(clipboard.paste(empty, 32).changed() && empty.valid() && empty.count == 3,
+    require(clipboard.paste(empty, 32).changed() && empty.valid() && empty.notes.size() == 3,
             "copied notes can be pasted into a separate empty clip");
     clipboard.clear();
     require(clipboard.empty() && clipboard.size() == 0 && clipboard.lengthSteps() == 0,
@@ -138,7 +138,7 @@ static void failureTests() {
     none.ids[1] = none.ids[0]; none.count = 2;
     require(clipboard.copy(source, none).status == ClipboardStatus::invalidInput && clipboard.size() == 2,
             "malformed selection cannot replace copied material");
-    auto malformed = source; malformed.count = malformed.maxNotes + 1;
+    auto malformed = source; malformed.notes.resize(malformed.maxNotes + 1);
     require(clipboard.copy(malformed, selected).status == ClipboardStatus::invalidInput
         && clipboard.paste(malformed, 0).status == ClipboardStatus::invalidInput && clipboard.size() == 2,
         "invalid clip models are rejected safely");
@@ -153,14 +153,14 @@ static void duplicateTests() {
     const auto original = pattern;
     const auto duplicated = duplicatePianoRollSelection(pattern, selected, 1);
     require(duplicated.changed() && duplicated.startStep == 5 && duplicated.endStep == 8.625
-        && duplicated.selection.count == 2 && pattern.count == 5 && pattern.valid(),
+        && duplicated.selection.count == 2 && pattern.notes.size() == 5 && pattern.valid(),
         "duplicate begins on the first snap boundary at or after latest selected end");
     require(pattern.find(duplicated.selection.ids[0])->startStep == 5
         && pattern.find(duplicated.selection.ids[0])->lengthSteps == 2.25
         && pattern.find(duplicated.selection.ids[1])->startStep == 8.375
         && pattern.find(duplicated.selection.ids[1])->lengthSteps == .25,
         "duplicate preserves fractional relative offsets and durations");
-    for (std::size_t i = 0; i < original.count; ++i)
+    for (std::size_t i = 0; i < original.notes.size(); ++i)
         require(sameNote(pattern.notes[i], original.notes[i]), "duplicate preserves originals and unselected notes");
     require(!duplicated.selection.contains(a) && !duplicated.selection.contains(b)
         && !duplicated.selection.contains(other), "duplicate selects only fresh notes");
@@ -186,7 +186,7 @@ static void duplicateTests() {
     selected.clear(); selected.add(b);
     require(duplicatePianoRollSelection(independent, selected, 1).changed(), "duplicate operation succeeds independently");
     PianoRollPattern pasted;
-    require(saved.paste(pasted, 0).changed() && pasted.count == 1 && pasted.notes[0].pitch == 60,
+    require(saved.paste(pasted, 0).changed() && pasted.notes.size() == 1 && pasted.notes[0].pitch == 60,
             "duplicate does not replace previously copied material");
 }
 
@@ -227,7 +227,7 @@ static void expressionClipboardTests() {
     PianoRollSelection selected; selected.add(shaped);
     PianoRollClipboard clipboard; clipboard.copy(source, selected);
     const auto pasted = clipboard.paste(source, 8);
-    require(pasted.changed() && source.count == 2 && source.valid(), "the note is pasted");
+    require(pasted.changed() && source.notes.size() == 2 && source.valid(), "the note is pasted");
     require(source.find(pasted.selection.ids[0])->expression == e, "the pasted note keeps the shape");
 }
 

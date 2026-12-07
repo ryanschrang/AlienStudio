@@ -149,7 +149,7 @@ static void insertIntoClip() {
     pattern.add(72, 1.0, 1.0, 0.8f);
     const auto growth = loopGrowth(phrase);
     const auto result = insertNotes(pattern, phrase.notes, 0.0, &growth);
-    check(result.added == 9 && pattern.count == 10 && pattern.loopSteps == 80, "the clip grows to hold the capture and keeps its notes");
+    check(result.added == 9 && pattern.notes.size() == 10 && pattern.loopSteps == 80, "the clip grows to hold the capture and keeps its notes");
     const auto text = describe(phrase, result);
     check(text.find("Captured 9 notes played at 120 BPM") == 0 && text.find("from 4 bars to 5 bars") != std::string::npos, "the status says what happened");
 

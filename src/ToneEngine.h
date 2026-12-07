@@ -674,18 +674,18 @@ private:
             repeatFreeBeat = playNow ? 0.0 : to;
         }
         for (std::size_t track = 0; track < blockTracks; ++track) {
-            auto& requestedClip = *launchScratch;
-            if (modeNow != 2 && pianoRollLaunches.ready(track).consume(requestedClip)
-                && !(requestedClip.keepPlaying && requestedClip.audio != nullptr && !audioPlayers[track].hasPending()
-                     && audioPlayers[track].playingClip() == requestedClip.audio)) {   // T2-05: an overdub plays on
+            const alien::SessionClipLaunch* launch = modeNow != 2 ? pianoRollLaunches.ready(track).consume() : nullptr;
+            if (launch != nullptr
+                && !(launch->keepPlaying && launch->audio != nullptr && !audioPlayers[track].hasPending()
+                     && audioPlayers[track].playingClip() == launch->audio)) {   // T2-05: an overdub plays on
                 const int quantization = synchronizedScenePending
                     ? synchronizedSceneQuantizationSteps : launchQuantizationSteps.load();
-                const int clipIndex = requestedClip.clipIndex == -2
-                    ? requestedPianoRollClip[track].load() : requestedClip.clipIndex;
-                rolls[track].queuePattern(requestedClip.pattern, clipIndex,
+                const int clipIndex = launch->clipIndex == -2
+                    ? requestedPianoRollClip[track].load() : launch->clipIndex;
+                rolls[track].queuePattern(launch->pattern, clipIndex,
                     synchronizedScenePending, quantization);
-                audioPlayers[track].queue(requestedClip.audio, quantization);
-                audioLoopPending[track] = requestedClip.audio != nullptr && requestedClip.loop;
+                audioPlayers[track].queue(launch->audio, quantization);
+                audioLoopPending[track] = launch->audio != nullptr && launch->loop;
                 recordedLoopScene[track] = -1;
                 if (synchronizedScenePending)
                     synchronizedSceneTracksQueued |= std::uint64_t{1} << track;
@@ -2342,7 +2342,6 @@ private:
     FixedHeapArray<CrossfadeTail, sessionTracks> tails;   // on the heap: tests keep whole engines on the stack
     const float* const* deviceInputs{};   // this callback's enabled input channels, in order (null offline)
     int deviceInputCount{};
-    std::unique_ptr<alien::SessionClipLaunch> launchScratch = std::make_unique<alien::SessionClipLaunch>();
     std::array<bool, sessionTracks> audioClipMode{};
     double sampleRate{44100.0};
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes

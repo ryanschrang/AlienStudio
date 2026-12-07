@@ -11,7 +11,7 @@ inline juce::String removeAudioRefusal(const ProjectDocument& d, int track, int 
     // setClip clears only this cell when the remaining notes/loop are default
     // empty; otherwise it edits the shared pattern, including linked cells.
     const auto& blank = *emptyPattern();
-    const bool clears = !clip.pattern || (clip.pattern->count == 0 && clip.pattern->loopSteps == blank.loopSteps);
+    const bool clears = !clip.pattern || (clip.pattern->notes.size() == 0 && clip.pattern->loopSteps == blank.loopSteps);
     if (!clears) for (int s = 0; s < d.sceneCount(); ++s) for (int t = 0; t < d.trackCount(); ++t)
         if (d.linkOf(t,s) == d.linkOf(track,scene) && d.tracks[static_cast<std::size_t>(t)].settings.frozen())
             return "Unfreeze linked tracks before changing their shared clip audio.";

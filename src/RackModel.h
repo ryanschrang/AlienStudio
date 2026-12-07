@@ -172,8 +172,8 @@ struct Pattern {
         return own > 0 && own < length ? own : length;
     }
     static bool sameNotes(const PianoRollPattern& a, const PianoRollPattern& b) noexcept {
-        if (a.count != b.count || a.loopSteps != b.loopSteps || a.count > PianoRollPattern::maxNotes) return false;
-        for (std::size_t i = 0; i < a.count; ++i) {
+        if (a.notes.size() != b.notes.size() || a.loopSteps != b.loopSteps || a.notes.size() > PianoRollPattern::maxNotes) return false;
+        for (std::size_t i = 0; i < a.notes.size(); ++i) {
             const auto& x = a.notes[i]; const auto& y = b.notes[i];
             if (x.id != y.id || x.pitch != y.pitch || x.startStep != y.startStep
                 || x.lengthSteps != y.lengthSteps || x.velocity != y.velocity || x.probability != y.probability) return false;
@@ -197,7 +197,7 @@ struct Pattern {
     }
     bool empty() const noexcept {
         for (std::size_t c = 0; c < steps.size(); ++c) {
-            if (notes[c]) { if (notes[c]->count != 0) return false; }
+            if (notes[c]) { if (notes[c]->notes.size() != 0) return false; }
             else for (const auto& s : steps[c]) if (s.on) return false;
         }
         return true;
@@ -511,7 +511,7 @@ struct Project {
         if (!validPattern(index) || !validLength(length) || pattern(index).length == length) return false;
         // Refuse a destructive shortening rather than silently truncating notes.
         for (const auto& sequence : pattern(index).notes) if (sequence)
-            for (std::size_t n = 0; n < sequence->count; ++n)
+            for (std::size_t n = 0; n < sequence->notes.size(); ++n)
                 if (PianoRollPattern::toTicks(sequence->notes[n].startStep) + PianoRollPattern::toTicks(sequence->notes[n].lengthSteps)
                     > length * PianoRollPattern::ticksPerStep) return false;
         edit(index, [&](Pattern& p) {

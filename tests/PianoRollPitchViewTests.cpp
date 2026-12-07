@@ -121,7 +121,7 @@ static void gestures() {
     editor.mouseUp(mouse(editor, cell(23, 10.2f)));
     require(editor.getPattern().find(id)->pitch == 60, "and down to the bottom row");
     editor.undo();
-    require(editor.getPattern().count == 4 && editor.shownPitches() == std::vector<int>({67, 64, 61, 60}), "undo takes back the drawn note");
+    require(editor.getPattern().notes.size() == 4 && editor.shownPitches() == std::vector<int>({67, 64, 61, 60}), "undo takes back the drawn note");
 
     // A note dragged off a pitch nothing else uses leaves that row to fold away when the drag ends.
     editor.mouseDown(mouse(editor, cell(23, 0.5f)));   // the 60

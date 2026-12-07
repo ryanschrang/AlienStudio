@@ -861,7 +861,7 @@ public:
         } else {
             notes = chord_detect::regionNotes(*r, content.notes());
             if (notes.empty()) {
-                say(content.notes().count == 0 ? "This clip has no notes to read chords from."
+                say(content.notes().notes.size() == 0 ? "This clip has no notes to read chords from."
                                                : "This clip repeats too many notes to read; shorten it or detect a part of it.");
                 return false;
             }
@@ -1162,7 +1162,7 @@ public:
             menu.addSeparator();
             for (int s = 0; s < d.sceneCount(); ++s) {
                 const auto& clip = d.clip(row, s);
-                const juce::String what = clip.isAudioClip() ? "audio" : clip.notes().count > 0 ? juce::String(static_cast<int>(clip.notes().count)) + " notes" : "empty";
+                const juce::String what = clip.isAudioClip() ? "audio" : clip.notes().notes.size() > 0 ? juce::String(static_cast<int>(clip.notes().notes.size())) + " notes" : "empty";
                 menu.addItem(placeSceneBase + s, d.scenes[static_cast<std::size_t>(s)].name + ui::utf8("  \xc2\xb7  ") + what, !clip.isEmpty());
             }
         }
@@ -2818,10 +2818,10 @@ private:
             return;
         }
         const auto& notes = clip.notes();
-        if (notes.count == 0) return;
+        if (notes.notes.size() == 0) return;
         const std::int64_t length = static_cast<std::int64_t>(notes.loopSteps) * timeline::ticksPerStep;
         int low = 127, high = 0;
-        for (std::size_t i = 0; i < notes.count; ++i) { low = std::min(low, notes.notes[i].pitch); high = std::max(high, notes.notes[i].pitch); }
+        for (std::size_t i = 0; i < notes.notes.size(); ++i) { low = std::min(low, notes.notes[i].pitch); high = std::max(high, notes.notes[i].pitch); }
         const float noteH = std::clamp(inner.getHeight() / static_cast<float>(high - low + 1), 1.5f, 5.0f);
         const float span = inner.getHeight() - noteH;
         const std::int64_t firstCycle = r.offset / length, lastCycle = (r.offset + r.length - 1) / length;
@@ -2830,7 +2830,7 @@ private:
             const std::int64_t cycleStart = cycle * length - r.offset;
             if (cycle > firstCycle) { g.setColour(ink.withAlpha(0.25f)); g.fillRect(static_cast<float>(x0 + cycleStart * ppt), inner.getY(), 1.0f, inner.getHeight()); }
             g.setColour(ink);
-            for (std::size_t i = 0; i < notes.count; ++i) {
+            for (std::size_t i = 0; i < notes.notes.size(); ++i) {
                 const auto& n = notes.notes[i];
                 std::int64_t a = cycleStart + static_cast<std::int64_t>(std::llround(n.startStep * timeline::ticksPerStep));
                 std::int64_t b = a + static_cast<std::int64_t>(std::llround(n.lengthSteps * timeline::ticksPerStep));

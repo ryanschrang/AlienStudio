@@ -276,7 +276,7 @@ static void projectPeakTests(bool report) {
             c->openProject(song); waitIdle(*c); settle(*engine, *c);
         });
         require(c->document().trackCount() == alien::maxSessionTracks
-                && c->document().clip(0, 0).notes().count == static_cast<std::size_t>(notesPerClip)
+                && c->document().clip(0, 0).notes().notes.size() == static_cast<std::size_t>(notesPerClip)
                 && c->document().clip(alien::maxSessionTracks - 1, 1).isAudioClip(), "the project opens whole");
         if (pass == 1) {
             require(std::llabs((opened.after - opened.before) - firstOpen) < (1 << 20), "opening the same project twice holds the same memory");

@@ -36,11 +36,11 @@ public:
         if (retained.count == 0) return {ClipboardStatus::emptySelection};
 
         int first = std::numeric_limits<int>::max();
-        for (std::size_t i = 0; i < pattern.count; ++i)
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
             if (retained.contains(pattern.notes[i].id))
                 first = std::min(first, pattern.toTicks(pattern.notes[i].startStep));
         PianoRollClipboard replacement;
-        for (std::size_t i = 0; i < pattern.count; ++i) if (retained.contains(pattern.notes[i].id)) {
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i) if (retained.contains(pattern.notes[i].id)) {
             const auto& note = pattern.notes[i];
             const int offset = pattern.toTicks(note.startStep) - first;
             const int length = pattern.toTicks(note.lengthSteps);
@@ -62,7 +62,7 @@ public:
         if (std::abs(insertionStep * pattern.ticksPerStep - insertion) > 1e-7)
             return {ClipboardStatus::invalidInput};
         if (empty()) return {ClipboardStatus::emptyClipboard};
-        if (count > pattern.maxNotes - pattern.count) return {ClipboardStatus::capacityExceeded};
+        if (count > pattern.maxNotes - pattern.notes.size()) return {ClipboardStatus::capacityExceeded};
         if (extentTicks > pattern.loopSteps * pattern.ticksPerStep - insertion)
             return {ClipboardStatus::outOfBounds};
 

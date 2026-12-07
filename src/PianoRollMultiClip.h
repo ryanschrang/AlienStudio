@@ -31,18 +31,18 @@ public:
         std::size_t total = 0;
         for (const auto& source : sources) {
             if (source.pattern == nullptr || !source.pattern->valid() || source.pattern->loopSteps != loop) return false;
-            total += source.pattern->count;
+            total += source.pattern->notes.size();
         }
         if (total > PianoRollPattern::maxNotes) return false;
         auto merged = std::make_shared<PianoRollPattern>();
         merged->loopSteps = loop;
         for (std::size_t s = 0; s < sources.size(); ++s)
-            for (std::size_t i = 0; i < sources[s].pattern->count; ++i) {
+            for (std::size_t i = 0; i < sources[s].pattern->notes.size(); ++i) {
                 auto note = sources[s].pattern->notes[i];
-                const auto id = mergedIdBase + static_cast<std::uint32_t>(merged->count);
+                const auto id = mergedIdBase + static_cast<std::uint32_t>(merged->notes.size());
                 owners.push_back({id, static_cast<int>(s), note.id});
                 note.id = id;
-                merged->notes[merged->count++] = note;
+                merged->notes.push_back(note);
             }
         // Merged notes have ids from mergedIdBase up; a note the editor adds gets a small one (add() counts up from 1),
         // so a new note can never take the id of a note deleted in the same edit and land in that note's clip.
@@ -73,7 +73,7 @@ public:
             parts.push_back(std::move(part));
         }
         auto known = owners;
-        for (std::size_t i = 0; i < edited.count; ++i) {
+        for (std::size_t i = 0; i < edited.notes.size(); ++i) {
             auto note = edited.notes[i];
             auto found = std::find_if(known.begin(), known.end(), [&](const Owner& o) { return o.combined == note.id; });
             if (found == known.end()) {
@@ -95,9 +95,9 @@ public:
                 found = known.end() - 1;
             }
             auto& part = *parts[static_cast<std::size_t>(found->source)];
-            if (part.count == PianoRollPattern::maxNotes) return false;
+            if (part.notes.size() == PianoRollPattern::maxNotes) return false;
             note.id = found->original;
-            part.notes[part.count++] = note;
+            part.notes.push_back(note);
         }
         for (const auto& part : parts) if (!part->valid()) return false;
         std::vector<std::shared_ptr<const PianoRollPattern>> next(parts.begin(),parts.end());

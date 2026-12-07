@@ -5,7 +5,7 @@
 static void shapeMelodyTests() {
     using namespace alien;
     const auto pitchesFrom = [](const PianoRollPattern& p, std::size_t first) {
-        std::vector<int> v; for (std::size_t i = first; i < p.count; ++i) v.push_back(p.notes[i].pitch); return v;
+        std::vector<int> v; for (std::size_t i = first; i < p.notes.size(); ++i) v.push_back(p.notes[i].pitch); return v;
     };
     {   // Rise climbs from the lowest pitch to the top of the range; Fall is its mirror.
         PianoRollPattern rise, fall;
@@ -14,7 +14,7 @@ static void shapeMelodyTests() {
         const auto up = pitchesFrom(rise, 0), down = pitchesFrom(fall, 0);
         require(up.size() == 8 && up.front() == 60 && up.back() == 60 + seedMelodySpan, "Rise spans the lowest to the top pitch");
         require(std::is_sorted(up.begin(), up.end()) && std::vector<int>(up.rbegin(), up.rend()) == down, "Rise climbs and Fall mirrors it");
-        for (std::size_t i = 0; i < rise.count; ++i) {
+        for (std::size_t i = 0; i < rise.notes.size(); ++i) {
             const auto& n = rise.notes[i];
             require(n.startStep == 2.0 * static_cast<double>(i) && std::abs(n.lengthSteps - 1.9) < 1e-9, "a note every two cells, running to the next less a gap");
         }
@@ -36,23 +36,23 @@ static void shapeMelodyTests() {
     {   // The last note stops at the end of the steps; existing notes are kept; one note is the lowest.
         PianoRollPattern p; const auto keep = p.add(40, 3, 1);
         const auto result = insertShapeMelody(p, 4, {5, 4, 60, ShapeContour::rise});
-        require(result.changed() && p.count == 3 && result.selection.count == 2 && !result.selection.contains(keep), "the new notes are selected; existing ones kept");
+        require(result.changed() && p.notes.size() == 3 && result.selection.count == 2 && !result.selection.contains(keep), "the new notes are selected; existing ones kept");
         require(p.notes[1].startStep == 4 && p.notes[2].startStep == 8 && std::abs(p.notes[2].lengthSteps - 0.9) < 1e-9, "the last note ends with the steps");
         PianoRollPattern one; insertShapeMelody(one, 0, {1, 1, 64, ShapeContour::fall});
-        require(one.count == 1 && one.notes[0].pitch == 64 + seedMelodySpan, "a single note sits at the contour's start");
+        require(one.notes.size() == 1 && one.notes[0].pitch == 64 + seedMelodySpan, "a single note sits at the contour's start");
     }
     {   // Project scale and Song chord tones.
         ProjectMusicalScale scale; scale.defined = true; scale.rootPitchClass = 2; scale.type = ScaleType::dorian;
         const auto classes = seedMelodyScaleClasses(scale);
         PianoRollPattern p;
         require(insertShapeMelody(p, 0, {32, 1, 48, ShapeContour::wave, SeedMelodyPitches::projectScale}, scale).changed(), "a scale melody generates");
-        for (std::size_t i = 0; i < p.count; ++i) require(((classes >> (p.notes[i].pitch % 12)) & 1u) != 0, "every pitch is in the project scale");
+        for (std::size_t i = 0; i < p.notes.size(); ++i) require(((classes >> (p.notes[i].pitch % 12)) & 1u) != 0, "every pitch is in the project scale");
         std::vector<std::uint16_t> chords(64, 0);
         for (int s = 0; s < 8; ++s) chords[static_cast<std::size_t>(s)] = (1u << 0) | (1u << 4) | (1u << 7);   // C major
         for (int s = 8; s < 16; ++s) chords[static_cast<std::size_t>(s)] = (1u << 9) | (1u << 0) | (1u << 4);  // A minor
         PianoRollPattern c;
         require(insertShapeMelody(c, 0, {16, 1, 55, ShapeContour::rise, SeedMelodyPitches::songChords}, {}, &chords).changed(), "a chord melody generates");
-        for (std::size_t i = 0; i < c.count; ++i)
+        for (std::size_t i = 0; i < c.notes.size(); ++i)
             require(((chords[static_cast<std::size_t>(c.notes[i].startStep)] >> (c.notes[i].pitch % 12)) & 1u) != 0, "every pitch is a tone of its Song chord");
     }
     {   // Refusals change nothing.

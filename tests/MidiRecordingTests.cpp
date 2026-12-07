@@ -217,23 +217,23 @@ void assemblerTests() {
         a.consume(on(64, 0, 960)); a.consume(off(64, 0, 1440));
         bool truncated = true;
         auto overdub = a.mergeInto(base, false, truncated);
-        require(!truncated && overdub.count == 3 && overdub.valid() && overdub.find(base.notes[0].id) != nullptr,
+        require(!truncated && overdub.notes.size() == 3 && overdub.valid() && overdub.find(base.notes[0].id) != nullptr,
             "overdub keeps the old notes and adds the new ones");
         require(closeTo(overdub.notes[2].startStep, 4.0, 1e-9) && closeTo(overdub.notes[2].lengthSteps, 2.0, 1e-9), "recorded notes land on the right steps");
         auto replaced = a.mergeInto(base, true, truncated);
-        require(replaced.count == 1 && replaced.valid() && replaced.notes[0].pitch == 64 && replaced.loopSteps == base.loopSteps,
+        require(replaced.notes.size() == 1 && replaced.valid() && replaced.notes[0].pitch == 64 && replaced.loopSteps == base.loopSteps,
             "replace keeps only the new notes and the clip's loop length");
         PianoRollPattern full;
         for (int i = 0; i < 1024; ++i) full.add(60 + i % 12, i % 64, 0.5);
-        require(full.count == 1024, "fixture: a full clip");
+        require(full.notes.size() == 1024, "fixture: a full clip");
         auto limited = a.mergeInto(full, false, truncated);
-        require(truncated && limited.count == 1024 && limited.valid(), "notes that do not fit are left out and the take says so");
+        require(truncated && limited.notes.size() == 1024 && limited.valid(), "notes that do not fit are left out and the take says so");
         PianoRollPattern shortLoop;
         shortLoop.setLoopSteps(8);
         Assembler longer(128);
         longer.consume(on(60, 0, 100 * PianoRollPattern::ticksPerStep)); longer.consume(off(60, 0, 101 * PianoRollPattern::ticksPerStep));
         auto skipped = longer.mergeInto(shortLoop, false, truncated);
-        require(skipped.count == 0 && skipped.valid(), "a note beyond a shorter clip's loop is skipped, never invalid");
+        require(skipped.notes.size() == 0 && skipped.valid(), "a note beyond a shorter clip's loop is skipped, never invalid");
     }
     std::cout << "PASS: take assembly, overdub and replace merging\n";
 }
@@ -860,10 +860,10 @@ struct ControllerRig {
     }
     const PianoRollNote* find(int pitch, int track = 0, int scene = 0) const {
         const auto& p = controller.document().clip(track, scene).notes();
-        for (std::size_t i = 0; i < p.count; ++i) if (p.notes[i].pitch == pitch) return &p.notes[i];
+        for (std::size_t i = 0; i < p.notes.size(); ++i) if (p.notes[i].pitch == pitch) return &p.notes[i];
         return nullptr;
     }
-    int count(int track = 0, int scene = 0) const { return static_cast<int>(controller.document().clip(track, scene).notes().count); }
+    int count(int track = 0, int scene = 0) const { return static_cast<int>(controller.document().clip(track, scene).notes().notes.size()); }
 };
 
 PianoRollPattern twoNotes() {
@@ -1256,7 +1256,7 @@ void loopRecordingTests() {
     {
         ControllerRig rig;
         auto& c = rig.controller;
-        require(c.document().clip(0, 0).notes().count == 0 && c.document().clip(0, 0).notes().loopSteps == 64, "an empty four-bar clip");
+        require(c.document().clip(0, 0).notes().notes.size() == 0 && c.document().clip(0, 0).notes().loopSteps == 64, "an empty four-bar clip");
         c.setLoopRecordBars(3);
         require(c.loopRecordLength() == 0, "only the offered lengths are taken");
         c.setLoopRecordBars(1);
@@ -1390,7 +1390,7 @@ void noteRepeatTests() {
         const auto& p = c.document().clip(0, 0).notes();
         int count = 0;
         double last = -1.0;
-        for (std::size_t i = 0; i < p.count; ++i) if (p.notes[i].pitch == 61) { ++count; require(p.notes[i].lengthSteps > 0.0, "every repeat has a length"); last = std::max(last, p.notes[i].startStep); }
+        for (std::size_t i = 0; i < p.notes.size(); ++i) if (p.notes[i].pitch == 61) { ++count; require(p.notes[i].lengthSteps > 0.0, "every repeat has a length"); last = std::max(last, p.notes[i].startStep); }
         if (rate == 0) require(count == 1, "without repeat a held key is one note");
         else {
             if (count < 7 || count > 9) std::cout << "repeats recorded: " << count << std::endl;
@@ -1496,7 +1496,7 @@ void arpeggiatorTests() {
         c.stopRecording(); rig.render(512);
         const auto& p = c.document().clip(0, 0).notes();
         std::vector<std::pair<double, int>> played;
-        for (std::size_t i = 0; i < p.count; ++i) {
+        for (std::size_t i = 0; i < p.notes.size(); ++i) {
             require(p.notes[i].lengthSteps > 0.0 && p.notes[i].lengthSteps <= 0.75, "every arpeggio note is short");
             played.emplace_back(p.notes[i].startStep, p.notes[i].pitch);
         }
@@ -1547,7 +1547,7 @@ void expressionRecordingTests() {
         bool truncated = false;
         const auto merged = a.mergeInto(base, false, truncated);
         bool stored = false;
-        for (std::size_t i = 0; i < merged.count; ++i)
+        for (std::size_t i = 0; i < merged.notes.size(); ++i)
             if (merged.notes[i].pitch == 60) stored = merged.notes[i].expression == e;
         require(stored && merged.valid() && !truncated, "the merged clip keeps the shape");
         a.reset(4);

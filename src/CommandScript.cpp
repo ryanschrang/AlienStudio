@@ -87,8 +87,8 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetRackChannelPlugin>(&command)) { object->setProperty("channel", c->channel); object->setProperty("description", c->description); object->setProperty("name", c->name); return result; }
     if (const auto* c = std::get_if<PasteRackSteps>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<SetRackChannelNotes>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("channel", c->channel); return result; }
-    if (const auto* c = std::get_if<SetClipNotes>(&command)) { object->setProperty("track", c->track); object->setProperty("scene", c->scene); object->setProperty("notes", c->notes != nullptr ? static_cast<int>(c->notes->count) : 0); return result; }
-    if (const auto* c = std::get_if<SetPlacementClipNotes>(&command)) { object->setProperty("placement", static_cast<juce::int64>(c->placement)); object->setProperty("notes", c->notes != nullptr ? static_cast<int>(c->notes->count) : 0); return result; }
+    if (const auto* c = std::get_if<SetClipNotes>(&command)) { object->setProperty("track", c->track); object->setProperty("scene", c->scene); object->setProperty("notes", c->notes != nullptr ? static_cast<int>(c->notes->notes.size()) : 0); return result; }
+    if (const auto* c = std::get_if<SetPlacementClipNotes>(&command)) { object->setProperty("placement", static_cast<juce::int64>(c->placement)); object->setProperty("notes", c->notes != nullptr ? static_cast<int>(c->notes->notes.size()) : 0); return result; }
     if (const auto* c = std::get_if<SliceRackChannel>(&command)) {
         object->setProperty("channel", c->channel);
         juce::Array<juce::var> bounds;

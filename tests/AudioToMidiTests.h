@@ -83,10 +83,10 @@ static void audioToMidiChecks() {
     {   // At 120 BPM a second is 8 steps; the clip is the whole bars it needs.
         bool truncated = true;
         const auto pattern = a2m::toPattern({{0.0, 0.5, 69, 0.8f}, {1.25, 0.5, 64, 0.6f}}, 120.0, truncated);
-        require(!truncated && pattern.loopSteps == 16 && pattern.count == 2 && pattern.notes[0].startStep == 0.0 && pattern.notes[0].lengthSteps == 4.0
+        require(!truncated && pattern.loopSteps == 16 && pattern.notes.size() == 2 && pattern.notes[0].startStep == 0.0 && pattern.notes[0].lengthSteps == 4.0
                 && pattern.notes[1].startStep == 10.0, "notes land on steps at the project tempo, in a one-bar clip");
         const auto longOne = a2m::toPattern({{0.0, 0.5, 69, 0.8f}, {40.0, 0.5, 64, 0.8f}}, 120.0, truncated);
-        require(truncated && longOne.loopSteps == 256 && longOne.count == 1, "past 16 bars notes are left out, and it says so");
+        require(truncated && longOne.loopSteps == 256 && longOne.notes.size() == 1, "past 16 bars notes are left out, and it says so");
     }
 
     // Drums: two kicks, two snares, and the six hi-hats not hidden under a snare's noise, each within 15 ms.
@@ -139,7 +139,7 @@ static void audioToMidiChecks() {
     const auto made = cmd::audioToMidi(c, 0, 0);
     const auto& d = c.document();
     require(made.result.ok && made.result.changed && made.scene == 2 && made.notes == 3 && c.undoLabel() == "Audio to MIDI", "the melody goes to the next empty cell, as one Undo step");
-    require(d.clip(0, 2).notes().count == 3 && d.clip(0, 2).notes().loopSteps == 16 && d.clip(0, 0).audio == clip, "a one-bar MIDI clip; the audio stays");
+    require(d.clip(0, 2).notes().notes.size() == 3 && d.clip(0, 2).notes().loopSteps == 16 && d.clip(0, 0).audio == clip, "a one-bar MIDI clip; the audio stays");
     require(c.undo() && !d.cellClip(0, 2), "one Undo removes it");
     require(!cmd::audioToMidi(c, 0, 1).result.ok, "a MIDI clip has no audio to read");
     // Chords to MIDI (CONV-01 part 3): the progression as block chords in the next empty cell of its track.
@@ -150,7 +150,7 @@ static void audioToMidiChecks() {
         const auto made = cmd::chordsToMidi(c, 1, 0);
         const auto& p = d.clip(1, made.scene).notes();
         std::vector<int> first, second;
-        for (std::size_t i = 0; i < p.count; ++i) (p.notes[i].startStep < 32.0 ? first : second).push_back(p.notes[i].pitch);
+        for (std::size_t i = 0; i < p.notes.size(); ++i) (p.notes[i].startStep < 32.0 ? first : second).push_back(p.notes[i].pitch);
         std::sort(first.begin(), first.end()); std::sort(second.begin(), second.end());
         require(made.result.ok && made.scene == 1 && c.undoLabel() == "Chords to MIDI" && p.loopSteps == 64 && made.notes == 6,
                 "a four-bar clip of six notes in the next empty cell, as one Undo step");

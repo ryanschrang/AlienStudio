@@ -41,12 +41,12 @@ static void euclideanEditorTests() {
     mode->setSelectedId(2, juce::sendNotificationSync);
     require(alien::command::setProjectScale(c, 1, ScaleType::major, c.document().identityScope), "project key can change while generator panel is open");
     roll.setInsertionStep(4); click(apply);
-    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().count == 4, "generator publishes one edit and one owner commit");
+    require(!roll.isProcessingPanelOpen() && changes == 1 && commits == 1 && roll.getPattern().notes.size() == 4, "generator publishes one edit and one owner commit");
     require(samePianoRollPattern(roll.getPattern(), *c.document().clip(0, 0).pattern), "owner receives exact generated notes");
     require(roll.getPattern().notes[1].pitch == 61 && roll.getPattern().notes[1].startStep == 5
         && roll.getPattern().notes[2].startStep == 8 && roll.getPattern().notes[3].startStep == 11, "Apply uses current project key and rotated cursor positions");
     c.undo(); require(samePianoRollPattern(roll.getPattern(), initial), "one owner Undo restores pre-generator notes");
-    c.redo(); require(roll.getPattern().count == 4, "one owner Redo restores all generated notes");
+    c.redo(); require(roll.getPattern().notes.size() == 4, "one owner Redo restores all generated notes");
     c.undo(); const auto redo = c.redoLabel(); const auto before = roll.getPattern();
     click(open); hits->setValue(0, juce::sendNotificationSync); click(apply);
     require(roll.isProcessingPanelOpen() && samePianoRollPattern(before, roll.getPattern()) && c.redoLabel() == redo && commits == 1, "zero hits keeps settings open and preserves owner redo");
@@ -69,7 +69,7 @@ static void euclideanEditorTests() {
     degree->setSelectedId(3, juce::sendNotificationSync);
     octave->setValue(4, juce::sendNotificationSync);
     click(apply);
-    require(roll.getPattern().count == 4 && roll.getPattern().notes[1].pitch == 66 && commits == 2,
+    require(roll.getPattern().notes.size() == 4 && roll.getPattern().notes[1].pitch == 66 && commits == 2,
             "degree mode generates the third degree of the current project scale");
     c.undo();
     require(samePianoRollPattern(roll.getPattern(), initial), "one Undo removes all scale-degree hits");
@@ -84,7 +84,7 @@ static void euclideanEditorTests() {
     require(emptyTools && emptyOpen && emptyApply, "empty clip exposes generator");
     emptyTools->setSelectedId(12, juce::sendNotificationSync); click(emptyOpen);
     require(emptyApply->isEnabled(), "empty clip needs no note selection to generate"); click(emptyApply);
-    require(empty.getPattern().count == 5, "default generator creates five hits in empty clip");
-    empty.undo(); require(empty.getPattern().count == 0, "one local Undo removes entire rhythm");
-    empty.redo(); require(empty.getPattern().count == 5, "one local Redo restores entire rhythm");
+    require(empty.getPattern().notes.size() == 5, "default generator creates five hits in empty clip");
+    empty.undo(); require(empty.getPattern().notes.size() == 0, "one local Undo removes entire rhythm");
+    empty.redo(); require(empty.getPattern().notes.size() == 5, "one local Redo restores entire rhythm");
 }

@@ -12,7 +12,7 @@ static void stretchTests() {
     require(edited.find(b)->startStep == 5 && edited.find(b)->lengthSteps == 2 && edited.find(c)->startStep == 9
             && edited.find(c)->lengthSteps == 4, "distances from the first start and lengths double at 200%");
     require(edited.find(lone)->startStep == 2 && edited.find(lone)->lengthSteps == 1, "unselected notes are untouched");
-    require(edited.find(a)->pitch == 60 && edited.find(a)->velocity == 0.4f && edited.count == pattern.count, "pitch, velocity and count are kept");
+    require(edited.find(a)->pitch == 60 && edited.find(a)->velocity == 0.4f && edited.notes.size() == pattern.notes.size(), "pitch, velocity and count are kept");
     edited = pattern;
     require(processStretch(edited, selection, {0.5}).changed() && edited.find(b)->startStep == 2 && edited.find(b)->lengthSteps == 0.5
             && edited.find(c)->startStep == 3 && edited.find(c)->lengthSteps == 1, "50% plays the passage at double time");

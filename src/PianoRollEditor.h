@@ -445,7 +445,7 @@ public:
         if (pitch == auditionPitch) return {KeyState::auditioned, juce::Colour(0xff4fe0b6)};
         KeyLight light;
         const bool playing = std::isfinite(playhead) && playhead >= 0 && playhead < pattern.loopSteps;
-        for (std::size_t i = 0; i < pattern.count; ++i) {
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i) {
             const auto& note = pattern.notes[i];
             if (note.pitch != pitch) continue;
             const auto colour = noteColour(note.id);
@@ -468,7 +468,7 @@ public:
         refreshRows();
         if (const auto* note = pattern.find(activeId)) revealPitch(note->pitch);
         statusMessage = view == PitchView::all ? juce::String("Showing all notes")
-            : view == PitchView::used ? (pattern.count == 0 && ghostNoteCount() == 0 ? juce::String("No notes yet: showing all notes")
+            : view == PitchView::used ? (pattern.notes.size() == 0 && ghostNoteCount() == 0 ? juce::String("No notes yet: showing all notes")
                                                                                      : "Showing the " + juce::String(rows.count) + " pitches in use")
             : "Showing " + scaleName() + " notes; notes outside the scale stay visible";
         repaint();
@@ -765,7 +765,7 @@ public:
     // Removes every note as one undoable piano-roll edit (the toolbar Clear button).
     // Session cell deletion reloads the editor through setPattern instead.
     void clearAllNotes() {
-        if (pattern.count == 0) return;
+        if (pattern.notes.size() == 0) return;
         releaseAudition();
         beginEdit();
         pattern.clear();
@@ -1013,9 +1013,9 @@ public:
             }
         }
         forEachGhostNote(ghostClips, pattern.loopSteps, [&](const PianoRollGhostNote& ghost) { paintGhost(g, ghost, a); });
-        for (std::size_t i = 0; i < pattern.count; ++i)
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
             if (!selection.contains(pattern.notes[i].id)) paintNote(g, pattern.notes[i], a, false);
-        for (std::size_t i = 0; i < pattern.count; ++i)
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
             if (selection.contains(pattern.notes[i].id)) paintNote(g, pattern.notes[i], a, true);
         if (drag == Drag::marquee) {
             g.setColour(juce::Colour(0x304ce3cb));
@@ -1039,9 +1039,9 @@ public:
             g.drawHorizontalLine(juce::roundToInt(y), static_cast<float>(a.velocity.getX()),
                                  static_cast<float>(a.velocity.getRight()));
         }
-        for (std::size_t i = 0; i < pattern.count; ++i)
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
             if (!selection.contains(pattern.notes[i].id)) paintLaneNote(g, pattern.notes[i], a, false);
-        for (std::size_t i = 0; i < pattern.count; ++i)
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
             if (selection.contains(pattern.notes[i].id)) paintLaneNote(g, pattern.notes[i], a, true);
 
         const auto cursorX = juce::jlimit(static_cast<float>(a.grid.getX()) + 1.0f,
@@ -1076,7 +1076,7 @@ public:
             + noteName(rows.pitches[static_cast<std::size_t>(firstRow)]) + " - "
             + noteName(rows.pitches[static_cast<std::size_t>(juce::jmin(topRow(), rows.count - 1))])
             + (pitchView == PitchView::used ? juce::String(" (used rows)") : pitchView == PitchView::scale ? " (" + scaleName() + " rows)" : juce::String()) + "  |  "
-            + juce::String(static_cast<int>(pattern.count)) + "/" + juce::String(static_cast<int>(PianoRollPattern::maxNotes)) + " notes";
+            + juce::String(static_cast<int>(pattern.notes.size())) + "/" + juce::String(static_cast<int>(PianoRollPattern::maxNotes)) + " notes";
         status += "  |  " + juce::String(static_cast<int>(selection.count)) + " selected";
         status += "  |  Edit cursor: step " + juce::String(insertionStep + 1.0, 3);
         if (editingClips > 1) status += "  |  editing " + juce::String(editingClips) + " clips";
@@ -1209,7 +1209,7 @@ public:
         if (drag == Drag::marquee) {
             marquee = juce::Rectangle<float>(dragOrigin, e.position).getIntersection(a.grid.toFloat());
             selection = marqueeBase;
-            for (std::size_t i = 0; i < pattern.count; ++i)
+            for (std::size_t i = 0; i < pattern.notes.size(); ++i)
                 if (noteBounds(pattern.notes[i], a).intersects(marquee)) selection.add(pattern.notes[i].id);
             activeId = selection.count != 0 ? selection.ids[0] : 0;
             updateSelection();
@@ -1401,7 +1401,7 @@ private:
         if (!a.grid.toFloat().contains(position)) return 0;
         if (const auto* note = pattern.find(activeId))
             if (noteBounds(*note, a).contains(position)) return activeId;
-        for (auto i = pattern.count; i > 0; --i)
+        for (auto i = pattern.notes.size(); i > 0; --i)
             if (noteBounds(pattern.notes[i - 1], a).contains(position)) return pattern.notes[i - 1].id;
         return 0;
     }
@@ -1415,7 +1415,7 @@ private:
             if (std::abs(velocityX(*note, a) - x) <= radius) return activeId;
         auto distance = radius;
         std::uint32_t found = 0;
-        for (auto i = pattern.count; i > 0; --i) {
+        for (auto i = pattern.notes.size(); i > 0; --i) {
             const auto delta = std::abs(velocityX(pattern.notes[i - 1], a) - x);
             if (delta <= distance) { distance = delta; found = pattern.notes[i - 1].id; }
         }
@@ -1545,8 +1545,8 @@ private:
         if (note != nullptr) velocity.setValue(juce::roundToInt(note->velocity * 127.0f), juce::dontSendNotification);
         probability.setEnabled(note != nullptr);
         if (note != nullptr) probability.setValue(juce::roundToInt(note->probability * 100.0f), juce::dontSendNotification);
-        clearButton.setEnabled(pattern.count != 0);
-        exampleButton.setEnabled(pattern.count == 0);
+        clearButton.setEnabled(pattern.notes.size() != 0);
+        exampleButton.setEnabled(pattern.notes.size() == 0);
         undoButton.setEnabled(canUndo());
         redoButton.setEnabled(canRedo());
         applyButton.setEnabled(tools.getSelectedId() == 5 || tools.getSelectedId() == 6 || tools.getSelectedId() == 11 || tools.getSelectedId() == 12 || tools.getSelectedId() == 13 || tools.getSelectedId() == 17 || selection.count != 0);
@@ -1587,12 +1587,12 @@ private:
         if (note >= 0) repaint();
     }
     void loadExample() {
-        if (pattern.count != 0) return;
+        if (pattern.notes.size() != 0) return;
         beginEdit();
         static constexpr int pitches[] { 60, 64, 67, 64, 62, 65, 69, 65, 64, 67, 71, 67, 62, 65, 67, 60 };
         for (int i = 0; i < 16; ++i)
             pattern.add(pitches[i], i * 4, i == 15 ? 4 : 3, i % 4 == 0 ? 0.86f : 0.65f);
-        selectOnly(pattern.count != 0 ? pattern.notes[0].id : 0);
+        selectOnly(pattern.notes.size() != 0 ? pattern.notes[0].id : 0);
         changed();
         endEdit();
     }
@@ -1709,7 +1709,7 @@ private:
             item.isEnabled = enabled;
             menu.addItem(std::move(item));
         };
-        add(1, "Select all", "Ctrl+A", pattern.count != 0);
+        add(1, "Select all", "Ctrl+A", pattern.notes.size() != 0);
         menu.addSeparator();
         add(2, "Copy", "Ctrl+C", selection.count != 0);
         add(3, "Paste", "Ctrl+V", !clipboard.empty());
@@ -2487,7 +2487,7 @@ private:
     // Rebuilds the row list from the notes, ghost notes, view and scale, keeping the lowest shown pitch in place.
     void refreshRows() {
         std::bitset<128> used = heldRows;
-        for (std::size_t i = 0; i < pattern.count; ++i)
+        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
             if (pattern.notes[i].pitch >= 0 && pattern.notes[i].pitch <= 127) used.set(static_cast<std::size_t>(pattern.notes[i].pitch));
         forEachGhostNote(ghostClips, pattern.loopSteps, [&](const PianoRollGhostNote& ghost) {
             if (ghost.pitch >= 0 && ghost.pitch <= 127) used.set(static_cast<std::size_t>(ghost.pitch));

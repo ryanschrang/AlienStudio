@@ -95,7 +95,7 @@ static void notePairing() {
 // Plays `pattern` for two loops and stops: every key that goes down comes up, and none goes down twice.
 static void playsWithoutStuckNotes(const PianoRollPattern& pattern, const juce::String& name) {
     require(pattern.valid(), "a valid pattern: " + name);
-    for (std::size_t i = 0; i < pattern.count; ++i) for (std::size_t j = 0; j < pattern.count; ++j) if (i != j) {
+    for (std::size_t i = 0; i < pattern.notes.size(); ++i) for (std::size_t j = 0; j < pattern.notes.size(); ++j) if (i != j) {
         const auto& a = pattern.notes[i]; const auto& b = pattern.notes[j];
         require(a.pitch != b.pitch || a.startStep + a.lengthSteps <= b.startStep + 1e-9 || b.startStep + b.lengthSteps <= a.startStep + 1e-9,
                 "no two notes overlap on one key: " + name);
@@ -156,7 +156,7 @@ static void insertAtCursor() {
     pattern->add(48, 0, 1);
     const std::array<PianoRollNote, 3> notes{{{0, 60, 0.0, 2.0, 0.5f, 1.0f}, {0, 62, 3.0, 6.0, 0.5f, 1.0f}, {0, 64, 9.0, 1.0, 0.5f, 1.0f}}};
     auto result = insertNotes(*pattern, notes, 8.0);
-    require(result.added == 2 && result.trimmed == 1 && result.skipped == 1 && pattern->count == 3 && pattern->valid(),
+    require(result.added == 2 && result.trimmed == 1 && result.skipped == 1 && pattern->notes.size() == 3 && pattern->valid(),
             "notes past the loop's end are left out and one crossing it is cut there");
     require(pattern->find(result.selection.ids[0])->startStep == 8.0 && pattern->find(result.selection.ids[1])->lengthSteps == 5.0,
             "placed at the cursor, the crossing note cut to fit");
@@ -166,7 +166,7 @@ static void insertAtCursor() {
     auto full = std::make_unique<PianoRollPattern>();
     for (int i = 0; i < static_cast<int>(PianoRollPattern::maxNotes) - 1; ++i) full->add(i % 128, (i / 128) * 2.0, 1.0);
     result = insertNotes(*full, notes, 0.0);
-    require(result.added == 1 && result.skipped == 2 && full->count == PianoRollPattern::maxNotes, "it stops at the note limit");
+    require(result.added == 1 && result.skipped == 2 && full->notes.size() == PianoRollPattern::maxNotes, "it stops at the note limit");
     std::puts("PASS: a clip inserts at the cursor without leaving the loop");
 }
 
@@ -326,15 +326,15 @@ static void editorImportIsOneUndoableEdit() {
     const auto clip = roundTrip(480, {{0, 0, on(60)}, {0, 0, on(64)}, {0, 0, on(67)}, {0, 1920, off(60)}, {0, 1920, off(64)}, {0, 1920, off(67)}});
     const auto notes = midi_import::pianoRollNotes(clip);
     const auto result = editor.importNotes(notes);
-    require(result.added == 3 && editor.getPattern().count == 4 && commits == 1 && changes >= 1, "the import is one committed edit");
+    require(result.added == 3 && editor.getPattern().notes.size() == 4 && commits == 1 && changes >= 1, "the import is one committed edit");
     require(editor.getSelectedIds().size() == 3, "the imported notes are selected");
     for (const auto id : editor.getSelectedIds()) require(editor.getPattern().find(id)->startStep == 16.0, "at the cursor");
     editor.undo();
-    require(editor.getPattern().count == 1 && editor.getPattern().notes[0].pitch == 40 && commits == 2, "one undo takes the whole clip back out");
+    require(editor.getPattern().notes.size() == 1 && editor.getPattern().notes[0].pitch == 40 && commits == 2, "one undo takes the whole clip back out");
     editor.redo();
-    require(editor.getPattern().count == 4, "and redo puts it back");
+    require(editor.getPattern().notes.size() == 4, "and redo puts it back");
     editor.setLocked(true);
-    require(!editor.importNotes(notes).changed() && editor.getPattern().count == 4, "a locked editor refuses");
+    require(!editor.importNotes(notes).changed() && editor.getPattern().notes.size() == 4, "a locked editor refuses");
     editor.setLocked(false);
     editor.showStatus(midi_import::describe(clip, result, "Chords"));
     require(editor.getStatus().startsWith("Imported 3 notes from Chords"), "the status line says what was imported");
@@ -350,9 +350,9 @@ static void editorImportIsOneUndoableEdit() {
     require(grown.added == 8 && grown.trimmed == 0 && grown.skipped == 0 && editor.getPattern().loopSteps == 128 && commits == 1,
             "an eight-bar clip lengthens a four-bar loop in one edit");
     editor.undo();
-    require(editor.getPattern().loopSteps == 64 && editor.getPattern().count == 0, "one undo restores the length and removes the notes");
+    require(editor.getPattern().loopSteps == 64 && editor.getPattern().notes.size() == 0, "one undo restores the length and removes the notes");
     editor.redo();
-    require(editor.getPattern().loopSteps == 128 && editor.getPattern().count == 8, "and redo brings both back");
+    require(editor.getPattern().loopSteps == 128 && editor.getPattern().notes.size() == 8, "and redo brings both back");
     std::puts("PASS: the piano roll imports at its cursor as one undoable edit");
 }
 

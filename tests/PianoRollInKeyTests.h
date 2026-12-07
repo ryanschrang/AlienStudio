@@ -4,7 +4,7 @@ static void inKeyDoubleMirrorTests() {
     using namespace alien;
     const ProjectMusicalScale cMajor{true, 0, ScaleType::major}, none{};
     const auto pitchAt = [](const PianoRollPattern& p, double start, int skip) {
-        for (std::size_t i = 0; i < p.count; ++i) if (p.notes[i].startStep == start && p.notes[i].pitch != skip) return p.notes[i].pitch;
+        for (std::size_t i = 0; i < p.notes.size(); ++i) if (p.notes[i].startStep == start && p.notes[i].pitch != skip) return p.notes[i].pitch;
         return -1;
     };
     PianoRollPattern pattern;
@@ -12,7 +12,7 @@ static void inKeyDoubleMirrorTests() {
     PianoRollSelection all; for (const auto id : {c, d, e, b, sharp}) all.add(id);
     // Double by two scale steps: a diatonic third above each note.
     auto edited = pattern;
-    require(processDouble(edited, all, {2, 0.8}, cMajor).changed() && edited.count == 10, "each note gains its in-key third");
+    require(processDouble(edited, all, {2, 0.8}, cMajor).changed() && edited.notes.size() == 10, "each note gains its in-key third");
     require(pitchAt(edited, 0, 60) == 64 && pitchAt(edited, 1, 62) == 65 && pitchAt(edited, 2, 64) == 67 && pitchAt(edited, 3, 71) == 74,
             "C gets E, D gets F, E gets G and B gets D: major and minor thirds as the key has them");
     require(pitchAt(edited, 4, 66) == 70, "an F sharp moves with its F, keeping its sharp: B flat");
