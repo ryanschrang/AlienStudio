@@ -40,7 +40,7 @@ bool tracksPlay(const TrackSettings& s, Waveform kind) {
 }
 }
 
-juce::String describe(const ProjectDocument& d, const Command& command) {
+juce::String describe(const ProjectDocument& d, const CommandVariant& command) {
     auto returnName = [&](int r) { return "\"" + d.returns[static_cast<std::size_t>(r)].name + "\""; };
     auto busName = [&](int b) { return "\"" + d.buses[static_cast<std::size_t>(b)].name + "\""; };
     if (const auto edit = clipNotesEdit(command)) {
@@ -271,6 +271,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         return "Remove every time signature change";
     }
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) return "Send " + detail::trackTitle(d, c->track) + " to " + (c->bus < 0 ? juce::String("the master") : "bus " + busName(c->bus));
+    if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) return c->device.isEmpty()
+        ? "Clear MIDI output from " + detail::trackTitle(d, c->track)
+        : "Send MIDI from " + detail::trackTitle(d, c->track) + " to " + c->deviceName + " on channel " + juce::String(c->channel);
+    if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) return "Change MIDI output options for " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetSidechain>(&command)) {
         const auto effect = "FX " + juce::String(c->effect + 1) + " on " + detail::rackTitle(d, *c);
         return c->source < 0 ? "Remove the sidechain key from " + effect : "Key " + effect + " from " + detail::keyTitle(d, *c);
@@ -462,7 +466,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     return "Colour " + detail::trackTitle(d, c.track) + " with colour " + juce::String(c.colour);
 }
 
-juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard) {
+juce::String applyTo(ProjectDocument& d, const CommandVariant& command, const clipboard_clip::Clipboard* clipboard) {
     if (const auto why = refusal(d, command, clipboard); why.isNotEmpty()) return why;
     if (const auto edit = returnEdit(command)) {
         if (const auto why = return_edit::apply(d, *edit); why.isNotEmpty()) return why;
@@ -488,6 +492,17 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto edit = songClipEdit(command)) return song_clip::apply(d, *edit);
     if (const auto edit = automationEdit(command)) return automation_edit::apply(d, *edit);
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.output = c->bus; return {}; }
+    if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) {
+        auto& target = d.tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
+        target = c->device.isEmpty() ? MidiOutputTarget{{}, {}, c->channel}
+                                     : MidiOutputTarget{c->device, c->deviceName, c->channel};
+        return {};
+    }
+    if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) {
+        auto& target = d.tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
+        target.sendClock = c->clock; target.sendProgramChange = c->programChange; target.offsetMs = c->offsetMs;
+        return {};
+    }
     if (const auto* c = std::get_if<SetReturnVolume>(&command)) { d.returns[static_cast<std::size_t>(c->returnSlot)].settings.gain = static_cast<float>(c->gain); return {}; }
     if (const auto* c = std::get_if<SetReturnPan>(&command)) { d.returns[static_cast<std::size_t>(c->returnSlot)].settings.pan = static_cast<float>(c->pan); return {}; }
     if (const auto* c = std::get_if<SetReturnMute>(&command)) { d.returns[static_cast<std::size_t>(c->returnSlot)].settings.mute = c->muted; return {}; }
@@ -550,7 +565,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     return {};
 }
 
-juce::String refusal(const ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard) {
+juce::String refusal(const ProjectDocument& d, const CommandVariant& command, const clipboard_clip::Clipboard* clipboard) {
     if (const auto* c = std::get_if<LoadRackSample>(&command); c != nullptr && c->clip == nullptr) return "There is no decoded audio to load.";
     if (const auto* c = std::get_if<LoadRackMultisample>(&command)) {
         if (c->clips.size() != c->paths.size() || std::any_of(c->clips.begin(), c->clips.end(), [](const auto& clip) { return clip == nullptr || !clip->valid(); }))
@@ -608,6 +623,19 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
         return c->bus == -1 || bus_edit::slotInUse(d, c->bus) ? juce::String{} : "Bus slot " + juce::String(c->bus) + " is not in use.";
+    }
+    if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) {
+        if (const auto why = track(c->track); why.isNotEmpty()) return why;
+        if (c->channel < 1 || c->channel > 16)
+            return "MIDI output channel must be from 1 to 16.";
+        if (c->device.isEmpty()) return {};
+        const MidiOutputTarget target{c->device, c->deviceName, c->channel};
+        return target.valid() ? juce::String{} : juce::String("MIDI output needs a device identifier/name up to 255 characters and channel 1 to 16.");
+    }
+    if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) {
+        if (const auto why = track(c->track); why.isNotEmpty()) return why;
+        return std::isfinite(c->offsetMs) && c->offsetMs >= -5000.0 && c->offsetMs <= 5000.0
+            ? juce::String{} : juce::String("MIDI output offset must be between -5000 and 5000 ms.");
     }
     auto stripGain = [](double gain, const char* strip) -> juce::String {
         return std::isfinite(gain) && gain >= 0 && gain <= 2 ? juce::String{} : juce::String(strip) + " volume must be a finite linear gain from 0 to 2 (1 is unity).";
@@ -891,10 +919,21 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
     return result;
 }
 
-bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard& clipboard) {
+bool CommandEngine::run(const CommandVariant& command, const clipboard_clip::Clipboard& clipboard) {
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) {
         // An unchanged output is a no-op, not a failure: the rest of a batch still runs.
         return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.output == c->bus || controller.setTrackOutput(c->track, c->bus);
+    }
+    if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) {
+        const auto& current = controller.document().tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
+        const MidiOutputTarget target = c->device.isEmpty() ? MidiOutputTarget{{}, {}, c->channel}
+                                                            : MidiOutputTarget{c->device, c->deviceName, c->channel};
+        return current == target || controller.setTrackMidiOutput(c->track, target);
+    }
+    if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) {
+        const auto& current = controller.document().tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
+        return (current.sendClock == c->clock && current.sendProgramChange == c->programChange && current.offsetMs == c->offsetMs)
+            || controller.setTrackMidiOutputOptions(c->track, c->clock, c->programChange, c->offsetMs);
     }
     if (const auto edit = sidechainEdit(command)) return controller.applySidechainCommand(*edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return controller.applyPluginPresetCommand(*edit);

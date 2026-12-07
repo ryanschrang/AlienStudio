@@ -18,6 +18,7 @@
 #include "StepClock.h"
 #include "PianoRollSequence.h"
 #include "MidiInputEngine.h"
+#include "MidiOutputEngine.h"
 #include "MidiControllerMappings.h"
 #include "SessionAudioClip.h"
 #include "TrackMixer.h"
@@ -180,6 +181,7 @@ public:
     alien::reference::Player referencePlayer;   // audio thread
     alien::FactoryPresetPreview factoryPresetPreview; // isolated monitor preview; never a project instrument
     alien::MidiInputPipe midi;
+    std::array<alien::MidiOutputPipe, sessionTracks> midiOutputs;
     alien::MidiControllerMappings controllerMappings;
     alien::MidiControllerActionQueue controllerActions;
     MailboxSlots<alien::PianoRollMailbox, sessionTracks> pianoRollNotes;      // created as slots are used (T1-04 D3)
@@ -525,6 +527,8 @@ private:
     static constexpr int auditionSource = 81;
     void releaseAuditions(std::size_t track) noexcept;
     void routeToTrack(std::size_t track, int note, float velocity, int source) noexcept;
+    // Plays a note on a track's instrument and sends it to the track's MIDI output (when it has one).
+    void dispatchTrackNote(std::size_t track, int note, float velocity, bool on, int source, int pluginChannel) noexcept;
     // Computer-keyboard and mouse piano notes.
     void captureLive(int note, float velocity, int source) noexcept;
     // INTEL-01: the pitch classes Play in key snaps to now (0: play notes as they are).
@@ -541,6 +545,8 @@ private:
     void sendMidiControl(int channel,int controller,int value) noexcept;
     void resetMidiControllers() noexcept;
     void liveRackNote(int note, float velocity, int channel) noexcept;
+    void sendExternalTrackNote(std::size_t track, int note, float velocity, bool on, int sampleOffset) noexcept;
+    void sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset) noexcept;
     // Where a track's clip sends its notes. MIDI-08 part 2: a note recorded with MPE expression comes with an
     // expression voice and plays on a synth channel of its own (see PianoRollScheduler).
     struct PatternSend {

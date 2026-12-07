@@ -2,10 +2,12 @@
 
 namespace alien::command {
 
-juce::var arguments(const Command& command) {
+juce::var arguments(const CommandVariant& command) {
     auto* object = new juce::DynamicObject();
     juce::var result(object);
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("bus", c->bus); return result; }
+    if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("device", c->device); object->setProperty("deviceName", c->deviceName); object->setProperty("channel", c->channel); return result; }
+    if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) { object->setProperty("track", c->track); object->setProperty("clock", c->clock); object->setProperty("programChange", c->programChange); object->setProperty("offsetMs", c->offsetMs); return result; }
     if (const auto* c = std::get_if<AddRackChannel>(&command)) { object->setProperty("sound", c->sound); return result; }
     if (const auto* c = std::get_if<AddRackSynthChannel>(&command)) { object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<RemoveRackChannel>(&command)) { object->setProperty("channel", c->channel); return result; }
@@ -416,8 +418,8 @@ juce::var arguments(const Command& command) {
 
 std::optional<Command> parse(const juce::String& commandName, const juce::var& args, juce::String& error) {
     std::size_t index = 0;
-    while (index < detail::names.size() && commandName != detail::names[index]) ++index;
-    if (index >= detail::names.size()) { error = "Unknown command \"" + commandName + "\"."; return std::nullopt; }
+    while (index < detail::stableCommandCount && commandName != detail::stableName(index)) ++index;
+    if (index >= detail::stableCommandCount) { error = "Unknown command \"" + commandName + "\"."; return std::nullopt; }
     if (commandName == "LoadRackMultisample") {
         error = "LoadRackMultisample takes decoded audio, which cannot be written as arguments.";
         return std::nullopt;
@@ -455,7 +457,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (index == 143) { error = "ImportSongAudio takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
-    static const std::array<juce::StringArray, 197> allowed{
+    static const std::array<juce::StringArray, detail::stableCommandCount> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
         juce::StringArray{"track", "name"}, juce::StringArray{"track", "colour"},
         juce::StringArray{"track", "gain"}, juce::StringArray{"track", "pan"},
@@ -505,9 +507,11 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "position", "brightness", "ring", "stiffness", "pressure", "speed"},
         juce::StringArray{"tune", "decay", "punch", "noise", "tone"},
         juce::StringArray{"position", "brightness", "ring", "stiffness", "pressure", "speed"},
-        juce::StringArray{"format", "bitDepth", "dither", "sampleRate"}
+        juce::StringArray{"format", "bitDepth", "dither", "sampleRate"},
+        juce::StringArray{"track", "device", "deviceName", "channel"},
+        juce::StringArray{"track", "clock", "programChange", "offsetMs"}
     };
-    static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::names.size(), "every command lists its arguments");
+    static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
     if (object != nullptr)
@@ -870,6 +874,17 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                 const double stiffness = optional("stiffness", 0), pressure = optional("pressure", 0);
                 command = SetLiveStrings{position, brightness, ring, stiffness, pressure, optional("speed", 0)};
             }
+            break;
+        }
+        case 197: {
+            const int track = integer("track");
+            const auto device = text("device"), deviceName = text("deviceName");
+            command = SetTrackMidiOutput{track, device, deviceName, integer("channel")};
+            break;
+        }
+        case 198: {
+            const int track = integer("track"); const bool clock = boolean("clock"), programChange = boolean("programChange");
+            command = SetTrackMidiOutputOptions{track, clock, programChange, number("offsetMs")};
             break;
         }
         case 173: {

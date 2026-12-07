@@ -536,6 +536,27 @@ bool ProjectController::setTrackOutput(int track, int output) {
     return true;
 }
 
+bool ProjectController::setTrackMidiOutput(int track, MidiOutputTarget target) {
+    if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())) return false;
+    if (target.deviceIdentifier.isEmpty()) target = MidiOutputTarget{{}, {}, target.channel};   // off, but keep the chosen channel (matches the command preview)
+    if (!target.deviceIdentifier.isEmpty() && !target.valid()) return false;
+    auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    if (settings.midiOut == target) return false;
+    settings.midiOut = std::move(target);
+    engine.tracks[static_cast<std::size_t>(track)].setMidiOutput(settings.midiOut);
+    return true;
+}
+
+bool ProjectController::setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs) {
+    if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())
+        || !std::isfinite(offsetMs) || offsetMs < -5000.0 || offsetMs > 5000.0) return false;
+    auto& target = doc.tracks[static_cast<std::size_t>(track)].settings.midiOut;
+    if (target.sendClock == clock && target.sendProgramChange == programChange && target.offsetMs == offsetMs) return false;
+    target.sendClock = clock; target.sendProgramChange = programChange; target.offsetMs = offsetMs;
+    engine.tracks[static_cast<std::size_t>(track)].setMidiOutput(target);
+    return true;
+}
+
 bool ProjectController::applyPluginPresetCommand(const preset_edit::Prepared& edit) {
     return canEditMidiClips() && preset_edit::apply(doc, edit).isEmpty();
 }
@@ -613,6 +634,10 @@ void ProjectController::trackSettingsEdited(int track) {
     if (track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())) return;
     auto next=engine.tracks[static_cast<std::size_t>(track)].snapshot();
     const auto& previous=doc.tracks[static_cast<std::size_t>(track)].settings;
+    // The audio-thread snapshot deliberately omits JUCE strings. Preserve the
+    // persistent MIDI port identity when unrelated engine controls are copied
+    // back to the document.
+    next.midiOut = previous.midiOut;
     if(previous.frozen()) {
         next.preset=previous.preset;next.instrument=previous.instrument;next.freezeScene=previous.freezeScene;
         engine.tracks[static_cast<std::size_t>(track)].preset.store(previous.preset);

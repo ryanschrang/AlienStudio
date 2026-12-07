@@ -640,7 +640,10 @@ static void rackQueueTests() {
         constexpr std::size_t baseTrackCount = 16;
         constexpr std::size_t baseEngineLimit = 10 * 1024 * 1024;
         const auto extraTracks = static_cast<std::size_t>(std::max(0, alien::maxSessionTracks - static_cast<int>(baseTrackCount)));
-        const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024;
+        // Each track's MIDI output queue (MidiOutputPipe, T1-02) is reserved at construction too, off the audio thread.
+        constexpr auto midiOutputQueue = alien::MidiOutputPipe::capacity * sizeof(alien::MidiOutputPipe::Event);
+        const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024
+            + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue;
         require(made < engineLimit, "the engine no longer holds every rack channel's hit queue");
         engine->prepare(48000);
         auto rack = alien::rack::Project::createDefault();
