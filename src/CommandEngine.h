@@ -434,35 +434,35 @@ inline juce::String keyTitle(const ProjectDocument& d, const SetSidechain& c) {
 // The stable name, e.g. "RenameTrack". Scripts, macros and key bindings refer to commands by it.
 inline juce::String name(const Command& command) { return detail::stableName(command.index()); }
 // What the undo menu shows for the command on its own.
-inline juce::String label(const Command& command) {
+inline juce::String label(const CommandVariant& command) {
     if (const auto* edit = std::get_if<PlaceHarmonicMidi>(&command))
         return std::holds_alternative<timeline::SongChord>(edit->source)
             ? "Create chord MIDI clip" : "Create section progression MIDI";
     return detail::stableLabel(command.index());
 }
 
-inline std::optional<midi_clip::Edit> midiEdit(const Command& command) {
+inline std::optional<midi_clip::Edit> midiEdit(const CommandVariant& command) {
     if(const auto* c=std::get_if<CreateClip>(&command)) return midi_clip::Edit{midi_clip::Kind::create,c->track,c->scene};
     return {};
 }
 
-inline std::optional<rack_command::Edit> rackEdit(const Command& command) {
+inline std::optional<rack_command::Edit> rackEdit(const CommandVariant& command) {
     if (std::holds_alternative<CreateRackPattern>(command)) return rack_command::Edit{rack_command::Kind::create};
     if (const auto* c = std::get_if<AssignRackClip>(&command)) return rack_command::Edit{rack_command::Kind::assign, c->track, c->scene, c->clip};
     return {};
 }
 
-inline std::optional<session_clip::Duplicate> duplicateEdit(const Command& command) {
+inline std::optional<session_clip::Duplicate> duplicateEdit(const CommandVariant& command) {
     if (const auto* c = std::get_if<DuplicateClip>(&command)) return session_clip::Duplicate{c->track, c->scene, c->toTrack, c->toScene, c->linked};
     return {};
 }
 
-inline std::optional<session_clip::Move> moveEdit(const Command& command) {
+inline std::optional<session_clip::Move> moveEdit(const CommandVariant& command) {
     if (const auto* c = std::get_if<MoveClip>(&command)) return session_clip::Move{c->track, c->scene, c->toTrack, c->toScene};
     return {};
 }
 
-inline std::optional<clipboard_clip::Edit> clipboardEdit(const Command& command) {
+inline std::optional<clipboard_clip::Edit> clipboardEdit(const CommandVariant& command) {
     using Kind = clipboard_clip::Kind;
     if (const auto* c = std::get_if<PasteClip>(&command)) return clipboard_clip::Edit{Kind::paste, c->track, c->scene};
     if (const auto* c = std::get_if<PasteLinkedClip>(&command)) return clipboard_clip::Edit{Kind::link, c->track, c->scene};
@@ -470,7 +470,7 @@ inline std::optional<clipboard_clip::Edit> clipboardEdit(const Command& command)
     return {};
 }
 
-inline std::optional<return_edit::Edit> returnEdit(const Command& command) {
+inline std::optional<return_edit::Edit> returnEdit(const CommandVariant& command) {
     using Kind = return_edit::Kind;
     if (std::holds_alternative<CreateReturn>(command)) return return_edit::Edit{Kind::create};
     if (const auto* c = std::get_if<RenameReturn>(&command)) return return_edit::Edit{Kind::rename, c->returnSlot, c->name};
@@ -478,7 +478,7 @@ inline std::optional<return_edit::Edit> returnEdit(const Command& command) {
     return {};
 }
 
-inline std::optional<bus_edit::Edit> busEdit(const Command& command) {
+inline std::optional<bus_edit::Edit> busEdit(const CommandVariant& command) {
     using Kind = bus_edit::Kind;
     if (std::holds_alternative<CreateBus>(command)) return bus_edit::Edit{Kind::create};
     if (const auto* c = std::get_if<RenameBus>(&command)) return bus_edit::Edit{Kind::rename, c->bus, c->name};
@@ -486,7 +486,7 @@ inline std::optional<bus_edit::Edit> busEdit(const Command& command) {
     return {};
 }
 
-inline std::optional<device_edit::Edit> deviceEdit(const Command& command) {
+inline std::optional<device_edit::Edit> deviceEdit(const CommandVariant& command) {
     using Kind = device_edit::Kind;
     if (const auto* c = std::get_if<InsertDevice>(&command)) return device_edit::Edit{Kind::insert, c->stage, c->rack, c->slot, -1, false, c->device};
     if (const auto* c = std::get_if<RemoveDevice>(&command)) return device_edit::Edit{Kind::remove, c->stage, c->rack, c->slot};
@@ -502,7 +502,7 @@ inline std::optional<device_edit::Edit> deviceEdit(const Command& command) {
     return {};
 }
 
-inline std::optional<macro_edit::Edit> macroEdit(const Command& command) {
+inline std::optional<macro_edit::Edit> macroEdit(const CommandVariant& command) {
     using Kind = macro_edit::Kind;
     macro_edit::Edit e;
     if (const auto* c = std::get_if<SetRackMacro>(&command)) { e.kind = Kind::value; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro; e.value = c->value; return e; }
@@ -519,12 +519,12 @@ inline std::optional<macro_edit::Edit> macroEdit(const Command& command) {
     if (const auto* c = std::get_if<RenameMacroVariation>(&command)) { e.kind = Kind::renameVariation; e.stage = c->stage; e.rack = c->rack; e.variation = c->variation; e.name = c->name; return e; }
     return std::nullopt;
 }
-inline std::optional<sidechain_edit::Edit> sidechainEdit(const Command& command) {
+inline std::optional<sidechain_edit::Edit> sidechainEdit(const CommandVariant& command) {
     if (const auto* c = std::get_if<SetSidechain>(&command)) return sidechain_edit::Edit{c->stage, c->rack, c->effect, c->from, c->source};
     return {};
 }
 
-inline std::optional<tempo_edit::Edit> tempoEdit(const Command& command) {
+inline std::optional<tempo_edit::Edit> tempoEdit(const CommandVariant& command) {
     using Kind = tempo_edit::Kind;
     tempo_edit::Edit e;
     if (const auto* c = std::get_if<SetTempo>(&command)) { e.kind = Kind::projectTempo; e.bpm = c->bpm; return e; }
@@ -539,7 +539,7 @@ inline std::optional<tempo_edit::Edit> tempoEdit(const Command& command) {
 }
 
 // The drum pad commands as the reducer's edit.
-inline std::optional<drum_pad::Edit> drumPadEdit(const Command& command) {
+inline std::optional<drum_pad::Edit> drumPadEdit(const CommandVariant& command) {
     drum_pad::Edit e;
     if (const auto* c = std::get_if<ClearDrumPad>(&command)) { e.kind = drum_pad::Kind::clear; e.track = c->track; e.pad = c->pad; return e; }
     if (const auto* c = std::get_if<SetDrumPadSlice>(&command)) { e.kind = drum_pad::Kind::range; e.track = c->track; e.pad = c->pad; e.range = {c->start, c->end}; return e; }
@@ -548,7 +548,7 @@ inline std::optional<drum_pad::Edit> drumPadEdit(const Command& command) {
     if (const auto* c = std::get_if<SliceClipToDrumPads>(&command)) { e.kind = drum_pad::Kind::clip; e.track = c->track; e.scene = c->scene; return e; }
     return std::nullopt;
 }
-inline std::optional<rack_channel::Edit> rackChannelEdit(const Command& command) {
+inline std::optional<rack_channel::Edit> rackChannelEdit(const CommandVariant& command) {
     using Kind = rack_channel::Kind;
     rack_channel::Edit e;
     if (const auto* c = std::get_if<AddRackChannel>(&command)) { e.kind = Kind::add; e.text = c->sound; return e; }
@@ -602,7 +602,7 @@ inline std::optional<rack_channel::Edit> rackChannelEdit(const Command& command)
     return std::nullopt;
 }
 
-inline std::optional<song_clip::Edit> songClipEdit(const Command& command) {
+inline std::optional<song_clip::Edit> songClipEdit(const CommandVariant& command) {
     using Kind = song_clip::Kind;
     song_clip::Edit e;
     if (const auto* c = std::get_if<MoveSongClips>(&command)) { e.kind = Kind::move; e.clips = c->clips; e.ticks = c->ticks; e.lanes = c->lanes; return e; }
@@ -639,7 +639,7 @@ inline std::optional<song_clip::Edit> songClipEdit(const Command& command) {
     return std::nullopt;
 }
 
-inline std::optional<automation_edit::Edit> automationEdit(const Command& command) {
+inline std::optional<automation_edit::Edit> automationEdit(const CommandVariant& command) {
     using Kind = automation_edit::Kind;
     automation_edit::Edit e;
     if (const auto* c = std::get_if<SetAutomationRead>(&command)) { e.kind = Kind::setRead; e.lane = c->lane; e.enabled = c->enabled; return e; }
@@ -648,7 +648,7 @@ inline std::optional<automation_edit::Edit> automationEdit(const Command& comman
     if (const auto* c = std::get_if<RemoveAutomationPoint>(&command)) { e.kind = Kind::removePoint; e.lane = c->lane; e.from = c->tick; return e; }
     return std::nullopt;
 }
-inline std::optional<song_edit::Edit> songEdit(const Command& command) {
+inline std::optional<song_edit::Edit> songEdit(const CommandVariant& command) {
     using Kind = song_edit::Kind;
     song_edit::Edit e;
     if (const auto* c = std::get_if<AddSongMarker>(&command)) { e.kind = Kind::addMarker; e.marker = c->marker; e.tick = c->tick; e.name = c->name.toStdString(); e.colour = c->colour; return e; }
@@ -667,13 +667,13 @@ inline std::optional<song_edit::Edit> songEdit(const Command& command) {
     return std::nullopt;
 }
 
-inline std::optional<clip_notes::Edit> clipNotesEdit(const Command& command) {
+inline std::optional<clip_notes::Edit> clipNotesEdit(const CommandVariant& command) {
     clip_notes::Edit e;
     if (const auto* c = std::get_if<SetClipNotes>(&command)) { e.kind = clip_notes::Kind::cell; e.track = c->track; e.scene = c->scene; e.notes = c->notes; return e; }
     if (const auto* c = std::get_if<SetPlacementClipNotes>(&command)) { e.kind = clip_notes::Kind::placement; e.placement = c->placement; e.notes = c->notes; return e; }
     return std::nullopt;
 }
-inline std::optional<rack_pattern::Edit> rackPatternEdit(const Command& command) {
+inline std::optional<rack_pattern::Edit> rackPatternEdit(const CommandVariant& command) {
     using Kind = rack_pattern::Kind;
     rack_pattern::Edit e;
     if (const auto* c = std::get_if<SetRackStep>(&command)) { e.kind = Kind::setStep; e.pattern = c->pattern; e.channel = c->channel; e.step = c->step; e.on = c->on; return e; }
@@ -697,7 +697,7 @@ inline std::optional<rack_pattern::Edit> rackPatternEdit(const Command& command)
     return std::nullopt;
 }
 
-inline std::optional<track_structure::Edit> trackStructureEdit(const Command& command) {
+inline std::optional<track_structure::Edit> trackStructureEdit(const CommandVariant& command) {
     using Kind = track_structure::Kind;
     if (std::holds_alternative<CreateTrack>(command)) return track_structure::Edit{Kind::create};
     if (const auto* c = std::get_if<DeleteTrack>(&command)) return track_structure::Edit{Kind::remove,c->track};
@@ -706,7 +706,7 @@ inline std::optional<track_structure::Edit> trackStructureEdit(const Command& co
     if (const auto* c = std::get_if<ColorTrack>(&command)) return track_structure::Edit{Kind::colour,c->track,-1,{},c->colour};
     return std::nullopt;
 }
-inline std::optional<scene_edit::Edit> sceneEdit(const Command& command) {
+inline std::optional<scene_edit::Edit> sceneEdit(const CommandVariant& command) {
     using Kind = scene_edit::Kind;
     if (std::holds_alternative<CreateScene>(command)) return scene_edit::Edit{Kind::create};
     if (const auto* c = std::get_if<DuplicateScene>(&command)) return scene_edit::Edit{Kind::duplicate, c->scene};
@@ -718,18 +718,18 @@ inline std::optional<scene_edit::Edit> sceneEdit(const Command& command) {
 }
 
 // Why `command` cannot be applied to `d`, or an empty string when it can.
-juce::String refusal(const ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard = nullptr);
+juce::String refusal(const ProjectDocument& d, const CommandVariant& command, const clipboard_clip::Clipboard* clipboard = nullptr);
 
 // One line saying what `command` does to `d` (call before applying it).
-juce::String describe(const ProjectDocument& d, const Command& command);
+juce::String describe(const ProjectDocument& d, const CommandVariant& command);
 
 // Applies `command` to a document on its own, exactly as the controller's
 // operation changes the document (the engine is not involved). Returns the
 // refusal, or an empty string when it was applied.
-juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard = nullptr);
+juce::String applyTo(ProjectDocument& d, const CommandVariant& command, const clipboard_clip::Clipboard* clipboard = nullptr);
 
 // The command's arguments as an object, e.g. {"track": 2, "name": "Bass"}.
-juce::var arguments(const Command& command);
+juce::var arguments(const CommandVariant& command);
 
 // Builds a command from its stable name and arguments (as arguments() gives
 // them). Unknown names, missing or mistyped arguments and unknown argument
@@ -820,7 +820,7 @@ public:
 private:
     static Result refused(const juce::String& why) { Result r; r.error = why; return r; }
 
-    bool run(const Command& command, const clipboard_clip::Clipboard& clipboard);
+    bool run(const CommandVariant& command, const clipboard_clip::Clipboard& clipboard);
 
     ProjectController& controller;
 };
