@@ -59,6 +59,9 @@ struct SetTrackSound { int track{-1}; int preset{}; bool drumKit{}; };
 // and in the ranges of SetRackChannelDrum and SetRackChannelStrings. The defaults leave the preset as it is.
 struct SetTrackDrum { int track{-1}; double tune{0}, decay{1}, punch{1}, noise{1}, tone{0}; };
 struct SetTrackStrings { int track{-1}; double position{1}, brightness{0}, ring{1}, stiffness{0}, pressure{0}, speed{0}; };
+// A track's external MIDI output target and transport/controller options.
+struct SetTrackMidiOutput { int track{-1}; juce::String device, deviceName; int channel{1}; };
+struct SetTrackMidiOutputOptions { int track{-1}; bool clock{}, programChange{true}; double offsetMs{}; };
 // The live synth's (SetLivePreset's) drum and string settings, in the same ranges.
 struct SetLiveDrum { double tune{0}, decay{1}, punch{1}, noise{1}, tone{0}; };
 struct SetLiveStrings { double position{1}, brightness{0}, ring{1}, stiffness{0}, pressure{0}, speed{0}; };
