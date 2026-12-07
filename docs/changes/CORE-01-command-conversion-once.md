@@ -1,0 +1,3 @@
+# Command's converting constructor is compiled once instead of in every file that makes a Command.
+checklist-id: CORE-01
+checklist: Build memory, part 2: making a Command from a command type (the variant's converting constructor) is now compiled once for every command type, in CommandConvert1-3.cpp, instead of in every file that makes one; with 196 alternatives each was a deep template instantiation. Linux GCC Release: CommandEngineTests 117 s / 4.3 GB -> 98 s / 2.4 GB, TimelineViewTests 3.3 -> 2.2 GB; every test that includes CommandEngine.h now peaks at 1.5-2.4 GB, and the largest single compile left is CommandScript.cpp at 4.1 GB. New command types are also listed at the end of CommandConvert3.cpp (a missing one fails to link). Windows CI is the real check.

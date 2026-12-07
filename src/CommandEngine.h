@@ -28,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <tuple>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -361,13 +362,19 @@ using CommandVariant = std::variant<CreateTrack, DeleteTrack, MoveTrack, RenameT
 // CommandCopyAssign.cpp, CommandMoveAssign.cpp): with about two hundred alternatives each is a large template
 // instantiation, and every file that copied or stored a Command used to compile its own (a 4-6 GB compile each).
 // It is used exactly like the variant: std::visit, std::get_if, holds_alternative and index() all work on it.
+// New commands are added to CommandVariant (and to names and labels below, and to the end of CommandConvert3.cpp). Using the standard variant functions on
+// a class derived from std::variant (P2162) sets a deliberate compiler floor: MSVC 19.10+, GCC 11.3+, Clang 12+.
 struct Command : CommandVariant {
     Command() = default;
     // Any command converts to a Command, as it would to the variant. (Not inherited constructors: GCC 13
-    // fails on those in a braced list of commands.)
+    // fails on those in a braced list of commands.) It hands a copy of the command to the constructor below.
     template <class T, class = std::enable_if_t<!std::is_same_v<std::remove_cvref_t<T>, Command>
                                                 && std::is_constructible_v<CommandVariant, T>>>
-    Command(T&& command) noexcept(std::is_nothrow_constructible_v<CommandVariant, T>) : CommandVariant(std::forward<T>(command)) {}
+    Command(T&& command) : Command(std::in_place_type<std::remove_cvref_t<T>>, std::remove_cvref_t<T>(std::forward<T>(command))) {}
+    // Holds `command` as the alternative C. Compiled once for every command type, in CommandConvert1-3.cpp:
+    // building one alternative of this variant is itself a deep template instantiation.
+    template <class C>
+    Command(std::in_place_type_t<C>, C&& command);
     using CommandVariant::operator=;
     Command(const Command&);
     Command(Command&&) noexcept(std::is_nothrow_move_constructible_v<CommandVariant>);
