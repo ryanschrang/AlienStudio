@@ -13,6 +13,7 @@
 #include "TrackRegistry.h"
 #include "PluginState.h"
 #include "RackProject.h"
+#include "ExportSettings.h"
 #include <juce_core/juce_core.h>
 #include <map>
 #include <algorithm>
@@ -28,7 +29,7 @@ namespace alien {
 // Version 1-3 projects always contained exactly this grid.
 inline constexpr int sessionProjectTrackCount = 4;
 inline constexpr int sessionProjectSceneCount = 4;
-inline constexpr int sessionProjectFormatVersion = 61;   // 61: per-track MIDI output targets; 60: live synth drum and string settings; 59: Session track drum and string settings; 58: Channel Rack string settings; 57: Channel Rack drum settings; 56: MPE expression on piano-roll notes; 55: tuning keyboard mappings; 54: project tuning; 53: Channel Rack trigger conditions; 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
+inline constexpr int sessionProjectFormatVersion = 62;   // 62: per-track MIDI output targets; 61: Song export settings; 60: live synth drum and string settings; 59: Session track drum and string settings; 58: Channel Rack string settings; 57: Channel Rack drum settings; 56: MPE expression on piano-roll notes; 55: tuning keyboard mappings; 54: project tuning; 53: Channel Rack trigger conditions; 52: Channel Rack row rates; 51: Channel Rack row lengths; 50: Session clip follow actions; 49: looping Session audio clips; 48: macro variations; 47: scene follow actions; 46: Channel Rack resynthesis; 45: velocity ranges and transpose on instrument layers; 44: instrument layers on a track; 43: Channel Rack layer channels; 42: granular Channel Rack channels; 41: rack macro automation lanes; 40: rack macros; 39: Channel Rack key zones playing files of their own (multisamples); 38: Channel Rack key zones; 37: Channel Rack sample slices; 36: Song chord track; 35: named Song sections; 34: shared project musical scale; 33: shared drum sample slices; 32: Song rack lanes saved apart from track rows (T1-04 C2); 31: VST3 instruments on Channel Rack channels; 30: Song warp anchors; 29: persistent universal track registry and checked document bindings; 18: song tempo changes; 19: group buses; 20: song time signatures; 21: effect sidechains; 22: linked Session clips; 23: return slots; 24: Song placement clips; 25: flexible sidechain keys; 26: saved rack identities and Session/Song bindings; 27: fade shapes; 28: independent rack launch slots per Session row
 
 // A group bus slot. Slots keep their index while other buses come and go, so a track's output
 // (TrackSettings::output) and the bus's FX rack never need renumbering.
@@ -104,6 +105,7 @@ struct SessionProjectData {
     ProjectTuning tuning;   // MIDI-09 (format 54); absent: the standard 12-tone equal tuning
     float masterGain{1.0f}; // Absent in older files: unity.
     RecordSettings recording; // Absent in older files: defaults.
+    ExportFileSettings exportSettings; // P0-04 (format 61); absent: a 48 kHz 24-bit WAV without dither
     int selectedTrack{};
     int selectedScene{};
     int bpm{120};
@@ -176,7 +178,7 @@ struct SessionProjectData {
             || selectedTrack < 0 || selectedTrack >= tracks
             || selectedScene < 0 || selectedScene >= scenes
             || bpm < 60 || bpm > 200 || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain) || !musicalScale.valid()
-            || !recording.valid() || !tuning.valid())
+            || !recording.valid() || !tuning.valid() || !exportSettings.valid())
             return false;
         if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty()) return false;
         for (const auto& pluginRack : plugins) if (!pluginRack.valid()) return false;
@@ -504,6 +506,13 @@ inline juce::String serializeSessionProject(const SessionProjectData& source) {
             tuning->setProperty("mapping", juce::var(mapping));
         }
         rootObject->setProperty("tuning", juce::var(tuning));
+    }
+    if (!project.exportSettings.isDefault()) {   // P0-04 (format 61)
+        const auto& e = project.exportSettings;
+        auto* settings = new juce::DynamicObject();
+        settings->setProperty("format", juce::String(e.formatId())); settings->setProperty("bitDepth", e.bitDepth);
+        settings->setProperty("dither", e.dither); settings->setProperty("sampleRate", e.sampleRate);
+        rootObject->setProperty("export", juce::var(settings));
     }
     rootObject->setProperty("synthPreset", project.synthPreset);
     if (!project.synthDrum.isDefault()) rootObject->setProperty("synthDrum", rack::detail::drumToVar(project.synthDrum));   // format 60
@@ -1196,6 +1205,21 @@ inline bool parseSessionProject(const juce::String& json, SessionProjectData& de
         }
         parsed.musicalScale = {static_cast<bool>(scale->getProperty("defined")), static_cast<int>(scale->getProperty("root")), static_cast<ScaleType>(static_cast<int>(scale->getProperty("type")))};
         if (!parsed.musicalScale.valid()) { error = "Project key or scale is out of range."; return false; }
+    }
+    if (rootObject->hasProperty("export")) {   // P0-04
+        if (static_cast<int>(version) < 61) { error = "Project export settings require format 61."; return false; }
+        const auto value = rootObject->getProperty("export");
+        const auto* object = value.getDynamicObject();
+        const auto format = object ? ExportFileSettings::formatFromId(object->getProperty("format").toString()) : std::nullopt;
+        if (!object || !format || !object->getProperty("format").isString() || !object->getProperty("bitDepth").isInt()
+            || !object->getProperty("dither").isBool() || !object->getProperty("sampleRate").isInt()) {
+            error = "Invalid project export settings."; return false;
+        }
+        ExportFileSettings e;
+        e.format = *format; e.bitDepth = static_cast<int>(object->getProperty("bitDepth"));
+        e.dither = static_cast<bool>(object->getProperty("dither")); e.sampleRate = static_cast<int>(object->getProperty("sampleRate"));
+        if (!e.valid()) { error = "The project export settings are out of range."; return false; }
+        parsed.exportSettings = e;
     }
     if (rootObject->hasProperty("tuning")) {   // MIDI-09
         if (static_cast<int>(version) < 54) { error = "Project tunings require format 54."; return false; }

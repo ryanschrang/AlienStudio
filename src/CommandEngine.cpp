@@ -403,6 +403,7 @@ juce::String describe(const ProjectDocument& d, const CommandVariant& command) {
             ? "Set the project key to " + juce::String(roots[static_cast<std::size_t>(c->root)]) + " " + scales[static_cast<std::size_t>(c->type)]
             : juce::String("Set the project key and scale");
     }
+    if (const auto* c = std::get_if<SetExportSettings>(&command)) return "Export the song as " + c->settings.describe();
     if (const auto* c = std::get_if<SetRecordSettings>(&command))
         return juce::String("Record with the metronome ") + (c->settings.metronome ? "on" : "off") + ", a count-in of " + juce::String(c->settings.countInBars)
             + (c->settings.countInBars == 1 ? " bar, " : " bars, ") + (c->settings.replace ? "replacing notes" : "overdubbing") + (c->settings.punch ? ", punched to the loop" : "");
@@ -534,6 +535,7 @@ juce::String applyTo(ProjectDocument& d, const CommandVariant& command, const cl
     if (const auto* c = std::get_if<SetProjectScale>(&command)) { d.musicalScale = {true, c->root, static_cast<ScaleType>(c->type)}; return {}; }
     if (const auto* c = std::get_if<SetProjectTuning>(&command)) { d.tuning = detail::projectTuning(*c); return {}; }
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) { d.recording = c->settings; return {}; }
+    if (const auto* c = std::get_if<SetExportSettings>(&command)) { d.exportSettings = c->settings; return {}; }
     if (const auto* c = std::get_if<NewSongClip>(&command)) return song_placement::newClip(d, c->row, c->start);
     if (const auto* c = std::get_if<MakeSongClipUnique>(&command)) return song_placement::makeUnique(d, c->clip);
     if (const auto* c = std::get_if<ImportSongAudio>(&command)) return song_audio_import::apply(d, c->request);
@@ -718,6 +720,9 @@ juce::String refusal(const ProjectDocument& d, const CommandVariant& command, co
               + detail::projectTuning(*c).problem();
     if (const auto* c = std::get_if<SetProjectScale>(&command))
         return c->root >= 0 && c->root < 12 && c->type >= 0 && c->type < 10 ? juce::String{} : juce::String("A key is a root from 0 (C) to 11 (B) and a scale from 0 to 9.");
+    if (const auto* c = std::get_if<SetExportSettings>(&command))
+        return c->settings.valid() ? juce::String{}
+            : juce::String("Export settings take WAV, FLAC or AIFF at 16 or 24 bits (or a 32-bit float WAV) and 44.1, 48, 88.2 or 96 kHz.");
     if (const auto* c = std::get_if<SetRecordSettings>(&command))
         return c->settings.valid() ? juce::String{}
             : "Recording settings take a metronome volume from 0 to 1, a count-in of 0 to " + juce::String(RecordSettings::maxCountInBars)
@@ -989,6 +994,7 @@ bool CommandEngine::run(const CommandVariant& command, const clipboard_clip::Cli
     if (const auto* c = std::get_if<SetProjectScale>(&command)) return controller.applyProjectScale(c->root, static_cast<ScaleType>(c->type));
     if (const auto* c = std::get_if<SetProjectTuning>(&command)) return controller.applyProjectTuning(detail::projectTuning(*c));
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) return controller.applyRecordSettings(c->settings);
+    if (const auto* c = std::get_if<SetExportSettings>(&command)) return controller.applyExportSettings(c->settings);
     if (const auto* c = std::get_if<NewSongClip>(&command)) return controller.applyNewSongClip(c->row, c->start);
     if (const auto* c = std::get_if<MakeSongClipUnique>(&command)) return controller.applyMakePlacementUnique(c->clip);
     if (const auto* c = std::get_if<ImportSongAudio>(&command)) return controller.applySongAudioImport(c->request);

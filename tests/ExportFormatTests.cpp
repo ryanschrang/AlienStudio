@@ -24,11 +24,51 @@ static void settingsTests() {
           "dither applies only when the export reduces to 16 or 24 bits");
     check(ExportFileSettings{ExportFormat::flac, 16, true}.describe() == "48 kHz, 16-bit FLAC, dithered"
           && ExportFileSettings{ExportFormat::wav, 32, true}.describe() == "48 kHz, 32-bit float WAV"
-          && ExportFileSettings{ExportFormat::aiff, 24, false}.describe() == "48 kHz, 24-bit AIFF",
+          && ExportFileSettings{ExportFormat::aiff, 24, false}.describe() == "48 kHz, 24-bit AIFF"
+          && ExportFileSettings{ExportFormat::flac, 16, true, 44100}.describe() == "44.1 kHz, 16-bit FLAC, dithered"
+          && ExportFileSettings{ExportFormat::wav, 24, false, 88200}.describe() == "88.2 kHz, 24-bit WAV",
           "settings describe themselves for the export dialog and status");
+    for (const int rate : {44100, 48000, 88200, 96000})
+        check(ExportFileSettings{ExportFormat::wav, 24, false, rate}.valid(), "44.1, 48, 88.2 and 96 kHz are offered");
+    for (const int rate : {0, 22050, 32000, 192000, -48000})
+        check(!ExportFileSettings{ExportFormat::wav, 24, false, rate}.valid(), "other sample rates are refused");
+    check(plain.isDefault() && plain.sampleRate == 48000 && !ExportFileSettings{ExportFormat::wav, 24, false, 44100}.isDefault(),
+          "the default is 48 kHz");
+    for (const auto format : {ExportFormat::wav, ExportFormat::flac, ExportFormat::aiff})
+        check(ExportFileSettings::formatFromId(ExportFileSettings{format}.formatId()) == format, "format names round-trip");
+    check(!ExportFileSettings::formatFromId("mp3") && !ExportFileSettings::formatFromId("WAV"), "unknown format names are refused");
     check(juce::String(ExportFileSettings{ExportFormat::flac, 16, false}.extension()) == ".flac"
           && juce::String(ExportFileSettings{ExportFormat::aiff, 16, false}.extension()) == ".aiff"
           && juce::String(plain.extension()) == ".wav", "each format has its file extension");
+}
+
+// The integrated-loudness meter at another rate: a 997 Hz sine at -20 dBFS in both channels reads the same LUFS at
+// 44.1, 88.2 and 96 kHz as at 48 kHz (BS.1770: a 0 dBFS sine reads -3.01 LUFS in one channel, so about -20 LUFS for this one in two).
+static double sineLufs(double rate) {
+    alien::IntegratedLoudness48k meter(rate);
+    const double amplitude = std::pow(10.0, -20.0 / 20.0);
+    for (int i = 0; i < static_cast<int>(rate * 5); ++i) {
+        const double x = amplitude * std::sin(2.0 * 3.14159265358979323846 * 997.0 * i / rate);
+        meter.push(x, x);
+    }
+    return meter.lufs().value_or(-1000.0);
+}
+static void meterRateTests() {
+    const double at48 = sineLufs(48000);
+    check(std::abs(at48 - -20.0) < 0.1, "a -20 dBFS stereo sine reads about -20 LUFS at 48 kHz");
+    for (const double rate : {44100.0, 88200.0, 96000.0}) check(std::abs(sineLufs(rate) - at48) < 0.05, "the loudness meter reads the same at any rate");
+    // The spectral balance's bands do not move with the rate.
+    const auto balanceOf = [](double rate, double hz) {
+        alien::SpectralBalance48k meter(rate);
+        for (int i = 0; i < static_cast<int>(rate * 2); ++i) { const double x = std::sin(2.0 * 3.14159265358979323846 * hz * i / rate); meter.push(x, x); }
+        return meter.levels();
+    };
+    for (const double rate : {44100.0, 96000.0}) {
+        const auto a = balanceOf(48000, 1000), b = balanceOf(rate, 1000);
+        check(a && b && std::abs((*a)[alien::SpectralBalance48k::high] - (*b)[alien::SpectralBalance48k::high]) < 1.0
+              && std::abs((*a)[alien::SpectralBalance48k::low] - (*b)[alien::SpectralBalance48k::low]) < 1.0,
+              "a 1 kHz tone reads the same balance at any rate");
+    }
 }
 
 static void ditherTests() {
@@ -143,6 +183,37 @@ static void exportTests() {
         file.deleteFile();
     }
 
+    // P0-04 part 2: the Song rendered at another rate. The file is that rate and that many frames; the same song
+    // measures the same loudness, and the kick sounds in bar two only.
+    struct RateCase { int rate; ExportFormat format; int bits; const char* name; };
+    const RateCase rates[] {{44100, ExportFormat::flac, 16, "flac-44k"}, {88200, ExportFormat::aiff, 24, "aiff-88k"},
+                            {96000, ExportFormat::wav, 32, "wav-96k"}};
+    for (const auto& c : rates) {
+        auto options = s.options; options.file = ExportFileSettings{c.format, c.bits, c.bits == 16, c.rate};
+        const auto file = tempFile((juce::String("alien-export-") + c.name).toRawUTF8(), options.file.extension());
+        std::optional<alien::MasterExportLevels> levels;
+        error.clear();
+        const bool exported = alien::exportArrangementWav(file, *s.project, *s.song, noDrums, never, error, nullptr, options, &levels);
+        if (!exported) std::cerr << error << '\n';
+        check(exported, c.name);
+        const auto got = readBack(file);
+        const int rateBar = 2 * c.rate;
+        std::cerr << c.name << ": " << got.rate << " Hz, " << got.frames << " frames";
+        if (levels && levels->integratedLufs && referenceLevels->integratedLufs)
+            std::cerr << ", " << *levels->integratedLufs << " LUFS (48 kHz: " << *referenceLevels->integratedLufs << "), true peak "
+                      << levels->truePeak << " (" << referenceLevels->truePeak << ")";
+        std::cerr << '\n';
+        check(got.rate == c.rate && got.channels == 2 && got.bits == c.bits, "the file has the chosen sample rate and bit depth");
+        check(got.frames == 3 * rateBar, "three bars at 120 bpm are six seconds at any rate");
+        check(got.samples.getMagnitude(0, 0, rateBar / 2) <= 2.0f / 32768.0f, "bar one is silent (dither aside)");
+        check(got.samples.getMagnitude(0, rateBar, rateBar) > 0.1f, "the pattern sounds in bar two");
+        check(levels && levels->integratedLufs && referenceLevels->integratedLufs
+              && std::abs(*levels->integratedLufs - *referenceLevels->integratedLufs) < 0.5,
+              "the same song measures the same integrated loudness at any rate");
+        check(std::abs(20 * std::log10(levels->truePeak / referenceLevels->truePeak)) < 1.0, "and about the same true peak");
+        file.deleteFile();
+    }
+
     // Dither is the same each time: two dithered exports of one song are the same file.
     {
         auto options = s.options; options.file = ExportFileSettings{ExportFormat::wav, 16, true};
@@ -154,7 +225,14 @@ static void exportTests() {
         first.deleteFile(); second.deleteFile();
     }
 
-    // A combination the format cannot hold is refused before anything is written.
+    // A combination the format cannot hold, or a rate not offered, is refused before anything is written.
+    {
+        auto options = s.options; options.file = ExportFileSettings{ExportFormat::wav, 24, false, 22050};
+        const auto file = tempFile("alien-export-rate-refused", ".wav");
+        error.clear();
+        check(!alien::exportArrangementWav(file, *s.project, *s.song, noDrums, never, error, nullptr, options) && error.isNotEmpty()
+              && !file.exists(), "a 22.05 kHz export is refused with a message and no file");
+    }
     {
         auto options = s.options; options.file = ExportFileSettings{ExportFormat::flac, 32, false};
         const auto file = tempFile("alien-export-refused", ".flac");
@@ -169,6 +247,7 @@ static void exportTests() {
 int main() {
     settingsTests();
     ditherTests();
+    meterRateTests();
     exportTests();
     std::cout << "ExportFormatTests passed\n";
     return 0;

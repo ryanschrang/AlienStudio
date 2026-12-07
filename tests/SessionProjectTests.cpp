@@ -682,7 +682,34 @@ static void noteExpressionSerializationTests() {
 
 #include "SongSectionFormatTests.h"
 #include "SongChordFormatTests.h"
+// P0-04 (format 61): the export settings are saved with the project; the default writes nothing.
+static void exportSettingsFormatTests() {
+    alien::SessionProjectData source, parsed; juce::String error;
+    require(!alien::serializeSessionProject(source).contains("\"export\""), "the default export settings write nothing");
+    require(alien::parseSessionProject(alien::serializeSessionProject(source), parsed, error) && parsed.exportSettings.isDefault(),
+            "a project without export settings exports a 48 kHz 24-bit WAV");
+    source.exportSettings = {alien::ExportFormat::flac, 16, true, 44100};
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, parsed, error) && parsed.exportSettings == source.exportSettings, "export settings round-trip");
+    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 60);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error) && error.contains("format 61"), "a format 60 file cannot hold export settings");
+    for (const auto& edit : {0, 1, 2, 3, 4, 5}) {
+        auto root = juce::JSON::parse(json); auto* e = root.getDynamicObject()->getProperty("export").getDynamicObject();
+        if (edit == 0) e->setProperty("format", "mp3");
+        if (edit == 1) e->setProperty("bitDepth", 20);
+        if (edit == 2) e->setProperty("sampleRate", 22050);
+        if (edit == 3) e->setProperty("dither", 1);
+        if (edit == 4) { e->setProperty("format", "aiff"); e->setProperty("bitDepth", 32); }
+        if (edit == 5) e->removeProperty("sampleRate");
+        require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error), "malformed export settings are refused");
+    }
+    source.exportSettings.sampleRate = 32000;
+    require(alien::serializeSessionProject(source).isEmpty(), "invalid export settings cannot be saved");
+    std::cout << "PASS: export settings are saved" << std::endl;
+}
+
 int main() {
+    exportSettingsFormatTests();
     chordFormatTests();
     sectionFormatTests();
     projectScaleSerializationTests();
@@ -743,7 +770,7 @@ int main() {
         alien::SessionProjectData restoredTarget;
         require(alien::parseSessionProject(json, restoredTarget, error)
             && restoredTarget.trackSettings[0].midiOut == source.trackSettings[0].midiOut,
-            "format 61 saves and restores a track MIDI output target");
+            "format 62 saves and restores a track MIDI output target");
         auto legacyTarget = juce::JSON::parse(json);
         legacyTarget.getDynamicObject()->setProperty("version", 60);
         auto* legacyTracks = legacyTarget.getDynamicObject()->getProperty("trackSettings").getArray();
@@ -755,7 +782,7 @@ int main() {
         auto* invalidTracks = invalidTarget.getDynamicObject()->getProperty("trackSettings").getArray();
         (*invalidTracks)[0].getDynamicObject()->getProperty("midiOut").getDynamicObject()->setProperty("channel", 17);
         require(!alien::parseSessionProject(juce::JSON::toString(invalidTarget), restoredTarget, error),
-            "format 61 refuses an out-of-range MIDI output channel");
+            "format 62 refuses an out-of-range MIDI output channel");
     }
     require(json.isNotEmpty(), "valid project serializes to JSON");
     alien::SessionProjectData restored;

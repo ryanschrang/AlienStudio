@@ -17,8 +17,9 @@ public:
     enum Band { low, lowMid, mid, high, count };
     static constexpr std::array<double, count> edgesBelow{20, 120, 500, 4000}, edgesAbove{120, 500, 4000, 24000};
 
-    SpectralBalance48k() {
-        constexpr double q = 0.7071067811865476, rate = 48000.0;
+    // P0-04: also at the rate of a Song exported at 44.1, 88.2 or 96 kHz; the bands stay the same.
+    explicit SpectralBalance48k(double rate = 48000.0) {
+        constexpr double q = 0.7071067811865476;
         using dsp::FilterMode;
         for (int b = 0; b < count; ++b) {
             auto& f = filters[static_cast<std::size_t>(b)];

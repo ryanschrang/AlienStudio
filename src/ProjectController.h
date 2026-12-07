@@ -474,6 +474,8 @@ public:
 
     // Live side of SetRecordSettings. CommandEngine owns the history entry.
     bool applyRecordSettings(const RecordSettings& settings);
+    // P0-04: live side of SetExportSettings (the document only; an export reads it when it starts).
+    bool applyExportSettings(const ExportFileSettings& settings);
 
     // Republish only when the clip is playing or queued, so content changes
     // are heard without launching anything new.

@@ -678,6 +678,32 @@ static void freezeCommandChecks() {
     require(commands.redo() && alien::sameContent(prediction.after, controller.document()), "Redo restores the freeze");
 }
 
+// P0-04: SetExportSettings is one Undo step, is refused out of range and has a script form.
+static void exportSettingsCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& d = c.document();
+    require(d.exportSettings.isDefault(), "a new project exports a 48 kHz 24-bit WAV");
+    const cmd::SetExportSettings set{{alien::ExportFormat::flac, 16, true, 44100}};
+    require(commands.execute(set).changed && d.exportSettings == set.settings && c.undoLabel() == "Change export settings",
+            "SetExportSettings sets the project's export settings");
+    require(c.undo() && d.exportSettings.isDefault() && c.redo() && d.exportSettings == set.settings, "one Undo step");
+    require(!commands.execute(cmd::SetExportSettings{{alien::ExportFormat::aiff, 32, false, 48000}}).ok && d.exportSettings == set.settings,
+            "a 32-bit float AIFF is refused");
+    require(!commands.execute(cmd::SetExportSettings{{alien::ExportFormat::wav, 24, false, 22050}}).ok, "a rate not offered is refused");
+    require(alien::toProjectData(d).exportSettings == set.settings, "the settings go into the saved project");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetExportSettings>(&*parsed) : nullptr;
+    require(back && back->settings == set.settings, "SetExportSettings round-trips through its script form");
+    require(!cmd::parse("SetExportSettings", juce::JSON::parse("{\"format\": \"mp3\", \"bitDepth\": 16, \"dither\": true, \"sampleRate\": 44100}"), error)
+            && error.contains("flac"), "an unknown format name is refused");
+    require(!cmd::parse("SetExportSettings", juce::JSON::parse("{\"format\": \"wav\", \"bitDepth\": 16}"), error), "every setting is given");
+}
+
 // MIDI-09: SetProjectTuning is one Undo step, reaches the engine's tuning table and has a script form.
 static void projectTuningCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
@@ -725,6 +751,7 @@ int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
     projectTuningCommandChecks();
+    exportSettingsCommandChecks();
     masterVolumeCommandChecks();
     tempoCommandChecks();
     rackChannelCommandChecks();

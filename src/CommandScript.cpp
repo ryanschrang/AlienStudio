@@ -333,6 +333,12 @@ juce::var arguments(const CommandVariant& command) {
         }
         return result;
     }
+    if (const auto* c = std::get_if<SetExportSettings>(&command)) {
+        const auto& e = c->settings;
+        object->setProperty("format", juce::String(e.formatId())); object->setProperty("bitDepth", e.bitDepth);
+        object->setProperty("dither", e.dither); object->setProperty("sampleRate", e.sampleRate);
+        return result;
+    }
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) {
         const auto& r = c->settings;
         object->setProperty("metronome", r.metronome); object->setProperty("metronomeVolume", static_cast<double>(r.metronomeVolume));
@@ -451,7 +457,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (index == 143) { error = "ImportSongAudio takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
-    static const std::array<juce::StringArray, 196> allowed{
+    static const std::array<juce::StringArray, 197> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
         juce::StringArray{"track", "name"}, juce::StringArray{"track", "colour"},
         juce::StringArray{"track", "gain"}, juce::StringArray{"track", "pan"},
@@ -501,6 +507,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "position", "brightness", "ring", "stiffness", "pressure", "speed"},
         juce::StringArray{"tune", "decay", "punch", "noise", "tone"},
         juce::StringArray{"position", "brightness", "ring", "stiffness", "pressure", "speed"},
+        juce::StringArray{"format", "bitDepth", "dither", "sampleRate"},
         juce::StringArray{"track", "device", "deviceName", "channel"},
         juce::StringArray{"track", "clock", "programChange", "offsetMs"}
     };
@@ -869,13 +876,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             }
             break;
         }
-        case 196: {
+        case 197: {
             const int track = integer("track");
             const auto device = text("device"), deviceName = text("deviceName");
             command = SetTrackMidiOutput{track, device, deviceName, integer("channel")};
             break;
         }
-        case 197: {
+        case 198: {
             const int track = integer("track"); const bool clock = boolean("clock"), programChange = boolean("programChange");
             command = SetTrackMidiOutputOptions{track, clock, programChange, number("offsetMs")};
             break;
@@ -980,6 +987,15 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                 }
             }
             command = std::move(t); break;
+        }
+        case 196: {   // SetExportSettings: every setting is given; an unknown format name is refused
+            const auto name = text("format");
+            ExportFileSettings e;
+            const auto format = ExportFileSettings::formatFromId(name);
+            if (ok && !format) { error = commandName + " takes a format of \"wav\", \"flac\" or \"aiff\"."; ok = false; }
+            if (format) e.format = *format;
+            e.bitDepth = integer("bitDepth"); e.dither = boolean("dither"); e.sampleRate = integer("sampleRate");
+            command = SetExportSettings{e}; break;
         }
         case 150: {
             RecordSettings r;
