@@ -538,7 +538,7 @@ bool ProjectController::setTrackOutput(int track, int output) {
 
 bool ProjectController::setTrackMidiOutput(int track, MidiOutputTarget target) {
     if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())) return false;
-    if (target.deviceIdentifier.isEmpty()) target = {};
+    if (target.deviceIdentifier.isEmpty()) target = MidiOutputTarget{{}, {}, target.channel};   // off, but keep the chosen channel (matches the command preview)
     if (!target.deviceIdentifier.isEmpty() && !target.valid()) return false;
     auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
     if (settings.midiOut == target) return false;

@@ -81,7 +81,8 @@ static void midiOutputTargetCommandTests() {
     require(!commands.execute(cmd::SetTrackMidiOutput{1, "bad", "Bad", 17}).ok
         && !commands.execute(cmd::SetTrackMidiOutputOptions{1, false, true, 5001}).ok,
         "invalid MIDI channels and offsets are refused");
-    require(controller.undo() && controller.document().tracks[1].settings.midiOut.sendClock,
+    require(controller.undo() && !controller.document().tracks[1].settings.midiOut.sendClock
+        && controller.document().tracks[1].settings.midiOut.deviceIdentifier == "device-42",
         "output options undo independently");
     require(controller.undo() && !engine.tracks[1].midiOutputActive.load(),
         "clearing the track target reaches the engine on undo");
