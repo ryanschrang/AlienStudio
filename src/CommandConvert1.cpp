@@ -2,7 +2,7 @@
 // It is compiled once, here, instead of in every file that makes a Command: building one alternative of a variant
 // with about two hundred of them is a deep template instantiation. The types are split over CommandConvert1-3.cpp
 // to keep each compile small; a new command type goes at the end of CommandConvert3.cpp. A type missing from these
-// lists fails to link with "undefined reference to Command::Command<...>".
+// lists fails to link with an undefined reference to a Command constructor.
 #include "CommandConvertDefinition.h"
 
 namespace alien::command {

@@ -365,11 +365,14 @@ using CommandVariant = std::variant<CreateTrack, DeleteTrack, MoveTrack, RenameT
 struct Command : CommandVariant {
     Command() = default;
     // Any command converts to a Command, as it would to the variant. (Not inherited constructors: GCC 13
-    // fails on those in a braced list of commands.) Defined and compiled once for every command type in
-    // CommandConvert1-3.cpp: building one alternative of this variant is itself a deep instantiation.
+    // fails on those in a braced list of commands.) It hands a copy of the command to the constructor below.
     template <class T, class = std::enable_if_t<!std::is_same_v<std::remove_cvref_t<T>, Command>
                                                 && std::is_constructible_v<CommandVariant, T>>>
-    Command(T&& command) noexcept(std::is_nothrow_constructible_v<CommandVariant, T>);
+    Command(T&& command) : Command(std::in_place_type<std::remove_cvref_t<T>>, std::remove_cvref_t<T>(std::forward<T>(command))) {}
+    // Holds `command` as the alternative C. Compiled once for every command type, in CommandConvert1-3.cpp:
+    // building one alternative of this variant is itself a deep template instantiation.
+    template <class C>
+    Command(std::in_place_type_t<C>, C&& command);
     using CommandVariant::operator=;
     Command(const Command&);
     Command(Command&&) noexcept(std::is_nothrow_move_constructible_v<CommandVariant>);
