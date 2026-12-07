@@ -10,6 +10,7 @@
 // changes afterwards.
 #include "PianoRollSequence.h"
 #include "RetiringMailbox.h"
+#include "SessionCapacity.h"
 #include "SoundSettings.h"
 #include "SynthEngine.h"
 #include <algorithm>
@@ -36,7 +37,7 @@ inline constexpr int stepPitchBaseNote = 60; // zero semitone offset, shared by 
 // step (FL's "shift"); ratchet plays the step 1-4 times, evenly spaced inside it.
 inline constexpr int fullGate = 100, maxNudge = 100, maxRatchet = 4;
 inline constexpr int masterOutput = -1;     // Channel::output: straight to the master bus
-inline constexpr int maxOutputTrack = 15;   // Channel::output: a Session track index
+inline constexpr int maxOutputTrack = alien::maxSessionTracks - 1;   // Channel::output: a Session track index
 inline constexpr int maxChokeGroup = 8;
 inline constexpr int maxNameBytes = 48;
 inline constexpr int maxSampleBytes = 1024;

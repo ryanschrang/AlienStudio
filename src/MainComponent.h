@@ -134,7 +134,9 @@ public:
             const auto choices = rackInstrumentChoices();
             if (index < 0 || index >= static_cast<int>(choices.size())) return;
             const auto& chosen = choices[static_cast<std::size_t>(index)];
-            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetRackChannelPlugin{channel, chosen.createXml()->toString(), chosen.name});
+            auto xml = chosen.createXml();
+            if (!xml) return;
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetRackChannelPlugin{channel, xml->toString(), chosen.name});
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
             if (!result.changed) return;
             rackView.refresh();
@@ -2766,12 +2768,13 @@ private:
             };
             hooks.checkpoint = [safe, session] {
                 session->database.save(alien::scan::ScanDatabase::defaultFile());
-                if (auto xml = session->known.createXml()) { pluginListFile().getParentDirectory().createDirectory(); xml->writeTo(pluginListFile()); }
+                std::shared_ptr<juce::XmlElement> xml = session->known.createXml();
+                if (xml) { pluginListFile().getParentDirectory().createDirectory(); xml->writeTo(pluginListFile()); }
                 if (!session->refreshQueued.exchange(true))
-                    juce::MessageManager::callAsync([safe, session] {
+                    juce::MessageManager::callAsync([safe, session, xml] {
                         session->refreshQueued = false;
                         if (!safe) return;
-                        if (auto xml = session->known.createXml()) safe->knownPlugins.recreateFromXml(*xml);
+                        if (xml) safe->knownPlugins.recreateFromXml(*xml);
                         safe->refreshPlugins();
                     });
             };
