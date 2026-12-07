@@ -189,6 +189,58 @@ static void audioLoopOverdubChecks() {
     require(outcomes.size() == 1 && outcomes[0].cancelled && outcomes[0].overdub && c.document().clip(0, 0).audio == original
                 && engine->playingSessionAudio(0) == original.get() && !c.audioLoopActive(),
             "cancelling puts the original back where the copy was playing");
+
+    // Part 4: Overdub until stopped layers pass after pass; Stop overdubbing keeps them all as one Undo step.
+    outcomes.clear();
+    require(c.startAudioOverdub(0, 0, folder, 48000.0, 1, true).started && c.audioOverdubContinuous(), "an overdub until stopped");
+    c.finishAudioOverdub();
+    render(1);
+    require(outcomes.size() == 1 && outcomes[0].cancelled && !c.audioLoopActive() && c.document().clip(0, 0).audio == original,
+            "stopped before its first boundary it keeps nothing");
+    outcomes.clear();
+    const auto labelBeforeLayers = c.undoLabel();
+    const auto layersAt = at;
+    const auto layersFrame = static_cast<std::int64_t>(engine->sessionAudioPosition(0));
+    require(c.startAudioOverdub(0, 0, folder, 48000.0, 1, true).started && c.audioOverdubContinuous() && !c.startAudioOverdub(0, 0, folder, 48000.0, 1).started,
+            "it starts, one at a time");
+    render(660);   // more than three passes of the one-bar loop
+    require(outcomes.empty() && c.audioOverdubActive() && c.document().clip(0, 0).audio == original
+                && engine->playingSessionAudio(0) != original.get(),
+            "it carries on past the end of a pass, the cell unchanged until it is stopped");
+    const auto finishAt = at;   // the engine sees the request at the start of the next block
+    c.finishAudioOverdub();
+    renderUntilOutcome();
+    overdubbing = false;
+    const std::int64_t layersBoundary = (layersAt + beat - 1) / beat * beat, written = finishAt - layersBoundary;
+    require(outcomes.size() == 1 && outcomes[0].recorded && outcomes[0].overdub && outcomes[0].file.existsAsFile()
+                && outcomes[0].passes == static_cast<int>((written + 95999) / 96000) && outcomes[0].passes >= 3,
+            "Stop overdubbing keeps every pass, the last in part, counted");
+    const auto layered = c.document().clip(0, 0);
+    require(layered.audio != nullptr && layered.audio != original && layered.audioLoop && c.undoLabel() == "Overdub audio loop",
+            "the layers replace the cell's audio as one Undo step, still looping");
+    require(engine->playingSessionAudio(0) == layered.audio.get(), "and the layered loop plays on");
+    // Each input sample heard, up to the moment Stop was chosen (the device latency later), added at the frame it was
+    // heard against, pass after pass.
+    std::vector<float> expected(original->left);
+    const auto layersStart = static_cast<std::size_t>(((layersFrame + layersBoundary - layersAt) % 96000 + 96000) % 96000);
+    for (std::int64_t k = 0; k < written; ++k)
+        expected[(layersStart + static_cast<std::size_t>(k)) % 96000] += layer(layersBoundary + 100 + k);
+    bool matches = true;
+    for (std::size_t f = 0; f < 96000; ++f) matches = matches && std::abs(layered.audio->left[f] - expected[f]) < 1.0e-5f;
+    require(matches, "every frame holds the loop plus each pass of input heard against it, and nothing after Stop");
+    require(c.undo() && c.document().clip(0, 0).audio == original && c.undoLabel() == labelBeforeLayers, "one Undo removes every layer");
+    render(60);
+    require(engine->playingSessionAudio(0) == original.get(), "and the original loop plays again");
+    // Cancelling after several passes still keeps nothing.
+    outcomes.clear();
+    overdubbing = true;
+    require(c.startAudioOverdub(0, 0, folder, 48000.0, 1, true).started, "another overdub until stopped");
+    render(450);
+    c.cancelAudioLoop();
+    render(1);
+    require(outcomes.size() == 1 && outcomes[0].cancelled && c.document().clip(0, 0).audio == original && engine->playingSessionAudio(0) == original.get(),
+            "cancelling it after two passes puts the original back");
+
     outcomes.clear();
     require(c.startAudioOverdub(0, 0, folder, 48000.0, 1).started, "and another");
     render(60);

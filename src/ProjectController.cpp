@@ -968,7 +968,8 @@ juce::String ProjectController::audioOverdubRefusal(int track, int scene) const 
     return {};
 }
 
-ProjectController::RecordStart ProjectController::startAudioOverdub(int track, int scene, const juce::File& folder, double sampleRate, int deviceInputs) {
+ProjectController::RecordStart ProjectController::startAudioOverdub(int track, int scene, const juce::File& folder, double sampleRate, int deviceInputs,
+                                                                    bool continuous) {
     if (const auto why = audioOverdubRefusal(track, scene); why.isNotEmpty()) return {false, why};
     if (!(sampleRate > 0.0)) return {false, "No audio device is open. Choose one in Audio settings."};
     const auto source = doc.clip(track, scene).audio;
@@ -983,6 +984,7 @@ ProjectController::RecordStart ProjectController::startAudioOverdub(int track, i
     try { capture->clip = std::make_shared<SessionAudioClip>(*source); }
     catch (const std::bad_alloc&) { return {false, "There is not enough memory to overdub this loop."}; }
     capture->source = source;
+    capture->continuous = continuous;
     capture->track = track; capture->scene = scene;
     capture->input = settings.input; capture->stereo = settings.stereoInput;
     capture->quantization = doc.launchQuantizationSteps;
@@ -1004,12 +1006,19 @@ void ProjectController::cancelAudioLoop() {
     loopCapture->cancelRequested.store(true, std::memory_order_relaxed);   // the engine ends it; pollAudioLoop reports
 }
 
+void ProjectController::finishAudioOverdub() {
+    if (!audioOverdubContinuous()) return;
+    if (engine.sessionLoop.load(std::memory_order_acquire) == loopCapture.get()) { cancelAudioLoop(); return; }   // not begun
+    loopCapture->finishRequested.store(true, std::memory_order_relaxed);   // the engine ends it; pollAudioLoop commits
+}
+
 void ProjectController::pollAudioLoop() {
     if (!loopCapture) return;
     const int state = loopCapture->state.load(std::memory_order_acquire);
     if (state != SessionLoopCapture::done && state != SessionLoopCapture::cancelled) return;
     AudioLoopOutcome outcome{loopCapture->track, loopCapture->scene};
     outcome.overdub = loopCapture->overdub();
+    outcome.passes = static_cast<int>(loopCapture->passes());
     auto clip = loopCapture->clip;
     loopCapture.reset();
     // The engine may still hold the copy (an overdub cancelled while its track handed it on), so it is kept alive.
