@@ -47,6 +47,52 @@ static void nameTests() {
             "commands use the same undo labels as the Session view");
 }
 
+static void midiOutputTargetCommandTests() {
+    ToneEngine engine;
+    alien::ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    controller.pushDocumentToEngine();
+    controller.markAsNewBaseline();
+    const cmd::SetTrackMidiOutput set{1, "device-42", "External Synth", 3};
+    require(cmd::name(cmd::Command{set}) == "SetTrackMidiOutput"
+        && cmd::name(cmd::Command{cmd::SetTrackMidiOutputOptions{}}) == "SetTrackMidiOutputOptions",
+        "MIDI output commands receive stable appended names");
+    const auto preview = commands.preview(set);
+    require(preview.ok && preview.changed && preview.after.tracks[1].settings.midiOut.deviceIdentifier == "device-42",
+        "preview includes the per-track MIDI target");
+    require(commands.execute(set).changed && alien::sameContent(preview.after, controller.document()),
+        "SetTrackMidiOutput execution matches preview");
+    require(engine.tracks[1].midiOutputActive.load() && engine.tracks[1].midiChannel.load() == 3,
+        "MIDI target settings reach lock-free track controls");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    require(parsed && std::get<cmd::SetTrackMidiOutput>(*parsed).device == "device-42",
+        "SetTrackMidiOutput arguments round-trip through the command script");
+    const cmd::SetTrackMidiOutputOptions options{1, true, false, 8.5};
+    const auto optionsPreview = commands.preview(options);
+    require(optionsPreview.ok && optionsPreview.changed && optionsPreview.after.tracks[1].settings.midiOut.offsetMs == 8.5
+        && commands.execute(options).changed && alien::sameContent(optionsPreview.after, controller.document())
+        && controller.document().tracks[1].settings.midiOut.sendClock
+        && !controller.document().tracks[1].settings.midiOut.sendProgramChange,
+        "output options are saved as a separate undoable command");
+    const auto parsedOptions = cmd::parse(cmd::name(cmd::Command{options}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{options}))), error);
+    require(parsedOptions && std::get<cmd::SetTrackMidiOutputOptions>(*parsedOptions).offsetMs == 8.5,
+        "SetTrackMidiOutputOptions arguments round-trip through the command script");
+    require(!commands.execute(cmd::SetTrackMidiOutput{1, "bad", "Bad", 17}).ok
+        && !commands.execute(cmd::SetTrackMidiOutputOptions{1, false, true, 5001}).ok,
+        "invalid MIDI channels and offsets are refused");
+    require(controller.undo() && !controller.document().tracks[1].settings.midiOut.sendClock
+        && controller.document().tracks[1].settings.midiOut.deviceIdentifier == "device-42",
+        "output options undo independently");
+    require(controller.undo() && !engine.tracks[1].midiOutputActive.load(),
+        "clearing the track target reaches the engine on undo");
+    require(commands.execute(cmd::SetTrackMidiOutput{1, {}, {}, 4}).changed
+        && !engine.tracks[1].midiOutputActive.load() && engine.tracks[1].midiChannel.load() == 4,
+        "a channel choice remains available while the track output is off");
+    require(!commands.execute(cmd::SetTrackMidiOutput{1, {}, {}, 17}).ok,
+        "an invalid channel is refused even when output is off");
+}
+
 static void singleCommandTests() {
     ToneEngine engine;
     alien::ProjectController c(engine);
@@ -795,6 +841,7 @@ int main() {
     midiClipCommandChecks();
     continuousCommandTests();
     nameTests();
+    midiOutputTargetCommandTests();
     singleCommandTests();
     batchTests();
     crossFamilyBatchTests();

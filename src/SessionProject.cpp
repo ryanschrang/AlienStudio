@@ -463,6 +463,17 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         // Drum and string settings (format 59), written only when they differ from the default.
         if (!track.drum.isDefault()) object->setProperty("drum", rack::detail::drumToVar(track.drum));
         if (!track.strings.isDefault()) object->setProperty("strings", rack::detail::stringsToVar(track.strings));
+        if (track.midiOut.valid()) {
+            auto midiOut = juce::var(new juce::DynamicObject());
+            auto* midi = midiOut.getDynamicObject();
+            midi->setProperty("device", track.midiOut.deviceIdentifier);
+            midi->setProperty("deviceName", track.midiOut.deviceName);
+            midi->setProperty("channel", track.midiOut.channel);
+            midi->setProperty("clock", track.midiOut.sendClock);
+            midi->setProperty("programChange", track.midiOut.sendProgramChange);
+            midi->setProperty("offsetMs", track.midiOut.offsetMs);
+            object->setProperty("midiOut", midiOut);
+        }
         juce::Array<juce::var> sends;   // [level, pre-fader] for each return
         for (std::size_t r = 0; r < track.send.size(); ++r) {
             juce::Array<juce::var> send;
@@ -1212,6 +1223,20 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             const auto output = object->getProperty("output");
             if ((formatVersion >= 19 && !output.isInt()) || (!output.isVoid() && !output.isInt())) { error = "Invalid track output."; return false; }
             if (output.isInt()) track.output = static_cast<int>(output);
+            if (formatVersion >= 62 && object->hasProperty("midiOut")) {
+                const auto midiValue = object->getProperty("midiOut");
+                const auto* midi = midiValue.getDynamicObject();
+                if (midi == nullptr) { error = "Invalid track MIDI output target."; return false; }
+                const auto device = midi->getProperty("device"), deviceName = midi->getProperty("deviceName"),
+                    channel = midi->getProperty("channel"), clock = midi->getProperty("clock"),
+                    program = midi->getProperty("programChange"), offset = midi->getProperty("offsetMs");
+                if (!device.isString() || !deviceName.isString() || !channel.isInt() || !clock.isBool()
+                    || !program.isBool() || !(offset.isDouble() || offset.isInt())) {
+                    error = "Invalid track MIDI output target."; return false;
+                }
+                track.midiOut = {device.toString(), deviceName.toString(), static_cast<int>(channel),
+                    static_cast<bool>(clock), static_cast<bool>(program), static_cast<double>(offset)};
+            }
             // Sends are optional (absent before version 15: all off); when present there is one [level, pre] per
             // return slot (A-D before version 23, where any more must be off). A send to a slot not in use is
             // refused with the rest of the project.

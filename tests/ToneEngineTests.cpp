@@ -479,6 +479,48 @@ static void hardwareMidiTests() {
     require(offline.render(512) == 0 && !e.midi.isNoteOn(64), "source switch clears MIDI state coherently");
 }
 
+static void hardwareMidiOutputTests() {
+    OfflineEngine live;
+    auto& engine = live.engine;
+    const alien::MidiOutputTarget target{"live-device", "External Synth", 7};
+    engine.tracks[0].setMidiOutput(target);
+    engine.midiOutputs[0].setEnabled(true);
+    engine.liveDrumTrack.store(0);
+    live.render(256); // Let the input route change settle before delivering the first note.
+    const auto device = engine.midi.beginSession();
+    engine.midi.push(device, 0x92, 67, 110);
+    allocationCount = 0;
+    live.render(512);
+    require(allocationCount == 0, "live MIDI output events enter the audio-thread queue without allocation");
+    alien::MidiOutputPipe::Event event;
+    bool noteOn = false;
+    while (engine.midiOutputs[0].popCompleted(event))
+        if (event.bytes[0] == 0x96 && event.bytes[1] == 67 && event.bytes[2] == 110) noteOn = true;
+    require(noteOn, "live MIDI input is routed to its track output target and configured channel");
+    engine.midi.push(device, 0x82, 67, 0);
+    live.render(256);
+    bool noteOff = false;
+    while (engine.midiOutputs[0].popCompleted(event))
+        if (event.bytes[0] == 0x86 && event.bytes[1] == 67) noteOff = true;
+    require(noteOff, "live MIDI note-off reaches the configured track output");
+
+    OfflineEngine sequenced;
+    auto& song = sequenced.engine;
+    song.tracks[0].setMidiOutput({"clip-device", "Clip Synth", 2});
+    song.midiOutputs[0].setEnabled(true);
+    song.patternMode.store(1); song.playing.store(true);
+    song.pianoRollNotes[0].publish(heldPattern(60));
+    sequenced.render(512);
+    bool clipNote = false;
+    while (song.midiOutputs[0].popCompleted(event))
+        if (event.bytes[0] == 0x91 && event.bytes[1] == 60 && event.bytes[2] > 0) clipNote = true;
+    require(clipNote, "a playing MIDI clip routes note-on events to its track output");
+    const auto epoch = song.midiOutputs[0].epoch();
+    song.playing.store(false);
+    sequenced.render(256);
+    require(song.midiOutputs[0].epoch() > epoch, "transport stop requests an output panic to prevent stuck hardware notes");
+}
+
 // INST-05 / INST-06: a track's synth plays its preset with the track's string settings, without allocating.
 static void trackSoundSettingsTests() {
     const auto pluck = [](const alien::StringSettings& strings) {
@@ -1028,5 +1070,6 @@ int main() {
     processedPatternTests();
     clipboardPlaybackTests();
     hardwareMidiTests();
+    hardwareMidiOutputTests();
     std::cout << "Offline audio callback playback, edits, panic, transport, source switching and keyboard isolation passed\n";
 }
