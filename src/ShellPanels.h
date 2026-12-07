@@ -1,6 +1,7 @@
 #pragma once
 #include "StudioWidgets.h"
 #include "MidiInputPanel.h"
+#include "MidiOutputPanel.h"
 #include "SynthEngine.h"
 #include "PresetBrowser.h"
 #include "SampleBrowser.h"
@@ -142,10 +143,10 @@ private:
 // Devices page: the live/step synth preset and the MIDI input selector.
 class DevicesView final : public juce::Component {
 public:
-    explicit DevicesView(MidiInputPipe& pipe) : midiInput(pipe) {
+    DevicesView(MidiInputPipe& pipe, std::array<MidiOutputPipe, sessionTracks>& outputPipes) : midiInput(pipe), midiOutput(outputPipes) {
         namespace col = ui::colours;
         addAndMakeVisible(deviceHelp);
-        deviceHelp.setText("Browse sounds and local samples, or choose MIDI input. Session instruments are in Mixer. Shift+Tab returns.",
+        deviceHelp.setText("Browse sounds and local samples, or choose MIDI devices. Session instruments are in Mixer. Shift+Tab returns.",
                            juce::dontSendNotification);
         deviceHelp.setFont(ui::font(12.5f));
         deviceHelp.setColour(juce::Label::textColourId, col::textFaint);
@@ -154,9 +155,10 @@ public:
             label->setFont(ui::font(10.5f, true));
             label->setColour(juce::Label::textColourId, col::textFaint);
         }
-        midiLabel.setText("MIDI INPUT", juce::dontSendNotification);
+        midiLabel.setText("MIDI DEVICES", juce::dontSendNotification);
         presetLabel.setText("LIVE / STEP SYNTH", juce::dontSendNotification);
         addAndMakeVisible(midiInput);
+        addAndMakeVisible(midiOutput);
         addAndMakeVisible(browser);
         addAndMakeVisible(sampleBrowser);
         browser.onApply = [this](int index) { if (onPresetChanged) onPresetChanged(index); };
@@ -168,6 +170,7 @@ public:
     SampleBrowser& samples() noexcept { return sampleBrowser; }
     PresetBrowser& presets() noexcept { return browser; }
     MidiInputPanel& midi() noexcept { return midiInput; }
+    MidiOutputPanel& midiOut() noexcept { return midiOutput; }
 
     void resized() override {
         auto r = getLocalBounds().reduced(20, 16);
@@ -187,6 +190,8 @@ public:
         midiLabel.setBounds(midi.removeFromTop(16));
         midi.removeFromTop(10);
         midiInput.setBounds(midi.removeFromTop(72));
+        midi.removeFromTop(4);
+        midiOutput.setBounds(midi.removeFromTop(32));
     }
 
     void paint(juce::Graphics& g) override {
@@ -198,14 +203,11 @@ public:
             g.setColour(bounds == synthCard ? col::accent : col::solo);
             g.fillRoundedRectangle(card.removeFromLeft(4.0f).reduced(0.0f, 1.0f), 2.0f);
         }
-        g.setColour(col::textFaint);
-        g.setFont(ui::font(12.0f));
-        g.drawText("MPK mini profiles map pads and knobs; pitch, modulation and sustain route to the active instrument.",
-                   midiCard.reduced(22, 14).removeFromBottom(18), juce::Justification::centredLeft, true);
     }
 
 private:
     MidiInputPanel midiInput;
+    MidiOutputPanel midiOutput;
     juce::Label deviceHelp, presetLabel, midiLabel;
     PresetBrowser browser;
     SampleBrowser sampleBrowser;

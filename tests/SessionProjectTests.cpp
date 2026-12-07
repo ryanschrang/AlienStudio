@@ -711,6 +711,7 @@ int main() {
     source.drumPaths[2][7] = "C:/Drums/snare.wav";
     source.trackSettings[0] = {1, 0.5f, -0.75f, true, false};
     source.trackSettings[3] = {2, 1.5f, 0.5f, false, true, 1};
+    source.trackSettings[0].midiOut = {"midi-device-1", "External Synth", 3, false, true, 12.5};
     source.trackSettings[1].armed = true; source.trackSettings[1].input = 2; source.trackSettings[1].stereoInput = true;
     source.trackSettings[1].monitor = static_cast<int>(alien::InputMonitor::off);
     source.stepPattern = {true, false, true, false, false, true, false, false,
@@ -736,10 +737,28 @@ int main() {
     edited.loopSource = true; edited.reversed = true; edited.crossfade = 360;
     require(source.timeline.place(edited), "test project contains a non-destructively edited audio region");
 
+    juce::String error;
     const auto json = alien::serializeSessionProject(source);
+    {
+        alien::SessionProjectData restoredTarget;
+        require(alien::parseSessionProject(json, restoredTarget, error)
+            && restoredTarget.trackSettings[0].midiOut == source.trackSettings[0].midiOut,
+            "format 61 saves and restores a track MIDI output target");
+        auto legacyTarget = juce::JSON::parse(json);
+        legacyTarget.getDynamicObject()->setProperty("version", 60);
+        auto* legacyTracks = legacyTarget.getDynamicObject()->getProperty("trackSettings").getArray();
+        (*legacyTracks)[0].getDynamicObject()->removeProperty("midiOut");
+        require(alien::parseSessionProject(juce::JSON::toString(legacyTarget), restoredTarget, error)
+            && restoredTarget.trackSettings[0].midiOut.deviceIdentifier.isEmpty(),
+            "format 60 projects open with MIDI output disabled");
+        auto invalidTarget = juce::JSON::parse(json);
+        auto* invalidTracks = invalidTarget.getDynamicObject()->getProperty("trackSettings").getArray();
+        (*invalidTracks)[0].getDynamicObject()->getProperty("midiOut").getDynamicObject()->setProperty("channel", 17);
+        require(!alien::parseSessionProject(juce::JSON::toString(invalidTarget), restoredTarget, error),
+            "format 61 refuses an out-of-range MIDI output channel");
+    }
     require(json.isNotEmpty(), "valid project serializes to JSON");
     alien::SessionProjectData restored;
-    juce::String error;
     require(alien::parseSessionProject(json, restored, error), "serialized project parses");
     require(error.isEmpty() && restored.valid(), "loaded project passes model validation");
     const auto& restoredEdit = restored.timeline.regions.front();

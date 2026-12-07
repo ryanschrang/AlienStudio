@@ -283,6 +283,8 @@ public:
 
     // -1 sends the track to the master. The engine hears the change at once; the caller commits.
     bool setTrackOutput(int track, int output);
+    bool setTrackMidiOutput(int track, MidiOutputTarget target);
+    bool setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs);
 
     // Writes the key to the document only. The caller commits, and the host rebuilds the plugin racks.
     bool applySidechainCommand(const sidechain_edit::Edit& edit) { return !busy && sidechain_edit::apply(doc, edit).isEmpty(); }

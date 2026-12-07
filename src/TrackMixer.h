@@ -6,6 +6,7 @@
 #include "SessionCapacity.h"
 #include "SoundSettings.h"
 #include "SynthEngine.h"
+#include "MidiOutputTarget.h"
 
 namespace alien {
 // Audio input channels a track can listen to, counted among the device's enabled inputs.
@@ -29,6 +30,7 @@ struct TrackSettings {
     std::array<bool, maxReturns> sendPre{};
     int freezeScene{-1}; // >=0: rendered Session cell; original regions live in the timeline archive.
     int output{-1};      // where the track's fader goes: -1 the master, 0.. that group bus
+    MidiOutputTarget midiOut;
     // Drum and string settings (format 59): how the track's synth preset plays when it is a drum or a string sound.
     DrumSettings drum;
     StringSettings strings;
@@ -38,7 +40,9 @@ struct TrackSettings {
         return output >= -1 && output < maxBuses && freezeScene >= -1 && freezeScene < maxSessionScenes && instrument >= 0 && instrument <= 1 && preset >= 0 && preset < presetCount && std::isfinite(gain) && gain >= 0 && gain <= 2
             && std::isfinite(pan) && pan >= -1 && pan <= 1
             && input >= 0 && input + (stereoInput ? 1 : 0) < maxTrackInputs && monitor >= 0 && monitor <= 2
-            && drum.valid() && strings.valid();
+            && drum.valid() && strings.valid() && midiOut.channel >= 1 && midiOut.channel <= 16
+            && std::isfinite(midiOut.offsetMs) && midiOut.offsetMs >= -5000.0 && midiOut.offsetMs <= 5000.0
+            && midiOut.deviceName.length() <= 255 && (midiOut.deviceIdentifier.isEmpty() || midiOut.valid());
     }
     // Whether the track plays its input now.
     bool monitoring() const noexcept {
@@ -48,6 +52,7 @@ struct TrackSettings {
 
 static_assert(std::atomic<float>::is_always_lock_free, "Track audio controls require lock-free floats");
 static_assert(std::atomic<int>::is_always_lock_free, "Track audio controls require lock-free integers");
+static_assert(std::atomic<char>::is_always_lock_free, "Track audio device identifiers require lock-free bytes");
 
 enum class CrossfadeSide { off, a, b };
 
@@ -92,22 +97,50 @@ struct TrackControls {
     std::array<std::atomic<float>, maxReturns> send{};
     std::array<std::atomic<bool>, maxReturns> sendPre{};
     SoundControls sound;   // the track's drum and string settings
+    static constexpr std::size_t midiDeviceCapacity = 256;
+    std::array<std::atomic<char>, midiDeviceCapacity> midiDeviceIdentifier{}, midiDeviceName{};
+    std::atomic<int> midiChannel{1};
+    std::atomic<bool> midiOutputActive{false}, midiSendClock{false}, midiSendProgramChange{true};
+    std::atomic<float> midiOffsetMs{0.0f};
     TrackSettings snapshot() const noexcept {
         TrackSettings s{preset.load(), gain.load(), pan.load(), mute.load(), solo.load(), instrument.load(),
                         armed.load(), input.load(), stereoInput.load(), monitor.load()};
         for (std::size_t r = 0; r < s.send.size(); ++r) { s.send[r] = send[r].load(); s.sendPre[r] = sendPre[r].load(); }
         s.freezeScene = freezeScene.load();
         s.output = output.load();
+        // Audio callback snapshots copy only lock-free scalar routing state. The
+        // persistent JUCE strings are read and written on the message thread.
+        s.midiOut.deviceIdentifier.clear();
+        s.midiOut.deviceName.clear();
+        s.midiOut.channel = midiChannel.load(std::memory_order_relaxed);
+        s.midiOut.sendClock = midiSendClock.load(std::memory_order_relaxed);
+        s.midiOut.sendProgramChange = midiSendProgramChange.load(std::memory_order_relaxed);
+        s.midiOut.offsetMs = midiOffsetMs.load(std::memory_order_relaxed);
         s.drum = sound.drum(); s.strings = sound.strings();
         return s;
     }
     void set(const TrackSettings& s) noexcept {
         freezeScene.store(s.freezeScene); output.store(s.output);
+        setMidiOutput(s.midiOut);
         preset.store(s.preset); gain.store(s.gain); pan.store(s.pan);
         mute.store(s.mute); solo.store(s.solo); instrument.store(s.instrument);
         armed.store(s.armed); input.store(s.input); stereoInput.store(s.stereoInput); monitor.store(s.monitor);
         for (std::size_t r = 0; r < s.send.size(); ++r) { send[r].store(s.send[r]); sendPre[r].store(s.sendPre[r]); }
         setSound(s.drum, s.strings);
+    }
+    // Message-thread update; the audio callback consumes only the atomic fields.
+    void setMidiOutput(const MidiOutputTarget& target) noexcept {
+        const auto identifier = target.deviceIdentifier.toStdString();
+        const auto name = target.deviceName.toStdString();
+        for (std::size_t i = 0; i < midiDeviceCapacity; ++i) {
+            midiDeviceIdentifier[i].store(i < identifier.size() ? identifier[i] : '\0', std::memory_order_relaxed);
+            midiDeviceName[i].store(i < name.size() ? name[i] : '\0', std::memory_order_relaxed);
+        }
+        midiChannel.store(target.channel, std::memory_order_relaxed);
+        midiSendClock.store(target.sendClock, std::memory_order_relaxed);
+        midiSendProgramChange.store(target.sendProgramChange, std::memory_order_relaxed);
+        midiOffsetMs.store(static_cast<float>(target.offsetMs), std::memory_order_relaxed);
+        midiOutputActive.store(target.valid(), std::memory_order_release);
     }
     void setSound(const DrumSettings& d, const StringSettings& g) noexcept { sound.set(d, g); }
 };

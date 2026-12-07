@@ -18,6 +18,7 @@
 #include "StepClock.h"
 #include "PianoRollSequence.h"
 #include "MidiInputEngine.h"
+#include "MidiOutputEngine.h"
 #include "MidiControllerMappings.h"
 #include "SessionAudioClip.h"
 #include "TrackMixer.h"
@@ -180,6 +181,7 @@ public:
     alien::reference::Player referencePlayer;   // audio thread
     alien::FactoryPresetPreview factoryPresetPreview; // isolated monitor preview; never a project instrument
     alien::MidiInputPipe midi;
+    std::array<alien::MidiOutputPipe, sessionTracks> midiOutputs;
     alien::MidiControllerMappings controllerMappings;
     alien::MidiControllerActionQueue controllerActions;
     MailboxSlots<alien::PianoRollMailbox, sessionTracks> pianoRollNotes;      // created as slots are used (T1-04 D3)
@@ -433,6 +435,8 @@ private:
             audioPlayers[t].bind(diskStreams.voice(t * 2), diskStreams.voice(t * 2 + 1));
             tailPlayers[t].bind(diskStreams.voice(sessionTracks * 2 + t * 2), diskStreams.voice(sessionTracks * 2 + t * 2 + 1));
         }
+        const auto midiBlockStart = juce::Time::getMillisecondCounterHiRes();
+        for (auto& output : midiOutputs) output.beginBlock(sampleRate, midiBlockStart);
         captureBlockStart = captureClock;   // live notes that arrive in this block are stamped with its start
         if (sampleRate > 0.0 && samples > 0) captureClock += samples / sampleRate;
         captureClockNow.store(captureClock, std::memory_order_relaxed);
@@ -1025,6 +1029,7 @@ private:
             activePianoRollClip[track].store(loopPlaying ? recordedLoopScene[track]
                 : audioClipMode[track] && !audioPlayers[track].isPlaying() ? -1 : rolls[track].activeClipIndex());
         }
+        for (auto& output : midiOutputs) output.endBlock();
     }
 private:
     // The group buses: their FX and alignment (PluginRuntime::processBuses), then each bus's strip,
@@ -1736,7 +1741,10 @@ private:
     // sample. `hard` (the user jumped) silences what was sounding; a loop wrap
     // lets release tails ring.
     void seekTimeline(double tick, bool hard) noexcept {
-        if (hard) samplePreview.cancelAligned();
+        if (hard) {
+            samplePreview.cancelAligned();
+            for (auto& output : midiOutputs) output.reset();
+        }
         setTimelineTick(std::max(0.0, tick));
         loopArmed = timelineTick < static_cast<double>(song->timeline.loopEnd);
         for (std::size_t t = 0; t < boundSlots; ++t) { clearTrack(t, hard); trackLanes[t].boundary = -1.0; }   // look again at the new place
@@ -1755,8 +1763,10 @@ private:
     bool timelineSample(int sample) noexcept {
         const auto& tl = song->timeline;
         const double now = timelineTick + tickEpsilon;
-        if (tl.loopEnabled && loopArmed && now >= static_cast<double>(tl.loopEnd))
+        if (tl.loopEnabled && loopArmed && now >= static_cast<double>(tl.loopEnd)) {
+            for (auto& output : midiOutputs) output.reset();
             seekTimeline(static_cast<double>(tl.loopStart) + std::max(0.0, timelineTick - static_cast<double>(tl.loopEnd)), false);
+        }
         if (timelineTick + tickEpsilon >= std::min(static_cast<double>(tl.length()), timelineStopAt)) return false;
         automationTicks[static_cast<std::size_t>(sample)] = timelineTick;
         const double at = timelineTick + tickEpsilon;
@@ -2001,6 +2011,7 @@ private:
         monitorTrack = wanted;
     }
     void releaseMonitor(std::size_t track) noexcept {
+        midiOutputs[track].reset();
         if (plugins->hasInstrument(track)) { plugins->silence(track, 1); return; }
         if (instrumentModes[track] == 1) { for (int c = 8; c <= 24; ++c) drumSamplers[track].stop(c); return; }
         for (int source = 64; source <= 80; ++source)
@@ -2014,10 +2025,19 @@ private:
         for (int note = 0; note < 128; ++note) trackSynths[track].noteOff(note, auditionSource);
     }
     void routeToTrack(std::size_t track, int note, float velocity, int source) noexcept {
-        if(plugins->racks[track].frozen)return;
-        if (plugins->hasInstrument(track)) { plugins->note(track, note, velocity, velocity > 0, source == 64 || source == auditionSource ? 1 : source - 64); return; }
+        const int pluginChannel = source == 64 || source == auditionSource ? 1 : source - 64;
+        dispatchTrackNote(track, note, velocity, velocity > 0, source, pluginChannel);
+    }
+    void dispatchTrackNote(std::size_t track, int note, float velocity, bool on, int source, int pluginChannel) noexcept {
+        if (track >= sessionTracks) return;
+        if (note < 0) { midiOutputs[track].reset(); return; }
+        // A track can freeze while it has external notes held. Suppress new
+        // note-ons for frozen content, but still forward matching note-offs.
+        if (plugins->racks[track].frozen && on) return;
+        sendExternalTrackNote(track, note, velocity, on, plugins->sampleOffset);
+        if (plugins->hasInstrument(track)) { plugins->note(track, note, velocity, on, pluginChannel); return; }
         if (instrumentModes[track] == 1) { if (velocity > 0) drumSamplers[track].noteOn(note, velocity, source - 56); return; }
-        if (velocity > 0) trackSynths[track].noteOn(note, velocity, source);
+        if (on) trackSynths[track].noteOn(note, velocity, source);
         else trackSynths[track].noteOff(note, source);
     }
     // Computer-keyboard and mouse piano notes.
@@ -2083,7 +2103,7 @@ private:
         if (currentLiveDrumTrack >= 0 && plugins->hasInstrument(static_cast<std::size_t>(currentLiveDrumTrack))) {
             const auto track = static_cast<std::size_t>(currentLiveDrumTrack);
             if (note < 0) plugins->silence(track,channel);
-            else plugins->note(track,note,velocity,velocity>0,channel);
+            if (note >= 0) routeToTrack(track, note, velocity, 64 + channel);
             return;
         }
         if (currentLiveDrumTrack >= 0) {
@@ -2107,6 +2127,7 @@ private:
     void sendMidiControl(int channel,int controller,int value) noexcept {
         const int midiChannel=channel+1;
         auto apply=[&](std::size_t track) {
+            sendExternalTrackControl(track, controller, value, plugins->sampleOffset);
             if(plugins->hasInstrument(track)) {
                 if(controller==128) plugins->pitchWheel(track,midiChannel,value);
                 else if(controller==129) plugins->channelPressure(track,midiChannel,value);   // MIDI-08
@@ -2157,6 +2178,34 @@ private:
         if (note < 0 || note > 127 || channel < 1 || channel > 16) return;
         plugins->liveRack(currentLiveRackChannel, velocity > 0.0f ? juce::MidiMessage::noteOn(channel, note, velocity) : juce::MidiMessage::noteOff(channel, note));
     }
+    void sendExternalTrackNote(std::size_t track, int note, float velocity, bool on, int sampleOffset) noexcept {
+        if (track >= sessionTracks) return;
+        auto& pipe = midiOutputs[track];
+        if (!tracks[track].midiOutputActive.load(std::memory_order_acquire)) return;
+        const int channel = tracks[track].midiChannel.load(std::memory_order_relaxed);
+        if (note < 0) { pipe.reset(); return; }
+        if (note > 127 || channel < 1 || channel > 16 || !pipe.enabled()) return;
+        const auto status = static_cast<std::uint8_t>((on ? 0x90 : 0x80) | (channel - 1));
+        const auto level = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(std::clamp(velocity, 0.0f, 1.0f) * 127.0f)), 0, 127));
+        pipe.push(status, static_cast<std::uint8_t>(note), on ? level : 0, sampleOffset,
+                  tracks[track].midiOffsetMs.load(std::memory_order_relaxed));
+    }
+    void sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset) noexcept {
+        if (track >= sessionTracks || !tracks[track].midiOutputActive.load(std::memory_order_acquire)) return;
+        auto& pipe = midiOutputs[track];
+        if (!pipe.enabled()) return;
+        const int channel = tracks[track].midiChannel.load(std::memory_order_relaxed);
+        if (channel < 1 || channel > 16) return;
+        const auto offset = tracks[track].midiOffsetMs.load(std::memory_order_relaxed);
+        if (controller == 128 && value >= 0 && value <= 16383)
+            pipe.push(static_cast<std::uint8_t>(0xe0 | (channel - 1)), static_cast<std::uint8_t>(value & 0x7f),
+                      static_cast<std::uint8_t>((value >> 7) & 0x7f), sampleOffset, offset);
+        else if (controller == 129 && value >= 0 && value <= 127)
+            pipe.push(static_cast<std::uint8_t>(0xd0 | (channel - 1)), static_cast<std::uint8_t>(value), 0, sampleOffset, offset);
+        else if (controller >= 0 && controller <= 127 && value >= 0 && value <= 127)
+            pipe.push(static_cast<std::uint8_t>(0xb0 | (channel - 1)), static_cast<std::uint8_t>(controller),
+                      static_cast<std::uint8_t>(value), sampleOffset, offset);
+    }
     // Where a track's clip sends its notes. MIDI-08 part 2: a note recorded with MPE expression comes with an
     // expression voice and plays on a synth channel of its own (see PianoRollScheduler).
     struct PatternSend {
@@ -2186,6 +2235,7 @@ private:
                                alien::NoteExpression::Value value) noexcept {
         if (!plugins->racks[track].frozen && plugins->hasInstrument(track) && voice >= 0 && voice < pluginExpressionVoices) {
             const int channel = pluginExpressionChannel + voice;
+            sendExternalTrackNote(track, note, velocity, on, plugins->sampleOffset);
             if (on) {
                 // Pitch-bend range (RPN 0) of 48 semitones on the note's channel, then the null RPN.
                 plugins->controller(track, channel, 101, 0); plugins->controller(track, channel, 100, 0);
@@ -2200,6 +2250,7 @@ private:
         if (plugins->racks[track].frozen || plugins->hasInstrument(track) || instrumentModes[track] != 0
             || voice < 0 || voice >= alien::SynthEngine::expressionChannels) { sendPattern(track, note, velocity, on); return; }
         const int channel = alien::SynthEngine::expressionChannel + voice;
+        sendExternalTrackNote(track, note, velocity, on, plugins->sampleOffset);
         if (on) {
             trackSynths[track].setExpression(channel, value.bendSemitones, value.pressure, value.slide);
             trackSynths[track].noteOn(note, velocity, channel);
@@ -2218,17 +2269,12 @@ private:
         });
     }
     void sendPattern(std::size_t track, int note, float velocity, bool on) noexcept {
-        if(plugins->racks[track].frozen)return;
+        if (plugins->racks[track].frozen && on) return;
         const int source = static_cast<int>(track) + 2;
-        if (plugins->hasInstrument(track)) { plugins->note(track, note, velocity, on, 2); return; }
-        if (instrumentModes[track] == 1) {
-            if (on) drumSamplers[track].noteOn(note, velocity);
-            return;
-        }
-        if (on) trackSynths[track].noteOn(note, velocity, source);
-        else trackSynths[track].noteOff(note, source);
+        dispatchTrackNote(track, note, velocity, on, source, 2);
     }
     void allSoundOff(bool stopRack = true) noexcept {
+        for (auto& output : midiOutputs) output.reset();
         factoryPresetPreview.reset(); samplePreview.stop();
         synth.allSoundOff();
         if (stopRack) rackPlayer.stop();

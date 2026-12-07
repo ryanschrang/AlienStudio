@@ -61,6 +61,13 @@ public:
         wireApplicationToolbar();
         wireController();
         wireEditors();
+        devicesView.midiOut().onTargetChanged = [this](int track, const alien::MidiOutputTarget& target) {
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetTrackMidiOutput{
+                track, target.deviceIdentifier, target.deviceName, target.channel});
+            if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
+            syncMidiOutputTargets();
+        };
+        syncMidiOutputTargets();
 
         addWorkspace("16-step sequencer", stepsView);
         addWorkspace("Piano roll", pianoRoll);
@@ -417,6 +424,14 @@ public:
     }
 
 private:
+    void syncMidiOutputTargets() {
+        std::array<alien::MidiOutputTarget, alien::sessionTracks> targets{};
+        const auto& document = controller.document();
+        for (int i = 0; i < std::min(document.trackCount(), static_cast<int>(targets.size())); ++i)
+            targets[static_cast<std::size_t>(i)] = document.tracks[static_cast<std::size_t>(i)].settings.midiOut;
+        devicesView.midiOut().setTrackTargets(targets);
+    }
+
     void addWorkspace(const juce::String& title,juce::Component& view) {
         static_assert(alien::ApplicationToolbar::viewCount == alien::layout::viewCount);
         const int index=tabs.getNumTabs();
@@ -1515,6 +1530,8 @@ private:
         topBar.setPosition(displayStep, isPlaying || displayStep >= 0, songShown ? "Song" : rackMode ? "Rack" : stepMode ? "Steps" : "Session",
                            songPosition, songMeter);
         devicesView.midi().tick();
+        devicesView.midiOut().tick();
+        syncMidiOutputTargets();
         mixerPanel.tick();
         int controllerAction = -1;
         while (engine.controllerActions.pop(controllerAction)) sessionView.handleControllerAction(controllerAction);
@@ -2887,7 +2904,7 @@ private:
     alien::SessionView sessionView{controller, engine};
     alien::TrackMixerPanel mixerPanel{controller, engine.tracks, engine.returns, engine.masterControls, engine.buses, &engine.crossfadePosition};
 
-    alien::DevicesView devicesView{engine.midi};
+    alien::DevicesView devicesView{engine.midi, engine.midiOutputs};
     juce::TabbedComponent tabs{juce::TabbedButtonBar::TabsAtTop};
     alien::CompactWorkspace workspace{tabs, devicesView};
     TypingPianoRouter typingInput{*this, keyboardState};
