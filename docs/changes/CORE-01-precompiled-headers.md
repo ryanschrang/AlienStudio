@@ -1,3 +1,0 @@
-# Test executables share one precompiled header for the JUCE module and standard headers.
-checklist-id: CORE-01
-checklist: Build: the test executables that share AlienJuceShared also share one precompiled header (src/AlienPch.h: JUCE modules and common standard headers, no Alien Studio headers), made once by an AlienPch target and reused by every such test and AlienCore; ALIEN_PRECOMPILED_HEADERS=OFF builds without it. Measured locally with GCC Release it changes little (CommandEngineTests 185 -> 180 s, 7.3 GB peak either way), because most of the compile cost is the project's own inline code, not JUCE parsing; Windows Release CI timing is the real measurement. Moving engine code out of headers into AlienCore is the next step.
