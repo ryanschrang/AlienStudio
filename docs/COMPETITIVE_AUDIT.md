@@ -135,6 +135,9 @@ project's identity: composition-first, free and open source, shared clip model.
    (`src/WavExport.h:71-88`), so most of this is plumbing and UI.
 5. **Automation write/latch/touch** plus exponential and bezier curves.
 
+The data model, commands, tests and format plan for these five items are in
+[P0_IMPLEMENTATION_SPEC.md](P0_IMPLEMENTATION_SPEC.md).
+
 ### P1 - workflow parity
 
 6. MIDI CC lanes in the piano roll (generalise the existing lane model).
