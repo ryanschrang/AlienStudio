@@ -131,7 +131,7 @@ static void songModeSwitch() {
 
 // ---- layout ---------------------------------------------------------------------------------------
 static void layout() {
-    for (const int width : {960, 1180, 1320, 1439, 1440, 1600, 1920}) {
+    for (const int width : {960, 1179, 1180, 1320, 1439, 1440, 1600, 1920, 2560, 3840}) {
         TopBar bar;
         bar.setSize(width, TopBar::height);
         std::vector<juce::Component*> shown;
@@ -149,6 +149,14 @@ static void layout() {
         for (auto* b : views) require(b->getWidth() >= 50 && b->getHeight() >= 24, "each one stays big enough to click");
         auto* button = named(bar, "Song mode");
         auto* more = ::moreList(bar);
+        auto* rack = named(bar, "Show Rack view");
+        auto* metronome = named(bar, "Metronome");
+        auto* options = named(bar, "Recording options");
+        auto* record = named(bar, "Record MIDI");
+        require(rack && metronome && options && record, "the Rack and recording controls are present");
+        require(metronome->getX() >= rack->getRight() + 8 && options->getX() >= metronome->getRight() + 6
+                && record->getX() >= options->getRight() + 6,
+                "the metronome is separated from the Rack background and recording controls");
         require(button != nullptr && more != nullptr && button->getWidth() >= 90 && !button->getBounds().intersects(more->getBounds()),
                 "Song mode sits beside More... with room to read");
         // Six buttons must not squeeze the transport: it is what shows the bar, beat and tempo.
@@ -157,7 +165,7 @@ static void layout() {
         std::cout << "  width " << width << ": transport display " << displayWidth << " px\n";
         require(displayWidth >= (width < 1180 ? 136 : 200), "the transport display keeps its room");
     }
-    std::cout << "PASS: the top bar fits from 960 to 1920 pixels\n";
+    std::cout << "PASS: the top bar fits from 960 to 3840 pixels\n";
 }
 
 #include "ApplicationToolbarTests.h"

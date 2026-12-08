@@ -273,8 +273,10 @@ public:
 
         // Six view buttons need room. On a narrow window they are a little tighter, so the transport display keeps
         // about the width it had with five buttons.
-        const std::array<int, viewCount> widths = compact ? std::array<int, viewCount>{52, 74, 62, 50, 54, 50}
-                                                          : std::array<int, viewCount>{62, 88, 74, 56, 62, 56};
+        auto widths = compact ? std::array<int, viewCount>{52, 74, 62, 50, 54, 50}
+                              : std::array<int, viewCount>{62, 88, 74, 56, 62, 56};
+        // Keep the tempo display usable when the window is close to its minimum width.
+        if (getWidth() < 1180) widths = {52, 70, 58, 50, 50, 50};
         int total = 20;
         for (const int w : widths) total += w;
         auto views = top.removeFromLeft(total).withSizeKeepingCentre(total, 32);
@@ -297,10 +299,14 @@ public:
         history.removeFromRight(4);
         undoButton.setBounds(history.removeFromRight(34).withSizeKeepingCentre(34, 32));
 
-        const int recordWidth = 34 + 20 + 6 + 40 + 6;
+        // The view switch background extends four pixels beyond its last button.
+        top.removeFromLeft(8);
+        constexpr int metronomeGap = 6;
+        const int recordWidth = 34 + metronomeGap + 20 + 6 + 40 + 6;
         const int transportWidth = recordWidth + 44 + 8 + 300;
         auto transport = top.withSizeKeepingCentre(juce::jmin(top.getWidth(), transportWidth), 44);
         metronome.setBounds(transport.removeFromLeft(34).withSizeKeepingCentre(34, 32));
+        transport.removeFromLeft(metronomeGap);
         recordOptions.setBounds(transport.removeFromLeft(20).withSizeKeepingCentre(20, 32));
         transport.removeFromLeft(6);
         record.setBounds(transport.removeFromLeft(40).withSizeKeepingCentre(40, 40));
