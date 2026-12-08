@@ -52,4 +52,31 @@ static void chordDetectViewChecks() {
     alien::test::setNotes(rig.controller, 0, 0, PianoRollPattern{});
     rig.view.refresh();
     require(!rig.c.detectChords(region) && rig.messages.back().contains("no notes"), "an empty clip has no chords to detect");
+
+    // Separate MIDI parts spell a chord together. A later occurrence leaves a gap
+    // whose existing chord must retain its identity.
+    PianoRollPattern bass, upper;
+    bass.loopSteps = upper.loopSteps = 16;
+    bass.add(36, 0, 16);
+    upper.add(64, 0, 16); upper.add(67, 0, 16);
+    require(alien::test::setNotes(rig.controller, 0, 1, bass)
+            && alien::test::setNotes(rig.controller, 1, 1, upper), "prepare separate chord parts");
+    std::uint32_t bassId{}, upperId{}, laterId{};
+    require(alien::test::placeSongClip(rig.controller, 0, 1, 6 * bar, &bassId)
+            && alien::test::placeSongClip(rig.controller, 1, 1, 6 * bar, &upperId)
+            && alien::test::placeSongClip(rig.controller, 1, 1, 8 * bar, &laterId), "place overlapping and separated clips");
+    require(alien::test::run(rig.controller, {alien::command::AddSongChord{7 * bar, 8 * bar, 2, alien::ChordType::minor}}),
+            "write a chord in the unselected gap");
+    rig.view.refresh();
+    rig.c.setSelection({bassId, upperId, laterId});
+    const auto beforeSelection = rig.t().chords;
+    const auto gapChord = *rig.t().chordAt(7 * bar);
+    rig.rightClick(rig.at(6 * bar + bar / 2, 0)); choose("Detect chords from selected clips");
+    const auto* combined = rig.t().chordAt(6 * bar);
+    require(combined && combined->root == 0 && combined->quality == alien::ChordType::major,
+            "simultaneous notes from different selected clips spell C major");
+    const auto* preserved = rig.t().chordAt(7 * bar);
+    require(preserved && *preserved == gapChord, "a chord in the unselected gap keeps its identity");
+    require(rig.controller.undo() && rig.t().chords == beforeSelection, "one Undo restores all previous chords");
+
 }

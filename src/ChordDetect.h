@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace alien::chord_detect {
@@ -204,6 +205,62 @@ inline Plan plan(const std::vector<timeline::SongChord>& existing, std::int64_t 
            });
     if (same) return {};
     return p;
+}
+
+using Range = std::pair<std::int64_t, std::int64_t>;
+
+inline std::vector<Range> mergeRanges(std::vector<Range> ranges) {
+    std::sort(ranges.begin(), ranges.end());
+    std::vector<Range> merged;
+    for (const auto& range : ranges) {
+        if (merged.empty() || merged.back().second < range.first) merged.push_back(range);
+        else merged.back().second = std::max(merged.back().second, range.second);
+    }
+    return merged;
+}
+
+// Subtract the selected ranges from each old chord. Keep the first surviving
+// fragment's identity and add the remaining fragments in the same edit.
+inline Plan planSelection(const std::vector<timeline::SongChord>& existing, const std::vector<Range>& ranges,
+                          const std::vector<Chord>& detected) {
+    if (ranges.size() == 1) return plan(existing, ranges.front().first, ranges.front().second, detected);
+    Plan result;
+    result.added = detected;
+    for (const auto& chord : existing) {
+        auto cursor = chord.start;
+        bool overlaps = false;
+        bool kept = false;
+        const auto preserve = [&](std::int64_t start, std::int64_t end) {
+            if (end - start < timeline::ticksPerStep) return;
+            if (kept) result.added.push_back({start, end, chord.root, chord.quality});
+            else {
+                auto fragment = chord;
+                fragment.start = start;
+                fragment.end = end;
+                result.edited.push_back(fragment);
+                kept = true;
+            }
+        };
+        for (const auto& [from, to] : ranges) {
+            if (to <= cursor) continue;
+            if (from >= chord.end) break;
+            overlaps = true;
+            preserve(cursor, from);
+            cursor = to;
+        }
+        if (!overlaps) continue;
+        const auto matches = [&](const Chord& found) {
+            return found.start == chord.start && found.end == chord.end && found.root == chord.root && found.quality == chord.quality;
+        };
+        const auto same = std::find_if(result.added.begin(), result.added.end(), matches);
+        if (same != result.added.end()) {
+            result.added.erase(same);
+            continue;
+        }
+        preserve(cursor, chord.end);
+        if (!kept) result.removed.push_back(chord.id);
+    }
+    return result;
 }
 
 } // namespace alien::chord_detect
