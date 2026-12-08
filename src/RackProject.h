@@ -296,7 +296,7 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
             const auto start = channel->getProperty("sliceStart"), end = channel->getProperty("sliceEnd");
             if (!(start.isInt() || start.isInt64()) || !(end.isInt() || end.isInt64())) return fail("A Channel Rack sample slice is invalid.");
             auto& info = parsed.info[static_cast<std::size_t>(parsed.channelCount - 1)];
-            info.sliceStart = static_cast<std::int64_t>(start); info.sliceEnd = static_cast<std::int64_t>(end);
+            info.sliceStart = static_cast<std::int64_t>(static_cast<juce::int64>(start)); info.sliceEnd = static_cast<std::int64_t>(static_cast<juce::int64>(end));
             if (!info.isFile() || info.sliceStart < 0 || info.sliceEnd <= info.sliceStart) return fail("A Channel Rack sample slice is invalid.");
         }
         if (channel->hasProperty("zones")) {

@@ -348,7 +348,15 @@ public:
 
     // Close the app, prompting for unsaved changes first.
     // Called once the main window is up (Main.cpp), so tests that build this component never scan.
-    void startBackgroundWork() { startupPluginScan(); }
+    void startBackgroundWork() {
+        startupPluginScan();
+        if (!alien::ProjectController::hasRecoverableSession()
+            && alien::ProjectController::hasDefaultTemplate()
+            && !controller.isDirty()
+            && controller.currentFile() == juce::File{}) {
+            controller.openTemplate(alien::ProjectController::defaultTemplateFile());
+        }
+    }
     void requestQuit(std::function<void()> quit) {
         if (activeCapture) { closeAfterTake = true; finishRecording(); return; }
         if (controller.isRecording()) {
@@ -481,13 +489,33 @@ private:
                 v.labels.add(alien::ProjectController::versionLabel(version));
             return v;
         };
+        applicationToolbar.queryRecentProjects=[this] {
+            Menu::RecentProjects r;
+            const auto files=alien::ProjectController::recentProjects();
+            for(const auto& f:files) r.labels.add(alien::ProjectController::recentProjectLabel(f,files));
+            return r;
+        };
+        applicationToolbar.queryTemplates=[this] {
+            Menu::Templates t;
+            t.hasDefault=alien::ProjectController::hasDefaultTemplate();
+            for(const auto& f:alien::ProjectController::projectTemplates())
+                t.labels.add(alien::ProjectController::templateLabel(f));
+            return t;
+        };
         applicationToolbar.onCommand=[this](int id) {
             using Menu=alien::ApplicationToolbar;
             if(id>=Menu::viewBase&&id<Menu::viewBase+Menu::viewCount){showView(id-Menu::viewBase);return;}
             if(id>=Menu::versionBase&&id<Menu::versionBase+Menu::versionCount){openProjectVersion(id-Menu::versionBase);return;}
+            if(id>=Menu::recentBase&&id<Menu::recentBase+Menu::recentCount){openRecentProject(id-Menu::recentBase);return;}
+            if(id>=Menu::templateBase&&id<Menu::templateBase+Menu::templateCount){openProjectTemplate(id-Menu::templateBase);return;}
             switch(id) {
                 case Menu::newProject:newProject();break;
+                case Menu::newEmptyProject:newEmptyProject();break;
                 case Menu::openProject:openProject();break;
+                case Menu::saveTemplate:controller.chooseTemplateToSave();break;
+                case Menu::saveDefaultTemplate:controller.saveAsDefaultTemplate();break;
+                case Menu::clearDefaultTemplate:clearDefaultTemplate();break;
+                case Menu::clearRecentProjects:clearRecentProjects();break;
                 case Menu::save:controller.save();break;
                 case Menu::saveAs:controller.chooseSavePath(false);break;
                 case Menu::savePortable:controller.chooseSavePath(true);break;
@@ -1326,8 +1354,44 @@ private:
     // Undo / redo / file commands --------------------------------------------
     void undo() { if (projectBusy || controller.isBusy() || controller.isRecording()) return; snapshotPlugins(SnapshotReason::whenEdited); releaseNotes(); controller.undo(); }
     void redo() { if (projectBusy || controller.isBusy() || controller.isRecording()) return; snapshotPlugins(SnapshotReason::whenEdited); releaseNotes(); controller.redo(); }
-    void newProject() { confirmDiscardChanges("start a new session", [this] { controller.newProject(); }); }
+    void newProject() { confirmDiscardChanges("start a new session", [this] { controller.newProjectFromDefault(); }); }
+    void newEmptyProject() { confirmDiscardChanges("start an empty session", [this] { controller.newProject(); }); }
     void openProject() { confirmDiscardChanges("open another session", [this] { controller.chooseProjectToOpen(); }); }
+    void openRecentProject(int index) {
+        if (projectBusy || controller.isBusy() || controller.isRecording()) return;
+        const auto recent = alien::ProjectController::recentProjects();
+        if (index < 0 || index >= static_cast<int>(recent.size())) return;
+        const auto file = recent[static_cast<std::size_t>(index)];
+        if (!file.existsAsFile()) {
+            alien::ProjectController::removeRecentProject(file);
+            statusBar.setProjectStatus("Recent project not found: " + file.getFileName(), file.getFullPathName());
+            return;
+        }
+        confirmDiscardChanges("open a recent session", [this, file] { controller.openProject(file); });
+    }
+    void openProjectTemplate(int index) {
+        if (projectBusy || controller.isBusy() || controller.isRecording()) return;
+        const auto templates = alien::ProjectController::projectTemplates();
+        if (index < 0 || index >= static_cast<int>(templates.size())) return;
+        const auto file = templates[static_cast<std::size_t>(index)];
+        if (!file.existsAsFile()) {
+            statusBar.setProjectStatus("Template not found: " + file.getFileName(), file.getFullPathName());
+            return;
+        }
+        confirmDiscardChanges("start a session from a template", [this, file] { controller.openTemplate(file); });
+    }
+    void clearDefaultTemplate() {
+        if (projectBusy || controller.isBusy() || controller.isRecording()) return;
+        const bool cleared = alien::ProjectController::clearDefaultTemplate();
+        statusBar.setProjectStatus(cleared ? "Default template cleared" : "Could not clear default template",
+                                   alien::ProjectController::defaultTemplateFile().getFullPathName());
+    }
+    void clearRecentProjects() {
+        if (projectBusy || controller.isBusy() || controller.isRecording()) return;
+        const bool cleared = alien::ProjectController::clearRecentProjects();
+        statusBar.setProjectStatus(cleared ? "Recent projects cleared" : "Could not clear recent projects",
+                                   alien::ProjectController::recentProjectsFile().getFullPathName());
+    }
     // CLOUD-01: open the project's kept version `index` (newest first) in its place, unsaved.
     void openProjectVersion(int index) {
         const auto versions=alien::ProjectController::projectVersions(controller.currentFile());
