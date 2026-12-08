@@ -1206,6 +1206,12 @@ bool ProjectController::applyExportSettings(const ExportFileSettings& settings) 
     return true;
 }
 
+bool ProjectController::applyControllerMappings(std::vector<controller_map::Mapping> table) {
+    if (busy || !controller_map::validTable(table, maxSessionScenes, maxReturns)) return false;
+    doc.controllerMappings = std::move(table);
+    return true;
+}
+
 void ProjectController::republishLinked(int track, int scene) {
     const auto link = doc.isValidCell(track, scene) ? doc.linkOf(track, scene) : 0;
     if (link == 0) return;

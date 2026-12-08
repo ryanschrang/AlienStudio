@@ -1611,8 +1611,46 @@ static void captureSceneChecks() {
         "one Undo removes the linked scene and preserves its sources");
 }
 
+// P0 WS-3: the MIDI map chooser offers Session, transport and per-track mixer targets; Learn binds the next CC to the
+// chosen one through MapController (one Undo step), and Unmap removes it.
+static void controllerMappingChecks() {
+    Rig rig;
+    auto& v = rig.view;
+    juce::ComboBox* target = nullptr; juce::Button* learn = nullptr; juce::Button* unmap = nullptr; juce::Label* shown = nullptr;
+    for (auto* child : v.getChildren()) {
+        if (child->getName() == "MIDI controller mapping action") target = dynamic_cast<juce::ComboBox*>(child);
+        if (child->getName() == "Learn MIDI controller") learn = dynamic_cast<juce::Button*>(child);
+        if (child->getName() == "Clear MIDI controller mapping") unmap = dynamic_cast<juce::Button*>(child);
+        if (child->getName() == "MIDI controller assignment") shown = dynamic_cast<juce::Label*>(child);
+    }
+    require(target != nullptr && learn != nullptr && unmap != nullptr && shown != nullptr, "the MIDI map controls are there");
+    require(target->getItemText(4) == "Stop all" && target->getItemText(5) == "Play" && target->getItemText(6) == "Stop",
+            "the chooser offers Stop all, Play and Stop after the scenes");
+    // Track 2's pan, from its submenu.
+    target->setSelectedId(SessionView::trackTargetId(1, 1), juce::sendNotificationSync);
+    require(target->getSelectedId() == SessionView::trackTargetId(1, 1) && shown->getText() == "Unmapped" && !unmap->isEnabled(),
+            "a track's pan can be chosen, unmapped at first");
+    clickButton(*learn);
+    require(rig.engine.controllerMappings.isLearning() && shown->getText().startsWith("Move a MIDI CC"), "Learn listens for the next CC");
+    require(!rig.engine.controllerMappings.processCC(2, 10, 64), "the CC that arrives is learned, not played");
+    v.tick();
+    const auto& table = rig.controller.document().controllerMappings;
+    require(table.size() == 1 && table[0].channel == 2 && table[0].controller == 10 && table[0].target.kind == alien::controller_map::Kind::trackPan
+            && rig.controller.undoLabel() == "Map MIDI control", "the next tick binds it with one Map MIDI control step");
+    require(shown->getText() == "CC 10  |  Ch 3" && unmap->isEnabled(), "the label shows the mapped CC");
+    clickButton(*unmap);
+    require(rig.controller.document().controllerMappings.empty() && rig.controller.undoLabel() == "Unmap MIDI control" && shown->getText() == "Unmapped",
+            "Unmap removes it as one step");
+    require(rig.controller.undo() && rig.controller.document().controllerMappings.size() == 1, "and Undo puts it back");
+    v.tick();
+    require(shown->getText() == "CC 10  |  Ch 3", "the label follows Undo");
+    clickButton(*learn); clickButton(*learn);
+    require(!rig.engine.controllerMappings.isLearning(), "pressing Learn again cancels it");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    controllerMappingChecks();
     captureSceneChecks();
     masterFaderCommandHistory();
     removeAudioCommandButton();

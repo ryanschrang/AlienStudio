@@ -14,6 +14,7 @@
 #include "ChannelRackView.h"
 #include "TimelineView.h"
 #include "SessionView.h"
+#include "ControllerDispatcher.h"
 #include "TopBar.h"
 #include "ApplicationToolbar.h"
 #include "DetachableView.h"
@@ -607,6 +608,10 @@ private:
     void wireTopBar() {
         topBar.onViewSelected = [this](int index) { showView(index); };
         topBar.onPlayToggled = [this] { togglePlay(); };
+        controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
+        controllerDispatcher.stopAll = [this] { sessionView.handleControllerAction(-1); };
+        controllerDispatcher.isPlaying = [this] { return engine.playing.load(); };
+        controllerDispatcher.togglePlay = [this] { togglePlay(); };
         topBar.onSongModeToggled = [this](bool on) { setSongMode(on); };
         topBar.onRecordToggled = [this] { toggleRecording(); };
         topBar.onMetronomeToggled = [this](bool on) {
@@ -1534,8 +1539,8 @@ private:
         devicesView.midiOut().tick();
         syncMidiOutputTargets();
         mixerPanel.tick();
-        int controllerAction = -1;
-        while (engine.controllerActions.pop(controllerAction)) sessionView.handleControllerAction(controllerAction);
+        controllerDispatcher.sync(controller.document(), engine.controllerMappings);   // P0 WS-3
+        controllerDispatcher.drain(engine.controllerEvents, controller);
         sessionView.tick();
         timelineView.setPlayhead(engine.patternMode.load() == 2 && isPlaying ? engine.timelinePosition.load() : -1);
         if (timelineView.isShowing()) timelineView.timelineCanvas().updateInputMeters();
@@ -2934,6 +2939,7 @@ private:
     alien::StepSequencerView stepsView{controller};
     alien::PianoRollEditor pianoRoll;
     alien::SessionView sessionView{controller, engine};
+    alien::ControllerDispatcher controllerDispatcher;   // P0 WS-3: mapped MIDI controls to edits
     alien::TrackMixerPanel mixerPanel{controller, engine.tracks, engine.returns, engine.masterControls, engine.buses, &engine.crossfadePosition};
 
     alien::DevicesView devicesView{engine.midi, engine.midiOutputs};

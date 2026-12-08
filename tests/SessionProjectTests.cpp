@@ -208,6 +208,34 @@ static void recordingSettingsFormatTests() {
 }
 
 
+// P0 WS-3 (format 67): the MIDI controller mapping table is saved only when it has mappings, and loads back.
+static void controllerMappingFormatTests() {
+    namespace cm = alien::controller_map;
+    alien::SessionProjectData source;
+    require(!alien::serializeSessionProject(source).contains("controllerMappings"), "a project with no mappings writes none");
+    source.controllerMappings = {{0, 7, {cm::Kind::trackVolume, 0x1234, -1}}, {1, 24, {cm::Kind::scene, 0, 2}},
+                                 {15, 127, {cm::Kind::stopAll}}, {3, 40, {cm::Kind::send, 0x55, 1}}};
+    const auto json = alien::serializeSessionProject(source);
+    alien::SessionProjectData loaded; juce::String error;
+    require(alien::parseSessionProject(json, loaded, error) && loaded.controllerMappings == source.controllerMappings, "controller mappings round-trip");
+    const auto damaged = [&](const std::function<void(juce::DynamicObject&)>& change) {
+        auto root = juce::JSON::parse(json);
+        change(*root.getDynamicObject());
+        alien::SessionProjectData refused;
+        return !alien::parseSessionProject(juce::JSON::toString(root), refused, error);
+    };
+    const auto first = [](juce::DynamicObject& root) { return root.getProperty("controllerMappings").getArray()->getReference(0).getDynamicObject(); };
+    require(damaged([](juce::DynamicObject& root) { root.setProperty("version", 66); }), "mappings in a format 66 file are refused");
+    require(damaged([&](juce::DynamicObject& root) { first(root)->setProperty("target", "fader"); }), "an unknown target is refused");
+    require(damaged([&](juce::DynamicObject& root) { first(root)->setProperty("channel", 16); }), "an out-of-range channel is refused");
+    require(damaged([&](juce::DynamicObject& root) { first(root)->removeProperty("track"); }), "a track target without its track is refused");
+    require(damaged([&](juce::DynamicObject& root) { first(root)->setProperty("track", "not hex"); }), "a malformed track is refused");
+    require(damaged([&](juce::DynamicObject& root) { first(root)->setProperty("controller", 24); first(root)->setProperty("channel", 1); }),
+            "two mappings on one control are refused");
+    auto invalid = source; invalid.controllerMappings.push_back({0, 8, {cm::Kind::play, 7, -1}});
+    require(!invalid.valid() && alien::serializeSessionProject(invalid).isEmpty(), "an invalid table is never written");
+}
+
 static void automationFormatTests() {
     alien::SessionProjectData source;
     source.timeline.automationLanes = {
@@ -791,6 +819,7 @@ int main() {
     tempoMapFormatTests();
     meterFormatTests();
     automationFormatTests();
+    controllerMappingFormatTests();
     recordingSettingsFormatTests();
     masterVolumeFormatTests();
     pluginStateLimitTests();

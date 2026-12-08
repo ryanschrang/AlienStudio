@@ -1,0 +1,98 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+// P0 WS-3 (control surfaces), part 1: what a MIDI control is bound to. The project keeps a bounded table of
+// mappings, each a MIDI channel and CC number bound to one target. The table is document state (saved, undone);
+// the audio thread only sees which CCs are mapped (MidiControllerMappings), and a message-thread dispatcher
+// (ControllerDispatcher) turns each move into the matching edit.
+namespace alien::controller_map {
+
+// Appended only: the number is saved. Scene, stop-all, play and stop fire on a press (a value of 64 or more after
+// one below); mute and solo toggle on a press; volume, pan and send follow the control's value.
+enum class Kind : int { scene = 0, stopAll = 1, play = 2, stop = 3, trackVolume = 4, trackPan = 5, trackMute = 6, trackSolo = 7, send = 8 };
+inline constexpr int kindCount = 9;
+inline constexpr bool validKind(Kind k) noexcept { return static_cast<int>(k) >= 0 && static_cast<int>(k) < kindCount; }
+inline constexpr bool needsTrack(Kind k) noexcept { return k == Kind::trackVolume || k == Kind::trackPan || k == Kind::trackMute || k == Kind::trackSolo || k == Kind::send; }
+inline constexpr bool continuous(Kind k) noexcept { return k == Kind::trackVolume || k == Kind::trackPan || k == Kind::send; }
+inline const char* kindName(Kind k) noexcept {
+    switch (k) {
+    case Kind::scene: return "scene"; case Kind::stopAll: return "stopAll"; case Kind::play: return "play"; case Kind::stop: return "stop";
+    case Kind::trackVolume: return "volume"; case Kind::trackPan: return "pan"; case Kind::trackMute: return "mute";
+    case Kind::trackSolo: return "solo"; case Kind::send: return "send";
+    }
+    return "";
+}
+template <class Text> std::optional<Kind> kindNamed(const Text& name) {
+    for (int k = 0; k < kindCount; ++k) if (name == kindName(static_cast<Kind>(k))) return static_cast<Kind>(k);
+    return std::nullopt;
+}
+
+// `track` is the track's universal identity (TrackRegistry), so a mapping follows its track when tracks move, and a
+// deleted track's mapping stays in the table and moves nothing. `slot` is the scene for a scene target and the
+// return slot for a send; otherwise -1.
+struct Target {
+    Kind kind{Kind::scene};
+    std::uint64_t track{};
+    int slot{-1};
+    bool operator==(const Target&) const = default;
+};
+struct Mapping {
+    int channel{};      // 0 to 15
+    int controller{};   // CC 0 to 127
+    Target target;
+    bool operator==(const Mapping&) const = default;
+    int code() const noexcept { return channel * 128 + controller; }
+};
+inline constexpr std::size_t maxMappings = 128;
+inline constexpr int codeCount = 16 * 128;
+inline constexpr bool validControl(int channel, int controller) noexcept { return channel >= 0 && channel < 16 && controller >= 0 && controller < 128; }
+
+// The checks a saved or commanded mapping must pass whatever the project holds; whether its track, scene or return
+// still exists is checked when it fires, so a stale mapping is kept and ignored rather than failing the file.
+inline bool validTarget(const Target& t, int maxScenes, int maxReturnSlots) noexcept {
+    if (!validKind(t.kind)) return false;
+    if (t.kind == Kind::scene) return t.track == 0 && t.slot >= 0 && t.slot < maxScenes;
+    if (t.kind == Kind::send) return t.track != 0 && t.slot >= 0 && t.slot < maxReturnSlots;
+    if (needsTrack(t.kind)) return t.track != 0 && t.slot == -1;
+    return t.track == 0 && t.slot == -1;
+}
+// One mapping per control and one control per target.
+inline bool validTable(const std::vector<Mapping>& table, int maxScenes, int maxReturnSlots) {
+    if (table.size() > maxMappings) return false;
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        const auto& m = table[i];
+        if (!validControl(m.channel, m.controller) || !validTarget(m.target, maxScenes, maxReturnSlots)) return false;
+        for (std::size_t j = 0; j < i; ++j)
+            if (table[j].code() == m.code() || table[j].target == m.target) return false;
+    }
+    return true;
+}
+// Binding replaces whatever the control did and whatever control the target had, so learning never leaves two.
+inline void bind(std::vector<Mapping>& table, const Mapping& mapping) {
+    std::erase_if(table, [&](const Mapping& m) { return m.code() == mapping.code() || m.target == mapping.target; });
+    table.push_back(mapping);
+}
+inline const Mapping* mappingFor(const std::vector<Mapping>& table, int code) noexcept {
+    for (const auto& m : table) if (m.code() == code) return &m;
+    return nullptr;
+}
+inline const Mapping* mappingFor(const std::vector<Mapping>& table, const Target& target) noexcept {
+    for (const auto& m : table) if (m.target == target) return &m;
+    return nullptr;
+}
+
+// A control's value (0 to 127) as the target's value. Volume follows the MIDI volume convention: 100 is unity, the
+// value squared, up to the mixer's limit of 2. Pan centres at 64. A send is linear, 0 to 1.
+inline double volumeGain(int value) noexcept { const double v = std::clamp(value, 0, 127) / 100.0; return std::min(2.0, v * v); }
+inline double panValue(int value) noexcept {
+    const int v = std::clamp(value, 0, 127);
+    return v <= 64 ? (v - 64) / 64.0 : (v - 64) / 63.0;
+}
+inline double sendLevel(int value) noexcept { return std::clamp(value, 0, 127) / 127.0; }
+inline constexpr bool pressed(int value) noexcept { return value >= 64; }
+
+} // namespace alien::controller_map

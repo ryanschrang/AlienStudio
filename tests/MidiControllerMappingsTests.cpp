@@ -3,54 +3,68 @@
 #include <iostream>
 
 using namespace alien;
+namespace cm = alien::controller_map;
 
 static void require(bool value, const char* message) {
     if (!value) { std::cerr << "FAILED: " << message << '\n'; std::exit(1); }
 }
 
 int main() {
+    // P0 WS-3: the audio thread only knows which controls are mapped, learns one control, and passes moves on.
     MidiControllerMappings mappings;
-    MidiControllerActionQueue actions;
-    const int sceneTwo = 1;
-    mappings.beginLearn(sceneTwo);
-    require(mappings.processCC(1, 24, 127) == -1, "learning binds the incoming CC without launching immediately");
-    require(mappings.mappingFor(sceneTwo) == 152, "mapping retains MIDI channel and controller number");
-    require(mappings.takeLearnedAction() == sceneTwo && mappings.takeLearnedAction() == -1,
-        "learn completion is published once for the UI");
-    require(mappings.processCC(1, 24, 127) == -1, "a held controller does not repeat its action");
-    require(mappings.processCC(1, 24, 0) == -1, "controller release rearms its action");
-    const int action = mappings.processCC(1, 24, 64);
-    require(action == sceneTwo, "a new high edge launches the mapped scene");
-    mappings.resetEdges();
-    require(mappings.processCC(1, 24, 127) == sceneTwo,
-        "MIDI device reset rearms mapped buttons that were held during disconnect");
-    require(actions.push(action), "real-time action enters the bounded UI queue");
-    int delivered = -1;
-    require(actions.pop(delivered) && delivered == sceneTwo && !actions.pop(delivered),
-        "UI drains queued controller actions in order");
-    require(mappings.processCC(0, 24, 127) == -1, "same CC on another channel does not trigger the mapping");
+    MidiControllerEventQueue events;
+    require(!mappings.processCC(1, 24, 127), "nothing is mapped at first");
 
-    mappings.beginLearn(MidiControllerMappings::stopAllAction);
-    require(mappings.processCC(1, 24, 0) == -1, "a control can be learned for stop-all");
-    require(mappings.mappingFor(sceneTwo) == -1
-        && mappings.mappingFor(MidiControllerMappings::stopAllAction) == 152,
-        "relearning an assigned CC moves it instead of leaving duplicate actions");
-    require(mappings.processCC(1, 24, 0) == -1
-        && mappings.processCC(1, 24, 127) == MidiControllerMappings::stopAllAction,
-        "stop-all mapping triggers on its next press edge");
-    mappings.clearMapping(MidiControllerMappings::stopAllAction);
-    require(mappings.mappingFor(MidiControllerMappings::stopAllAction) == -1
-        && mappings.processCC(1, 24, 0) == -1, "clearing removes the mapping safely");
-    mappings.beginLearn(99);
-    mappings.beginLearn(0);
+    mappings.beginLearn();
+    require(mappings.isLearning() && !mappings.processCC(1, 24, 127), "learning takes the incoming CC without passing it on");
+    require(!mappings.isLearning() && mappings.takeLearned() == 152 && mappings.takeLearned() == -1,
+        "the learned control (channel and CC) is published once for the message thread");
+    require(!mappings.processCC(1, 24, 127), "a learned control still does nothing until the project maps it");
+
+    std::vector<cm::Mapping> table{{1, 24, {cm::Kind::scene, 0, 1}}, {0, 7, {cm::Kind::trackVolume, 5, -1}}};
+    mappings.publish(table);
+    require(mappings.isMapped(1, 24) && mappings.isMapped(0, 7) && !mappings.isMapped(0, 24), "publish marks exactly the mapped controls");
+    require(mappings.processCC(1, 24, 127) && mappings.processCC(1, 24, 0) && mappings.processCC(0, 7, 90),
+        "every move of a mapped control is passed on, presses and releases alike");
+    require(!mappings.processCC(0, 24, 127), "the same CC on another channel is not passed on");
+    require(!mappings.processCC(16, 24, 127) && !mappings.processCC(1, 128, 0) && !mappings.processCC(1, 24, 128),
+        "out-of-range channels, controllers and values are ignored");
+
+    mappings.beginLearn();
+    require(!mappings.processCC(0, 7, 10) && mappings.takeLearned() == 7, "learning a mapped control takes it without moving its target");
+    mappings.beginLearn();
     mappings.cancelLearn();
-    require(mappings.processCC(0, 20, 127) == -1 && mappings.mappingFor(0) == -1,
-        "cancelled and invalid learn targets do not assign controls");
+    require(mappings.processCC(0, 7, 10) && mappings.takeLearned() == -1, "a cancelled learn takes nothing");
 
-    MidiControllerActionQueue bounded;
+    mappings.publish({});
+    require(!mappings.isMapped(1, 24) && !mappings.processCC(1, 24, 127), "publishing an empty table unmaps everything");
+
+    require(events.push({152, 127}) && events.push({}), "moves and resets enter the bounded queue");
+    MidiControllerEvent delivered;
+    require(events.pop(delivered) && delivered.code == 152 && delivered.value == 127 && events.pop(delivered) && delivered.code == -1
+        && !events.pop(delivered), "the message thread drains moves in order");
     int queued = 0;
-    for (; queued < 100 && bounded.push(0); ++queued) {}
-    require(queued == static_cast<int>(MidiControllerActionQueue::capacity) - 1,
-        "action queue is bounded and reports full without blocking");
-    std::cout << "MIDI controller learn, channel filtering, edge triggering and action queue passed\n";
+    for (; queued < 1000 && events.push({0, 0}); ++queued) {}
+    require(queued == static_cast<int>(MidiControllerEventQueue::capacity) - 1, "the queue is bounded and reports full without blocking");
+
+    // The value conversions the dispatcher uses.
+    require(cm::volumeGain(100) == 1.0 && cm::volumeGain(0) == 0.0 && cm::volumeGain(127) > 1.6 && cm::volumeGain(127) <= 2.0, "volume: 100 is unity");
+    require(cm::panValue(64) == 0.0 && cm::panValue(0) == -1.0 && cm::panValue(127) == 1.0, "pan centres at 64");
+    require(cm::sendLevel(0) == 0.0 && cm::sendLevel(127) == 1.0, "a send is linear");
+    require(cm::pressed(64) && !cm::pressed(63), "a press is 64 or more");
+
+    // The table's rules: one mapping per control and per target, bounded, targets checked.
+    std::vector<cm::Mapping> bound;
+    cm::bind(bound, {1, 24, {cm::Kind::scene, 0, 0}});
+    cm::bind(bound, {1, 24, {cm::Kind::stopAll}});
+    require(bound.size() == 1 && bound[0].target.kind == cm::Kind::stopAll, "binding a control again moves it to the new target");
+    cm::bind(bound, {2, 30, {cm::Kind::stopAll}});
+    require(bound.size() == 1 && bound[0].code() == 2 * 128 + 30, "binding a target to another control moves the target");
+    require(cm::validTable(bound, 4, 8), "a bound table is valid");
+    require(!cm::validTable({{0, 1, {cm::Kind::scene, 0, 0}}, {0, 1, {cm::Kind::play}}}, 4, 8), "two mappings on one control are invalid");
+    require(!cm::validTable({{0, 1, {cm::Kind::scene, 0, 4}}}, 4, 8) && !cm::validTable({{0, 1, {cm::Kind::trackVolume, 0, -1}}}, 4, 8)
+        && !cm::validTable({{0, 1, {cm::Kind::play, 3, -1}}}, 4, 8) && !cm::validTable({{0, 1, {cm::Kind::send, 3, 8}}}, 4, 8)
+        && !cm::validTable({{16, 1, {cm::Kind::play}}}, 4, 8) && !cm::validTable({{0, 1, {static_cast<cm::Kind>(9)}}}, 4, 8),
+        "out-of-range scenes, missing or extra tracks, bad sends, channels and kinds are invalid");
+    std::cout << "MIDI controller mapping (learn, publish, queue, conversions, table rules) passed\n";
 }

@@ -335,15 +335,16 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     midi.process([this](int n, float v, int ch) { sendMidi(n, v, ch); },
         [this](int channel, int controller, int value) {
             if (channel < 0) {
-                controllerMappings.resetEdges(); stopMidiDrums(); resetMidiControllers();
+                controllerEvents.push({});   // a reset: held mapped buttons count as released
+                stopMidiDrums(); resetMidiControllers();
                 expressionNow.fill({}); expressionChanged = 0;   // MIDI-08 part 2
                 return;
             }
             sendMidiControl(channel,controller,value);
             noteExpressionChange(channel, controller, value);   // MIDI-08 part 2
             if(controller<128) {
-                const int action = controllerMappings.processCC(channel, controller, value);
-                if (action >= 0) controllerActions.push(action);
+                if (controllerMappings.processCC(channel, controller, value))   // P0 WS-3: a mapped control moved
+                    controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value)});
             }
         });
     flushExpressionChanges();   // MIDI-08 part 2

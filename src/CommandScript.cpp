@@ -8,6 +8,14 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("bus", c->bus); return result; }
     if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("device", c->device); object->setProperty("deviceName", c->deviceName); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) { object->setProperty("track", c->track); object->setProperty("clock", c->clock); object->setProperty("programChange", c->programChange); object->setProperty("offsetMs", c->offsetMs); return result; }
+    if (const auto* c = std::get_if<MapController>(&command)) {   // P0 WS-3: "track" and "slot" only where the target takes them
+        object->setProperty("target", juce::String(controller_map::kindName(c->target)));
+        object->setProperty("channel", c->channel); object->setProperty("controller", c->controller);
+        if (c->track >= 0) object->setProperty("track", c->track);
+        if (c->slot >= 0) object->setProperty("slot", c->slot);
+        return result;
+    }
+    if (const auto* c = std::get_if<ClearControllerMapping>(&command)) { object->setProperty("channel", c->channel); object->setProperty("controller", c->controller); return result; }
     if (const auto* c = std::get_if<AddRackChannel>(&command)) { object->setProperty("sound", c->sound); return result; }
     if (const auto* c = std::get_if<AddRackSynthChannel>(&command)) { object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<RemoveRackChannel>(&command)) { object->setProperty("channel", c->channel); return result; }
@@ -515,7 +523,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"format", "bitDepth", "dither", "sampleRate", "normalize"},
         juce::StringArray{"track", "device", "deviceName", "channel"},
         juce::StringArray{"track", "clock", "programChange", "offsetMs"},
-        juce::StringArray{"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "mode"}
+        juce::StringArray{"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "mode"},
+        juce::StringArray{"target", "channel", "controller", "track", "slot"}, juce::StringArray{"channel", "controller"}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -915,6 +924,17 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             command = SetAutomationMode{lane, mode.value_or(automation::WriteMode::read)};
             break;
         }
+        case 200: {   // P0 WS-3: "target" by name; "track" and "slot" are optional (-1)
+            const auto name = text("target");
+            const auto kind = controller_map::kindNamed(name);
+            if (ok && !kind) { error = commandName + " needs \"target\" to be scene, stopAll, play, stop, volume, pan, mute, solo or send."; ok = false; }
+            const int channel = integer("channel"), control = integer("controller");
+            const int track = object != nullptr && object->hasProperty("track") ? integer("track") : -1;
+            const int slot = object != nullptr && object->hasProperty("slot") ? integer("slot") : -1;
+            command = MapController{kind.value_or(controller_map::Kind::scene), track, slot, channel, control};
+            break;
+        }
+        case 201: { const int channel = integer("channel"); command = ClearControllerMapping{channel, integer("controller")}; break; }
         case 173: {
             const int channel = integer("channel"); const bool on = boolean("on"); const double position = number("position");
             const double grain = number("grainMs"); const double density = number("density");
