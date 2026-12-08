@@ -841,34 +841,52 @@ public:
                     say("The tempo there is already " + tempoLabel(bpm) + ".");
             });
     }
-    // Song region menu > Detect chords into the chord track (CONV-03): names the chords a MIDI clip plays, bar by
-    // bar, and writes them over the region's span of the chord track as one undo step (ChordDetect.h). Chords already
-    // there are replaced; ones that cross the region's edges are cut at them.
-    bool detectChords(std::uint32_t region) {
+    // Analyse one or more Song clips in their arrangement positions and commit one chord track edit.
+    bool detectChords(std::uint32_t region) { return detectChords(timeline::Ids{region}); }
+
+    bool detectChords(const timeline::Ids& regions) {
         if (controller.isBusy()) { say("Wait for the save, import or export to finish before changing the arrangement."); return false; }
-        const auto* r = committed().find(region);
-        if (r == nullptr || r->isPattern()) return false;
-        const auto content = controller.document().placementContent(*r);
-        const auto from = r->start, to = std::min(r->end(), committed().length());
+        const auto& song = committed();
+        std::vector<chord_detect::Range> ranges;
         std::vector<chord_detect::TimedNote> notes;
-        if (content.isAudioClip()) {
-            // CONV-03 part 2: the pitches the audio plays, every sixteenth (ChordDetectAudio.h).
-            if (!content.audio || content.audio->streamed()) { say("Chords can be read from audio that is decoded in memory; this clip streams from disk."); return false; }
-            if (r->reversed || !r->warp.empty()) { say("Chords are read from audio that plays forward and unwarped."); return false; }
-            const auto heard = chord_detect::audioRegionNotes(*r, *content.audio, committed());
-            if (!heard) { say("Nothing clear enough was heard in this audio to read chords from."); return false; }
-            notes = *heard;
-        } else {
-            notes = chord_detect::regionNotes(*r, content.notes());
-            if (notes.empty()) {
-                say(content.notes().notes.size() == 0 ? "This clip has no notes to read chords from."
-                                               : "This clip repeats too many notes to read; shorten it or detect a part of it.");
+        for (const auto id : regions) {
+            const auto* region = song.find(id);
+            if (!region || region->isPattern()) {
+                say("Select Song MIDI or audio clips to detect chords.");
                 return false;
             }
+            const auto content = controller.document().placementContent(*region);
+            const auto end = std::min(region->end(), song.length());
+            if (end <= region->start) continue;
+            std::vector<chord_detect::TimedNote> heard;
+            if (content.isAudioClip()) {
+                if (!content.audio || content.audio->streamed()) { say("Chords can be read from audio that is decoded in memory; this clip streams from disk."); return false; }
+                if (region->reversed || !region->warp.empty()) { say("Chords are read from audio that plays forward and unwarped."); return false; }
+                if (auto projected = chord_detect::audioRegionNotes(*region, *content.audio, song)) heard = std::move(*projected);
+                else if (regions.size() == 1) { say("Nothing clear enough was heard in this audio to read chords from."); return false; }
+            } else {
+                heard = chord_detect::regionNotes(*region, content.notes());
+                if (heard.empty() && (regions.size() == 1 || content.notes().notes.size() != 0)) {
+                    say(content.notes().notes.size() == 0 ? "This clip has no notes to read chords from."
+                        : "This clip repeats too many notes to read; shorten it or detect a part of it.");
+                    return false;
+                }
+            }
+            if (heard.size() > chord_detect::maxNotes - notes.size()) {
+                say("The selected clips contain too many notes to analyse together.");
+                return false;
+            }
+            notes.insert(notes.end(), heard.begin(), heard.end());
+            ranges.push_back({region->start, end});
         }
-        const auto chords = chord_detect::detectRange(notes, from, to, committed().meterMap());
-        if (chords.empty()) { say("No chords found: in no bar do this clip's notes clearly name a chord."); return false; }
-        const auto change = chord_detect::plan(committed().chords, from, to, chords);
+        const auto covered = chord_detect::mergeRanges(std::move(ranges));
+        std::vector<chord_detect::Chord> chords;
+        for (const auto& range : covered) {
+            auto detected = chord_detect::detectRange(notes, range.first, range.second, song.meterMap());
+            chords.insert(chords.end(), detected.begin(), detected.end());
+        }
+        if (chords.empty()) { say("No chords found: in no bar do the clip notes clearly name a chord."); return false; }
+        const auto change = chord_detect::planSelection(song.chords, covered, chords);
         if (!change.changes()) { say("The chord track already has these chords."); return false; }
         if (committed().chords.size() - change.removed.size() + change.added.size() > timeline::maxChords) {
             say("The chord track cannot hold that many chords.");
@@ -1146,7 +1164,7 @@ public:
     // The items of the right-click menus.
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
-                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
+                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400 };
@@ -1954,8 +1972,10 @@ private:
             }
             else if (r != nullptr && !r->isPattern())   // CONV-03 part 2: an audio clip's chords
                 menu.addItem(cmdDetectChords, "Detect chords from the audio into the chord track", !r->reversed && r->warp.empty());
+            if (selected.size() > 1)
+                menu.addItem(cmdDetectSelectedChords, "Detect chords from selected clips");
             launch(std::move(menu), area, [this, region = hit.region, warpIndex = hit.warp, tick, scope = doc.identityScope,
-                                           audio = source.audio, path = source.audioFilePath](int id) {
+                                           audio = source.audio, path = source.audioFilePath, chordSelection = selected](int id) {
                 switch (id) {
                 case cmdQuickSampleSource:
                 case cmdQuickGranularSource:
@@ -2009,7 +2029,13 @@ private:
                 case cmdGroup: groupSelection(); break; case cmdUngroup: ungroupSelection(); break;
                 case cmdOpen: if (const auto* r = committed().find(region); r != nullptr) openRegion(*r); break;
                 case cmdMakeUnique: makePlacementUnique(region); break;
-                case cmdDetectChords: detectChords(region); break;
+                case cmdDetectChords:
+                    if (scope == controller.document().identityScope) detectChords(region);
+                    break;
+                case cmdDetectSelectedChords:
+                    if (scope == controller.document().identityScope && selected == chordSelection) detectChords(chordSelection);
+                    else say("The Song selection changed while the menu was open.");
+                    break;
                 case cmdFitChords: fitNotesToChords(region); break;
                 default: break;
                 }
