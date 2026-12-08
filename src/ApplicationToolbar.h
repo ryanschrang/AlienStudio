@@ -17,6 +17,7 @@ public:
         undo, redo, devices, keyboard, playStop, record, metronome, songMode,
         audioSettings, midiSettings, recordingOptions, plugins, recoverTakes, shortcuts, about,
         detachView, dockView, dockAllViews, saveWindowLayout, resetWindowLayout, keepVersionHistory,
+        separateAudioStems,
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         viewBase = 2000, viewCount = 9,
         versionBase = 2100, versionCount = 20   // File > Open previous version, newest first (CLOUD-01)
@@ -68,6 +69,7 @@ public:
         switch(id) {
             case newProject:case openProject:case save:case saveAs:case savePortable:
             case saveWindowLayout:case resetWindowLayout:return idle;
+            case separateAudioStems:return idle;
             case exportSong:return idle&&s.hasSong;
             case exportLoop:return idle&&s.hasSong&&s.hasLoop;
             case undo:return idle&&s.undoLabel.isNotEmpty();
@@ -106,6 +108,9 @@ public:
                 }
                 menu.addSeparator();
                 item(exportSong,"Export song...");item(exportLoop,"Export loop...");
+#if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
+                item(separateAudioStems, "Separate audio into stems...");
+#endif
                 menu.addSeparator();item(quit,"Exit Alien Studio");break;
             case 1:
                 item(undo,s.undoLabel.isEmpty()?juce::String("Undo"):"Undo "+s.undoLabel,"Ctrl+Z");

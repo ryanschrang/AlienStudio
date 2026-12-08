@@ -1,4 +1,5 @@
 #pragma once
+#include "StemFileExport.h"
 #include "StemSeparation.h"
 #include "StemModelManifest.h"
 #include <array>
@@ -72,6 +73,44 @@ inline void stemSeparationTests() {
                                    [](Stem, std::size_t, StereoView) { return true; }, cancel);
     requireStem(cancelled.status == Status::cancelled && cancelled.framesWritten == window - overlap,
             "cancellation stops between chunks and reports the flushed prefix");
+
+    // Exercise the file workflow separately from the optional ONNX dependency.
+    const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("Alien Studio stem test " + juce::Uuid().toString());
+    requireStem(temp.createDirectory().wasOk(), "create the stem test folder");
+    const auto source = temp.getChildFile("Source.wav");
+    {
+        std::unique_ptr<juce::OutputStream> stream = source.createOutputStream();
+        auto writer = juce::WavAudioFormat().createWriterFor(stream,
+            juce::AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(1).withBitsPerSample(16));
+        std::array<float, frames> signal{};
+        signal.fill(0.25f);
+        const float* channels[]{signal.data()};
+        requireStem(writer && writer->writeFromFloatArrays(channels, 1, static_cast<int>(frames)), "write mono source");
+    }
+    inferences = 0;
+    const auto stopped = exportFiles(source, temp, 48000, window, overlap, countInfer, cancel);
+    requireStem(stopped.error.containsIgnoreCase("cancelled") &&
+        temp.getNumberOfChildFiles(juce::File::findDirectories) == 0, "a cancelled export leaves no partial output directory");
+    const auto exported = exportFiles(source, temp, 48000, window, overlap, identity, {});
+    requireStem(exported.error.isEmpty() && exported.directory.isDirectory(), "publish the full stem folder");
+    requireStem(exported.directory.getNumberOfChildFiles(juce::File::findFiles) == 4, "publish four WAV files together");
+    for (const auto* name : {"Drums.wav", "Bass.wav", "Other.wav", "Vocals.wav"}) {
+        const auto file = exported.directory.getChildFile(name);
+        std::unique_ptr<juce::AudioFormatReader> decoded(juce::WavAudioFormat().createReaderFor(file.createInputStream().release(), true));
+        requireStem(decoded && decoded->numChannels == 2 && decoded->lengthInSamples == frames && decoded->sampleRate == 48000,
+                    "each WAV has the expected stereo format and complete frame count");
+        std::array<float, frames> left{}, right{};
+        float* channels[]{left.data(), right.data()};
+        requireStem(decoded->read(channels, 2, 0, static_cast<int>(frames))
+                    && std::abs(left.back() - 0.25f) < 0.001f && left == right,
+                    "mono source is duplicated to both channels, including its tail");
+        decoded.reset();
+        file.deleteFile();
+    }
+    exported.directory.deleteFile();
+    source.deleteFile();
+    temp.deleteFile();
 
     const auto invalid = process(frames, window, window, read, identity, write);
     requireStem(invalid.status == Status::invalidInput, "invalid overlap is refused before processing");

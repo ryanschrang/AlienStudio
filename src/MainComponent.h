@@ -27,6 +27,9 @@
 #include "TempoWarp.h"
 #include "StreamingTempoWarp.h"
 #include "WavExport.h"
+#if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
+#include "OnnxStemExport.h"
+#endif
 #include "ExportRange.h"
 #include "PluginHost.h"
 #include "ConvolutionImport.h"
@@ -493,6 +496,9 @@ private:
                             "Alien Studio could not store this setting.","OK",this);
                     break;
                 }
+#if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
+                case Menu::separateAudioStems:chooseAudioForSeparation();break;
+#endif
                 case Menu::exportSong:showView(5);chooseWavExport();break;
                 case Menu::exportLoop:showView(5);chooseWavExport(controller.timeline().loopStart,controller.timeline().loopEnd);break;
                 case Menu::quit:if(auto* app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();break;
@@ -1865,6 +1871,57 @@ private:
         };
         audioWorkPool.addJob(std::move(job));
     }
+
+#if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
+    void chooseAudioForSeparation(const juce::File& source = {}, const juce::File& manifest = {}) {
+        if (projectBusy || controller.isBusy() || exportCancellation || stemFileChooser) return;
+        const bool chooseSource = source == juce::File{};
+        const bool chooseManifest = !chooseSource && manifest == juce::File{};
+        const bool chooseFolder = !chooseSource && !chooseManifest;
+        const auto* title = chooseSource ? "Choose audio to separate"
+            : chooseManifest ? "Choose the stem model JSON manifest" : "Choose where to write the four stems";
+        const auto* filter = chooseSource ? "*" : chooseManifest ? "*.json" : "*";
+        stemFileChooser = std::make_unique<juce::FileChooser>(title, source.getParentDirectory(), filter);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        stemFileChooser->launchAsync(juce::FileBrowserComponent::openMode
+            | (chooseFolder ? juce::FileBrowserComponent::canSelectDirectories : juce::FileBrowserComponent::canSelectFiles),
+            [safe, source, manifest, chooseSource, chooseManifest](const juce::FileChooser& chooser) {
+                const auto selected = chooser.getResult();
+                juce::MessageManager::callAsync([safe, source, manifest, selected, chooseSource, chooseManifest] {
+                    if (!safe) return;
+                    safe->stemFileChooser.reset();
+                    if (selected == juce::File{}) return;
+                    if (chooseSource) safe->chooseAudioForSeparation(selected);
+                    else if (chooseManifest) safe->chooseAudioForSeparation(source, selected);
+                    else safe->separateAudioFile(source, manifest, selected);
+                });
+            });
+    }
+
+    void separateAudioFile(const juce::File& source, const juce::File& manifest, const juce::File& output) {
+        if (projectBusy || controller.isBusy() || exportCancellation) return;
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        exportCancellation = cancel;
+        showView(5);
+        setProjectBusy(true);
+        timelineView.setExporting(true);
+        timelineView.setStatus("Separating audio into stems. Click Cancel export to stop.");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, manifest, output, cancel] {
+            const auto status = alien::stem_separation::exportWithOnnx(source, manifest, output, *cancel);
+            juce::MessageManager::callAsync([safe, status] {
+                if (!safe) return;
+                safe->exportCancellation.reset();
+                safe->setProjectBusy(false);
+                safe->timelineView.setExporting(false);
+                safe->timelineView.setStatus(status);
+            });
+            return juce::ThreadPoolJob::jobHasFinished;
+        };
+        audioWorkPool.addJob(std::move(job));
+    }
+    std::unique_ptr<juce::FileChooser> stemFileChooser;
+#endif
 
     void chooseStemExport(std::int64_t from, std::int64_t to) {
         if (exportCancellation) { exportCancellation->store(true); return; }

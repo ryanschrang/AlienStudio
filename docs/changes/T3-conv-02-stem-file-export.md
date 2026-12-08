@@ -1,0 +1,2 @@
+checklist-id: CONV-02
+checklist: ONNX-enabled builds add File > Separate audio into stems. Pick a mono or stereo source at the model sample rate, the local JSON model manifest, and an output folder. The worker writes four stereo float WAVs into a new folder and publishes the folder after all four files finish. Cancel export stops between model chunks. Manual verification with an ONNX model is pending.
