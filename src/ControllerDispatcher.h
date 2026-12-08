@@ -10,7 +10,8 @@ namespace alien {
 // P0 WS-3: the message-thread half of MIDI controller mapping. `sync` tells the audio thread which controls the
 // project maps whenever the table changes (an edit, Undo, a load). `drain` takes the moves the audio thread passed on
 // and turns each into its edit: a fader or knob into SetTrackVolume, SetTrackPan or SetTrackSend (moves of one
-// control within the history's coalescing time are one Undo step), a button into a mute or solo toggle (each its own
+// control within the history's coalescing time are one Undo step; a rack macro, by SetRackMacro, the same way, after
+// which `macrosChanged` lets the mapped plugin parameters follow), a button into a mute or solo toggle (each its own
 // step), or a scene launch, Stop all, Play or Stop, which are performance actions and not undone. A mapping whose
 // track, scene or return is gone moves nothing.
 class ControllerDispatcher {
@@ -19,6 +20,7 @@ public:
     std::function<void()> stopAll;
     std::function<bool()> isPlaying;
     std::function<void()> togglePlay;
+    std::function<void()> macrosChanged;   // a control moved a rack macro: set its mapped plugin parameters
 
     void sync(const ProjectDocument& d, MidiControllerMappings& mappings) {
         if (published && d.controllerMappings == *published) return;
@@ -83,6 +85,12 @@ private:
         case Kind::send:
             if (target.slot < 0 || target.slot >= maxReturns || !d.returns[static_cast<std::size_t>(target.slot)].used) return 0;
             return commands.execute(command::SetTrackSend{track, target.slot, controller_map::sendLevel(value)}, key).ok ? 1 : 0;
+        case Kind::macro: {
+            if (target.slot < 0 || target.slot >= controller_map::macroCount) return 0;
+            if (!commands.execute(command::SetRackMacro{RackStage::track, track, target.slot, controller_map::macroValue(value)}, key).ok) return 0;
+            if (macrosChanged) macrosChanged();
+            return 1;
+        }
         case Kind::trackMute: return commands.execute(command::SetTrackMute{track, !settings.mute}).ok ? 1 : 0;
         case Kind::trackSolo: return commands.execute(command::SetTrackSolo{track, !settings.solo}).ok ? 1 : 0;
         default: return 0;

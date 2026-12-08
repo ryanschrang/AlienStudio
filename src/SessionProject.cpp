@@ -1165,6 +1165,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             controller_map::Mapping m;
             m.channel = static_cast<int>(o->getProperty("channel")); m.controller = static_cast<int>(o->getProperty("controller"));
             m.target.kind = *kind;
+            if (*kind == controller_map::Kind::macro && static_cast<int>(version) < 68) { error = "A MIDI control mapped to a rack macro requires format 68."; return false; }
             if (o->hasProperty("slot")) m.target.slot = static_cast<int>(o->getProperty("slot"));
             if (o->hasProperty("track")) {
                 const auto id = library::parseId<TrackKind>(o->getProperty("track").toString().toStdString());

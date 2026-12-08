@@ -232,6 +232,17 @@ static void controllerMappingFormatTests() {
     require(damaged([&](juce::DynamicObject& root) { first(root)->setProperty("track", "not hex"); }), "a malformed track is refused");
     require(damaged([&](juce::DynamicObject& root) { first(root)->setProperty("controller", 24); first(root)->setProperty("channel", 1); }),
             "two mappings on one control are refused");
+    {   // format 68: a control mapped to a track rack's macro.
+        auto macros = source; macros.controllerMappings.push_back({2, 30, {cm::Kind::macro, 0x77, 6}});
+        const auto macroJson = alien::serializeSessionProject(macros);
+        alien::SessionProjectData back;
+        require(alien::parseSessionProject(macroJson, back, error) && back.controllerMappings == macros.controllerMappings, "a macro mapping round-trips");
+        auto root = juce::JSON::parse(macroJson); root.getDynamicObject()->setProperty("version", 67);
+        require(!alien::parseSessionProject(juce::JSON::toString(root), back, error) && error.contains("format 68"), "a macro mapping in a format 67 file is refused");
+        require(alien::parseSessionProject(json, back, error), "and a format 67 table without one still loads");
+        auto badSlot = macros; badSlot.controllerMappings.back().target.slot = 8;
+        require(!badSlot.valid(), "a macro past 8 is invalid");
+    }
     auto invalid = source; invalid.controllerMappings.push_back({0, 8, {cm::Kind::play, 7, -1}});
     require(!invalid.valid() && alien::serializeSessionProject(invalid).isEmpty(), "an invalid table is never written");
 }

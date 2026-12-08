@@ -1646,6 +1646,17 @@ static void controllerMappingChecks() {
     require(shown->getText() == "CC 10  |  Ch 3", "the label follows Undo");
     clickButton(*learn); clickButton(*learn);
     require(!rig.engine.controllerMappings.isLearning(), "pressing Learn again cancels it");
+    // Track 1's macro 3, from the same submenu (P0 WS-3 part 2).
+    const int macroItem = SessionView::trackTargetId(0, SessionView::macroTargetItem + 2);
+    target->setSelectedId(macroItem, juce::sendNotificationSync);
+    require(target->getSelectedId() == macroItem && shown->getText() == "Unmapped", "a track rack's macro can be chosen");
+    clickButton(*learn);
+    require(!rig.engine.controllerMappings.processCC(0, 30, 10), "the knob is learned");
+    v.tick();
+    const auto* bound = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, 30);
+    require(bound != nullptr && bound->target.kind == alien::controller_map::Kind::macro && bound->target.slot == 2
+            && bound->target.track == rig.controller.document().trackId(alien::TrackRole::session, 0).value && shown->getText() == "CC 30  |  Ch 1",
+            "Learn binds it to that track's macro");
 }
 
 int main() {

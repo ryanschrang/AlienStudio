@@ -39,6 +39,9 @@ static void controlSurfaceChecks() {
     step(cmd::MapController{cm::Kind::stop, -1, -1, 1, 25}, "Map MIDI control",
          [&] { return mappings.size() == 5 && mappings.back().target.kind == cm::Kind::stop; }, "mapping a control again moves it to its new target");
     step(cmd::ClearControllerMapping{1, 25}, "Unmap MIDI control", [&] { return mappings.size() == 4; }, "ClearControllerMapping removes one");
+    step(cmd::MapController{cm::Kind::macro, 1, 3, 0, 30}, "Map MIDI control",
+         [&] { return mappings.size() == 5 && mappings.back().target == cm::Target{cm::Kind::macro, track1, 3}; }, "a knob to a track rack's macro 4");
+    require(cmd::describe(c.document(), cmd::MapController{cm::Kind::macro, 1, 3, 0, 30}).contains("macro 4"), "it names the macro");
     require(cmd::describe(c.document(), cmd::MapController{cm::Kind::trackPan, 1, -1, 2, 10}).contains("channel 3 CC 10"), "it names the control");
     {
         const auto says = [&](const cmd::Command& edit, const char* why) {
@@ -53,6 +56,8 @@ static void controlSurfaceChecks() {
         says(cmd::MapController{cm::Kind::send, 1, 5, 0, 1}, "return that exists");
         says(cmd::MapController{cm::Kind::play, 1, -1, 0, 1}, "takes a track");
         says(cmd::MapController{cm::Kind::trackMute, 1, 2, 0, 1}, "takes a slot");
+        says(cmd::MapController{cm::Kind::macro, 1, 8, 0, 1}, "slot is the macro");
+        says(cmd::MapController{cm::Kind::macro, -1, 0, 0, 1}, "no track -1");
         says(cmd::MapController{cm::Kind::scene, -1, 999, 0, 1}, "no scene 999");
         says(cmd::MapController{static_cast<cm::Kind>(12), -1, -1, 0, 1}, "target is scene");
         says(cmd::ClearControllerMapping{5, 5}, "No MIDI control is mapped");
@@ -78,7 +83,7 @@ static void controlSurfaceChecks() {
     require(dispatcher.drain(queue, c) == 1 && std::abs(volumeOf(1) - 1.0f) < 1e-6f, "a fader's last value of a tick sets the volume (100 is unity)");
     move(0, 7, 50);
     require(dispatcher.drain(queue, c) == 1 && std::abs(volumeOf(1) - 0.25f) < 1e-6f, "and follows it");
-    require(c.undoLabel() == "Set track volume" && c.undo() && volumeOf(1) == startGain && c.undoLabel() == "Unmap MIDI control" && c.redo(),
+    require(c.undoLabel() == "Set track volume" && c.undo() && volumeOf(1) == startGain && c.undoLabel() == "Map MIDI control" && c.redo(),
             "a fader sweep is one Undo step, which Undo reverses whole");
     const auto muted = [&] { return c.document().tracks[1].settings.mute; };
     const bool wasMuted = muted();
@@ -96,6 +101,19 @@ static void controlSurfaceChecks() {
     require(dispatcher.drain(queue, c) == 1 && c.document().tracks[2].settings.send[0] == 1.0f, "a knob sets a send");
     move(1, 24, 127);
     require(dispatcher.drain(queue, c) == 1 && launched == 0, "a pad launches its scene");
+    {
+        int pushed = 0;
+        dispatcher.macrosChanged = [&] { ++pushed; };
+        const auto macroOf = [&] { return c.document().tracks[1].plugins.macros[3].value; };
+        const float startMacro = macroOf();
+        move(0, 30, 127);
+        require(dispatcher.drain(queue, c) == 1 && macroOf() == 1.0f && pushed == 1, "a knob turns a rack macro and the host is told");
+        move(0, 30, 0);
+        require(dispatcher.drain(queue, c) == 1 && macroOf() == 0.0f && pushed == 2, "and follows it to 0");
+        require(c.undoLabel() == "Move macro" && c.undo() && macroOf() == startMacro && c.redo() && macroOf() == 0.0f,
+                "a macro sweep is one Undo step");
+        require(cm::macroValue(-5) == 0.0 && cm::macroValue(127) == 1.0 && std::abs(cm::macroValue(64) - 64.0 / 127.0) < 1e-12, "CC values map 0 to 127 onto 0 to 1");
+    }
     require(commands.execute(cmd::MapController{cm::Kind::play, -1, -1, 1, 25}).ok, "Play mapped again");
     dispatcher.sync(c.document(), audio);
     move(1, 25, 127);
@@ -114,7 +132,8 @@ static void controlSurfaceChecks() {
     // Scripts.
     juce::String error;
     for (const cmd::Command& command : {cmd::Command{cmd::MapController{cm::Kind::send, 2, 0, 3, 40}}, cmd::Command{cmd::MapController{cm::Kind::scene, -1, 2, 0, 1}},
-                                        cmd::Command{cmd::MapController{cm::Kind::stopAll, -1, -1, 15, 127}}, cmd::Command{cmd::ClearControllerMapping{3, 40}}}) {
+                                        cmd::Command{cmd::MapController{cm::Kind::stopAll, -1, -1, 15, 127}}, cmd::Command{cmd::ClearControllerMapping{3, 40}},
+                                        cmd::Command{cmd::MapController{cm::Kind::macro, 1, 5, 2, 50}}}) {
         error.clear();
         const auto parsed = cmd::parse(cmd::name(command), juce::JSON::parse(juce::JSON::toString(cmd::arguments(command))), error);
         require(parsed && parsed->index() == command.index() && juce::JSON::toString(cmd::arguments(*parsed)) == juce::JSON::toString(cmd::arguments(command)),
