@@ -546,7 +546,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         for (int i = 0; i < samples; ++i)
             if (const double tick = automationTicks[static_cast<std::size_t>(i)]; tick >= 0.0) {
                 plugins->applyParameterAutomation(song->timeline.parameterLanes, tick);
-                plugins->applyMacroAutomation(song->macros, tick);
+                plugins->applyMacroAutomation(song->macros, tick,
+                    [this](const alien::automation::MacroLane& lane) { return macroLaneWriting(lane.track, lane.macro); });
                 break;
             }
     plugins->instruments(samples);

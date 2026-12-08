@@ -112,5 +112,36 @@ static void automationWriterChecks() {
     require(play(0, 7000) == 0 && commands.execute(cmd::SetTrackVolume{0, 0.8}).ok && play(960, 7050) == 0, "a write pass");
     require(play(240, 7100) == 1 && writer.writing() && gain(0) == 0.8f, "the wrap commits and keeps writing, the fader where it is");
     require(stop(7150) == 1 && gain(0) == 1.0f, "stop commits the second pass and puts the fader back");
-    std::cout << "Recorded automation (WriteAutomationLane; write, latch, touch, loop wrap) passed\n";
+    setMode(vol, au::WriteMode::read);
+
+    // A rack macro's lane records its knob like a fader, and the engine plays the knob while it is written.
+    const auto macro = alien::automation_edit::macroLaneRef(alien::RackStage::track, 0, 2);
+    const auto rackId = c.document().trackId(alien::TrackRole::session, 0).value;
+    const auto macroValue = [&] { return c.document().tracks[0].plugins.macros[2].value; };
+    const auto macroPoints = [&] {
+        for (const auto& l : c.timeline().macroLanes) if (l.track == rackId && l.macro == 2) return l.points;
+        return std::vector<au::Point>{};
+    };
+    require(commands.execute(cmd::SetRackMacro{alien::RackStage::track, 0, 2, 0.25}).ok, "a macro at a quarter");
+    setMode(macro, au::WriteMode::write);
+    require(play(0, 9000) == 0 && writer.macrosWriting().size() == 1 && writer.macrosWriting()[0] == std::pair<std::uint64_t, std::uint32_t>{rackId, 1u << 2}
+            && writer.writingMask(0) == 0u, "a written macro lane is named by its rack's identity, apart from the track's mixer lanes");
+    engine->setMacrosWriting(writer.macrosWriting());
+    require(engine->macroLaneWriting(rackId, 2) && !engine->macroLaneWriting(rackId, 1) && !engine->macroLaneWriting(rackId + 1, 2),
+            "the engine knows exactly which macro lane is written");
+    require(commands.execute(cmd::SetRackMacro{alien::RackStage::track, 0, 2, 0.75}).ok && play(480, 9050) == 0 && play(960, 9100) == 0, "the knob moves");
+    require(stop(9150) == 1 && c.undoLabel() == "Record automation" && writer.macrosWriting().empty(), "stop commits the macro pass");
+    {
+        const auto written = macroPoints();
+        require(written.size() == 3 && written[0] == au::Point{0, 0.25f} && written[1] == au::Point{480, 0.75f} && written[2] == au::Point{960, 0.75f},
+                "the macro's curve as played");
+    }
+    require(macroValue() == 0.25f, "the knob is put back where the pass began");
+    engine->setMacrosWriting(writer.macrosWriting());
+    require(!engine->macroLaneWriting(rackId, 2), "the engine plays the lane again");
+    require(c.undo() && macroPoints().empty() && macroValue() == 0.75f, "one Undo removes the macro pass and the put-back");
+    require(c.redo(), "Redo");
+    setMode(macro, au::WriteMode::read);
+    require(play(0, 9500) == 0 && writer.macrosWriting().empty() && stop(9550) == 0, "a lane set back to Off records nothing");
+    std::cout << "Recorded automation (WriteAutomationLane; write, latch, touch, loop wrap, macro lanes) passed\n";
 }

@@ -1550,10 +1550,13 @@ private:
         controllerDispatcher.drain(engine.controllerEvents, controller);
         // P0 WS-5: armed lanes record the mixer's moves while the Song plays; the engine plays the control meanwhile.
         if (automationWriter.update(controller, {engine.playing.load() && engine.patternMode.load() == alien::songMode, engine.timelinePosition.load()},
-                                    juce::Time::getMillisecondCounterHiRes()) > 0)
+                                    juce::Time::getMillisecondCounterHiRes()) > 0) {
+            applyMacros(false);   // a recorded macro's knob was put back; its parameters follow
             timelineView.refresh();
+        }
         for (std::size_t t = 0; t < ToneEngine::sessionTracks; ++t)
             engine.automationWriting[t].store(automationWriter.writingMask(static_cast<int>(t)), std::memory_order_relaxed);
+        engine.setMacrosWriting(automationWriter.macrosWriting());
         sessionView.tick();
         timelineView.setPlayhead(engine.patternMode.load() == 2 && isPlaying ? engine.timelinePosition.load() : -1);
         if (timelineView.isShowing()) timelineView.timelineCanvas().updateInputMeters();
