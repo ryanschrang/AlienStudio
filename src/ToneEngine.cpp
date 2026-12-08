@@ -599,8 +599,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 automatedSettings = blockSettings[t];
                 current = &automatedSettings;
                 auto& settings = automatedSettings;
+                const std::uint32_t writing = automationWriting[t].load(std::memory_order_relaxed);
                 for (const auto& lane : song->timeline.automationLanes) {
                     if (lane.track != static_cast<int>(t) || !lane.enabled || lane.points.empty()) continue;
+                    if ((writing >> static_cast<unsigned>(lane.parameter)) & 1u) continue;   // being written: play the control
                     const int send = alien::automation::sendIndex(lane.parameter);
                     if (send >= 0) {
                         settings.send[static_cast<std::size_t>(send)] = lane.valueAt(automationTick, settings.send[static_cast<std::size_t>(send)]);

@@ -173,6 +173,9 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case automation_edit::Kind::movePoint: return "Move the point at tick " + juce::String(edit->from) + " of " + lane + " to " + point(edit->point);
         case automation_edit::Kind::removePoint: return "Delete the point at tick " + juce::String(edit->from) + " of " + lane;
         case automation_edit::Kind::setMode: return "Set " + lane + " to " + juce::String(automation::modeName(edit->mode));
+        case automation_edit::Kind::writeRange:
+            return "Record " + juce::String(static_cast<int>(automation_edit::writtenCount(*edit))) + " points from tick " + juce::String(edit->from)
+                + " to " + juce::String(edit->to) + " of " + lane;
         }
     }
     if (songEdit(command)) {
@@ -1295,6 +1298,7 @@ std::optional<automation_edit::Edit> automationEdit(const Command& command) {
     if (const auto* c = std::get_if<MoveAutomationPoint>(&command)) { e.kind = Kind::movePoint; e.lane = c->lane; e.from = c->from; e.point = {c->tick, c->value, c->curve, c->handle1, c->handle2}; return e; }
     if (const auto* c = std::get_if<RemoveAutomationPoint>(&command)) { e.kind = Kind::removePoint; e.lane = c->lane; e.from = c->tick; return e; }
     if (const auto* c = std::get_if<SetAutomationMode>(&command)) { e.kind = Kind::setMode; e.lane = c->lane; e.mode = c->mode; return e; }
+    if (const auto* c = std::get_if<WriteAutomationLane>(&command)) { e.kind = Kind::writeRange; e.lane = c->lane; e.from = c->from; e.to = c->to; e.written = c->points; return e; }
     return std::nullopt;
 }
 

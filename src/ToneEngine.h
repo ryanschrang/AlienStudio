@@ -165,6 +165,9 @@ public:
     std::atomic<std::int64_t> timelineSeek{-1}, timelinePosition{-1};
     // Export only: a tick before the end of the song where playback stops (-1: the song's end).
     std::atomic<std::int64_t> timelineEnd{-1};
+    // P0 WS-5: the track automation lanes being written now, one mask per track (bit `parameter`: volume 0, pan 1,
+    // sends from 2). The Song plays the control, not the lane, while it is written. Set by the message thread.
+    std::array<std::atomic<std::uint32_t>, sessionTracks> automationWriting{};
     NoteQueue notes;
     alien::SamplePreview samplePreview;
     // T2-03: the loudness of what the Master output plays (after the master volume, before the output's safety

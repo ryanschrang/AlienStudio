@@ -469,6 +469,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (index == 153) { error = "LoadDrumSample takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 143) { error = "ImportSongAudio takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
+    if (index == 202) { error = "WriteAutomationLane takes recorded points, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
     static const std::array<juce::StringArray, detail::stableCommandCount> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
@@ -524,7 +525,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "device", "deviceName", "channel"},
         juce::StringArray{"track", "clock", "programChange", "offsetMs"},
         juce::StringArray{"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "mode"},
-        juce::StringArray{"target", "channel", "controller", "track", "slot"}, juce::StringArray{"channel", "controller"}
+        juce::StringArray{"target", "channel", "controller", "track", "slot"}, juce::StringArray{"channel", "controller"}, juce::StringArray{}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
