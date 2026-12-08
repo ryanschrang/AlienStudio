@@ -48,8 +48,8 @@ ALIEN_COMMAND_CONVERSION(SetExportSettings)
 ALIEN_COMMAND_CONVERSION(SetTrackMidiOutput)
 ALIEN_COMMAND_CONVERSION(SetTrackMidiOutputOptions)
 ALIEN_COMMAND_CONVERSION(SetAutomationMode)
-ALIEN_COMMAND_CONVERSION(WriteAutomationLane)
 ALIEN_COMMAND_CONVERSION(MapController)
 ALIEN_COMMAND_CONVERSION(ClearControllerMapping)
-static_assert(std::variant_size_v<CommandVariant> == 202, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(WriteAutomationLane)
+static_assert(std::variant_size_v<CommandVariant> == 203, "list a new command type above");
 } // namespace alien::command
