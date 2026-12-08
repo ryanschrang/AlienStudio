@@ -2,6 +2,7 @@
 #include "CommandEngine.h"
 #include "ControllerMapping.h"
 #include "MidiControllerMappings.h"
+#include "ParameterAutomation.h"
 #include <array>
 #include <functional>
 
@@ -12,8 +13,10 @@ namespace alien {
 // and turns each into its edit: a fader or knob into SetTrackVolume, SetTrackPan or SetTrackSend (moves of one
 // control within the history's coalescing time are one Undo step; a rack macro, by SetRackMacro, the same way, after
 // which `macrosChanged` lets the mapped plugin parameters follow), a button into a mute or solo toggle (each its own
-// step), or a scene launch, Stop all, Play or Stop, which are performance actions and not undone. A mapping whose
-// track, scene or return is gone moves nothing.
+// step), or a scene launch, Stop all, Play or Stop, which are performance actions and not undone. A plugin parameter
+// (part 3) is set in the loaded plugin through `setPluginParameter`, as the plugin's own window sets it: its value
+// lives in the plugin, not the project, so it is not an Undo step (recording its lane captures it). A mapping whose
+// track, scene, return or plugin is gone moves nothing.
 class ControllerDispatcher {
 public:
     std::function<void(int scene)> launchScene;
@@ -21,6 +24,7 @@ public:
     std::function<bool()> isPlaying;
     std::function<void()> togglePlay;
     std::function<void()> macrosChanged;   // a control moved a rack macro: set its mapped plugin parameters
+    std::function<bool(const automation::ParameterTarget&, float)> setPluginParameter;   // false: not loaded
 
     void sync(const ProjectDocument& d, MidiControllerMappings& mappings) {
         if (published && d.controllerMappings == *published) return;
@@ -72,6 +76,9 @@ private:
         case Kind::stopAll: if (!stopAll) return 0; stopAll(); return 1;
         case Kind::play: if (!isPlaying || !togglePlay || isPlaying()) return 0; togglePlay(); return 1;
         case Kind::stop: if (!isPlaying || !togglePlay || !isPlaying()) return 0; togglePlay(); return 1;
+        case Kind::pluginParameter:
+            if (!setPluginParameter) return 0;
+            return setPluginParameter(automation::ParameterTarget{target.instance, target.parameterId}, controller_map::parameterValue(value)) ? 1 : 0;
         default: break;
         }
         const int track = d.trackSlot(TrackId{target.track}, TrackRole::session);

@@ -433,6 +433,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             o->setProperty("target", juce::String(controller_map::kindName(m.target.kind)));
             if (m.target.track != 0) o->setProperty("track", trackIdText(TrackId{m.target.track}));
             if (m.target.slot >= 0) o->setProperty("slot", m.target.slot);
+            if (m.target.instance != 0) o->setProperty("instance", instanceIdString(m.target.instance));   // format 69
+            if (!m.target.parameterId.empty()) o->setProperty("parameterId", juce::String::fromUTF8(m.target.parameterId.c_str()));
             mappings.add(juce::var(o));
         }
         rootObject->setProperty("controllerMappings", juce::var(mappings));
@@ -1166,6 +1168,14 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             m.channel = static_cast<int>(o->getProperty("channel")); m.controller = static_cast<int>(o->getProperty("controller"));
             m.target.kind = *kind;
             if (*kind == controller_map::Kind::macro && static_cast<int>(version) < 68) { error = "A MIDI control mapped to a rack macro requires format 68."; return false; }
+            if ((*kind == controller_map::Kind::pluginParameter || o->hasProperty("instance") || o->hasProperty("parameterId")) && static_cast<int>(version) < 69) {
+                error = "A MIDI control mapped to a plugin parameter requires format 69."; return false;
+            }
+            if (o->hasProperty("instance") && !parseInstanceId(o->getProperty("instance"), m.target.instance)) { error = "Invalid MIDI controller mapping plugin."; return false; }
+            if (o->hasProperty("parameterId")) {
+                if (!o->getProperty("parameterId").isString()) { error = "Invalid MIDI controller mapping parameter."; return false; }
+                m.target.parameterId = o->getProperty("parameterId").toString().toStdString();
+            }
             if (o->hasProperty("slot")) m.target.slot = static_cast<int>(o->getProperty("slot"));
             if (o->hasProperty("track")) {
                 const auto id = library::parseId<TrackKind>(o->getProperty("track").toString().toStdString());

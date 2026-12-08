@@ -42,6 +42,11 @@ static void controlSurfaceChecks() {
     step(cmd::MapController{cm::Kind::macro, 1, 3, 0, 30}, "Map MIDI control",
          [&] { return mappings.size() == 5 && mappings.back().target == cm::Target{cm::Kind::macro, track1, 3}; }, "a knob to a track rack's macro 4");
     require(cmd::describe(c.document(), cmd::MapController{cm::Kind::macro, 1, 3, 0, 30}).contains("macro 4"), "it names the macro");
+    const cmd::MapController plugin{cm::Kind::pluginParameter, -1, -1, 0, 31, 0x1234, "cutoff"};
+    step(plugin, "Map MIDI control",
+         [&] { return mappings.size() == 6 && mappings.back().target == cm::Target{cm::Kind::pluginParameter, 0, -1, 0x1234, "cutoff"}; },
+         "a knob to a plugin parameter, by the plugin's identity and the parameter's ID");
+    require(cmd::describe(c.document(), plugin).contains("cutoff"), "it names the parameter");
     require(cmd::describe(c.document(), cmd::MapController{cm::Kind::trackPan, 1, -1, 2, 10}).contains("channel 3 CC 10"), "it names the control");
     {
         const auto says = [&](const cmd::Command& edit, const char* why) {
@@ -58,6 +63,10 @@ static void controlSurfaceChecks() {
         says(cmd::MapController{cm::Kind::trackMute, 1, 2, 0, 1}, "takes a slot");
         says(cmd::MapController{cm::Kind::macro, 1, 8, 0, 1}, "slot is the macro");
         says(cmd::MapController{cm::Kind::macro, -1, 0, 0, 1}, "no track -1");
+        says(cmd::MapController{cm::Kind::pluginParameter, -1, -1, 0, 1}, "needs a plugin instance and a parameter ID");
+        says(cmd::MapController{cm::Kind::pluginParameter, -1, -1, 0, 1, 0x1234, ""}, "needs a plugin instance and a parameter ID");
+        says(cmd::MapController{cm::Kind::pluginParameter, 1, -1, 0, 1, 0x1234, "cutoff"}, "not a track or slot");
+        says(cmd::MapController{cm::Kind::trackVolume, 1, -1, 0, 1, 0x1234, "cutoff"}, "Only a plugin parameter target");
         says(cmd::MapController{cm::Kind::scene, -1, 999, 0, 1}, "no scene 999");
         says(cmd::MapController{static_cast<cm::Kind>(12), -1, -1, 0, 1}, "target is scene");
         says(cmd::ClearControllerMapping{5, 5}, "No MIDI control is mapped");
@@ -112,6 +121,18 @@ static void controlSurfaceChecks() {
         require(dispatcher.drain(queue, c) == 1 && macroOf() == 0.0f && pushed == 2, "and follows it to 0");
         require(c.undoLabel() == "Move macro" && c.undo() && macroOf() == startMacro && c.redo() && macroOf() == 0.0f,
                 "a macro sweep is one Undo step");
+        // A plugin parameter is set in the plugin as its own window sets it: not an Undo step; a plugin not loaded moves nothing.
+        alien::automation::ParameterTarget setTarget; float setValue = -1; bool loaded = true;
+        dispatcher.setPluginParameter = [&](const alien::automation::ParameterTarget& t, float v) { setTarget = t; setValue = v; return loaded; };
+        const auto history = historyOf(c);
+        move(0, 31, 127);
+        require(dispatcher.drain(queue, c) == 1 && setTarget == alien::automation::ParameterTarget{0x1234, "cutoff"} && setValue == 1.0f && historyOf(c) == history,
+                "a knob sets its plugin parameter, outside the Undo history");
+        move(0, 31, 0);
+        require(dispatcher.drain(queue, c) == 1 && setValue == 0.0f, "and follows it");
+        loaded = false; move(0, 31, 64);
+        require(dispatcher.drain(queue, c) == 0, "a plugin that is not loaded moves nothing");
+        require(cm::parameterValue(200) == 1.0f && cm::parameterValue(0) == 0.0f, "CC values map onto 0 to 1");
         require(cm::macroValue(-5) == 0.0 && cm::macroValue(127) == 1.0 && std::abs(cm::macroValue(64) - 64.0 / 127.0) < 1e-12, "CC values map 0 to 127 onto 0 to 1");
     }
     require(commands.execute(cmd::MapController{cm::Kind::play, -1, -1, 1, 25}).ok, "Play mapped again");
@@ -133,7 +154,8 @@ static void controlSurfaceChecks() {
     juce::String error;
     for (const cmd::Command& command : {cmd::Command{cmd::MapController{cm::Kind::send, 2, 0, 3, 40}}, cmd::Command{cmd::MapController{cm::Kind::scene, -1, 2, 0, 1}},
                                         cmd::Command{cmd::MapController{cm::Kind::stopAll, -1, -1, 15, 127}}, cmd::Command{cmd::ClearControllerMapping{3, 40}},
-                                        cmd::Command{cmd::MapController{cm::Kind::macro, 1, 5, 2, 50}}}) {
+                                        cmd::Command{cmd::MapController{cm::Kind::macro, 1, 5, 2, 50}},
+                                        cmd::Command{cmd::MapController{cm::Kind::pluginParameter, -1, -1, 4, 60, 0xabcdef0123456789ull, "Filter Cutoff"}}}) {
         error.clear();
         const auto parsed = cmd::parse(cmd::name(command), juce::JSON::parse(juce::JSON::toString(cmd::arguments(command))), error);
         require(parsed && parsed->index() == command.index() && juce::JSON::toString(cmd::arguments(*parsed)) == juce::JSON::toString(cmd::arguments(command)),
