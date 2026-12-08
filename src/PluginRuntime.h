@@ -455,9 +455,14 @@ public:
     // `tick` moves every parameter the macro is mapped to, each across its own range. A parameter that also has a
     // lane of its own follows whichever is applied last: the macro lanes, which the engine applies after.
     int applyMacroAutomation(const std::vector<automation::MacroPlayback>& macros, double tick) noexcept {
+        return applyMacroAutomation(macros, tick, [](const automation::MacroLane&) { return false; });
+    }
+    // The same, leaving out the lanes `skip` names (P0 WS-5: lanes being recorded, which play the macro's knob).
+    template <class Skip>
+    int applyMacroAutomation(const std::vector<automation::MacroPlayback>& macros, double tick, Skip&& skip) noexcept {
         int changed = 0;
         for (const auto& macro : macros) {
-            if (!macro.lane.enabled || macro.lane.points.empty()) continue;
+            if (!macro.lane.enabled || macro.lane.points.empty() || skip(macro.lane)) continue;
             const float value = macro.lane.valueAt(tick, 0.0f);
             for (const auto& target : macro.targets)
                 changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });

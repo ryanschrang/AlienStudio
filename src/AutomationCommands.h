@@ -247,6 +247,17 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     edit(song.automationLanes.back());
     return {};
 }
+// The lane reference of a macro lane named by its rack's track identity, or nullopt when that rack is gone.
+inline std::optional<LaneRef> macroLaneOf(const ProjectDocument& d, std::uint64_t track, int macro) {
+    if (macro < 0 || macro >= rackMacroCount) return std::nullopt;
+    const auto binding = d.trackRegistry.resolve(TrackId{track});
+    if (!binding || binding->role == TrackRole::rack) return std::nullopt;
+    const auto stage = binding->role == TrackRole::master ? RackStage::master : binding->role == TrackRole::returnTrack ? RackStage::returnTrack
+                     : binding->role == TrackRole::bus ? RackStage::bus : RackStage::track;
+    const int slot = d.trackSlot(TrackId{track}, binding->role);
+    if (sidechain_edit::rackOf(d, stage, slot) == nullptr) return std::nullopt;
+    return macroLaneRef(stage, slot, macro);
+}
 // What the audio thread plays for the Song's macro lanes (ArrangementPlayback::macros): each lane with points whose
 // rack exists, with the parameters its macro moves now. A lane whose rack was deleted, or whose macro moves nothing,
 // is left out. Message thread.
@@ -254,12 +265,9 @@ inline std::vector<automation::MacroPlayback> macroPlayback(const ProjectDocumen
     std::vector<automation::MacroPlayback> result;
     for (const auto& lane : d.timeline.macroLanes) {
         if (lane.points.empty()) continue;
-        const auto binding = d.trackRegistry.resolve(TrackId{lane.track});
-        if (!binding || binding->role == TrackRole::rack) continue;
-        const auto stage = binding->role == TrackRole::master ? RackStage::master : binding->role == TrackRole::returnTrack ? RackStage::returnTrack
-                         : binding->role == TrackRole::bus ? RackStage::bus : RackStage::track;
-        const auto* rack = sidechain_edit::rackOf(d, stage, d.trackSlot(TrackId{lane.track}, binding->role));
-        if (rack == nullptr || lane.macro < 0 || lane.macro >= rackMacroCount) continue;
+        const auto ref = macroLaneOf(d, lane.track, lane.macro);
+        if (!ref) continue;
+        const auto* rack = sidechain_edit::rackOf(d, ref->stage, ref->rack);
         const auto& macro = rack->macros[static_cast<std::size_t>(lane.macro)];
         if (macro.targets.empty()) continue;
         automation::MacroPlayback playback{lane, {}};

@@ -2506,7 +2506,13 @@ static void sendAutomationEditorChecks() {
     editor->refresh();
     require(mode->getSelectedId() == 1, "the chooser follows Undo");
     target->setSelectedId(TrackAutomationEditor::macroBase, juce::sendNotificationSync);
-    require(!mode->isEnabled(), "a macro lane cannot be armed yet");
+    require(mode->isEnabled() && mode->getSelectedId() == 1, "a macro lane can be armed too, Off to start");
+    mode->setSelectedId(2, juce::sendNotificationSync);
+    require(!rig->controller.timeline().macroLanes.empty() && rig->controller.timeline().macroLanes.back().mode == alien::automation::WriteMode::write,
+            "choosing Write arms the macro lane");
+    require(rig->controller.undo(), "one Undo disarms it");
+    editor->refresh();
+    require(mode->getSelectedId() == 1, "the chooser follows Undo for a macro lane");
     target->setSelectedId(1, juce::sendNotificationSync);
     require(mode->isEnabled(), "a volume lane can");
 }

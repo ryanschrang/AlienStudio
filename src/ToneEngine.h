@@ -168,6 +168,33 @@ public:
     // P0 WS-5: the track automation lanes being written now, one mask per track (bit `parameter`: volume 0, pan 1,
     // sends from 2). The Song plays the control, not the lane, while it is written. Set by the message thread.
     std::array<std::atomic<std::uint32_t>, sessionTracks> automationWriting{};
+    // The macro lanes being written now, by their rack's track identity (bit `macro` set); a slot with mask 0 is free.
+    // The message thread clears a slot's mask before it changes the slot's rack, so a reader sees at worst one block
+    // of a stale or missing entry. The audio thread only reads, with no lock.
+    struct MacroWriting { std::atomic<std::uint64_t> rack{}; std::atomic<std::uint32_t> mask{}; };
+    static constexpr std::size_t macroWritingSlots = 16;
+    std::array<MacroWriting, macroWritingSlots> macroWriting{};
+    // Message thread: publishes the macro lanes being written (AutomationWriter::macrosWriting); past the slots, the
+    // rest go on playing their lanes.
+    void setMacrosWriting(const std::vector<std::pair<std::uint64_t, std::uint32_t>>& writing) noexcept {
+        for (std::size_t i = 0; i < macroWritingSlots; ++i) {
+            const auto [rack, mask] = i < writing.size() ? writing[i] : std::pair<std::uint64_t, std::uint32_t>{0, 0};
+            auto& slot = macroWriting[i];
+            if (slot.rack.load(std::memory_order_relaxed) == rack && slot.mask.load(std::memory_order_relaxed) == mask) continue;
+            slot.mask.store(0, std::memory_order_release);
+            slot.rack.store(rack, std::memory_order_release);
+            slot.mask.store(mask, std::memory_order_release);
+        }
+    }
+    // Audio thread: whether a macro lane is being written, so the Song plays the macro's knob instead.
+    bool macroLaneWriting(std::uint64_t rack, int macro) const noexcept {
+        if (macro < 0 || macro >= 32) return false;
+        for (const auto& slot : macroWriting) {
+            const auto mask = slot.mask.load(std::memory_order_acquire);
+            if (mask != 0 && slot.rack.load(std::memory_order_acquire) == rack && ((mask >> static_cast<unsigned>(macro)) & 1u)) return true;
+        }
+        return false;
+    }
     NoteQueue notes;
     alien::SamplePreview samplePreview;
     // T2-03: the loudness of what the Master output plays (after the master volume, before the output's safety

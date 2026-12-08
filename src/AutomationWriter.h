@@ -9,11 +9,12 @@
 
 namespace alien {
 
-// P0 WS-5 part 4: records mixer moves into the Song's track automation lanes. Message thread only: it is called
+// P0 WS-5 part 4: records mixer and macro moves into the Song's automation lanes. Message thread only: it is called
 // from the main timer with where the Song is playing, reads each armed lane's control from the document (a fader,
-// a pan knob, a send, moved by the mouse or a mapped MIDI control alike), and commits what it heard as
-// WriteAutomationLane edits. The audio thread is told, through `writingMask`, which lanes are being written, so it
-// plays the control instead of the lane while they are.
+// a pan knob, a send or a rack macro, moved by the mouse or a mapped MIDI control alike), and commits what it heard
+// as WriteAutomationLane edits. The audio thread is told, through `writingMask` and `macrosWriting`, which lanes are
+// being written, so it plays the control instead of the lane while they are. A macro lane is followed by its rack's
+// track identity, so it keeps recording when its track moves. Plugin parameter lanes do not record yet.
 //
 // - write: records from where the pass starts until the transport stops.
 // - latch: records from the first move until the transport stops, holding the last value.
@@ -39,22 +40,28 @@ public:
         std::vector<Pass> ended;
         // Lanes armed in the document; a lane gone from the list or set back to read ends its pass.
         std::vector<Watch> next;
+        const auto watch = [&](Key key, automation::WriteMode mode) {
+            Watch w{key, mode};
+            const float now = valueOf(d, key);
+            if (auto* old = find(key); old != nullptr && old->mode == mode) { w = std::move(*old); }
+            else { if (old != nullptr) end(*old, true, ended); w.last = now; w.before = now; }
+            next.push_back(std::move(w));
+        };
         for (const auto& lane : d.timeline.automationLanes) {
             if (lane.mode == automation::WriteMode::read || lane.track < 0 || lane.track >= d.trackCount()) continue;
             if (const int send = automation::sendIndex(lane.parameter); send >= 0 && !d.returns[static_cast<std::size_t>(send)].used) continue;
-            Watch w{lane.track, lane.parameter, lane.mode};
-            const float now = valueOf(d, w);
-            if (auto* old = find(lane.track, lane.parameter); old != nullptr && old->mode == lane.mode) { w = std::move(*old); }
-            else { if (old != nullptr) end(*old, true, ended); w.last = now; w.before = now; }
-            next.push_back(std::move(w));
+            watch(Key{lane.track, lane.parameter}, lane.mode);
         }
+        for (const auto& lane : d.timeline.macroLanes)
+            if (lane.mode != automation::WriteMode::read && automation_edit::macroLaneOf(d, lane.track, lane.macro))
+                watch(Key{-1, {}, lane.track, lane.macro}, lane.mode);
         for (auto& w : watches)
-            if (std::none_of(next.begin(), next.end(), [&](const Watch& n) { return n.track == w.track && n.parameter == w.parameter; }))
+            if (std::none_of(next.begin(), next.end(), [&](const Watch& n) { return n.key == w.key; }))
                 end(w, true, ended);
         watches = std::move(next);
 
         for (auto& w : watches) {
-            const float value = valueOf(d, w);
+            const float value = valueOf(d, w.key);
             const bool moved = value != w.last;
             w.last = value;
             if (moved) { w.touched = true; w.lastMoveMs = nowMs; }
@@ -76,8 +83,8 @@ public:
                 const bool fromBefore = moved && !carried && lastTick >= 0 && lastTick < transport.tick;
                 const auto start = fromBefore ? lastTick : transport.tick;
                 w.passStarted = true;
-                w.pass = Pass{w.track, w.parameter, start, start, carried.value_or(moved ? w.before : value), true, {}};
-                if (fromBefore) w.pass->points.push_back({start, clampTo(w.parameter, w.before)});
+                w.pass = Pass{w.key, start, start, carried.value_or(moved ? w.before : value), true, {}};
+                if (fromBefore) w.pass->points.push_back({start, clampTo(w.key, w.before)});
             }
             if (w.pass) add(*w.pass, transport.tick, value);
             w.before = value;
@@ -89,23 +96,41 @@ public:
     // The lanes of a track being written now: bit `parameter` set (volume 0, pan 1, sends from 2).
     std::uint32_t writingMask(int track) const noexcept {
         std::uint32_t mask = 0;
-        for (const auto& w : watches) if (w.track == track && w.pass) mask |= 1u << static_cast<unsigned>(w.parameter);
+        for (const auto& w : watches) if (!w.key.isMacro() && w.key.track == track && w.pass) mask |= 1u << static_cast<unsigned>(w.key.parameter);
         return mask;
+    }
+    // The macro lanes being written now: each rack's track identity with bit `macro` set for each of its lanes.
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> macrosWriting() const {
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> result;
+        for (const auto& w : watches) {
+            if (!w.key.isMacro() || !w.pass) continue;
+            const auto bit = 1u << static_cast<unsigned>(w.key.macro);
+            if (auto at = std::find_if(result.begin(), result.end(), [&](const auto& r) { return r.first == w.key.rack; }); at != result.end()) at->second |= bit;
+            else result.push_back({w.key.rack, bit});
+        }
+        return result;
     }
     bool writing() const noexcept { return std::any_of(watches.begin(), watches.end(), [](const Watch& w) { return w.pass.has_value(); }); }
 
 private:
-    struct Pass {
-        int track{};
+    // A track lane (track, parameter) or a macro lane (its rack's track identity, macro 0 to 7).
+    struct Key {
+        int track{-1};
         automation::Parameter parameter{};
+        std::uint64_t rack{};
+        int macro{-1};
+        bool isMacro() const noexcept { return macro >= 0; }
+        bool operator==(const Key&) const = default;
+    };
+    struct Pass {
+        Key key;
         std::int64_t from{}, to{};
         float restore{};
         bool restoring{true};   // put the control back when this pass is committed
         std::vector<automation::Point> points;
     };
     struct Watch {
-        int track{};
-        automation::Parameter parameter{};
+        Key key;
         automation::WriteMode mode{};
         float last{}, before{};
         bool touched{}, passStarted{};
@@ -119,22 +144,29 @@ private:
         ended.push_back(std::move(*w.pass));
         w.pass.reset();
     }
-    Watch* find(int track, automation::Parameter parameter) {
-        for (auto& w : watches) if (w.track == track && w.parameter == parameter) return &w;
+    Watch* find(const Key& key) {
+        for (auto& w : watches) if (w.key == key) return &w;
         return nullptr;
     }
-    static float clampTo(automation::Parameter p, float value) {
-        return std::isfinite(value) ? std::clamp(value, automation::minimum(p), automation::maximum(p)) : automation::minimum(p);
+    static float clampTo(const Key& key, float value) {
+        const float low = key.isMacro() ? 0.0f : automation::minimum(key.parameter);
+        const float high = key.isMacro() ? 1.0f : automation::maximum(key.parameter);
+        return std::isfinite(value) ? std::clamp(value, low, high) : low;
     }
-    static float valueOf(const ProjectDocument& d, const Watch& w) {
-        if (w.track < 0 || w.track >= d.trackCount()) return 0.0f;
-        const auto& s = d.tracks[static_cast<std::size_t>(w.track)].settings;
-        if (const int send = automation::sendIndex(w.parameter); send >= 0) return static_cast<float>(s.send[static_cast<std::size_t>(send)]);
-        return static_cast<float>(w.parameter == automation::Parameter::pan ? s.pan : s.gain);
+    static float valueOf(const ProjectDocument& d, const Key& key) {
+        if (key.isMacro()) {
+            const auto ref = automation_edit::macroLaneOf(d, key.rack, key.macro);
+            const auto* rack = ref ? sidechain_edit::rackOf(d, ref->stage, ref->rack) : nullptr;
+            return rack != nullptr ? rack->macros[static_cast<std::size_t>(key.macro)].value : 0.0f;
+        }
+        if (key.track < 0 || key.track >= d.trackCount()) return 0.0f;
+        const auto& s = d.tracks[static_cast<std::size_t>(key.track)].settings;
+        if (const int send = automation::sendIndex(key.parameter); send >= 0) return static_cast<float>(s.send[static_cast<std::size_t>(send)]);
+        return static_cast<float>(key.parameter == automation::Parameter::pan ? s.pan : s.gain);
     }
     // One point per tick; a run of equal values keeps only its ends, so a held fader costs two points.
     static void add(Pass& pass, std::int64_t tick, float raw) {
-        const float value = clampTo(pass.parameter, raw);
+        const float value = clampTo(pass.key, raw);
         pass.to = std::max(pass.to, tick);
         auto& points = pass.points;
         if (!points.empty() && points.back().tick >= tick) { if (points.back().tick == tick) points.back().value = value; return; }
@@ -148,30 +180,39 @@ private:
         std::vector<command::Command> commands;
         int committed = 0;
         for (auto& pass : passes) {
-            if (pass.points.empty() || pass.track >= d.trackCount()) continue;
+            // The lane as the commands name it; a track lane past the last track, or a macro lane whose rack is
+            // gone, is dropped.
+            automation_edit::LaneRef lane;
+            if (pass.key.isMacro()) {
+                const auto ref = automation_edit::macroLaneOf(d, pass.key.rack, pass.key.macro);
+                if (!ref) continue;
+                lane = *ref;
+            } else {
+                if (pass.key.track >= d.trackCount()) continue;
+                lane.track = pass.key.track;
+                lane.parameter = pass.key.parameter;
+            }
+            if (pass.points.empty()) continue;
             const auto length = d.timeline.length();
             if (pass.from > length) continue;
             pass.to = std::min(pass.to, length);
             std::erase_if(pass.points, [&](const automation::Point& p) { return p.tick > pass.to; });
             if (pass.points.empty()) continue;
-            automation_edit::LaneRef lane;
-            lane.track = pass.track;
-            lane.parameter = pass.parameter;
             commands.push_back(command::WriteAutomationLane{lane, pass.from, pass.to,
                 std::make_shared<const std::vector<automation::Point>>(std::move(pass.points))});
             ++committed;
-            Watch probe{pass.track, pass.parameter};
-            if (!pass.restoring || valueOf(d, probe) == pass.restore) continue;
-            if (const int send = automation::sendIndex(pass.parameter); send >= 0) commands.push_back(command::SetTrackSend{pass.track, send, pass.restore});
-            else if (pass.parameter == automation::Parameter::pan) commands.push_back(command::SetTrackPan{pass.track, pass.restore});
-            else commands.push_back(command::SetTrackVolume{pass.track, pass.restore});
+            if (!pass.restoring || valueOf(d, pass.key) == pass.restore) continue;
+            if (pass.key.isMacro()) commands.push_back(command::SetRackMacro{lane.stage, lane.rack, lane.macro, pass.restore});
+            else if (const int send = automation::sendIndex(pass.key.parameter); send >= 0) commands.push_back(command::SetTrackSend{pass.key.track, send, pass.restore});
+            else if (pass.key.parameter == automation::Parameter::pan) commands.push_back(command::SetTrackPan{pass.key.track, pass.restore});
+            else commands.push_back(command::SetTrackVolume{pass.key.track, pass.restore});
         }
         if (commands.empty()) return 0;
         command::CommandEngine engine(controller);
         if (!engine.batch(commands, "Record automation").ok) return 0;
         // Putting a control back is not a move.
         const auto& after = controller.document();
-        for (auto& w : watches) { w.last = valueOf(after, w); w.before = w.last; }
+        for (auto& w : watches) { w.last = valueOf(after, w.key); w.before = w.last; }
         return committed;
     }
 
