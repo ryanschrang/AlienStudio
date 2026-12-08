@@ -12,17 +12,21 @@
 namespace alien::controller_map {
 
 // Appended only: the number is saved. Scene, stop-all, play and stop fire on a press (a value of 64 or more after
-// one below); mute and solo toggle on a press; volume, pan and send follow the control's value.
-enum class Kind : int { scene = 0, stopAll = 1, play = 2, stop = 3, trackVolume = 4, trackPan = 5, trackMute = 6, trackSolo = 7, send = 8 };
-inline constexpr int kindCount = 9;
+// one below); mute and solo toggle on a press; volume, pan, send and a rack macro (part 2, format 68) follow the
+// control's value.
+enum class Kind : int { scene = 0, stopAll = 1, play = 2, stop = 3, trackVolume = 4, trackPan = 5, trackMute = 6, trackSolo = 7, send = 8, macro = 9 };
+inline constexpr int kindCount = 10;
+inline constexpr int macroCount = 8;   // a rack's macros (rackMacroCount)
 inline constexpr bool validKind(Kind k) noexcept { return static_cast<int>(k) >= 0 && static_cast<int>(k) < kindCount; }
-inline constexpr bool needsTrack(Kind k) noexcept { return k == Kind::trackVolume || k == Kind::trackPan || k == Kind::trackMute || k == Kind::trackSolo || k == Kind::send; }
-inline constexpr bool continuous(Kind k) noexcept { return k == Kind::trackVolume || k == Kind::trackPan || k == Kind::send; }
+inline constexpr bool needsTrack(Kind k) noexcept { return k == Kind::trackVolume || k == Kind::trackPan || k == Kind::trackMute || k == Kind::trackSolo || k == Kind::send || k == Kind::macro; }
+inline constexpr bool continuous(Kind k) noexcept { return k == Kind::trackVolume || k == Kind::trackPan || k == Kind::send || k == Kind::macro; }
+// The targets that take a slot: a scene's number, a send's return, a macro's number.
+inline constexpr bool takesSlot(Kind k) noexcept { return k == Kind::scene || k == Kind::send || k == Kind::macro; }
 inline const char* kindName(Kind k) noexcept {
     switch (k) {
     case Kind::scene: return "scene"; case Kind::stopAll: return "stopAll"; case Kind::play: return "play"; case Kind::stop: return "stop";
     case Kind::trackVolume: return "volume"; case Kind::trackPan: return "pan"; case Kind::trackMute: return "mute";
-    case Kind::trackSolo: return "solo"; case Kind::send: return "send";
+    case Kind::trackSolo: return "solo"; case Kind::send: return "send"; case Kind::macro: return "macro";
     }
     return "";
 }
@@ -32,8 +36,8 @@ template <class Text> std::optional<Kind> kindNamed(const Text& name) {
 }
 
 // `track` is the track's universal identity (TrackRegistry), so a mapping follows its track when tracks move, and a
-// deleted track's mapping stays in the table and moves nothing. `slot` is the scene for a scene target and the
-// return slot for a send; otherwise -1.
+// deleted track's mapping stays in the table and moves nothing. `slot` is the scene for a scene target, the return
+// slot for a send and the macro (0 to 7) of the track's rack for a macro; otherwise -1.
 struct Target {
     Kind kind{Kind::scene};
     std::uint64_t track{};
@@ -57,6 +61,7 @@ inline bool validTarget(const Target& t, int maxScenes, int maxReturnSlots) noex
     if (!validKind(t.kind)) return false;
     if (t.kind == Kind::scene) return t.track == 0 && t.slot >= 0 && t.slot < maxScenes;
     if (t.kind == Kind::send) return t.track != 0 && t.slot >= 0 && t.slot < maxReturnSlots;
+    if (t.kind == Kind::macro) return t.track != 0 && t.slot >= 0 && t.slot < macroCount;
     if (needsTrack(t.kind)) return t.track != 0 && t.slot == -1;
     return t.track == 0 && t.slot == -1;
 }
@@ -93,6 +98,7 @@ inline double panValue(int value) noexcept {
     return v <= 64 ? (v - 64) / 64.0 : (v - 64) / 63.0;
 }
 inline double sendLevel(int value) noexcept { return std::clamp(value, 0, 127) / 127.0; }
+inline double macroValue(int value) noexcept { return std::clamp(value, 0, 127) / 127.0; }
 inline constexpr bool pressed(int value) noexcept { return value >= 64; }
 
 } // namespace alien::controller_map

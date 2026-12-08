@@ -619,6 +619,7 @@ private:
         controllerDispatcher.stopAll = [this] { sessionView.handleControllerAction(-1); };
         controllerDispatcher.isPlaying = [this] { return engine.playing.load(); };
         controllerDispatcher.togglePlay = [this] { togglePlay(); };
+        controllerDispatcher.macrosChanged = [this] { applyMacros(false); };   // P0 WS-3 part 2
         topBar.onSongModeToggled = [this](bool on) { setSongMode(on); };
         topBar.onRecordToggled = [this] { toggleRecording(); };
         topBar.onMetronomeToggled = [this](bool on) {

@@ -166,7 +166,7 @@ public:
 
         addAndMakeVisible(controllerTarget);
         controllerTarget.setName("MIDI controller mapping action");
-        controllerTarget.setTooltip("Choose what a MIDI CC controls: a scene, Stop all, Play, Stop, or a track's volume, pan, mute, solo or send");
+        controllerTarget.setTooltip("Choose what a MIDI CC controls: a scene, Stop all, Play, Stop, or a track's volume, pan, mute, solo, a send or a rack macro");
         refreshControllerTargets();
         controllerTarget.setSelectedId(1, juce::dontSendNotification);
         controllerTarget.onChange = [this] { if (learningTarget >= 0) { engine.controllerMappings.cancelLearn(); setLearning(-1); } updateControllerMappingLabel(); };
@@ -1253,16 +1253,23 @@ private:
     }
 
     // The mapping chooser (P0 WS-3): scenes 1 to 4, Stop all, Play and Stop, then one submenu per track with its
-    // volume, pan, mute, solo and a send per return. Rebuilt when tracks or returns change.
+    // volume, pan, mute, solo, a send per return and its rack's eight macros (part 2). Rebuilt when tracks, returns
+    // or macro names change.
 public:
-    // The chooser item of track `track`'s volume (0), pan, mute, solo, then a send per return (4 on).
+    // The chooser item of track `track`'s volume (0), pan, mute, solo, then a send per return (4 on), then its macros
+    // (macroTargetItem on).
     static constexpr int trackTargetId(int track, int item) noexcept { return trackTargetBase + track * trackTargetStride + item; }
+    static constexpr int macroTargetItem = 4 + maxReturns;
 private:
-    static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7, trackTargetBase = 100, trackTargetStride = 16;
+    static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7, trackTargetBase = 100, trackTargetStride = 32;
+    static_assert(macroTargetItem + controller_map::macroCount <= trackTargetStride);
     void refreshControllerTargets() {
         const auto& d = controller.document();
         juce::String signature(d.trackCount());
-        for (const auto& t : d.tracks) signature << "|" << t.name;
+        for (const auto& t : d.tracks) {
+            signature << "|" << t.name;
+            for (const auto& macro : t.plugins.macros) signature << "/" << macro.name;
+        }
         for (int r = 0; r < maxReturns; ++r) signature << "|" << (d.returns[static_cast<std::size_t>(r)].used ? d.returns[static_cast<std::size_t>(r)].name : juce::String("-"));
         if (signature == controllerTargetSignature) return;
         controllerTargetSignature = signature;
@@ -1278,6 +1285,12 @@ private:
             menu.addItem(base, "Volume"); menu.addItem(base + 1, "Pan"); menu.addItem(base + 2, "Mute"); menu.addItem(base + 3, "Solo");
             for (int r = 0; r < maxReturns; ++r)
                 if (d.returns[static_cast<std::size_t>(r)].used) menu.addItem(base + 4 + r, "Send " + d.returns[static_cast<std::size_t>(r)].name);
+            menu.addSeparator();
+            const auto& macros = d.tracks[static_cast<std::size_t>(t)].plugins.macros;
+            for (int m = 0; m < controller_map::macroCount; ++m) {
+                const auto& macroName = macros[static_cast<std::size_t>(m)].name;
+                menu.addItem(base + macroTargetItem + m, macroName.isNotEmpty() ? macroName : "Macro " + juce::String(m + 1));
+            }
             const auto& name = d.tracks[static_cast<std::size_t>(t)].name;
             controllerTarget.getRootMenu()->addSubMenu(name.isNotEmpty() ? name : "Track " + juce::String(t + 1), menu);
         }
@@ -1295,6 +1308,10 @@ private:
         const int track = (id - trackTargetBase) / trackTargetStride, item = (id - trackTargetBase) % trackTargetStride;
         if (id < trackTargetBase || track >= d.trackCount()) return std::nullopt;
         if (item < 4) return command::MapController{item == 0 ? Kind::trackVolume : item == 1 ? Kind::trackPan : item == 2 ? Kind::trackMute : Kind::trackSolo, track, -1};
+        if (item >= macroTargetItem) {
+            const int macro = item - macroTargetItem;
+            return macro < controller_map::macroCount ? std::optional(command::MapController{Kind::macro, track, macro}) : std::nullopt;
+        }
         const int send = item - 4;
         if (send >= maxReturns || !d.returns[static_cast<std::size_t>(send)].used) return std::nullopt;
         return command::MapController{Kind::send, track, send};

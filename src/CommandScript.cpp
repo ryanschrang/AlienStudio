@@ -928,7 +928,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 200: {   // P0 WS-3: "target" by name; "track" and "slot" are optional (-1)
             const auto name = text("target");
             const auto kind = controller_map::kindNamed(name);
-            if (ok && !kind) { error = commandName + " needs \"target\" to be scene, stopAll, play, stop, volume, pan, mute, solo or send."; ok = false; }
+            if (ok && !kind) { error = commandName + " needs \"target\" to be scene, stopAll, play, stop, volume, pan, mute, solo, send or macro."; ok = false; }
             const int channel = integer("channel"), control = integer("controller");
             const int track = object != nullptr && object->hasProperty("track") ? integer("track") : -1;
             const int slot = object != nullptr && object->hasProperty("slot") ? integer("slot") : -1;
