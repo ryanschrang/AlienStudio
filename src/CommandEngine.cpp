@@ -38,6 +38,43 @@ bool presetIs(int preset, Waveform kind) {
 bool tracksPlay(const TrackSettings& s, Waveform kind) {
     return s.instrument == 0 && s.preset >= 0 && s.preset < presetCount && presets[static_cast<std::size_t>(s.preset)].waveform == kind;
 }
+// P0 WS-3: a MapController's target as the table keeps it (a track by its identity). Only for a command refusal accepts.
+controller_map::Target controllerTarget(const ProjectDocument& d, const MapController& c) {
+    using controller_map::Kind;
+    controller_map::Target t{c.target, 0, -1};
+    if (controller_map::needsTrack(c.target)) t.track = d.trackId(TrackRole::session, c.track).value;
+    if (c.target == Kind::scene || c.target == Kind::send) t.slot = c.slot;
+    return t;
+}
+juce::String controlName(int channel, int controller) { return "channel " + juce::String(channel + 1) + " CC " + juce::String(controller); }
+juce::String controllerRefusal(const ProjectDocument& d, const MapController& c) {
+    using controller_map::Kind;
+    if (!controller_map::validControl(c.channel, c.controller)) return "A MIDI control is a channel from 0 to 15 and a CC from 0 to 127.";
+    if (!controller_map::validKind(c.target)) return "A MIDI control's target is scene, stopAll, play, stop, volume, pan, mute, solo or send.";
+    if (controller_map::needsTrack(c.target)) {
+        if (c.track < 0 || c.track >= d.trackCount()) return "There is no track " + juce::String(c.track) + ".";
+        if (c.target == Kind::send) {
+            if (c.slot < 0 || c.slot >= maxReturns || !d.returns[static_cast<std::size_t>(c.slot)].used) return "A send target needs a return that exists.";
+        } else if (c.slot != -1) return "Only a scene or send target takes a slot.";
+    } else {
+        if (c.track != -1) return "Only a track's volume, pan, mute, solo or send takes a track.";
+        if (c.target == Kind::scene) { if (c.slot < 0 || c.slot >= d.sceneCount()) return "There is no scene " + juce::String(c.slot) + "."; }
+        else if (c.slot != -1) return "Only a scene or send target takes a slot.";
+    }
+    const auto target = controllerTarget(d, c);
+    if (target.kind != Kind::scene && controller_map::needsTrack(target.kind) && target.track == 0) return "The project cannot resolve that track's identity.";
+    auto table = d.controllerMappings;
+    controller_map::bind(table, {c.channel, c.controller, target});
+    if (table.size() > controller_map::maxMappings) return "A project maps at most " + juce::String(static_cast<int>(controller_map::maxMappings)) + " MIDI controls.";
+    return {};
+}
+std::vector<controller_map::Mapping> mappingsAfter(const ProjectDocument& d, const Command& command) {
+    auto table = d.controllerMappings;
+    if (const auto* c = std::get_if<MapController>(&command)) controller_map::bind(table, {c->channel, c->controller, controllerTarget(d, *c)});
+    if (const auto* c = std::get_if<ClearControllerMapping>(&command))
+        std::erase_if(table, [&](const controller_map::Mapping& m) { return m.channel == c->channel && m.controller == c->controller; });
+    return table;
+}
 }
 
 juce::String describe(const ProjectDocument& d, const Command& command) {
@@ -277,6 +314,16 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         ? "Clear MIDI output from " + detail::trackTitle(d, c->track)
         : "Send MIDI from " + detail::trackTitle(d, c->track) + " to " + c->deviceName + " on channel " + juce::String(c->channel);
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) return "Change MIDI output options for " + detail::trackTitle(d, c->track);
+    if (const auto* c = std::get_if<MapController>(&command)) {
+        using controller_map::Kind;
+        const auto what = c->target == Kind::scene ? "launch scene " + juce::String(c->slot + 1)
+                        : c->target == Kind::stopAll ? juce::String("stop all clips") : c->target == Kind::play ? juce::String("start playback")
+                        : c->target == Kind::stop ? juce::String("stop playback")
+                        : c->target == Kind::send ? "set " + detail::trackTitle(d, c->track) + "'s send to " + returnName(c->slot)
+                        : "set " + detail::trackTitle(d, c->track) + "'s " + juce::String(controller_map::kindName(c->target));
+        return "Map MIDI " + controlName(c->channel, c->controller) + " to " + what;
+    }
+    if (const auto* c = std::get_if<ClearControllerMapping>(&command)) return "Unmap MIDI " + controlName(c->channel, c->controller);
     if (const auto* c = std::get_if<SetSidechain>(&command)) {
         const auto effect = "FX " + juce::String(c->effect + 1) + " on " + detail::rackTitle(d, *c);
         return c->source < 0 ? "Remove the sidechain key from " + effect : "Key " + effect + " from " + detail::keyTitle(d, *c);
@@ -493,6 +540,9 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto edit = songEdit(command)) return song_edit::apply(d, *edit);
     if (const auto edit = songClipEdit(command)) return song_clip::apply(d, *edit);
     if (const auto edit = automationEdit(command)) return automation_edit::apply(d, *edit);
+    if (std::holds_alternative<MapController>(command) || std::holds_alternative<ClearControllerMapping>(command)) {   // P0 WS-3
+        d.controllerMappings = mappingsAfter(d, command); return {};
+    }
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.output = c->bus; return {}; }
     if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) {
         auto& target = d.tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
@@ -634,6 +684,10 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         const MidiOutputTarget target{c->device, c->deviceName, c->channel};
         return target.valid() ? juce::String{} : juce::String("MIDI output needs a device identifier/name up to 255 characters and channel 1 to 16.");
     }
+    if (const auto* c = std::get_if<MapController>(&command)) return controllerRefusal(d, *c);
+    if (const auto* c = std::get_if<ClearControllerMapping>(&command))
+        return controller_map::mappingFor(d.controllerMappings, c->channel * 128 + c->controller) != nullptr && controller_map::validControl(c->channel, c->controller)
+            ? juce::String{} : "No MIDI control is mapped at " + controlName(c->channel, c->controller) + ".";
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
         return std::isfinite(c->offsetMs) && c->offsetMs >= -5000.0 && c->offsetMs <= 5000.0
@@ -936,6 +990,10 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
         const auto& current = controller.document().tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
         return (current.sendClock == c->clock && current.sendProgramChange == c->programChange && current.offsetMs == c->offsetMs)
             || controller.setTrackMidiOutputOptions(c->track, c->clock, c->programChange, c->offsetMs);
+    }
+    if (std::holds_alternative<MapController>(command) || std::holds_alternative<ClearControllerMapping>(command)) {   // P0 WS-3
+        auto table = mappingsAfter(controller.document(), command);
+        return table == controller.document().controllerMappings || controller.applyControllerMappings(std::move(table));
     }
     if (const auto edit = sidechainEdit(command)) return controller.applySidechainCommand(*edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return controller.applyPluginPresetCommand(*edit);

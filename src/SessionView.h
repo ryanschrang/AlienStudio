@@ -166,37 +166,35 @@ public:
 
         addAndMakeVisible(controllerTarget);
         controllerTarget.setName("MIDI controller mapping action");
-        controllerTarget.setTooltip("Choose a Session action to assign to a MIDI CC");
-        for (int i = 0; i < MidiControllerMappings::sceneCount; ++i)
-            controllerTarget.addItem("Scene " + juce::String(i + 1), i + 1);
-        controllerTarget.addItem("Stop all", MidiControllerMappings::stopAllAction + 1);
+        controllerTarget.setTooltip("Choose what a MIDI CC controls: a scene, Stop all, Play, Stop, or a track's volume, pan, mute, solo or send");
+        refreshControllerTargets();
         controllerTarget.setSelectedId(1, juce::dontSendNotification);
-        controllerTarget.onChange = [this] { updateControllerMappingLabel(); };
+        controllerTarget.onChange = [this] { if (learningTarget >= 0) { engine.controllerMappings.cancelLearn(); setLearning(-1); } updateControllerMappingLabel(); };
         addAndMakeVisible(learnController);
         learnController.setButtonText("Learn CC");
         learnController.setGlyph(ui::Glyph::learn);
         learnController.setName("Learn MIDI controller");
-        learnController.setTooltip("Listen for the next incoming MIDI CC and assign it to the selected Session action");
+        learnController.setTooltip("Listen for the next incoming MIDI CC and assign it to the chosen target");
         learnController.setColour(juce::TextButton::buttonOnColourId, col::warning);
         learnController.onClick = [this] {
-            const int action = controllerTarget.getSelectedId() - 1;
-            if (learningAction == action) {
+            if (learningTarget >= 0) {
                 engine.controllerMappings.cancelLearn();
                 setLearning(-1);
             } else {
-                engine.controllerMappings.beginLearn(action);
-                setLearning(action);
+                engine.controllerMappings.beginLearn();
+                setLearning(controllerTarget.getSelectedId());
             }
             updateControllerMappingLabel();
         };
         addAndMakeVisible(clearController);
         clearController.setButtonText("Unmap");
         clearController.setName("Clear MIDI controller mapping");
-        clearController.setTooltip("Remove the MIDI CC assigned to the selected action (enabled once a CC is mapped)");
+        clearController.setTooltip("Remove the MIDI CC assigned to the chosen target (enabled once a CC is mapped)");
         clearController.onClick = [this] {
             engine.controllerMappings.cancelLearn();
-            engine.controllerMappings.clearMapping(controllerTarget.getSelectedId() - 1);
             setLearning(-1);
+            if (const auto* mapping = selectedMapping())
+                command::CommandEngine(controller).execute(command::ClearControllerMapping{mapping->channel, mapping->controller});
             updateControllerMappingLabel();
         };
         addAndMakeVisible(controllerMappingLabel);
@@ -705,18 +703,22 @@ public:
     void tick() {
         refreshClips();
         if (isShowing()) trackStrip.repaint();
-        const int learned = engine.controllerMappings.takeLearnedAction();
-        if (learned >= 0) {
-            if (learningAction == learned) setLearning(-1);
-            updateControllerMappingLabel();
+        refreshControllerTargets();
+        const int learned = engine.controllerMappings.takeLearned();
+        if (learned >= 0 && learningTarget >= 0) {   // P0 WS-3: the learned CC is bound by a command, one Undo step
+            if (auto command = targetCommand(learningTarget)) {
+                command->channel = learned / 128; command->controller = learned % 128;
+                command::CommandEngine(controller).execute(*command);
+            }
+            setLearning(-1);
         }
+        if (learned >= 0 || learningTarget < 0) updateControllerMappingLabel();
     }
 
-    // Called by the owner when a MIDI controller fired a Session action.
+    // Called by the owner when a MIDI controller fired a Session action: a scene index, or -1 for Stop all.
     void handleControllerAction(int action) {
-        if (action < MidiControllerMappings::sceneCount && action < controller.document().sceneCount())
-            controller.launchScene(action);
-        else if (action == MidiControllerMappings::stopAllAction) controller.stopAllTracks();
+        if (action >= 0 && action < controller.document().sceneCount()) controller.launchScene(action);
+        else if (action < 0) controller.stopAllTracks();
         refreshClips();
     }
 
@@ -863,7 +865,7 @@ public:
         actions.removeFromLeft(18);
         mappingBounds = actions;
         actions.removeFromLeft(66); // "MIDI map" caption.
-        controllerTarget.setBounds(actions.removeFromLeft(92));
+        controllerTarget.setBounds(actions.removeFromLeft(120));
         actions.removeFromLeft(6);
         learnController.setBounds(actions.removeFromLeft(112));
         actions.removeFromLeft(6);
@@ -1244,23 +1246,79 @@ private:
         if (onLaunched) onLaunched(started);
     }
 
-    void setLearning(int action) {
-        learningAction = action;
-        learnController.setButtonText(action >= 0 ? "Cancel learn" : "Learn CC");
-        learnController.setToggleState(action >= 0, juce::dontSendNotification);
+    void setLearning(int target) {
+        learningTarget = target;
+        learnController.setButtonText(target >= 0 ? "Cancel learn" : "Learn CC");
+        learnController.setToggleState(target >= 0, juce::dontSendNotification);
+    }
+
+    // The mapping chooser (P0 WS-3): scenes 1 to 4, Stop all, Play and Stop, then one submenu per track with its
+    // volume, pan, mute, solo and a send per return. Rebuilt when tracks or returns change.
+public:
+    // The chooser item of track `track`'s volume (0), pan, mute, solo, then a send per return (4 on).
+    static constexpr int trackTargetId(int track, int item) noexcept { return trackTargetBase + track * trackTargetStride + item; }
+private:
+    static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7, trackTargetBase = 100, trackTargetStride = 16;
+    void refreshControllerTargets() {
+        const auto& d = controller.document();
+        juce::String signature(d.trackCount());
+        for (const auto& t : d.tracks) signature << "|" << t.name;
+        for (int r = 0; r < maxReturns; ++r) signature << "|" << (d.returns[static_cast<std::size_t>(r)].used ? d.returns[static_cast<std::size_t>(r)].name : juce::String("-"));
+        if (signature == controllerTargetSignature) return;
+        controllerTargetSignature = signature;
+        const int selected = controllerTarget.getSelectedId();
+        controllerTarget.clear(juce::dontSendNotification);
+        for (int i = 0; i < MidiControllerMappings::sceneCount; ++i) controllerTarget.addItem("Scene " + juce::String(i + 1), i + 1);
+        controllerTarget.addItem("Stop all", stopAllTargetId);
+        controllerTarget.addItem("Play", playTargetId);
+        controllerTarget.addItem("Stop", stopTargetId);
+        for (int t = 0; t < d.trackCount() && t < maxSessionTracks; ++t) {
+            juce::PopupMenu menu;
+            const int base = trackTargetBase + t * trackTargetStride;
+            menu.addItem(base, "Volume"); menu.addItem(base + 1, "Pan"); menu.addItem(base + 2, "Mute"); menu.addItem(base + 3, "Solo");
+            for (int r = 0; r < maxReturns; ++r)
+                if (d.returns[static_cast<std::size_t>(r)].used) menu.addItem(base + 4 + r, "Send " + d.returns[static_cast<std::size_t>(r)].name);
+            const auto& name = d.tracks[static_cast<std::size_t>(t)].name;
+            controllerTarget.getRootMenu()->addSubMenu(name.isNotEmpty() ? name : "Track " + juce::String(t + 1), menu);
+        }
+        // A choice whose track or return has gone falls back to Scene 1.
+        controllerTarget.setSelectedId(targetCommand(selected) ? selected : 1, juce::dontSendNotification);
+    }
+    // The command that maps the chooser item `id` (without its channel and CC), or none for an item no longer there.
+    std::optional<command::MapController> targetCommand(int id) const {
+        using controller_map::Kind;
+        const auto& d = controller.document();
+        if (id >= 1 && id <= MidiControllerMappings::sceneCount) return id - 1 < d.sceneCount() ? std::optional(command::MapController{Kind::scene, -1, id - 1}) : std::nullopt;
+        if (id == stopAllTargetId) return command::MapController{Kind::stopAll};
+        if (id == playTargetId) return command::MapController{Kind::play};
+        if (id == stopTargetId) return command::MapController{Kind::stop};
+        const int track = (id - trackTargetBase) / trackTargetStride, item = (id - trackTargetBase) % trackTargetStride;
+        if (id < trackTargetBase || track >= d.trackCount()) return std::nullopt;
+        if (item < 4) return command::MapController{item == 0 ? Kind::trackVolume : item == 1 ? Kind::trackPan : item == 2 ? Kind::trackMute : Kind::trackSolo, track, -1};
+        const int send = item - 4;
+        if (send >= maxReturns || !d.returns[static_cast<std::size_t>(send)].used) return std::nullopt;
+        return command::MapController{Kind::send, track, send};
+    }
+    // The mapping of the chosen target, if a CC is mapped to it.
+    const controller_map::Mapping* selectedMapping() const {
+        const auto command = targetCommand(controllerTarget.getSelectedId());
+        if (!command) return nullptr;
+        const auto& d = controller.document();
+        controller_map::Target target{command->target, 0, command->slot};
+        if (controller_map::needsTrack(command->target)) target.track = d.trackId(TrackRole::session, command->track).value;
+        return controller_map::mappingFor(d.controllerMappings, target);
     }
 
     void updateControllerMappingLabel() {
-        const int action = controllerTarget.getSelectedId() - 1;
-        clearController.setEnabled(learningAction >= 0 || engine.controllerMappings.mappingFor(action) >= 0);
-        if (learningAction == action) {
+        const auto* mapping = selectedMapping();
+        clearController.setEnabled(learningTarget < 0 && mapping != nullptr);
+        if (learningTarget >= 0) {
             controllerMappingLabel.setText(juce::String(juce::CharPointer_UTF8("Move a MIDI CC control\xe2\x80\xa6")),
                                            juce::dontSendNotification);
             return;
         }
-        const int code = engine.controllerMappings.mappingFor(action);
-        if (code < 0) controllerMappingLabel.setText("Unmapped", juce::dontSendNotification);
-        else controllerMappingLabel.setText("CC " + juce::String(code % 128) + "  |  Ch " + juce::String(code / 128 + 1),
+        if (mapping == nullptr) controllerMappingLabel.setText("Unmapped", juce::dontSendNotification);
+        else controllerMappingLabel.setText("CC " + juce::String(mapping->controller) + "  |  Ch " + juce::String(mapping->channel + 1),
                                             juce::dontSendNotification);
     }
 
@@ -1282,7 +1340,8 @@ private:
     RaisedGlyphButton stopClip;
     AudioClipWaveform audioWaveform;
     juce::Rectangle<int> gridBounds, mappingBounds, clipDetailBounds;
-    int learningAction{-1};
+    int learningTarget{-1};   // the chooser item being learned, or -1
+    juce::String controllerTargetSignature;
     int currentSceneWidth{minSceneWidth};
     bool forwardingWheel{};
 };

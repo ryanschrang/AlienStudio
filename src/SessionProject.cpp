@@ -84,7 +84,8 @@ bool SessionProjectData::valid() const noexcept {
         || selectedTrack < 0 || selectedTrack >= tracks
         || selectedScene < 0 || selectedScene >= scenes
         || bpm < 60 || bpm > 200 || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain) || !musicalScale.valid()
-        || !recording.valid() || !tuning.valid() || !exportSettings.valid())
+        || !recording.valid() || !tuning.valid() || !exportSettings.valid()
+        || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns))
         return false;
     if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty()) return false;
     for (const auto& pluginRack : plugins) if (!pluginRack.valid()) return false;
@@ -423,6 +424,18 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         settings->setProperty("dither", e.dither); settings->setProperty("sampleRate", e.sampleRate);
         if (e.normalize) settings->setProperty("normalize", true);   // format 64
         rootObject->setProperty("export", juce::var(settings));
+    }
+    if (!project.controllerMappings.empty()) {   // P0-03 (format 67)
+        juce::Array<juce::var> mappings;
+        for (const auto& m : project.controllerMappings) {
+            auto* o = new juce::DynamicObject();
+            o->setProperty("channel", m.channel); o->setProperty("controller", m.controller);
+            o->setProperty("target", juce::String(controller_map::kindName(m.target.kind)));
+            if (m.target.track != 0) o->setProperty("track", trackIdText(TrackId{m.target.track}));
+            if (m.target.slot >= 0) o->setProperty("slot", m.target.slot);
+            mappings.add(juce::var(o));
+        }
+        rootObject->setProperty("controllerMappings", juce::var(mappings));
     }
     rootObject->setProperty("synthPreset", project.synthPreset);
     if (!project.synthDrum.isDefault()) rootObject->setProperty("synthDrum", rack::detail::drumToVar(project.synthDrum));   // format 60
@@ -1137,6 +1150,30 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
         if (!e.valid()) { error = "The project export settings are out of range."; return false; }
         parsed.exportSettings = e;
+    }
+    if (rootObject->hasProperty("controllerMappings")) {   // P0-03
+        if (static_cast<int>(version) < 67) { error = "MIDI controller mappings require format 67."; return false; }
+        const auto* list = rootObject->getProperty("controllerMappings").getArray();
+        if (list == nullptr || list->size() > static_cast<int>(controller_map::maxMappings)) { error = "Invalid MIDI controller mappings."; return false; }
+        for (const auto& item : *list) {
+            const auto* o = item.getDynamicObject();
+            const auto kind = o != nullptr && o->getProperty("target").isString() ? controller_map::kindNamed(o->getProperty("target").toString()) : std::nullopt;
+            if (!kind || !o->getProperty("channel").isInt() || !o->getProperty("controller").isInt()
+                || (o->hasProperty("slot") && !o->getProperty("slot").isInt()) || (o->hasProperty("track") && !o->getProperty("track").isString())) {
+                error = "Invalid MIDI controller mapping."; return false;
+            }
+            controller_map::Mapping m;
+            m.channel = static_cast<int>(o->getProperty("channel")); m.controller = static_cast<int>(o->getProperty("controller"));
+            m.target.kind = *kind;
+            if (o->hasProperty("slot")) m.target.slot = static_cast<int>(o->getProperty("slot"));
+            if (o->hasProperty("track")) {
+                const auto id = library::parseId<TrackKind>(o->getProperty("track").toString().toStdString());
+                if (!id) { error = "Invalid MIDI controller mapping track."; return false; }
+                m.target.track = id->value;
+            }
+            parsed.controllerMappings.push_back(m);
+        }
+        if (!controller_map::validTable(parsed.controllerMappings, maxSessionScenes, maxReturns)) { error = "The MIDI controller mappings are out of range."; return false; }
     }
     if (rootObject->hasProperty("tuning")) {   // MIDI-09
         if (static_cast<int>(version) < 54) { error = "Project tunings require format 54."; return false; }
