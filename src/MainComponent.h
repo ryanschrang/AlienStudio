@@ -27,6 +27,7 @@
 #include "TempoWarp.h"
 #include "StreamingTempoWarp.h"
 #include "WavExport.h"
+#include "ExportRange.h"
 #include "PluginHost.h"
 #include "ConvolutionImport.h"
 #include "PluginPanel.h"
@@ -1744,7 +1745,8 @@ private:
         if (projectBusy || controller.isBusy()) return;
         // P0-04: format, bit depth, dither and sample rate first, then where to save. The project keeps the choice
         // (SetExportSettings, one Undo step, saved with it), so the next export offers it again.
-        auto* window = new juce::AlertWindow("Export song", "Stereo. The song is rendered at the chosen rate. Dither adds low noise when reducing to 16 or 24 bits.",
+        auto* window = new juce::AlertWindow("Export song", "Stereo. The song is rendered at the chosen rate. Dither adds low noise when reducing to 16 or 24 bits. "
+                                             "Normalize raises or lowers the whole mix so its loudest true peak is -1 dBTP.",
                                              juce::MessageBoxIconType::NoIcon, this);
         juce::StringArray rates;
         for (const int rate : alien::ExportFileSettings::sampleRates) rates.add(alien::ExportFileSettings::rateName(rate));
@@ -1752,30 +1754,47 @@ private:
         window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
         window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
         window->addComboBox("rate", rates, "Sample rate");
+        window->addComboBox("normalize", {"No normalizing", "Normalize to -1 dBTP"}, "Normalize");
+        // P0-04 part 3: the range, in bars, starting from what was chosen (the whole song, the loop or a section).
+        const auto offeredBars = alien::export_range::barsOf(controller.timeline(), from, to);
+        window->addTextEditor("fromBar", juce::String(offeredBars.from), "From bar");
+        window->addTextEditor("toBar", juce::String(offeredBars.to), "To bar (included)");
         const auto last = controller.document().exportSettings;
         const auto& offered = alien::ExportFileSettings::sampleRates;
         window->getComboBoxComponent("format")->setSelectedItemIndex(static_cast<int>(last.format), juce::dontSendNotification);
         window->getComboBoxComponent("bits")->setSelectedItemIndex(last.bitDepth == 16 ? 0 : last.bitDepth == 24 ? 1 : 2, juce::dontSendNotification);
         window->getComboBoxComponent("dither")->setSelectedItemIndex(last.dither ? 0 : 1, juce::dontSendNotification);
+        window->getComboBoxComponent("normalize")->setSelectedItemIndex(last.normalize ? 1 : 0, juce::dontSendNotification);
         window->getComboBoxComponent("rate")->setSelectedItemIndex(static_cast<int>(std::find(offered.begin(), offered.end(), last.sampleRate) - offered.begin()),
                                                                      juce::dontSendNotification);
         window->addButton("Choose file...", 1, juce::KeyPress(juce::KeyPress::returnKey));
         window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<MainComponent> safe(this);
-        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, from, to](int result) {
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, from, to, offeredBars](int result) {
             if (safe == nullptr || result != 1) return;
+            // Bars left as offered keep the exact range chosen (a section need not start on a bar); others are converted.
+            auto start = from, end = to;
+            const alien::export_range::Bars chosenBars{window->getTextEditorContents("fromBar").trim().getIntValue(),
+                                                       window->getTextEditorContents("toBar").trim().getIntValue()};
+            if (!(chosenBars == offeredBars)) {
+                juce::String why;
+                const auto ticks = alien::export_range::ticksOf(safe->controller.timeline(), chosenBars.from, chosenBars.to, why);
+                if (!ticks) { safe->timelineView.setStatus(why); return; }
+                start = ticks->first; end = ticks->second;
+            }
             alien::ExportFileSettings settings;
             settings.format = static_cast<alien::ExportFormat>(std::clamp(window->getComboBoxComponent("format")->getSelectedItemIndex(), 0, 2));
             const int bits = window->getComboBoxComponent("bits")->getSelectedItemIndex();
             settings.bitDepth = bits == 0 ? 16 : bits == 2 ? 32 : 24;
             settings.dither = window->getComboBoxComponent("dither")->getSelectedItemIndex() == 0;
+            settings.normalize = window->getComboBoxComponent("normalize")->getSelectedItemIndex() == 1;
             const auto& rateChoices = alien::ExportFileSettings::sampleRates;
             settings.sampleRate = rateChoices[static_cast<std::size_t>(std::clamp(window->getComboBoxComponent("rate")->getSelectedItemIndex(), 0,
                                                                                    static_cast<int>(rateChoices.size()) - 1))];
             if (!settings.valid()) { safe->timelineView.setStatus("32-bit float is only available as WAV. Choose WAV, or 16 or 24 bits."); return; }
             if (!(settings == safe->controller.document().exportSettings))
                 alien::command::CommandEngine(safe->controller).execute(alien::command::SetExportSettings{settings});
-            safe->chooseExportFile(settings, from, to);
+            safe->chooseExportFile(settings, start, end);
         }), true);
     }
     void chooseExportFile(alien::ExportFileSettings settings, std::int64_t from, std::int64_t to) {

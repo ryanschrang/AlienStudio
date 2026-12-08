@@ -288,8 +288,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
 
     // Declare the folder before its writers so failure closes handles before cleanup.
     std::unique_ptr<StemExportFolder> folder;
-    std::unique_ptr<juce::TemporaryFile> temporary;
+    std::unique_ptr<juce::TemporaryFile> temporary, staging;   // staging: the float render a normalized export scales
     std::unique_ptr<juce::AudioFormatWriter> writer;
+    const bool normalizing = !capture && options.file.normalize;
     std::vector<std::unique_ptr<juce::AudioFormatWriter>> stemWriters;
     std::vector<int> stemBuses;
     if (options.stems) {
@@ -335,14 +336,17 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         if (!add(StemCapture::directBus,"Channel Rack - Master.wav")) { error="Cannot create rack stem."; return false; }
     } else {
         temporary=std::make_unique<juce::TemporaryFile>(target);
-        writer=freezing ? openExportWriter(temporary->getFile(),true) : openExportWriter(temporary->getFile(),options.file);
+        if (normalizing) {
+            staging=std::make_unique<juce::TemporaryFile>(target.withFileExtension(".wav"));
+            writer=openExportWriter(staging->getFile(),ExportFileSettings{ExportFormat::wav,32,false,options.file.sampleRate});
+        } else writer=freezing ? openExportWriter(temporary->getFile(),true) : openExportWriter(temporary->getFile(),options.file);
         if (!writer) { error=juce::String("Cannot create the ")+(freezing ? "WAV" : options.file.formatName())+" writer."; return false; }
     }
 
     const int block = std::clamp(options.blockFrames, 1, 512);
     juce::AudioBuffer<float> buffer(2,block);
     // The written copy of each block takes the dither; the master levels below measure the mix itself.
-    const bool dithering = !capture && options.file.dithered();
+    const bool dithering = !capture && !normalizing && options.file.dithered();   // a normalized export dithers when it scales
     juce::AudioBuffer<float> dithered(2, dithering ? block : 0);
     ExportDither dither(options.file.bitDepth);
     const auto latency = static_cast<std::int64_t>(engine->plugins->latencySamples()
@@ -362,7 +366,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const auto tailLimit = measureTail ? std::max(total, renderedSongEnd + static_cast<std::int64_t>(std::ceil(measuredTailSeconds * exportRate))) : total;
     const auto quietWindow = static_cast<std::int64_t>(std::ceil(exportQuietSeconds * exportRate));
     std::int64_t quietFor = 0, rendered = 0, written = 0;
-    const bool measureMaster = masterLevels && !capture;
+    const bool measureMaster = (masterLevels && !capture) || normalizing;
     bool finiteMaster = true;
     double peak = 0, squares = 0;
     std::array<TruePeak48k, 2> truePeak;   // four-times oversampling at any rate
@@ -448,6 +452,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             }
         }
     }
+    double gain = 1.0;   // what a normalized export scaled the render by
     if (options.stems) {
         for (auto& output : stemWriters) if (!output->flush()) { error="Stem flush failed."; return false; }
         stemWriters.clear();
@@ -464,6 +469,31 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             error="Cannot write stem notes."; return false;
         }
     } else {
+        if (normalizing) {   // P0-04 part 3: scale the float render so its true peak is the target, then write the chosen format
+            if (!writer->flush()) { error="Audio flush failed."; return false; }
+            writer.reset();
+            if (!finiteMaster) { error="The render is not valid audio, so it cannot be normalized."; return false; }
+            const double peakNow = std::max(truePeak[0].peak(), truePeak[1].peak());
+            if (peakNow > 1.0e-9) gain = std::pow(10.0, ExportFileSettings::normalizeTarget / 20.0) / peakNow;
+            std::unique_ptr<juce::AudioFormatReader> reader(juce::WavAudioFormat().createReaderFor(staging->getFile().createInputStream().release(), true));
+            writer = openExportWriter(temporary->getFile(), options.file);
+            if (!reader || !writer) { error=juce::String("Cannot create the ")+options.file.formatName()+" writer."; return false; }
+            constexpr int chunk = 4096;
+            juce::AudioBuffer<float> scaled(2, chunk);
+            ExportDither scaleDither(options.file.bitDepth);
+            written = 0;
+            for (std::int64_t at = 0; at < reader->lengthInSamples; at += chunk) {
+                if (cancelled.load()) { error="Export cancelled; existing file unchanged."; return false; }
+                const int n = static_cast<int>(std::min<std::int64_t>(chunk, reader->lengthInSamples - at));
+                if (!reader->read(&scaled, 0, n, at, true, true)) { error="Cannot read the render back to normalize it."; return false; }
+                scaled.applyGain(0, n, static_cast<float>(gain));
+                if (options.file.dithered())
+                    for (int i = 0; i < n; ++i) for (int c = 0; c < 2; ++c) scaled.setSample(c, i, scaled.getSample(c, i) + scaleDither.next());
+                if (!writer->writeFromAudioSampleBuffer(scaled, 0, n)) { error="Audio write failed (check available space)."; return false; }
+                written += n;
+            }
+            reader.reset();
+        }
         // FLAC and AIFF writers finish their file when destroyed and have no flush, so the finished file is read back instead.
         const bool wav = freezing || options.file.format == ExportFormat::wav;
         if(wav && !writer->flush()) { error="Audio flush failed.";return false; }
@@ -478,9 +508,13 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     if (options.stems ? !folder->publish() : !temporary->overwriteTargetFileWithTemporary()) {
         error=options.stems ? "Cannot publish stem folder; destination may already exist." : "Cannot replace the destination file.";return false;
     }
-    if (measureMaster && finiteMaster)
-        *masterLevels = MasterExportLevels{peak, std::sqrt(squares / (2.0 * static_cast<double>(std::max<std::int64_t>(1, rendered - latency)))),
-            std::max(truePeak[0].peak(), truePeak[1].peak()), loudness.lufs(), balance.levels()};
+    if (masterLevels && !capture && finiteMaster) {   // a normalized export reports the file it wrote (before dither)
+        const double scale = normalizing ? gain : 1.0;
+        auto lufs = loudness.lufs();
+        if (lufs && scale > 0) *lufs += 20.0 * std::log10(scale);
+        *masterLevels = MasterExportLevels{peak * scale, scale * std::sqrt(squares / (2.0 * static_cast<double>(std::max<std::int64_t>(1, rendered - latency)))),
+            scale * std::max(truePeak[0].peak(), truePeak[1].peak()), lufs, balance.levels()};
+    }
     error.clear();return true;
 }
 } // namespace alien

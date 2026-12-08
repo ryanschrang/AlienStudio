@@ -703,6 +703,19 @@ static void exportSettingsFormatTests() {
         if (edit == 5) e->removeProperty("sampleRate");
         require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error), "malformed export settings are refused");
     }
+    {   // P0-04 part 3 (format 64): normalize, written only when on, and refused in an older file.
+        require(!json.contains("normalize"), "normalize off writes nothing");
+        auto normalized = source; normalized.exportSettings.normalize = true;
+        const auto saved = alien::serializeSessionProject(normalized);
+        require(saved.contains("\"normalize\"") && alien::parseSessionProject(saved, parsed, error) && parsed.exportSettings.normalize
+                && parsed.exportSettings == normalized.exportSettings, "normalize round-trips");
+        auto older = juce::JSON::parse(saved); older.getDynamicObject()->setProperty("version", 63);
+        require(!alien::parseSessionProject(juce::JSON::toString(older), parsed, error), "a format 63 file cannot ask for normalizing");
+        auto bad = juce::JSON::parse(saved); bad.getDynamicObject()->getProperty("export").getDynamicObject()->setProperty("normalize", 1);
+        require(!alien::parseSessionProject(juce::JSON::toString(bad), parsed, error), "normalize is true or false");
+        auto plainOld = juce::JSON::parse(json); plainOld.getDynamicObject()->setProperty("version", 61);
+        require(alien::parseSessionProject(juce::JSON::toString(plainOld), parsed, error) && !parsed.exportSettings.normalize, "format 61 settings load without it");
+    }
     source.exportSettings.sampleRate = 32000;
     require(alien::serializeSessionProject(source).isEmpty(), "invalid export settings cannot be saved");
     std::cout << "PASS: export settings are saved" << std::endl;

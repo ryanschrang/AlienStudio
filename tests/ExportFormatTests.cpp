@@ -1,5 +1,6 @@
 // P0-04: a Song export's file format, bit depth and dither (WAV, FLAC or AIFF; 16, 24 or 32-bit float; TPDF dither).
 #include "WavExport.h"
+#include "ExportRange.h"
 #include "RackSounds.h"
 #include <cmath>
 #include <cstdlib>
@@ -37,6 +38,11 @@ static void settingsTests() {
     for (const auto format : {ExportFormat::wav, ExportFormat::flac, ExportFormat::aiff})
         check(ExportFileSettings::formatFromId(ExportFileSettings{format}.formatId()) == format, "format names round-trip");
     check(!ExportFileSettings::formatFromId("mp3") && !ExportFileSettings::formatFromId("WAV"), "unknown format names are refused");
+    {   // P0-04 part 3: normalize is off by default, a non-default choice, and said in the description.
+        ExportFileSettings normalized{ExportFormat::wav, 24, false}; normalized.normalize = true;
+        check(!plain.normalize && normalized.valid() && !normalized.isDefault() && normalized.describe() == "48 kHz, 24-bit WAV, normalized to -1 dBTP",
+              "normalize is an option, off by default");
+    }
     check(juce::String(ExportFileSettings{ExportFormat::flac, 16, false}.extension()) == ".flac"
           && juce::String(ExportFileSettings{ExportFormat::aiff, 16, false}.extension()) == ".aiff"
           && juce::String(plain.extension()) == ".wav", "each format has its file extension");
@@ -241,11 +247,74 @@ static void exportTests() {
               "32-bit float FLAC is refused with a message");
         check(!file.exists(), "a refused export writes no file");
     }
+    // P0-04 part 3: Normalize scales the whole render so its true peak is -1 dBTP, in any format, and reports what it wrote.
+    {
+        const double target = std::pow(10.0, -1.0 / 20.0);
+        const double gain = target / referenceLevels->truePeak;
+        std::cerr << "normalize: reference true peak " << referenceLevels->truePeak << ", gain " << gain << std::endl;
+        auto options = s.options; options.file = ExportFileSettings{ExportFormat::wav, 32, false}; options.file.normalize = true;
+        const auto file = tempFile("alien-export-normalized", ".wav");
+        std::optional<alien::MasterExportLevels> levels;
+        error.clear();
+        check(alien::exportArrangementWav(file, *s.project, *s.song, noDrums, never, error, nullptr, options, &levels), "a normalized export");
+        const auto got = readBack(file);
+        check(got.rate == 48000 && got.bits == 32 && got.floating && got.frames == reference.frames, "the normalized file has the chosen format and length");
+        float worst = 0;
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < static_cast<int>(got.frames); ++i)
+                worst = std::max(worst, std::abs(got.samples.getSample(ch, i) - static_cast<float>(gain) * reference.samples.getSample(ch, i)));
+        check(worst <= 4.0 * gain / 8388608.0 + 1e-6, "it is the default export scaled by one gain");
+        check(levels && std::abs(levels->truePeak - target) < 1e-6 && std::abs(levels->peak - gain * referenceLevels->peak) < 1e-6
+              && levels->integratedLufs && std::abs(*levels->integratedLufs - (*referenceLevels->integratedLufs + 20.0 * std::log10(gain))) < 1e-6,
+              "the reported levels are the normalized file's: true peak -1 dBTP");
+        check(got.samples.getMagnitude(0, 0, static_cast<int>(got.frames)) <= target + 1e-6
+              && got.samples.getMagnitude(1, 0, static_cast<int>(got.frames)) <= target + 1e-6, "no sample is above the target");
+        file.deleteFile();
+
+        auto flac = s.options; flac.file = ExportFileSettings{ExportFormat::flac, 16, true, 44100}; flac.file.normalize = true;
+        const auto flacFile = tempFile("alien-export-normalized", ".flac");
+        error.clear();
+        check(alien::exportArrangementWav(flacFile, *s.project, *s.song, noDrums, never, error, nullptr, flac, &levels), "a normalized, dithered 16-bit FLAC");
+        const auto small = readBack(flacFile);
+        const float loudest = std::max(small.samples.getMagnitude(0, 0, static_cast<int>(small.frames)), small.samples.getMagnitude(1, 0, static_cast<int>(small.frames)));
+        check(small.rate == 44100 && small.bits == 16 && small.frames == 3 * 88200, "it keeps its rate, depth and length");
+        check(loudest > target - 0.05 && loudest <= target + 3.0 / 32768.0, "and peaks at the target, dither aside");
+        check(small.samples.getMagnitude(0, 0, 88200 / 2) > 0 && small.samples.getMagnitude(0, 0, 88200 / 2) <= 2.0f / 32768.0f,
+              "its silent bar carries only the dither");
+        flacFile.deleteFile();
+
+        std::atomic<bool> cancel{true};
+        const auto cancelledFile = tempFile("alien-export-normalize-cancelled", ".wav");
+        error.clear();
+        check(!alien::exportArrangementWav(cancelledFile, *s.project, *s.song, noDrums, cancel, error, nullptr, options) && !cancelledFile.exists(),
+              "a cancelled normalized export writes nothing");
+    }
     referenceFile.deleteFile();
+}
+
+// P0-04 part 3: the export dialog's From bar / To bar follow meter changes and stay inside the song.
+static void rangeTests() {
+    namespace er = alien::export_range;
+    alien::timeline::Timeline t;
+    t.lengthBars = 6;
+    t.meterChanges = {{2, 3, 4}};   // bars 1-2 in 4/4 (3840 ticks), bars 3-6 in 3/4 (2880)
+    check(t.length() == 19200 && er::songBars(t) == 6, "a six-bar song with a meter change");
+    juce::String why;
+    check(er::ticksOf(t, 1, 6, why) == std::make_pair<std::int64_t, std::int64_t>(0, 19200), "bars 1 to 6 are the whole song");
+    check(er::ticksOf(t, 3, 4, why) == std::make_pair<std::int64_t, std::int64_t>(7680, 13440), "bars 3 to 4 are counted in 3/4");
+    check(er::ticksOf(t, 2, 2, why) == std::make_pair<std::int64_t, std::int64_t>(3840, 7680), "a single bar");
+    for (const auto& bad : {std::make_pair(0, 2), std::make_pair(4, 3), std::make_pair(1, 7)}) {
+        why.clear();
+        check(!er::ticksOf(t, bad.first, bad.second, why) && why.contains("1 to 6"), "bars outside the song, or out of order, are refused");
+    }
+    check(er::barsOf(t, 0, -1) == er::Bars{1, 6} && er::barsOf(t, 7680, 13440) == er::Bars{3, 4}
+          && er::barsOf(t, 7780, 13340) == er::Bars{3, 4} && er::barsOf(t, 0, 999999) == er::Bars{1, 6},
+          "a tick range is offered as the bars it covers");
 }
 
 int main() {
     settingsTests();
+    rangeTests();
     ditherTests();
     meterRateTests();
     exportTests();

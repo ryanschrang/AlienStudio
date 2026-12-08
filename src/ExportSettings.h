@@ -15,6 +15,10 @@ struct ExportFileSettings {
     int bitDepth{24};        // 16 or 24 bits; 32 is floating point and WAV only
     bool dither{false};      // TPDF dither of one step at the reduction to 16 or 24 bits; nothing at 32-bit float
     int sampleRate{48000};   // one of sampleRates; the Song is rendered at this rate, not resampled
+    // P0-04 part 3 (format 64): raise or lower the whole render so its true peak is normalizeTarget dBTP. The Song is
+    // rendered once to a 32-bit float file, then scaled (and dithered) into the chosen format; nothing is limited.
+    bool normalize{false};
+    static constexpr double normalizeTarget = -1.0;
     bool floatingPoint() const noexcept { return bitDepth == 32; }
     bool dithered() const noexcept { return dither && !floatingPoint(); }
     bool isDefault() const noexcept { return *this == ExportFileSettings{}; }
@@ -40,7 +44,7 @@ struct ExportFileSettings {
     // "44.1 kHz, 16-bit FLAC, dithered"
     juce::String describe() const {
         return rateName(sampleRate) + ", " + (floatingPoint() ? "32-bit float " : juce::String(bitDepth) + "-bit ") + formatName()
-            + (dithered() ? ", dithered" : "");
+            + (dithered() ? ", dithered" : "") + (normalize ? ", normalized to -1 dBTP" : "");
     }
     bool operator==(const ExportFileSettings&) const = default;
 };
