@@ -152,6 +152,7 @@ juce::var arguments(const Command& command) {
         } else { object->setProperty("track", r.track); object->setProperty("parameter", juce::String(automation_edit::parameterName(r.parameter))); }
         using Kind = automation_edit::Kind;
         if (edit->kind == Kind::setRead) object->setProperty("enabled", edit->enabled);
+        if (edit->kind == Kind::setMode) object->setProperty("mode", juce::String(automation::modeName(edit->mode)));
         if (edit->kind == Kind::movePoint) object->setProperty("from", static_cast<juce::int64>(edit->from));
         if (edit->kind == Kind::removePoint) object->setProperty("tick", static_cast<juce::int64>(edit->from));
         if (edit->kind == Kind::addPoint || edit->kind == Kind::movePoint) {
@@ -513,7 +514,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"position", "brightness", "ring", "stiffness", "pressure", "speed"},
         juce::StringArray{"format", "bitDepth", "dither", "sampleRate", "normalize"},
         juce::StringArray{"track", "device", "deviceName", "channel"},
-        juce::StringArray{"track", "clock", "programChange", "offsetMs"}
+        juce::StringArray{"track", "clock", "programChange", "offsetMs"},
+        juce::StringArray{"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "mode"}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -903,6 +905,14 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 198: {
             const int track = integer("track"); const bool clock = boolean("clock"), programChange = boolean("programChange");
             command = SetTrackMidiOutputOptions{track, clock, programChange, number("offsetMs")};
+            break;
+        }
+        case 199: {   // P0 WS-5: "mode" is read, write, latch or touch
+            const auto lane = automationLane(); const auto name = text("mode");
+            std::optional<automation::WriteMode> mode;
+            for (int m = 0; m <= 3; ++m) if (name == automation::modeName(static_cast<automation::WriteMode>(m))) mode = static_cast<automation::WriteMode>(m);
+            if (ok && !mode) { error = commandName + " needs \"mode\" to be read, write, latch or touch."; ok = false; }
+            command = SetAutomationMode{lane, mode.value_or(automation::WriteMode::read)};
             break;
         }
         case 173: {

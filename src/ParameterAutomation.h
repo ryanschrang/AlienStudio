@@ -56,8 +56,9 @@ struct ParameterLane {
     ParameterTarget target;
     bool enabled{true};
     std::vector<Point> points;
+    WriteMode mode{WriteMode::read};   // P0 WS-5
     bool operator==(const ParameterLane&) const = default;
-    bool valid(std::int64_t length) const noexcept { return target.valid() && normalized::validPoints(points, length); }
+    bool valid(std::int64_t length) const noexcept { return target.valid() && validMode(mode) && normalized::validPoints(points, length); }
     bool put(Point point) { return normalized::put(points, point); }
     float valueAt(double tick, float manual) const noexcept { return normalized::valueAt(points, enabled, tick, manual); }
 };
@@ -70,9 +71,10 @@ struct MacroLane {
     int macro{-1};           // 0 to 7
     bool enabled{true};
     std::vector<Point> points;
+    WriteMode mode{WriteMode::read};   // P0 WS-5
     bool operator==(const MacroLane&) const = default;
     bool valid(std::int64_t length) const noexcept {
-        return track != 0 && macro >= 0 && macro < macrosPerRack && normalized::validPoints(points, length);
+        return track != 0 && macro >= 0 && macro < macrosPerRack && validMode(mode) && normalized::validPoints(points, length);
     }
     bool put(Point point) { return normalized::put(points, point); }
     float valueAt(double tick, float manual) const noexcept { return normalized::valueAt(points, enabled, tick, manual); }

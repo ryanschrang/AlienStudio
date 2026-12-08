@@ -218,9 +218,10 @@ static void automationFormatTests() {
         {1, alien::automation::Parameter::sendC, true, {{0, 0.4f, alien::automation::Curve::hold}}},
         {1, alien::automation::Parameter::sendD, true, {{0, 0.5f}}},
         {3, alien::automation::Parameter::volume, true, {{0, 0.1f, alien::automation::Curve::exponential}, {960, 1.5f}}},   // format 63
-        {3, alien::automation::Parameter::pan, true, {{0, -1.0f, alien::automation::Curve::bezier, 0.0f, 1.0f}, {480, 1.0f, alien::automation::Curve::bezier}, {960, 0.0f}}}   // format 65
+        {3, alien::automation::Parameter::pan, true, {{0, -1.0f, alien::automation::Curve::bezier, 0.0f, 1.0f}, {480, 1.0f, alien::automation::Curve::bezier}, {960, 0.0f}}, alien::automation::WriteMode::touch}   // formats 65, 66
     };
-    source.timeline.parameterLanes.push_back({{42, "cutoff"}, true, {{0, 0.5f, alien::automation::Curve::bezier, 0.25f, 0.75f}, {960, 1.0f}}});
+    source.timeline.parameterLanes.push_back({{42, "cutoff"}, true, {{0, 0.5f, alien::automation::Curve::bezier, 0.25f, 0.75f}, {960, 1.0f}}, alien::automation::WriteMode::write});
+    source.timeline.parameterLanes.push_back({{43, "armed"}, true, {}, alien::automation::WriteMode::latch});   // armed with no points yet
     source.timeline.macroLanes.push_back({7, 2, true, {{0, 0.0f, alien::automation::Curve::exponential}, {960, 1.0f}}});
     const auto json = alien::serializeSessionProject(source);
     alien::SessionProjectData loaded; juce::String error;
@@ -254,6 +255,26 @@ static void automationFormatTests() {
         require(refusedWith(7, 0, juce::Array<juce::var>{0.5}), "a single handle is refused on load");
         require(refusedWith(7, 0, juce::var("0.5")), "text handles are refused on load");
         require(refusedWith(6, 0, juce::Array<juce::var>{0.0, 1.0}), "handles on an exponential point are refused on load");
+    }
+    {   // format 66: a lane's write mode is saved by name, only when it is not read, and an unknown one is refused.
+        const auto parsedJson = juce::JSON::parse(json);
+        auto* timelineObject = parsedJson.getDynamicObject()->getProperty("timeline").getDynamicObject();
+        auto lane = [&](const char* key, int index) { return timelineObject->getProperty(key).getArray()->getReference(index).getDynamicObject(); };
+        require(lane("automation", 7)->getProperty("mode") == juce::var("touch") && !lane("automation", 0)->hasProperty("mode")
+                && lane("parameterAutomation", 0)->getProperty("mode") == juce::var("write") && lane("parameterAutomation", 1)->getProperty("mode") == juce::var("latch"),
+                "only lanes that are not read write a mode");
+        require(loaded.timeline.automationLanes[7].mode == alien::automation::WriteMode::touch && loaded.timeline.automationLanes[0].mode == alien::automation::WriteMode::read
+                && loaded.timeline.parameterLanes[1].mode == alien::automation::WriteMode::latch && loaded.timeline.parameterLanes[1].points.empty(), "and load back");
+        for (const auto& bad : {juce::var("record"), juce::var("read"), juce::var(2)}) {
+            auto damaged = juce::JSON::parse(json);
+            damaged.getDynamicObject()->getProperty("timeline").getDynamicObject()->getProperty("automation").getArray()->getReference(0)
+                .getDynamicObject()->setProperty("mode", bad);
+            alien::SessionProjectData refused;
+            require(!alien::parseSessionProject(juce::JSON::toString(damaged), refused, error), "an unknown or unwritten lane mode is refused on load");
+        }
+        alien::SessionProjectData badMode = source;
+        badMode.timeline.automationLanes[0].mode = static_cast<alien::automation::WriteMode>(9);
+        require(!badMode.valid(), "a lane mode out of range is invalid");
     }
     const auto beforeDamage = loaded.timeline;
     auto badSend = juce::JSON::parse(json);

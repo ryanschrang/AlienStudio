@@ -21,6 +21,18 @@ bool readHandles(const juce::DynamicObject& object, automation::Point& point) {
     point.handle2 = static_cast<float>(static_cast<double>((*list)[1]));
     return true;
 }
+// Format 66 (P0 WS-5): a lane's write mode by name, written only when it is not read.
+void writeMode(juce::DynamicObject& object, automation::WriteMode mode) {
+    if (mode != automation::WriteMode::read) object.setProperty("mode", juce::String(automation::modeName(mode)));
+}
+bool readMode(const juce::DynamicObject& object, automation::WriteMode& mode) {
+    if (!object.hasProperty("mode")) return true;
+    const auto name = object.getProperty("mode");
+    if (!name.isString()) return false;
+    for (int m = 1; m <= 3; ++m)
+        if (name.toString() == automation::modeName(static_cast<automation::WriteMode>(m))) { mode = static_cast<automation::WriteMode>(m); return true; }
+    return false;   // "read" is never written, so it is not accepted either
+}
 } // namespace
 
 void SessionProjectData::resize(int tracks, int scenes) {
@@ -597,7 +609,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         for (const auto& lane : project.timeline.automationLanes) {
             auto value = juce::var(new juce::DynamicObject()); auto* object = value.getDynamicObject();
             object->setProperty("track", lane.track); object->setProperty("parameter", static_cast<int>(lane.parameter));
-            object->setProperty("enabled", lane.enabled);
+            object->setProperty("enabled", lane.enabled); writeMode(*object, lane.mode);
             juce::Array<juce::var> points;
             for (const auto& point : lane.points) {
                 auto p = juce::var(new juce::DynamicObject()); auto* o = p.getDynamicObject();
@@ -612,7 +624,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
             o->setProperty("instance", instanceIdString(lane.target.instance));
             o->setProperty("parameterId", juce::String::fromUTF8(lane.target.parameterId.c_str()));
-            o->setProperty("enabled", lane.enabled);
+            o->setProperty("enabled", lane.enabled); writeMode(*o, lane.mode);
             juce::Array<juce::var> points;
             for (const auto& point : lane.points) {
                 auto p = juce::var(new juce::DynamicObject()); auto* object = p.getDynamicObject();
@@ -629,7 +641,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
                 o->setProperty("track", trackIdText(TrackId{lane.track}));
                 o->setProperty("macro", lane.macro);
-                o->setProperty("enabled", lane.enabled);
+                o->setProperty("enabled", lane.enabled); writeMode(*o, lane.mode);
                 juce::Array<juce::var> points;
                 for (const auto& point : lane.points) {
                     auto p = juce::var(new juce::DynamicObject()); auto* object = p.getDynamicObject();
@@ -966,6 +978,7 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             lane.track = static_cast<int>(o->getProperty("track"));
             lane.parameter = static_cast<automation::Parameter>(static_cast<int>(o->getProperty("parameter")));
             lane.enabled = static_cast<bool>(o->getProperty("enabled"));
+            if (!readMode(*o, lane.mode)) { error = "Invalid automation lane mode."; return false; }
             const auto pointsValue = o->getProperty("points"); const auto* points = pointsValue.getArray();
             if (points == nullptr || points->size() > static_cast<int>(automation::maxPoints)) { error = "Invalid automation points."; return false; }
             for (const auto& p : *points) {
@@ -995,6 +1008,7 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             }
             lane.target.parameterId = o->getProperty("parameterId").toString().toStdString();
             lane.enabled = static_cast<bool>(o->getProperty("enabled"));
+            if (!readMode(*o, lane.mode)) { error = "Invalid automation lane mode."; return false; }
             const auto pointsValue = o->getProperty("points"); const auto* points = pointsValue.getArray();
             if (!points || points->size() > static_cast<int>(automation::maxPoints)) { error = "Invalid parameter automation points."; return false; }
             for (const auto& p : *points) {
@@ -1023,6 +1037,7 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             lane.track = id->value;
             lane.macro = static_cast<int>(o->getProperty("macro"));
             lane.enabled = static_cast<bool>(o->getProperty("enabled"));
+            if (!readMode(*o, lane.mode)) { error = "Invalid automation lane mode."; return false; }
             const auto pointsValue = o->getProperty("points"); const auto* points = pointsValue.getArray();
             if (!points || points->size() > static_cast<int>(automation::maxPoints)) { error = "Invalid macro automation points."; return false; }
             for (const auto& p : *points) {

@@ -37,6 +37,15 @@ inline double interpolate(double from, double to, double amount, Curve curve,
     }
     return from + (to - from) * amount;
 }
+// How a lane takes a recorded move (P0 WS-5, format 66): read plays it; write replaces what is there while the
+// transport plays; latch starts writing at the first touch and keeps the last value until stop; touch writes only
+// while the control is held and then returns to what was there. A document field, so it is saved and undone.
+enum class WriteMode : int { read = 0, write = 1, latch = 2, touch = 3 };
+inline constexpr bool validMode(WriteMode m) noexcept { return static_cast<int>(m) >= 0 && static_cast<int>(m) <= 3; }
+inline const char* modeName(WriteMode m) noexcept {
+    switch (m) { case WriteMode::read: return "read"; case WriteMode::write: return "write"; case WriteMode::latch: return "latch"; case WriteMode::touch: return "touch"; }
+    return "";
+}
 inline constexpr std::size_t maxPoints = 4096;
 struct Point {
     std::int64_t tick{};
@@ -59,9 +68,10 @@ struct Lane {
     Parameter parameter{Parameter::volume};
     bool enabled{true};
     std::vector<Point> points;
+    WriteMode mode{WriteMode::read};
     bool operator==(const Lane&) const = default;
     bool valid(int tracks, std::int64_t length) const noexcept {
-        if (track < 0 || track >= tracks || !validParameter(parameter)
+        if (track < 0 || track >= tracks || !validParameter(parameter) || !validMode(mode)
             || points.size() > maxPoints) return false;
         std::int64_t last = -1;
         for (const auto& p : points) {
