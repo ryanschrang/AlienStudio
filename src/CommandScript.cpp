@@ -2,7 +2,7 @@
 
 namespace alien::command {
 
-juce::var arguments(const CommandVariant& command) {
+juce::var arguments(const Command& command) {
     auto* object = new juce::DynamicObject();
     juce::var result(object);
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("bus", c->bus); return result; }

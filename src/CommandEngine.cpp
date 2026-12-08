@@ -40,7 +40,7 @@ bool tracksPlay(const TrackSettings& s, Waveform kind) {
 }
 }
 
-juce::String describe(const ProjectDocument& d, const CommandVariant& command) {
+juce::String describe(const ProjectDocument& d, const Command& command) {
     auto returnName = [&](int r) { return "\"" + d.returns[static_cast<std::size_t>(r)].name + "\""; };
     auto busName = [&](int b) { return "\"" + d.buses[static_cast<std::size_t>(b)].name + "\""; };
     if (const auto edit = clipNotesEdit(command)) {
@@ -466,7 +466,7 @@ juce::String describe(const ProjectDocument& d, const CommandVariant& command) {
     return "Colour " + detail::trackTitle(d, c.track) + " with colour " + juce::String(c.colour);
 }
 
-juce::String applyTo(ProjectDocument& d, const CommandVariant& command, const clipboard_clip::Clipboard* clipboard) {
+juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard) {
     if (const auto why = refusal(d, command, clipboard); why.isNotEmpty()) return why;
     if (const auto edit = returnEdit(command)) {
         if (const auto why = return_edit::apply(d, *edit); why.isNotEmpty()) return why;
@@ -565,7 +565,7 @@ juce::String applyTo(ProjectDocument& d, const CommandVariant& command, const cl
     return {};
 }
 
-juce::String refusal(const ProjectDocument& d, const CommandVariant& command, const clipboard_clip::Clipboard* clipboard) {
+juce::String refusal(const ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard) {
     if (const auto* c = std::get_if<LoadRackSample>(&command); c != nullptr && c->clip == nullptr) return "There is no decoded audio to load.";
     if (const auto* c = std::get_if<LoadRackMultisample>(&command)) {
         if (c->clips.size() != c->paths.size() || std::any_of(c->clips.begin(), c->clips.end(), [](const auto& clip) { return clip == nullptr || !clip->valid(); }))
@@ -919,7 +919,7 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
     return result;
 }
 
-bool CommandEngine::run(const CommandVariant& command, const clipboard_clip::Clipboard& clipboard) {
+bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard& clipboard) {
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) {
         // An unchanged output is a no-op, not a failure: the rest of a batch still runs.
         return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.output == c->bus || controller.setTrackOutput(c->track, c->bus);
