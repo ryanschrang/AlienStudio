@@ -19,7 +19,7 @@ struct ParameterTarget {
 namespace normalized {
 inline bool validPoint(const Point& p) noexcept {
     return std::isfinite(p.value) && p.value >= 0 && p.value <= 1
-        && (p.curve == Curve::linear || p.curve == Curve::hold);
+        && validCurve(p.curve);
 }
 inline bool validPoints(const std::vector<Point>& points, std::int64_t length) noexcept {
     if (length < 0 || points.size() > maxPoints) return false;
@@ -49,7 +49,7 @@ inline float valueAt(const std::vector<Point>& points, bool enabled, double tick
     const auto& left = *(right - 1);
     if (right == points.end() || left.curve == Curve::hold) return left.value;
     const auto f = (tick - static_cast<double>(left.tick)) / static_cast<double>(right->tick - left.tick);
-    return static_cast<float>(left.value + (right->value - left.value) * f);
+    return static_cast<float>(interpolate(left.value, right->value, f, left.curve));
 }
 } // namespace normalized
 struct ParameterLane {

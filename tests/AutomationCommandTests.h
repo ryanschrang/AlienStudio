@@ -45,6 +45,12 @@ static void automationCommandChecks() {
          "MoveAutomationPoint moves a point to its new tick and value");
     step(cmd::MoveAutomationPoint{volume, bar / 2, 2 * bar, 2.0f, au::Curve::linear}, "Move automation point",
          [&] { return points(volume) == std::vector<au::Point>{{2 * bar, 2.0f, au::Curve::linear}}; }, "a point moved onto another replaces it");
+    step(cmd::AddAutomationPoint{volume, bar, 0.0f, au::Curve::exponential}, "Add automation point",   // P0 WS-5
+         [&] { return points(volume) == std::vector<au::Point>{{bar, 0.0f, au::Curve::exponential}, {2 * bar, 2.0f, au::Curve::linear}}; },
+         "an exponential point is one Undo step like any other");
+    require(std::abs(song.automationLanes[0].valueAt(1.5 * bar, 1.0f) - 0.4f) < 1e-6f, "and the song plays it exponentially");
+    require(cmd::describe(c.document(), cmd::AddAutomationPoint{volume, bar, 0.0f, au::Curve::exponential}).contains("exponential"), "it says so");
+    step(cmd::RemoveAutomationPoint{volume, bar}, "Remove automation point", [&] { return points(volume).size() == 1; }, "and is removed like any other");
     step(cmd::SetAutomationRead{volume, false}, "Set automation read", [&] { return !song.automationLanes[0].enabled; }, "SetAutomationRead turns a lane off");
     step(cmd::SetAutomationRead{volume, true}, "Set automation read", [&] { return song.automationLanes[0].enabled; }, "and on");
     step(cmd::RemoveAutomationPoint{volume, 2 * bar}, "Remove automation point",
@@ -85,7 +91,7 @@ static void automationCommandChecks() {
         says(cmd::AddAutomationPoint{volume, 0, 2.5f, au::Curve::linear}, "from 0.0 to 2.0");
         says(cmd::AddAutomationPoint{pan, 0, -1.5f, au::Curve::linear}, "from -1.0 to 1.0");
         says(cmd::AddAutomationPoint{plugin, 0, 1.5f, au::Curve::linear}, "from 0 to 1");
-        says(cmd::AddAutomationPoint{volume, 0, 1.0f, static_cast<au::Curve>(5)}, "linear (0) or hold (1)");
+        says(cmd::AddAutomationPoint{volume, 0, 1.0f, static_cast<au::Curve>(5)}, "exponential (2)");
         says(cmd::MoveAutomationPoint{volume, 3 * bar, bar, 1.0f, au::Curve::linear}, "no automation point at tick");
         says(cmd::RemoveAutomationPoint{plugin, 0}, "no automation point at tick 0");
         require(alien::sameContent(before, c.document()) && historyOf(c) == history, "refusals change nothing");
@@ -128,7 +134,8 @@ static void automationCommandChecks() {
     juce::String error;
     const std::vector<cmd::Command> scripted{cmd::SetAutomationRead{volume, false}, cmd::SetAutomationRead{plugin, true},
                                              cmd::AddAutomationPoint{send, 960, 0.5f, au::Curve::hold}, cmd::AddAutomationPoint{plugin, 0, 0.25f, au::Curve::linear},
-                                             cmd::MoveAutomationPoint{volume, 960, 1920, 1.25f, au::Curve::linear}, cmd::RemoveAutomationPoint{plugin, 480}};
+                                             cmd::MoveAutomationPoint{volume, 960, 1920, 1.25f, au::Curve::linear}, cmd::RemoveAutomationPoint{plugin, 480},
+                                             cmd::AddAutomationPoint{volume, 480, 0.5f, au::Curve::exponential}};
     for (const auto& command : scripted) {
         error.clear();
         const auto parsed = cmd::parse(cmd::name(command), juce::JSON::parse(juce::JSON::toString(cmd::arguments(command))), error);
@@ -150,7 +157,12 @@ static void automationCommandChecks() {
     refuses("SetAutomationRead", R"({"track": 0, "parameter": "pan", "instance": "4", "parameterId": "x", "enabled": true})", "not both");
     refuses("SetAutomationRead", R"({"instance": "04", "parameterId": "x", "enabled": true})", "canonical decimal-string");
     refuses("SetAutomationRead", R"({"instance": 4, "parameterId": "x", "enabled": true})", "text \"instance\"");
-    refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 2})", "0 (linear) or 1 (hold)");
+    refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 3})", "2 (exponential)");
+    refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": -1})", "2 (exponential)");
+    {
+        const auto refused = commands.execute(cmd::AddAutomationPoint{volume, 0, 0.5f, static_cast<au::Curve>(7)});
+        require(!refused.ok && refused.error.contains("exponential (2)"), "a command with an unknown curve is refused");
+    }
     refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 1e300, "curve": 0})", "value");
     refuses("MoveAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 0})", "\"from\"");
     refuses("RemoveAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0})", "no \"value\" argument");

@@ -14,7 +14,15 @@ inline bool validParameter(Parameter p) noexcept { return static_cast<int>(p) >=
 inline int sendIndex(Parameter p) noexcept { return static_cast<int>(p) >= 2 && validParameter(p) ? static_cast<int>(p) - 2 : -1; }
 inline float minimum(Parameter p) noexcept { return p == Parameter::pan ? -1.0f : 0.0f; }
 inline float maximum(Parameter p) noexcept { return p == Parameter::volume ? 2.0f : 1.0f; }
-enum class Curve : int { linear = 0, hold = 1 };
+// How a point moves to the next. Exponential (P0 WS-5, format 63) starts slowly and speeds up, either way.
+enum class Curve : int { linear = 0, hold = 1, exponential = 2 };
+inline constexpr bool validCurve(Curve c) noexcept { return c == Curve::linear || c == Curve::hold || c == Curve::exponential; }
+// The value `amount` (0 to 1) of the way from `from` to `to` along `curve`. Allocation-free; hold stays at `from`.
+inline double interpolate(double from, double to, double amount, Curve curve) noexcept {
+    if (curve == Curve::hold) return from;
+    if (curve == Curve::exponential) amount = (std::exp2(4.0 * amount) - 1.0) / 15.0;   // 2^(4a): 0 at 0, 1 at 1
+    return from + (to - from) * amount;
+}
 inline constexpr std::size_t maxPoints = 4096;
 struct Point {
     std::int64_t tick{};
@@ -37,7 +45,7 @@ struct Lane {
         std::int64_t last = -1;
         for (const auto& p : points) {
             if (p.tick < 0 || p.tick > length || p.tick <= last || !validValue(parameter, p.value)
-                || (p.curve != Curve::linear && p.curve != Curve::hold)) return false;
+                || !validCurve(p.curve)) return false;
             last = p.tick;
         }
         return true;
@@ -52,12 +60,11 @@ struct Lane {
         const auto& left = *(right - 1);
         if (right == points.end() || left.curve == Curve::hold) return left.value;
         const double amount = (tick - static_cast<double>(left.tick)) / static_cast<double>(right->tick - left.tick);
-        return static_cast<float>(left.value + (right->value - left.value) * amount);
+        return static_cast<float>(interpolate(left.value, right->value, amount, left.curve));
     }
     // Message-thread editing only. A point at an existing tick replaces it.
     bool put(Point point) {
-        if (point.tick < 0 || !validValue(parameter, point.value)
-            || (point.curve != Curve::linear && point.curve != Curve::hold)) return false;
+        if (point.tick < 0 || !validValue(parameter, point.value) || !validCurve(point.curve)) return false;
         auto at = std::lower_bound(points.begin(), points.end(), point.tick,
             [](const Point& p, std::int64_t tick) { return p.tick < tick; });
         if (at != points.end() && at->tick == point.tick) {
