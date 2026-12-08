@@ -76,6 +76,29 @@ static void automationCommandChecks() {
         require(cmd::describe(c.document(), cmd::SetAutomationMode{volume, au::WriteMode::write}).contains("volume automation") &&
                 cmd::describe(c.document(), cmd::SetAutomationMode{volume, au::WriteMode::write}).endsWith("to write"), "it says which lane and mode");
     }
+    {
+        using alien::automation_edit::RecordedRange;
+        const auto take = std::make_shared<const RecordedRange>(RecordedRange{
+            bar, 2 * bar - 1, {{bar, 0.5f}, {bar + 240, 0.25f, au::Curve::hold}}});
+        const auto write = cmd::WriteAutomationLane{volume, take};
+        require(cmd::name(cmd::Command{write}) == "WriteAutomationLane", "the write command has a stable appended name");
+        step(write, "Write automation lane",
+             [&] { return points(volume) == std::vector<au::Point>{{bar, 0.5f}, {bar + 240, 0.25f, au::Curve::hold}, {2 * bar, 2.0f}}; },
+             "one prepared write inserts its points and preserves an adjacent point through Preview, Undo and Redo");
+        const auto history = historyOf(c);
+        const auto same = commands.execute(write);
+        require(same.ok && !same.changed && historyOf(c) == history, "repeating the same take leaves history unchanged");
+        const auto bad = std::make_shared<const RecordedRange>(RecordedRange{bar, 2 * bar, {{bar, 0.5f}, {bar, 0.25f}}});
+        require(!commands.execute(cmd::WriteAutomationLane{volume, bad}).ok && historyOf(c) == history,
+                "duplicate ticks refuse the entire write");
+        const auto invalidValue = std::make_shared<const RecordedRange>(RecordedRange{bar, bar, {{bar, 1.5f}}});
+        require(!commands.execute(cmd::WriteAutomationLane{plugin, invalidValue}).ok && points(plugin).empty(),
+                "an invalid normalized value leaves the plugin lane empty");
+        juce::String scriptError;
+        require(!cmd::parse("WriteAutomationLane", {}, scriptError) && scriptError.contains("prepared automation points"),
+                "scripts cannot fabricate a prepared take");
+        require(c.undo(), "restore the earlier automation fixture");
+    }
     step(cmd::SetAutomationRead{volume, false}, "Set automation read", [&] { return !song.automationLanes[0].enabled; }, "SetAutomationRead turns a lane off");
     step(cmd::SetAutomationRead{volume, true}, "Set automation read", [&] { return song.automationLanes[0].enabled; }, "and on");
     step(cmd::RemoveAutomationPoint{volume, 2 * bar}, "Remove automation point",

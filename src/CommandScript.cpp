@@ -437,6 +437,10 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         error = "LoadRackMultisample takes decoded audio, which cannot be written as arguments.";
         return std::nullopt;
     }
+    if (commandName == "WriteAutomationLane") {
+        error = "WriteAutomationLane takes prepared automation points, which cannot be written as arguments.";
+        return std::nullopt;
+    }
     if (commandName == "SetPluginPreset") {
         error = "SetPluginPreset takes prepared plugin state, which cannot be written as arguments.";
         return std::nullopt;
@@ -524,7 +528,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "device", "deviceName", "channel"},
         juce::StringArray{"track", "clock", "programChange", "offsetMs"},
         juce::StringArray{"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "mode"},
-        juce::StringArray{"target", "channel", "controller", "track", "slot"}, juce::StringArray{"channel", "controller"}
+        juce::StringArray{"target", "channel", "controller", "track", "slot"}, juce::StringArray{"channel", "controller"}, juce::StringArray{}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();

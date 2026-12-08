@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -36,7 +37,13 @@ inline std::uint64_t macroTrack(const ProjectDocument& d, const LaneRef& r) {
     return d.trackId(roleOf(r.stage), r.rack).value;
 }
 
-enum class Kind { setRead, addPoint, movePoint, removePoint, setMode };
+// A prepared take replaces the points in the inclusive tick range.
+struct RecordedRange {
+    std::int64_t fromTick{}, toTick{};
+    std::vector<automation::Point> points;
+};
+
+enum class Kind { setRead, addPoint, movePoint, removePoint, setMode, writeRange };
 struct Edit {
     Kind kind{Kind::setRead};
     LaneRef lane;
@@ -44,6 +51,7 @@ struct Edit {
     std::int64_t from{};       // movePoint, removePoint: the tick of the point it acts on
     automation::Point point;   // addPoint, movePoint: the point as it ends up
     automation::WriteMode mode{};   // setMode
+    std::shared_ptr<const RecordedRange> recorded;   // writeRange
 };
 
 inline constexpr std::array<const char*, automation::parametersPerTrack> parameterNames{
@@ -98,6 +106,14 @@ inline const automation::Point* pointAt(const ProjectDocument& d, const LaneRef&
     return nullptr;
 }
 
+inline auto recordedRange(const std::vector<automation::Point>& points, const RecordedRange& recording) {
+    const auto first = std::lower_bound(points.begin(), points.end(), recording.fromTick,
+        [](const auto& point, auto tick) { return point.tick < tick; });
+    const auto last = std::upper_bound(first, points.end(), recording.toTick,
+        [](auto tick, const auto& point) { return tick < point.tick; });
+    return std::pair{first, last};
+}
+
 // True when the edit would leave the document as it is. Only meaningful for an edit with valid arguments.
 inline bool changesNothing(const ProjectDocument& d, const Edit& e) {
     switch (e.kind) {
@@ -105,6 +121,12 @@ inline bool changesNothing(const ProjectDocument& d, const Edit& e) {
     case Kind::addPoint: { const auto* p = pointAt(d, e.lane, e.point.tick); return p != nullptr && *p == e.point; }
     case Kind::movePoint: { const auto* p = pointAt(d, e.lane, e.from); return p != nullptr && e.from == e.point.tick && *p == e.point; }
     case Kind::removePoint: break;
+    case Kind::writeRange: {
+        const auto* points = pointsOf(d, e.lane);
+        if (!points || !e.recorded) return false;
+        const auto [first, last] = recordedRange(*points, *e.recorded);
+        return std::equal(first, last, e.recorded->points.begin(), e.recorded->points.end());
+    }
     case Kind::setMode: return laneMode(d, e.lane) == e.mode;   // reading a lane that is not there yet makes none
     }
     return false;
@@ -138,6 +160,31 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxParameterLanes)) + " plugin automation lanes, the most it can hold.";
         if (!exists && e.mode != automation::WriteMode::read && e.lane.isMacro() && song.macroLanes.size() >= timeline::Timeline::maxMacroLanes)
             return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxMacroLanes)) + " macro automation lanes, the most it can hold.";
+        return {};
+    }
+    if (e.kind == Kind::writeRange) {
+        const auto* existing = pointsOf(d, e.lane);
+        if (!existing) return "That automation lane no longer exists.";
+        if (!e.recorded || e.recorded->points.empty()) return "There are no recorded automation points.";
+        const auto& recording = *e.recorded;
+        if (recording.fromTick < 0 || recording.toTick < recording.fromTick || recording.toTick > song.length())
+            return "The recorded automation range must be inside the song.";
+        const auto [first, last] = recordedRange(*existing, recording);
+        const auto retained = existing->size() - static_cast<std::size_t>(last - first);
+        if (recording.points.size() > automation::maxPoints - retained)
+            return "The recorded take would exceed the automation lane's point limit.";
+        const bool normalized = e.lane.isPlugin() || e.lane.isMacro();
+        auto previous = recording.fromTick - 1;
+        for (const auto& point : recording.points) {
+            if (point.tick <= previous || point.tick > recording.toTick)
+                return "Recorded automation points must be ordered and inside the take's range.";
+            if (!automation::validCurve(point.curve) || !automation::validShape(point))
+                return "The recorded automation contains an invalid curve.";
+            if (normalized ? !automation::normalized::validPoint(point)
+                           : !automation::validValue(e.lane.parameter, point.value))
+                return "A recorded value is outside the automation lane's range.";
+            previous = point.tick;
+        }
         return {};
     }
     if (e.kind == Kind::movePoint || e.kind == Kind::removePoint) {
@@ -183,6 +230,12 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
             break;
         case Kind::removePoint: std::erase_if(lane.points, [&](const automation::Point& p) { return p.tick == e.from; }); break;
         case Kind::setMode: lane.mode = e.mode; break;
+        case Kind::writeRange: {
+            const auto [first, last] = recordedRange(lane.points, *e.recorded);
+            const auto position = lane.points.erase(first, last);
+            lane.points.insert(position, e.recorded->points.begin(), e.recorded->points.end());
+            break;
+        }
         }
     };
     if (e.lane.isMacro()) {
