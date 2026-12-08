@@ -3,28 +3,34 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
 
 namespace alien {
 
-// P0 WS-5 part 4: records mixer and macro moves into the Song's automation lanes. Message thread only: it is called
-// from the main timer with where the Song is playing, reads each armed lane's control from the document (a fader,
-// a pan knob, a send or a rack macro, moved by the mouse or a mapped MIDI control alike), and commits what it heard
-// as WriteAutomationLane edits. The audio thread is told, through `writingMask` and `macrosWriting`, which lanes are
-// being written, so it plays the control instead of the lane while they are. A macro lane is followed by its rack's
-// track identity, so it keeps recording when its track moves. Plugin parameter lanes do not record yet.
+// P0 WS-5 part 4: records mixer, macro and plugin moves into the Song's automation lanes. Message thread only: it is
+// called from the main timer with where the Song is playing, reads each armed lane's control from the document (a
+// fader, a pan knob, a send or a rack macro, moved by the mouse or a mapped MIDI control alike) or, for a plugin
+// parameter's lane, from the plugin host (PluginTouches), and commits what it heard as WriteAutomationLane edits. The
+// audio thread is told, through `writingMask`, `macrosWriting` and `pluginsWriting`, which lanes are being written,
+// so it plays the control instead of the lane while they are. A macro lane is followed by its rack's track identity
+// and a plugin lane by its plugin's instance identity, so both keep recording when their track or device moves.
 //
 // - write: records from where the pass starts until the transport stops.
 // - latch: records from the first move until the transport stops, holding the last value.
 // - touch: records while the control moves, and lets go `releaseMs` after the last move.
-// A control counts as moving while its value keeps changing; there is no press or release from a mouse or a MIDI
-// fader to go by. When a pass ends the control is put back where it was when the pass began, in the same Undo step,
-// so writing automation never changes the track's static mix. A loop wrap ends a pass and starts the next one.
+// A mixer or macro control counts as moving while its value keeps changing; there is no press or release from a
+// mouse or a MIDI fader to go by. When such a pass ends the control is put back where it was when the pass began, in
+// the same Undo step, so writing automation never changes the track's static mix. A plugin parameter is touched while
+// the person holds it in the plugin's own window (its change gesture), and only what they set there counts as a move;
+// its value lives in the plugin, not the document, so it is not put back. A loop wrap ends a pass and starts the next.
 class AutomationWriter {
 public:
     static constexpr double releaseMs = 600.0;
+    // What the host knows of a loaded plugin's parameter; nothing when it is not loaded (its lane is not watched).
+    using PluginTouches = std::function<std::optional<automation::ParameterTouch>(const automation::ParameterTarget&)>;
 
     struct Transport {
         bool songPlaying{};       // the transport plays and the Song is the playing view
@@ -33,8 +39,13 @@ public:
 
     // Returns the number of passes committed (each lane's pass is one WriteAutomationLane; a call's passes are one
     // Undo step together).
-    int update(ProjectController& controller, Transport transport, double nowMs) {
+    int update(ProjectController& controller, Transport transport, double nowMs, const PluginTouches& plugins = {}) {
         const auto& d = controller.document();
+        touches.clear();
+        if (plugins)
+            for (const auto& lane : d.timeline.parameterLanes)
+                if (lane.mode != automation::WriteMode::read && lane.target.valid())
+                    if (auto touch = plugins(lane.target)) touches.emplace_back(lane.target, *touch);
         const bool playing = transport.songPlaying && transport.tick >= 0;
         const bool wrapped = playing && lastTick >= 0 && transport.tick < lastTick;
         std::vector<Pass> ended;
@@ -44,7 +55,11 @@ public:
             Watch w{key, mode};
             const float now = valueOf(d, key);
             if (auto* old = find(key); old != nullptr && old->mode == mode) { w = std::move(*old); }
-            else { if (old != nullptr) end(*old, true, ended); w.last = now; w.before = now; }
+            else {
+                if (old != nullptr) end(*old, true, ended);
+                w.last = now; w.before = now;
+                if (const auto* touch = touchOf(key)) w.moves = touch->moves;   // what was done before it was armed is not a move
+            }
             next.push_back(std::move(w));
         };
         for (const auto& lane : d.timeline.automationLanes) {
@@ -55,20 +70,35 @@ public:
         for (const auto& lane : d.timeline.macroLanes)
             if (lane.mode != automation::WriteMode::read && automation_edit::macroLaneOf(d, lane.track, lane.macro))
                 watch(Key{-1, {}, lane.track, lane.macro}, lane.mode);
+        for (const auto& lane : d.timeline.parameterLanes)
+            if (const Key key{-1, {}, 0, -1, lane.target}; lane.mode != automation::WriteMode::read && touchOf(key) != nullptr) watch(key, lane.mode);
         for (auto& w : watches)
             if (std::none_of(next.begin(), next.end(), [&](const Watch& n) { return n.key == w.key; }))
                 end(w, true, ended);
         watches = std::move(next);
 
         for (auto& w : watches) {
-            const float value = valueOf(d, w.key);
-            const bool moved = value != w.last;
+            float value{};
+            bool moved{};
+            if (const auto* touch = touchOf(w.key)) {
+                // A plugin's parameter: moved when the person set it inside a gesture, touched while they hold it.
+                // Once they have set it in this pass it is their value that is written (the lane may still have moved
+                // the parameter before the engine heard it was being written); before that, the parameter's own.
+                moved = touch->moves != w.moves;
+                w.moves = touch->moves;
+                if (moved) w.edited = true;
+                value = w.edited ? touch->edited : touch->current;
+                w.touched = touch->held;
+            } else {
+                value = valueOf(d, w.key);
+                moved = value != w.last;
+                if (moved) { w.touched = true; w.lastMoveMs = nowMs; }
+                else if (w.touched && nowMs - w.lastMoveMs >= releaseMs) w.touched = false;
+            }
             w.last = value;
-            if (moved) { w.touched = true; w.lastMoveMs = nowMs; }
-            else if (w.touched && nowMs - w.lastMoveMs >= releaseMs) w.touched = false;
             if (!playing) {
                 if (w.pass) end(w, true, ended);
-                w.passStarted = false; w.touched = false; w.before = value;
+                w.passStarted = false; w.touched = false; w.edited = false; w.before = value;
                 continue;
             }
             const auto mode = w.mode;
@@ -96,7 +126,7 @@ public:
     // The lanes of a track being written now: bit `parameter` set (volume 0, pan 1, sends from 2).
     std::uint32_t writingMask(int track) const noexcept {
         std::uint32_t mask = 0;
-        for (const auto& w : watches) if (!w.key.isMacro() && w.key.track == track && w.pass) mask |= 1u << static_cast<unsigned>(w.key.parameter);
+        for (const auto& w : watches) if (w.key.isTrack() && w.key.track == track && w.pass) mask |= 1u << static_cast<unsigned>(w.key.parameter);
         return mask;
     }
     // The macro lanes being written now: each rack's track identity with bit `macro` set for each of its lanes.
@@ -110,16 +140,26 @@ public:
         }
         return result;
     }
+    // The plugin parameter lanes being written now, by their plugin's instance identity and parameter ID.
+    std::vector<automation::ParameterTarget> pluginsWriting() const {
+        std::vector<automation::ParameterTarget> result;
+        for (const auto& w : watches) if (w.key.isPlugin() && w.pass) result.push_back(w.key.plugin);
+        return result;
+    }
     bool writing() const noexcept { return std::any_of(watches.begin(), watches.end(), [](const Watch& w) { return w.pass.has_value(); }); }
 
 private:
-    // A track lane (track, parameter) or a macro lane (its rack's track identity, macro 0 to 7).
+    // A track lane (track, parameter), a macro lane (its rack's track identity, macro 0 to 7) or a plugin parameter's
+    // lane (its plugin's instance identity and the parameter's ID).
     struct Key {
         int track{-1};
         automation::Parameter parameter{};
         std::uint64_t rack{};
         int macro{-1};
+        automation::ParameterTarget plugin{};
         bool isMacro() const noexcept { return macro >= 0; }
+        bool isPlugin() const noexcept { return plugin.instance != 0; }
+        bool isTrack() const noexcept { return !isMacro() && !isPlugin(); }
         bool operator==(const Key&) const = default;
     };
     struct Pass {
@@ -135,10 +175,13 @@ private:
         float last{}, before{};
         bool touched{}, passStarted{};
         double lastMoveMs{};
+        std::uint64_t moves{};   // a plugin lane: the host's count of the person's changes, as last seen
+        bool edited{};           // a plugin lane: the person has set the parameter in this pass
         std::optional<Pass> pass;
     };
 
     static void end(Watch& w, bool restoring, std::vector<Pass>& ended) {
+        w.edited = false;
         if (!w.pass) return;
         w.pass->restoring = restoring;
         ended.push_back(std::move(*w.pass));
@@ -148,12 +191,18 @@ private:
         for (auto& w : watches) if (w.key == key) return &w;
         return nullptr;
     }
+    const automation::ParameterTouch* touchOf(const Key& key) const {
+        if (!key.isPlugin()) return nullptr;
+        for (const auto& [target, touch] : touches) if (target == key.plugin) return &touch;
+        return nullptr;
+    }
     static float clampTo(const Key& key, float value) {
-        const float low = key.isMacro() ? 0.0f : automation::minimum(key.parameter);
-        const float high = key.isMacro() ? 1.0f : automation::maximum(key.parameter);
+        const float low = key.isTrack() ? automation::minimum(key.parameter) : 0.0f;
+        const float high = key.isTrack() ? automation::maximum(key.parameter) : 1.0f;
         return std::isfinite(value) ? std::clamp(value, low, high) : low;
     }
-    static float valueOf(const ProjectDocument& d, const Key& key) {
+    float valueOf(const ProjectDocument& d, const Key& key) const {
+        if (key.isPlugin()) { const auto* touch = touchOf(key); return touch != nullptr ? touch->current : 0.0f; }
         if (key.isMacro()) {
             const auto ref = automation_edit::macroLaneOf(d, key.rack, key.macro);
             const auto* rack = ref ? sidechain_edit::rackOf(d, ref->stage, ref->rack) : nullptr;
@@ -183,7 +232,8 @@ private:
             // The lane as the commands name it; a track lane past the last track, or a macro lane whose rack is
             // gone, is dropped.
             automation_edit::LaneRef lane;
-            if (pass.key.isMacro()) {
+            if (pass.key.isPlugin()) lane.plugin = pass.key.plugin;
+            else if (pass.key.isMacro()) {
                 const auto ref = automation_edit::macroLaneOf(d, pass.key.rack, pass.key.macro);
                 if (!ref) continue;
                 lane = *ref;
@@ -201,7 +251,7 @@ private:
             commands.push_back(command::WriteAutomationLane{lane, pass.from, pass.to,
                 std::make_shared<const std::vector<automation::Point>>(std::move(pass.points))});
             ++committed;
-            if (!pass.restoring || valueOf(d, pass.key) == pass.restore) continue;
+            if (pass.key.isPlugin() || !pass.restoring || valueOf(d, pass.key) == pass.restore) continue;
             if (pass.key.isMacro()) commands.push_back(command::SetRackMacro{lane.stage, lane.rack, lane.macro, pass.restore});
             else if (const int send = automation::sendIndex(pass.key.parameter); send >= 0) commands.push_back(command::SetTrackSend{pass.key.track, send, pass.restore});
             else if (pass.key.parameter == automation::Parameter::pan) commands.push_back(command::SetTrackPan{pass.key.track, pass.restore});
@@ -212,11 +262,12 @@ private:
         if (!engine.batch(commands, "Record automation").ok) return 0;
         // Putting a control back is not a move.
         const auto& after = controller.document();
-        for (auto& w : watches) { w.last = valueOf(after, w.key); w.before = w.last; }
+        for (auto& w : watches) if (!w.key.isPlugin()) { w.last = valueOf(after, w.key); w.before = w.last; }
         return committed;
     }
 
     std::vector<Watch> watches;
+    std::vector<std::pair<automation::ParameterTarget, automation::ParameterTouch>> touches;   // this update's
     std::int64_t lastTick{-1};
 };
 

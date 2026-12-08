@@ -14,6 +14,17 @@ struct ParameterTarget {
             && parameterId.find('\0') == std::string::npos;
     }
 };
+// P0 WS-5: what the person is doing to a loaded plugin's parameter, as the host heard it, for recording its lane.
+// `current` is the parameter's value now (which a playing lane moves too); `edited` is the last value the person set
+// from the plugin's own window, `moves` counts those changes, and `held` is true while they hold the control (between
+// the plugin's change-gesture begin and end). Only changes made inside a gesture count, so the host's own settings,
+// a loaded preset and the lane's playback never do.
+struct ParameterTouch {
+    float current{};
+    float edited{};
+    std::uint64_t moves{};
+    bool held{};
+};
 // Lanes of normalized (0 to 1) values: a plugin parameter's and a rack macro's. No allocation except put(), no
 // locks, no calls into plugins or listeners.
 namespace normalized {

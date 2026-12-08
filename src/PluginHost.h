@@ -349,6 +349,30 @@ public:
         for (int i = 0; i < r.effectCount; ++i) read(r.effects[static_cast<std::size_t>(i)], i);
         return value;
     }
+    // P0 WS-5: what the person is doing to a loaded plugin's parameter, found by identity anywhere (a mixer rack's slot
+    // or a Channel Rack channel's instrument), for recording its lane; nothing when the plugin or parameter is not
+    // loaded. Message thread; the call into the plugin is contained.
+    std::optional<automation::ParameterTouch> parameterTouch(const automation::ParameterTarget& target) {
+        const auto found = findInstance(target.instance);
+        if (!found) return std::nullopt;
+        const auto id = juce::String(target.parameterId);
+        std::optional<automation::ParameterTouch> touch;
+        fault::Fault fault;
+        if (!fault::guarded([&] {
+            for (auto* p : found->slot->processor->getParameters())
+                if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p); hosted != nullptr && hosted->getParameterID() == id) {
+                    touch = automation::ParameterTouch{p->getValue()};
+                    break;
+                }
+        }, fault)) { runtime.markFaulted(*found->slot, found->rack, found->index, PluginPhase::query, fault); return std::nullopt; }
+        if (!touch) return std::nullopt;
+        if (const auto edit = edits.find({target.instance, target.parameterId}); edit != edits.end()) {
+            touch->edited = edit->second.edited;
+            touch->moves = edit->second.moves;
+            touch->held = edit->second.held;
+        }
+        return touch;
+    }
     // The places besides the tracks whose plugins the automation editor offers (T1-09), by rack number for
     // parameterChoices, with a name: the master, each return and group bus in use, and the Channel Rack.
     template <class Document>
@@ -753,6 +777,8 @@ private:
             for(auto& chain:rack.layerEffects) for(auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
         }
         for(auto& slot:runtime.rackChannels) if(slot.processor) slot.processor->removeListener(this);
+        // No gesture can end now: a control held while its plugin was unloaded is let go.
+        for (auto& edit:edits) edit.second.held=false;
     }
     void destroyLayerEffects(PluginRuntime::Rack& rack,int t) {
         for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
@@ -798,7 +824,50 @@ private:
         auto encoded=bytes.toBase64Encoding();
         if (encoded!=state.stateBase64) state.stateBase64=std::move(encoded);
     }
-    void audioProcessorParameterChanged(juce::AudioProcessor*,int,float) override { changed.store(true); }
+    void audioProcessorParameterChanged(juce::AudioProcessor* processor,int index,float value) override {
+        changed.store(true);
+        noteEdit(processor,index,&value,0);
+    }
+    void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor* processor,int index) override { noteEdit(processor,index,nullptr,1); }
+    void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor* processor,int index) override { noteEdit(processor,index,nullptr,-1); }
+    // P0 WS-5: a person's edit from a plugin's own window: a gesture beginning or ending, or a value set inside one.
+    // Only the message thread's are heard (a plugin's window runs there; a value a plugin reports while it processes
+    // arrives on the audio thread and is not a person's), and a value set outside a gesture is not counted.
+    void noteEdit(juce::AudioProcessor* processor,int index,const float* value,int gesture) {
+        if (!juce::MessageManager::existsAndIsCurrentThread()) return;
+        const auto found=findSlot(processor);
+        if (!found || found->slot->instanceId==0) return;
+        const auto& parameters=processor->getParameters();
+        if (index<0 || index>=parameters.size()) return;
+        auto* hosted=dynamic_cast<juce::HostedAudioProcessorParameter*>(parameters.getUnchecked(index));
+        if (hosted==nullptr) return;
+        const std::pair<std::uint64_t,std::string> key{found->slot->instanceId,hosted->getParameterID().toStdString()};
+        auto at=edits.find(key);
+        if (gesture>0) { if (at==edits.end()) at=edits.emplace(key,Edit{}).first; at->second.held=true; }
+        if (at==edits.end()) return;
+        if (gesture<0) at->second.held=false;
+        if (value!=nullptr && at->second.held) { at->second.edited=*value; ++at->second.moves; }
+    }
+    // A loaded slot by its instance identity: a Channel Rack channel's instrument or any mixer rack's slot.
+    std::optional<Found> findInstance(std::uint64_t instance) {
+        if (instance==0) return std::nullopt;
+        for (int c=0;c<PluginRuntime::maxRackChannels;++c)
+            if (auto& slot=runtime.rackChannels[static_cast<std::size_t>(c)]; slot.processor && !slot.faulted.get() && slot.instanceId==instance)
+                return Found{&slot,PluginRuntime::channelBase+c,-1};
+        for (int t=0;t<PluginRuntime::rackCount;++t) {
+            auto& rack=runtime.racks[static_cast<std::size_t>(t)];
+            const auto match=[&](PluginRuntime::Slot& slot) { return slot.processor && !slot.faulted.get() && slot.instanceId==instance; };
+            if (match(rack.instrument)) return Found{&rack.instrument,t,-1};
+            for (int l=0;l<rack.layerCount;++l) {
+                if (auto& layer=rack.layers[static_cast<std::size_t>(l)]; match(layer)) return Found{&layer,t,PluginRuntime::layerSlotBase+l};
+                for (int e=0;e<rack.layerEffectCount[static_cast<std::size_t>(l)];++e)
+                    if (auto& fx=rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)]; match(fx)) return Found{&fx,t,PluginRuntime::layerEffectSlot(l,e)};
+            }
+            for (int i=0;i<rack.effectCount;++i)
+                if (auto& fx=rack.effects[static_cast<std::size_t>(i)]; match(fx)) return Found{&fx,t,i};
+        }
+        return std::nullopt;
+    }
     void audioProcessorChanged(juce::AudioProcessor*,const juce::AudioProcessorListener::ChangeDetails& details) override {
         if (details.parameterInfoChanged || details.programChanged || details.nonParameterStateChanged) changed.store(true);
     }
@@ -811,6 +880,10 @@ private:
     std::vector<std::pair<juce::AudioProcessor*,std::unique_ptr<EditorWindow>>> editors;
     std::set<const juce::AudioProcessor*> brokenEditors;   // editors that crashed: never reopened this session
     std::map<std::pair<int,int>,juce::String> loadProblems;   // (rack, slot) -> why nothing is loaded there
+    // P0 WS-5: the person's edits from plugins' windows, by (instance, parameter ID). Kept across reloads, so a lane
+    // being recorded never sees its count of moves go back.
+    struct Edit { float edited{}; std::uint64_t moves{}; bool held{}; };
+    std::map<std::pair<std::uint64_t,std::string>,Edit> edits;
     std::uint32_t reportedDrops{0};
 };
 }
