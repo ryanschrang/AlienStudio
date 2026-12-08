@@ -2495,6 +2495,20 @@ static void sendAutomationEditorChecks() {
     require(editor->createComponentSnapshot(editor->getLocalBounds(), true, 1.0f).isValid(), "the editor draws a bezier segment");
     curve->setSelectedId(1, juce::sendNotificationSync);
     require(!bend1->isVisible() && !bend2->isVisible(), "and hides the handles again for another curve");
+    // P0 WS-5 part 4: the mode chooser arms the chosen track lane to record the mixer, one named Undo step.
+    auto* mode = childNamed<juce::ComboBox>(*editor, "Automation mode");
+    require(mode != nullptr && mode->getNumItems() == 4 && mode->getItemText(0) == "Off" && mode->getItemText(3) == "Touch"
+            && mode->getSelectedId() == 1 && mode->isEnabled(), "Off, Write, Latch and Touch are offered for a send lane, Off to start");
+    mode->setSelectedId(4, juce::sendNotificationSync);
+    require(rig->controller.timeline().automationLanes.back().mode == alien::automation::WriteMode::touch
+            && rig->controller.undoLabel() == "Set automation mode" && mode->getSelectedId() == 4, "choosing Touch arms the lane");
+    require(rig->controller.undo() && rig->controller.timeline().automationLanes.back().mode == alien::automation::WriteMode::read, "one Undo disarms it");
+    editor->refresh();
+    require(mode->getSelectedId() == 1, "the chooser follows Undo");
+    target->setSelectedId(TrackAutomationEditor::macroBase, juce::sendNotificationSync);
+    require(!mode->isEnabled(), "a macro lane cannot be armed yet");
+    target->setSelectedId(1, juce::sendNotificationSync);
+    require(mode->isEnabled(), "a volume lane can");
 }
 
 // A placement clip (T1-03 B2b): a Song region with notes of its own and no Session cell.

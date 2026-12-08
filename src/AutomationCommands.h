@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -36,7 +37,7 @@ inline std::uint64_t macroTrack(const ProjectDocument& d, const LaneRef& r) {
     return d.trackId(roleOf(r.stage), r.rack).value;
 }
 
-enum class Kind { setRead, addPoint, movePoint, removePoint, setMode };
+enum class Kind { setRead, addPoint, movePoint, removePoint, setMode, writeRange };
 struct Edit {
     Kind kind{Kind::setRead};
     LaneRef lane;
@@ -44,7 +45,12 @@ struct Edit {
     std::int64_t from{};       // movePoint, removePoint: the tick of the point it acts on
     automation::Point point;   // addPoint, movePoint: the point as it ends up
     automation::WriteMode mode{};   // setMode
+    // writeRange (P0 WS-5, recorded automation): the points from tick `from` to tick `to`, both included, become
+    // `written`, in tick order, each inside that range. What the lane held there is replaced; the rest is kept.
+    std::int64_t to{};
+    std::shared_ptr<const std::vector<automation::Point>> written;
 };
+inline std::size_t writtenCount(const Edit& e) noexcept { return e.written != nullptr ? e.written->size() : 0; }
 
 inline constexpr std::array<const char*, automation::parametersPerTrack> parameterNames{
     "volume", "pan", "sendA", "sendB", "sendC", "sendD", "sendE", "sendF", "sendG", "sendH"};
@@ -106,6 +112,13 @@ inline bool changesNothing(const ProjectDocument& d, const Edit& e) {
     case Kind::movePoint: { const auto* p = pointAt(d, e.lane, e.from); return p != nullptr && e.from == e.point.tick && *p == e.point; }
     case Kind::removePoint: break;
     case Kind::setMode: return laneMode(d, e.lane) == e.mode;   // reading a lane that is not there yet makes none
+    case Kind::writeRange: {
+        const auto* points = pointsOf(d, e.lane);
+        if (points == nullptr) return writtenCount(e) == 0;   // writing nothing where there is no lane makes none
+        std::vector<automation::Point> held;
+        for (const auto& p : *points) if (p.tick >= e.from && p.tick <= e.to) held.push_back(p);
+        return e.written != nullptr && held == *e.written;
+    }
     }
     return false;
 }
@@ -140,33 +153,60 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxMacroLanes)) + " macro automation lanes, the most it can hold.";
         return {};
     }
+    const bool normalized = e.lane.isPlugin() || e.lane.isMacro();
+    const auto valueRefusal = [&](float value) -> juce::String {
+        if (normalized ? std::isfinite(value) && value >= 0.0f && value <= 1.0f : automation::validValue(e.lane.parameter, value)) return {};
+        if (e.lane.isMacro()) return "A macro automation value must be from 0 to 1.";
+        if (e.lane.isPlugin()) return "A plugin automation value must be from 0 to 1.";
+        return "A " + juce::String(parameterName(e.lane.parameter)) + " automation value must be from "
+            + juce::String(automation::minimum(e.lane.parameter), 1) + " to " + juce::String(automation::maximum(e.lane.parameter), 1) + ".";
+    };
+    const auto shapeRefusal = [](const automation::Point& p) -> juce::String {
+        if (!automation::validCurve(p.curve)) return "An automation point's curve is linear (0), hold (1), exponential (2) or bezier (3).";
+        if (!automation::validShape(p)) return p.curve == automation::Curve::bezier ? "A bezier point's handles must each be from 0 to 1."
+                                                                                    : "Only a bezier point has handles.";
+        return {};
+    };
+    const auto laneRoomRefusal = [&]() -> juce::String {
+        if (!exists && e.lane.isPlugin() && song.parameterLanes.size() >= timeline::Timeline::maxParameterLanes)
+            return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxParameterLanes)) + " plugin automation lanes, the most it can hold.";
+        if (!exists && e.lane.isMacro() && song.macroLanes.size() >= timeline::Timeline::maxMacroLanes)
+            return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxMacroLanes)) + " macro automation lanes, the most it can hold.";
+        return {};
+    };
+    if (e.kind == Kind::writeRange) {
+        if (e.from < 0 || e.to < e.from || e.to > song.length()) return "Recorded automation must be inside the song.";
+        if (e.written == nullptr) return "Recorded automation needs its points.";
+        std::int64_t last = e.from - 1;
+        for (const auto& p : *e.written) {
+            if (p.tick < e.from || p.tick > e.to) return "Each recorded point must be inside the recorded range.";
+            if (p.tick <= last) return "Recorded points must be in tick order, one per tick.";
+            last = p.tick;
+            if (const auto why = shapeRefusal(p); why.isNotEmpty()) return why;
+            if (const auto why = valueRefusal(p.value); why.isNotEmpty()) return why;
+        }
+        std::size_t kept = 0;
+        if (const auto* points = pointsOf(d, e.lane))
+            for (const auto& p : *points) if (p.tick < e.from || p.tick > e.to) ++kept;
+        if (kept + e.written->size() > automation::maxPoints)
+            return "A lane holds at most " + juce::String(static_cast<int>(automation::maxPoints)) + " automation points.";
+        return laneRoomRefusal();
+    }
     if (e.kind == Kind::movePoint || e.kind == Kind::removePoint) {
         if (pointAt(d, e.lane, e.from) == nullptr) return "There is no automation point at tick " + juce::String(e.from) + " on that lane.";
         if (e.kind == Kind::removePoint) return {};
     }
     const auto& p = e.point;
     if (p.tick < 0 || p.tick > song.length()) return "An automation point must be inside the song.";
-    if (!automation::validCurve(p.curve)) return "An automation point's curve is linear (0), hold (1), exponential (2) or bezier (3).";
-    if (!automation::validShape(p)) return p.curve == automation::Curve::bezier ? "A bezier point's handles must each be from 0 to 1."
-                                                                                : "Only a bezier point has handles.";
-    const bool normalized = e.lane.isPlugin() || e.lane.isMacro();
-    if (normalized ? !(std::isfinite(p.value) && p.value >= 0.0f && p.value <= 1.0f) : !automation::validValue(e.lane.parameter, p.value)) {
-        if (e.lane.isMacro()) return "A macro automation value must be from 0 to 1.";
-        if (e.lane.isPlugin()) return "A plugin automation value must be from 0 to 1.";
-        return "A " + juce::String(parameterName(e.lane.parameter)) + " automation value must be from "
-            + juce::String(automation::minimum(e.lane.parameter), 1) + " to " + juce::String(automation::maximum(e.lane.parameter), 1) + ".";
-    }
+    if (const auto why = shapeRefusal(p); why.isNotEmpty()) return why;
+    if (const auto why = valueRefusal(p.value); why.isNotEmpty()) return why;
     // A point at a tick that already has one replaces it, so only a point at a new tick needs room.
     const auto* points = pointsOf(d, e.lane);
     const bool replaces = pointAt(d, e.lane, p.tick) != nullptr && !(e.kind == Kind::movePoint && p.tick == e.from);
     const std::size_t count = points != nullptr ? points->size() : 0;
     const std::size_t after = e.kind == Kind::movePoint ? count - (replaces ? 1 : 0) : count + (replaces ? 0 : 1);
     if (after > automation::maxPoints) return "A lane holds at most " + juce::String(static_cast<int>(automation::maxPoints)) + " automation points.";
-    if (!exists && e.lane.isPlugin() && song.parameterLanes.size() >= timeline::Timeline::maxParameterLanes)
-        return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxParameterLanes)) + " plugin automation lanes, the most it can hold.";
-    if (!exists && e.lane.isMacro() && song.macroLanes.size() >= timeline::Timeline::maxMacroLanes)
-        return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxMacroLanes)) + " macro automation lanes, the most it can hold.";
-    return {};
+    return laneRoomRefusal();
 }
 
 inline juce::String apply(ProjectDocument& d, const Edit& e) {
@@ -183,6 +223,10 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
             break;
         case Kind::removePoint: std::erase_if(lane.points, [&](const automation::Point& p) { return p.tick == e.from; }); break;
         case Kind::setMode: lane.mode = e.mode; break;
+        case Kind::writeRange:
+            std::erase_if(lane.points, [&](const automation::Point& p) { return p.tick >= e.from && p.tick <= e.to; });
+            for (const auto& p : *e.written) lane.put(p);
+            break;
         }
     };
     if (e.lane.isMacro()) {

@@ -3090,7 +3090,22 @@ public:
     explicit TrackAutomationEditor(ProjectController& owner) : controller(owner) {
         setName("Track automation");
         addAndMakeVisible(trackBox); addAndMakeVisible(parameterBox); addAndMakeVisible(curveBox);
-        addAndMakeVisible(enableButton); addAndMakeVisible(hint);
+        addAndMakeVisible(enableButton); addAndMakeVisible(modeBox); addAndMakeVisible(hint);
+        // P0 WS-5: how the lane records the mixer's moves while the Song plays. Off is the read mode: it plays only.
+        modeBox.setName("Automation mode");
+        modeBox.addItem("Off", 1); modeBox.addItem("Write", 2); modeBox.addItem("Latch", 3); modeBox.addItem("Touch", 4);
+        modeBox.setTooltip("Record this lane from the mixer while the Song plays: Write from play to stop, Latch from the first move to stop, Touch while the control moves");
+        modeBox.onChange = [this] {
+            const auto lane = laneRef();
+            const int id = modeBox.getSelectedId();
+            if (!lane || id < 1 || !armable()) return;
+            const auto mode = static_cast<automation::WriteMode>(id - 1);
+            juce::String why;
+            if (automation_edit::laneMode(controller.document(), *lane) != mode)
+                why = command::CommandEngine(controller).batch({command::SetAutomationMode{*lane, mode}}, "Set automation mode").error;
+            refresh();
+            tell(why);
+        };
         // P0 WS-5: a bezier point's two handles, shown while Bezier is chosen, in percent like the piano roll's Chance.
         for (auto* handle : {&handle1, &handle2}) {
             addChildComponent(*handle);
@@ -3151,6 +3166,9 @@ public:
         withLane(controller.timeline(), [&](const auto& lane) { found = true; enabled = lane.enabled; });
         enableButton.setToggleState(found && enabled, juce::dontSendNotification);
         enableButton.setEnabled(found && !controller.isBusy());
+        const auto lane = laneRef();
+        modeBox.setSelectedId(lane && armable() ? static_cast<int>(automation_edit::laneMode(d, *lane)) + 1 : 1, juce::dontSendNotification);
+        modeBox.setEnabled(lane.has_value() && armable() && !controller.isBusy());
         repaint();
     }
     void resized() override {
@@ -3164,7 +3182,9 @@ public:
             bar.removeFromLeft(36); handle1.setBounds(bar.removeFromLeft(110)); bar.removeFromLeft(6);
             bar.removeFromLeft(30); handle2.setBounds(bar.removeFromLeft(110)); bar.removeFromLeft(6);
         }
-        enableButton.setBounds(bar.removeFromLeft(60)); hint.setBounds(bar);
+        enableButton.setBounds(bar.removeFromLeft(60)); bar.removeFromLeft(6);
+        modeBox.setBounds(bar.removeFromLeft(80)); bar.removeFromLeft(6);
+        hint.setBounds(bar);
     }
     void paint(juce::Graphics& g) override {
         g.fillAll(ui::colours::raised);
@@ -3239,6 +3259,8 @@ private:
         return lane;
     }
     bool trackChosen() const { return trackBox.getSelectedId() < targetBase; }
+    // Only a track's volume, pan and send lanes record from the mixer so far (plugin and macro lanes follow).
+    bool armable() const { return trackChosen() && !normalized(); }
     int selectedTrack() const { return std::max(0, trackBox.getSelectedId() - 1); }
     // What pluginParameters is asked about: the track, or the chosen entry's rack number.
     int selectedRack() const { return trackChosen() ? selectedTrack() : trackBox.getSelectedId() - targetBase; }
@@ -3400,7 +3422,7 @@ private:
         tell(why);
     }
     ProjectController& controller;
-    juce::ComboBox trackBox, parameterBox, curveBox;
+    juce::ComboBox trackBox, parameterBox, curveBox, modeBox;
     juce::Slider handle1, handle2;
     juce::Label handle1Label, handle2Label;
     juce::TextButton enableButton;

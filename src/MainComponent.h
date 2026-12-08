@@ -15,6 +15,7 @@
 #include "TimelineView.h"
 #include "SessionView.h"
 #include "ControllerDispatcher.h"
+#include "AutomationWriter.h"
 #include "TopBar.h"
 #include "ApplicationToolbar.h"
 #include "DetachableView.h"
@@ -1547,6 +1548,12 @@ private:
         mixerPanel.tick();
         controllerDispatcher.sync(controller.document(), engine.controllerMappings);   // P0 WS-3
         controllerDispatcher.drain(engine.controllerEvents, controller);
+        // P0 WS-5: armed lanes record the mixer's moves while the Song plays; the engine plays the control meanwhile.
+        if (automationWriter.update(controller, {engine.playing.load() && engine.patternMode.load() == alien::songMode, engine.timelinePosition.load()},
+                                    juce::Time::getMillisecondCounterHiRes()) > 0)
+            timelineView.refresh();
+        for (std::size_t t = 0; t < ToneEngine::sessionTracks; ++t)
+            engine.automationWriting[t].store(automationWriter.writingMask(static_cast<int>(t)), std::memory_order_relaxed);
         sessionView.tick();
         timelineView.setPlayhead(engine.patternMode.load() == 2 && isPlaying ? engine.timelinePosition.load() : -1);
         if (timelineView.isShowing()) timelineView.timelineCanvas().updateInputMeters();
@@ -2997,6 +3004,7 @@ private:
     alien::PianoRollEditor pianoRoll;
     alien::SessionView sessionView{controller, engine};
     alien::ControllerDispatcher controllerDispatcher;   // P0 WS-3: mapped MIDI controls to edits
+    alien::AutomationWriter automationWriter;           // P0 WS-5: armed automation lanes record mixer moves
     alien::TrackMixerPanel mixerPanel{controller, engine.tracks, engine.returns, engine.masterControls, engine.buses, &engine.crossfadePosition};
 
     alien::DevicesView devicesView{engine.midi, engine.midiOutputs};
