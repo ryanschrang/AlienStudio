@@ -158,6 +158,10 @@ juce::var arguments(const Command& command) {
             object->setProperty("tick", static_cast<juce::int64>(edit->point.tick));
             object->setProperty("value", static_cast<double>(edit->point.value));
             object->setProperty("curve", static_cast<int>(edit->point.curve));
+            if (edit->point.curve == automation::Curve::bezier) {   // P0 WS-5: only a bezier point has handles
+                juce::Array<juce::var> handles{static_cast<double>(edit->point.handle1), static_cast<double>(edit->point.handle2)};
+                object->setProperty("handles", juce::var(handles));
+            }
         }
         return result;
     }
@@ -479,8 +483,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         {"clips", "tick"}, {"clips"}, {"clips", "ticks", "lanes"},
         {"start", "end", "name", "colour"}, {"section", "start", "end", "name", "colour"}, {"section"}, {"start", "end", "root", "quality"}, {"chord", "start", "end", "root", "quality"}, {"chord"}, {"bars"}, {"take", "start", "end"}, {"take"},
         {"clip", "markers"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
-        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick", "value", "curve"},
-        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "from", "tick", "value", "curve"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick"},
+        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick", "value", "curve", "handles"},
+        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "from", "tick", "value", "curve", "handles"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick"},
         {"row", "source", "start", "length"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{"channel", "bounds"}, juce::StringArray{"preset"}, juce::StringArray{"steps"}, juce::StringArray{"channel", "bounds", "firstKey"},
         juce::StringArray{"step", "on"}, juce::StringArray{"step", "pitch"}, juce::StringArray{"step", "velocity"},
         juce::StringArray{"track", "preset", "drumKit"}, juce::StringArray{},
@@ -608,8 +612,22 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     };
     auto curve = [&] {
         const int value = integer("curve");
-        if (ok && (value < 0 || value > 2)) { error = commandName + " needs \"curve\" to be 0 (linear), 1 (hold) or 2 (exponential)."; ok = false; }
+        if (ok && (value < 0 || value > 3)) { error = commandName + " needs \"curve\" to be 0 (linear), 1 (hold), 2 (exponential) or 3 (bezier)."; ok = false; }
         return static_cast<automation::Curve>(value);
+    };
+    // A bezier point's optional "handles": two numbers from 0 to 1 (a straight line when left out). Other curves take none.
+    auto handles = [&](automation::Curve chosen) {
+        std::pair<float, float> result{automation::defaultHandle1, automation::defaultHandle2};
+        if (!ok || object == nullptr || !object->hasProperty("handles")) return result;
+        if (chosen != automation::Curve::bezier) { error = commandName + " takes \"handles\" only with a bezier \"curve\" (3)."; ok = false; return result; }
+        const auto* list = object->getProperty("handles").getArray();
+        const auto number = [](const juce::var& v) { return v.isInt() || v.isInt64() || v.isDouble(); };
+        if (list == nullptr || list->size() != 2 || !number((*list)[0]) || !number((*list)[1])
+            || !automation::validHandle(static_cast<float>(static_cast<double>((*list)[0])))
+            || !automation::validHandle(static_cast<float>(static_cast<double>((*list)[1])))) {
+            error = commandName + " needs \"handles\" to be two numbers from 0 to 1."; ok = false; return result;
+        }
+        return std::pair{static_cast<float>(static_cast<double>((*list)[0])), static_cast<float>(static_cast<double>((*list)[1]))};
     };
     auto pointValue = [&] {
         const double value = number("value");
@@ -702,10 +720,10 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 125: { const auto id = marker("clip"); const int index = integer("marker"); command = MoveSongWarpMarker{id, index, wide("tick")}; break; }
         case 126: { const auto id = marker("clip"); command = RemoveSongWarpMarker{id, integer("marker")}; break; }
         case 127: { const auto lane = automationLane(); command = SetAutomationRead{lane, boolean("enabled")}; break; }
-        case 128: { const auto lane = automationLane(); const auto tick = wide("tick"); const auto value = pointValue(); command = AddAutomationPoint{lane, tick, value, curve()}; break; }
+        case 128: { const auto lane = automationLane(); const auto tick = wide("tick"); const auto value = pointValue(); const auto chosen = curve(); const auto [h1, h2] = handles(chosen); command = AddAutomationPoint{lane, tick, value, chosen, h1, h2}; break; }
         case 129: {
             const auto lane = automationLane(); const auto from = wide("from"), tick = wide("tick"); const auto value = pointValue();
-            command = MoveAutomationPoint{lane, from, tick, value, curve()}; break;
+            const auto chosen = curve(); const auto [h1, h2] = handles(chosen); command = MoveAutomationPoint{lane, from, tick, value, chosen, h1, h2}; break;
         }
         case 130: { const auto lane = automationLane(); command = RemoveAutomationPoint{lane, wide("tick")}; break; }
         case 135: case 138: {

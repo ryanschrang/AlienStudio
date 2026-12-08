@@ -24,8 +24,28 @@ int main() {
         for (int t = 0; t <= 100; ++t) { const float v = rising.valueAt(t, 1); check(v >= previous && v >= 0 && v <= 2, "exponential stays in range and never turns back"); previous = v; }
         Lane single{0, Parameter::pan, true, {{10, -0.5f, Curve::exponential}}};
         check(single.valueAt(0, 0) == -0.5f && single.valueAt(500, 0) == -0.5f, "a single exponential point holds its value");
-        check(!rising.put({50, 1.0f, static_cast<Curve>(3)}) && rising.points.size() == 2, "an unknown curve is refused");
-        auto bad = rising; bad.points[0].curve = static_cast<Curve>(3); check(!bad.valid(1, 100), "and refused on load");
+        check(!rising.put({50, 1.0f, static_cast<Curve>(4)}) && rising.points.size() == 2, "an unknown curve is refused");
+        auto bad = rising; bad.points[0].curve = static_cast<Curve>(4); check(!bad.valid(1, 100), "and refused on load");
+    }
+    {   // P0 WS-5: a bezier segment follows its two handles; the default handles are a straight line.
+        Lane straight{0, Parameter::volume, true, {{0, 0.0f, Curve::bezier}, {100, 2.0f}}};
+        check(straight.valid(1, 100), "a bezier point with default handles is valid");
+        for (int t = 0; t <= 100; t += 5) check(std::abs(straight.valueAt(t, 1) - 0.02f * t) < 1e-5f, "default handles are a straight line");
+        Lane s{0, Parameter::volume, true, {{0, 0.0f, Curve::bezier, 0.0f, 1.0f}, {100, 2.0f}}};
+        // B(t) = 3(1-t)t^2 + t^3 with handles 0 and 1: 0.15625 at a quarter, 0.5 halfway, 0.84375 at three quarters.
+        check(s.valueAt(0, 1) == 0.0f && s.valueAt(100, 1) == 2.0f && std::abs(s.valueAt(25, 1) - 0.3125f) < 1e-5f
+              && std::abs(s.valueAt(50, 1) - 1.0f) < 1e-5f && std::abs(s.valueAt(75, 1) - 1.6875f) < 1e-5f, "an S-curve at known samples");
+        Lane falling{0, Parameter::pan, true, {{0, 1.0f, Curve::bezier, 1.0f, 1.0f}, {100, -1.0f}}};
+        // handles 1, 1: B(t) = 3(1-t)t + t^3... = 1 - (1-t)^3, so halfway is 0.875 of the way down.
+        check(std::abs(falling.valueAt(50, 0) - (1.0f - 2.0f * 0.875f)) < 1e-5f && falling.valueAt(100, 0) == -1.0f, "a falling bezier");
+        float previous = 3;
+        for (int t = 0; t <= 100; ++t) { const float v = falling.valueAt(t, 0); check(v <= previous && v >= -1 && v <= 1, "a bezier with handles inside 0..1 stays in range"); previous = v; }
+        Lane single{0, Parameter::pan, true, {{10, -0.5f, Curve::bezier, 0.2f, 0.9f}}};
+        check(single.valueAt(0, 0) == -0.5f && single.valueAt(500, 0) == -0.5f, "a single bezier point holds its value");
+        check(!s.put({50, 1.0f, Curve::bezier, 1.5f, 0.5f}) && !s.put({50, 1.0f, Curve::bezier, 0.5f, std::numeric_limits<float>::quiet_NaN()})
+              && s.points.size() == 2, "handles outside 0..1 are refused");
+        check(!s.put({50, 1.0f, Curve::linear, 0.0f, 1.0f}) && s.points.size() == 2, "only a bezier point has handles");
+        auto bad = s; bad.points[0].handle2 = -0.1f; check(!bad.valid(1, 100), "and bad handles are refused on load");
     }
     check(!lane.put({50, std::numeric_limits<float>::quiet_NaN()}) && lane.points.size() == 2, "NaN rejected");
     check(!lane.put({-1, 1.0f}) && !lane.put({20, 3.0f}), "invalid time/value rejected");

@@ -2469,7 +2469,11 @@ static void sendAutomationEditorChecks() {
     require(rig->controller.undo() && rig->controller.timeline().automationLanes.back().points.back().value < 0.01f, "one Undo puts the dragged point back");
     // P0 WS-5: the interpolation list offers Exponential, a new point takes it, and the lane draws with it.
     auto* curve = childNamed<juce::ComboBox>(*editor, "Automation interpolation");
-    require(curve != nullptr && curve->getNumItems() == 3 && curve->getItemText(2) == "Exponential", "Linear, Hold and Exponential are offered");
+    require(curve != nullptr && curve->getNumItems() == 4 && curve->getItemText(2) == "Exponential" && curve->getItemText(3) == "Bezier",
+            "Linear, Hold, Exponential and Bezier are offered");
+    auto* bend1 = childNamed<juce::Slider>(*editor, "Bezier handle 1");
+    auto* bend2 = childNamed<juce::Slider>(*editor, "Bezier handle 2");
+    require(bend1 != nullptr && bend2 != nullptr && !bend1->isVisible() && !bend2->isVisible(), "the bezier handles are hidden until Bezier is chosen");
     curve->setSelectedId(3, juce::sendNotificationSync);
     const auto before = rig->controller.timeline().automationLanes.back().points.size();
     editor->mouseDown(mouse(*editor, {110, 100}));
@@ -2478,6 +2482,19 @@ static void sendAutomationEditorChecks() {
     require(curved.size() == before + 1 && curved.front().curve == alien::automation::Curve::exponential && curved[1].curve != alien::automation::Curve::exponential, "a point placed with Exponential chosen has that curve, and leads into the next");
     const auto image = editor->createComponentSnapshot(editor->getLocalBounds(), true, 1.0f);
     require(image.isValid(), "the editor draws a lane with an exponential point");
+    // P0 WS-5: with Bezier chosen the two handles show, and a new point takes the curve and their values.
+    curve->setSelectedId(4, juce::sendNotificationSync);
+    require(bend1->isVisible() && bend2->isVisible() && bend1->getValue() == 0 && bend2->getValue() == 100, "Bezier shows its handles, an S-curve to start");
+    bend1->setValue(25, juce::sendNotificationSync);
+    editor->mouseDown(mouse(*editor, {60, 120}));
+    editor->mouseUp(mouse(*editor, {60, 120}));
+    const auto& bent = rig->controller.timeline().automationLanes.back().points;
+    const auto placedBezier = std::find_if(bent.begin(), bent.end(), [](const alien::automation::Point& p) { return p.curve == alien::automation::Curve::bezier; });
+    require(placedBezier != bent.end() && placedBezier->handle1 == 0.25f && placedBezier->handle2 == 1.0f
+            && rig->controller.undoLabel() == "Edit automation point", "a point placed with Bezier chosen takes the handles, one Undo step");
+    require(editor->createComponentSnapshot(editor->getLocalBounds(), true, 1.0f).isValid(), "the editor draws a bezier segment");
+    curve->setSelectedId(1, juce::sendNotificationSync);
+    require(!bend1->isVisible() && !bend2->isVisible(), "and hides the handles again for another curve");
 }
 
 // A placement clip (T1-03 B2b): a Song region with notes of its own and no Session cell.

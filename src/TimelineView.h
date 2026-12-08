@@ -3065,10 +3065,24 @@ public:
         setName("Track automation");
         addAndMakeVisible(trackBox); addAndMakeVisible(parameterBox); addAndMakeVisible(curveBox);
         addAndMakeVisible(enableButton); addAndMakeVisible(hint);
+        // P0 WS-5: a bezier point's two handles, shown while Bezier is chosen, in percent like the piano roll's Chance.
+        for (auto* handle : {&handle1, &handle2}) {
+            addChildComponent(*handle);
+            handle->setSliderStyle(juce::Slider::LinearHorizontal);
+            handle->setTextBoxStyle(juce::Slider::TextBoxRight, false, 38, 24);
+            handle->setRange(0, 100, 1);
+        }
+        handle1.setName("Bezier handle 1"); handle2.setName("Bezier handle 2");
+        handle1.setTooltip("How far a new bezier point's curve has risen a third of the way to the next point, from 0 to 100 percent");
+        handle2.setTooltip("How far a new bezier point's curve has risen two thirds of the way to the next point, from 0 to 100 percent");
+        handle1.setValue(0, juce::dontSendNotification); handle2.setValue(100, juce::dontSendNotification);   // an S-curve
+        handle1Label.setText("Start", juce::dontSendNotification); handle2Label.setText("End", juce::dontSendNotification);
+        handle1Label.attachToComponent(&handle1, true); handle2Label.attachToComponent(&handle2, true);
         trackBox.setName("Automation track"); parameterBox.setName("Automation parameter");
         refreshParameters(); parameterBox.setSelectedId(1);
         curveBox.setName("Automation interpolation");
-        curveBox.addItem("Linear", 1); curveBox.addItem("Hold", 2); curveBox.addItem("Exponential", 3); curveBox.setSelectedId(1);
+        curveBox.addItem("Linear", 1); curveBox.addItem("Hold", 2); curveBox.addItem("Exponential", 3); curveBox.addItem("Bezier", 4); curveBox.setSelectedId(1);
+        curveBox.onChange = [this] { resized(); };
         enableButton.setButtonText("Read"); enableButton.setName("Automation read"); enableButton.setClickingTogglesState(true);
         enableButton.setTooltip("Enable playback of this automation lane");
         hint.setText(helpText, juce::dontSendNotification);
@@ -3118,6 +3132,12 @@ public:
         trackBox.setBounds(bar.removeFromLeft(110)); bar.removeFromLeft(6);
         parameterBox.setBounds(bar.removeFromLeft(normalized() ? 220 : 110)); bar.removeFromLeft(6);
         curveBox.setBounds(bar.removeFromLeft(95)); bar.removeFromLeft(6);
+        const bool bezier = curveBox.getSelectedId() == 4;
+        handle1.setVisible(bezier); handle2.setVisible(bezier);
+        if (bezier) {
+            bar.removeFromLeft(36); handle1.setBounds(bar.removeFromLeft(110)); bar.removeFromLeft(6);
+            bar.removeFromLeft(30); handle2.setBounds(bar.removeFromLeft(110)); bar.removeFromLeft(6);
+        }
         enableButton.setBounds(bar.removeFromLeft(60)); hint.setBounds(bar);
     }
     void paint(juce::Graphics& g) override {
@@ -3135,13 +3155,14 @@ public:
             for (std::size_t i = 0; i < lane.points.size(); ++i) {
                 const auto& p = lane.points[i]; const float x = xFor(p.tick), y = yFor(p.value);
                 if (i > 0 && lane.points[i - 1].curve == automation::Curve::hold) path.lineTo(x, yFor(lane.points[i - 1].value));
-                if (i > 0 && lane.points[i - 1].curve == automation::Curve::exponential) {   // drawn as the engine plays it
+                if (i > 0 && (lane.points[i - 1].curve == automation::Curve::exponential
+                              || lane.points[i - 1].curve == automation::Curve::bezier)) {   // drawn as the engine plays it
                     const auto& left = lane.points[i - 1];
                     const float x0 = xFor(left.tick);
                     for (int step = 1; step < 24; ++step) {
                         const double amount = step / 24.0;
                         path.lineTo(x0 + (x - x0) * static_cast<float>(amount),
-                                    yFor(static_cast<float>(automation::interpolate(left.value, p.value, amount, automation::Curve::exponential))));
+                                    yFor(static_cast<float>(automation::interpolate(left.value, p.value, amount, left.curve, left.handle1, left.handle2))));
                     }
                 }
                 path.lineTo(x, y);
@@ -3327,7 +3348,12 @@ private:
         const auto tick = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(fraction * length / timeline::ticksPerStep)) * timeline::ticksPerStep, 0, length);
         const float value = low() + (high() - low()) * std::clamp((a.getBottom() - position.y) / a.getHeight(), 0.0f, 1.0f);
         placed = {tick, value, curveBox.getSelectedId() == 2 ? automation::Curve::hold
-                             : curveBox.getSelectedId() == 3 ? automation::Curve::exponential : automation::Curve::linear};
+                             : curveBox.getSelectedId() == 3 ? automation::Curve::exponential
+                             : curveBox.getSelectedId() == 4 ? automation::Curve::bezier : automation::Curve::linear};
+        if (placed.curve == automation::Curve::bezier) {
+            placed.handle1 = static_cast<float>(handle1.getValue() / 100.0);
+            placed.handle2 = static_cast<float>(handle2.getValue() / 100.0);
+        }
         auto next = *base;
         withEditable(next, [&](auto& lane) {
             if (origin) std::erase_if(lane.points, [&](const automation::Point& p) { return p.tick == origin->tick; });
@@ -3340,8 +3366,8 @@ private:
         juce::String why;
         const auto lane = laneRef();
         if (base && preview && lane && controller.timeline() == *base) {
-            const auto change = origin ? command::Command{command::MoveAutomationPoint{*lane, origin->tick, placed.tick, placed.value, placed.curve}}
-                                       : command::Command{command::AddAutomationPoint{*lane, placed.tick, placed.value, placed.curve}};
+            const auto change = origin ? command::Command{command::MoveAutomationPoint{*lane, origin->tick, placed.tick, placed.value, placed.curve, placed.handle1, placed.handle2}}
+                                       : command::Command{command::AddAutomationPoint{*lane, placed.tick, placed.value, placed.curve, placed.handle1, placed.handle2}};
             why = command::CommandEngine(controller).batch({change}, "Edit automation point").error;
         }
         preview.reset(); base.reset(); origin.reset(); refresh();
@@ -3349,6 +3375,8 @@ private:
     }
     ProjectController& controller;
     juce::ComboBox trackBox, parameterBox, curveBox;
+    juce::Slider handle1, handle2;
+    juce::Label handle1Label, handle2Label;
     juce::TextButton enableButton;
     juce::Label hint;
     std::optional<timeline::Timeline> preview, base;

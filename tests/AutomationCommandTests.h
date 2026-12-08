@@ -51,6 +51,15 @@ static void automationCommandChecks() {
     require(std::abs(song.automationLanes[0].valueAt(1.5 * bar, 1.0f) - 0.4f) < 1e-6f, "and the song plays it exponentially");
     require(cmd::describe(c.document(), cmd::AddAutomationPoint{volume, bar, 0.0f, au::Curve::exponential}).contains("exponential"), "it says so");
     step(cmd::RemoveAutomationPoint{volume, bar}, "Remove automation point", [&] { return points(volume).size() == 1; }, "and is removed like any other");
+    step(cmd::AddAutomationPoint{volume, bar, 0.0f, au::Curve::bezier, 0.0f, 1.0f}, "Add automation point",   // P0 WS-5 bezier
+         [&] { return points(volume).front() == au::Point{bar, 0.0f, au::Curve::bezier, 0.0f, 1.0f}; }, "a bezier point keeps its handles, one Undo step");
+    require(std::abs(song.automationLanes[0].valueAt(1.5 * bar, 1.0f) - 1.0f) < 1e-6f, "and the song plays the S-curve");
+    require(cmd::describe(c.document(), cmd::AddAutomationPoint{volume, bar, 0.0f, au::Curve::bezier, 0.0f, 1.0f}).contains("bezier 0.00/1.00"), "it names its handles");
+    step(cmd::MoveAutomationPoint{volume, bar, bar, 0.5f, au::Curve::bezier, 0.5f, 0.5f}, "Move automation point",
+         [&] { return points(volume).front() == au::Point{bar, 0.5f, au::Curve::bezier, 0.5f, 0.5f}; }, "moving a bezier point can change its handles");
+    step(cmd::MoveAutomationPoint{volume, bar, bar, 0.5f, au::Curve::linear}, "Move automation point",
+         [&] { return points(volume).front() == au::Point{bar, 0.5f}; }, "and turning it linear drops them");
+    step(cmd::RemoveAutomationPoint{volume, bar}, "Remove automation point", [&] { return points(volume).size() == 1; }, "then it goes");
     step(cmd::SetAutomationRead{volume, false}, "Set automation read", [&] { return !song.automationLanes[0].enabled; }, "SetAutomationRead turns a lane off");
     step(cmd::SetAutomationRead{volume, true}, "Set automation read", [&] { return song.automationLanes[0].enabled; }, "and on");
     step(cmd::RemoveAutomationPoint{volume, 2 * bar}, "Remove automation point",
@@ -91,7 +100,9 @@ static void automationCommandChecks() {
         says(cmd::AddAutomationPoint{volume, 0, 2.5f, au::Curve::linear}, "from 0.0 to 2.0");
         says(cmd::AddAutomationPoint{pan, 0, -1.5f, au::Curve::linear}, "from -1.0 to 1.0");
         says(cmd::AddAutomationPoint{plugin, 0, 1.5f, au::Curve::linear}, "from 0 to 1");
-        says(cmd::AddAutomationPoint{volume, 0, 1.0f, static_cast<au::Curve>(5)}, "exponential (2)");
+        says(cmd::AddAutomationPoint{volume, 0, 1.0f, static_cast<au::Curve>(5)}, "bezier (3)");
+        says(cmd::AddAutomationPoint{volume, 0, 1.0f, au::Curve::bezier, 0.5f, 1.5f}, "handles must each be from 0 to 1");
+        says(cmd::AddAutomationPoint{volume, 0, 1.0f, au::Curve::linear, 0.0f, 1.0f}, "Only a bezier point has handles");
         says(cmd::MoveAutomationPoint{volume, 3 * bar, bar, 1.0f, au::Curve::linear}, "no automation point at tick");
         says(cmd::RemoveAutomationPoint{plugin, 0}, "no automation point at tick 0");
         require(alien::sameContent(before, c.document()) && historyOf(c) == history, "refusals change nothing");
@@ -135,7 +146,9 @@ static void automationCommandChecks() {
     const std::vector<cmd::Command> scripted{cmd::SetAutomationRead{volume, false}, cmd::SetAutomationRead{plugin, true},
                                              cmd::AddAutomationPoint{send, 960, 0.5f, au::Curve::hold}, cmd::AddAutomationPoint{plugin, 0, 0.25f, au::Curve::linear},
                                              cmd::MoveAutomationPoint{volume, 960, 1920, 1.25f, au::Curve::linear}, cmd::RemoveAutomationPoint{plugin, 480},
-                                             cmd::AddAutomationPoint{volume, 480, 0.5f, au::Curve::exponential}};
+                                             cmd::AddAutomationPoint{volume, 480, 0.5f, au::Curve::exponential},
+                                             cmd::AddAutomationPoint{volume, 720, 0.5f, au::Curve::bezier, 0.25f, 0.75f},
+                                             cmd::MoveAutomationPoint{plugin, 0, 240, 0.5f, au::Curve::bezier, 0.0f, 1.0f}};
     for (const auto& command : scripted) {
         error.clear();
         const auto parsed = cmd::parse(cmd::name(command), juce::JSON::parse(juce::JSON::toString(cmd::arguments(command))), error);
@@ -145,6 +158,9 @@ static void automationCommandChecks() {
     const auto parsedPlugin = cmd::parse("AddAutomationPoint", juce::JSON::parse(R"({"instance": "18446744073709551615", "parameterId": "mix", "tick": 0, "value": 1, "curve": 1})"), error);
     require(parsedPlugin && std::get<cmd::AddAutomationPoint>(*parsedPlugin).lane.plugin == au::ParameterTarget{18446744073709551615ull, "mix"}
             && std::get<cmd::AddAutomationPoint>(*parsedPlugin).curve == au::Curve::hold, "a plugin instance parses from its full 64-bit decimal string");
+    const auto parsedBezier = cmd::parse("AddAutomationPoint", juce::JSON::parse(R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 3})"), error);
+    require(parsedBezier && std::get<cmd::AddAutomationPoint>(*parsedBezier).handle1 == au::defaultHandle1
+            && std::get<cmd::AddAutomationPoint>(*parsedBezier).handle2 == au::defaultHandle2, "a bezier point without \"handles\" is a straight line");
     const auto parsedSend = cmd::parse("RemoveAutomationPoint", juce::JSON::parse(R"({"track": 0, "parameter": "sendC", "tick": 5})"), error);
     require(parsedSend && std::get<cmd::RemoveAutomationPoint>(*parsedSend).lane.parameter == au::Parameter::sendC, "a send lane parses by name");
     require(cmd::describe(c.document(), cmd::AddAutomationPoint{volume, 960, 0.5f, au::Curve::hold}).contains("volume automation"), "AddAutomationPoint describes its lane");
@@ -157,11 +173,14 @@ static void automationCommandChecks() {
     refuses("SetAutomationRead", R"({"track": 0, "parameter": "pan", "instance": "4", "parameterId": "x", "enabled": true})", "not both");
     refuses("SetAutomationRead", R"({"instance": "04", "parameterId": "x", "enabled": true})", "canonical decimal-string");
     refuses("SetAutomationRead", R"({"instance": 4, "parameterId": "x", "enabled": true})", "text \"instance\"");
-    refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 3})", "2 (exponential)");
-    refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": -1})", "2 (exponential)");
+    refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 4})", "3 (bezier)");
+    refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": -1})", "3 (bezier)");
+    refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 1, "handles": [0, 1]})", "only with a bezier");
+    refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 3, "handles": [0, 1.5]})", "two numbers from 0 to 1");
+    refuses("MoveAutomationPoint", R"({"track": 0, "parameter": "pan", "from": 0, "tick": 0, "value": 0, "curve": 3, "handles": [0.5]})", "two numbers from 0 to 1");
     {
         const auto refused = commands.execute(cmd::AddAutomationPoint{volume, 0, 0.5f, static_cast<au::Curve>(7)});
-        require(!refused.ok && refused.error.contains("exponential (2)"), "a command with an unknown curve is refused");
+        require(!refused.ok && refused.error.contains("bezier (3)"), "a command with an unknown curve is refused");
     }
     refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 1e300, "curve": 0})", "value");
     refuses("MoveAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 0})", "\"from\"");

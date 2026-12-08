@@ -217,20 +217,43 @@ static void automationFormatTests() {
         {1, alien::automation::Parameter::sendB, false, {{0, 0.3f}}},
         {1, alien::automation::Parameter::sendC, true, {{0, 0.4f, alien::automation::Curve::hold}}},
         {1, alien::automation::Parameter::sendD, true, {{0, 0.5f}}},
-        {3, alien::automation::Parameter::volume, true, {{0, 0.1f, alien::automation::Curve::exponential}, {960, 1.5f}}}   // format 63
+        {3, alien::automation::Parameter::volume, true, {{0, 0.1f, alien::automation::Curve::exponential}, {960, 1.5f}}},   // format 63
+        {3, alien::automation::Parameter::pan, true, {{0, -1.0f, alien::automation::Curve::bezier, 0.0f, 1.0f}, {480, 1.0f, alien::automation::Curve::bezier}, {960, 0.0f}}}   // format 65
     };
+    source.timeline.parameterLanes.push_back({{42, "cutoff"}, true, {{0, 0.5f, alien::automation::Curve::bezier, 0.25f, 0.75f}, {960, 1.0f}}});
     source.timeline.macroLanes.push_back({7, 2, true, {{0, 0.0f, alien::automation::Curve::exponential}, {960, 1.0f}}});
     const auto json = alien::serializeSessionProject(source);
     alien::SessionProjectData loaded; juce::String error;
     require(alien::parseSessionProject(json, loaded, error)
-        && loaded.timeline.automationLanes == source.timeline.automationLanes && loaded.timeline.macroLanes == source.timeline.macroLanes,
-        "automation lanes and curves round-trip, exponential ones too");
+        && loaded.timeline.automationLanes == source.timeline.automationLanes && loaded.timeline.macroLanes == source.timeline.macroLanes
+        && loaded.timeline.parameterLanes == source.timeline.parameterLanes,
+        "automation lanes and curves round-trip, exponential and bezier ones too");
     {
         auto unknown = juce::JSON::parse(json);
         unknown.getDynamicObject()->getProperty("timeline").getDynamicObject()->getProperty("automation").getArray()->getReference(6)
-            .getDynamicObject()->getProperty("points").getArray()->getReference(0).getDynamicObject()->setProperty("curve", 3);
+            .getDynamicObject()->getProperty("points").getArray()->getReference(0).getDynamicObject()->setProperty("curve", 4);
         alien::SessionProjectData refused;
         require(!alien::parseSessionProject(juce::JSON::toString(unknown), refused, error), "an unknown automation curve is refused on load");
+    }
+    {   // format 65: handles are written only for a bezier point, and bad or misplaced ones are refused on load.
+        const auto parsedJson = juce::JSON::parse(json);
+        auto* lanes = parsedJson.getDynamicObject()->getProperty("timeline").getDynamicObject()->getProperty("automation").getArray();
+        auto pointOf = [&](const juce::var& root, int lane, int point) {
+            return root.getDynamicObject()->getProperty("timeline").getDynamicObject()->getProperty("automation").getArray()->getReference(lane)
+                .getDynamicObject()->getProperty("points").getArray()->getReference(point).getDynamicObject();
+        };
+        require(lanes->size() == 8 && pointOf(parsedJson, 7, 0)->hasProperty("handles") && !pointOf(parsedJson, 7, 2)->hasProperty("handles")
+                && !pointOf(parsedJson, 6, 0)->hasProperty("handles"), "only bezier points write handles");
+        const auto refusedWith = [&](int lane, int point, const juce::var& handles) {
+            auto damaged = juce::JSON::parse(json);
+            pointOf(damaged, lane, point)->setProperty("handles", handles);
+            alien::SessionProjectData refused;
+            return !alien::parseSessionProject(juce::JSON::toString(damaged), refused, error);
+        };
+        require(refusedWith(7, 0, juce::Array<juce::var>{0.0, 1.5}), "a handle above 1 is refused on load");
+        require(refusedWith(7, 0, juce::Array<juce::var>{0.5}), "a single handle is refused on load");
+        require(refusedWith(7, 0, juce::var("0.5")), "text handles are refused on load");
+        require(refusedWith(6, 0, juce::Array<juce::var>{0.0, 1.0}), "handles on an exponential point are refused on load");
     }
     const auto beforeDamage = loaded.timeline;
     auto badSend = juce::JSON::parse(json);
