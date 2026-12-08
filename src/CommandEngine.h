@@ -323,8 +323,11 @@ struct RemoveSongWarpMarker { std::uint32_t clip{}; int marker{}; };
 // makes the lane, and removing its last point leaves the lane empty. A value is the parameter's own (linear gain
 // 0 to 2 for volume, -1 to 1 for pan, 0 to 1 for a send or a plugin parameter); curve 0 is linear, 1 is hold.
 struct SetAutomationRead { automation_edit::LaneRef lane; bool enabled{true}; };
-struct AddAutomationPoint { automation_edit::LaneRef lane; std::int64_t tick{}; float value{}; automation::Curve curve{}; };
-struct MoveAutomationPoint { automation_edit::LaneRef lane; std::int64_t from{}, tick{}; float value{}; automation::Curve curve{}; };
+// A bezier point (P0 WS-5) also carries its two handles; every other point leaves them at the defaults.
+struct AddAutomationPoint { automation_edit::LaneRef lane; std::int64_t tick{}; float value{}; automation::Curve curve{};
+                            float handle1{automation::defaultHandle1}, handle2{automation::defaultHandle2}; };
+struct MoveAutomationPoint { automation_edit::LaneRef lane; std::int64_t from{}, tick{}; float value{}; automation::Curve curve{};
+                             float handle1{automation::defaultHandle1}, handle2{automation::defaultHandle2}; };
 struct RemoveAutomationPoint { automation_edit::LaneRef lane; std::int64_t tick{}; };
 // Puts a Session cell (`row` is a track, `source` a scene) or a rack pattern (`row` is a rack lane row, from
 // timeline::rackRowBase) in the Song at `start`, over whatever is there. `length` 0 is the clip's own length.

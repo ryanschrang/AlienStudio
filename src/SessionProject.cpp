@@ -5,6 +5,24 @@
 
 namespace alien {
 
+namespace {
+// Format 65 (P0 WS-5): a bezier automation point's two handles, as "handles": [first, second]. Written only for a
+// bezier point; absent means the defaults, which is what every other point has (the lane checks refuse the rest).
+void writeHandles(juce::DynamicObject& object, const automation::Point& point) {
+    if (point.curve != automation::Curve::bezier) return;
+    object.setProperty("handles", juce::Array<juce::var>{static_cast<double>(point.handle1), static_cast<double>(point.handle2)});
+}
+bool readHandles(const juce::DynamicObject& object, automation::Point& point) {
+    if (!object.hasProperty("handles")) return true;
+    const auto* list = object.getProperty("handles").getArray();
+    const auto number = [](const juce::var& v) { return v.isInt() || v.isInt64() || v.isDouble(); };
+    if (list == nullptr || list->size() != 2 || !number((*list)[0]) || !number((*list)[1])) return false;
+    point.handle1 = static_cast<float>(static_cast<double>((*list)[0]));
+    point.handle2 = static_cast<float>(static_cast<double>((*list)[1]));
+    return true;
+}
+} // namespace
+
 void SessionProjectData::resize(int tracks, int scenes) {
     clips.assign(static_cast<std::size_t>(juce::jmax(0, scenes)),
                  std::vector<SessionProjectClip>(static_cast<std::size_t>(juce::jmax(0, tracks))));
@@ -584,7 +602,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             for (const auto& point : lane.points) {
                 auto p = juce::var(new juce::DynamicObject()); auto* o = p.getDynamicObject();
                 o->setProperty("tick", static_cast<int>(point.tick)); o->setProperty("value", point.value);
-                o->setProperty("curve", static_cast<int>(point.curve)); points.add(p);
+                o->setProperty("curve", static_cast<int>(point.curve)); writeHandles(*o, point); points.add(p);
             }
             object->setProperty("points", juce::var(points)); automationValues.add(value);
         }
@@ -599,7 +617,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             for (const auto& point : lane.points) {
                 auto p = juce::var(new juce::DynamicObject()); auto* object = p.getDynamicObject();
                 object->setProperty("tick", static_cast<int>(point.tick)); object->setProperty("value", point.value);
-                object->setProperty("curve", static_cast<int>(point.curve)); points.add(p);
+                object->setProperty("curve", static_cast<int>(point.curve)); writeHandles(*object, point); points.add(p);
             }
             o->setProperty("points", juce::var(points)); parameters.add(value);
         }
@@ -616,7 +634,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 for (const auto& point : lane.points) {
                     auto p = juce::var(new juce::DynamicObject()); auto* object = p.getDynamicObject();
                     object->setProperty("tick", static_cast<int>(point.tick)); object->setProperty("value", point.value);
-                    object->setProperty("curve", static_cast<int>(point.curve)); points.add(p);
+                    object->setProperty("curve", static_cast<int>(point.curve)); writeHandles(*object, point); points.add(p);
                 }
                 o->setProperty("points", juce::var(points)); macroLanes.add(value);
             }
@@ -959,6 +977,7 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
                 lane.points.push_back({static_cast<int>(point->getProperty("tick")),
                     static_cast<float>(static_cast<double>(point->getProperty("value"))),
                     static_cast<automation::Curve>(static_cast<int>(point->getProperty("curve")))});
+                if (!readHandles(*point, lane.points.back())) { error = "Invalid automation point handles."; return false; }
             }
             parsed.automationLanes.push_back(std::move(lane));
         }
@@ -987,6 +1006,7 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
                 lane.points.push_back({static_cast<int>(point->getProperty("tick")),
                     static_cast<float>(static_cast<double>(point->getProperty("value"))),
                     static_cast<automation::Curve>(static_cast<int>(point->getProperty("curve")))});
+                if (!readHandles(*point, lane.points.back())) { error = "Invalid automation point handles."; return false; }
             }
             parsed.parameterLanes.push_back(std::move(lane));
         }
@@ -1014,6 +1034,7 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
                 lane.points.push_back({static_cast<int>(point->getProperty("tick")),
                     static_cast<float>(static_cast<double>(point->getProperty("value"))),
                     static_cast<automation::Curve>(static_cast<int>(point->getProperty("curve")))});
+                if (!readHandles(*point, lane.points.back())) { error = "Invalid automation point handles."; return false; }
             }
             parsed.macroLanes.push_back(std::move(lane));
         }

@@ -127,7 +127,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             ? "the automation of plugin " + juce::String(static_cast<juce::uint64>(r.plugin.instance)) + "'s parameter \"" + juce::String::fromUTF8(r.plugin.parameterId.c_str()) + "\""
             : "the " + juce::String(automation_edit::parameterName(r.parameter)) + " automation of " + detail::trackTitle(d, r.track);
         const auto point = [](const automation::Point& p) {
-            return "tick " + juce::String(p.tick) + ", value " + juce::String(p.value, 3) + (p.curve == automation::Curve::hold ? ", held" : p.curve == automation::Curve::exponential ? ", exponential" : "");
+            return "tick " + juce::String(p.tick) + ", value " + juce::String(p.value, 3) + (p.curve == automation::Curve::hold ? ", held" : p.curve == automation::Curve::exponential ? ", exponential"
+                   : p.curve == automation::Curve::bezier ? ", bezier " + juce::String(p.handle1, 2) + "/" + juce::String(p.handle2, 2) : "");
         };
         switch (edit->kind) {
         case automation_edit::Kind::setRead: return juce::String(edit->enabled ? "Play " : "Stop playing ") + lane;
@@ -1231,8 +1232,8 @@ std::optional<automation_edit::Edit> automationEdit(const Command& command) {
     using Kind = automation_edit::Kind;
     automation_edit::Edit e;
     if (const auto* c = std::get_if<SetAutomationRead>(&command)) { e.kind = Kind::setRead; e.lane = c->lane; e.enabled = c->enabled; return e; }
-    if (const auto* c = std::get_if<AddAutomationPoint>(&command)) { e.kind = Kind::addPoint; e.lane = c->lane; e.point = {c->tick, c->value, c->curve}; return e; }
-    if (const auto* c = std::get_if<MoveAutomationPoint>(&command)) { e.kind = Kind::movePoint; e.lane = c->lane; e.from = c->from; e.point = {c->tick, c->value, c->curve}; return e; }
+    if (const auto* c = std::get_if<AddAutomationPoint>(&command)) { e.kind = Kind::addPoint; e.lane = c->lane; e.point = {c->tick, c->value, c->curve, c->handle1, c->handle2}; return e; }
+    if (const auto* c = std::get_if<MoveAutomationPoint>(&command)) { e.kind = Kind::movePoint; e.lane = c->lane; e.from = c->from; e.point = {c->tick, c->value, c->curve, c->handle1, c->handle2}; return e; }
     if (const auto* c = std::get_if<RemoveAutomationPoint>(&command)) { e.kind = Kind::removePoint; e.lane = c->lane; e.from = c->tick; return e; }
     return std::nullopt;
 }
