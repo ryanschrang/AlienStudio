@@ -15,6 +15,13 @@ int main() {
     check(!lane.put({50, 1.01f}) && !lane.put({50, -0.01f})
         && !lane.put({50, std::numeric_limits<float>::quiet_NaN()})
         && !lane.put({50, 0.5f, static_cast<Curve>(99)}), "invalid points rejected");
+    {   // P0 WS-5: plugin parameter and macro lanes play an exponential segment the same way as a track's.
+        ParameterLane curved{{42, "cutoff"}, true, {{0, 0.0f, Curve::exponential}, {100, 1.0f}}};
+        check(curved.valid(100) && std::abs(curved.valueAt(50, 0.9f) - 0.2f) < 1e-6f && curved.valueAt(100, 0.9f) == 1.0f, "normalized exponential");
+        MacroLane macro{7, 0, true, {{0, 1.0f, Curve::exponential}, {100, 0.0f}}};
+        check(macro.valid(100) && std::abs(macro.valueAt(50, 0) - 0.8f) < 1e-6f, "macro exponential");
+        check(!curved.put({50, 0.5f, static_cast<Curve>(3)}), "an unknown curve is refused");
+    }
     check(lane.put({0, 0.2f, Curve::hold}) && lane.valueAt(99, 0) == 0.2f, "hold interpolation");
     lane.enabled = false;
     check(lane.valueAt(50, 0.9f) == 0.9f, "read bypass");

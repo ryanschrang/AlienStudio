@@ -3068,7 +3068,7 @@ public:
         trackBox.setName("Automation track"); parameterBox.setName("Automation parameter");
         refreshParameters(); parameterBox.setSelectedId(1);
         curveBox.setName("Automation interpolation");
-        curveBox.addItem("Linear", 1); curveBox.addItem("Hold", 2); curveBox.setSelectedId(1);
+        curveBox.addItem("Linear", 1); curveBox.addItem("Hold", 2); curveBox.addItem("Exponential", 3); curveBox.setSelectedId(1);
         enableButton.setButtonText("Read"); enableButton.setName("Automation read"); enableButton.setClickingTogglesState(true);
         enableButton.setTooltip("Enable playback of this automation lane");
         hint.setText(helpText, juce::dontSendNotification);
@@ -3135,6 +3135,15 @@ public:
             for (std::size_t i = 0; i < lane.points.size(); ++i) {
                 const auto& p = lane.points[i]; const float x = xFor(p.tick), y = yFor(p.value);
                 if (i > 0 && lane.points[i - 1].curve == automation::Curve::hold) path.lineTo(x, yFor(lane.points[i - 1].value));
+                if (i > 0 && lane.points[i - 1].curve == automation::Curve::exponential) {   // drawn as the engine plays it
+                    const auto& left = lane.points[i - 1];
+                    const float x0 = xFor(left.tick);
+                    for (int step = 1; step < 24; ++step) {
+                        const double amount = step / 24.0;
+                        path.lineTo(x0 + (x - x0) * static_cast<float>(amount),
+                                    yFor(static_cast<float>(automation::interpolate(left.value, p.value, amount, automation::Curve::exponential))));
+                    }
+                }
                 path.lineTo(x, y);
             }
             path.lineTo(area.getRight(), yFor(lane.points.back().value));
@@ -3317,7 +3326,8 @@ private:
         const auto length = base->length();
         const auto tick = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(fraction * length / timeline::ticksPerStep)) * timeline::ticksPerStep, 0, length);
         const float value = low() + (high() - low()) * std::clamp((a.getBottom() - position.y) / a.getHeight(), 0.0f, 1.0f);
-        placed = {tick, value, curveBox.getSelectedId() == 2 ? automation::Curve::hold : automation::Curve::linear};
+        placed = {tick, value, curveBox.getSelectedId() == 2 ? automation::Curve::hold
+                             : curveBox.getSelectedId() == 3 ? automation::Curve::exponential : automation::Curve::linear};
         auto next = *base;
         withEditable(next, [&](auto& lane) {
             if (origin) std::erase_if(lane.points, [&](const automation::Point& p) { return p.tick == origin->tick; });

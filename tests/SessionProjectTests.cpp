@@ -216,12 +216,22 @@ static void automationFormatTests() {
         {1, alien::automation::Parameter::sendA, true, {{0, 0}, {960, 1}}},
         {1, alien::automation::Parameter::sendB, false, {{0, 0.3f}}},
         {1, alien::automation::Parameter::sendC, true, {{0, 0.4f, alien::automation::Curve::hold}}},
-        {1, alien::automation::Parameter::sendD, true, {{0, 0.5f}}}
+        {1, alien::automation::Parameter::sendD, true, {{0, 0.5f}}},
+        {3, alien::automation::Parameter::volume, true, {{0, 0.1f, alien::automation::Curve::exponential}, {960, 1.5f}}}   // format 63
     };
+    source.timeline.macroLanes.push_back({7, 2, true, {{0, 0.0f, alien::automation::Curve::exponential}, {960, 1.0f}}});
     const auto json = alien::serializeSessionProject(source);
     alien::SessionProjectData loaded; juce::String error;
     require(alien::parseSessionProject(json, loaded, error)
-        && loaded.timeline.automationLanes == source.timeline.automationLanes, "automation lanes and curves round-trip");
+        && loaded.timeline.automationLanes == source.timeline.automationLanes && loaded.timeline.macroLanes == source.timeline.macroLanes,
+        "automation lanes and curves round-trip, exponential ones too");
+    {
+        auto unknown = juce::JSON::parse(json);
+        unknown.getDynamicObject()->getProperty("timeline").getDynamicObject()->getProperty("automation").getArray()->getReference(6)
+            .getDynamicObject()->getProperty("points").getArray()->getReference(0).getDynamicObject()->setProperty("curve", 3);
+        alien::SessionProjectData refused;
+        require(!alien::parseSessionProject(juce::JSON::toString(unknown), refused, error), "an unknown automation curve is refused on load");
+    }
     const auto beforeDamage = loaded.timeline;
     auto badSend = juce::JSON::parse(json);
     auto* sendPoints = badSend.getDynamicObject()->getProperty("timeline").getDynamicObject()->getProperty("automation").getArray()->getReference(2).getDynamicObject()->getProperty("points").getArray();
