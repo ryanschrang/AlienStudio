@@ -391,6 +391,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         auto* settings = new juce::DynamicObject();
         settings->setProperty("format", juce::String(e.formatId())); settings->setProperty("bitDepth", e.bitDepth);
         settings->setProperty("dither", e.dither); settings->setProperty("sampleRate", e.sampleRate);
+        if (e.normalize) settings->setProperty("normalize", true);   // format 64
         rootObject->setProperty("export", juce::var(settings));
     }
     rootObject->setProperty("synthPreset", project.synthPreset);
@@ -1094,6 +1095,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         ExportFileSettings e;
         e.format = *format; e.bitDepth = static_cast<int>(object->getProperty("bitDepth"));
         e.dither = static_cast<bool>(object->getProperty("dither")); e.sampleRate = static_cast<int>(object->getProperty("sampleRate"));
+        if (object->hasProperty("normalize")) {   // format 64
+            if (static_cast<int>(version) < 64 || !object->getProperty("normalize").isBool()) { error = "Invalid project export normalize setting."; return false; }
+            e.normalize = static_cast<bool>(object->getProperty("normalize"));
+        }
         if (!e.valid()) { error = "The project export settings are out of range."; return false; }
         parsed.exportSettings = e;
     }

@@ -336,7 +336,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetExportSettings>(&command)) {
         const auto& e = c->settings;
         object->setProperty("format", juce::String(e.formatId())); object->setProperty("bitDepth", e.bitDepth);
-        object->setProperty("dither", e.dither); object->setProperty("sampleRate", e.sampleRate);
+        object->setProperty("dither", e.dither); object->setProperty("sampleRate", e.sampleRate); object->setProperty("normalize", e.normalize);
         return result;
     }
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) {
@@ -507,7 +507,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "position", "brightness", "ring", "stiffness", "pressure", "speed"},
         juce::StringArray{"tune", "decay", "punch", "noise", "tone"},
         juce::StringArray{"position", "brightness", "ring", "stiffness", "pressure", "speed"},
-        juce::StringArray{"format", "bitDepth", "dither", "sampleRate"},
+        juce::StringArray{"format", "bitDepth", "dither", "sampleRate", "normalize"},
         juce::StringArray{"track", "device", "deviceName", "channel"},
         juce::StringArray{"track", "clock", "programChange", "offsetMs"}
     };
@@ -995,6 +995,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (ok && !format) { error = commandName + " takes a format of \"wav\", \"flac\" or \"aiff\"."; ok = false; }
             if (format) e.format = *format;
             e.bitDepth = integer("bitDepth"); e.dither = boolean("dither"); e.sampleRate = integer("sampleRate");
+            if (object != nullptr && object->hasProperty("normalize")) e.normalize = boolean("normalize");   // optional: off
             command = SetExportSettings{e}; break;
         }
         case 150: {

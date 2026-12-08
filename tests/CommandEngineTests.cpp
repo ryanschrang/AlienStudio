@@ -703,6 +703,17 @@ static void exportSettingsCommandChecks() {
     require(!cmd::parse("SetExportSettings", juce::JSON::parse("{\"format\": \"mp3\", \"bitDepth\": 16, \"dither\": true, \"sampleRate\": 44100}"), error)
             && error.contains("flac"), "an unknown format name is refused");
     require(!cmd::parse("SetExportSettings", juce::JSON::parse("{\"format\": \"wav\", \"bitDepth\": 16}"), error), "every setting is given");
+    {   // P0-04 part 3: normalize, as one Undo step, in the script form (optional there: off when left out) and the description.
+        auto normalized = set; normalized.settings.normalize = true;
+        require(commands.execute(normalized).changed && d.exportSettings.normalize && c.undo() && !d.exportSettings.normalize && c.redo(),
+                "normalize is one Undo step");
+        const auto again = cmd::parse(cmd::name(cmd::Command{normalized}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{normalized}))), error);
+        const auto* got = again ? std::get_if<cmd::SetExportSettings>(&*again) : nullptr;
+        require(got && got->settings.normalize, "normalize round-trips through the script form");
+        const auto left = cmd::parse("SetExportSettings", juce::JSON::parse("{\"format\": \"wav\", \"bitDepth\": 24, \"dither\": false, \"sampleRate\": 48000}"), error);
+        require(left && !std::get<cmd::SetExportSettings>(*left).settings.normalize, "a script that leaves normalize out does not normalize");
+        require(cmd::describe(d, cmd::Command{normalized}).contains("normalized to -1 dBTP"), "it describes itself");
+    }
 }
 
 // MIDI-09: SetProjectTuning is one Undo step, reaches the engine's tuning table and has a script form.
