@@ -130,7 +130,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     }
     const auto& p = e.point;
     if (p.tick < 0 || p.tick > song.length()) return "An automation point must be inside the song.";
-    if (p.curve != automation::Curve::linear && p.curve != automation::Curve::hold) return "An automation point's curve is linear (0) or hold (1).";
+    if (!automation::validCurve(p.curve)) return "An automation point's curve is linear (0), hold (1) or exponential (2).";
     const bool normalized = e.lane.isPlugin() || e.lane.isMacro();
     if (normalized ? !(std::isfinite(p.value) && p.value >= 0.0f && p.value <= 1.0f) : !automation::validValue(e.lane.parameter, p.value)) {
         if (e.lane.isMacro()) return "A macro automation value must be from 0 to 1.";

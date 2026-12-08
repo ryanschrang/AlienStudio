@@ -127,7 +127,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             ? "the automation of plugin " + juce::String(static_cast<juce::uint64>(r.plugin.instance)) + "'s parameter \"" + juce::String::fromUTF8(r.plugin.parameterId.c_str()) + "\""
             : "the " + juce::String(automation_edit::parameterName(r.parameter)) + " automation of " + detail::trackTitle(d, r.track);
         const auto point = [](const automation::Point& p) {
-            return "tick " + juce::String(p.tick) + ", value " + juce::String(p.value, 3) + (p.curve == automation::Curve::hold ? ", held" : "");
+            return "tick " + juce::String(p.tick) + ", value " + juce::String(p.value, 3) + (p.curve == automation::Curve::hold ? ", held" : p.curve == automation::Curve::exponential ? ", exponential" : "");
         };
         switch (edit->kind) {
         case automation_edit::Kind::setRead: return juce::String(edit->enabled ? "Play " : "Stop playing ") + lane;
@@ -1016,6 +1016,685 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackMute>(&command)) return controller.setTrackMute(c->track, c->muted);
     if (const auto* c = std::get_if<SetTrackSolo>(&command)) return controller.setTrackSolo(c->track, c->soloed);
     return false;
+}
+
+// The larger helpers declared in CommandEngine.h, moved here unchanged so that each file including the header
+// no longer compiles them.
+
+juce::String label(const Command& command) {
+    if (const auto* edit = std::get_if<PlaceHarmonicMidi>(&command))
+        return std::holds_alternative<timeline::SongChord>(edit->source)
+            ? "Create chord MIDI clip" : "Create section progression MIDI";
+    return detail::stableLabel(command.index());
+}
+
+std::optional<midi_clip::Edit> midiEdit(const Command& command) {
+    if(const auto* c=std::get_if<CreateClip>(&command)) return midi_clip::Edit{midi_clip::Kind::create,c->track,c->scene};
+    return {};
+}
+
+std::optional<rack_command::Edit> rackEdit(const Command& command) {
+    if (std::holds_alternative<CreateRackPattern>(command)) return rack_command::Edit{rack_command::Kind::create};
+    if (const auto* c = std::get_if<AssignRackClip>(&command)) return rack_command::Edit{rack_command::Kind::assign, c->track, c->scene, c->clip};
+    return {};
+}
+
+std::optional<session_clip::Duplicate> duplicateEdit(const Command& command) {
+    if (const auto* c = std::get_if<DuplicateClip>(&command)) return session_clip::Duplicate{c->track, c->scene, c->toTrack, c->toScene, c->linked};
+    return {};
+}
+
+std::optional<session_clip::Move> moveEdit(const Command& command) {
+    if (const auto* c = std::get_if<MoveClip>(&command)) return session_clip::Move{c->track, c->scene, c->toTrack, c->toScene};
+    return {};
+}
+
+std::optional<clipboard_clip::Edit> clipboardEdit(const Command& command) {
+    using Kind = clipboard_clip::Kind;
+    if (const auto* c = std::get_if<PasteClip>(&command)) return clipboard_clip::Edit{Kind::paste, c->track, c->scene};
+    if (const auto* c = std::get_if<PasteLinkedClip>(&command)) return clipboard_clip::Edit{Kind::link, c->track, c->scene};
+    if (const auto* c = std::get_if<MakeClipUnique>(&command)) return clipboard_clip::Edit{Kind::unique, c->track, c->scene};
+    return {};
+}
+
+std::optional<return_edit::Edit> returnEdit(const Command& command) {
+    using Kind = return_edit::Kind;
+    if (std::holds_alternative<CreateReturn>(command)) return return_edit::Edit{Kind::create};
+    if (const auto* c = std::get_if<RenameReturn>(&command)) return return_edit::Edit{Kind::rename, c->returnSlot, c->name};
+    if (const auto* c = std::get_if<DeleteReturn>(&command)) return return_edit::Edit{Kind::remove, c->returnSlot};
+    return {};
+}
+
+std::optional<bus_edit::Edit> busEdit(const Command& command) {
+    using Kind = bus_edit::Kind;
+    if (std::holds_alternative<CreateBus>(command)) return bus_edit::Edit{Kind::create};
+    if (const auto* c = std::get_if<RenameBus>(&command)) return bus_edit::Edit{Kind::rename, c->bus, c->name};
+    if (const auto* c = std::get_if<DeleteBus>(&command)) return bus_edit::Edit{Kind::remove, c->bus};
+    return {};
+}
+
+std::optional<device_edit::Edit> deviceEdit(const Command& command) {
+    using Kind = device_edit::Kind;
+    if (const auto* c = std::get_if<InsertDevice>(&command)) return device_edit::Edit{Kind::insert, c->stage, c->rack, c->slot, -1, false, c->device};
+    if (const auto* c = std::get_if<RemoveDevice>(&command)) return device_edit::Edit{Kind::remove, c->stage, c->rack, c->slot};
+    if (const auto* c = std::get_if<MoveDevice>(&command)) return device_edit::Edit{Kind::move, c->stage, c->rack, c->slot, c->to};
+    if (const auto* c = std::get_if<SetDeviceBypass>(&command)) return device_edit::Edit{Kind::bypass, c->stage, c->rack, c->slot, -1, c->bypassed};
+    if (const auto* c = std::get_if<AddInstrumentLayer>(&command))
+        return device_edit::Edit{Kind::addLayer, RackStage::track, c->track, -1, -1, false, c->device, c->low, c->high, static_cast<float>(c->gain), c->velocityLow, c->velocityHigh, c->transpose};
+    if (const auto* c = std::get_if<RemoveInstrumentLayer>(&command)) return device_edit::Edit{Kind::removeLayer, RackStage::track, c->track, c->layer};
+    if (const auto* c = std::get_if<SetInstrumentLayer>(&command))
+        return device_edit::Edit{Kind::setLayer, RackStage::track, c->track, c->layer, -1, false, {}, c->low, c->high, static_cast<float>(c->gain), c->velocityLow, c->velocityHigh, c->transpose};
+    if (const auto* c = std::get_if<AddLayerEffect>(&command)) return device_edit::Edit{Kind::addLayerEffect, RackStage::track, c->track, c->layer, -1, false, c->device};
+    if (const auto* c = std::get_if<RemoveLayerEffect>(&command)) return device_edit::Edit{Kind::removeLayerEffect, RackStage::track, c->track, c->layer, c->effect};
+    return {};
+}
+
+std::optional<macro_edit::Edit> macroEdit(const Command& command) {
+    using Kind = macro_edit::Kind;
+    macro_edit::Edit e;
+    if (const auto* c = std::get_if<SetRackMacro>(&command)) { e.kind = Kind::value; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro; e.value = c->value; return e; }
+    if (const auto* c = std::get_if<RenameRackMacro>(&command)) { e.kind = Kind::rename; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro; e.name = c->name; return e; }
+    if (const auto* c = std::get_if<MapRackMacro>(&command)) {
+        e.kind = Kind::map; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro;
+        e.target = {c->instance, c->parameter, static_cast<float>(c->from), static_cast<float>(c->to)};
+        if (!std::isfinite(c->from) || !std::isfinite(c->to)) e.target.from = -1;   // refused as out of range
+        return e;
+    }
+    if (const auto* c = std::get_if<UnmapRackMacro>(&command)) { e.kind = Kind::unmap; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro; e.target = {c->instance, c->parameter}; return e; }
+    if (const auto* c = std::get_if<StoreMacroVariation>(&command)) { e.kind = Kind::storeVariation; e.stage = c->stage; e.rack = c->rack; e.name = c->name; e.variation = c->variation; return e; }
+    if (const auto* c = std::get_if<RemoveMacroVariation>(&command)) { e.kind = Kind::removeVariation; e.stage = c->stage; e.rack = c->rack; e.variation = c->variation; return e; }
+    if (const auto* c = std::get_if<RenameMacroVariation>(&command)) { e.kind = Kind::renameVariation; e.stage = c->stage; e.rack = c->rack; e.variation = c->variation; e.name = c->name; return e; }
+    return std::nullopt;
+}
+
+std::optional<sidechain_edit::Edit> sidechainEdit(const Command& command) {
+    if (const auto* c = std::get_if<SetSidechain>(&command)) return sidechain_edit::Edit{c->stage, c->rack, c->effect, c->from, c->source};
+    return {};
+}
+
+std::optional<tempo_edit::Edit> tempoEdit(const Command& command) {
+    using Kind = tempo_edit::Kind;
+    tempo_edit::Edit e;
+    if (const auto* c = std::get_if<SetTempo>(&command)) { e.kind = Kind::projectTempo; e.bpm = c->bpm; return e; }
+    if (const auto* c = std::get_if<SetTempoChange>(&command)) { e.kind = Kind::setChange; e.tick = c->tick; e.changeBpm = c->bpm; return e; }
+    if (const auto* c = std::get_if<MoveTempoChange>(&command)) { e.kind = Kind::moveChange; e.tick = c->tick; e.to = c->to; return e; }
+    if (const auto* c = std::get_if<RemoveTempoChange>(&command)) { e.kind = Kind::removeChange; e.tick = c->tick; return e; }
+    if (std::holds_alternative<ClearTempoChanges>(command)) { e.kind = Kind::clearChanges; return e; }
+    if (const auto* c = std::get_if<SetMeterChange>(&command)) { e.kind = Kind::setMeter; e.bar = c->bar; e.numerator = c->numerator; e.denominator = c->denominator; return e; }
+    if (const auto* c = std::get_if<RemoveMeterChange>(&command)) { e.kind = Kind::removeMeter; e.bar = c->bar; return e; }
+    if (std::holds_alternative<ClearMeterChanges>(command)) { e.kind = Kind::clearMeters; return e; }
+    return std::nullopt;
+}
+
+std::optional<drum_pad::Edit> drumPadEdit(const Command& command) {
+    drum_pad::Edit e;
+    if (const auto* c = std::get_if<ClearDrumPad>(&command)) { e.kind = drum_pad::Kind::clear; e.track = c->track; e.pad = c->pad; return e; }
+    if (const auto* c = std::get_if<SetDrumPadSlice>(&command)) { e.kind = drum_pad::Kind::range; e.track = c->track; e.pad = c->pad; e.range = {c->start, c->end}; return e; }
+    if (const auto* c = std::get_if<LoadDrumSample>(&command)) { e.kind = drum_pad::Kind::load; e.track = c->track; e.pad = c->pad; e.path = c->path; e.clip = c->clip; return e; }
+    if (const auto* c = std::get_if<SliceDrumPad>(&command)) { e.kind = drum_pad::Kind::slice; e.track = c->track; e.pad = c->pad; e.bounds = c->bounds; return e; }
+    if (const auto* c = std::get_if<SliceClipToDrumPads>(&command)) { e.kind = drum_pad::Kind::clip; e.track = c->track; e.scene = c->scene; return e; }
+    return std::nullopt;
+}
+
+std::optional<rack_channel::Edit> rackChannelEdit(const Command& command) {
+    using Kind = rack_channel::Kind;
+    rack_channel::Edit e;
+    if (const auto* c = std::get_if<AddRackChannel>(&command)) { e.kind = Kind::add; e.text = c->sound; return e; }
+    if (const auto* c = std::get_if<AddRackSynthChannel>(&command)) { e.kind = Kind::addSynth; e.value = c->preset; return e; }
+    if (const auto* c = std::get_if<RemoveRackChannel>(&command)) { e.kind = Kind::remove; e.channel = c->channel; return e; }
+    if (const auto* c = std::get_if<MoveRackChannel>(&command)) { e.kind = Kind::move; e.channel = c->channel; e.value = c->to; return e; }
+    if (const auto* c = std::get_if<DuplicateRackChannel>(&command)) { e.kind = Kind::duplicate; e.channel = c->channel; e.instance = c->instance; return e; }
+    if (const auto* c = std::get_if<RenameRackChannel>(&command)) { e.kind = Kind::rename; e.channel = c->channel; e.text = c->name; return e; }
+    if (const auto* c = std::get_if<SetRackChannelVolume>(&command)) { e.kind = Kind::volume; e.channel = c->channel; e.level = c->volume; return e; }
+    if (const auto* c = std::get_if<SetRackChannelPan>(&command)) { e.kind = Kind::pan; e.channel = c->channel; e.level = c->pan; return e; }
+    if (const auto* c = std::get_if<SetRackChannelMute>(&command)) { e.kind = Kind::mute; e.channel = c->channel; e.on = c->muted; return e; }
+    if (const auto* c = std::get_if<SetRackChannelSolo>(&command)) { e.kind = Kind::solo; e.channel = c->channel; e.on = c->soloed; return e; }
+    if (const auto* c = std::get_if<SetRackChannelOutput>(&command)) { e.kind = Kind::output; e.channel = c->channel; e.value = c->output; return e; }
+    if (const auto* c = std::get_if<SetRackChannelChoke>(&command)) { e.kind = Kind::choke; e.channel = c->channel; e.value = c->group; return e; }
+    if (const auto* c = std::get_if<SetRackChannelLayers>(&command)) { e.kind = Kind::layers; e.channel = c->channel; e.members = c->members; return e; }
+    if (const auto* c = std::get_if<SetRackChannelDrum>(&command)) {
+        e.kind = Kind::drum; e.channel = c->channel;
+        e.drum = {static_cast<float>(c->tune), static_cast<float>(c->decay), static_cast<float>(c->punch), static_cast<float>(c->noise), static_cast<float>(c->tone)};
+        return e;
+    }
+    if (const auto* c = std::get_if<SetRackChannelStrings>(&command)) {
+        e.kind = Kind::strings; e.channel = c->channel;
+        e.strings = {static_cast<float>(c->position), static_cast<float>(c->brightness), static_cast<float>(c->ring),
+                     static_cast<float>(c->stiffness), static_cast<float>(c->pressure), static_cast<float>(c->speed)};
+        return e;
+    }
+    if (const auto* c = std::get_if<SetRackChannelGranular>(&command)) {
+        e.kind = Kind::granular; e.channel = c->channel;
+        e.granular = {c->on, static_cast<float>(c->position), static_cast<float>(c->grainMs), static_cast<float>(c->density), static_cast<float>(c->spray)};
+        return e;
+    }
+    if (const auto* c = std::get_if<SetRackChannelResynthesis>(&command)) {
+        e.kind = Kind::resynthesis; e.channel = c->channel;
+        rack::Resynthesis::Measurement m;
+        m.position = static_cast<float>(c->position); m.fundamental = static_cast<float>(c->fundamental);
+        e.partialsFit = c->partials.size() <= m.partials.size();
+        for (std::size_t k = 0; k < c->partials.size() && k < m.partials.size(); ++k) m.partials[k] = static_cast<float>(c->partials[k]);
+        e.resynthesis = rack::Resynthesis::of(c->on, m);
+        return e;
+    }
+    if (const auto* c = std::get_if<SetRackChannelSound>(&command)) { e.kind = Kind::sound; e.channel = c->channel; e.text = c->sound; return e; }
+    if (const auto* c = std::get_if<SilenceRackChannel>(&command)) { e.kind = Kind::silence; e.channel = c->channel; return e; }
+    if (const auto* c = std::get_if<SetRackChannelSynth>(&command)) { e.kind = Kind::synth; e.channel = c->channel; e.value = c->preset; return e; }
+    if (const auto* c = std::get_if<SetRackChannelPlugin>(&command)) { e.kind = Kind::plugin; e.channel = c->channel; e.description = c->description; e.text = c->name; e.instance = c->instance; return e; }
+    if (const auto* c = std::get_if<LoadRackSample>(&command)) { e.kind = Kind::sample; e.channel = c->channel; e.description = c->path; e.text = c->name; return e; }
+    if (const auto* c = std::get_if<LoadRackMultisample>(&command)) { e.kind = Kind::multisample; e.channel = c->channel; e.files = c->paths; e.text = c->name; return e; }
+    if (const auto* c = std::get_if<SliceRackChannel>(&command)) { e.kind = Kind::slice; e.channel = c->channel; e.bounds = c->bounds; return e; }
+    if (const auto* c = std::get_if<SetRackChannelKeySlices>(&command)) { e.kind = Kind::keys; e.channel = c->channel; e.bounds = c->bounds; e.value = c->firstKey; return e; }
+    if (const auto* c = std::get_if<SetRackChannelKeyZone>(&command)) { e.kind = Kind::zone; e.channel = c->channel; e.zone = c->zone; e.low = c->low; e.high = c->high; e.root = c->root; e.frameStart = c->start; e.frameEnd = c->end; return e; }
+    if (const auto* c = std::get_if<RemoveRackChannelKeyZone>(&command)) { e.kind = Kind::removeZone; e.channel = c->channel; e.zone = c->zone; return e; }
+    return std::nullopt;
+}
+
+std::optional<song_clip::Edit> songClipEdit(const Command& command) {
+    using Kind = song_clip::Kind;
+    song_clip::Edit e;
+    if (const auto* c = std::get_if<MoveSongClips>(&command)) { e.kind = Kind::move; e.clips = c->clips; e.ticks = c->ticks; e.lanes = c->lanes; return e; }
+    if (const auto* c = std::get_if<TrimSongClipStart>(&command)) { e.kind = Kind::trimStart; e.clips = {c->clip}; e.ticks = c->tick; return e; }
+    if (const auto* c = std::get_if<TrimSongClipEnd>(&command)) { e.kind = Kind::trimEnd; e.clips = {c->clip}; e.ticks = c->tick; return e; }
+    if (const auto* c = std::get_if<SlipSongClips>(&command)) { e.kind = Kind::slip; e.clips = c->clips; e.ticks = c->ticks; return e; }
+    if (const auto* c = std::get_if<DeleteSongClips>(&command)) { e.kind = Kind::remove; e.clips = c->clips; return e; }
+    if (const auto* c = std::get_if<SetSongClipsMuted>(&command)) { e.kind = Kind::mute; e.clips = c->clips; e.on = c->muted; return e; }
+    if (const auto* c = std::get_if<SetSongClipGain>(&command)) { e.kind = Kind::gain; e.clips = c->clips; e.gain = c->gain; return e; }
+    if (const auto* c = std::get_if<SetSongClipFades>(&command)) { e.kind = Kind::fades; e.clips = c->clips; e.ticks = c->fadeIn; e.fadeOut = c->fadeOut; return e; }
+    if (const auto* c = std::get_if<SetSongClipFadeIn>(&command)) { e.kind = Kind::fadeIn; e.clips = {c->clip}; e.ticks = c->ticks; return e; }
+    if (const auto* c = std::get_if<SetSongClipFadeOut>(&command)) { e.kind = Kind::fadeOut; e.clips = {c->clip}; e.ticks = c->ticks; return e; }
+    if (const auto* c = std::get_if<SetSongClipFadeShape>(&command)) { e.kind = Kind::fadeShape; e.clips = c->clips; e.edge = c->edge; e.curve = c->curve; return e; }
+    if (const auto* c = std::get_if<RemoveSongClipFades>(&command)) { e.kind = Kind::clearFades; e.clips = c->clips; return e; }
+    if (const auto* c = std::get_if<CrossfadeSongClips>(&command)) { e.kind = Kind::crossfade; e.clips = {c->left, c->right}; e.ticks = c->ticks; return e; }
+    if (const auto* c = std::get_if<GroupSongClips>(&command)) { e.kind = Kind::group; e.clips = c->clips; e.group = c->group; return e; }
+    if (const auto* c = std::get_if<UngroupSongClips>(&command)) { e.kind = Kind::ungroup; e.clips = c->clips; return e; }
+    if (const auto* c = std::get_if<LoopSongClips>(&command)) { e.kind = Kind::loopSource; e.clips = c->clips; e.on = c->looped; return e; }
+    if (const auto* c = std::get_if<ReverseSongClips>(&command)) { e.kind = Kind::reverse; e.clips = c->clips; e.on = c->reversed; return e; }
+    if (const auto* c = std::get_if<SplitSongClips>(&command)) { e.kind = Kind::split; e.clips = c->clips; e.ticks = c->tick; return e; }
+    if (const auto* c = std::get_if<DuplicateSongClips>(&command)) { e.kind = Kind::duplicate; e.clips = c->clips; return e; }
+    if (const auto* c = std::get_if<CopySongClips>(&command)) { e.kind = Kind::copy; e.clips = c->clips; e.ticks = c->ticks; e.lanes = c->lanes; return e; }
+    if (const auto* c = std::get_if<CompSongTake>(&command)) { e.kind = Kind::comp; e.take = c->take; e.ticks = c->start; e.end = c->end; return e; }
+    if (const auto* c = std::get_if<ForgetSongTake>(&command)) { e.kind = Kind::forget; e.take = c->take; return e; }
+    if (const auto* c = std::get_if<SetSongClipWarp>(&command)) { e.kind = Kind::setWarp; e.clips = {c->clip}; e.warp = c->markers; return e; }
+    if (const auto* c = std::get_if<AddSongWarpMarker>(&command)) { e.kind = Kind::addWarp; e.clips = {c->clip}; e.ticks = c->tick; return e; }
+    if (const auto* c = std::get_if<MoveSongWarpMarker>(&command)) { e.kind = Kind::moveWarp; e.clips = {c->clip}; e.index = c->marker; e.ticks = c->tick; return e; }
+    if (const auto* c = std::get_if<RemoveSongWarpMarker>(&command)) { e.kind = Kind::removeWarp; e.clips = {c->clip}; e.index = c->marker; return e; }
+    if (const auto* c = std::get_if<PlaceSongClip>(&command)) { e.kind = Kind::place; e.row = c->row; e.source = c->source; e.ticks = c->start; e.length = c->length; return e; }
+    if (const auto* c = std::get_if<PasteSongClips>(&command)) { e.kind = Kind::paste; e.pasted = c->clips; e.ticks = c->at; e.lanes = c->lanes; return e; }
+    if (const auto* c = std::get_if<MoveSongSection>(&command)) { e.kind = Kind::moveSection; e.section = c->section; e.ticks = c->start; return e; }
+    if (const auto* c = std::get_if<CopySongSection>(&command)) { e.kind = Kind::copySection; e.section = c->section; e.ticks = c->start; return e; }
+    if (const auto* c = std::get_if<SwapSongSections>(&command)) { e.kind = Kind::swapSections; e.section = c->first; e.other = c->second; return e; }
+    return std::nullopt;
+}
+
+std::optional<automation_edit::Edit> automationEdit(const Command& command) {
+    using Kind = automation_edit::Kind;
+    automation_edit::Edit e;
+    if (const auto* c = std::get_if<SetAutomationRead>(&command)) { e.kind = Kind::setRead; e.lane = c->lane; e.enabled = c->enabled; return e; }
+    if (const auto* c = std::get_if<AddAutomationPoint>(&command)) { e.kind = Kind::addPoint; e.lane = c->lane; e.point = {c->tick, c->value, c->curve}; return e; }
+    if (const auto* c = std::get_if<MoveAutomationPoint>(&command)) { e.kind = Kind::movePoint; e.lane = c->lane; e.from = c->from; e.point = {c->tick, c->value, c->curve}; return e; }
+    if (const auto* c = std::get_if<RemoveAutomationPoint>(&command)) { e.kind = Kind::removePoint; e.lane = c->lane; e.from = c->tick; return e; }
+    return std::nullopt;
+}
+
+std::optional<song_edit::Edit> songEdit(const Command& command) {
+    using Kind = song_edit::Kind;
+    song_edit::Edit e;
+    if (const auto* c = std::get_if<AddSongMarker>(&command)) { e.kind = Kind::addMarker; e.marker = c->marker; e.tick = c->tick; e.name = c->name.toStdString(); e.colour = c->colour; return e; }
+    if (const auto* c = std::get_if<MoveSongMarker>(&command)) { e.kind = Kind::moveMarker; e.marker = c->marker; e.tick = c->tick; return e; }
+    if (const auto* c = std::get_if<RenameSongMarker>(&command)) { e.kind = Kind::renameMarker; e.marker = c->marker; e.name = c->name.toStdString(); return e; }
+    if (const auto* c = std::get_if<ColourSongMarker>(&command)) { e.kind = Kind::colourMarker; e.marker = c->marker; e.colour = c->colour; return e; }
+    if (const auto* c = std::get_if<RemoveSongMarker>(&command)) { e.kind = Kind::removeMarker; e.marker = c->marker; return e; }
+    if (const auto* c = std::get_if<SetSongLoop>(&command)) { e.kind = Kind::setLoop; e.tick = c->start; e.end = c->end; e.enabled = c->enabled; return e; }
+    if (const auto* c = std::get_if<SetSongLength>(&command)) { e.kind = Kind::setLength; e.bars = c->bars; return e; }
+    if (const auto* c = std::get_if<AddSongSection>(&command)) { e.kind = Kind::addSection; e.marker = c->section; e.tick = c->start; e.end = c->end; e.name = c->name.toStdString(); e.colour = c->colour; return e; }
+    if (const auto* c = std::get_if<EditSongSection>(&command)) { e.kind = Kind::editSection; e.marker = c->section; e.tick = c->start; e.end = c->end; e.name = c->name.toStdString(); e.colour = c->colour; return e; }
+    if (const auto* c = std::get_if<RemoveSongSection>(&command)) { e.kind = Kind::removeSection; e.marker = c->section; return e; }
+    if (const auto* c = std::get_if<AddSongChord>(&command)) { e.kind = Kind::addChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; return e; }
+    if (const auto* c = std::get_if<EditSongChord>(&command)) { e.kind = Kind::editChord; e.marker = c->chord; e.tick = c->start; e.end = c->end; e.root = c->root; e.quality = c->quality; return e; }
+    if (const auto* c = std::get_if<RemoveSongChord>(&command)) { e.kind = Kind::removeChord; e.marker = c->chord; return e; }
+    return std::nullopt;
+}
+
+std::optional<clip_notes::Edit> clipNotesEdit(const Command& command) {
+    clip_notes::Edit e;
+    if (const auto* c = std::get_if<SetClipNotes>(&command)) { e.kind = clip_notes::Kind::cell; e.track = c->track; e.scene = c->scene; e.notes = c->notes; return e; }
+    if (const auto* c = std::get_if<SetPlacementClipNotes>(&command)) { e.kind = clip_notes::Kind::placement; e.placement = c->placement; e.notes = c->notes; return e; }
+    return std::nullopt;
+}
+
+std::optional<rack_pattern::Edit> rackPatternEdit(const Command& command) {
+    using Kind = rack_pattern::Kind;
+    rack_pattern::Edit e;
+    if (const auto* c = std::get_if<SetRackStep>(&command)) { e.kind = Kind::setStep; e.pattern = c->pattern; e.channel = c->channel; e.step = c->step; e.on = c->on; return e; }
+    if (const auto* c = std::get_if<SetRackStepValue>(&command)) { e.kind = Kind::setStepValue; e.pattern = c->pattern; e.channel = c->channel; e.step = c->step; e.text = c->field; e.value = c->value; return e; }
+    if (const auto* c = std::get_if<FillRackSteps>(&command)) { e.kind = Kind::fill; e.pattern = c->pattern; e.channel = c->channel; e.value = c->every; return e; }
+    if (const auto* c = std::get_if<RotateRackSteps>(&command)) { e.kind = Kind::rotate; e.pattern = c->pattern; e.channel = c->channel; e.value = c->distance; return e; }
+    if (const auto* c = std::get_if<ReverseRackSteps>(&command)) { e.kind = Kind::reverse; e.pattern = c->pattern; e.channel = c->channel; return e; }
+    if (const auto* c = std::get_if<RepeatRackSteps>(&command)) { e.kind = Kind::repeat; e.pattern = c->pattern; e.channel = c->channel; e.value = c->period; return e; }
+    if (const auto* c = std::get_if<ClearRackSteps>(&command)) { e.kind = Kind::clearSteps; e.pattern = c->pattern; e.channel = c->channel; return e; }
+    if (const auto* c = std::get_if<SetRackPatternLength>(&command)) { e.kind = Kind::length; e.pattern = c->pattern; e.value = c->length; return e; }
+    if (const auto* c = std::get_if<SetRackRowLength>(&command)) { e.kind = Kind::rowLength; e.pattern = c->pattern; e.channel = c->channel; e.value = c->length; return e; }
+    if (const auto* c = std::get_if<SetRackRowRate>(&command)) { e.kind = Kind::rowRate; e.pattern = c->pattern; e.channel = c->channel; e.value = c->rate; return e; }
+    if (const auto* c = std::get_if<SetRackSwing>(&command)) { e.kind = Kind::swing; e.amount = c->amount; return e; }
+    if (const auto* c = std::get_if<CloneRackPattern>(&command)) { e.kind = Kind::clone; e.pattern = c->pattern; return e; }
+    if (const auto* c = std::get_if<ClearRackPattern>(&command)) { e.kind = Kind::clear; e.pattern = c->pattern; return e; }
+    if (const auto* c = std::get_if<RenameRackPattern>(&command)) { e.kind = Kind::rename; e.pattern = c->pattern; e.text = c->name; return e; }
+    if (const auto* c = std::get_if<DeleteRackPattern>(&command)) { e.kind = Kind::remove; e.pattern = c->pattern; return e; }
+    if (const auto* c = std::get_if<PasteRackSteps>(&command)) { e.kind = Kind::paste; e.pattern = c->pattern; e.channel = c->channel; e.row = c->row; return e; }
+    if (const auto* c = std::get_if<SetRackChannelNotes>(&command)) { e.kind = Kind::notes; e.pattern = c->pattern; e.channel = c->channel; e.notes = c->notes; return e; }
+    if (const auto* c = std::get_if<ImportRackGroove>(&command)) { e.kind = Kind::groove; e.groove = c->groove; e.text = c->name; return e; }
+    return std::nullopt;
+}
+
+std::optional<track_structure::Edit> trackStructureEdit(const Command& command) {
+    using Kind = track_structure::Kind;
+    if (std::holds_alternative<CreateTrack>(command)) return track_structure::Edit{Kind::create};
+    if (const auto* c = std::get_if<DeleteTrack>(&command)) return track_structure::Edit{Kind::remove,c->track};
+    if (const auto* c = std::get_if<MoveTrack>(&command)) return track_structure::Edit{Kind::move,c->track,c->to};
+    if (const auto* c = std::get_if<RenameTrack>(&command)) return track_structure::Edit{Kind::rename,c->track,-1,c->name};
+    if (const auto* c = std::get_if<ColorTrack>(&command)) return track_structure::Edit{Kind::colour,c->track,-1,{},c->colour};
+    return std::nullopt;
+}
+
+std::optional<scene_edit::Edit> sceneEdit(const Command& command) {
+    using Kind = scene_edit::Kind;
+    if (std::holds_alternative<CreateScene>(command)) return scene_edit::Edit{Kind::create};
+    if (const auto* c = std::get_if<DuplicateScene>(&command)) return scene_edit::Edit{Kind::duplicate, c->scene};
+    if (const auto* c = std::get_if<MoveScene>(&command)) return scene_edit::Edit{Kind::move, c->scene, c->to};
+    if (const auto* c = std::get_if<RenameScene>(&command)) return scene_edit::Edit{Kind::rename, c->scene, -1, c->name};
+    if (const auto* c = std::get_if<DeleteScene>(&command)) return scene_edit::Edit{Kind::remove, c->scene};
+    if (const auto* c = std::get_if<SetSceneFollowAction>(&command)) return scene_edit::Edit{Kind::follow, c->scene, -1, {}, SceneFollow{c->action, c->bars}};
+    return {};
+}
+
+std::optional<Command> pluginPanelCommand(const ProjectDocument& d, RackStage stage, int rack, int op, int slot) {
+    if (op == 1) {
+        const auto* found = sidechain_edit::rackOf(d, stage, rack);
+        const bool present = found != nullptr && (slot == device_edit::instrumentSlot || (slot >= 0 && slot < static_cast<int>(found->effects.size())));
+        const bool bypassed = present && (slot == device_edit::instrumentSlot ? found->instrument : found->effects[static_cast<std::size_t>(slot)]).bypass;
+        return SetDeviceBypass{stage, rack, slot, !bypassed};
+    }
+    if (op == 2) return RemoveDevice{stage, rack, slot};
+    if (op != 3 && op != 4) return std::nullopt;
+    const auto* found = sidechain_edit::rackOf(d, stage, rack);
+    const int to = slot + (op == 3 ? -1 : 1);
+    if (found == nullptr || slot < 0 || slot >= static_cast<int>(found->effects.size()) || to < 0 || to >= static_cast<int>(found->effects.size())) return std::nullopt;
+    return MoveDevice{stage, rack, slot, to};
+}
+
+Result setProjectTempo(ProjectController& controller, int bpm) {
+    const auto result = CommandEngine(controller).execute(SetTempo{bpm}, "tempo");
+    controller.endTempoAudition();
+    return result;
+}
+
+bool setProjectScale(ProjectController& controller, int root, ScaleType type, std::uint32_t expectedScope) {
+    return expectedScope == controller.document().identityScope
+        && CommandEngine(controller).execute(SetProjectScale{root, static_cast<int>(type)}).ok;
+}
+
+void routeAudioRecordingEdits(ProjectController& controller) {
+    controller.recordAudioTakes = [&controller](const recorded_take::Prepared& prepared) {
+        return CommandEngine(controller).execute(RecordAudioTakes{std::make_shared<const recorded_take::Prepared>(prepared)}).error;
+    };
+}
+
+void routeMidiRecordingEdits(ProjectController& controller) {
+    controller.recordMidiNotes = [&controller](int track, int scene, const PianoRollPattern& notes) {
+        return CommandEngine(controller).batch(
+            {SetClipNotes{track, scene, std::make_shared<const PianoRollPattern>(notes)}}, "Record MIDI").error;
+    };
+}
+
+void routeAudioLoopRecording(ProjectController& controller) {
+    controller.recordAudioLoop = [&controller](int track, int scene, const juce::File& file, std::shared_ptr<SessionAudioClip> clip) -> juce::String {
+        const auto plan = controller.prepareAudioImport(file, track, scene, true);
+        if (!plan) return "That Session cell is no longer free for the loop.";
+        const auto prepared = std::make_shared<const session_audio_import::Prepared>(session_audio_import::Prepared{*plan, {std::move(clip), {}}});
+        const auto result = CommandEngine(controller).batch({ImportClipAudio{prepared}, SetClipAudioLoop{track, scene, true}}, "Record audio loop");
+        controller.audioImportFinished(*prepared, result.error);
+        return result.error;
+    };
+    // Live looping part 3: the overdubbed copy replaces the cell's audio (it stays looping) as one Undo step. The
+    // engine is already playing that copy, so the cell carries on rather than starting again.
+    controller.overdubAudioLoop = [&controller](int track, int scene, const juce::File& file, std::shared_ptr<SessionAudioClip> clip) -> juce::String {
+        const auto plan = controller.prepareAudioImport(file, track, scene);
+        if (!plan || !controller.document().clip(track, scene).isAudioClip()) return "That Session cell no longer holds the loop.";
+        const auto* playing = clip.get();
+        const auto prepared = std::make_shared<const session_audio_import::Prepared>(session_audio_import::Prepared{*plan, {std::move(clip), {}}});
+        controller.seamlessLoop = playing;
+        const auto result = CommandEngine(controller).batch({ImportClipAudio{prepared}}, "Overdub audio loop");
+        controller.seamlessLoop = nullptr;
+        controller.audioImportFinished(*prepared, result.error);
+        return result.error;
+    };
+}
+
+void routeDrumPadEdits(ProjectController& controller) {
+    controller.drumPadCommands = [&controller](const drum_pad::Edit& e, const juce::String& undoLabel) {
+        const Command command = e.kind == drum_pad::Kind::clear ? Command{ClearDrumPad{e.track, e.pad}}
+            : e.kind == drum_pad::Kind::range ? Command{SetDrumPadSlice{e.track, e.pad, e.range.start, e.range.end}}
+            : e.kind == drum_pad::Kind::load ? Command{LoadDrumSample{e.track, e.pad, e.path, e.clip}}
+            : e.kind == drum_pad::Kind::clip ? Command{SliceClipToDrumPads{e.track, e.scene}}
+                                             : Command{SliceDrumPad{e.track, e.pad, e.bounds}};
+        return CommandEngine(controller).batch({command}, undoLabel).error;
+    };
+}
+
+std::int64_t performanceStart(const ProjectDocument& d) {
+    std::int64_t end = 0;
+    for (const auto& r : d.timeline.regions) end = std::max(end, r.start + r.length);
+    return (end + timeline::ticksPerBar - 1) / timeline::ticksPerBar * timeline::ticksPerBar;
+}
+
+std::vector<Command> performanceCommands(const ProjectDocument& d, const std::vector<performance::Take>& takes) {
+    std::vector<Command> list;
+    const auto at = performanceStart(d);
+    for (const auto& take : takes) {
+        const auto start = at + static_cast<std::int64_t>(std::llround(take.start * static_cast<double>(timeline::ticksPerBeat)));
+        const auto length = static_cast<std::int64_t>(std::llround((take.end - take.start) * static_cast<double>(timeline::ticksPerBeat)));
+        if (length > 0) list.emplace_back(PlaceSongClip{take.track, take.scene, start, length});
+    }
+    return list;
+}
+
+Result recordPerformanceToSong(ProjectController& controller, const std::vector<performance::Take>& takes) {
+    const auto list = performanceCommands(controller.document(), takes);
+    if (list.empty()) { Result r; r.ok = true; return r; }
+    return CommandEngine(controller).batch(list, "Record performance to Song");
+}
+
+Result quickSampleToRack(ProjectController& controller, const SessionClip& source, bool granular) {
+    if (!controller.canEditMidiClips())
+        return {false, "Finish the current operation before creating a sampler."};
+    const auto name = juce::File::createFileWithoutCheckingPath(source.audioFilePath).getFileNameWithoutExtension();
+    const int channel = controller.document().channelRack.channelCount;
+    std::vector<Command> commands{AddRackChannel{},
+        LoadRackSample{channel, source.audioFilePath, name, source.audio, true}};
+    if (granular) commands.emplace_back(SetRackChannelGranular{channel, true});
+    return CommandEngine(controller).batch(commands, granular ? "Quick granular sample" : "Quick sample");
+}
+
+Result quickResynthesisToRack(ProjectController& controller, const SessionClip& source) {
+    if (!controller.canEditMidiClips())
+        return {false, "Finish the current operation before creating a sampler."};
+    if (!source.audio || source.audio->streamed() || source.audio->frames == 0)
+        return {false, "Quick resynthesis needs the clip's audio decoded in memory."};
+    if (static_cast<double>(source.audio->frames) / source.audio->sampleRate > 60.0)
+        return {false, "Quick resynthesis measures at most one minute of audio; trim the clip or use Quick sample."};
+    for (const double position : quickResynthesisPositions) {
+        const auto found = resynthesis::analyse(*source.audio, position);
+        if (!found.found()) continue;
+        const auto name = juce::File::createFileWithoutCheckingPath(source.audioFilePath).getFileNameWithoutExtension();
+        const int channel = controller.document().channelRack.channelCount;
+        return CommandEngine(controller).batch({AddRackChannel{}, LoadRackSample{channel, source.audioFilePath, name, source.audio, true},
+                                                resynthesisOf(channel, position, found)}, "Quick resynthesis");
+    }
+    return {false, "There is no clear pitch in that audio to resynthesize. Quick sample or Quick granular sample suit it better."};
+}
+
+AudioToMidiResult audioToMidi(ProjectController& controller, int track, int scene, bool drums) {
+    AudioToMidiResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed()) return refuse("Audio to MIDI needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > 60.0) return refuse("Audio to MIDI reads at most one minute of audio.");
+    for (int n = 1; n < d.sceneCount() && out.scene < 0; ++n) {
+        const int s = (scene + n) % d.sceneCount();
+        if (!d.cellClip(track, s)) out.scene = s;
+    }
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the MIDI clip. Add a scene first.");
+    const auto notes = drums ? audio_to_midi::detectDrums(*clip.audio) : audio_to_midi::detect(*clip.audio);
+    if (notes.empty()) return refuse(drums ? "No drum hits were found in that audio." : "No melody was found in that audio (it needs one clear pitch at a time).");
+    auto pattern = std::make_shared<PianoRollPattern>(audio_to_midi::toPattern(notes, d.bpm, out.truncated));
+    out.notes = static_cast<int>(pattern->notes.size());
+    out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, drums ? "Drums to MIDI" : "Audio to MIDI");
+    return out;
+}
+
+AudioToMidiResult chordsToMidi(ProjectController& controller, int track, int scene) {
+    AudioToMidiResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed()) return refuse("Chords to MIDI needs the clip's audio decoded in memory.");
+    for (int n = 1; n < d.sceneCount() && out.scene < 0; ++n) {
+        const int s = (scene + n) % d.sceneCount();
+        if (!d.cellClip(track, s)) out.scene = s;
+    }
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the MIDI clip. Add a scene first.");
+    // The clip as a region from bar 1 of a song at the project tempo, as long as its audio (at most 16 bars).
+    const double seconds = static_cast<double>(clip.audio->frames) / clip.audio->sampleRate;
+    const double barSeconds = 4.0 * 60.0 / std::max(1, d.bpm);
+    const int bars = std::clamp(static_cast<int>(std::ceil(seconds / barSeconds - 1e-6)), 1, PianoRollPattern::maxLoopSteps / 16);
+    out.truncated = seconds > bars * barSeconds + 1e-6;
+    timeline::Timeline song;
+    song.tempo = d.bpm;
+    if (!song.setLengthBars(bars)) return refuse("That audio is too long to read.");
+    timeline::Region region;
+    region.start = 0; region.length = song.length();
+    const auto heard = chord_detect::audioRegionNotes(region, *clip.audio, song);
+    const auto chords = heard ? chord_detect::detectRange(*heard, 0, region.length, song.meterMap()) : std::vector<chord_detect::Chord>{};
+    if (chords.empty()) return refuse("No chords were heard clearly enough in that audio.");
+    auto pattern = std::make_shared<PianoRollPattern>();
+    pattern->loopSteps = bars * 16;
+    for (const auto& c : chords) {
+        ChordStampSettings voicing; voicing.root = 48 + c.root; voicing.type = c.quality;
+        const auto pitches = chordPitches(voicing);
+        const double start = static_cast<double>(c.start) / timeline::ticksPerStep, length = static_cast<double>(c.end - c.start) / timeline::ticksPerStep;
+        for (std::size_t i = 0; i < pitches.count; ++i) pattern->add(pitches.values[i], start, length, 0.75f);
+    }
+    out.notes = static_cast<int>(pattern->notes.size());
+    out.result = CommandEngine(controller).batch({CreateClip{track, out.scene}, SetClipNotes{track, out.scene, pattern}}, "Chords to MIDI");
+    return out;
+}
+
+int nextEmptyCell(const ProjectDocument& d, int track, int scene) {
+    for (int n = 1; n < d.sceneCount(); ++n) {
+        const int s = (scene + n) % d.sceneCount();
+        if (!d.cellClip(track, s)) return s;
+    }
+    return -1;
+}
+
+RenderedClipResult saveAndPlaceClip(ProjectController& controller, int track, int scene, const juce::File& folder, const juce::String& sourcePath,
+                                    const juce::String& suffix, std::shared_ptr<SessionAudioClip> clip, const juce::String& label) {
+    RenderedClipResult out;
+    if (!clip || !clip->valid()) { out.result.error = "The new audio could not be made (out of memory?)."; return out; }
+    if (!folder.isDirectory() && !folder.createDirectory()) { out.result.error = "Cannot create the folder " + folder.getFullPathName(); return out; }
+    auto name = juce::File::createFileWithoutCheckingPath(sourcePath).getFileNameWithoutExtension();
+    if (name.isEmpty()) name = "Audio";
+    out.file = folder.getNonexistentChildFile(name + suffix, ".wav", false);
+    const std::atomic<bool> never{false};
+    juce::String writeError;
+    if (!writeClipWav(out.file, *clip, never, writeError)) { out.result.error = writeError; return out; }
+    const auto plan = controller.prepareAudioImport(out.file, track, scene, true);
+    if (!plan) { out.result.error = "That Session cell cannot take audio right now."; return out; }
+    const auto prepared = std::make_shared<const session_audio_import::Prepared>(session_audio_import::Prepared{*plan, {std::move(clip), {}}});
+    out.result = CommandEngine(controller).batch({ImportClipAudio{prepared}}, label);
+    return out;
+}
+
+PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track, int scene, const juce::File& folder, float speedMs) {
+    PitchCorrectClipResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (!d.musicalScale.defined) return refuse("Set a project scale first (the Scale menu on the top bar).");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Pitch correction needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > 60.0) return refuse("Pitch correction reads at most one minute of audio.");
+    out.scene = nextEmptyCell(d, track, scene);
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the corrected clip. Add a scene first.");
+    const int target = out.scene;
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " in key",
+                                         pitch_correct::renderClip(*clip.audio, music::scaleClasses(d.musicalScale), speedMs), "Pitch-correct audio");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
+    return out;
+}
+
+TempoMatchResult matchClipToTempo(ProjectController& controller, int track, int scene, const juce::File& folder) {
+    TempoMatchResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Tempo matching needs the clip's audio decoded in memory.");
+    const double seconds = static_cast<double>(clip.audio->frames) / clip.audio->sampleRate;
+    if (seconds > 60.0) return refuse("Tempo matching reads at most one minute of audio.");
+    if (seconds < tempodetect::minSeconds) return refuse("That clip is too short to find a tempo (it needs at least " + juce::String(tempodetect::minSeconds, 0) + " seconds).");
+    const auto found = clip_tempo::knownOrEstimate(*clip.audio);
+    if (!found) return refuse("No steady tempo was found in that clip.");
+    // The octave of the detected tempo nearest the project tempo; the fitted bars scale with it.
+    double heard = found->bpm, bars = found->bars;
+    while (heard > d.bpm * std::sqrt(2.0)) { heard *= 0.5; bars *= 0.5; }
+    while (heard < d.bpm / std::sqrt(2.0)) { heard *= 2.0; bars *= 2.0; }
+    out.heard = heard;
+    out.bars = bars >= 1.0 && std::abs(bars - std::round(bars)) < 1e-9 ? static_cast<int>(std::round(bars)) : 0;
+    double ratio = heard / d.bpm;
+    if (out.bars > 0) ratio = out.bars * 240.0 / d.bpm * clip.audio->sampleRate / static_cast<double>(clip.audio->frames);
+    if (std::abs(ratio - 1.0) < 0.002) return refuse("That clip is already at the project tempo (" + juce::String(heard, 1) + " BPM).");
+    if (ratio < 0.5 || ratio > 2.0) return refuse("That clip is too far from the project tempo to match.");
+    out.scene = nextEmptyCell(d, track, scene);
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the matched clip. Add a scene first.");
+    const int target = out.scene;
+    const std::atomic<bool> never{false};
+    auto warped = warpTempo(*clip.audio, ratio, never);
+    if (warped && out.bars > 0) {   // exactly the bars: ceil() in the render may add a frame
+        const auto exact = static_cast<std::size_t>(std::llround(out.bars * 240.0 / d.bpm * clip.audio->sampleRate));
+        if (exact > 0 && exact < warped->frames) {
+            warped->frames = exact; warped->left.resize(exact);
+            if (warped->channels == 2) warped->right.resize(exact);
+            warped->buildWaveform();
+        }
+    }
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " at " + juce::String(d.bpm) + " BPM",
+                                         std::move(warped), "Match clip to tempo");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
+    return out;
+}
+
+ClipTempoResult tempoFromClip(ProjectController& controller, int track, int scene) {
+    ClipTempoResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Tempo detection needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate < tempodetect::minSeconds)
+        return refuse("That clip is too short to find a tempo (it needs at least " + juce::String(tempodetect::minSeconds, 0) + " seconds).");
+    out.tempo = clip_tempo::knownOrEstimate(*clip.audio);   // heard on import when it could be
+    if (!out.tempo) return refuse("No steady tempo was found in that clip. The project tempo is unchanged.");
+    out.bpm = juce::jlimit(static_cast<int>(timeline::minTempo), static_cast<int>(timeline::maxTempo), juce::roundToInt(out.tempo->bpm));
+    if (out.bpm == d.bpm) { out.result.ok = true; return out; }
+    out.result = CommandEngine(controller).batch({SetTempo{out.bpm}}, "Tempo from clip");
+    return out;
+}
+
+Result loadDecodedRackSample(ProjectController& controller, const juce::File& file, int channel, std::shared_ptr<SessionAudioClip> clip) {
+    const auto path = file.getFullPathName();
+    auto result = CommandEngine(controller).execute(LoadRackSample{channel, path, file.getFileNameWithoutExtension(), clip});
+    if (result.ok && !result.changed && !controller.replaceRackSampleAudio(path.toStdString(), clip)) {
+        result.ok = false;
+        result.error = "Session audio storage is full (512 MiB limit)";
+    }
+    controller.rackSampleFinished(file, result.error);
+    return result;
+}
+
+void loadRackSample(ProjectController& controller, const juce::File& file, int channel) {
+    if (controller.isBusy()) { controller.reportAudioImportRefusal("The project is busy; try again when it has finished.", file); return; }
+    controller.decodeRackSample(file, [&controller, file, channel](const AudioClipImportResult& decoded) {
+        if (decoded.clip) loadDecodedRackSample(controller, file, channel, decoded.clip);
+        else controller.reportAudioImportRefusal("Could not load sample: " + decoded.error, file);
+    });
+}
+
+Result loadDecodedRackMultisample(ProjectController& controller, const std::vector<juce::File>& files, int channel,
+                                  std::vector<std::shared_ptr<SessionAudioClip>> clips) {
+    std::vector<juce::String> paths;
+    for (const auto& file : files) paths.push_back(file.getFullPathName());
+    const auto stems = rack_channel::fileStems(paths);
+    auto result = CommandEngine(controller).execute(LoadRackMultisample{channel, paths, rack_channel::multisampleName(stems), std::move(clips)});
+    if (result.ok) {
+        const auto layout = rack_channel::multisampleLayout(stems);
+        controller.rackSampleFinished(files.front(), {});
+        controller.reportAudioImportRefusal("Loaded " + juce::String(static_cast<int>(files.size())) + " files on keys"
+            + (layout.fromNames ? juce::String(", each on the note its name gives.") : juce::String(", one key each from C4 (the names give no notes).")), files.front());
+    } else controller.reportAudioImportRefusal("Could not load the multisample: " + result.error, files.front());
+    return result;
+}
+
+void loadRackMultisample(ProjectController& controller, std::vector<juce::File> files, int channel) {
+    if (files.empty()) return;
+    if (controller.isBusy()) { controller.reportAudioImportRefusal("The project is busy; try again when it has finished.", files.front()); return; }
+    if (files.size() < 2 || files.size() > static_cast<std::size_t>(rack::maxKeyZones)) {
+        controller.reportAudioImportRefusal("Choose 2 to " + juce::String(rack::maxKeyZones) + " files for a multisample.", files.front()); return;
+    }
+    controller.decodeRackSamples(files, [&controller, files, channel](const std::vector<AudioClipImportResult>& decoded) {
+        std::vector<std::shared_ptr<SessionAudioClip>> clips;
+        for (std::size_t k = 0; k < decoded.size(); ++k) {
+            if (!decoded[k].clip) { controller.reportAudioImportRefusal("Could not load " + files[k].getFileName() + ": " + decoded[k].error, files[k]); return; }
+            clips.push_back(decoded[k].clip);
+        }
+        loadDecodedRackMultisample(controller, files, channel, std::move(clips));
+    });
+}
+
+void relinkMissingAudio(ProjectController& controller, const juce::File& folder) {
+    controller.relinkMissingAudio(folder, [&controller](auto prepared) {
+        CommandEngine(controller).execute(RelinkAudio{std::move(prepared)});
+    });
+}
+
+Result importPreparedAudio(ProjectController& controller, session_audio_import::Prepared prepared) {
+    const auto shared = std::make_shared<const session_audio_import::Prepared>(std::move(prepared));
+    const auto result = CommandEngine(controller).execute(ImportClipAudio{shared});
+    controller.audioImportFinished(*shared, result.error);
+    return result;
+}
+
+void importAudioFile(ProjectController& controller, const juce::File& file, int track, int scene) {
+    auto plan = controller.prepareAudioImport(file, track, scene);
+    if (!plan) { controller.reportAudioImportRefusal("Choose an editable Session cell and stop recording before importing audio.", file); return; }
+    detail::decodeThenImport(controller, std::move(*plan));
+}
+
+void importSampleToCell(ProjectController& controller, const juce::File& file, int track, int scene) {
+    if (!controller.canEditMidiClips()) return;
+    auto plan = controller.prepareAudioImport(file, track, scene, true);
+    if (!plan) { controller.reportAudioImportRefusal("Choose an empty, unfrozen Session cell.", file); return; }
+    detail::decodeThenImport(controller, std::move(*plan));
+}
+
+void importSampleToSong(ProjectController& controller, const juce::File& file, int track, std::int64_t tick, bool keepClips) {
+    controller.decodeSongSample(file, track, [&controller, file, track, tick, keepClips](std::shared_ptr<SessionAudioClip> clip) {
+        const auto result = CommandEngine(controller).execute(ImportSongAudio{{track, tick, file, std::move(clip), keepClips}});
+        controller.songSampleImported(file, result.ok && result.changed ? juce::String{} : result.error);
+    });
+}
+
+Result installDecodedAudio(ProjectController& controller, const juce::File& file, int track, int scene, std::shared_ptr<SessionAudioClip> clip) {
+    const auto plan = controller.prepareAudioImport(file, track, scene);
+    if (!plan) {
+        Result refused; refused.error = "That Session cell cannot take audio right now.";
+        controller.reportAudioImportRefusal(refused.error, file);
+        return refused;
+    }
+    return importPreparedAudio(controller, {*plan, {std::move(clip), {}}});
 }
 
 } // namespace alien::command

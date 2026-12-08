@@ -608,7 +608,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     };
     auto curve = [&] {
         const int value = integer("curve");
-        if (ok && value != 0 && value != 1) { error = commandName + " needs \"curve\" to be 0 (linear) or 1 (hold)."; ok = false; }
+        if (ok && (value < 0 || value > 2)) { error = commandName + " needs \"curve\" to be 0 (linear), 1 (hold) or 2 (exponential)."; ok = false; }
         return static_cast<automation::Curve>(value);
     };
     auto pointValue = [&] {

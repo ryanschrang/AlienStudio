@@ -2467,6 +2467,17 @@ static void sendAutomationEditorChecks() {
     require(moved.size() == 2 && moved.back() == top && moved.front().tick < top.tick && rig->controller.undoLabel() == "Edit automation point",
             "a dragged point passes over another and leaves it");
     require(rig->controller.undo() && rig->controller.timeline().automationLanes.back().points.back().value < 0.01f, "one Undo puts the dragged point back");
+    // P0 WS-5: the interpolation list offers Exponential, a new point takes it, and the lane draws with it.
+    auto* curve = childNamed<juce::ComboBox>(*editor, "Automation interpolation");
+    require(curve != nullptr && curve->getNumItems() == 3 && curve->getItemText(2) == "Exponential", "Linear, Hold and Exponential are offered");
+    curve->setSelectedId(3, juce::sendNotificationSync);
+    const auto before = rig->controller.timeline().automationLanes.back().points.size();
+    editor->mouseDown(mouse(*editor, {110, 100}));
+    editor->mouseUp(mouse(*editor, {110, 100}));
+    const auto& curved = rig->controller.timeline().automationLanes.back().points;
+    require(curved.size() == before + 1 && curved.front().curve == alien::automation::Curve::exponential && curved[1].curve != alien::automation::Curve::exponential, "a point placed with Exponential chosen has that curve, and leads into the next");
+    const auto image = editor->createComponentSnapshot(editor->getLocalBounds(), true, 1.0f);
+    require(image.isValid(), "the editor draws a lane with an exponential point");
 }
 
 // A placement clip (T1-03 B2b): a Song region with notes of its own and no Session cell.
