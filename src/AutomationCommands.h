@@ -36,13 +36,14 @@ inline std::uint64_t macroTrack(const ProjectDocument& d, const LaneRef& r) {
     return d.trackId(roleOf(r.stage), r.rack).value;
 }
 
-enum class Kind { setRead, addPoint, movePoint, removePoint };
+enum class Kind { setRead, addPoint, movePoint, removePoint, setMode };
 struct Edit {
     Kind kind{Kind::setRead};
     LaneRef lane;
     bool enabled{};            // setRead
     std::int64_t from{};       // movePoint, removePoint: the tick of the point it acts on
     automation::Point point;   // addPoint, movePoint: the point as it ends up
+    automation::WriteMode mode{};   // setMode
 };
 
 inline constexpr std::array<const char*, automation::parametersPerTrack> parameterNames{
@@ -85,6 +86,12 @@ inline std::optional<bool> laneEnabled(const ProjectDocument& d, const LaneRef& 
     if (r.isPlugin()) { const auto* lane = pluginLane(d.timeline, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt; }
     const auto* lane = trackLane(d.timeline, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt;
 }
+// The lane's write mode; a lane that does not exist yet reads.
+inline automation::WriteMode laneMode(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMacro()) { const auto* lane = macroLane(d, r); return lane != nullptr ? lane->mode : automation::WriteMode::read; }
+    if (r.isPlugin()) { const auto* lane = pluginLane(d.timeline, r); return lane != nullptr ? lane->mode : automation::WriteMode::read; }
+    const auto* lane = trackLane(d.timeline, r); return lane != nullptr ? lane->mode : automation::WriteMode::read;
+}
 inline const automation::Point* pointAt(const ProjectDocument& d, const LaneRef& r, std::int64_t tick) {
     if (const auto* points = pointsOf(d, r))
         for (const auto& p : *points) if (p.tick == tick) return &p;
@@ -98,6 +105,7 @@ inline bool changesNothing(const ProjectDocument& d, const Edit& e) {
     case Kind::addPoint: { const auto* p = pointAt(d, e.lane, e.point.tick); return p != nullptr && *p == e.point; }
     case Kind::movePoint: { const auto* p = pointAt(d, e.lane, e.from); return p != nullptr && e.from == e.point.tick && *p == e.point; }
     case Kind::removePoint: break;
+    case Kind::setMode: return laneMode(d, e.lane) == e.mode;   // reading a lane that is not there yet makes none
     }
     return false;
 }
@@ -124,6 +132,14 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     const auto& song = d.timeline;
     const bool exists = laneExists(d, e.lane);
     if (e.kind == Kind::setRead) return exists ? juce::String{} : juce::String("That lane has no automation yet.");
+    if (e.kind == Kind::setMode) {   // a lane may be armed before it has a point, so this can make the lane
+        if (!automation::validMode(e.mode)) return "An automation mode is read, write, latch or touch.";
+        if (!exists && e.mode != automation::WriteMode::read && e.lane.isPlugin() && song.parameterLanes.size() >= timeline::Timeline::maxParameterLanes)
+            return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxParameterLanes)) + " plugin automation lanes, the most it can hold.";
+        if (!exists && e.mode != automation::WriteMode::read && e.lane.isMacro() && song.macroLanes.size() >= timeline::Timeline::maxMacroLanes)
+            return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxMacroLanes)) + " macro automation lanes, the most it can hold.";
+        return {};
+    }
     if (e.kind == Kind::movePoint || e.kind == Kind::removePoint) {
         if (pointAt(d, e.lane, e.from) == nullptr) return "There is no automation point at tick " + juce::String(e.from) + " on that lane.";
         if (e.kind == Kind::removePoint) return {};
@@ -166,6 +182,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
             lane.put(e.point);
             break;
         case Kind::removePoint: std::erase_if(lane.points, [&](const automation::Point& p) { return p.tick == e.from; }); break;
+        case Kind::setMode: lane.mode = e.mode; break;
         }
     };
     if (e.lane.isMacro()) {

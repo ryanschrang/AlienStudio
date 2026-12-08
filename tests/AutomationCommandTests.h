@@ -60,6 +60,22 @@ static void automationCommandChecks() {
     step(cmd::MoveAutomationPoint{volume, bar, bar, 0.5f, au::Curve::linear}, "Move automation point",
          [&] { return points(volume).front() == au::Point{bar, 0.5f}; }, "and turning it linear drops them");
     step(cmd::RemoveAutomationPoint{volume, bar}, "Remove automation point", [&] { return points(volume).size() == 1; }, "then it goes");
+    // P0 WS-5: a lane's write mode is a document field, one named Undo step, and arming can make an empty lane.
+    require(cmd::name(cmd::Command{cmd::SetAutomationMode{}}) == "SetAutomationMode", "SetAutomationMode has its stable appended name");
+    step(cmd::SetAutomationMode{volume, au::WriteMode::touch}, "Set automation mode",
+         [&] { return song.automationLanes[0].mode == au::WriteMode::touch && points(volume).size() == 1; }, "SetAutomationMode arms a lane and keeps its points");
+    step(cmd::SetAutomationMode{plugin, au::WriteMode::latch}, "Set automation mode",
+         [&] { const auto* lane = alien::automation_edit::pluginLane(song, plugin); return lane != nullptr && lane->mode == au::WriteMode::latch && lane->points.empty(); },
+         "arming a lane with no points yet makes it, empty");
+    step(cmd::SetAutomationMode{volume, au::WriteMode::read}, "Set automation mode",
+         [&] { return song.automationLanes[0].mode == au::WriteMode::read; }, "and back to read");
+    {
+        const auto before = c.document();
+        const auto unchanged = commands.execute(cmd::SetAutomationMode{send, au::WriteMode::read});
+        require(unchanged.ok && !unchanged.changed && alien::sameContent(before, c.document()), "reading a lane that is not there makes nothing");
+        require(cmd::describe(c.document(), cmd::SetAutomationMode{volume, au::WriteMode::write}).contains("volume automation") &&
+                cmd::describe(c.document(), cmd::SetAutomationMode{volume, au::WriteMode::write}).endsWith("to write"), "it says which lane and mode");
+    }
     step(cmd::SetAutomationRead{volume, false}, "Set automation read", [&] { return !song.automationLanes[0].enabled; }, "SetAutomationRead turns a lane off");
     step(cmd::SetAutomationRead{volume, true}, "Set automation read", [&] { return song.automationLanes[0].enabled; }, "and on");
     step(cmd::RemoveAutomationPoint{volume, 2 * bar}, "Remove automation point",
@@ -104,6 +120,8 @@ static void automationCommandChecks() {
         says(cmd::AddAutomationPoint{volume, 0, 1.0f, au::Curve::bezier, 0.5f, 1.5f}, "handles must each be from 0 to 1");
         says(cmd::AddAutomationPoint{volume, 0, 1.0f, au::Curve::linear, 0.0f, 1.0f}, "Only a bezier point has handles");
         says(cmd::MoveAutomationPoint{volume, 3 * bar, bar, 1.0f, au::Curve::linear}, "no automation point at tick");
+        says(cmd::SetAutomationMode{volume, static_cast<au::WriteMode>(4)}, "read, write, latch or touch");
+        says(cmd::SetAutomationMode{missingTrack, au::WriteMode::write}, "no track 99");
         says(cmd::RemoveAutomationPoint{plugin, 0}, "no automation point at tick 0");
         require(alien::sameContent(before, c.document()) && historyOf(c) == history, "refusals change nothing");
 
@@ -148,7 +166,9 @@ static void automationCommandChecks() {
                                              cmd::MoveAutomationPoint{volume, 960, 1920, 1.25f, au::Curve::linear}, cmd::RemoveAutomationPoint{plugin, 480},
                                              cmd::AddAutomationPoint{volume, 480, 0.5f, au::Curve::exponential},
                                              cmd::AddAutomationPoint{volume, 720, 0.5f, au::Curve::bezier, 0.25f, 0.75f},
-                                             cmd::MoveAutomationPoint{plugin, 0, 240, 0.5f, au::Curve::bezier, 0.0f, 1.0f}};
+                                             cmd::MoveAutomationPoint{plugin, 0, 240, 0.5f, au::Curve::bezier, 0.0f, 1.0f},
+                                             cmd::SetAutomationMode{volume, au::WriteMode::touch}, cmd::SetAutomationMode{plugin, au::WriteMode::write},
+                                             cmd::SetAutomationMode{alien::automation_edit::macroLaneRef(alien::RackStage::master, 0, 3), au::WriteMode::latch}};
     for (const auto& command : scripted) {
         error.clear();
         const auto parsed = cmd::parse(cmd::name(command), juce::JSON::parse(juce::JSON::toString(cmd::arguments(command))), error);
@@ -174,6 +194,9 @@ static void automationCommandChecks() {
     refuses("SetAutomationRead", R"({"instance": "04", "parameterId": "x", "enabled": true})", "canonical decimal-string");
     refuses("SetAutomationRead", R"({"instance": 4, "parameterId": "x", "enabled": true})", "text \"instance\"");
     refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 4})", "3 (bezier)");
+    refuses("SetAutomationMode", R"({"track": 0, "parameter": "pan", "mode": "record"})", "read, write, latch or touch");
+    refuses("SetAutomationMode", R"({"track": 0, "parameter": "pan", "mode": 1})", "mode");
+    refuses("SetAutomationMode", R"({"track": 0, "parameter": "pan", "mode": "touch", "tick": 0})", "tick");
     refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": -1})", "3 (bezier)");
     refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 1, "handles": [0, 1]})", "only with a bezier");
     refuses("AddAutomationPoint", R"({"track": 0, "parameter": "pan", "tick": 0, "value": 0, "curve": 3, "handles": [0, 1.5]})", "two numbers from 0 to 1");

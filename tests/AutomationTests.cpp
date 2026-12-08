@@ -1,3 +1,4 @@
+#include <string>
 #include "Automation.h"
 #include "TrackMixer.h"
 #include "Timeline.h"
@@ -46,6 +47,14 @@ int main() {
               && s.points.size() == 2, "handles outside 0..1 are refused");
         check(!s.put({50, 1.0f, Curve::linear, 0.0f, 1.0f}) && s.points.size() == 2, "only a bezier point has handles");
         auto bad = s; bad.points[0].handle2 = -0.1f; check(!bad.valid(1, 100), "and bad handles are refused on load");
+    }
+    {   // P0 WS-5: a lane reads unless armed; an armed lane plays the same, and a mode out of range is invalid.
+        Lane armed{0, Parameter::volume, true, {{0, 0.0f}, {100, 2.0f}}};
+        check(armed.mode == WriteMode::read && armed.valid(1, 100), "a lane reads by default");
+        armed.mode = WriteMode::touch;
+        check(armed.valid(1, 100) && armed.valueAt(50, 1) == 1.0f, "a touch lane is valid and plays its points");
+        armed.mode = static_cast<WriteMode>(4); check(!armed.valid(1, 100), "a mode out of range is invalid");
+        check(std::string(modeName(WriteMode::latch)) == "latch" && std::string(modeName(WriteMode::write)) == "write", "modes have names");
     }
     check(!lane.put({50, std::numeric_limits<float>::quiet_NaN()}) && lane.points.size() == 2, "NaN rejected");
     check(!lane.put({-1, 1.0f}) && !lane.put({20, 3.0f}), "invalid time/value rejected");

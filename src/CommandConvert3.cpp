@@ -1,4 +1,4 @@
-// Command's converting constructor for command types 158-198 of CommandVariant (see Command in CommandEngine.h).
+// Command's converting constructor for command types 158-199 of CommandVariant (see Command in CommandEngine.h).
 // It is compiled once, here, instead of in every file that makes a Command: building one alternative of a variant
 // with about two hundred of them is a deep template instantiation. The types are split over CommandConvert1-3.cpp
 // to keep each compile small; a new command type goes at the end of CommandConvert3.cpp. A type missing from these
@@ -47,5 +47,6 @@ ALIEN_COMMAND_CONVERSION(SetLiveStrings)
 ALIEN_COMMAND_CONVERSION(SetExportSettings)
 ALIEN_COMMAND_CONVERSION(SetTrackMidiOutput)
 ALIEN_COMMAND_CONVERSION(SetTrackMidiOutputOptions)
-static_assert(std::variant_size_v<CommandVariant> == 199, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(SetAutomationMode)
+static_assert(std::variant_size_v<CommandVariant> == 200, "list a new command type above");
 } // namespace alien::command
