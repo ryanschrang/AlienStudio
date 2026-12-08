@@ -343,7 +343,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -409,6 +409,8 @@ public:
             menu.addItem(audioToMidi, "Audio to MIDI (melody) in the next empty cell", canEdit && sourceClip.audio != nullptr);   // CONV-01
         if (sourceClip.isAudioClip())
             menu.addItem(drumsToMidi, "Drums to MIDI (kick, snare, hi-hat) in the next empty cell", canEdit && sourceClip.audio != nullptr);
+            menu.addItem(drumsToRack, "Drums to Channel Rack pattern",
+                         canEdit && sourceClip.audio && !sourceClip.audio->streamed());
         if (sourceClip.isAudioClip())
             menu.addItem(chordsToMidi, "Chords to MIDI in the next empty cell", canEdit && sourceClip.audio != nullptr);
         if (sourceClip.isAudioClip())   // TEMPO-02
@@ -446,7 +448,7 @@ public:
             auto& c = safe->controller;
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
-            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis;
+            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack;
             if (moving || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
@@ -466,6 +468,12 @@ public:
                     return;
                 }
                 const auto name = juce::File::createFileWithoutCheckingPath(path).getFileNameWithoutExtension();
+                if (choice == drumsToRack) {
+                    const auto result = command::drumsToRackGroove(c, clip);
+                    safe->setImportStatus(result.ok ? "Created a Channel Rack pattern from the drum hits." : result.error, {});
+                    if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                    return;
+                }
                 if (choice == quickResynthesis) {
                     const auto result = command::quickResynthesisToRack(c, clip);
                     safe->setImportStatus(result.ok ? "Added a resynthesis channel: " + name : result.error, {});

@@ -1023,6 +1023,33 @@ inline AudioToMidiResult audioToMidi(ProjectController& controller, int track, i
     return out;
 }
 
+// CONV-01: feed detected drum hits to the existing Rack groove importer at the project tempo.
+inline Result drumsToRackGroove(ProjectController& controller, const SessionClip& source) {
+    if (!controller.canEditMidiClips()) return {false, "Finish the current operation first."};
+    if (!source.audio || source.audio->streamed() || !(source.audio->sampleRate > 0.0))
+        return {false, "Drums to Channel Rack needs the clip's audio decoded in memory."};
+
+    const double stepsPerSecond = controller.document().bpm / 60.0 * 4.0;
+    const double sourceSteps = static_cast<double>(source.audio->frames) / source.audio->sampleRate * stepsPerSecond;
+    if (sourceSteps > rack::maxSteps)
+        return {false, "The audio is longer than a Channel Rack pattern at the project tempo."};
+
+    const auto hits = audio_to_midi::detectDrums(*source.audio);
+    if (hits.empty()) return {false, "No drum hits were found in that audio."};
+    auto groove = std::make_shared<midi_import::ImportedClip>();
+    groove->lengthTicks = std::max(1, PianoRollPattern::toTicks(sourceSteps));
+    groove->notes.reserve(hits.size());
+    for (const auto& hit : hits) {
+        groove->notes.push_back({midi_import::gmDrumChannel, hit.pitch,
+            PianoRollPattern::toTicks(hit.start * stepsPerSecond),
+            std::max(1, PianoRollPattern::toTicks(hit.length * stepsPerSecond)), hit.velocity});
+    }
+
+    const auto name = juce::File::createFileWithoutCheckingPath(source.audioFilePath).getFileNameWithoutExtension();
+    return CommandEngine(controller).batch({ImportRackGroove{groove, name.isEmpty() ? juce::String("Audio groove") : name}},
+                                          "Drums to Channel Rack");
+}
+
 // Chords to MIDI (CONV-01 part 3): the harmony of a Session audio clip, named bar by bar (and by half bar) as the chord
 // track's detection names it (ChordDetectAudio.h), written as block chords (root position, from the octave of C3) in
 // the next empty cell of the track, at the project tempo, as one Undo step. At most 16 bars are read.

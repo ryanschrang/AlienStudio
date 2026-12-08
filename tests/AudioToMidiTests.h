@@ -142,6 +142,36 @@ static void audioToMidiChecks() {
     require(d.clip(0, 2).notes().notes.size() == 3 && d.clip(0, 2).notes().loopSteps == 16 && d.clip(0, 0).audio == clip, "a one-bar MIDI clip; the audio stays");
     require(c.undo() && !d.cellClip(0, 2), "one Undo removes it");
     require(!cmd::audioToMidi(c, 0, 1).result.ok, "a MIDI clip has no audio to read");
+    {
+        const auto drums = drumLoop();
+        require(cmd::installDecodedAudio(c, path.getSiblingFile("drum-groove-test.wav"), 0, 0, drums).ok,
+                "install the drum source");
+        const int before = d.channelRack.patternCount;
+        const auto madeGroove = cmd::drumsToRackGroove(c, d.clip(0, 0));
+        require(madeGroove.ok && madeGroove.changed && d.channelRack.patternCount == before + 1
+                && c.undoLabel() == "Drums to Channel Rack", "create one undoable rack groove");
+        const auto& rack = d.channelRack;
+        const auto& groove = rack.pattern(rack.selectedPattern);
+        require(groove.length == 16 && d.clip(0, 0).audio == drums, "keep a one-bar loop and preserve the source audio");
+        const auto checkRow = [&](alien::rack_groove::Role role, std::initializer_list<int> expected) {
+            for (int channel = 0; channel < rack.channelCount; ++channel) {
+                if (alien::rack_groove::classify(rack, channel) != static_cast<int>(role)) continue;
+                std::vector<int> steps;
+                for (int step = 0; step < groove.length; ++step)
+                    if (groove.steps[static_cast<std::size_t>(channel)][static_cast<std::size_t>(step)].on) steps.push_back(step);
+                return steps == std::vector<int>(expected);
+            }
+            return false;
+        };
+        require(checkRow(alien::rack_groove::Role::kick, {0, 8})
+                && checkRow(alien::rack_groove::Role::snare, {4, 12})
+                && checkRow(alien::rack_groove::Role::closedHat, {0, 2, 6, 8, 10, 14}),
+                "place detected drums on the expected Rack rows and steps");
+        require(c.undo() && d.channelRack.patternCount == before && d.clip(0, 0).audio == drums,
+                "undo removes the groove without changing its source");
+        require(!cmd::drumsToRackGroove(c, d.clip(0, 1)).ok && d.channelRack.patternCount == before,
+                "a MIDI cell cannot create an audio groove");
+    }
     // Chords to MIDI (CONV-01 part 3): the progression as block chords in the next empty cell of its track.
     {
         const auto progression = progressionClip();
