@@ -444,9 +444,14 @@ public:
     // missing, replaced or switched off does nothing. No allocation, no lock; the call into the plugin is
     // contained like every other. Returns how many parameters were changed.
     int applyParameterAutomation(const std::vector<automation::ParameterLane>& lanes, double tick) noexcept {
+        return applyParameterAutomation(lanes, tick, [](const automation::ParameterLane&) { return false; });
+    }
+    // The same, leaving out the lanes `skip` names (P0 WS-5: lanes being recorded, whose parameter the person holds).
+    template <class Skip>
+    int applyParameterAutomation(const std::vector<automation::ParameterLane>& lanes, double tick, Skip&& skip) noexcept {
         int changed = 0;
         for (const auto& lane : lanes) {
-            if (!lane.enabled || lane.points.empty()) continue;
+            if (!lane.enabled || lane.points.empty() || skip(lane)) continue;
             changed += setAutomated(lane.target, [&](float current) { return lane.valueAt(tick, current); });
         }
         return changed;

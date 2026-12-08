@@ -7,6 +7,7 @@
 #include "PluginHost.h"
 #include "ProjectController.h"
 #include "TimelineView.h"
+#include "AutomationWriter.h"
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -298,6 +299,14 @@ static void editor() {
     read->triggerClick();
     juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
     require(!c.timeline().parameterLanes[0].enabled, "Read switches the plugin lane off");
+    // P0 WS-5: a plugin parameter's lane can be armed to record from the plugin's own window.
+    juce::ComboBox* mode = nullptr;
+    for (auto* child : editor.getChildren()) if (child->getName() == "Automation mode") mode = dynamic_cast<juce::ComboBox*>(child);
+    require(mode != nullptr && mode->isEnabled() && mode->getSelectedId() == 1, "the mode chooser is offered for a plugin lane, Off to start");
+    mode->setSelectedId(4, juce::sendNotificationSync);
+    require(c.timeline().parameterLanes[0].mode == automation::WriteMode::touch && c.undoLabel() == "Set automation mode", "choosing Touch arms the plugin lane");
+    require(c.undo() && c.timeline().parameterLanes[0].mode == automation::WriteMode::read, "one Undo disarms it");
+    editor.refresh();
     editor.refresh();
     require(parameter->getSelectedId() == TrackAutomationEditor::pluginBase + 1, "the parameter stays chosen across a refresh");
     // A macro lane (RACK-01 part 2): drawn like a plugin's, 0 to 1, named by the rack's track identity.
@@ -512,6 +521,82 @@ static void layerHost() {
     std::puts("PASS: the host loads, automates and snapshots instrument layers");
 }
 
+// P0 WS-5: a plugin parameter's lane records what the person sets in the plugin's own window while they hold the
+// control (its change gesture). The lane's playback and a value set outside a gesture are not moves; while the lane is
+// written the engine leaves the parameter to the person; letting go in Touch commits the pass as one Undo step.
+static void pluginRecording() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    ProjectController c(*engine);
+    c.pushDocumentToEngine();
+    command::CommandEngine commands(c);
+    require(commands.execute(command::InsertDevice{RackStage::track, 0, 0, effect("recorded")}).changed, "a device on track 1");
+    const auto instance = c.document().tracks[0].plugins.effects[0].instanceId;
+    PluginHost host(*engine->plugins, {}, factory());
+    std::vector<PluginRackState> racks{c.document().tracks[0].plugins};
+    require(host.restore(racks, c.document().masterPlugins, 48000).isEmpty(), "the engine loads the device");
+    auto& knob = *effectAt(*engine->plugins, 0, 0).cutoff;
+    require(commands.execute(command::SetSongLength{1}).ok, "a one-bar song");
+    automation_edit::LaneRef lane; lane.plugin = {instance, "cutoff"};
+    require(commands.execute(command::AddAutomationPoint{lane, 0, 0.0f, automation::Curve::linear}).changed
+            && commands.execute(command::AddAutomationPoint{lane, timeline::ticksPerBar, 1.0f, automation::Curve::linear}).changed, "draw the lane");
+    require(commands.execute(command::SetAutomationMode{lane, automation::WriteMode::touch}).changed, "arm it in Touch");
+    require(host.parameterTouch(lane.plugin).has_value() && !host.parameterTouch({instance, "missing"}) && !host.parameterTouch({instance + 999, "cutoff"}),
+            "the host answers for a loaded parameter only");
+
+    AutomationWriter writer;
+    const AutomationWriter::PluginTouches touches = [&](const automation::ParameterTarget& t) { return host.parameterTouch(t); };
+    const auto play = [&](std::int64_t tick, double ms) {
+        const int committed = writer.update(c, {true, tick}, ms, touches);
+        engine->setParametersWriting(writer.pluginsWriting());
+        return committed;
+    };
+    std::array<float, 512> left{}, right{};
+    const auto render = [&](int blocks) {
+        float* outputs[]{left.data(), right.data()};
+        for (int b = 0; b < blocks; ++b) engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 512, {});
+    };
+    engine->patternMode.store(2);
+    engine->playing.store(true);
+    render(8);
+    require(knob.get() > 0.0f, "the lane plays");
+    require(play(0, 0) == 0 && writer.pluginsWriting().empty(), "the lane's own playback is not a move");
+    knob.setValueNotifyingHost(0.3f);
+    require(play(240, 50) == 0 && writer.pluginsWriting().empty(), "a value set outside a gesture is not a move");
+    knob.beginChangeGesture();
+    knob.setValueNotifyingHost(0.9f);
+    require(play(480, 100) == 0 && writer.pluginsWriting() == std::vector<automation::ParameterTarget>{lane.plugin},
+            "grabbing the control in the plugin's window starts the pass");
+    require(engine->parameterLaneWriting(lane.plugin) && !engine->parameterLaneWriting({instance, "mix"}) && !engine->parameterLaneWriting({instance + 1, "cutoff"}),
+            "the engine knows exactly which plugin lane is written");
+    const auto before = allocations;
+    render(4);
+    require(allocations == before && knob.get() == 0.9f, "while it is written the engine leaves the parameter to the person, without allocating");
+    knob.setValueNotifyingHost(0.6f);
+    require(play(960, 150) == 0, "the move is heard");
+    knob.endChangeGesture();
+    require(play(1440, 200) == 1 && c.undoLabel() == "Record automation" && writer.pluginsWriting().empty(), "letting go in Touch commits the pass");
+    const auto points = [&] {
+        for (const auto& l : c.timeline().parameterLanes) if (l.target == lane.plugin) return l.points;
+        return std::vector<automation::Point>{};
+    };
+    {
+        const auto written = points();
+        const std::vector<std::pair<std::int64_t, float>> expected{{0, 0.0f}, {240, 0.3f}, {480, 0.9f}, {960, 0.6f}, {timeline::ticksPerBar, 1.0f}};
+        bool same = written.size() == expected.size();
+        for (std::size_t i = 0; same && i < written.size(); ++i) same = written[i].tick == expected[i].first && std::abs(written[i].value - expected[i].second) < 1e-5f;
+        require(same, "the pass starts from the value before the grab and keeps the lane outside it");
+    }
+    engine->setParametersWriting(writer.pluginsWriting());
+    require(!engine->parameterLaneWriting(lane.plugin), "the engine plays the lane again");
+    require(c.undo() && points().size() == 2, "one Undo removes the pass");
+    require(commands.execute(command::SetAutomationMode{lane, automation::WriteMode::read}).changed, "set back to Off");
+    knob.beginChangeGesture(); knob.setValueNotifyingHost(0.2f); knob.endChangeGesture();
+    require(play(1600, 300) == 0 && writer.pluginsWriting().empty() && writer.update(c, {false, -1}, 350, touches) == 0, "a lane set back to Off records nothing");
+    engine->playing.store(false);
+    std::puts("PASS: a plugin parameter's lane records the plugin's own window by its gestures");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     lookups();
@@ -523,5 +608,6 @@ int main() {
     rackAndMaster();
     editor();
     layerHost();
+    pluginRecording();
     return 0;
 }

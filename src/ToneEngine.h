@@ -19,6 +19,8 @@
 #include "PianoRollSequence.h"
 #include "MidiInputEngine.h"
 #include "MidiOutputEngine.h"
+#include "ParameterAutomation.h"
+#include <string_view>
 #include "MidiControllerMappings.h"
 #include "SessionAudioClip.h"
 #include "TrackMixer.h"
@@ -193,6 +195,41 @@ public:
             const auto mask = slot.mask.load(std::memory_order_acquire);
             if (mask != 0 && slot.rack.load(std::memory_order_acquire) == rack && ((mask >> static_cast<unsigned>(macro)) & 1u)) return true;
         }
+        return false;
+    }
+    // The plugin parameter lanes being written now, by their plugin's instance identity and a hash of the parameter's
+    // ID; a slot with instance 0 is free. Like macroWriting: the message thread frees a slot before it changes it, so a
+    // reader sees at worst one block of a stale or missing entry, and the audio thread only reads.
+    struct ParameterWriting { std::atomic<std::uint64_t> instance{}; std::atomic<std::uint64_t> id{}; };
+    static constexpr std::size_t parameterWritingSlots = 16;
+    std::array<ParameterWriting, parameterWritingSlots> parameterWriting{};
+    std::atomic<std::size_t> parametersWritingCount{0};
+    // FNV-1a: no allocation, the same on both threads.
+    static std::uint64_t parameterIdHash(std::string_view id) noexcept {
+        std::uint64_t hash = 14695981039346656037ull;
+        for (const unsigned char c : id) { hash ^= c; hash *= 1099511628211ull; }
+        return hash;
+    }
+    // Message thread: publishes the plugin lanes being written (AutomationWriter::pluginsWriting); past the slots, the
+    // rest go on playing their lanes.
+    void setParametersWriting(const std::vector<alien::automation::ParameterTarget>& writing) noexcept {
+        for (std::size_t i = 0; i < parameterWritingSlots; ++i) {
+            const std::uint64_t instance = i < writing.size() ? writing[i].instance : 0;
+            const std::uint64_t id = i < writing.size() ? parameterIdHash(writing[i].parameterId) : 0;
+            auto& slot = parameterWriting[i];
+            if (slot.instance.load(std::memory_order_relaxed) == instance && slot.id.load(std::memory_order_relaxed) == id) continue;
+            slot.instance.store(0, std::memory_order_release);
+            slot.id.store(id, std::memory_order_release);
+            slot.instance.store(instance, std::memory_order_release);
+        }
+        parametersWritingCount.store(std::min(writing.size(), parameterWritingSlots), std::memory_order_release);
+    }
+    // Audio thread: whether a plugin parameter's lane is being written, so the Song leaves the parameter to the person.
+    bool parameterLaneWriting(const alien::automation::ParameterTarget& target) const noexcept {
+        if (parametersWritingCount.load(std::memory_order_acquire) == 0 || target.instance == 0) return false;
+        const auto id = parameterIdHash(target.parameterId);
+        for (const auto& slot : parameterWriting)
+            if (slot.instance.load(std::memory_order_acquire) == target.instance && slot.id.load(std::memory_order_acquire) == id) return true;
         return false;
     }
     NoteQueue notes;

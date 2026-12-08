@@ -3094,7 +3094,7 @@ public:
         // P0 WS-5: how the lane records the mixer's moves while the Song plays. Off is the read mode: it plays only.
         modeBox.setName("Automation mode");
         modeBox.addItem("Off", 1); modeBox.addItem("Write", 2); modeBox.addItem("Latch", 3); modeBox.addItem("Touch", 4);
-        modeBox.setTooltip("Record this lane from the mixer or the macro knob while the Song plays: Write from play to stop, Latch from the first move to stop, Touch while the control moves");
+        modeBox.setTooltip("Record this lane from the mixer, the macro knob or the plugin's own window while the Song plays: Write from play to stop, Latch from the first move to stop, Touch while the control moves");
         modeBox.onChange = [this] {
             const auto lane = laneRef();
             const int id = modeBox.getSelectedId();
@@ -3259,9 +3259,9 @@ private:
         return lane;
     }
     bool trackChosen() const { return trackBox.getSelectedId() < targetBase; }
-    // A track's volume, pan and send lanes record from the mixer, and a rack's macro lanes from its macro knobs;
-    // plugin parameter lanes do not record yet.
-    bool armable() const { return (trackChosen() && !normalized()) || selectedMacro() >= 0; }
+    // A track's volume, pan and send lanes record from the mixer, a rack's macro lanes from its macro knobs, and a
+    // plugin parameter's lane from the plugin's own window.
+    bool armable() const { return trackChosen() || normalized(); }
     int selectedTrack() const { return std::max(0, trackBox.getSelectedId() - 1); }
     // What pluginParameters is asked about: the track, or the chosen entry's rack number.
     int selectedRack() const { return trackChosen() ? selectedTrack() : trackBox.getSelectedId() - targetBase; }
