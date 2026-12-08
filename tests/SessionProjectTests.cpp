@@ -243,6 +243,20 @@ static void controllerMappingFormatTests() {
         auto badSlot = macros; badSlot.controllerMappings.back().target.slot = 8;
         require(!badSlot.valid(), "a macro past 8 is invalid");
     }
+    {   // format 69: a control mapped to a plugin parameter, by instance identity and parameter ID.
+        auto plugins = source; plugins.controllerMappings.push_back({4, 60, {cm::Kind::pluginParameter, 0, -1, 0xabcdef0123456789ull, "Filter Cutoff"}});
+        const auto pluginJson = alien::serializeSessionProject(plugins);
+        alien::SessionProjectData back;
+        require(alien::parseSessionProject(pluginJson, back, error) && back.controllerMappings == plugins.controllerMappings, "a plugin parameter mapping round-trips");
+        auto root = juce::JSON::parse(pluginJson); root.getDynamicObject()->setProperty("version", 68);
+        require(!alien::parseSessionProject(juce::JSON::toString(root), back, error) && error.contains("format 69"), "a plugin mapping in a format 68 file is refused");
+        auto noId = plugins; noId.controllerMappings.back().target.parameterId.clear();
+        require(!noId.valid(), "a plugin target needs its parameter ID");
+        auto onTrack = plugins; onTrack.controllerMappings.back().target.track = 0x55;
+        require(!onTrack.valid(), "a plugin target takes no track");
+        auto stray = source; stray.controllerMappings[0].target.instance = 0x99;
+        require(!stray.valid(), "only a plugin target takes an instance");
+    }
     auto invalid = source; invalid.controllerMappings.push_back({0, 8, {cm::Kind::play, 7, -1}});
     require(!invalid.valid() && alien::serializeSessionProject(invalid).isEmpty(), "an invalid table is never written");
 }

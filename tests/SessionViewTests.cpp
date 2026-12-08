@@ -1657,6 +1657,18 @@ static void controllerMappingChecks() {
     require(bound != nullptr && bound->target.kind == alien::controller_map::Kind::macro && bound->target.slot == 2
             && bound->target.track == rig.controller.document().trackId(alien::TrackRole::session, 0).value && shown->getText() == "CC 30  |  Ch 1",
             "Learn binds it to that track's macro");
+    // The plugin parameter last touched in a plugin's window (P0 WS-3 part 3).
+    require(!target->isItemEnabled(SessionView::pluginTargetId), "with no parameter touched, the plugin choice is off");
+    v.lastTouchedParameter = [] { return std::optional(std::pair{alien::automation::ParameterTarget{0x42, "gain"}, juce::String("Synth: Gain")}); };
+    v.tick();
+    require(target->isItemEnabled(SessionView::pluginTargetId) && target->getItemText(7) == "Plugin: Synth: Gain", "a touched parameter is offered by name");
+    target->setSelectedId(SessionView::pluginTargetId, juce::sendNotificationSync);
+    clickButton(*learn);
+    require(!rig.engine.controllerMappings.processCC(5, 70, 10), "its knob is learned");
+    v.tick();
+    const auto* knob = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, 5 * 128 + 70);
+    require(knob != nullptr && knob->target == alien::controller_map::Target{alien::controller_map::Kind::pluginParameter, 0, -1, 0x42, "gain"}
+            && shown->getText() == "CC 70  |  Ch 6", "Learn binds the next CC to that parameter");
 }
 
 int main() {

@@ -2,6 +2,7 @@
 #include "FlLook.h"
 #include "ProjectController.h"
 #include "CommandEngine.h"
+#include "ParameterAutomation.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
 #include "SessionClipButton.h"
@@ -166,7 +167,7 @@ public:
 
         addAndMakeVisible(controllerTarget);
         controllerTarget.setName("MIDI controller mapping action");
-        controllerTarget.setTooltip("Choose what a MIDI CC controls: a scene, Stop all, Play, Stop, or a track's volume, pan, mute, solo, a send or a rack macro");
+        controllerTarget.setTooltip("Choose what a MIDI CC controls: a scene, Stop all, Play, Stop, or a track's volume, pan, mute, solo, a send or a rack macro, or the plugin parameter last touched in a plugin window");
         refreshControllerTargets();
         controllerTarget.setSelectedId(1, juce::dontSendNotification);
         controllerTarget.onChange = [this] { if (learningTarget >= 0) { engine.controllerMappings.cancelLearn(); setLearning(-1); } updateControllerMappingLabel(); };
@@ -295,6 +296,8 @@ public:
     static constexpr int recordAudioLoopBase = 3000, cancelAudioLoopId = 3100, overdubAudioLoopId = 3101,
                          overdubUntilStoppedId = 3102, finishAudioOverdubId = 3103;
     std::function<void(std::uint64_t)> onEditRackClip;
+    // P0 WS-3 part 3: the plugin parameter last touched in a plugin's window, with its name, for the MIDI map chooser.
+    std::function<std::optional<std::pair<alien::automation::ParameterTarget, juce::String>>()> lastTouchedParameter;
     std::function<void(juce::PopupMenu, std::function<void(int)>)> rackMenuLauncher;
     void showRackClipMenu() {
         const auto& rack = controller.channelRack();
@@ -1260,12 +1263,19 @@ public:
     // (macroTargetItem on).
     static constexpr int trackTargetId(int track, int item) noexcept { return trackTargetBase + track * trackTargetStride + item; }
     static constexpr int macroTargetItem = 4 + maxReturns;
+    static constexpr int pluginTargetId = 8;   // the plugin parameter last touched (part 3)
 private:
     static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7, trackTargetBase = 100, trackTargetStride = 32;
     static_assert(macroTargetItem + controller_map::macroCount <= trackTargetStride);
+    std::optional<std::pair<alien::automation::ParameterTarget, juce::String>> touchedParameter() const {
+        return lastTouchedParameter ? lastTouchedParameter() : std::nullopt;
+    }
     void refreshControllerTargets() {
         const auto& d = controller.document();
+        const auto touched = touchedParameter();
         juce::String signature(d.trackCount());
+        if (touched) signature << "|p" << juce::String(static_cast<juce::uint64>(touched->first.instance)) << "/" << juce::String::fromUTF8(touched->first.parameterId.c_str())
+                               << "/" << touched->second;
         for (const auto& t : d.tracks) {
             signature << "|" << t.name;
             for (const auto& macro : t.plugins.macros) signature << "/" << macro.name;
@@ -1279,6 +1289,8 @@ private:
         controllerTarget.addItem("Stop all", stopAllTargetId);
         controllerTarget.addItem("Play", playTargetId);
         controllerTarget.addItem("Stop", stopTargetId);
+        controllerTarget.addItem(touched ? "Plugin: " + touched->second : juce::String("Touch a plugin parameter to map it"), pluginTargetId);
+        controllerTarget.setItemEnabled(pluginTargetId, touched.has_value());
         for (int t = 0; t < d.trackCount() && t < maxSessionTracks; ++t) {
             juce::PopupMenu menu;
             const int base = trackTargetBase + t * trackTargetStride;
@@ -1305,6 +1317,11 @@ private:
         if (id == stopAllTargetId) return command::MapController{Kind::stopAll};
         if (id == playTargetId) return command::MapController{Kind::play};
         if (id == stopTargetId) return command::MapController{Kind::stop};
+        if (id == pluginTargetId) {
+            const auto touched = touchedParameter();
+            if (!touched) return std::nullopt;
+            return command::MapController{Kind::pluginParameter, -1, -1, 0, 0, touched->first.instance, touched->first.parameterId};
+        }
         const int track = (id - trackTargetBase) / trackTargetStride, item = (id - trackTargetBase) % trackTargetStride;
         if (id < trackTargetBase || track >= d.trackCount()) return std::nullopt;
         if (item < 4) return command::MapController{item == 0 ? Kind::trackVolume : item == 1 ? Kind::trackPan : item == 2 ? Kind::trackMute : Kind::trackSolo, track, -1};
@@ -1321,7 +1338,7 @@ private:
         const auto command = targetCommand(controllerTarget.getSelectedId());
         if (!command) return nullptr;
         const auto& d = controller.document();
-        controller_map::Target target{command->target, 0, command->slot};
+        controller_map::Target target{command->target, 0, command->slot, command->instance, command->parameterId};
         if (controller_map::needsTrack(command->target)) target.track = d.trackId(TrackRole::session, command->track).value;
         return controller_map::mappingFor(d.controllerMappings, target);
     }

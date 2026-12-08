@@ -373,6 +373,46 @@ public:
         }
         return touch;
     }
+    // P0 WS-3 part 3: a MIDI control sets a loaded plugin's parameter (0 to 1), found by identity anywhere, as the
+    // plugin's own window would: inside a change gesture, so a lane being recorded hears it like a person's edit.
+    // False when the plugin or parameter is not loaded. Message thread; the call into the plugin is contained.
+    bool setParameterFromControl(const automation::ParameterTarget& target, float value) {
+        const auto found = findInstance(target.instance);
+        if (!found || !std::isfinite(value)) return false;
+        const auto id = juce::String::fromUTF8(target.parameterId.c_str());
+        bool set = false;
+        const juce::ScopedValueSetter<bool> quiet(controlling, true);
+        fault::Fault fault;
+        if (!fault::guarded([&] {
+            for (auto* p : found->slot->processor->getParameters())
+                if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p); hosted != nullptr && hosted->getParameterID() == id) {
+                    p->beginChangeGesture();
+                    p->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, value));
+                    p->endChangeGesture();
+                    set = true;
+                    break;
+                }
+        }, fault)) { runtime.markFaulted(*found->slot, found->rack, found->index, PluginPhase::query, fault); return false; }
+        return set;
+    }
+    // The parameter last touched in a plugin's own window (a change gesture begun there, never one a MIDI control
+    // made), with "Plugin: Parameter" for a menu; nothing when none was, or its plugin is no longer loaded.
+    std::optional<std::pair<automation::ParameterTarget, juce::String>> lastTouchedParameter() {
+        if (!lastTouched) return std::nullopt;
+        const auto found = findInstance(lastTouched->instance);
+        if (!found) return std::nullopt;
+        const auto id = juce::String::fromUTF8(lastTouched->parameterId.c_str());
+        std::optional<std::pair<automation::ParameterTarget, juce::String>> result;
+        fault::Fault fault;
+        if (!fault::guarded([&] {
+            for (auto* p : found->slot->processor->getParameters())
+                if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p); hosted != nullptr && hosted->getParameterID() == id) {
+                    result = std::pair{*lastTouched, found->slot->processor->getName() + ": " + p->getName(48)};
+                    break;
+                }
+        }, fault)) { runtime.markFaulted(*found->slot, found->rack, found->index, PluginPhase::query, fault); return std::nullopt; }
+        return result;
+    }
     // The places besides the tracks whose plugins the automation editor offers (T1-09), by rack number for
     // parameterChoices, with a name: the master, each return and group bus in use, and the Channel Rack.
     template <class Document>
@@ -843,7 +883,8 @@ private:
         if (hosted==nullptr) return;
         const std::pair<std::uint64_t,std::string> key{found->slot->instanceId,hosted->getParameterID().toStdString()};
         auto at=edits.find(key);
-        if (gesture>0) { if (at==edits.end()) at=edits.emplace(key,Edit{}).first; at->second.held=true; }
+        if (gesture>0) { if (at==edits.end()) at=edits.emplace(key,Edit{}).first; at->second.held=true;
+                         if (!controlling) lastTouched=automation::ParameterTarget{key.first,key.second}; }
         if (at==edits.end()) return;
         if (gesture<0) at->second.held=false;
         if (value!=nullptr && at->second.held) { at->second.edited=*value; ++at->second.moves; }
@@ -884,6 +925,8 @@ private:
     // being recorded never sees its count of moves go back.
     struct Edit { float edited{}; std::uint64_t moves{}; bool held{}; };
     std::map<std::pair<std::uint64_t,std::string>,Edit> edits;
+    std::optional<automation::ParameterTarget> lastTouched;   // P0 WS-3 part 3: for the MIDI map chooser
+    bool controlling{false};                                  // a MIDI control is setting a parameter: not a touch
     std::uint32_t reportedDrops{0};
 };
 }
