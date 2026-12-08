@@ -2,6 +2,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "MidiOutputDeviceManager.h"
+#include "MidiOutputTarget.h"
 #include "SessionCapacity.h"
 #include <array>
 #include <functional>
@@ -128,7 +129,10 @@ public:
         addAndMakeVisible(refresh); refresh.setButtonText("Refresh"); refresh.setName("Refresh and retry MIDI output");
         refresh.onClick = [this] { refreshDevices(true); };
         addAndMakeVisible(status); status.setName("MIDI output status");
-        refreshDevices(false);
+        // The managers already hold the ports found at startup, so refreshDevices would see no change and leave the
+        // list empty: fill it here.
+        rebuild();
+        updateStatus();
     }
 
     std::function<void(int, const MidiOutputTarget&)> onTargetChanged;
@@ -173,7 +177,7 @@ private:
             managers[i]->refresh(available, retry);
             changed |= oldDevices != managers[i]->getDevices() || previous != managers[i]->getState();
         }
-        if (changed) rebuild();
+        if (changed || retry) rebuild();
         updateStatus();
     }
     void rebuild() {

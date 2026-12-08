@@ -12,6 +12,7 @@ static void require(bool ok, const char* message) {
 }
 static void pump() { juce::MessageManager::getInstance()->runDispatchLoopUntil(20); }
 #include "MidiInputPanelTests.h"
+#include "MidiOutputPanelTests.h"
 struct Counter : juce::MidiKeyboardState::Listener {
     int ons{}, offs{};
     void handleNoteOn(juce::MidiKeyboardState*, int, int, float) override { ++ons; }
@@ -1130,5 +1131,6 @@ int main() {
     checkCompactWorkspace();
     checkSessionClipButton();
     checkMidiInputPanel();
+    checkMidiOutputPanel();
     std::cout << "PASS: Tab routing, editor exclusion, octave recovery, release and listener lifecycle\n";
 }
