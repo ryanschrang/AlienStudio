@@ -6,6 +6,7 @@
 #include "SpectralBalance48k.h"
 #include "IntegratedLoudness48k.h"
 #include "ExportSettings.h"
+#include "StockEffects.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cmath>
 #include <limits>
@@ -126,6 +127,42 @@ inline std::int64_t exportFrameCount(const timeline::TempoMap& tempo, std::int64
     return static_cast<std::int64_t>(std::ceil(frames - 1.0e-9L));
 }
 
+// Hardware devices only run on the audio device, so an offline render through an active one would be missing its
+// sound. Names the first chain that stops this render (freezeTrack >= 0: that track's chain only; stems are taken
+// before the Master), as text for the user; empty when nothing does.
+inline juce::String externalDeviceBlockingRender(const SessionProjectData& project, int freezeTrack, bool stems = false) {
+    const auto active = [](const PluginState& state) {
+        if (state.bypass || state.descriptionXml.isEmpty()) return false;
+        juce::PluginDescription description;
+        const auto xml = juce::parseXML(state.descriptionXml);
+        return xml && description.loadFromXml(*xml) && stock::isStock(description)
+            && description.fileOrIdentifier == stock::catalog[18].id;
+    };
+    const auto blocks = [&](const PluginRackState& rack) {
+        if (std::any_of(rack.effects.begin(), rack.effects.end(), active)) return true;
+        return std::any_of(rack.layers.begin(), rack.layers.end(),
+            [&](const InstrumentLayer& layer) { return std::any_of(layer.effects.begin(), layer.effects.end(), active); });
+    };
+    const auto text = [](const juce::String& chain) {
+        return chain + " has an External Audio Effect, which only runs on the audio device. Bypass it to render.";
+    };
+    const auto named = [](const juce::String& own, const juce::String& otherwise) { return own.isNotEmpty() ? own : otherwise; };
+    for (std::size_t t = 0; t < project.plugins.size(); ++t) {
+        if (freezeTrack >= 0 && static_cast<int>(t) != freezeTrack) continue;
+        if (t < project.trackSettings.size() && project.trackSettings[t].frozen()) continue;
+        if (blocks(project.plugins[t]))
+            return text(named(t < project.trackNames.size() ? project.trackNames[t] : juce::String(),
+                              "Track " + juce::String(static_cast<int>(t) + 1)));
+    }
+    if (freezeTrack >= 0) return {};
+    if (!stems && blocks(project.masterPlugins)) return text("Master");
+    for (std::size_t r = 0; r < project.returnPlugins.size(); ++r)
+        if (blocks(project.returnPlugins[r])) return text(defaultReturnName(static_cast<int>(r)));
+    for (std::size_t b = 0; b < project.busPlugins.size(); ++b)
+        if (blocks(project.busPlugins[b])) return text(named(project.buses[b].name, "Bus " + juce::String(static_cast<int>(b) + 1)));
+    return {};
+}
+
 // Worker-only render, with an isolated engine using exactly the live DSP path.
 // The caller retains all pointed-to sample assets until this function returns.
 inline bool exportArrangementWav(const juce::File& target, const SessionProjectData& project,
@@ -145,6 +182,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     if (!project.valid() || !livesong.timeline.valid(project.trackCount(), project.sceneCount(), project.channelRack.patternCount)
         || !livesong.timeline.hasRegions()) {
         error="Add at least one clip or pattern to the Arrangement before exporting."; return false;
+    }
+    if (const auto blocked = externalDeviceBlockingRender(project, options.freezeTrack, options.stems); blocked.isNotEmpty()) {
+        error = blocked; return false;
     }
     // The export plays the song through once from the requested start, never looping.
     // (A snapshot is megabytes: it lives on the heap, never on this thread's stack.)

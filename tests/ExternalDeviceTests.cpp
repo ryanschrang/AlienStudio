@@ -1,7 +1,9 @@
 // External hardware devices: the engine's view of the audio interface, and the devices that use it.
 #include "HardwareIO.h"
 #include "PluginHost.h"
+#include "RackSounds.h"
 #include "ToneEngine.h"
+#include "WavExport.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -369,6 +371,83 @@ static void alignmentAfterPing() {
     }
 }
 
+// A project whose song plays one rack pattern, for exports.
+struct ExportSong {
+    std::unique_ptr<SessionProjectData> project = std::make_unique<SessionProjectData>();
+    std::unique_ptr<ArrangementPlayback> song = std::make_unique<ArrangementPlayback>();
+    WavExportOptions options;
+    ExportSong() {
+        check(project->channelRack.setStepOn(0, 0, 0, true), "program a kick");
+        song->timeline.setLengthBars(1);
+        timeline::Region region; region.row = timeline::rackRowBase; region.source = 0; region.start = 0; region.length = timeline::ticksPerBar;
+        check(song->timeline.place(region), "place the pattern");
+        project->timeline = song->timeline;
+        for (int c = 0; c < project->channelRack.channelCount; ++c) {
+            const auto& info = project->channelRack.info[static_cast<std::size_t>(c)];
+            if (info.isBuiltin()) options.rackClips[static_cast<std::size_t>(c)] = rack::builtinClip(info.builtinId()).get();
+        }
+    }
+    bool exports(const juce::File& file, juce::String& error, ToneEngine* engine = nullptr) {
+        std::atomic<bool> never{false}; DrumSamplePointers drums{};
+        return exportArrangementWav(file, *project, *song, drums, never, error, engine, options);
+    }
+};
+static PluginState externalState(bool bypass = false) {
+    return PluginState{stock::describe(stock::catalog[18]).createXml()->toString(), {}, bypass};
+}
+static juce::String refusal(const char* chain) {
+    return juce::String(chain) + " has an External Audio Effect, which only runs on the audio device. Bypass it to render.";
+}
+
+static void exportRefusesActiveExternalEffect() {
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-external", ".wav");
+    check(file.replaceWithText("keep me"), "an existing file");
+    for (int where = 0; where < 5; ++where) {
+        ExportSong s; juce::String error;
+        const char* chain = "";
+        if (where == 0) { s.project->plugins[0].effects = {externalState()}; chain = "Track 1"; }
+        if (where == 1) { s.project->trackNames[1] = "Vocals"; s.project->plugins[1].effects = {externalState()}; chain = "Vocals"; }
+        if (where == 2) { s.project->masterPlugins.effects = {externalState()}; chain = "Master"; }
+        if (where == 3) { s.project->returnPlugins[0].effects = {externalState()}; chain = "Return A"; }
+        if (where == 4) {
+            s.project->buses[0].used = true; s.project->buses[0].name = "Drums";
+            s.project->busPlugins[0].effects = {externalState()}; chain = "Drums";
+        }
+        check(!s.exports(file, error), std::string("export refuses a device on ") + chain);
+        check(error == refusal(chain), "and names it: " + error.toStdString());
+        check(file.loadFileAsString() == "keep me", "the existing file is unchanged");
+    }
+    file.deleteFile();
+}
+
+static void bypassedExternalEffectExports() {
+    ExportSong s; juce::String error;
+    s.project->plugins[0].effects = {externalState(true)};
+    check(externalDeviceBlockingRender(*s.project, -1).isEmpty(), "a bypassed device blocks nothing");
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
+    PluginHost host(*engine->plugins);
+    check(host.restore(s.project->plugins, s.project->masterPlugins, s.project->returnPlugins, 48000).isEmpty(), "restore");
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-external", ".wav");
+    check(s.exports(file, error, engine.get()) && file.getSize() > 1000, "and the song exports: " + error.toStdString());
+    file.deleteFile();
+}
+
+static void renderChecksFollowWhatIsRendered() {
+    auto project = std::make_unique<SessionProjectData>();
+    project->plugins[0].effects = {externalState()};
+    check(externalDeviceBlockingRender(*project, 1).isEmpty(), "freezing another track still works");
+    check(externalDeviceBlockingRender(*project, 0) == refusal("Track 1"), "freezing this track does not");
+    project->plugins[0] = {};
+    project->masterPlugins.effects = {externalState()};
+    check(externalDeviceBlockingRender(*project, -1, true).isEmpty(), "stems are taken before the Master, so it does not matter");
+    check(externalDeviceBlockingRender(*project, 0).isEmpty(), "nor for a freeze");
+    project->masterPlugins = {};
+    InstrumentLayer layer; layer.effects = {externalState()};
+    project->plugins[0].layers = {layer};
+    check(externalDeviceBlockingRender(*project, -1) == refusal("Track 1"), "a device in a layer's FX counts too");
+    check(sessionProjectFormatVersion == 70, "projects with the device are format 70");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -387,6 +466,9 @@ int main() {
     restartEndsPing();
     pingAllocatesNothing();
     alignmentAfterPing();
+    exportRefusesActiveExternalEffect();
+    bypassedExternalEffectExports();
+    renderChecksFollowWhatIsRendered();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("External device tests passed.");
     return 0;
