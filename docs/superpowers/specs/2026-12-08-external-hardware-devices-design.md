@@ -1,6 +1,6 @@
 # External Instrument and External Audio Effect: design
 
-Date: 2026-12-08. Status: waiting for approval.
+Date: 2026-12-08. Status: approved 2026-12-08.
 
 ## Intent
 
