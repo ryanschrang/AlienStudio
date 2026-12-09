@@ -3634,6 +3634,7 @@ public:
     bool clipListShown() const noexcept { return clipBin.isVisible(); }
     std::function<void(int)> onFreezeTrack, onUnfreezeTrack;
     std::function<void(std::int64_t from, std::int64_t to)> onExportStems;
+    std::function<void(std::int64_t from, std::int64_t to)> onExportMidi;
     std::function<void(std::int64_t from, std::int64_t to)> onExport;   // to == -1: through the end of the song; while exporting, the button asks to cancel with (0, -1)
     std::function<void()> onTitleChanged;                                // the subtitle (length, clips, loop) changed
     std::function<void(juce::PopupMenu, std::function<void(int)>)> menuLauncher;   // lets the tests answer for the user
@@ -3792,7 +3793,8 @@ private:
     }
 
     enum ExportId { exportSong = 1, exportLoop, exportStems, exportLoopStems, exportSectionBase,
-                    exportSectionStemsBase = exportSectionBase + static_cast<int>(timeline::maxSections) };
+                    exportSectionStemsBase = exportSectionBase + static_cast<int>(timeline::maxSections),
+                    exportMidiSong = 500, exportMidiLoop = 501 };
     void showExportMenu() {
         const auto& document = controller.document();
         const auto& t = document.timeline;
@@ -3823,11 +3825,20 @@ private:
         menu.addItem(exportStems, "Track and return stems - whole song", t.hasRegions());
         menu.addItem(exportLoopStems, "Track and return stems - loop range", t.hasRegions());
         if (!t.sections.empty()) menu.addSubMenu("Track and return stems - Song section", sectionStems);
+        if (onExportMidi) {
+            menu.addSeparator();
+            menu.addItem(exportMidiSong, "Standard MIDI (.mid) - whole song", t.hasRegions());
+            menu.addItem(exportMidiLoop, "Standard MIDI (.mid) - loop range", t.hasRegions());
+        }
         juce::Component::SafePointer<TimelineView> safe(this);
         std::function<void(int)> done = [safe, scope = document.identityScope, sections = t.sections, hasClips](int id) {
             if (safe == nullptr || id == 0) return;
             const auto& current = safe->controller.document();
             const auto& tl = current.timeline;
+            if (id == exportMidiSong || id == exportMidiLoop) {
+                if (safe->onExportMidi) safe->onExportMidi(id == exportMidiSong ? 0 : tl.loopStart, id == exportMidiSong ? -1 : tl.loopEnd);
+                return;
+            }
             if (id >= exportSectionBase) {
                 const bool stems = id >= exportSectionStemsBase;
                 const auto index = static_cast<std::size_t>(id - (stems ? exportSectionStemsBase : exportSectionBase));

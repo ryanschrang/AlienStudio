@@ -20,6 +20,7 @@ public:
         separateAudioStems,
         newEmptyProject, saveTemplate, saveDefaultTemplate, clearDefaultTemplate, clearRecentProjects,
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
+        exportMidi = 1050,
         viewBase = 2000, viewCount = 9,
         versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
         recentBase = 2200, recentCount = 10,     // File > Open recent, most recent first
@@ -82,6 +83,7 @@ public:
             case separateAudioStems:return idle;
             case exportSong:return idle&&s.hasSong;
             case exportLoop:return idle&&s.hasSong&&s.hasLoop;
+            case exportMidi:return idle&&s.hasSong;
             case undo:return idle&&s.undoLabel.isNotEmpty();
             case redo:return idle&&s.redoLabel.isNotEmpty();
             case audioSettings:case recordingOptions:case recoverTakes:case songMode:return idle;
@@ -153,7 +155,7 @@ public:
                     menu.addSubMenu("Open previous version",earlier,versions.labels.size()>0&&enabled(versionBase,s));
                 }
                 menu.addSeparator();
-                item(exportSong,"Export song...");item(exportLoop,"Export loop...");
+                item(exportSong,"Export song...");item(exportLoop,"Export loop...");item(exportMidi,"Export MIDI...");
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
                 item(separateAudioStems, "Separate audio into stems...");
 #endif

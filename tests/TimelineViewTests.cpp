@@ -1820,12 +1820,25 @@ static void playbackChecks() {
     rig.viewMenu.done(3); rig.viewMenu.done(4);
     require(stems.size()==2 && stems[0]==std::make_pair<std::int64_t,std::int64_t>(0,-1)
         && stems[1]==std::make_pair(2*bar,4*bar), "stem choices reach exporter with correct range");
+    std::vector<std::pair<std::int64_t, std::int64_t>> midiExports;
+    rig.view.onExportMidi = [&](std::int64_t from, std::int64_t to) { midiExports.emplace_back(from, to); };
+    rig.viewMenu.reset();
+    clickButton(*exportButton);
+    require(rig.viewMenu.items().size() == 6 && rig.viewMenu.items()[4].enabled && rig.viewMenu.items()[5].enabled
+            && rig.viewMenu.items()[4].text.contains("Standard MIDI") && rig.viewMenu.items()[5].text.contains("Standard MIDI"),
+            "export menu adds whole song and loop Standard MIDI actions when wired");
+    rig.viewMenu.done(rig.viewMenu.items()[4].id);
+    rig.viewMenu.done(rig.viewMenu.items()[5].id);
+    require(midiExports.size() == 2 && midiExports[0] == std::make_pair<std::int64_t, std::int64_t>(0, -1)
+            && midiExports[1] == std::make_pair(2 * bar, 4 * bar), "MIDI choices dispatch exact song and loop ranges");
     // With nothing on the timeline the export entries are off.
     Rig empty;
+    empty.view.onExportMidi = [](std::int64_t, std::int64_t) {};
     auto* emptyExport = childNamed<juce::TextButton>(empty.view, "Export WAV");
     clickButton(*emptyExport);
     require(empty.viewMenu.shown && !empty.viewMenu.items()[0].enabled && !empty.viewMenu.items()[1].enabled, "an empty timeline cannot be exported");
     require(!empty.viewMenu.items()[2].enabled && !empty.viewMenu.items()[3].enabled, "empty song cannot export stems");
+    require(!empty.viewMenu.items()[4].enabled && !empty.viewMenu.items()[5].enabled, "empty song cannot export Standard MIDI");
     std::cout << "PASS: playback from any position\n";
 }
 
