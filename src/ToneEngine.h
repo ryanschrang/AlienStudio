@@ -627,6 +627,7 @@ private:
     void playMidiNote(int note, float velocity, int channel) noexcept;
     void sendMidiControl(int channel,int controller,int value) noexcept;
     void resetMidiControllers() noexcept;
+    void resetMidiInput() noexcept;   // the pipe's reset, and every mapped pad and button released
     void liveRackNote(int note, float velocity, int channel) noexcept;
     void sendExternalTrackNote(std::size_t track, int note, float velocity, bool on, int sampleOffset) noexcept;
     // What an External Instrument sees of a track's MIDI output (HardwareIO::midi).

@@ -43,7 +43,7 @@ public:
         while (queue.pop(event)) {
             if (event.code < 0 || event.code >= controller_map::codeCount) { down.fill(false); continue; }
             const auto* mapping = controller_map::mappingFor(controller.document().controllerMappings, event.code);
-            if (mapping == nullptr) continue;
+            if (mapping == nullptr) { down[static_cast<std::size_t>(event.code)] = false; continue; }   // a release of an unmapped control must not leave it held
             if (controller_map::continuous(mapping->target.kind)) {
                 std::size_t i = 0;
                 while (i < latestCount && latest[i].code != event.code) ++i;

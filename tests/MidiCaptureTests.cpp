@@ -206,7 +206,59 @@ static void engineCapture() {
     check(released.notes.size() == 1 && released.stillHeld == 0, "notes a device change releases end in the capture too");
 }
 
+// The wiring from the real callback: a pad mapped to a controller target is taken before it plays, is not
+// captured, reaches the controller queue as a press and a release, and a device reset lets go of it.
+static void enginePadNotes() {
+    namespace cm = alien::controller_map;
+    ToneEngine engine;
+    engine.prepare(48000);
+    std::array<float, 256> left{}, right{};
+    const auto render = [&](int samples) {
+        while (samples > 0) {
+            const int count = std::min(samples, static_cast<int>(left.size()));
+            float* outputs[]{left.data(), right.data()};
+            engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, count, {});
+            samples -= count;
+        }
+    };
+    cm::Mapping pad{9, 36, {cm::Kind::clip, 5, 2}};
+    pad.source = cm::Source::note;
+    engine.controllerMappings.publish({pad});
+    const auto device = engine.midi.beginSession();
+    render(4800);
+    MidiControllerEvent event;
+    while (engine.controllerEvents.pop(event)) {}
+    engine.midi.push(device, 0x99, 36, 10); render(256);   // a soft hit
+    check(!engine.midi.isNoteOn(36), "a mapped pad's note does not play");
+    check(engine.controllerEvents.pop(event) && event.code == pad.code() && event.value == 127 && !engine.controllerEvents.pop(event),
+          "a soft hit reaches the controller queue as one full press");
+    engine.midi.push(device, 0x89, 36, 0); render(256);
+    check(engine.controllerEvents.pop(event) && event.code == pad.code() && event.value == 0 && !engine.controllerEvents.pop(event), "its release follows");
+    engine.midi.push(device, 0x99, 37, 100); render(256);
+    check(engine.midi.isNoteOn(37) && !engine.controllerEvents.pop(event), "an unmapped note on the channel plays and reaches no control");
+    engine.midi.push(device, 0x89, 37, 0); render(256);
+    CaptureHistory history;
+    history.drain(engine.capturedNotes);
+    const auto phrase = history.capture(engine.captureClockNow.load());
+    check(phrase.notes.size() == 1 && phrase.notes[0].pitch == 37, "only the played note is captured");
+    // A device reset while a pad is held lets go of it: the queue is told, and its later release is not taken.
+    engine.midi.push(device, 0x99, 36, 90); render(256);
+    check(engine.controllerEvents.pop(event) && event.value == 127, "held again");
+    engine.audioDeviceStopped();
+    check(engine.controllerEvents.pop(event) && event.code == -1 && !engine.controllerEvents.pop(event), "stopping the device tells the controller queue everything is released");
+    engine.midi.push(device, 0x89, 36, 0); render(256);
+    check(!engine.controllerEvents.pop(event), "after the reset a stale release is not taken");
+    engine.midi.beginSession(); render(256);
+    while (engine.controllerEvents.pop(event)) {}
+    const auto second = engine.midi.beginSession();
+    render(256);
+    while (engine.controllerEvents.pop(event)) {}   // the new session's reset
+    engine.midi.push(second, 0x99, 36, 90); render(256);
+    check(engine.controllerEvents.pop(event) && event.value == 127, "and the pad fires again");
+}
+
 int main() {
+    enginePadNotes();
     pairingAndTiming();
     phrases();
     pairingRepairs();

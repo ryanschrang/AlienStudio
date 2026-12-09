@@ -141,6 +141,11 @@ public:
         process(std::forward<Send>(send), [](int, int, int) noexcept {});
     }
     template<class Send, class Control> void process(Send&& send, Control&& control) noexcept {
+        process(std::forward<Send>(send), std::forward<Control>(control), [](int, int, bool) noexcept { return false; });
+    }
+    // `noteTap(channel, note, on)` sees every note-on and note-off before the note state does and returns true to take
+    // it (a pad mapped to a controller target): a taken note never sounds, is never held and is not forwarded.
+    template<class Send, class Control, class NoteTap> void process(Send&& send, Control&& control, NoteTap&& noteTap) noexcept {
         if (synchronize(send)) control(-1, -1, -1); // Device reset, panic or queue overflow.
         // Bound consumption even while producers continue to send.
         for (std::size_t i = 0; i < events.size(); ++i) {
@@ -156,6 +161,12 @@ public:
                     control(e.status & 15, 128, e.a | (e.b << 7));
                 else if ((e.status & 0xf0) == 0xd0)
                     control(e.status & 15, 129, e.a);   // MIDI-08: channel pressure, 0-127
+                const int type = e.status & 0xf0;
+                const bool noteOn = type == 0x90 && e.b > 0;
+                if ((type == 0x80 || type == 0x90) && noteTap(e.status & 15, e.a, noteOn)) {
+                    if (noteOn) state.handle(0x80 | (e.status & 15), e.a, 0, send);   // it sounded before it was mapped: end it, no release will come
+                    continue;
+                }
                 state.handle(e.status, e.a, e.b, send);
             }
         }

@@ -79,7 +79,7 @@ void ToneEngine::prepare(double rate) {
     masterRamp = alien::sanitizedMasterGain(masterControls.gain.load()); // no fade-in on start
     click.prepare(sampleRate);
     monitorTrack = -1; lastClickBeat = -1; countInBeats = 0; countInTotalBeats = 0;
-    midi.resetAudio([this](int n, float v, int ch) { sendMidi(n, v, ch); });
+    resetMidiInput();
     discardPendingNotes();
     resetTransport();
 }
@@ -93,7 +93,14 @@ void ToneEngine::audioDeviceStopped() {
     stopClipPlayers();
     audioClipMode.fill(false);
     allSoundOff(); discardPendingNotes(); resetTransport();
+    resetMidiInput();
+}
+
+// The input pipe's reset (a device change, a route change) also lets go of every mapped pad and button.
+void ToneEngine::resetMidiInput() noexcept {
     midi.resetAudio([this](int n, float v, int ch) { sendMidi(n, v, ch); });
+    controllerEvents.push({});
+    controllerMappings.releaseHeldNotes();
 }
 
 void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, int inputChannels, float* const* outputs, int channels, int samples, const juce::AudioIODeviceCallbackContext&) {
@@ -288,7 +295,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     if (route != currentLiveDrumTrack || rackRoute != currentLiveRackChannel) {
         // The old destination hears its note-offs (and controller resets) before the new one takes over.
         resetMidiControllers();
-        midi.resetAudio([this](int n, float v, int ch) { sendMidi(n, v, ch); });
+        resetMidiInput();
         stopMidiDrums();
         if (currentLiveDrumTrack >= 0) releaseMonitor(static_cast<std::size_t>(currentLiveDrumTrack));
         if (currentLiveRackChannel >= 0) plugins->silenceLiveRack(currentLiveRackChannel);
@@ -365,6 +372,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         [this](int channel, int controller, int value) {
             if (channel < 0) {
                 controllerEvents.push({});   // a reset: held mapped buttons count as released
+                controllerMappings.releaseHeldNotes();
                 stopMidiDrums(); resetMidiControllers();
                 expressionNow.fill({}); expressionChanged = 0;   // MIDI-08 part 2
                 return;
@@ -375,6 +383,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 if (controllerMappings.processCC(channel, controller, value))   // P0 WS-3: a mapped control moved
                     controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value)});
             }
+        },
+        [this](int channel, int note, bool on) noexcept {   // P0 WS-3 part 5: a pad mapped to a target is taken, not played
+            const auto outcome = controllerMappings.processNote(channel, note, on);
+            if (outcome.releaseCode >= 0) controllerEvents.push({static_cast<std::int16_t>(outcome.releaseCode), 0});
+            if (outcome.code >= 0) controllerEvents.push({static_cast<std::int16_t>(outcome.code), static_cast<std::int16_t>(on ? 127 : 0)});
+            return outcome.consumed;
         });
     flushExpressionChanges();   // MIDI-08 part 2
     {   // MIDI-07 Note repeat: strike the held live notes on the grid lines this block covers.
@@ -1679,7 +1693,7 @@ void ToneEngine::updateMonitorRoute() noexcept {
                            && validRecordingTarget(target, scene) ? target : -1;
     if (wanted == monitorTrack) return;
     resetMidiControllers();
-    midi.resetAudio([this](int n, float v, int ch) { sendMidi(n, v, ch); }); // releases through the old route
+    resetMidiInput(); // releases through the old route
     if (monitorTrack >= 0) releaseMonitor(static_cast<std::size_t>(monitorTrack));
     else if (currentLiveDrumTrack >= 0) releaseMonitor(static_cast<std::size_t>(currentLiveDrumTrack));
     else if (currentLiveRackChannel >= 0) plugins->silenceLiveRack(currentLiveRackChannel);
