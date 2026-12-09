@@ -580,6 +580,13 @@ static void drawExpressionTests() {
     require(processDrawExpression(pattern, none, ExpressionLane::slide, 0.0, 0.25, 12.0, 0.25).changed(), "a slide line draws");
     for (const auto id : {a, b, c})
         for (const auto v : pattern.find(id)->expression.slide) require(v == 32, "a flat slide line across every note");
+    require(processDrawExpression(pattern, onlyA, ExpressionLane::bend, 0.75, 0.2, 1.25, 0.8).changed(),
+            "a short fine bend gesture draws");
+    const auto& detailed = pattern.find(a)->expression;
+    require(detailed.curveCount > NoteExpression::points
+            && std::abs(detailed.at(0.25).bendSemitones) < 0.05
+            && detailed.at(0.1875).bendSemitones < -5.0 && detailed.at(0.3125).bendSemitones > 5.0,
+            "fine gestures add arbitrary-time breakpoints and play their bend between old eight-point positions");
     require(pattern.valid(), "drawn expression stays valid");
     // Bad input changes nothing.
     const auto before = pattern;

@@ -11,19 +11,34 @@
 #include <vector>
 
 namespace alien {
-// MIDI-08 part 2: a note's recorded MPE expression, as `points` evenly spaced values from the note's start to its
-// end (the last point is the value at the end). Bend is in cents (up to 48 semitones either way), pressure 0..127
+// MIDI-08 part 2: a note's recorded MPE expression. Legacy projects use `points` evenly spaced values;
+// detailed curves add up to maxCurvePoints timestamped breakpoints. Bend is in cents (up to 48 semitones either way), pressure 0..127
 // and slide (CC 74) 0..127 with 64 in the middle. `present` false means the note carries none (an ordinary note).
 // Trivially copyable and fixed in size, so a clip carrying it is still copied to the audio thread as before.
 struct NoteExpression {
     static constexpr int points = 8, maxBendCents = 4800;
+    static constexpr std::size_t maxCurvePoints = 32;
+    struct CurvePoint {
+        std::uint16_t position{}; // normalized 0..65535 note fraction
+        std::int16_t bendCents{};
+        std::uint8_t pressure{}, slide{64};
+        bool operator==(const CurvePoint&) const = default;
+    };
     std::array<std::int16_t, points> bendCents{};
     std::array<std::uint8_t, points> pressure{};
     std::array<std::uint8_t, points> slide{64, 64, 64, 64, 64, 64, 64, 64};
+    std::array<CurvePoint, maxCurvePoints> curve{};
+    std::uint16_t curveCount{};
     bool present{};
 
     struct Value { double bendSemitones{}, pressure{}, slide{}; };   // pressure 0..1, slide -1..1
     bool valid() const noexcept {
+        if (curveCount > maxCurvePoints || (curveCount != 0 && curveCount < 2)) return false;
+        for (std::size_t i = 0; i < curveCount; ++i) {
+            const auto& p = curve[i];
+            if (p.bendCents < -maxBendCents || p.bendCents > maxBendCents || p.pressure > 127 || p.slide > 127
+                || (i != 0 && curve[i - 1].position >= p.position)) return false;
+        }
         for (int i = 0; i < points; ++i) {
             const auto k = static_cast<std::size_t>(i);
             if (bendCents[k] < -maxBendCents || bendCents[k] > maxBendCents || pressure[k] > 127 || slide[k] > 127) return false;
@@ -33,6 +48,17 @@ struct NoteExpression {
     // The value `fraction` (0 = the note's start, 1 = its end) of the way through the note, joining points with
     // straight lines. Allocation-free; safe on the audio thread.
     Value at(double fraction) const noexcept {
+        if (curveCount >= 2) {
+            const double x = std::clamp(std::isfinite(fraction) ? fraction : 0.0, 0.0, 1.0) * 65535.0;
+            std::size_t hi = 1;
+            while (hi + 1 < curveCount && curve[hi].position < x) ++hi;
+            const auto& a = curve[hi - 1];
+            const auto& b = curve[hi];
+            const double t = b.position == a.position ? 0.0 : std::clamp((x - a.position) / (b.position - a.position), 0.0, 1.0);
+            auto mix = [t](double p, double q) { return p + (q - p) * t; };
+            return {mix(a.bendCents, b.bendCents) / 100.0, mix(a.pressure, b.pressure) / 127.0,
+                    std::clamp((mix(a.slide, b.slide) - 64.0) / 63.0, -1.0, 1.0)};
+        }
         const double x = std::clamp(std::isfinite(fraction) ? fraction : 0.0, 0.0, 1.0) * (points - 1);
         const int i = std::min(static_cast<int>(x), points - 2);
         const double t = x - i;

@@ -59,10 +59,16 @@ public:
         snapLabel.attachToComponent(&snap, true);
         addAndMakeVisible(snap);
         snap.setName("Piano roll grid snap");
-        snap.setTooltip("Snap note starts and ends to sixteenth, eighth or quarter notes");
+        snap.setTooltip("Snap note starts and ends to straight, triplet or free timing");
         snap.addItem("1/16", 1);
         snap.addItem("1/8", 2);
         snap.addItem("1/4", 4);
+        snap.addItem("1/32", 3);
+        snap.addItem("1/64", 5);
+        snap.addItem("1/32T", 6);
+        snap.addItem("1/16T", 7);
+        snap.addItem("1/8T", 8);
+        snap.addItem("Off", 9);
         snap.setSelectedId(1, juce::dontSendNotification);
         snap.onChange = [this] { repaint(); };
 
@@ -565,13 +571,13 @@ public:
     }
     void itemDragEnter(const SourceDetails& details) override { itemDragMove(details); }
     void itemDragMove(const SourceDetails& details) override {
-        const int step = locked ? -1 : dropStepAt(details.localPosition);
+        const double step = locked ? -1.0 : dropStepAt(details.localPosition);
         if (step != midiDropStep) { midiDropStep = step; repaint(); }
     }
     void itemDragExit(const SourceDetails&) override { if (midiDropStep >= 0) { midiDropStep = -1; repaint(); } }
     void itemDropped(const SourceDetails& details) override {
         const auto file = mididrag::decode(details.description);
-        const int step = dropStepAt(details.localPosition);
+        const double step = dropStepAt(details.localPosition);
         itemDragExit(details);
         if (file == juce::File{} || !onImportMidiFile) return;
         if (locked) { showStatus("No changes: this clip cannot be edited right now, so the MIDI clip was not imported."); return; }
@@ -589,7 +595,7 @@ public:
         if (files.size() != 1) { itemDragExit(filedrop::details({}, 0, 0)); showStatus(filedrop::oneFileMessage); return; }
         itemDropped(filedrop::details(filedrop::midiPayload(files), x, y));
     }
-    int midiDropTarget() const noexcept { return midiDropStep; }
+    double midiDropTarget() const noexcept { return midiDropStep; }
     // A message for the status line, until the next edit replaces it.
     void showStatus(const juce::String& text) { statusMessage = text; repaint(); }
     juce::String getStatus() const { return statusMessage; }
@@ -678,7 +684,7 @@ public:
         if (!result.changed()) updateSelection();
     }
     // MIDI-08 part 5: the lane under the grid shows the notes' velocity or one part of their MPE expression; in an
-    // expression lane, dragging across notes draws their eight points by hand (see processDrawExpression).
+    // expression lane, dragging across notes draws their expression curve (see processDrawExpression).
     enum class NoteLane { velocity, pressure, bend, slide };
     NoteLane getNoteLane() const noexcept { return noteLane; }
     void setNoteLane(NoteLane lane) {
@@ -1167,7 +1173,7 @@ public:
             const auto chordPitch = songChordPitch(clickedPitch, insertionStep);
             const auto createdPitch = chordPitch ? *chordPitch : scaleSettings.snap ? snapPitchToScale(clickedPitch, scaleSettings) : clickedPitch;
             const auto created = pattern.add(createdPitch, insertionStep,
-                                             rememberedLength > 0.0 ? rememberedLength : snapSteps(),
+                                             rememberedLength > 0.0 ? rememberedLength : (snapSteps() > 0.0 ? snapSteps() : 1.0),
                                              rememberedVelocity, rememberedProbability);
             selectOnly(created);
             if (created != 0) {
@@ -1231,11 +1237,10 @@ public:
         const auto delta = (e.position.x - dragOrigin.x) / stepSize(a);
         if (drag == Drag::move) {
             moveSelection(dragPattern,
-                std::round((dragOriginal.startStep + delta) / snapSteps()) * snapSteps() - dragOriginal.startStep,
+                snapTime(dragOriginal.startStep + delta) - dragOriginal.startStep,
                 pitchDeltaForRows(dragRows, dragOriginal.pitch, -juce::roundToInt((e.position.y - dragOrigin.y) / rowSize(a))), true);
         } else if (drag == Drag::resize) {
-            const auto end = std::round((dragOriginal.startStep + dragOriginal.lengthSteps + delta)
-                                       / snapSteps()) * snapSteps();
+            const auto end = snapTime(dragOriginal.startStep + dragOriginal.lengthSteps + delta);
             resizeSelection(dragPattern, end - dragOriginal.startStep - dragOriginal.lengthSteps);
         }
     }
@@ -1259,8 +1264,23 @@ public:
         } else setMouseCursor(juce::MouseCursor::NormalCursor);
     }
 
-    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override {
-        if (wheel.deltaY != 0.0f) setFirstRow(firstRow + (wheel.deltaY > 0 ? 3 : -3));
+    void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override {
+        if (wheel.deltaY == 0.0f) return;
+        if (event.mods.isCtrlDown()) {
+            const auto a = areas();
+            const int pitchUnderPointer = pitchAt(event.position.y, a);
+            const int oldRows = visiblePitches;
+            const double verticalFraction = juce::jlimit(0.0, 0.999999,
+                static_cast<double>(event.position.y - a.grid.getY()) / a.grid.getHeight());
+            const int screenRow = juce::jlimit(0, oldRows - 1, static_cast<int>(verticalFraction * oldRows));
+            visiblePitches = juce::jlimit(8, 48, visiblePitches + (wheel.deltaY > 0 ? -2 : 2));
+            const int row = rows.rowOf(pitchUnderPointer);
+            const int newScreenRow = juce::jlimit(0, visiblePitches - 1, static_cast<int>(verticalFraction * visiblePitches));
+            if (row >= 0) firstRow = juce::jlimit(0, juce::jmax(0, rows.count - visiblePitches), row - visiblePitches + 1 + newScreenRow);
+            updatePitchScroll();
+            resized();
+            repaint();
+        } else setFirstRow(firstRow + (wheel.deltaY > 0 ? 3 : -3));
     }
 
     bool keyPressed(const juce::KeyPress& key) override {
@@ -1321,10 +1341,12 @@ public:
         beginEdit();
         const auto before = pattern;
         if (key.getModifiers().isShiftDown() && (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)) {
-            resizeSelection(before, code == juce::KeyPress::rightKey ? snapSteps() : -snapSteps());
+            resizeSelection(before, code == juce::KeyPress::rightKey ? (snapSteps() > 0 ? snapSteps() : PianoRollPattern::timeQuantum)
+                                                                      : -(snapSteps() > 0 ? snapSteps() : PianoRollPattern::timeQuantum));
         } else {
             moveSelection(before,
-                code == juce::KeyPress::rightKey ? snapSteps() : code == juce::KeyPress::leftKey ? -snapSteps() : 0,
+                code == juce::KeyPress::rightKey ? (snapSteps() > 0 ? snapSteps() : PianoRollPattern::timeQuantum)
+                    : code == juce::KeyPress::leftKey ? -(snapSteps() > 0 ? snapSteps() : PianoRollPattern::timeQuantum) : 0,
                 pitchDeltaForRows(rows, note->pitch, code == juce::KeyPress::upKey ? 1 : code == juce::KeyPress::downKey ? -1 : 0), false);
             if (const auto* moved = pattern.find(activeId)) revealPitch(moved->pitch);
         }
@@ -1339,7 +1361,8 @@ public:
 private:
     struct Areas { juce::Rectangle<int> ruler, piano, grid, velocity; };
     enum class Drag { none, move, resize, velocity, audition, marquee, expression };
-    static constexpr int lowestPitch = 0, highestPitch = 127, visiblePitches = 24;
+    static constexpr int lowestPitch = 0, highestPitch = 127, defaultVisiblePitches = 24;
+    int visiblePitches { defaultVisiblePitches };
     bool compactPanel() const { return panelOpen && getHeight() < 378; }
 
     Areas areas() const {
@@ -1352,7 +1375,7 @@ private:
                  { gridX, gridY, gridWidth, gridHeight }, { gridX, gridY + gridHeight + 6, gridWidth, velocityHeight } };
     }
     float stepSize(const Areas& a) const { return a.grid.getWidth() / static_cast<float>(juce::jmax(1, pattern.loopSteps)); }
-    static float rowSize(const Areas& a) { return a.grid.getHeight() / static_cast<float>(visiblePitches); }
+    float rowSize(const Areas& a) const { return a.grid.getHeight() / static_cast<float>(visiblePitches); }
     float stepX(double step, const Areas& a) const { return a.grid.getX() + static_cast<float>(step) * stepSize(a); }
     // Rows count up from the lowest shown pitch; firstRow is the row at the bottom of the grid.
     int topRow() const { return firstRow + visiblePitches - 1; }
@@ -1371,15 +1394,34 @@ private:
     juce::String scaleName() const {
         return juce::String(scalePitchClassName(scaleSettings.rootPitchClass)) + " " + scaleType.getText();
     }
-    int snapSteps() const { return juce::jmax(1, snap.getSelectedId()); }
+    double snapSteps() const {
+        switch (snap.getSelectedId()) {
+            case 1: return 1.0;        // 1/16
+            case 2: return 2.0;        // 1/8
+            case 3: return 1.0 / 2.0;  // 1/32
+            case 4: return 4.0;        // 1/4
+            case 5: return 1.0 / 4.0;  // 1/64
+            case 6: return 1.0 / 3.0;  // 1/32T
+            case 7: return 2.0 / 3.0;  // 1/16T
+            case 8: return 4.0 / 3.0;  // 1/8T
+            default: return 0.0;       // Off: retain the editor's 960 PPQ time resolution
+        }
+    }
+    double snapTime(double step) const {
+        const auto interval = snapSteps();
+        return interval > 0.0 ? std::ceil(step / interval - 0.5) * interval
+                              : PianoRollPattern::fromTicks(PianoRollPattern::toTicks(step));
+    }
     // The snapped step a drop at `point` lands on; a point left or right of the grid lands on its first or last step.
-    int dropStepAt(juce::Point<int> point) const {
+    double dropStepAt(juce::Point<int> point) const {
         const auto a = areas();
         return snapStep(juce::jlimit(a.grid.getX(), a.grid.getRight() - 1, point.x) + 0.5f, a);
     }
-    int snapStep(float x, const Areas& a) const {
-        return juce::jlimit(0, pattern.loopSteps - 1,
-            static_cast<int>((x - a.grid.getX()) / stepSize(a) / snapSteps()) * snapSteps());
+    double snapStep(float x, const Areas& a) const {
+        const double step = (x - a.grid.getX()) / stepSize(a);
+        const auto interval = snapSteps();
+        const double snapped = interval > 0.0 ? std::floor(step / interval) * interval : snapTime(step);
+        return juce::jlimit(0.0, static_cast<double>(pattern.loopSteps), snapped);
     }
     static bool isBlack(int pitch) {
         const auto p = pitch % 12;
@@ -1444,9 +1486,13 @@ private:
             // MIDI-08 part 2: the recorded pressure, low to high inside the note.
             juce::Path pressure;
             const auto inner = bounds.reduced(1.5f);
-            for (int k = 0; k < NoteExpression::points; ++k) {
-                const float x = inner.getX() + inner.getWidth() * static_cast<float>(k) / (NoteExpression::points - 1);
-                const float y = inner.getBottom() - inner.getHeight() * note.expression.pressure[static_cast<std::size_t>(k)] / 127.0f;
+            const int count = note.expression.curveCount != 0 ? note.expression.curveCount : NoteExpression::points;
+            for (int k = 0; k < count; ++k) {
+                const double fraction = note.expression.curveCount != 0
+                    ? note.expression.curve[static_cast<std::size_t>(k)].position / 65535.0
+                    : static_cast<double>(k) / (NoteExpression::points - 1);
+                const float x = inner.getX() + inner.getWidth() * static_cast<float>(fraction);
+                const float y = inner.getBottom() - inner.getHeight() * static_cast<float>(expressionLaneAt(note.expression, ExpressionLane::pressure, fraction));
                 if (k == 0) pressure.startNewSubPath(x, y); else pressure.lineTo(x, y);
             }
             g.setColour(juce::Colour(0xccffd36b));
@@ -1469,13 +1515,17 @@ private:
     }
     void paintLaneNote(juce::Graphics& g, const PianoRollNote& note, const Areas& a, bool isSelected) const {
         if (noteLane == NoteLane::velocity) { paintVelocity(g, note, a, isSelected); return; }
-        // MIDI-08 part 5: the note's eight points across its length; a note without expression shows its neutral
+        // MIDI-08 part 5: the note's expression curve across its length; a note without expression shows its neutral
         // line faintly.
         const auto lane = expressionLane();
         juce::Path line;
-        for (int k = 0; k < NoteExpression::points; ++k) {
-            const float x = stepX(note.startStep + note.lengthSteps * k / (NoteExpression::points - 1), a);
-            const float y = velocityY(static_cast<float>(expressionLaneValue(note.expression, lane, k)), a);
+        const int count = note.expression.curveCount != 0 ? note.expression.curveCount : NoteExpression::points;
+        for (int k = 0; k < count; ++k) {
+            const double fraction = note.expression.curveCount != 0
+                ? note.expression.curve[static_cast<std::size_t>(k)].position / 65535.0
+                : static_cast<double>(k) / (NoteExpression::points - 1);
+            const float x = stepX(note.startStep + note.lengthSteps * fraction, a);
+            const float y = velocityY(static_cast<float>(expressionLaneAt(note.expression, lane, fraction)), a);
             if (k == 0) line.startNewSubPath(x, y); else line.lineTo(x, y);
             if (note.expression.present) g.fillEllipse(x - 1.8f, y - 1.8f, 3.6f, 3.6f);
         }
@@ -1613,10 +1663,13 @@ private:
         // pitch intervals and durations stay intact at the clip boundaries.
         deltaTime = juce::jlimit(earliest, latest, deltaTime);
         if (alignAnchor) if (const auto* anchor = original.find(activeId)) {
-            const auto firstGrid = std::ceil((anchor->startStep + earliest) / snapSteps()) * snapSteps();
-            const auto lastGrid = std::floor((anchor->startStep + latest) / snapSteps()) * snapSteps();
-            if (firstGrid <= lastGrid)
-                deltaTime = juce::jlimit(firstGrid, lastGrid, anchor->startStep + deltaTime) - anchor->startStep;
+            const auto interval = snapSteps();
+            if (interval > 0.0) {
+                const auto firstGrid = std::ceil((anchor->startStep + earliest) / interval) * interval;
+                const auto lastGrid = std::floor((anchor->startStep + latest) / interval) * interval;
+                if (firstGrid <= lastGrid)
+                    deltaTime = juce::jlimit(firstGrid, lastGrid, snapTime(anchor->startStep + deltaTime)) - anchor->startStep;
+            }
         }
         deltaPitch = juce::jlimit(minimumPitch, maximumPitch, deltaPitch);
         const bool chordSnapping = chordSnap.getToggleState() && songChordAvailable;
@@ -1883,14 +1936,16 @@ private:
     void duplicateNotes() {
         prepareClipboardAction();
         beginEdit();
-        finishClipboardEdit(duplicatePianoRollSelection(pattern, selection, snapSteps()));
+        finishClipboardEdit(duplicatePianoRollSelection(pattern, selection,
+            snapSteps() > 0.0 ? snapSteps() : PianoRollPattern::timeQuantum));
     }
     void finishClipboardEdit(const ClipboardResult& result) {
         if (result.changed()) {
             selection = result.selection;
             activeId = selection.count != 0 ? selection.ids[0] : 0;
+            const auto interval = snapSteps();
             insertionStep = juce::jlimit(0.0, static_cast<double>(pattern.loopSteps),
-                std::ceil(result.endStep / snapSteps()) * snapSteps());
+                interval > 0.0 ? std::ceil(result.endStep / interval) * interval : result.endStep);
             changed();
             endEdit();
         } else {
@@ -2587,7 +2642,7 @@ private:
     PianoRollClipboard clipboard;
     std::vector<starterPack::MidiClip> starterClips;   // what the last Starter Pack menu offered
     std::unique_ptr<juce::FileChooser> midiChooser;
-    int midiDropStep{-1};   // the step a MIDI clip dragged over the editor would land on, or -1
+    double midiDropStep{-1};   // the step a MIDI clip dragged over the editor would land on, or -1
     GhostNoteSource ghostSource { GhostNoteSource::off };
     bool multiClip{false};
     KeyLabels keyLabels{KeyLabels::cNotes};

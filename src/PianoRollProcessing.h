@@ -290,6 +290,16 @@ inline NoteExpression neutralExpression() noexcept {
 // `shape` applied to `e` (or to a neutral expression when `e` has none).
 inline NoteExpression shapedExpression(NoteExpression e, ExpressionShape shape) noexcept {
     if (!e.present) e = neutralExpression();
+    if (e.curveCount != 0) {
+        for (int k = 0; k < NoteExpression::points; ++k) {
+            const auto value = e.at(static_cast<double>(k) / (NoteExpression::points - 1));
+            const auto i = static_cast<std::size_t>(k);
+            e.bendCents[i] = static_cast<std::int16_t>(std::lround(value.bendSemitones * 100.0));
+            e.pressure[i] = static_cast<std::uint8_t>(std::lround(value.pressure * 127.0));
+            e.slide[i] = static_cast<std::uint8_t>(std::lround((value.slide + 1.0) * 63.5));
+        }
+        e.curveCount = 0;
+    }
     constexpr int last = NoteExpression::points - 1;
     for (int k = 0; k <= last; ++k) {
         const auto i = static_cast<std::size_t>(k);
@@ -319,7 +329,7 @@ inline ProcessingResult processShapeExpression(PianoRollPattern& pattern, const 
         if (selection.contains(edited.notes[i].id)) edited.notes[i].expression = shapedExpression(edited.notes[i].expression, shape);
     return commit(pattern, edited, selection);
 }
-// MIDI-08 part 5: drawing MPE expression by hand in the Piano Roll's lane, one of a note's eight points at a time.
+// MIDI-08 part 5: draw timestamped MPE expression breakpoints in the Piano Roll's lane.
 // A lane value runs from 0 (the lane's bottom) to 1 (its top): pressure 0 - 127, slide 0 - 127, and bend from an
 // octave down to an octave up with no bend in the middle. A note without expression starts from the neutral one.
 enum class ExpressionLane { pressure, bend, slide };
@@ -334,6 +344,15 @@ inline double expressionLaneValue(const NoteExpression& expression, ExpressionLa
     }
     return 0.0;
 }
+inline double expressionLaneAt(const NoteExpression& expression, ExpressionLane lane, double fraction) noexcept {
+    const auto value = expression.present ? expression.at(fraction) : NoteExpression::Value{0.0, 1.0, 0.0};
+    switch (lane) {
+    case ExpressionLane::pressure: return value.pressure;
+    case ExpressionLane::slide: return (value.slide + 1.0) * 0.5;
+    case ExpressionLane::bend: return std::clamp(0.5 + value.bendSemitones / 24.0, 0.0, 1.0);
+    }
+    return 0.0;
+}
 inline NoteExpression withExpressionLaneValue(NoteExpression e, ExpressionLane lane, int point, double value) noexcept {
     if (!e.present) e = neutralExpression();
     const auto i = static_cast<std::size_t>(std::clamp(point, 0, NoteExpression::points - 1));
@@ -344,6 +363,45 @@ inline NoteExpression withExpressionLaneValue(NoteExpression e, ExpressionLane l
     case ExpressionLane::bend: e.bendCents[i] = static_cast<std::int16_t>(std::lround((v - 0.5) * 2.0 * expressionLaneBendCents)); break;
     }
     return e;
+}
+inline NoteExpression::CurvePoint expressionCurvePoint(const NoteExpression& e, double fraction) noexcept {
+    const auto t = static_cast<std::uint16_t>(std::lround(std::clamp(std::isfinite(fraction) ? fraction : 0.0, 0.0, 1.0) * 65535.0));
+    const auto value = e.at(static_cast<double>(t) / 65535.0);
+    return {t, static_cast<std::int16_t>(std::lround(value.bendSemitones * 100.0)),
+            static_cast<std::uint8_t>(std::lround(value.pressure * 127.0)),
+            static_cast<std::uint8_t>(std::lround((value.slide + 1.0) * 63.5))};
+}
+inline void setExpressionCurveLane(NoteExpression& e, ExpressionLane lane, double fraction, double value) noexcept {
+    if (!e.present) e = neutralExpression();
+    if (e.curveCount == 0) {
+        for (int k = 0; k < NoteExpression::points; ++k)
+            e.curve[static_cast<std::size_t>(k)] = expressionCurvePoint(e, static_cast<double>(k) / (NoteExpression::points - 1));
+        e.curveCount = NoteExpression::points;
+    }
+    const auto position = static_cast<std::uint16_t>(std::lround(std::clamp(fraction, 0.0, 1.0) * 65535.0));
+    auto replacement = expressionCurvePoint(e, fraction);
+    std::size_t at = 0;
+    while (at < e.curveCount && e.curve[at].position < position) ++at;
+    if (at == e.curveCount || e.curve[at].position != position) {
+        if (e.curveCount == NoteExpression::maxCurvePoints) {
+            const auto nearest = static_cast<std::size_t>(std::min_element(e.curve.begin(), e.curve.begin() + e.curveCount,
+                [position](const auto& a, const auto& b) { return std::abs(int(a.position) - int(position)) < std::abs(int(b.position) - int(position)); }) - e.curve.begin());
+            at = nearest;
+            replacement.position = e.curve[at].position;
+        } else {
+            for (std::size_t i = e.curveCount; i > at; --i) e.curve[i] = e.curve[i - 1];
+            e.curve[at] = replacement;
+            ++e.curveCount;
+        }
+    }
+    auto& p = e.curve[at];
+    p.position = replacement.position;
+    const double v = std::clamp(std::isfinite(value) ? value : 0.5, 0.0, 1.0);
+    switch (lane) {
+    case ExpressionLane::pressure: p.pressure = static_cast<std::uint8_t>(std::lround(v * 127.0)); break;
+    case ExpressionLane::slide: p.slide = static_cast<std::uint8_t>(std::lround(v * 127.0)); break;
+    case ExpressionLane::bend: p.bendCents = static_cast<std::int16_t>(std::lround((v - 0.5) * 2.0 * expressionLaneBendCents)); break;
+    }
 }
 // Draws a straight line from (fromStep, fromValue) to (toStep, toValue) onto the selected notes (every note when
 // nothing is selected): each point of theirs the line passes over takes the line's value there, and a note under
@@ -372,6 +430,27 @@ inline ProcessingResult processDrawExpression(PianoRollPattern& pattern, const P
         }
         if (fromStep >= start && fromStep <= end) expression = withExpressionLaneValue(expression, lane, nearest(fromStep), fromValue);
         if (toStep >= start && toStep <= end) expression = withExpressionLaneValue(expression, lane, nearest(toStep), toValue);
+        const double clippedFrom = std::clamp(fromStep, start, end);
+        const double clippedTo = std::clamp(toStep, start, end);
+        if (clippedFrom <= clippedTo && toStep >= start && fromStep <= end) {
+            const auto lineValue = [&](double step) {
+                const double t = toStep > fromStep ? (step - fromStep) / (toStep - fromStep) : 1.0;
+                return fromValue + (toValue - fromValue) * t;
+            };
+            setExpressionCurveLane(expression, lane, (clippedFrom - start) / length, lineValue(clippedFrom));
+            setExpressionCurveLane(expression, lane, (clippedTo - start) / length, lineValue(clippedTo));
+            for (std::size_t k = 0; k < expression.curveCount; ++k) {
+                auto& point = expression.curve[k];
+                const double at = start + length * point.position / 65535.0;
+                if (at < fromStep || at > toStep) continue;
+                const double v = std::clamp(lineValue(at), 0.0, 1.0);
+                switch (lane) {
+                case ExpressionLane::pressure: point.pressure = static_cast<std::uint8_t>(std::lround(v * 127.0)); break;
+                case ExpressionLane::slide: point.slide = static_cast<std::uint8_t>(std::lround(v * 127.0)); break;
+                case ExpressionLane::bend: point.bendCents = static_cast<std::int16_t>(std::lround((v - 0.5) * 2.0 * expressionLaneBendCents)); break;
+                }
+            }
+        }
         note.expression = expression;
     }
     return commit(pattern, edited, selection);

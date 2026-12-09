@@ -233,6 +233,26 @@ bool parseNoteExpression(const juce::var& value, NoteExpression& out) {
     NoteExpression e;
     if (!read("bendCents", -NoteExpression::maxBendCents, NoteExpression::maxBendCents, e.bendCents)
         || !read("pressure", 0, 127, e.pressure) || !read("slide", 0, 127, e.slide)) return false;
+    const auto* positions = object->getProperty("curvePositions").getArray();
+    if (positions != nullptr) {
+        const auto* bends = object->getProperty("curveBendCents").getArray();
+        const auto* pressures = object->getProperty("curvePressure").getArray();
+        const auto* slides = object->getProperty("curveSlide").getArray();
+        if (positions->size() < 2 || positions->size() > NoteExpression::maxCurvePoints || bends == nullptr
+            || pressures == nullptr || slides == nullptr || bends->size() != positions->size()
+            || pressures->size() != positions->size() || slides->size() != positions->size()) return false;
+        e.curveCount = static_cast<std::uint16_t>(positions->size());
+        for (int k = 0; k < e.curveCount; ++k) {
+            const auto p = static_cast<int>((*positions)[k]), b = static_cast<int>((*bends)[k]);
+            const auto pr = static_cast<int>((*pressures)[k]), sl = static_cast<int>((*slides)[k]);
+            if (!(*positions)[k].isInt() || !(*bends)[k].isInt() || !(*pressures)[k].isInt() || !(*slides)[k].isInt()
+                || p < 0 || p > 65535 || b < -NoteExpression::maxBendCents || b > NoteExpression::maxBendCents
+                || pr < 0 || pr > 127 || sl < 0 || sl > 127) return false;
+            e.curve[static_cast<std::size_t>(k)] = {static_cast<std::uint16_t>(p), static_cast<std::int16_t>(b),
+                static_cast<std::uint8_t>(pr), static_cast<std::uint8_t>(sl)};
+        }
+    }
+    if (!e.valid()) return false;
     e.present = true;
     out = e;
     return true;
@@ -276,6 +296,18 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
             expression.getDynamicObject()->setProperty("bendCents", juce::var(bend));
             expression.getDynamicObject()->setProperty("pressure", juce::var(pressure));
             expression.getDynamicObject()->setProperty("slide", juce::var(slide));
+            if (note.expression.curveCount != 0) {
+                juce::Array<juce::var> positions, bends, pressures, slides;
+                for (std::size_t k = 0; k < note.expression.curveCount; ++k) {
+                    const auto& p = note.expression.curve[k];
+                    positions.add(static_cast<int>(p.position)); bends.add(static_cast<int>(p.bendCents));
+                    pressures.add(static_cast<int>(p.pressure)); slides.add(static_cast<int>(p.slide));
+                }
+                expression.getDynamicObject()->setProperty("curvePositions", juce::var(positions));
+                expression.getDynamicObject()->setProperty("curveBendCents", juce::var(bends));
+                expression.getDynamicObject()->setProperty("curvePressure", juce::var(pressures));
+                expression.getDynamicObject()->setProperty("curveSlide", juce::var(slides));
+            }
             noteObject->setProperty("expression", expression);
         }
         notes.add(noteValue);

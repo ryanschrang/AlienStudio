@@ -1540,6 +1540,8 @@ void expressionRecordingTests() {
         }
         require(sixty != nullptr && sixty->expression.present && sixty->expression.valid(), "the MPE note carries its shape");
         const auto& e = sixty->expression;
+        require(e.curveCount >= 2 && e.curve[0].position < e.curve[e.curveCount - 1].position,
+                "recording retains timestamped MPE changes as a high-resolution curve");
         // Points at ticks 0, 99.86, ... 699: the first three come before the change at 350, the rest after it.
         require(e.pressure[0] == 10 && e.pressure[3] == 10 && e.pressure[4] == 100 && e.pressure[7] == 100, "pressure follows the note's channel over time");
         require(e.bendCents[0] == 0 && e.bendCents[7] == 1200 && e.slide[0] == 64 && e.slide[7] == 90, "bend and slide too");
