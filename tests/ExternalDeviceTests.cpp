@@ -1,4 +1,5 @@
 // External hardware devices: the engine's view of the audio interface, and the devices that use it.
+#include "AudioDeviceSettings.h"
 #include "HardwareIO.h"
 #include "PluginHost.h"
 #include "RackSounds.h"
@@ -523,6 +524,26 @@ static void editorShowsMeasuredLatency() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+static void deviceSettingsRoundTrip() {
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-device-settings", "");
+    const auto file = folder.getChildFile("AudioDevice.xml");
+    check(loadAudioDeviceSettings(file) == nullptr, "no file, no settings");
+    juce::XmlElement setup("DEVICESETUP");
+    setup.setAttribute("audioDeviceRate", 48000.0);
+    setup.setAttribute("audioDeviceInChans", "11");
+    check(saveAudioDeviceSettings(file, &setup), "settings are saved, creating the folder");
+    const auto loaded = loadAudioDeviceSettings(file);
+    check(loaded != nullptr && loaded->isEquivalentTo(&setup, false), "and read back unchanged");
+    check(!saveAudioDeviceSettings(file, nullptr) && loadAudioDeviceSettings(file) != nullptr, "no state keeps the file");
+    for (const char* damaged : {"", "not xml <<<", "<OTHER/>"}) {
+        check(file.replaceWithText(damaged), "write a damaged file");
+        check(loadAudioDeviceSettings(file) == nullptr, std::string("a damaged file is ignored: ") + damaged);
+    }
+    folder.deleteRecursively();
+    check(audioDeviceSettingsFile().getFileName() == "AudioDevice.xml"
+          && audioDeviceSettingsFile().getParentDirectory().getFileName() == "Alien Studio", "settings live beside the app's other files");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -548,6 +569,7 @@ int main() {
     editorKeepsAbsentChannel();
     editorPingDisabledWithoutPorts();
     editorShowsMeasuredLatency();
+    deviceSettingsRoundTrip();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("External device tests passed.");
     return 0;

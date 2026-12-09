@@ -29,6 +29,7 @@
 #include "TempoWarp.h"
 #include "StreamingTempoWarp.h"
 #include "WavExport.h"
+#include "AudioDeviceSettings.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
 #endif
@@ -282,7 +283,10 @@ public:
         typingInput.octaveChanged = [this] { updateOctave(); };
         updateOctave();
         keyboardState.addListener(this);
-        const auto audioError = audio.initialiseWithDefaultDevices(0, 2);
+        // The devices and channels chosen last time, or the default stereo output when there are none to restore.
+        const auto savedAudio = alien::loadAudioDeviceSettings(alien::audioDeviceSettingsFile());
+        const auto audioError = audio.initialise(0, 2, savedAudio.get(), true);
+        audio.addChangeListener(this);
         audio.addAudioCallback(&engine);
         syncViewButtons();
         startTimerHz(20);
@@ -297,6 +301,7 @@ public:
         stopTimer();
         if (keySource != nullptr) keySource->removeKeyListener(this);
         tabs.getTabbedButtonBar().removeChangeListener(this);
+        audio.removeChangeListener(this);
         releaseNotes();
         keyboardState.removeListener(this);
         if (audioWorkCancellation) audioWorkCancellation->store(true);
@@ -1448,7 +1453,11 @@ private:
     }
 
     // Callbacks ---------------------------------------------------------------
-    void changeListenerCallback(juce::ChangeBroadcaster*) override {
+    void changeListenerCallback(juce::ChangeBroadcaster* source) override {
+        if (source == &audio) {   // the user changed the audio setup: remember it
+            alien::saveAudioDeviceSettings(alien::audioDeviceSettingsFile(), audio.createStateXml().get());
+            return;
+        }
         const int tab = tabs.getCurrentTabIndex();
         const int newMode = modeForTab(tab);
         if (tab == 1 && rollTarget.rack) loadSelectedClip();   // the rack may have changed while another view showed
@@ -1602,7 +1611,7 @@ private:
     void showAudioSettings() {
         if(projectBusy || activeCapture) return;
         if(audioSettingsWindow){audioSettingsWindow->toFront(true);return;}
-        auto* selector=new juce::AudioDeviceSelectorComponent(audio,0,alien::maxTrackInputs,0,2,false,false,true,false);
+        auto* selector=new juce::AudioDeviceSelectorComponent(audio,0,alien::maxTrackInputs,0,alien::maxTrackInputs,false,false,true,false);
         selector->setSize(560,420);
         juce::DialogWindow::LaunchOptions options;options.content.setOwned(selector);
         options.dialogTitle="Audio input & output";options.dialogBackgroundColour=alien::ui::colours::surface;
