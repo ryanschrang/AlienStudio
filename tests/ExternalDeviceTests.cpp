@@ -1,6 +1,7 @@
 // External hardware devices: the engine's view of the audio interface, and the devices that use it.
 #include "AudioDeviceSettings.h"
 #include "HardwareIO.h"
+#include "PianoRollProcessing.h"
 #include "PluginHost.h"
 #include "RackSounds.h"
 #include "StockEffectEditors.h"
@@ -603,6 +604,371 @@ static void analysisRendersWithoutMasterDevice() {
     file.deleteFile();
 }
 
+static PluginState instrumentState(bool bypass = false) {
+    return PluginState{stock::describeInstrument(stock::instrumentCatalog[0]).createXml()->toString(), {}, bypass};
+}
+
+static void stockInstrumentSlots() {
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        std::vector<PluginRackState> racks(2); PluginRackState master;
+        racks[0].instrument = instrumentState();
+        check(host.restore(racks, master, 48000).isEmpty(), "the External Instrument restores in the instrument slot");
+        check(dynamic_cast<stock::ExternalInstrument*>(runtime->racks[0].instrument.processor.get()) != nullptr,
+              "and is an External Instrument");
+        check(runtime->hasInstrument(0), "so the track counts as having an instrument");
+    }
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        std::vector<PluginRackState> racks(2); PluginRackState master;
+        racks[0].effects = {instrumentState()};
+        const auto errors = host.restore(racks, master, 48000);
+        check(errors.isNotEmpty() && runtime->racks[0].effects[0].processor == nullptr, "an FX slot refuses it: " + errors.toStdString());
+    }
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        std::vector<PluginRackState> racks(2); PluginRackState master;
+        InstrumentLayer layer; layer.instrument = instrumentState();
+        racks[0].layers = {layer};
+        const auto errors = host.restore(racks, master, 48000);
+        check(errors.contains("layer") && runtime->racks[0].layers[0].processor == nullptr, "a layer refuses it: " + errors.toStdString());
+    }
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        const auto errors = host.restoreRackChannels({instrumentState()}, 48000);
+        check(errors.contains("Channel Rack"), "a Channel Rack channel refuses it: " + errors.toStdString());
+    }
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        std::vector<PluginRackState> racks(2); PluginRackState master;
+        racks[0].instrument = externalState();   // a stock effect in the instrument slot stays refused
+        check(host.restore(racks, master, 48000).isNotEmpty(), "an effect is still refused in the instrument slot");
+    }
+}
+
+static std::unique_ptr<stock::ExternalInstrument> instrumentDevice(Loopback& loop, int ret = 0, bool stereo = true) {
+    auto d = std::make_unique<stock::ExternalInstrument>();
+    d->bindHardware(&loop.io);
+    d->setRateAndBufferSizeDetails(48000, Loopback::block);
+    d->prepareToPlay(48000, Loopback::block);
+    d->setReturnPort({ret, stereo});
+    return d;
+}
+// One block through an instrument with a constant level on the return (the loopback's hum).
+static std::array<float, 2> instrumentHears(stock::ExternalInstrument& d, Loopback& loop) {
+    juce::AudioBuffer<float> buffer(2, Loopback::block); juce::MidiBuffer midi;
+    buffer.clear();
+    loop.begin(Loopback::block);
+    d.processBlock(buffer, midi);
+    loop.end(Loopback::block);
+    return {buffer.getSample(0, 100), buffer.getSample(1, 100)};
+}
+
+static void instrumentReturnRules() {
+    {
+        Loopback loop(1000); loop.hum = 0.3f; auto d = instrumentDevice(loop);
+        const auto heard = instrumentHears(*d, loop);
+        check(std::abs(heard[0] - 0.3f) < 1e-6f && std::abs(heard[1] - 0.3f) < 1e-6f, "a stereo return plays at unity");
+        setParam(*d, stock::external::returnGain, 6.0);
+        const auto louder = instrumentHears(*d, loop);
+        check(std::abs(louder[0] - 0.3f * 1.99526f) < 1e-3f, "return gain applies");
+    }
+    {
+        Loopback loop(1000); loop.hum = 0.3f; auto d = instrumentDevice(loop, 0, false);
+        const auto heard = instrumentHears(*d, loop);
+        check(std::abs(heard[0] - 0.3f) < 1e-6f && std::abs(heard[1] - 0.3f) < 1e-6f, "a mono return plays on both sides");
+    }
+    {
+        Loopback loop(1000); loop.hum = std::numeric_limits<float>::quiet_NaN(); auto d = instrumentDevice(loop);
+        const auto heard = instrumentHears(*d, loop);
+        check(heard[0] == 0.0f && heard[1] == 0.0f, "a non-finite return is silence");
+    }
+    {
+        Loopback loop(1000); loop.hum = 0.3f; auto d = instrumentDevice(loop, 6);
+        const auto heard = instrumentHears(*d, loop);
+        check(heard[0] == 0.0f && heard[1] == 0.0f, "a return channel the device lacks is silence");
+        check(d->problem().contains("Input 7"), "and the device says which: " + d->problem().toStdString());
+    }
+    {
+        Loopback loop(1000); loop.hum = 0.3f; auto d = instrumentDevice(loop, -1);
+        const auto heard = instrumentHears(*d, loop);
+        check(heard[0] == 0.0f && heard[1] == 0.0f, "no return chosen is silence");
+    }
+}
+
+static void instrumentLinesUpWithDirectTrack() {
+    Loopback loop(1000);
+    auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    racks[0].instrument = instrumentState();
+    check(host.restore(racks, master, 48000).isEmpty(), "the instrument restores");
+    auto* d = dynamic_cast<stock::ExternalInstrument*>(runtime->racks[0].instrument.processor.get());
+    check(d != nullptr, "and is an External Instrument");
+    if (d == nullptr) return;
+    d->setReturnPort({0, true});
+    auto& hardware = runtime->hardware;
+    hardware.inputs = loop.ins; hardware.outputs = loop.outs;
+    hardware.inputCount = Loopback::channels; hardware.outputCount = Loopback::channels; hardware.deviceBlock = Loopback::block;
+    std::array<std::vector<float>, 2> heard;
+    const auto block = [&](bool click) {
+        loop.begin(Loopback::block);
+        hardware.newBlock();
+        runtime->begin(Loopback::block, 120, true, 0);
+        runtime->tracks[1].clear();
+        if (click) {
+            for (int c = 0; c < 2; ++c) runtime->tracks[1].setSample(c, 0, 0.5f);   // the software track plays a click
+            loop.out[2][0] = loop.out[3][0] = 0.5f;                                 // and the hardware synth plays one
+        }
+        runtime->instruments(Loopback::block);
+        runtime->effectsAndAlign(Loopback::block);
+        for (int t = 0; t < 2; ++t) for (int i = 0; i < Loopback::block; ++i)
+            heard[static_cast<std::size_t>(t)].push_back(runtime->tracks[static_cast<std::size_t>(t)].getSample(0, i));
+        loop.end(Loopback::block);
+    };
+    const auto clickAt = [&](std::size_t t, std::size_t at) {
+        for (std::size_t i = 0; i < heard[t].size(); ++i) if (std::abs(heard[t][i] - (i == at ? 0.5f : 0.0f)) > 1e-6f) return false;
+        return true;
+    };
+    block(true);
+    for (int b = 0; b < 5; ++b) block(false);
+    check(clickAt(0, 1000) && clickAt(1, 0), "the return arrives late, and the software track is not held back, before a measurement");
+    d->setMeasured(1000, 48000, Loopback::block);
+    host.poll();
+    check(d->getLatencySamples() == 1000, "the measurement becomes the instrument's latency");
+    for (int b = 0; b < 4; ++b) block(false);
+    for (auto& h : heard) h.clear();
+    block(true);
+    for (int b = 0; b < 5; ++b) block(false);
+    check(clickAt(0, 1000) && clickAt(1, 1000), "after a measurement the software track waits and both clicks line up");
+}
+
+static double renderMix(ToneEngine& e, int samples) {
+    std::array<std::array<float, 256>, 4> buffers{};
+    float* outs[]{buffers[0].data(), buffers[1].data(), buffers[2].data(), buffers[3].data()};
+    double energy = 0;
+    while (samples > 0) {
+        const int n = std::min(samples, 256);
+        e.audioDeviceIOCallbackWithContext(nullptr, 0, outs, 4, n, {});
+        for (int i = 0; i < n; ++i) energy += std::abs(buffers[0][static_cast<std::size_t>(i)]) + std::abs(buffers[1][static_cast<std::size_t>(i)]);
+        samples -= n;
+    }
+    return energy;
+}
+
+static void instrumentSilencesTheInternalSynth() {
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
+    PluginHost host(*engine->plugins);
+    PianoRollPattern pattern;
+    check(pattern.add(60, 0, pattern.loopSteps, 0.8f) != 0, "a held note");
+    engine->pianoRollNotes[0].publish(pattern);
+    engine->patternMode.store(1);
+    engine->playing.store(true);
+    check(renderMix(*engine, 4800) > 0.001, "the internal synth plays the note without the device");
+    engine->playing.store(false); renderMix(*engine, 512);
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    racks[0].instrument = instrumentState();
+    check(host.restore(racks, master, 48000).isEmpty(), "the device restores on the playing engine");
+    engine->playing.store(true);
+    check(renderMix(*engine, 4800) == 0.0, "with the device in the instrument slot the internal synth is silent");
+    engine->playing.store(false); renderMix(*engine, 512);
+    racks[0].instrument = {};
+    check(host.restore(racks, master, 48000).isEmpty(), "the device can be removed");
+    engine->playing.store(true);
+    check(renderMix(*engine, 4800) > 0.001, "removing the device brings the internal synth back");
+}
+
+// A stand-in for the track's MIDI output: records what a device sends, and has the "synth" answer a note-on on the return.
+struct MidiProbe {
+    struct Event { int note; float velocity; bool on; int offset; };
+    std::vector<Event> events;
+    HardwareIO::MidiPort::State state{HardwareIO::MidiPort::State::open};
+    Loopback* loop{};
+    bool respond{true};
+    static HardwareIO::MidiPort::State stateOf(void* context, int) noexcept { return static_cast<MidiProbe*>(context)->state; }
+    static void noteOf(void* context, int, int note, float velocity, bool on, int offset) noexcept {
+        auto& probe = *static_cast<MidiProbe*>(context);
+        probe.events.push_back({note, velocity, on, offset});
+        if (on && probe.respond && probe.loop != nullptr) probe.loop->out[2][static_cast<std::size_t>(offset)] = probe.loop->out[3][static_cast<std::size_t>(offset)] = 0.25f;
+    }
+    void attach(Loopback& l) { loop = &l; l.io.midi = {&stateOf, &noteOf, this}; }
+};
+
+static void runInstrument(Loopback& loop, stock::ExternalInstrument& d, int blocks) {
+    for (int b = 0; b < blocks; ++b) instrumentHears(d, loop);
+}
+
+static void instrumentPing() {
+    for (const int delay : {1000, 4097}) {
+        Loopback loop(delay); MidiProbe probe; probe.attach(loop);
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        d->startPing();
+        runInstrument(loop, *d, 64);
+        d->collectPing();
+        const auto name = "delay " + std::to_string(delay) + ": ";
+        check(d->pingState() == stock::PingState::done && d->measuredSamples() == delay, name + "the ping measures the round trip to the sample, got " + std::to_string(d->measuredSamples()));
+        check(probe.events.size() == 2 && probe.events[0].on && !probe.events[1].on, name + "one note-on then one note-off");
+        if (probe.events.size() == 2)
+            check(probe.events[0].note == 60 && std::lround(probe.events[0].velocity * 127.0f) == 100 && probe.events[1].note == 60, name + "C3 at velocity 100");
+    }
+    {   // nothing comes back: the ping gives up, keeps the old value and still ends the note
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); probe.respond = false;
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        d->setMeasured(700, 48000, Loopback::block);
+        d->startPing();
+        runInstrument(loop, *d, 260);
+        check(d->pingState() == stock::PingState::noSignal && d->measuredSamples() == 700, "silence: no signal, old latency kept");
+        check(probe.events.size() == 2 && !probe.events[1].on, "silence: the note is ended");
+    }
+    {   // no MIDI output set on the track
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); probe.state = HardwareIO::MidiPort::State::none;
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        check(d->status().contains("No MIDI output"), "no output: the device says so: " + d->status().toStdString());
+        d->startPing(); runInstrument(loop, *d, 5);
+        check(d->pingState() == stock::PingState::idle && probe.events.empty(), "no output: the ping is refused, sends nothing and leaves no failed result");
+    }
+    {
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); probe.state = HardwareIO::MidiPort::State::missing;
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        check(d->status().contains("MIDI port not available"), "a port that is gone: " + d->status().toStdString());
+    }
+    {   // the audio device restarts while the note is held
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop);
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        d->startPing();
+        for (int b = 0; b < 120 && probe.events.empty(); ++b) runInstrument(loop, *d, 1);
+        check(probe.events.size() == 1 && probe.events[0].on, "the note is sounding");
+        d->prepareToPlay(48000, Loopback::block);
+        check(d->pingState() == stock::PingState::noSignal, "a restart ends the ping as failed");
+        runInstrument(loop, *d, 1);
+        check(probe.events.size() == 2 && !probe.events[1].on, "and the next block ends the note");
+    }
+}
+
+static void playedNoteReachesThePortOnce() {
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
+    PluginHost host(*engine->plugins);
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    racks[0].instrument = instrumentState();
+    check(host.restore(racks, master, 48000).isEmpty(), "the device restores");
+    auto* d = dynamic_cast<stock::ExternalInstrument*>(engine->plugins->racks[0].instrument.processor.get());
+    if (d == nullptr) { check(false, "the device is there"); return; }
+    check(d->problem().contains("No MIDI output"), "with no output set the device says so: " + d->problem().toStdString());
+    engine->tracks[0].setMidiOutput({"dev", "Synth", 3});
+    engine->midiOutputs[0].setEnabled(true);
+    check(d->problem() == "Choose a return input", "with an open output only the missing return is left: " + d->problem().toStdString());
+    PianoRollPattern pattern;
+    check(pattern.add(60, 0, pattern.loopSteps, 0.8f) != 0, "a held note");
+    engine->pianoRollNotes[0].publish(pattern);
+    engine->patternMode.store(1); engine->playing.store(true);
+    renderMix(*engine, 2400);
+    int noteOns = 0; MidiOutputPipe::Event event;
+    while (engine->midiOutputs[0].popCompleted(event)) if (event.bytes[0] == 0x92 && event.bytes[1] == 60 && event.bytes[2] > 0) ++noteOns;
+    check(noteOns == 1, "the played note reaches the port exactly once: " + std::to_string(noteOns));
+    engine->midiOutputs[0].setEnabled(false);
+    check(d->problem().contains("MIDI port not available"), "a closed port is reported");
+}
+
+static std::unique_ptr<stock::ExternalInstrumentEditor> instrumentEditorFor(stock::ExternalInstrument& d) {
+    return std::unique_ptr<stock::ExternalInstrumentEditor>(dynamic_cast<stock::ExternalInstrumentEditor*>(d.createEditorIfNeeded()));
+}
+
+static void instrumentWindow() {
+    Loopback loop(1000); MidiProbe probe; probe.attach(loop);
+    auto d = instrumentDevice(loop, -1); d->bindTrack(0);
+    stock::ExternalInstrument::midiLabel = [](int track) { return track == 0 ? juce::String("Synth, channel 3") : juce::String(); };
+    auto editor = instrumentEditorFor(*d);
+    check(editor != nullptr, "the instrument has its own window");
+    if (!editor) { stock::ExternalInstrument::midiLabel = nullptr; return; }
+    check(items(editor->returnMenu()) == juce::StringArray{"None", "1-2", "3-4", "1", "2", "3", "4"}, "returns start at input 1");
+    check(!editor->pingButton().isEnabled(), "no Ping without a return");
+    editor->returnMenu().setSelectedItemIndex(1, juce::sendNotificationSync);
+    check(d->returnPort().first == 0 && d->returnPort().stereo, "choosing a return sets it");
+    editor->refreshFromParameters();
+    check(editor->pingButton().isEnabled(), "Ping with a return");
+    check(editor->midiLine() == "MIDI out: Synth, channel 3", "the window shows the track's MIDI output: " + editor->midiLine().toStdString());
+    probe.state = HardwareIO::MidiPort::State::none;
+    editor->refreshFromParameters();
+    check(editor->statusLine() == "No MIDI output set on this track", "and says when there is none: " + editor->statusLine().toStdString());
+    probe.state = HardwareIO::MidiPort::State::open;
+    editor->pingButton().onClick();
+    editor->refreshFromParameters();
+    check(!editor->pingButton().isEnabled() && editor->statusLine() == "Measuring...", "Ping starts and waits");
+    stock::ExternalInstrument::midiLabel = nullptr;
+}
+
+static void exportRefusesAnInstrument() {
+    ExportSong s;
+    s.project->plugins[1].instrument = instrumentState();
+    s.project->trackNames[1] = "Hardware synth";
+    check(externalDeviceBlockingRender(*s.project, -1) == "Hardware synth has an External Instrument, which only runs on the audio device. Bypass it to render.",
+          "an active instrument stops the export and is named: " + externalDeviceBlockingRender(*s.project, -1).toStdString());
+    juce::String error;
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-external", ".wav");
+    check(!s.exports(file, error) && error.contains("External Instrument"), "the export refuses: " + error.toStdString());
+    check(externalDeviceBlockingRender(*s.project, 1).isNotEmpty() && externalDeviceBlockingRender(*s.project, 0).isEmpty(),
+          "a freeze refuses only for the track that holds it");
+    s.options.stems = true;
+    check(!s.exports(file, error) && error.contains("External Instrument"), "stems refuse too");
+    s.project->plugins[1].instrument.bypass = true;
+    check(externalDeviceBlockingRender(*s.project, -1).isEmpty(), "a bypassed instrument does not stop an export");
+    s.project->plugins[1].instrument.bypass = false;
+    s.project->trackSettings[1].freezeScene = 0;
+    check(externalDeviceBlockingRender(*s.project, -1).isEmpty(), "a frozen track's chain is not rendered");
+    file.deleteFile();
+}
+
+struct FakeTransport : juce::AudioPlayHead {
+    bool playing{};
+    juce::Optional<PositionInfo> getPosition() const override { PositionInfo p; p.setIsPlaying(playing); return p; }
+};
+
+static void pingRefusedWhilePlaying() {
+    {   // the track's own notes would be taken for the return
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); FakeTransport transport; transport.playing = true;
+        auto d = instrumentDevice(loop); d->bindTrack(0); d->setPlayHead(&transport);
+        d->startPing(); runInstrument(loop, *d, 5);
+        check(d->pingState() == stock::PingState::transportBusy && probe.events.empty(), "no ping while the song plays, and no note is sent");
+        check(d->status() == "Stop playback to measure", "and the device says so: " + d->status().toStdString());
+    }
+    {   // playback starts while the note is held
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); FakeTransport transport;
+        auto d = instrumentDevice(loop); d->bindTrack(0); d->setPlayHead(&transport);
+        d->startPing();
+        for (int b = 0; b < 120 && probe.events.empty(); ++b) runInstrument(loop, *d, 1);
+        check(probe.events.size() == 1 && probe.events[0].on, "the note is sounding");
+        transport.playing = true;
+        runInstrument(loop, *d, 1);
+        check(d->pingState() == stock::PingState::transportBusy, "starting playback ends the ping");
+        check(probe.events.size() == 2 && !probe.events[1].on, "and ends the note");
+        transport.playing = false;
+        d->startPing();
+        runInstrument(loop, *d, 64);
+        d->collectPing();
+        check(d->pingState() == stock::PingState::done && d->measuredSamples() == 1000, "a ping after stopping works");
+    }
+}
+
+static void instrumentSaysWhyItIsSilent() {
+    Loopback loop(1000);
+    auto d = instrumentDevice(loop, -1);
+    check(d->problem() == "Choose a return input", "a new instrument says it has no return: " + d->problem().toStdString());
+    d->setReturnPort({0, true});
+    check(d->problem().isEmpty(), "and stops once one is chosen");
+}
+
+static void instrumentStateRoundTrips() {
+    Loopback loop(1000);
+    auto a = instrumentDevice(loop, 2, false);
+    a->setMeasured(777, 48000, Loopback::block);
+    setParam(*a, stock::external::offset, 5.0);
+    juce::MemoryBlock bytes; a->getStateInformation(bytes);
+    auto b = std::make_unique<stock::ExternalInstrument>();
+    b->setRateAndBufferSizeDetails(48000, Loopback::block); b->prepareToPlay(48000, Loopback::block);
+    b->setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
+    check(b->returnPort().first == 2 && !b->returnPort().stereo && b->measuredSamples() == 777, "the return and the measurement are saved");
+    check(b->getLatencySamples() == 777 + 240, "and so is the offset, in the latency: " + std::to_string(b->getLatencySamples()));
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -629,6 +995,17 @@ int main() {
     editorPingDisabledWithoutPorts();
     editorShowsMeasuredLatency();
     deviceSettingsRoundTrip();
+    stockInstrumentSlots();
+    instrumentReturnRules();
+    instrumentLinesUpWithDirectTrack();
+    instrumentSilencesTheInternalSynth();
+    instrumentPing();
+    playedNoteReachesThePortOnce();
+    instrumentWindow();
+    exportRefusesAnInstrument();
+    pingRefusedWhilePlaying();
+    instrumentSaysWhyItIsSilent();
+    instrumentStateRoundTrips();
     pingIgnoresAudioStillInFlight();
     analysisRendersWithoutMasterDevice();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }

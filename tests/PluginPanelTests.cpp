@@ -46,16 +46,16 @@ static void browserTests() {
     const auto blocked = [](const juce::PluginDescription& d) { return d.name == "Crashy Comp"; };
 
     auto rows = PluginBrowser::entriesFor(known, blocked);
-    check(rows.size() == stock::catalog.size() + 3, "one row per stock effect and per scanned plugin");
+    check(rows.size() == stock::catalog.size() + stock::instrumentCatalog.size() + 3, "one row per stock effect, per stock instrument and per scanned plugin");
     check(rows[0].stock && rows[0].choice == PluginBrowser::stockBase && rows[0].name == stock::catalog[0].name, "stock effects come first, with their stock ids");
-    const auto& firstPlugin = rows[stock::catalog.size()];
+    const auto& firstPlugin = rows[stock::catalog.size() + stock::instrumentCatalog.size()];
     check(firstPlugin.name == "Crashy Comp" && firstPlugin.choice == idOf("Crashy Comp") && firstPlugin.blocked, "plugins are sorted by name, keep their list ids and show blocks");
     check(firstPlugin.category == "Fx / Dynamics", "VST3 category paths read as words: " + firstPlugin.category);
     check(PluginBrowser::matching(rows, "bass synth", PluginBrowser::Kind::all).size() == 1, "every search word must match (name and category)");
     check(PluginBrowser::matching(rows, "ACME", PluginBrowser::Kind::all).size() == 1, "search ignores case and matches the maker");
-    check(PluginBrowser::matching(rows, "", PluginBrowser::Kind::instruments).size() == 1, "the Instruments filter shows only instruments");
+    check(PluginBrowser::matching(rows, "", PluginBrowser::Kind::instruments).size() == 1 + stock::instrumentCatalog.size(), "the Instruments filter shows only instruments");
     check(PluginBrowser::matching(rows, "", PluginBrowser::Kind::effects).size() == stock::catalog.size() + 2, "the Effects filter shows stock and scanned effects");
-    check(PluginBrowser::matching(rows, "stock", PluginBrowser::Kind::all).size() == stock::catalog.size(), "searching for stock finds the stock effects");
+    check(PluginBrowser::matching(rows, "stock", PluginBrowser::Kind::all).size() == stock::catalog.size() + stock::instrumentCatalog.size(), "searching for stock finds the stock effects and instruments");
     check(PluginBrowser::matching(rows, "no such plugin", PluginBrowser::Kind::all).empty(), "a search can match nothing");
 
     PluginPanel panel; panel.setSize(1400, 640); panel.isBlocked = blocked;

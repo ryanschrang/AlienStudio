@@ -688,7 +688,7 @@ public:
         fault::Fault fault;
         const bool ready=fault::guarded([&]{
             slot.processor->setPlayHead(&playHead);
-            if (auto* device=dynamic_cast<HardwareDevice*>(slot.processor.get())) device->bindHardware(&hardware);
+            if (auto* device=dynamic_cast<HardwareDevice*>(slot.processor.get())) { device->bindHardware(&hardware); device->bindTrack(rack); }
             slot.processor->setRateAndBufferSizeDetails(rate,blockSize);
             slot.processor->prepareToPlay(rate,blockSize);
         },fault);

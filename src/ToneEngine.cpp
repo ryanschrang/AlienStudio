@@ -59,6 +59,7 @@ void ToneEngine::prepare(double rate) {
     resetRecordingForDeviceChange();
     sampleRate = std::isfinite(rate) && rate > 0 ? rate : 44100.0;
     plugins->prepare(sampleRate);
+    plugins->hardware.midi = {&ToneEngine::hardwareMidiState, &ToneEngine::hardwareMidiNote, this};
     for (auto& buffer : clipBuffers) buffer.setSize(2, alien::PluginRuntime::blockSize);
     if (stemCapture) stemCapture->prepare(*plugins);
     for (std::size_t track = 0; track < boundSlots; ++track)   // only adopted slots have note state
@@ -1813,6 +1814,19 @@ void ToneEngine::sendExternalTrackNote(std::size_t track, int note, float veloci
     const auto level = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(std::clamp(velocity, 0.0f, 1.0f) * 127.0f)), 0, 127));
     pipe.push(status, static_cast<std::uint8_t>(note), on ? level : 0, sampleOffset,
               tracks[track].midiOffsetMs.load(std::memory_order_relaxed));
+}
+
+alien::HardwareIO::MidiPort::State ToneEngine::hardwareMidiState(void* context, int track) noexcept {
+    using State = alien::HardwareIO::MidiPort::State;
+    auto& engine = *static_cast<ToneEngine*>(context);
+    if (track < 0 || static_cast<std::size_t>(track) >= sessionTracks
+        || !engine.tracks[static_cast<std::size_t>(track)].midiOutputActive.load(std::memory_order_acquire)) return State::none;
+    return engine.midiOutputs[static_cast<std::size_t>(track)].enabled() ? State::open : State::missing;
+}
+
+void ToneEngine::hardwareMidiNote(void* context, int track, int note, float velocity, bool on, int sampleOffset) noexcept {
+    if (track < 0) return;
+    static_cast<ToneEngine*>(context)->sendExternalTrackNote(static_cast<std::size_t>(track), note, velocity, on, sampleOffset);
 }
 
 void ToneEngine::sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset) noexcept {

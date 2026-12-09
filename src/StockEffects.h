@@ -20,6 +20,10 @@ namespace alien::stock {
 inline constexpr const char* formatName = "AlienStock";
 
 struct Info { const char* id; const char* name; const char* summary; };
+// Stock instruments: devices for the instrument slot. Kept apart from the effects, which many lists loop over.
+inline constexpr std::array<Info, 1> instrumentCatalog{{
+    {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
+}};
 inline constexpr std::array<Info, 19> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
@@ -1008,6 +1012,7 @@ private:
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
+#include "ExternalInstrument.h"
 
 namespace alien::stock {
 
@@ -1045,5 +1050,13 @@ inline juce::PluginDescription describe(const Info& info) {
     return d;
 }
 inline bool isStock(const juce::PluginDescription& d) { return d.pluginFormatName == formatName; }
+inline juce::PluginDescription describeInstrument(const Info& info) {
+    auto d = describe(info); d.category = "Stock instrument"; d.isInstrument = true; return d;
+}
+inline bool isStockInstrument(const juce::PluginDescription& d) { return isStock(d) && d.isInstrument; }
+inline std::unique_ptr<Effect> createInstrument(const juce::String& id) {
+    if (id == instrumentCatalog[0].id) return std::make_unique<ExternalInstrument>();
+    return {};
+}
 
 } // namespace alien::stock

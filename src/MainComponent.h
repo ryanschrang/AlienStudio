@@ -77,6 +77,13 @@ public:
             syncMidiOutputTargets();
         };
         syncMidiOutputTargets();
+        // The External Instrument's window shows the track's MIDI output, which the MIDI Out panel owns.
+        alien::stock::ExternalInstrument::midiLabel = [this](int track) {
+            const auto& document = controller.document();
+            if (track < 0 || track >= document.trackCount()) return juce::String();
+            const auto& target = document.tracks[static_cast<std::size_t>(track)].settings.midiOut;
+            return target.valid() ? target.deviceName + ", channel " + juce::String(target.channel) : juce::String();
+        };
 
         addWorkspace("16-step sequencer", stepsView);
         addWorkspace("Piano roll", pianoRoll);
@@ -300,6 +307,7 @@ public:
     }
 
     ~MainComponent() override {
+        alien::stock::ExternalInstrument::midiLabel = nullptr;
         stopTimer();
         if (keySource != nullptr) keySource->removeKeyListener(this);
         tabs.getTabbedButtonBar().removeChangeListener(this);
@@ -2356,6 +2364,10 @@ private:
     }
     // The browser's choice: a stock effect or a scanned plugin.
     std::optional<juce::PluginDescription> browserChoice(int choice) const {
+        if(choice>=alien::PluginBrowser::stockInstrumentBase) {
+            const int index=choice-alien::PluginBrowser::stockInstrumentBase; if(index<0 || index>=static_cast<int>(alien::stock::instrumentCatalog.size()))return std::nullopt;
+            return alien::stock::describeInstrument(alien::stock::instrumentCatalog[static_cast<std::size_t>(index)]);
+        }
         if(choice>=alien::PluginPanel::stockBase) {
             const int stockIndex=choice-alien::PluginPanel::stockBase; if(stockIndex<0 || stockIndex>=static_cast<int>(alien::stock::catalog.size()))return std::nullopt;
             return alien::stock::describe(alien::stock::catalog[static_cast<std::size_t>(stockIndex)]);
@@ -2370,6 +2382,7 @@ private:
         const auto chosen=browserChoice(choice);
         if(!chosen)return;
         if(!chosen->isInstrument){pluginPanel.setStatus("A layer is an instrument; effects go in FX slots.");return;}
+        if(alien::stock::isStockInstrument(*chosen)){pluginPanel.setStatus(chosen->name+" goes in the track's instrument slot, not a layer.");return;}
         runPluginCommand(alien::command::AddInstrumentLayer{t,alien::PluginState{chosen->createXml()->toString(),{},false},0,127,1.0});
     }
     // Instrument racks part 3: the chosen effect at the end of a layer's own FX.
