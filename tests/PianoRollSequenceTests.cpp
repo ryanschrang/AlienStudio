@@ -623,6 +623,17 @@ static void expressionTests() {
             "points between are joined by straight lines");
     require(e.at(-1.0).pressure == 0.0 && e.at(std::numeric_limits<double>::quiet_NaN()).pressure == 0.0
             && e.at(2.0).pressure == end.pressure, "values outside the note are held at its ends");
+    auto detailed = e;
+    detailed.curveCount = 3;
+    detailed.curve[0] = {0, 0, 0, 64};
+    detailed.curve[1] = {16384, 1200, 127, 127};
+    detailed.curve[2] = {65535, 0, 0, 64};
+    const auto fastPeak = detailed.at(0.25);
+    require(detailed.valid() && std::abs(fastPeak.pressure - 1.0) < 0.0001 && std::abs(fastPeak.bendSemitones - 12.0) < 0.001
+            && std::abs(detailed.at(0.625).pressure - 0.5) < 0.0001,
+            "timestamped breakpoints preserve a brief bend and pressure peak between the legacy samples");
+    detailed.curve[2].position = detailed.curve[1].position;
+    require(!detailed.valid(), "timestamped breakpoints must be strictly ordered");
     auto bad = e; bad.bendCents[3] = 4801;
     require(!bad.valid(), "more than 48 semitones of bend is refused");
     bad = e; bad.pressure[0] = 128;

@@ -155,6 +155,32 @@ static void checkPianoRollEditor() {
     roll.mouseDown(event(point(60, 60.5f), false, juce::ModifierKeys::rightButtonModifier));
     require(roll.getPattern().notes.size() == 0, "boundary drag note must remain editable");
     require(publications >= 10, "piano roll edits must publish their pattern changes");
+    require(snap->getNumItems() == 9, "the snap menu lists straight, triplet and free grids");
+    alien::PianoRollEditor tripletRoll;
+    tripletRoll.setBounds(0, 0, 1050, 460);
+    juce::ComboBox* tripletSnap = nullptr;
+    for (auto* child : tripletRoll.getChildren())
+        if (child->getName() == "Piano roll grid snap") tripletSnap = dynamic_cast<juce::ComboBox*>(child);
+    require(tripletSnap != nullptr, "a fresh piano roll exposes its snap selector");
+    tripletSnap->setSelectedId(7, juce::sendNotificationSync);
+    auto tripletEvent = [&](juce::Point<float> p) {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier,
+            1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &tripletRoll, &tripletRoll, now, p, now, 2, false);
+    };
+    tripletRoll.mouseDown(tripletEvent(point(60, 8.5f)));
+    tripletRoll.mouseUp(tripletEvent(point(60, 8.5f)));
+    require(tripletRoll.getPattern().notes.size() == 1 && std::abs(tripletRoll.getPattern().notes[0].startStep - 8.0) < 1e-5
+            && std::abs(tripletRoll.getPattern().notes[0].lengthSteps - 2.0 / 3.0) < 1e-5,
+            "1/16T snap quantizes both the note start and initial duration");
+    roll.setPattern({});
+    snap->setSelectedId(9, juce::sendNotificationSync);
+    roll.mouseDown(event(point(60, 8.4f)));
+    roll.mouseUp(event(point(60, 8.4f)));
+    require(roll.getPattern().notes.size() == 1 && std::abs(roll.getPattern().notes[0].startStep - 8.4) < 1e-5,
+            "Off preserves free placement at the model's tick resolution");
+    roll.setPattern({});
+    snap->setSelectedId(1, juce::sendNotificationSync);
 
     // Preview ownership must close on every lifecycle path, and a held pointer
     // must not restart a note after cancellation without a fresh mouse-down.
@@ -199,6 +225,16 @@ static void checkPianoRollEditor() {
     roll.mouseUp(event({ gridX + 0.5f * stepWidth, gridY + 0.5f * rowHeight }));
     require(roll.getPattern().notes.size() == 1 && roll.getPattern().notes[0].pitch == 74,
             "mouse wheel must scroll the editable pitch range");
+    const juce::Point<float> zoomPoint(100.0f, gridY + 133.0f);
+    roll.mouseDown(event({30.0f, zoomPoint.y}));
+    const int pitchBeforeZoom = audition.back().first;
+    roll.mouseUp(event({30.0f, zoomPoint.y}));
+    wheel.deltaY = 1.0f;
+    roll.mouseWheelMove(event(zoomPoint, false, juce::ModifierKeys::ctrlModifier), wheel);
+    roll.mouseDown(event({30.0f, zoomPoint.y}));
+    const int pitchAfterZoom = audition.back().first;
+    roll.mouseUp(event({30.0f, zoomPoint.y}));
+    require(pitchBeforeZoom == pitchAfterZoom, "Ctrl+wheel zoom preserves the pitch under the pointer");
     host.removeFromDesktop();
     std::cout << "PASS: piano roll drawing, editing, snap, velocity, focus and safe preview release\n";
 }

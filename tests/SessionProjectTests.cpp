@@ -761,6 +761,8 @@ static void noteExpressionSerializationTests() {
         const auto i = static_cast<std::size_t>(k);
         e.bendCents[i] = static_cast<std::int16_t>(-4800 + k * 1300); e.pressure[i] = static_cast<std::uint8_t>(k * 18); e.slide[i] = static_cast<std::uint8_t>(127 - k * 9);
     }
+    e.curveCount = 3;
+    e.curve[0] = {0, -1200, 10, 64}; e.curve[1] = {12000, 2400, 120, 100}; e.curve[2] = {65535, 0, 80, 64};
     require(notes.setExpression(shaped, e), "the test shape is accepted");
     source.clips[0][0].pattern = std::make_shared<const alien::PianoRollPattern>(notes);
     const auto json = alien::serializeSessionProject(source);
@@ -773,7 +775,7 @@ static void noteExpressionSerializationTests() {
         auto* clip = root.getDynamicObject()->getProperty("scenes")[0][0].getDynamicObject();
         return clip->getProperty("notes")[0].getDynamicObject()->getProperty("expression").getDynamicObject();
     };
-    for (const auto& edit : {0, 1, 2, 3, 4}) {
+    for (const auto& edit : {0, 1, 2, 3, 4, 5, 6}) {
         auto root = juce::JSON::parse(json); auto* x = noteObject(root);
         require(x != nullptr, "the saved note has an expression object");
         if (edit == 0) x->setProperty("bendCents", juce::Array<juce::var>{juce::var(0)});
@@ -781,6 +783,8 @@ static void noteExpressionSerializationTests() {
         if (edit == 2) { auto list = *x->getProperty("bendCents").getArray(); list.set(0, -4801); x->setProperty("bendCents", list); }
         if (edit == 3) { auto list = *x->getProperty("slide").getArray(); list.set(1, juce::var("64")); x->setProperty("slide", list); }
         if (edit == 4) x->removeProperty("slide");
+        if (edit == 5) { auto list = *x->getProperty("curvePositions").getArray(); list.set(2, list[1]); x->setProperty("curvePositions", list); }
+        if (edit == 6) x->removeProperty("curveSlide");
         require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error) && error.contains("MPE expression"),
                 "a malformed expression is refused");
     }

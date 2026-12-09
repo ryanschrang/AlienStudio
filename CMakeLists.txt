@@ -785,6 +785,18 @@ if(BUILD_TESTING)
     endforeach()
 endif()
 
+# Timestamped MPE curves enlarge note snapshots; Debug test frames that keep several clips/editors need
+# a larger Windows stack even though audio-thread storage remains fixed-size and allocation-free.
+if(BUILD_TESTING)
+    foreach(target IN ITEMS PianoRollSequenceTests PianoRollProcessingTests PianoRollProgressionTests
+            PianoRollClipboardTests PianoRollTransposeTests PianoRollSplitTests TypingPianoFocusTests
+            MidiRecordingTests SessionProjectTests)
+        if(TARGET ${target})
+            target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
+        endif()
+    endforeach()
+endif()
+
 # Compile-memory limit for CI. Each test that includes ProjectController.h needs about 4-6 GB to compile
 # in Release, and three of them at once ran the 16 GB GitHub runner out of memory (C1002 "compiler is
 # out of heap space"). Setting ALIEN_HEAVY_TEST_LANES=N chains these tests into N build-order lanes, so

@@ -260,8 +260,8 @@ public:
         return result;
     }
 
-    // MIDI-08 part 2: the expression a held note collected, reduced to NoteExpression::points evenly spaced values
-    // from its start to its end. Each point takes the last snapshot at or before it (the value the controller held).
+    // MIDI-08 part 2: retain the legacy evenly spaced values and a bounded timestamped curve from the held note's
+    // channel snapshots. Sampling is bounded so expression snapshots stay fixed-size for allocation-free playback.
     struct ShapeSample { std::int64_t tick{}; std::int16_t bendCents{}; std::uint8_t pressure{}, slide{64}; };
     static NoteExpression shapeOf(const std::vector<ShapeSample>& shape, std::int64_t start, std::int64_t length) {
         NoteExpression e;
@@ -277,6 +277,21 @@ public:
             e.pressure[i] = std::min<std::uint8_t>(s.pressure, 127);
             e.slide[i] = std::min<std::uint8_t>(s.slide, 127);
         }
+        const auto retained = std::min(shape.size(), NoteExpression::maxCurvePoints);
+        for (std::size_t k = 0; k < retained; ++k) {
+            const auto source = retained == 1 ? 0 : k * (shape.size() - 1) / (retained - 1);
+            const auto& s = shape[source];
+            const auto relative = std::clamp<std::int64_t>(s.tick - start, 0, std::max<std::int64_t>(1, length - 1));
+            const auto position = static_cast<std::uint16_t>(std::llround(65535.0 * relative / std::max<std::int64_t>(1, length - 1)));
+            auto& p = e.curve[e.curveCount];
+            p.position = position;
+            p.bendCents = static_cast<std::int16_t>(std::clamp<int>(s.bendCents, -NoteExpression::maxBendCents, NoteExpression::maxBendCents));
+            p.pressure = std::min<std::uint8_t>(s.pressure, 127);
+            p.slide = std::min<std::uint8_t>(s.slide, 127);
+            if (e.curveCount == 0 || p.position > e.curve[e.curveCount - 1].position) ++e.curveCount;
+            else e.curve[e.curveCount - 1] = p; // collapse updates that share one tick/fraction
+        }
+        if (e.curveCount < 2) e.curveCount = 0;
         return e;
     }
 private:
