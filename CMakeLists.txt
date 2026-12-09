@@ -21,6 +21,12 @@ if(NOT abletonlink_POPULATED)
 endif()
 include(${abletonlink_SOURCE_DIR}/cmake_include/ConfigureAbletonLink.cmake)
 ConfigureAbletonLink(${abletonlink_SOURCE_DIR})
+if(WIN32)
+    # JUCE/platform headers may otherwise pull legacy WinSock.h in before
+    # Link's standalone Asio includes winsock2.h.
+    set_property(TARGET Ableton::Link APPEND PROPERTY
+        INTERFACE_COMPILE_DEFINITIONS WIN32_LEAN_AND_MEAN)
+endif()
 # CONV-02's optional ONNX adapter uses a user-installed ONNX Runtime. The default
 # build stays dependency-free; no runtime or model weights are downloaded or shipped.
 option(ALIEN_ENABLE_ONNX_STEM_SEPARATION "Compile the optional user-supplied ONNX stem model adapter" OFF)
