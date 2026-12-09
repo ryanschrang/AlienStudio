@@ -546,6 +546,13 @@ if(BUILD_TESTING)
     target_link_libraries(StockEffectsTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads)
     add_test(NAME StockEffectsTests COMMAND StockEffectsTests)
     set_tests_properties(StockEffectsTests PROPERTIES TIMEOUT 300)
+
+    add_executable(ExternalDeviceTests tests/ExternalDeviceTests.cpp)
+    target_include_directories(ExternalDeviceTests PRIVATE src)
+    target_compile_definitions(ExternalDeviceTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(ExternalDeviceTests PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads)
+    add_test(NAME ExternalDeviceTests COMMAND ExternalDeviceTests)
+    set_tests_properties(ExternalDeviceTests PROPERTIES TIMEOUT 300)
 endif()
 
 if(BUILD_TESTING)
@@ -766,7 +773,7 @@ endif()
 # A new test that fails to link with undefined ToneEngine, RackPlayer or SessionProject functions belongs in one of these lists.
 if(BUILD_TESTING)
     set(ALIEN_TONE_ENGINE_TESTS
-        ArrangementTests AudioToolsTests ChannelRackViewTests CommandEngineTests DeterministicStreamedExportTests ExportFormatTests
+        ArrangementTests AudioToolsTests ChannelRackViewTests CommandEngineTests DeterministicStreamedExportTests ExportFormatTests ExternalDeviceTests
         FlexibleReturnTests GroupBusTests LongRecordingTests MemoryPeakTests MidiCaptureTests MidiRecordingTests
         MixerRoutingTests PianoRollKeyboardTests PluginAutomationPlaybackTests PluginExportParityTests
         PluginRuntimeTests ProjectControllerTests RackIntegrationTests RackPluginInstrumentTests RackProjectTests

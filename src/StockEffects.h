@@ -7,6 +7,8 @@
 #include "PitchCorrect.h"
 #include "StockDsp.h"
 #include "ConvolutionReverb.h"
+#include "HardwareIO.h"
+#include "PluginRuntime.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <atomic>
@@ -18,7 +20,7 @@ namespace alien::stock {
 inline constexpr const char* formatName = "AlienStock";
 
 struct Info { const char* id; const char* name; const char* summary; };
-inline constexpr std::array<Info, 18> catalog{{
+inline constexpr std::array<Info, 19> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -37,6 +39,7 @@ inline constexpr std::array<Info, 18> catalog{{
     {"multiband", "Alien Multiband Compressor", "Three-band stereo-linked compression, fixed 250/2500 Hz splits, shared timing and parallel mix"},
     {"convolution", "Alien Convolution Reverb", "Original built-in stereo chamber impulse response with tone, wet output and aligned dry/wet mix"},
     {"pitchcorrect", "Alien Pitch Correct", "Pulls a monophonic voice or instrument to the nearest note of a key and scale, with retune speed and mix"},
+    {"external", "External Audio Effect", "Sends the chain to outboard hardware and brings it back, delay compensated"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -1002,10 +1005,17 @@ private:
     dsp::PitchCorrector engine;
 };
 
+}  // namespace alien::stock
+
+#include "ExternalEffect.h"
+
+namespace alien::stock {
+
 // ---- Catalogue and project-file identity -----------------------------------------
 
 inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[0].id) return std::make_unique<EqEffect>();
+    if (id == catalog[18].id) return std::make_unique<ExternalEffect>();
     if (id == catalog[1].id) return std::make_unique<CompressorEffect>();
     if (id == catalog[2].id) return std::make_unique<ReverbEffect>();
     if (id == catalog[3].id) return std::make_unique<DelayEffect>();

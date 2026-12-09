@@ -566,6 +566,15 @@ public:
     }
     // Message thread, from the UI timer: reports any plugin the audio thread has switched off.
     void poll() {
+        // Hardware devices: take up a finished latency ping or a changed offset before the lines are sized.
+        const auto collect = [](PluginRuntime::Slot& slot) {
+            if (!slot.processor || slot.faulted.get()) return;
+            if (auto* device = dynamic_cast<stock::ExternalEffect*>(slot.processor.get())) device->collectPing();
+        };
+        for (auto& rack : runtime.racks) {
+            for (auto& slot : rack.effects) collect(slot);
+            for (auto& layer : rack.layerEffects) for (auto& slot : layer) collect(slot);
+        }
         // A plugin may report more latency while playing than when it was loaded: grow the alignment
         // stages that are now too short (allocated here, adopted by the callback; T1-04 D).
         runtime.reserveAlignment();

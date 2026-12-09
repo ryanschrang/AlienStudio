@@ -46,6 +46,7 @@ ToneEngine::ToneEngine() {
 }
 
 void ToneEngine::audioDeviceAboutToStart(juce::AudioIODevice* device) {
+    plugins->hardware.deviceBlock = std::max(0, device->getCurrentBufferSizeSamples());
     prepare(device->getCurrentSampleRate());
     deviceLatencySamples.store(std::max(0, device->getOutputLatencyInSamples()));
     deviceInputLatencySamples.store(std::max(0, device->getInputLatencyInSamples()));
@@ -85,6 +86,7 @@ void ToneEngine::prepare(double rate) {
 void ToneEngine::audioDeviceStopped() {
     if (auto* take = capture.load()) take->done.store(true);
     resetRecordingForDeviceChange();
+    plugins->hardware.inputCount.store(0); plugins->hardware.outputCount.store(0);
     for (std::size_t track = 0; track < boundSlots; ++track)   // only adopted slots have note state
         rolls[track].stop(PatternSend{this, track});
     stopClipPlayers();
@@ -97,9 +99,15 @@ void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, in
     juce::ScopedNoDenormals noDenormals;
     if (auto* take = capture.load(std::memory_order_acquire)) take->append(inputs,inputChannels,samples);
     deviceInputs = inputs; deviceInputCount = inputs != nullptr ? std::max(0, inputChannels) : 0;
+    auto& hardware = plugins->hardware;
+    hardware.inputs = inputs; hardware.outputs = outputs;
+    hardware.inputCount.store(deviceInputCount, std::memory_order_relaxed);
+    hardware.outputCount.store(outputs != nullptr ? std::max(0, channels) : 0, std::memory_order_relaxed);
     for (int offset = 0; offset < samples;) {
         // A block boundary falls exactly where a count-in ends, so playback starts on that very sample.
         const int count = std::min({alien::PluginRuntime::blockSize, samples - offset, samplesUntilCountInEnds()});
+        hardware.newBlock();
+        hardware.offset = offset;
         renderBlock(outputs, channels, count, offset);
         offset += count;
     }
@@ -110,6 +118,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     // asking is then what this block adopts (T1-04 D5).
     const auto releaseAsked = audioReleaseRequest.load(std::memory_order_acquire);
     const auto editedAsked = editedAudioRequest.load(std::memory_order_acquire);
+    // Outputs past the first two carry only what hardware devices send in this block.
+    for (int c = 2; c < channels; ++c)
+        if (outputs[c]) std::fill_n(outputs[c] + outputOffset, samples, 0.0f);
     // Slots reserved since the last block are adopted now (pointers only): their players get their stream
     // voices, and their note state may be read. A slot not yet adopted is never processed.
     for (const auto reserved = reservedSlots.load(std::memory_order_acquire); boundSlots < reserved; ++boundSlots) {
@@ -689,8 +700,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             masterSpectrum.push(left, right);
             masterStereo.push(left, right);
         }
-        for (int c = 0; c < channels; ++c) if (outputs[c]) {
-            const float sample = (c == 0 ? left : c == 1 ? right : (left + right) * 0.5f) + clickBuffer[static_cast<std::size_t>(i)];
+        for (int c = 0; c < std::min(channels, 2); ++c) if (outputs[c]) {
+            const float sample = (c == 0 ? left : right) + clickBuffer[static_cast<std::size_t>(i)];
             outputs[c][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
         }
     }

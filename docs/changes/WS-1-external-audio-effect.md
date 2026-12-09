@@ -1,0 +1,2 @@
+checklist-id: FX-01
+checklist: External Audio Effect (project format 70): a built-in device that sends a chain to outboard hardware on outputs 3 and up, brings it back, mixes it with a delay-aligned dry signal and measures the round trip with a Ping; offline export, stems and freeze refuse while one is active, and audio device settings are now remembered. ExternalDeviceTests cover it with a simulated loopback; no outboard hardware has been connected.
