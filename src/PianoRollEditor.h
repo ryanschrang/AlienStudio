@@ -535,6 +535,9 @@ public:
     // Pack's clips; the owner reads the chosen file (MidiClipImport.h) and answers with importNotes, so the
     // editor itself never parses MIDI files.
     std::function<void(const juce::File&)> onImportMidiFile;
+    static constexpr int exportMidiActionId = 52;
+    std::function<void(const juce::File&)> onExportMidiFile;
+    std::function<juce::String()> queryExportName;
     // Capture MIDI (MIDI-04). With this set, the Edit menu offers "Capture MIDI"; the owner turns what was just
     // played into notes (MidiCapture.h) and answers with importNotes, like an import.
     std::function<void()> onCaptureMidi;
@@ -1693,14 +1696,8 @@ private:
         changed();
     }
 
-    void showEditMenu() {
-        endEdit();
-        releaseAudition();
-        drag = Drag::none;
-        // A real focus transition also releases held computer-piano keys before
-        // a popup can receive their key-up events outside the editor hierarchy.
-        editActionsButton.grabKeyboardFocus();
-        grabKeyboardFocus();
+public:
+    juce::PopupMenu buildEditMenu() {
         juce::PopupMenu menu;
         const auto add = [&menu](int id, const juce::String& label, const char* shortcut, bool enabled) {
             juce::PopupMenu::Item item(label);
@@ -1742,8 +1739,9 @@ private:
         if (onImportMidiFile) {
             add(50, "Import MIDI clip...", "", !locked);
             menu.addSubMenu("Import from Starter Pack", starterClipMenu(), !locked);
-            menu.addSeparator();
         }
+        if (onExportMidiFile) add(exportMidiActionId, "Export MIDI clip...", "", !pattern.notes.empty());
+        if (onImportMidiFile || onExportMidiFile) menu.addSeparator();
         juce::PopupMenu labels;
         labels.addItem(30, "C notes only", true, keyLabels == KeyLabels::cNotes);
         labels.addItem(31, "All notes", true, keyLabels == KeyLabels::all);
@@ -1760,6 +1758,19 @@ private:
         ghosts.addSeparator();
         ghosts.addItem(23, "Edit them with this clip", ghostSource != GhostNoteSource::off, multiClip);
         menu.addSubMenu("Ghost notes", ghosts);
+        return menu;
+    }
+
+private:
+    void showEditMenu() {
+        endEdit();
+        releaseAudition();
+        drag = Drag::none;
+        // A real focus transition also releases held computer-piano keys before
+        // a popup can receive their key-up events outside the editor hierarchy.
+        editActionsButton.grabKeyboardFocus();
+        grabKeyboardFocus();
+        auto menu = buildEditMenu();
         juce::Component::SafePointer<PianoRollEditor> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(editActionsButton).withMinimumWidth(200),
             [safe](int action) {
@@ -1787,6 +1798,7 @@ private:
                 else if (action >= 40 && action <= 42) safe->setPitchView(static_cast<PitchView>(action - 40));
                 else if (action == 50) safe->chooseMidiFile();
                 else if (action == 51) safe->captureMidi();
+                else if (action == exportMidiActionId) safe->chooseMidiExportFile();
                 else if (action >= starterClipBase) safe->importStarterClip(static_cast<std::size_t>(action - starterClipBase));
                 if (action != 0) safe->grabKeyboardFocus();
             });
@@ -1831,6 +1843,22 @@ private:
             [safe](const juce::FileChooser& chooser) {
                 if (safe != nullptr && chooser.getResult().existsAsFile() && safe->onImportMidiFile)
                     safe->onImportMidiFile(chooser.getResult());
+            });
+    }
+    void chooseMidiExportFile() {
+        if (pattern.notes.empty() || !onExportMidiFile) return;
+        const auto rawName = queryExportName ? queryExportName() : juce::String("Clip");
+        auto stem = juce::File::createLegalFileName(rawName.trim()).trimCharactersAtStart(". ").trimCharactersAtEnd(". ");
+        if (stem.isEmpty()) stem = "Clip";
+        const auto suggested = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+            .getChildFile(stem + ".mid");
+        midiChooser = std::make_unique<juce::FileChooser>("Export MIDI clip", suggested, "*.mid");
+        juce::Component::SafePointer<PianoRollEditor> safe(this);
+        midiChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe](const juce::FileChooser& chooser) {
+                if (safe != nullptr && chooser.getResult() != juce::File{} && safe->onExportMidiFile)
+                    safe->onExportMidiFile(chooser.getResult());
             });
     }
     void prepareClipboardAction() {

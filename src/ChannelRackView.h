@@ -11,6 +11,7 @@
 #include "AudioImportFormats.h"
 #include "ExternalFileDrop.h"
 #include "MidiClipDrag.h"
+#include "MidiClipExport.h"
 #include "ProjectController.h"
 #include "CommandEngine.h"
 #include "KeyZoneEditor.h"
@@ -1867,6 +1868,8 @@ public:
         menu.addSeparator();
         menu.addItem(importGroovePattern, "Import drum groove...");
         menu.addSubMenu("Import groove from Starter Pack", starterGrooveMenu());
+        menu.addItem(exportMidiPattern, "Export MIDI pattern...",
+                     !controller.channelRack().pattern(controller.channelRack().selectedPattern).empty());
         menu.addSeparator();
         menu.addItem(clearPattern, "Clear pattern");
         const bool used = controller.rackPatternInUse(controller.channelRack().selectedPattern);
@@ -1932,7 +1935,7 @@ public:
 
     // Pattern commands, shared by the buttons, the menu and the tests.
     enum PatternCommand { newPattern = 1, clonePattern, renamePattern, clearPattern, deletePattern, importGroovePattern,
-                          starterGrooveBase = 1000 };
+                          exportMidiPattern, starterGrooveBase = 1000 };
     void patternCommand(int id) {
         const int current = controller.channelRack().selectedPattern;
         const auto run = [this](const command::Command& edit) {
@@ -1943,6 +1946,7 @@ public:
         else if (id == clearPattern) run(command::ClearRackPattern{current});
         else if (id == deletePattern) run(command::DeleteRackPattern{current});
         else if (id == importGroovePattern) { chooseGroove(); return; }
+        else if (id == exportMidiPattern) { chooseMidiPatternExport(); return; }
         else if (id >= starterGrooveBase) {
             const auto index = static_cast<std::size_t>(id - starterGrooveBase);
             if (index < starterGrooves.size()) importGroove(starterGrooves[index].file);
@@ -1957,6 +1961,16 @@ public:
             return;
         }
         refresh();
+    }
+
+    bool exportMidiPatternFile(const juce::File& file) {
+        const auto target = midi_export::ensureMidiExtension(file);
+        const auto meter = controller.timeline().meterMap().meterAtBar(0);
+        const auto result = midi_export::exportRackPatternToFile(
+            target, controller.channelRack(), controller.channelRack().selectedPattern,
+            static_cast<double>(controller.document().bpm), meter.numerator, meter.denominator);
+        hint.setText(midi_export::describeExport(result, target), juce::dontSendNotification);
+        return result.ok;
     }
 
     // Imports a General MIDI drum groove as a new pattern (RackGrooveImport.h): one undo step, and the hint line
@@ -2063,6 +2077,26 @@ private:
         grooveChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safe](const juce::FileChooser& chooser) {
                 if (safe != nullptr && chooser.getResult().existsAsFile()) safe->importGroove(chooser.getResult());
+            });
+    }
+    void chooseMidiPatternExport() {
+        const auto& rack = controller.channelRack();
+        if (rack.pattern(rack.selectedPattern).empty()) {
+            hint.setText("This pattern has no notes to export.", juce::dontSendNotification);
+            return;
+        }
+        const auto& rawName = rack.patternNames[static_cast<std::size_t>(rack.selectedPattern)];
+        auto stem = juce::File::createLegalFileName(juce::String::fromUTF8(rawName.c_str(), static_cast<int>(rawName.size())).trim())
+            .trimCharactersAtStart(". ").trimCharactersAtEnd(". ");
+        if (stem.isEmpty()) stem = "Pattern";
+        const auto suggested = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(stem + ".mid");
+        grooveChooser = std::make_unique<juce::FileChooser>("Export MIDI pattern", suggested, "*.mid");
+        juce::Component::SafePointer<ChannelRackView> safe(this);
+        grooveChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                   | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe](const juce::FileChooser& chooser) {
+                if (safe != nullptr && chooser.getResult() != juce::File{})
+                    safe->exportMidiPatternFile(chooser.getResult());
             });
     }
     void showMenu(juce::PopupMenu menu, juce::Component& target, std::function<void(int)> chosen) {

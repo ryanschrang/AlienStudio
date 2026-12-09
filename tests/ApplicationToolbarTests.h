@@ -18,6 +18,7 @@ static void applicationToolbarChecks() {
     require(entry(2,Menu::pluginBrowser).isEnabled && entry(2,Menu::pluginBrowser).text=="Plugin browser...", "plugin browser accessible from View menu");
     require(entry(0,Menu::save).isEnabled,"save available while idle");
     require(!entry(0,Menu::exportSong).isEnabled,"empty song cannot be exported from menu");
+    require(!entry(0,Menu::exportMidi).isEnabled,"empty song cannot export MIDI from menu");
     require(!entry(1,Menu::undo).isEnabled,"empty undo disabled");
     require(entry(2,Menu::detachView).isEnabled&&!entry(2,Menu::dockView).isEnabled&&!entry(2,Menu::dockAllViews).isEnabled,"only Detach is available for docked view");
     require(entry(2,Menu::saveWindowLayout).isEnabled && entry(2,Menu::resetWindowLayout).isEnabled, "layout save/reset available in View menu");
@@ -26,6 +27,10 @@ static void applicationToolbarChecks() {
     require(entry(1,Menu::redo).text=="Redo Delete marker","redo shows current project operation");
     state.hasSong=true;state.hasLoop=true;
     require(entry(0,Menu::exportSong).isEnabled&&entry(0,Menu::exportLoop).isEnabled,"song and loop export enabled with source");
+    require(entry(0,Menu::exportMidi).isEnabled,"MIDI export enabled with song regions");
+    commands.clear();toolbar.menuItemSelected(Menu::exportMidi,0);
+    require(commands==std::vector<int>{Menu::exportMidi},"MIDI export command dispatches");
+    commands.clear();
     state.view=5;state.metronome=true;state.songMode=true;
     require(entry(2,Menu::viewBase+5).isTicked&&!entry(2,Menu::viewBase+2).isTicked,"View reflects active Song tab");
     require(entry(3,Menu::metronome).isTicked&&entry(3,Menu::songMode).isTicked,"transport toggles reflect live state");
@@ -40,7 +45,7 @@ static void applicationToolbarChecks() {
     require(entry(3,Menu::record).isEnabled,"stopping an active take remains available while busy");
     toolbar.menuItemSelected(Menu::record,3);require(commands==std::vector<int>{Menu::record},"stop-take command dispatches");
     // A menu opened before an asynchronous operation began must recheck state.
-    commands.clear();toolbar.menuItemSelected(Menu::save,0);toolbar.menuItemSelected(Menu::undo,1);
+    commands.clear();toolbar.menuItemSelected(Menu::save,0);toolbar.menuItemSelected(Menu::exportMidi,0);toolbar.menuItemSelected(Menu::undo,1);
     toolbar.menuItemSelected(Menu::audioSettings,4);toolbar.menuItemSelected(Menu::saveWindowLayout,2);
     toolbar.menuItemSelected(Menu::resetWindowLayout,2);toolbar.menuItemSelected(999999,0);
     require(commands.empty(),"stale/unknown menu commands are rejected at selection time");
@@ -82,7 +87,7 @@ static void applicationToolbarChecks() {
             require(commands.size()==before+1&&commands.back()==item.itemID,"every listed action reaches callback with its own ID");
         }}
     }
-    require(ids.size()==41,"all application commands and nine views are reachable");
+    require(ids.size()==42,"all application commands and nine views are reachable");
     for(int index:{-1,6,99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
     for(int width:{960,1180,1280,1920}) {
         toolbar.setSize(width,Menu::height);

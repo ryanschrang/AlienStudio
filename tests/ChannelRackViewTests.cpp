@@ -1919,6 +1919,8 @@ static void starterGrooveImport() {
         if (grooves[i].file.getFileName().startsWith("Funk")) funk = static_cast<int>(i);
     }
     require(funk >= 0 && entry(menu, ChannelRackView::importGroovePattern) != nullptr, "with Funk, and a file import item");
+    const auto* exportEmpty = entry(menu, ChannelRackView::exportMidiPattern);
+    require(exportEmpty != nullptr && !exportEmpty->enabled, "Export MIDI pattern... is disabled when the pattern is empty");
     const auto before = rig.rack().pattern(0);
     rig.view.patternCommand(ChannelRackView::starterGrooveBase + funk);
     const auto& p = rig.rack();
@@ -1927,6 +1929,13 @@ static void starterGrooveImport() {
     require(p.pattern(0) == before, "the pattern that was open is untouched");
     require(rig.onCount(0) > 4 && rig.onCount(3) > 4 && rig.onCount(2) > 8, "kick, snare and hat hits land on the Kick, Snare and Hat channels");
     require(rig.controller.undoLabel() == "Import drum groove" && rig.view.hintText().contains("Funk 80 BPM"), "the hint says what was imported");
+    const auto* exportFull = entry(entries(rig.view.patternMenu()), ChannelRackView::exportMidiPattern);
+    require(exportFull != nullptr && exportFull->enabled, "Export MIDI pattern... is enabled when the pattern has notes");
+    const auto exportedRackMidi = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("RackExportCheck", ".mid", false);
+    require(rig.view.exportMidiPatternFile(exportedRackMidi) && exportedRackMidi.existsAsFile()
+            && rig.view.hintText().contains("Exported"), "ChannelRackView::exportMidiPatternFile writes .mid and updates hint");
+    exportedRackMidi.deleteFile();
     require(rig.controller.undo() && rig.rack().patternCount == 1 && rig.rack().channelCount == 4, "and the import is one undo step, added channels included");
     rig.view.patternCommand(ChannelRackView::starterGrooveBase + 100000);
     require(rig.rack().patternCount == 1, "a stale menu id does nothing");

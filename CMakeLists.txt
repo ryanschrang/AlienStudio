@@ -647,6 +647,13 @@ if(BUILD_TESTING)
     add_test(NAME MidiClipImportTests COMMAND MidiClipImportTests)
     set_tests_properties(MidiClipImportTests PROPERTIES TIMEOUT 60)
 
+    add_executable(MidiClipExportTests tests/MidiClipExportTests.cpp)
+    target_include_directories(MidiClipExportTests PRIVATE src)
+    target_compile_definitions(MidiClipExportTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(MidiClipExportTests PRIVATE juce::juce_gui_basics juce::juce_audio_formats juce::juce_audio_basics)
+    add_test(NAME MidiClipExportTests COMMAND MidiClipExportTests)
+    set_tests_properties(MidiClipExportTests PROPERTIES TIMEOUT 60)
+
     add_executable(MidiCaptureTests tests/MidiCaptureTests.cpp)
     target_include_directories(MidiCaptureTests PRIVATE src)
     target_compile_definitions(MidiCaptureTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
