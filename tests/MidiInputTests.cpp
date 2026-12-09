@@ -96,6 +96,14 @@ static void queueTests() {
     pipe.push(token, 0x90, 64, 100); pipe.requestReset(); pipe.process(r);
     require(r.silent(), "panic discards pre-reset queued note-ons");
     const auto fresh = pipe.beginSession();
+    const std::uint8_t realtimeClock = 0xf8;
+    require(pipe.pushSystem(fresh, &realtimeClock, 1, 1234.5), "system real-time clock enters the separate queue");
+    require(!MidiNoteState::supported(0xf8, 0, 0), "system clock remains outside note-state processing");
+    MidiInputPipe::SystemEvent systemEvent{};
+    require(pipe.popSystem(systemEvent) && systemEvent.bytes[0] == 0xf8 && systemEvent.timestampMs == 1234.5,
+        "sync service receives system bytes and device timestamp");
+    const std::uint8_t invalidClock = 0xf9;
+    require(!pipe.pushSystem(fresh, &invalidClock, 1, 1235.0), "unsupported system realtime messages are refused");
     require(!pipe.push(token, 0x90, 60, 127), "old device callbacks are rejected after session change");
     pipe.push(fresh, 0x90, 64, 127); pipe.process(r);
     require(pipe.isNoteOn(64), "replacement device works without restarting audio");

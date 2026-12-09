@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -15,6 +16,7 @@ namespace alien {
 class MidiOutputPipe {
 public:
     static constexpr std::size_t capacity = 4096;
+    static constexpr std::size_t maxMessageBytes = 16;
     using Token = std::uint64_t;
 
     struct Event {
@@ -22,7 +24,7 @@ public:
         std::uint64_t epoch{};
         std::uint64_t block{};
         double timestampMs{};
-        std::array<std::uint8_t, 3> bytes{};
+        std::array<std::uint8_t, maxMessageBytes> bytes{};
         std::uint8_t size{};
     };
 
@@ -49,26 +51,35 @@ public:
     bool push(std::uint8_t status, std::uint8_t data1, std::uint8_t data2,
               int sampleOffset = 0, double offsetMs = 0.0) noexcept {
         const auto kind = status & 0xf0;
-        if (!enabled() || currentSession_ == 0 || status < 0x80 || status > 0xef || data1 > 127 || data2 > 127
-            || (kind != 0x80 && kind != 0x90 && kind != 0xa0 && kind != 0xb0 && kind != 0xc0 && kind != 0xd0 && kind != 0xe0)
-            || sampleOffset < 0 || !std::isfinite(currentRate_) || currentRate_ <= 0.0
-            || !std::isfinite(currentStartMs_) || !std::isfinite(offsetMs)) return false;
-        const auto timestamp = currentStartMs_ + (static_cast<double>(sampleOffset) * 1000.0 / currentRate_) + offsetMs;
-        if (!std::isfinite(timestamp)) return false;
-        const auto size = static_cast<std::uint8_t>(kind == 0xc0 || kind == 0xd0 ? 2 : 3);
-        const auto w = write_.load(std::memory_order_relaxed);
-        const auto next = (w + 1) % capacity;
-        if (next == read_.load(std::memory_order_acquire)) {
-            overflows_.fetch_add(1, std::memory_order_relaxed);
-            reset();
+        if (status < 0x80 || status > 0xef || data1 > 127 || data2 > 127
+            || (kind != 0x80 && kind != 0x90 && kind != 0xa0 && kind != 0xb0
+                && kind != 0xc0 && kind != 0xd0 && kind != 0xe0))
             return false;
-        }
-        // A panic may happen earlier in this same audio block (for example,
-        // when transport starts). Tag each later event with the new epoch so
-        // it can play, while events queued before that reset remain stale.
-        events_[w] = {currentSession_, epoch(), currentBlock_, timestamp, {status, data1, data2}, size};
-        write_.store(next, std::memory_order_release);
-        return true;
+        const std::array<std::uint8_t, 3> bytes{status, data1, data2};
+        const auto size = static_cast<std::uint8_t>(kind == 0xc0 || kind == 0xd0 ? 2 : 3);
+        return pushRaw(bytes.data(), size, sampleOffset, offsetMs);
+    }
+
+    bool pushRealtime(std::uint8_t status, int sampleOffset = 0, double offsetMs = 0.0) noexcept {
+        if (status != 0xf8 && status != 0xfa && status != 0xfb && status != 0xfc) return false;
+        return pushRaw(&status, 1, sampleOffset, offsetMs);
+    }
+
+    // Only MTC quarter-frame and full-frame locate System Exclusive are allowed
+    // here. Other variable-length system messages need their own bounded policy.
+    bool pushMtc(const std::uint8_t* bytes, std::size_t size, int sampleOffset = 0,
+                 double offsetMs = 0.0) noexcept {
+        if (bytes == nullptr) return false;
+        if (size == 2) {
+            if (bytes[0] != 0xf1 || bytes[1] > 0x7f) return false;
+        } else if (size == 10) {
+            if (bytes[0] != 0xf0 || bytes[1] != 0x7f || bytes[3] != 0x01
+                || bytes[4] != 0x01 || bytes[9] != 0xf7
+                || bytes[2] > 0x7f || bytes[5] > 0x7f || bytes[6] > 0x7f
+                || bytes[7] > 0x7f || bytes[8] > 0x7f)
+                return false;
+        } else return false;
+        return pushRaw(bytes, size, sampleOffset, offsetMs);
     }
 
     bool popCompleted(Event& event) noexcept {
@@ -90,6 +101,29 @@ public:
     std::uint64_t overflowCount() const noexcept { return overflows_.load(std::memory_order_relaxed); }
 
 private:
+    bool pushRaw(const std::uint8_t* bytes, std::size_t size, int sampleOffset, double offsetMs) noexcept {
+        if (!enabled() || currentSession_ == 0 || bytes == nullptr || size == 0 || size > maxMessageBytes
+            || sampleOffset < 0 || !std::isfinite(currentRate_) || currentRate_ <= 0.0
+            || !std::isfinite(currentStartMs_) || !std::isfinite(offsetMs)) return false;
+        const auto timestamp = currentStartMs_ + (static_cast<double>(sampleOffset) * 1000.0 / currentRate_) + offsetMs;
+        if (!std::isfinite(timestamp)) return false;
+        const auto w = write_.load(std::memory_order_relaxed);
+        const auto next = (w + 1) % capacity;
+        if (next == read_.load(std::memory_order_acquire)) {
+            overflows_.fetch_add(1, std::memory_order_relaxed);
+            reset();
+            return false;
+        }
+        // A panic may happen earlier in this same audio block (for example,
+        // when transport starts). Tag each later event with the new epoch so
+        // it can play, while events queued before that reset remain stale.
+        Event event{currentSession_, epoch(), currentBlock_, timestamp, {}, static_cast<std::uint8_t>(size)};
+        std::copy_n(bytes, size, event.bytes.begin());
+        events_[w] = event;
+        write_.store(next, std::memory_order_release);
+        return true;
+    }
+
     // Keep the sizeable fixed-capacity queue off the stack. Allocation happens
     // when a pipe is constructed, never in the audio callback.
     std::unique_ptr<Event[]> events_{std::make_unique<Event[]>(capacity)};
