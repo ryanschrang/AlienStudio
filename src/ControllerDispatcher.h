@@ -13,13 +13,14 @@ namespace alien {
 // and turns each into its edit: a fader or knob into SetTrackVolume, SetTrackPan or SetTrackSend (moves of one
 // control within the history's coalescing time are one Undo step; a rack macro, by SetRackMacro, the same way, after
 // which `macrosChanged` lets the mapped plugin parameters follow), a button into a mute or solo toggle (each its own
-// step), or a scene launch, Stop all, Play or Stop, which are performance actions and not undone. A plugin parameter
+// step), or a scene or clip launch, Stop all, Play or Stop, which are performance actions and not undone. A plugin parameter
 // (part 3) is set in the loaded plugin through `setPluginParameter`, as the plugin's own window sets it: its value
 // lives in the plugin, not the project, so it is not an Undo step (recording its lane captures it). A mapping whose
 // track, scene, return or plugin is gone moves nothing.
 class ControllerDispatcher {
 public:
     std::function<void(int scene)> launchScene;
+    std::function<void(int track, int scene)> launchClip;   // one Session clip, by its track's row and its scene
     std::function<void()> stopAll;
     std::function<bool()> isPlaying;
     std::function<void()> togglePlay;
@@ -73,6 +74,11 @@ private:
         case Kind::scene:
             if (target.slot >= d.sceneCount() || !launchScene) return 0;
             launchScene(target.slot); return 1;
+        case Kind::clip: {
+            const int row = d.trackSlot(TrackId{target.track}, TrackRole::session);
+            if (row < 0 || row >= d.trackCount() || target.slot < 0 || target.slot >= d.sceneCount() || !launchClip) return 0;
+            launchClip(row, target.slot); return 1;
+        }
         case Kind::stopAll: if (!stopAll) return 0; stopAll(); return 1;
         case Kind::play: if (!isPlaying || !togglePlay || isPlaying()) return 0; togglePlay(); return 1;
         case Kind::stop: if (!isPlaying || !togglePlay || !isPlaying()) return 0; togglePlay(); return 1;

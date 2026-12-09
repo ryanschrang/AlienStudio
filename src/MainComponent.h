@@ -660,6 +660,7 @@ private:
         topBar.onViewSelected = [this](int index) { showView(index); };
         topBar.onPlayToggled = [this] { togglePlay(); };
         controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
+        controllerDispatcher.launchClip = [this](int track, int scene) { sessionView.handleControllerClip(track, scene); };
         controllerDispatcher.stopAll = [this] { sessionView.handleControllerAction(-1); };
         controllerDispatcher.isPlaying = [this] { return engine.playing.load(); };
         controllerDispatcher.togglePlay = [this] { togglePlay(); };

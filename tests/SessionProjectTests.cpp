@@ -257,6 +257,20 @@ static void controllerMappingFormatTests() {
         auto stray = source; stray.controllerMappings[0].target.instance = 0x99;
         require(!stray.valid(), "only a plugin target takes an instance");
     }
+    {   // format 72: a control mapped to one Session clip, by its track's identity and its scene.
+        auto clips = source; clips.controllerMappings.push_back({9, 36, {cm::Kind::clip, 0x66, 3}});
+        const auto clipJson = alien::serializeSessionProject(clips);
+        alien::SessionProjectData back;
+        require(alien::parseSessionProject(clipJson, back, error) && back.controllerMappings == clips.controllerMappings, "a clip mapping round-trips");
+        auto root = juce::JSON::parse(clipJson); root.getDynamicObject()->setProperty("version", 71);
+        require(!alien::parseSessionProject(juce::JSON::toString(root), back, error) && error.contains("format 72"), "a clip mapping in a format 71 file is refused");
+        auto noTrack = clips; noTrack.controllerMappings.back().target.track = 0;
+        require(!noTrack.valid(), "a clip target needs its track");
+        auto noScene = clips; noScene.controllerMappings.back().target.slot = -1;
+        require(!noScene.valid(), "a clip target needs its scene");
+        auto farScene = clips; farScene.controllerMappings.back().target.slot = alien::maxSessionScenes;
+        require(!farScene.valid(), "a clip target's scene must exist in the capacity profile");
+    }
     auto invalid = source; invalid.controllerMappings.push_back({0, 8, {cm::Kind::play, 7, -1}});
     require(!invalid.valid() && alien::serializeSessionProject(invalid).isEmpty(), "an invalid table is never written");
 }
