@@ -168,15 +168,15 @@ public:
 
         addAndMakeVisible(controllerTarget);
         controllerTarget.setName("MIDI controller mapping action");
-        controllerTarget.setTooltip("Choose what a MIDI CC controls: a scene, Stop all, Play, Stop, or a track's volume, pan, mute, solo, a send or a rack macro, or the plugin parameter last touched in a plugin window");
+        controllerTarget.setTooltip("Choose what a MIDI CC or pad controls: a scene, a clip, Stop all, Play, Stop, or a track's volume, pan, mute, solo, a send or a rack macro, or the plugin parameter last touched in a plugin window");
         refreshControllerTargets();
         controllerTarget.setSelectedId(1, juce::dontSendNotification);
-        controllerTarget.onChange = [this] { if (learningTarget >= 0) { engine.controllerMappings.cancelLearn(); setLearning(-1); } updateControllerMappingLabel(); };
+        controllerTarget.onChange = [this] { if (learningTarget >= 0) { engine.controllerMappings.cancelLearn(); setLearning(-1); } learnRefusal = {}; updateControllerMappingLabel(); };
         addAndMakeVisible(learnController);
-        learnController.setButtonText("Learn CC");
+        learnController.setButtonText("Learn");
         learnController.setGlyph(ui::Glyph::learn);
         learnController.setName("Learn MIDI controller");
-        learnController.setTooltip("Listen for the next incoming MIDI CC and assign it to the chosen target");
+        learnController.setTooltip("Listen for the next incoming MIDI CC or pad (note) and assign it to the chosen target");
         learnController.setColour(juce::TextButton::buttonOnColourId, col::warning);
         learnController.onClick = [this] {
             if (learningTarget >= 0) {
@@ -191,7 +191,7 @@ public:
         addAndMakeVisible(clearController);
         clearController.setButtonText("Unmap");
         clearController.setName("Clear MIDI controller mapping");
-        clearController.setTooltip("Remove the MIDI CC assigned to the chosen target (enabled once a CC is mapped)");
+        clearController.setTooltip("Remove the MIDI control assigned to the chosen target (enabled once one is mapped)");
         clearController.onClick = [this] {
             engine.controllerMappings.cancelLearn();
             setLearning(-1);
@@ -710,11 +710,17 @@ public:
         refreshControllerTargets();
         const int learned = engine.controllerMappings.takeLearned();
         if (learned >= 0 && learningTarget >= 0) {   // P0 WS-3: the learned CC is bound by a command, one Undo step
-            if (auto command = targetCommand(learningTarget)) {
-                command->channel = learned / 128; command->controller = learned % 128;
-                command::CommandEngine(controller).execute(*command);
+            juce::String refusal;
+            if (auto command = targetCommand(learningTarget)) {   // a pad's note (part 5) sits above every CC in the code space
+                const bool note = learned >= controller_map::noteCodeBase;
+                const int control = note ? learned - controller_map::noteCodeBase : learned;
+                command->channel = control / 128; command->controller = control % 128;
+                command->source = note ? controller_map::Source::note : controller_map::Source::cc;
+                const auto result = command::CommandEngine(controller).execute(*command);
+                if (!result.ok) refusal = result.error;
             }
             setLearning(-1);
+            learnRefusal = refusal;   // shown instead of "Unmapped", until the next learn or choice
         }
         if (learned >= 0 || learningTarget < 0) updateControllerMappingLabel();
     }
@@ -1260,7 +1266,8 @@ private:
 
     void setLearning(int target) {
         learningTarget = target;
-        learnController.setButtonText(target >= 0 ? "Cancel learn" : "Learn CC");
+        learnController.setButtonText(target >= 0 ? "Cancel learn" : "Learn");
+        learnRefusal = {};
         learnController.setToggleState(target >= 0, juce::dontSendNotification);
     }
 
@@ -1371,12 +1378,12 @@ private:
         const auto* mapping = selectedMapping();
         clearController.setEnabled(learningTarget < 0 && mapping != nullptr);
         if (learningTarget >= 0) {
-            controllerMappingLabel.setText(juce::String(juce::CharPointer_UTF8("Move a MIDI CC control\xe2\x80\xa6")),
+            controllerMappingLabel.setText(juce::String(juce::CharPointer_UTF8("Move a MIDI control or hit a pad\xe2\x80\xa6")),
                                            juce::dontSendNotification);
             return;
         }
-        if (mapping == nullptr) controllerMappingLabel.setText("Unmapped", juce::dontSendNotification);
-        else controllerMappingLabel.setText("CC " + juce::String(mapping->controller) + "  |  Ch " + juce::String(mapping->channel + 1),
+        if (mapping == nullptr) controllerMappingLabel.setText(learnRefusal.isNotEmpty() ? learnRefusal : juce::String("Unmapped"), juce::dontSendNotification);
+        else controllerMappingLabel.setText((mapping->source == controller_map::Source::note ? "Note " : "CC ") + juce::String(mapping->controller) + "  |  Ch " + juce::String(mapping->channel + 1),
                                             juce::dontSendNotification);
     }
 
@@ -1384,6 +1391,7 @@ private:
     ToneEngine& engine;
     juce::Label sessionHelp, launchTimingLabel, controllerMappingLabel, audioImportStatus;
     juce::ComboBox launchTiming, controllerTarget;
+    juce::String learnRefusal;   // why the last learned control was not bound, if it was not
     ui::GlyphButton addTrackButton, addSceneButton, learnController;
     juce::TextButton captureSceneButton, captureLinkedSceneButton, recordToSongButton;
     juce::TextButton clearController;
