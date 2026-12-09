@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cstdint>
 
 namespace alien {
 
@@ -12,6 +13,20 @@ struct HardwareIO {
     std::atomic<int> inputCount{0}, outputCount{0};   // also read by device windows
     int offset{};        // first sample of this block in the device buffers
     int deviceBlock{};   // the device's buffer size
+    // Which sends devices wrote to (bit n: channel n), so a channel two devices share can be reported.
+    mutable std::uint32_t claimed{}, claimedTwice{};   // audio thread, this block
+    std::atomic<std::uint32_t> sharedSends{0};         // the last finished block's shared channels
+
+    void claim(int channel) const noexcept {
+        if (channel < 0 || channel >= 32) return;
+        const auto bit = std::uint32_t{1} << channel;
+        claimedTwice |= claimed & bit;
+        claimed |= bit;
+    }
+    void newBlock() noexcept {
+        sharedSends.store(claimedTwice, std::memory_order_relaxed);
+        claimed = claimedTwice = 0;
+    }
 
     const float* input(int channel) const noexcept {
         if (inputs == nullptr || channel < 0 || channel >= inputCount.load(std::memory_order_relaxed)) return nullptr;

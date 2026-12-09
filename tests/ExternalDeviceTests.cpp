@@ -1,8 +1,11 @@
 // External hardware devices: the engine's view of the audio interface, and the devices that use it.
 #include "HardwareIO.h"
+#include "PluginHost.h"
 #include "ToneEngine.h"
 #include <array>
 #include <cstdio>
+#include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -46,10 +49,203 @@ static void mixStaysOnOutputsOneAndTwo() {
     check(extra == 0.0, "outputs 3 and up are silent without a hardware device");
 }
 
+// Four inputs and four outputs, with outputs 3-4 wired back into inputs 1-2 after `delay` samples.
+struct Loopback {
+    static constexpr int channels = 4, block = 512;
+    explicit Loopback(int delaySamples) : delay(delaySamples), line(2, std::vector<float>(static_cast<std::size_t>(delaySamples), 0.0f)) {
+        for (std::size_t c = 0; c < 4; ++c) { in[c].assign(block, 0.0f); out[c].assign(block, 0.0f); ins[c] = in[c].data(); outs[c] = out[c].data(); }
+        io.inputs = ins; io.outputs = outs; io.inputCount = channels; io.outputCount = channels; io.deviceBlock = block;
+    }
+    void begin(int n) {
+        io.newBlock();
+        for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
+            for (std::size_t c = 0; c < 2; ++c) in[c][i] = line[c][(position + i) % static_cast<std::size_t>(delay)] + hum;
+            out[0][i] = out[1][i] = mainLevel; out[2][i] = out[3][i] = 0.0f;
+        }
+    }
+    void end(int n) {
+        for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
+            for (std::size_t c = 0; c < 2; ++c) line[c][(position + i) % static_cast<std::size_t>(delay)] = out[c + 2][i];
+            for (std::size_t c = 0; c < 4; ++c) sent[c].push_back(out[c][i]);
+        }
+        position = (position + static_cast<std::size_t>(n)) % static_cast<std::size_t>(delay);
+    }
+    int delay;
+    float hum{}, mainLevel{0.25f};
+    std::size_t position{};
+    std::vector<std::vector<float>> line;
+    std::array<std::vector<float>, 4> in, out, sent;
+    const float* ins[4]{};
+    float* outs[4]{};
+    HardwareIO io;
+};
+
+static std::unique_ptr<stock::ExternalEffect> external(Loopback& loop, int send = 2, int ret = 0) {
+    auto e = std::make_unique<stock::ExternalEffect>();
+    e->bindHardware(&loop.io);
+    e->setRateAndBufferSizeDetails(48000, Loopback::block);
+    e->prepareToPlay(48000, Loopback::block);
+    e->setSendPort({send, true});
+    e->setReturnPort({ret, true});
+    return e;
+}
+static void setParam(stock::Effect& e, const char* id, double value) {
+    auto* p = e.parameters.getParameter(id);
+    p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(value)));
+}
+static void process(Loopback& loop, std::vector<stock::ExternalEffect*> effects, std::vector<float>& l, std::vector<float>& r) {
+    juce::MidiBuffer midi;
+    for (std::size_t pos = 0; pos < l.size(); pos += Loopback::block) {
+        const int n = static_cast<int>(std::min<std::size_t>(Loopback::block, l.size() - pos));
+        loop.begin(n);
+        float* ptrs[]{l.data() + pos, r.data() + pos};
+        juce::AudioBuffer<float> view(ptrs, 2, n);
+        juce::AudioBuffer<float> original; original.makeCopyOf(view);
+        for (std::size_t i = 0; i < effects.size(); ++i) {   // side by side: each hears the same input
+            if (i > 0) { view.makeCopyOf(original, true); }
+            effects[i]->processBlock(view, midi);
+        }
+        loop.end(n);
+    }
+}
+static double loudest(const std::vector<float>& x) { double p = 0; for (float v : x) p = std::max(p, static_cast<double>(std::abs(v))); return p; }
+static std::vector<float> impulse(int length) { std::vector<float> x(static_cast<std::size_t>(length), 0.0f); x[0] = 1.0f; return x; }
+static bool onlyImpulseAt(const std::vector<float>& x, std::size_t at) {
+    for (std::size_t i = 0; i < x.size(); ++i) if (std::abs(x[i] - (i == at ? 1.0f : 0.0f)) > 1.0e-6f) return false;
+    return true;
+}
+
+static void sendLandsOnChosenChannelsOnly() {
+    {
+        Loopback loop(1000); auto e = external(loop);
+        std::vector<float> l(600, 0.5f), r(600, -0.25f);
+        process(loop, {e.get()}, l, r);
+        check(loop.sent[2][10] == 0.5f && loop.sent[3][10] == -0.25f, "a stereo send writes outputs 3 and 4");
+        check(loop.sent[0][10] == 0.25f && loop.sent[1][10] == 0.25f, "the send leaves outputs 1 and 2 alone");
+        e->setSendPort({2, false});
+        l.assign(600, 0.5f); r.assign(600, -0.25f);
+        process(loop, {e.get()}, l, r);
+        check(loop.sent[2][610] == 0.125f && loop.sent[3][610] == 0.0f, "a mono send puts the average on one channel");
+    }
+    {
+        Loopback loop(1000); auto e = external(loop, 0);
+        std::vector<float> l(600, 0.5f), r(600, 0.5f);
+        process(loop, {e.get()}, l, r);
+        check(loop.sent[0][10] == 0.25f && loop.sent[2][10] == 0.0f && loop.sent[3][10] == 0.0f, "a send on outputs 1-2 writes nothing");
+        check(e->problem() == "Outputs 1 and 2 carry the mix", "and says why");
+    }
+}
+
+static void returnReplacesSignalAtFullMix() {
+    Loopback loop(1000); auto e = external(loop);
+    e->setMeasured(1000, 48000, Loopback::block);
+    check(e->getLatencySamples() == 1000, "the measurement is reported as latency");
+    auto l = impulse(2048), r = impulse(2048);
+    process(loop, {e.get()}, l, r);
+    check(onlyImpulseAt(l, 1000) && onlyImpulseAt(r, 1000), "the return replaces the chain's signal");
+    check(e->problem().isEmpty(), "both channels exist");
+    e->setReturnPort({0, false});
+    std::vector<float> a = impulse(2048), b(2048, 0.0f);
+    process(loop, {e.get()}, a, b);
+    check(onlyImpulseAt(a, 1000) && onlyImpulseAt(b, 1000), "a mono return feeds both sides");
+}
+
+static void dryIsAlignedWithReturn() {
+    Loopback loop(1000); auto e = external(loop);
+    e->setMeasured(1000, 48000, Loopback::block);
+    setParam(*e, stock::external::mix, 0.5);
+    auto l = impulse(2048), r = impulse(2048);
+    process(loop, {e.get()}, l, r);
+    check(onlyImpulseAt(l, 1000) && onlyImpulseAt(r, 1000), "dry and return land on the same sample");
+}
+
+static void latencyIsClamped() {
+    Loopback loop(1000); auto e = external(loop);
+    e->setMeasured(200000, 48000, Loopback::block);
+    check(e->getLatencySamples() == PluginRuntime::maxDelay, "a huge saved latency is clamped");
+    e->setMeasured(0, 48000, Loopback::block);
+    setParam(*e, stock::external::offset, -100);
+    e->refreshLatency();
+    check(e->getLatencySamples() == 0, "latency never goes negative");
+    setParam(*e, stock::external::offset, 10);
+    check(e->refreshLatency() && e->getLatencySamples() == 480, "the offset adds to the latency");
+}
+
+static void missingChannelsAreSilentAndNamed() {
+    Loopback loop(1000); auto e = external(loop, 6, 6);
+    check(e->problem() == "Output 7 is not available", "an absent send is named");
+    std::vector<float> l(1200, 0.5f), r(1200, 0.5f);
+    process(loop, {e.get()}, l, r);
+    check(loudest(l) == 0.0 && loudest(r) == 0.0, "the track is silent without its channels");
+    e->setSendPort({2, true});
+    check(e->problem() == "Input 7 is not available", "an absent return is named");
+    e->setReturnPort({3, true});
+    check(e->problem() == "Input 5 is not available", "a pair that runs off the end names the missing channel");
+}
+
+static void hostileAudioStaysFinite() {
+    const float bad[]{std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 1.0e9f};
+    for (const float value : bad) {
+        Loopback loop(1000); auto e = external(loop);
+        setParam(*e, stock::external::mix, 0.5);
+        loop.hum = value;
+        std::vector<float> l(1200, value), r(1200, value);
+        process(loop, {e.get()}, l, r);
+        bool finite = true;
+        for (std::size_t i = 0; i < l.size(); ++i)
+            finite = finite && std::isfinite(l[i]) && std::isfinite(r[i]) && std::isfinite(loop.sent[2][i]) && std::abs(loop.sent[2][i]) <= 1.0f;
+        check(finite, "output stays finite and the send stays within full scale");
+    }
+}
+
+static void sharedSendSumsAndIsReported() {
+    Loopback loop(1000); auto a = external(loop), b = external(loop);
+    a->setSendPort({2, false}); b->setSendPort({2, false});
+    std::vector<float> l(1200, 0.4f), r(1200, 0.4f);
+    process(loop, {a.get(), b.get()}, l, r);
+    check(std::abs(loop.sent[2][10] - 0.8f) < 1.0e-6f, "two devices on one send sum");
+    check(a->problem() == "Shared with another device" && b->problem() == "Shared with another device", "both say they share it");
+    l.assign(1200, 0.8f); r.assign(1200, 0.8f);
+    process(loop, {a.get(), b.get()}, l, r);
+    check(loop.sent[2][1210] == 1.0f, "the sum is clipped at full scale");
+    l.assign(1200, 0.4f); r.assign(1200, 0.4f);
+    process(loop, {a.get()}, l, r);
+    check(a->problem().isEmpty(), "alone on the channel, nothing is shared");
+}
+
+static void stateRoundTrip() {
+    Loopback loop(1000); auto e = external(loop);
+    e->setReturnPort({1, false});
+    e->setMeasured(700, 48000, 256);
+    setParam(*e, stock::external::sendGain, -6);
+    setParam(*e, stock::external::returnGain, 3);
+    setParam(*e, stock::external::mix, 0.25);
+    juce::MemoryBlock state; e->getStateInformation(state);
+    auto copy = std::make_unique<stock::ExternalEffect>();
+    copy->bindHardware(&loop.io);
+    copy->prepareToPlay(48000, 512);
+    copy->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    check(copy->sendPort().first == 2 && copy->sendPort().stereo, "send port saved");
+    check(copy->returnPort().first == 1 && !copy->returnPort().stereo, "return port saved");
+    check(copy->getLatencySamples() == 700 && copy->measurementStale(), "measurement saved, with the buffer it was taken at");
+    check(std::abs(*copy->parameters.getRawParameterValue(stock::external::sendGain) + 6.0f) < 0.01f
+          && std::abs(*copy->parameters.getRawParameterValue(stock::external::mix) - 0.25f) < 0.01f, "parameters saved");
+    copy->prepareToPlay(96000, 512);
+    check(copy->measuredSamples() == 1400, "the measurement follows the sample rate");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
     mixStaysOnOutputsOneAndTwo();
+    sendLandsOnChosenChannelsOnly();
+    returnReplacesSignalAtFullMix();
+    dryIsAlignedWithReturn();
+    latencyIsClamped();
+    missingChannelsAreSilentAndNamed();
+    hostileAudioStaysFinite();
+    sharedSendSumsAndIsReported();
+    stateRoundTrip();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("External device tests passed.");
     return 0;

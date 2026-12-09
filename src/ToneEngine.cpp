@@ -105,6 +105,7 @@ void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, in
     for (int offset = 0; offset < samples;) {
         // A block boundary falls exactly where a count-in ends, so playback starts on that very sample.
         const int count = std::min({alien::PluginRuntime::blockSize, samples - offset, samplesUntilCountInEnds()});
+        hardware.newBlock();
         hardware.offset = offset;
         renderBlock(outputs, channels, count, offset);
         offset += count;
