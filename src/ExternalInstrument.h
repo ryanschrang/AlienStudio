@@ -18,7 +18,28 @@ public:
         refreshLatency();
     }
     void reset() override {}
-    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override { buffer.clear(); }
+    // The hardware synth's audio is whatever arrives on the return; the notes themselves go out through the track's MIDI output.
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        buffer.clear();
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        const int count = buffer.getNumSamples();
+        const auto* io = hardware.load(std::memory_order_relaxed);
+        beginPing(io);
+        const bool busy = pinging();
+        const float* in[2]{};
+        returnChannels(io, in);
+        const float gain = decibels(value(returnLevel));
+        float* sides[2]{buffer.getWritePointer(0), buffer.getWritePointer(1)};
+        for (int i = 0; i < count; ++i) {
+            if (busy) pingSample(io, in, i);
+            if (busy) continue;   // a ping plays nothing
+            for (int c = 0; c < 2; ++c) {
+                const float returned = in[c] != nullptr ? in[c][i] * gain : 0.0f;
+                sides[c][i] = dsp::finite(returned) ? returned : 0.0f;
+            }
+        }
+    }
 
 private:
     void sendClick(const HardwareIO*, int) noexcept override {}

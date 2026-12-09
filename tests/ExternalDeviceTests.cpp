@@ -1,6 +1,7 @@
 // External hardware devices: the engine's view of the audio interface, and the devices that use it.
 #include "AudioDeviceSettings.h"
 #include "HardwareIO.h"
+#include "PianoRollProcessing.h"
 #include "PluginHost.h"
 #include "RackSounds.h"
 #include "StockEffectEditors.h"
@@ -640,6 +641,137 @@ static void stockInstrumentSlots() {
     }
 }
 
+static std::unique_ptr<stock::ExternalInstrument> instrumentDevice(Loopback& loop, int ret = 0, bool stereo = true) {
+    auto d = std::make_unique<stock::ExternalInstrument>();
+    d->bindHardware(&loop.io);
+    d->setRateAndBufferSizeDetails(48000, Loopback::block);
+    d->prepareToPlay(48000, Loopback::block);
+    d->setReturnPort({ret, stereo});
+    return d;
+}
+// One block through an instrument with a constant level on the return (the loopback's hum).
+static std::array<float, 2> instrumentHears(stock::ExternalInstrument& d, Loopback& loop) {
+    juce::AudioBuffer<float> buffer(2, Loopback::block); juce::MidiBuffer midi;
+    buffer.clear();
+    loop.begin(Loopback::block);
+    d.processBlock(buffer, midi);
+    loop.end(Loopback::block);
+    return {buffer.getSample(0, 100), buffer.getSample(1, 100)};
+}
+
+static void instrumentReturnRules() {
+    {
+        Loopback loop(1000); loop.hum = 0.3f; auto d = instrumentDevice(loop);
+        const auto heard = instrumentHears(*d, loop);
+        check(std::abs(heard[0] - 0.3f) < 1e-6f && std::abs(heard[1] - 0.3f) < 1e-6f, "a stereo return plays at unity");
+        setParam(*d, stock::external::returnGain, 6.0);
+        const auto louder = instrumentHears(*d, loop);
+        check(std::abs(louder[0] - 0.3f * 1.99526f) < 1e-3f, "return gain applies");
+    }
+    {
+        Loopback loop(1000); loop.hum = 0.3f; auto d = instrumentDevice(loop, 0, false);
+        const auto heard = instrumentHears(*d, loop);
+        check(std::abs(heard[0] - 0.3f) < 1e-6f && std::abs(heard[1] - 0.3f) < 1e-6f, "a mono return plays on both sides");
+    }
+    {
+        Loopback loop(1000); loop.hum = std::numeric_limits<float>::quiet_NaN(); auto d = instrumentDevice(loop);
+        const auto heard = instrumentHears(*d, loop);
+        check(heard[0] == 0.0f && heard[1] == 0.0f, "a non-finite return is silence");
+    }
+    {
+        Loopback loop(1000); loop.hum = 0.3f; auto d = instrumentDevice(loop, 6);
+        const auto heard = instrumentHears(*d, loop);
+        check(heard[0] == 0.0f && heard[1] == 0.0f, "a return channel the device lacks is silence");
+        check(d->problem().contains("Input 7"), "and the device says which: " + d->problem().toStdString());
+    }
+    {
+        Loopback loop(1000); loop.hum = 0.3f; auto d = instrumentDevice(loop, -1);
+        const auto heard = instrumentHears(*d, loop);
+        check(heard[0] == 0.0f && heard[1] == 0.0f, "no return chosen is silence");
+    }
+}
+
+static void instrumentLinesUpWithDirectTrack() {
+    Loopback loop(1000);
+    auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    racks[0].instrument = instrumentState();
+    check(host.restore(racks, master, 48000).isEmpty(), "the instrument restores");
+    auto* d = dynamic_cast<stock::ExternalInstrument*>(runtime->racks[0].instrument.processor.get());
+    check(d != nullptr, "and is an External Instrument");
+    if (d == nullptr) return;
+    d->setReturnPort({0, true});
+    auto& hardware = runtime->hardware;
+    hardware.inputs = loop.ins; hardware.outputs = loop.outs;
+    hardware.inputCount = Loopback::channels; hardware.outputCount = Loopback::channels; hardware.deviceBlock = Loopback::block;
+    std::array<std::vector<float>, 2> heard;
+    const auto block = [&](bool click) {
+        loop.begin(Loopback::block);
+        hardware.newBlock();
+        runtime->begin(Loopback::block, 120, true, 0);
+        runtime->tracks[1].clear();
+        if (click) {
+            for (int c = 0; c < 2; ++c) runtime->tracks[1].setSample(c, 0, 0.5f);   // the software track plays a click
+            loop.out[2][0] = loop.out[3][0] = 0.5f;                                 // and the hardware synth plays one
+        }
+        runtime->instruments(Loopback::block);
+        runtime->effectsAndAlign(Loopback::block);
+        for (int t = 0; t < 2; ++t) for (int i = 0; i < Loopback::block; ++i)
+            heard[static_cast<std::size_t>(t)].push_back(runtime->tracks[static_cast<std::size_t>(t)].getSample(0, i));
+        loop.end(Loopback::block);
+    };
+    const auto clickAt = [&](std::size_t t, std::size_t at) {
+        for (std::size_t i = 0; i < heard[t].size(); ++i) if (std::abs(heard[t][i] - (i == at ? 0.5f : 0.0f)) > 1e-6f) return false;
+        return true;
+    };
+    block(true);
+    for (int b = 0; b < 5; ++b) block(false);
+    check(clickAt(0, 1000) && clickAt(1, 0), "the return arrives late, and the software track is not held back, before a measurement");
+    d->setMeasured(1000, 48000, Loopback::block);
+    host.poll();
+    check(d->getLatencySamples() == 1000, "the measurement becomes the instrument's latency");
+    for (int b = 0; b < 4; ++b) block(false);
+    for (auto& h : heard) h.clear();
+    block(true);
+    for (int b = 0; b < 5; ++b) block(false);
+    check(clickAt(0, 1000) && clickAt(1, 1000), "after a measurement the software track waits and both clicks line up");
+}
+
+static double renderMix(ToneEngine& e, int samples) {
+    std::array<std::array<float, 256>, 4> buffers{};
+    float* outs[]{buffers[0].data(), buffers[1].data(), buffers[2].data(), buffers[3].data()};
+    double energy = 0;
+    while (samples > 0) {
+        const int n = std::min(samples, 256);
+        e.audioDeviceIOCallbackWithContext(nullptr, 0, outs, 4, n, {});
+        for (int i = 0; i < n; ++i) energy += std::abs(buffers[0][static_cast<std::size_t>(i)]) + std::abs(buffers[1][static_cast<std::size_t>(i)]);
+        samples -= n;
+    }
+    return energy;
+}
+
+static void instrumentSilencesTheInternalSynth() {
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
+    PluginHost host(*engine->plugins);
+    PianoRollPattern pattern;
+    check(pattern.add(60, 0, pattern.loopSteps, 0.8f) != 0, "a held note");
+    engine->pianoRollNotes[0].publish(pattern);
+    engine->patternMode.store(1);
+    engine->playing.store(true);
+    check(renderMix(*engine, 4800) > 0.001, "the internal synth plays the note without the device");
+    engine->playing.store(false); renderMix(*engine, 512);
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    racks[0].instrument = instrumentState();
+    check(host.restore(racks, master, 48000).isEmpty(), "the device restores on the playing engine");
+    engine->playing.store(true);
+    check(renderMix(*engine, 4800) == 0.0, "with the device in the instrument slot the internal synth is silent");
+    engine->playing.store(false); renderMix(*engine, 512);
+    racks[0].instrument = {};
+    check(host.restore(racks, master, 48000).isEmpty(), "the device can be removed");
+    engine->playing.store(true);
+    check(renderMix(*engine, 4800) > 0.001, "removing the device brings the internal synth back");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -667,6 +799,9 @@ int main() {
     editorShowsMeasuredLatency();
     deviceSettingsRoundTrip();
     stockInstrumentSlots();
+    instrumentReturnRules();
+    instrumentLinesUpWithDirectTrack();
+    instrumentSilencesTheInternalSynth();
     pingIgnoresAudioStillInFlight();
     analysisRendersWithoutMasterDevice();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
