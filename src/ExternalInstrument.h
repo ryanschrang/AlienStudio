@@ -19,6 +19,13 @@ public:
     }
     void reset() override {}
     void bindTrack(int t) noexcept override { track.store(t); }
+    // Set by the application: what the track's MIDI Out panel shows for a track, as "name, channel n" (or empty).
+    static inline std::function<juce::String(int)> midiLabel;
+    // The line the window shows about the track's MIDI output, which the MIDI Out panel owns.
+    juce::String midiOutLine() const {
+        const auto described = midiLabel && track.load() >= 0 ? midiLabel(track.load()) : juce::String();
+        return "MIDI out: " + (described.isNotEmpty() ? described : juce::String("none (set it in the MIDI Out panel)"));
+    }
     // The MIDI output is the track's own; the device only says what is wrong with it.
     juce::String problem() const override {
         const auto* io = hardware.load();

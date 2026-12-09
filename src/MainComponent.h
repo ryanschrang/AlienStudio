@@ -75,6 +75,13 @@ public:
             syncMidiOutputTargets();
         };
         syncMidiOutputTargets();
+        // The External Instrument's window shows the track's MIDI output, which the MIDI Out panel owns.
+        alien::stock::ExternalInstrument::midiLabel = [this](int track) {
+            const auto& document = controller.document();
+            if (track < 0 || track >= document.trackCount()) return juce::String();
+            const auto& target = document.tracks[static_cast<std::size_t>(track)].settings.midiOut;
+            return target.valid() ? target.deviceName + ", channel " + juce::String(target.channel) : juce::String();
+        };
 
         addWorkspace("16-step sequencer", stepsView);
         addWorkspace("Piano roll", pianoRoll);
@@ -298,6 +305,7 @@ public:
     }
 
     ~MainComponent() override {
+        alien::stock::ExternalInstrument::midiLabel = nullptr;
         stopTimer();
         if (keySource != nullptr) keySource->removeKeyListener(this);
         tabs.getTabbedButtonBar().removeChangeListener(this);

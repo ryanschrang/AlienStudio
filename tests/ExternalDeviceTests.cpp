@@ -868,6 +868,34 @@ static void playedNoteReachesThePortOnce() {
     check(d->problem().contains("MIDI port not available"), "a closed port is reported");
 }
 
+static std::unique_ptr<stock::ExternalInstrumentEditor> instrumentEditorFor(stock::ExternalInstrument& d) {
+    return std::unique_ptr<stock::ExternalInstrumentEditor>(dynamic_cast<stock::ExternalInstrumentEditor*>(d.createEditorIfNeeded()));
+}
+
+static void instrumentWindow() {
+    Loopback loop(1000); MidiProbe probe; probe.attach(loop);
+    auto d = instrumentDevice(loop, -1); d->bindTrack(0);
+    stock::ExternalInstrument::midiLabel = [](int track) { return track == 0 ? juce::String("Synth, channel 3") : juce::String(); };
+    auto editor = instrumentEditorFor(*d);
+    check(editor != nullptr, "the instrument has its own window");
+    if (!editor) { stock::ExternalInstrument::midiLabel = nullptr; return; }
+    check(items(editor->returnMenu()) == juce::StringArray{"None", "1-2", "3-4", "1", "2", "3", "4"}, "returns start at input 1");
+    check(!editor->pingButton().isEnabled(), "no Ping without a return");
+    editor->returnMenu().setSelectedItemIndex(1, juce::sendNotificationSync);
+    check(d->returnPort().first == 0 && d->returnPort().stereo, "choosing a return sets it");
+    editor->refreshFromParameters();
+    check(editor->pingButton().isEnabled(), "Ping with a return");
+    check(editor->midiLine() == "MIDI out: Synth, channel 3", "the window shows the track's MIDI output: " + editor->midiLine().toStdString());
+    probe.state = HardwareIO::MidiPort::State::none;
+    editor->refreshFromParameters();
+    check(editor->statusLine() == "No MIDI output set on this track", "and says when there is none: " + editor->statusLine().toStdString());
+    probe.state = HardwareIO::MidiPort::State::open;
+    editor->pingButton().onClick();
+    editor->refreshFromParameters();
+    check(!editor->pingButton().isEnabled() && editor->statusLine() == "Measuring...", "Ping starts and waits");
+    stock::ExternalInstrument::midiLabel = nullptr;
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -900,6 +928,7 @@ int main() {
     instrumentSilencesTheInternalSynth();
     instrumentPing();
     playedNoteReachesThePortOnce();
+    instrumentWindow();
     pingIgnoresAudioStillInFlight();
     analysisRendersWithoutMasterDevice();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
