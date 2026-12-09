@@ -19,6 +19,8 @@
 #include "PianoRollSequence.h"
 #include "MidiInputEngine.h"
 #include "MidiOutputEngine.h"
+#include "ExternalSyncEngine.h"
+#include "MidiClockSync.h"
 #include "ParameterAutomation.h"
 #include <string_view>
 #include "MidiControllerMappings.h"
@@ -40,6 +42,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <ableton/Link.hpp>
 
 // Fixed-capacity array stored on the heap. Allocated once at construction, so
 // large per-track buffers do not bloat the engine object (or a test's stack)
@@ -132,7 +135,8 @@ public:
     std::array<std::atomic<int>, 16> stepVelocities{};
     std::atomic<bool> playing{false};
     std::atomic<bool> arrangementPreparing{false}; // background warp cache is not ready
-    std::atomic<int> bpm{120}, currentStep{-1}, preset{0};
+    std::atomic<double> bpm{120.0};
+    std::atomic<int> currentStep{-1}, preset{0};
     alien::SoundControls liveSound;   // the live synth's drum and string settings (INST-06, INST-05)
     // MIDI-09: the project tuning every built-in synth (live keyboard, Session tracks, rack channels) plays.
     alien::TuningTable tuning;
@@ -249,6 +253,10 @@ public:
     alien::FactoryPresetPreview factoryPresetPreview; // isolated monitor preview; never a project instrument
     alien::MidiInputPipe midi;
     std::array<alien::MidiOutputPipe, sessionTracks> midiOutputs;
+    alien::ExternalSyncMailbox<> externalSync;
+    std::atomic<alien::SyncSource> syncSource{alien::SyncSource::internal};
+    std::unique_ptr<ableton::Link> linkSession{std::make_unique<ableton::Link>(120.0)};
+    alien::MidiClockOutputScheduler midiClockOutput;
     alien::MidiControllerMappings controllerMappings;
     alien::MidiControllerEventQueue controllerEvents;
     MailboxSlots<alien::PianoRollMailbox, sessionTracks> pianoRollNotes;      // created as slots are used (T1-04 D3)
@@ -558,9 +566,15 @@ private:
     double rateForTempo(double tempo) const noexcept {
         return sampleRate > 0.0 ? tempo * static_cast<double>(alien::timeline::ticksPerBeat) / (sampleRate * 60.0) : 0.0;
     }
-    double songRate(double tick) const noexcept { return rateForTempo(songTempo().tempoAt(tick)); }
+    double songRate(double tick) const noexcept {
+        return rateForTempo(syncSource.load(std::memory_order_relaxed) == alien::SyncSource::internal
+            ? songTempo().tempoAt(tick) : static_cast<double>(bpm.load()));
+    }
     // The tempo the click and count-in run at: the song's where the playhead is in the Song view, else the project's.
-    double clockTempo(int mode) const noexcept { return mode == 2 ? songTempo().tempoAt(timelineTick) : static_cast<double>(bpm.load()); }
+    double clockTempo(int mode) const noexcept {
+        return mode == 2 && syncSource.load(std::memory_order_relaxed) == alien::SyncSource::internal
+            ? songTempo().tempoAt(timelineTick) : static_cast<double>(bpm.load());
+    }
     void setTimelineTick(double tick) noexcept;
     void stopMidiDrums() noexcept;
     // --- Recording --------------------------------------------------------------
@@ -581,6 +595,8 @@ private:
     void resetRecordingForDeviceChange() noexcept;
     void beginRecording() noexcept;
     void handleRecording() noexcept;
+    void consumeExternalSync() noexcept;
+    void followLinkSession() noexcept;
     // Loop recording (T2-05): once the clip is looping, note the first pass that starts at its loop's start (the one
     // now, if the clip has only just begun), and end the take when `passes` passes have played.
     void loopRecordingPass() noexcept;
@@ -715,7 +731,7 @@ private:
     std::array<bool, sessionTracks> audioClipMode{};
     double sampleRate{44100.0};
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes
-    bool wasPlaying{};
+    bool wasPlaying{}, midiClockContinuePending{};
     int wasMode{};
     bool synchronizedScenePending{};
     std::uint64_t synchronizedSceneTracksQueued{};   // a bit per track slot

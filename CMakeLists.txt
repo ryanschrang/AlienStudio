@@ -11,6 +11,22 @@ add_compile_definitions(ALIEN_MAX_SESSION_TRACKS=${ALIEN_SESSION_TRACKS} ALIEN_M
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
+# Ableton Link is header-only. Populate the pinned source without enabling its
+# example targets (which can download the Steinberg ASIO SDK on Windows).
+FetchContent_Declare(AbletonLink GIT_REPOSITORY https://github.com/Ableton/link.git
+    GIT_TAG Link-4.1.1 GIT_SHALLOW TRUE GIT_SUBMODULES_RECURSE TRUE)
+FetchContent_GetProperties(AbletonLink)
+if(NOT abletonlink_POPULATED)
+    FetchContent_Populate(AbletonLink)
+endif()
+include(${abletonlink_SOURCE_DIR}/cmake_include/ConfigureAbletonLink.cmake)
+ConfigureAbletonLink(${abletonlink_SOURCE_DIR})
+if(WIN32)
+    # JUCE/platform headers may otherwise pull legacy WinSock.h in before
+    # Link's standalone Asio includes winsock2.h.
+    set_property(TARGET Ableton::Link APPEND PROPERTY
+        INTERFACE_COMPILE_DEFINITIONS WIN32_LEAN_AND_MEAN)
+endif()
 # CONV-02's optional ONNX adapter uses a user-installed ONNX Runtime. The default
 # build stays dependency-free; no runtime or model weights are downloaded or shipped.
 option(ALIEN_ENABLE_ONNX_STEM_SEPARATION "Compile the optional user-supplied ONNX stem model adapter" OFF)
@@ -44,7 +60,7 @@ endif()
 # executable icon is embedded separately from the ICO below).
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
-target_link_libraries(AlienStudio PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
+target_link_libraries(AlienStudio PRIVATE AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
 juce_generate_juce_header(AlienStudio)
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
@@ -82,7 +98,7 @@ target_include_directories(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:
 target_compile_options(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,COMPILE_OPTIONS>)
 target_link_libraries(AlienHostToolsJuceShared INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(AlienPluginCheck PRIVATE AlienHostToolsJuceShared)
-target_link_libraries(AlienDeviceTiming PRIVATE AlienHostToolsJuceShared)
+target_link_libraries(AlienDeviceTiming PRIVATE AlienHostToolsJuceShared Ableton::Link)
 
 if(WIN32)
     enable_language(RC)
@@ -109,6 +125,14 @@ if(BUILD_TESTING)
     target_include_directories(RecordingQueueTests PRIVATE src)
     target_link_libraries(RecordingQueueTests PRIVATE Threads::Threads)
     add_test(NAME RecordingQueueTests COMMAND RecordingQueueTests)
+    add_executable(ExternalSyncTests tests/ExternalSyncTests.cpp)
+    target_include_directories(ExternalSyncTests PRIVATE src)
+    target_link_libraries(ExternalSyncTests PRIVATE Threads::Threads)
+    add_test(NAME ExternalSyncTests COMMAND ExternalSyncTests)
+    add_executable(MidiClockSyncTests tests/MidiClockSyncTests.cpp)
+    target_include_directories(MidiClockSyncTests PRIVATE src)
+    add_test(NAME MidiClockSyncTests COMMAND MidiClockSyncTests)
+
     set_tests_properties(RecordingQueueTests PROPERTIES TIMEOUT 30)
     add_executable(MidiInputTests tests/MidiInputTests.cpp)
     target_include_directories(MidiInputTests PRIVATE src)
@@ -184,7 +208,7 @@ if(BUILD_TESTING)
     add_executable(ToneEngineTests tests/ToneEngineTests.cpp)
     target_include_directories(ToneEngineTests PRIVATE src)
     target_compile_definitions(ToneEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-    target_link_libraries(ToneEngineTests PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_basics)
+    target_link_libraries(ToneEngineTests PRIVATE Ableton::Link juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_basics)
     add_test(NAME ToneEngineTests COMMAND ToneEngineTests)
     set_tests_properties(ToneEngineTests PROPERTIES TIMEOUT 120)   # 12-30 s in a Debug build; 30 s was timing out on CI runners
 
@@ -738,7 +762,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
     # The app does not use the command script codec. Compile it once for the shared tests.
     add_library(AlienCore STATIC src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES} src/CommandScript.cpp)
     target_include_directories(AlienCore PUBLIC src)
-    target_link_libraries(AlienCore PUBLIC AlienJuceShared)
+    target_link_libraries(AlienCore PUBLIC AlienJuceShared Ableton::Link)
 endif()
 
 # Test executables whose sources include ProjectController.h (directly or through another header), so

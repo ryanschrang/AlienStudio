@@ -1,8 +1,10 @@
 #pragma once
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <utility>
 
 namespace alien {
@@ -77,6 +79,7 @@ private:
 class MidiInputPipe {
 public:
     using Token = std::uint64_t;
+    struct SystemEvent { Token token{}; double timestampMs{}; std::array<std::uint8_t, 16> bytes{}; std::uint8_t size{}; };
     Token beginSession() noexcept {
         const auto token = session.fetch_add(1, std::memory_order_acq_rel) + 1;
         requestReset();
@@ -99,6 +102,41 @@ public:
         writer.clear(std::memory_order_release);
         return true;
     }
+    bool pushSystem(Token token, const std::uint8_t* bytes, std::size_t size, double timestampMs) noexcept {
+        if (token == 0 || token != session.load(std::memory_order_acquire) || bytes == nullptr
+            || !std::isfinite(timestampMs) || size == 0 || size > SystemEvent{}.bytes.size()) return false;
+        const auto status = bytes[0];
+        const bool realtime = size == 1 && (status == 0xf8 || status == 0xfa || status == 0xfb || status == 0xfc);
+        const bool quarterFrame = size == 2 && status == 0xf1 && bytes[1] <= 0x7f;
+        const bool fullFrame = size == 10 && status == 0xf0 && bytes[1] == 0x7f && bytes[3] == 1
+            && bytes[4] == 1 && bytes[9] == 0xf7 && bytes[2] <= 0x7f && bytes[5] <= 0x7f
+            && bytes[6] <= 0x7f && bytes[7] <= 0x7f && bytes[8] <= 0x7f;
+        if (!realtime && !quarterFrame && !fullFrame) return false;
+        if (systemWriter.test_and_set(std::memory_order_acquire)) { systemOverflows.fetch_add(1, std::memory_order_relaxed); return false; }
+        const auto w = systemWrite.load(std::memory_order_relaxed);
+        const auto next = (w + 1) % systemEvents.size();
+        if (next == systemRead.load(std::memory_order_acquire)) {
+            systemWriter.clear(std::memory_order_release);
+            systemOverflows.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        SystemEvent event{token, timestampMs, {}, static_cast<std::uint8_t>(size)};
+        std::copy_n(bytes, size, event.bytes.begin());
+        systemEvents[w] = event;
+        systemWrite.store(next, std::memory_order_release);
+        systemWriter.clear(std::memory_order_release);
+        return true;
+    }
+    bool popSystem(SystemEvent& event) noexcept {
+        for (;;) {
+            const auto r = systemRead.load(std::memory_order_relaxed);
+            if (r == systemWrite.load(std::memory_order_acquire)) return false;
+            const auto candidate = systemEvents[r];
+            systemRead.store((r + 1) % systemEvents.size(), std::memory_order_release);
+            if (candidate.token == session.load(std::memory_order_acquire)) { event = candidate; return true; }
+        }
+    }
+    std::uint64_t systemOverflowCount() const noexcept { return systemOverflows.load(std::memory_order_relaxed); }
     template<class Send> void process(Send&& send) noexcept {
         process(std::forward<Send>(send), [](int, int, int) noexcept {});
     }
@@ -143,6 +181,10 @@ private:
         for (std::size_t n = 0; n < published.size(); ++n) published[n].store(state.pitchMask(n), std::memory_order_relaxed);
     }
     struct Event { Token token{}, revision{}; int status{}, a{}, b{}; };
+    std::array<SystemEvent, 256> systemEvents{};
+    std::atomic<std::size_t> systemRead{}, systemWrite{};
+    std::atomic_flag systemWriter = ATOMIC_FLAG_INIT;
+    std::atomic<std::uint64_t> systemOverflows{};
     std::array<Event, 512> events{};
     std::atomic<std::size_t> read{}, write{};
     std::atomic_flag writer = ATOMIC_FLAG_INIT;

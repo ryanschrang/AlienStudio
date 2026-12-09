@@ -1,4 +1,5 @@
 #include "ToneEngine.h"
+#include "ExternalSyncEngine.h"
 #include "PianoRollProcessing.h"
 #include "PianoRollClipboard.h"
 #include <algorithm>
@@ -1042,7 +1043,41 @@ static void mpeLiveTests() {
     require(offline.settledEnergy() == 0, "a reset releases the MPE note");
 }
 
+// Synchronization requests enter only at block boundaries and are bounded by mailbox capacity.
+static void externalSyncTransportTests() {
+    OfflineEngine offline;
+    auto& engine = offline.engine;
+    engine.patternMode.store(1);
+    offline.render(256); // Settle the view-mode reset before applying external position.
+    alien::MidiOutputTarget midiTarget; midiTarget.sendClock = true;
+    engine.tracks[0].setMidiOutput(midiTarget);
+    engine.midiOutputs[0].setEnabled(true);
+    const auto generation = engine.externalSync.advanceGeneration();
+    require(engine.externalSync.publish({generation, alien::SyncSource::midiClock, alien::SyncAction::start, 0, 0, 0, 0}),
+        "external sync accepts transport start");
+    require(engine.externalSync.publish({generation, alien::SyncSource::midiClock, alien::SyncAction::setTempo, 0, 123.45, 0, 0}),
+        "external sync accepts fractional tempo");
+    require(engine.externalSync.publish({generation, alien::SyncSource::midiClock, alien::SyncAction::setPosition, 4.5, 0, 0, 0}),
+        "external sync accepts beat position");
+    offline.render(256);
+    require(engine.playing.load(), "external start applies at the next audio block");
+    alien::MidiOutputPipe::Event clockEvent{};
+    require(engine.midiOutputs[0].popCompleted(clockEvent) && clockEvent.size == 1 && clockEvent.bytes[0] == 0xfa,
+        "MIDI clock output sends Start through the timestamped worker queue");
+    require(std::abs(engine.bpm.load() - 123.45) < 1.0e-9, "external tempo retains fractional BPM");
+    const double expectedBeat = 4.5 + 256.0 * 123.45 / (48000.0 * 60.0);
+    require(std::abs(engine.sessionBeat.load() - expectedBeat) < 1.0e-8,
+        "external position and tempo update Session phase at a block boundary");
+    require(engine.externalSync.publish({generation, alien::SyncSource::midiClock, alien::SyncAction::stop, 0, 0, 0, 0}),
+        "external sync accepts transport stop");
+    offline.render(256);
+    require(!engine.playing.load(), "external stop applies at the next audio block");
+    require(engine.midiOutputs[0].popCompleted(clockEvent) && clockEvent.size == 1 && clockEvent.bytes[0] == 0xfc,
+        "MIDI clock output sends Stop through the timestamped worker queue");
+}
+
 int main() {
+    externalSyncTransportTests();
     mpeLiveTests();
     mpeClipPlaybackTests();
     lateNoteSlotTests();

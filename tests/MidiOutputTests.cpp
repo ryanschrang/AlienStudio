@@ -56,7 +56,7 @@ static void pipeTests() {
     pipe.endBlock();
 
     alien::MidiOutputPipe::Event event;
-    require(pipe.popCompleted(event) && event.bytes == std::array<std::uint8_t, 3>{0x90, 60, 100}
+    require(pipe.popCompleted(event) && event.bytes[0] == 0x90 && event.bytes[1] == 60 && event.bytes[2] == 100
         && event.size == 3 && std::abs(event.timestampMs - 1003.75) < 1.0e-9,
         "queued note has the expected bytes and sample-time timestamp");
     require(pipe.popCompleted(event) && event.bytes[0] == 0x80, "queued note-off preserves order");
@@ -69,6 +69,19 @@ static void pipeTests() {
     require(pipe.popCompleted(event) && event.bytes[1] == 63 && !pipe.popCompleted(event),
         "a same-block panic invalidates earlier events while preserving later events");
 
+    pipe.beginBlock(48000.0, 1750.0);
+    const std::array<std::uint8_t, 2> quarterFrame{0xf1, 0x12};
+    const std::array<std::uint8_t, 10> fullFrame{0xf0, 0x7f, 0x7f, 0x01, 0x01, 0, 0, 0, 0, 0xf7};
+    require(pipe.pushRealtime(0xf8, 24) && !pipe.pushRealtime(0xf9), "only supported clock realtime bytes are queued");
+    require(pipe.pushMtc(quarterFrame.data(), quarterFrame.size()), "MTC quarter-frame message is queued");
+    require(pipe.pushMtc(fullFrame.data(), fullFrame.size()), "MTC full-frame locate is queued");
+    auto malformedFrame = fullFrame; malformedFrame[9] = 0;
+    require(!pipe.pushMtc(malformedFrame.data(), malformedFrame.size()), "malformed full-frame SysEx is rejected");
+    pipe.endBlock();
+    require(pipe.popCompleted(event) && event.size == 1 && event.bytes[0] == 0xf8 && std::abs(event.timestampMs - 1750.5) < 1.0e-9,
+        "one-byte clock uses the audio sample timestamp");
+    require(pipe.popCompleted(event) && event.size == 2 && event.bytes[0] == 0xf1, "quarter-frame remains a two-byte message");
+    require(pipe.popCompleted(event) && event.size == 10 && event.bytes[9] == 0xf7, "full-frame locate preserves all SysEx bytes");
     pipe.beginBlock(48000.0, 2000.0);
     require(pipe.push(0x90, 61, 90), "active session accepts a new note");
     pipe.endBlock();
