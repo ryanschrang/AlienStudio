@@ -39,8 +39,7 @@ public:
         for (const auto& entry : iterator) {
             if (cancelFlag != nullptr && cancelFlag->load()) { cancelled = true; break; }
             const auto file = entry.getFile();
-            const auto extension = file.getFileExtension().toLowerCase();
-            if (extension != ".wav" && extension != ".mp3") continue;
+            if (!audio_import::isSupportedExtension(file.getFileExtension())) continue;
             if (count >= maxFilesIndexed) { truncated = true; break; }
             byName[file.getFileName().toLowerCase()].push_back(file);
             ++count;

@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "AudioImportFormats.h"
 #include "ToneEngine.h"
 #include "TypingPianoRouter.h"
 #include "PianoRollEditor.h"
@@ -1709,7 +1710,7 @@ private:
         const double ratio=audioTools.sourceBpm()/engine.bpm.load();
         if(!std::isfinite(ratio) || ratio<0.5 || ratio>2){audioTools.setStatus("Use a duration ratio between 0.5 and 2.");return;}
         warpSourceChooser=std::make_unique<juce::FileChooser>("Choose source audio (including long recordings)",
-            juce::File(clip.audioFilePath),"*.wav;*.mp3");
+            juce::File(clip.audioFilePath),alien::audio_import::wildcard);
         juce::Component::SafePointer<MainComponent> safe(this);
         warpSourceChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
             [safe,track,scene,ratio](const juce::FileChooser& chooser){
@@ -2549,7 +2550,7 @@ private:
     }
     // Decodes and measures the file on a worker thread; the engine gets it as one immutable snapshot.
     void chooseReference() {
-        referenceChooser=std::make_unique<juce::FileChooser>("Load a reference track",juce::File{},"*.wav;*.mp3");
+        referenceChooser=std::make_unique<juce::FileChooser>("Load a reference track",juce::File{},alien::audio_import::wildcard);
         juce::Component::SafePointer<MainComponent> safe(this);
         const int request=++referenceRequest;
         referenceChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe,request](const juce::FileChooser& chooser){
@@ -2743,7 +2744,7 @@ private:
         const auto request = ++impulseRequest;
         if (chamber) { applyConvolutionResponse(stage, rack, slot, instance, scope, {}); return; }
 
-        impulseChooser = std::make_unique<juce::FileChooser>("Load a WAV impulse response", juce::File{}, "*.wav");
+        impulseChooser = std::make_unique<juce::FileChooser>("Load an impulse response", juce::File{}, alien::audio_import::wildcard);
         juce::Component::SafePointer<MainComponent> safe(this);
         impulseChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safe, stage, rack, slot, instance, scope, request](const juce::FileChooser& chooser) {

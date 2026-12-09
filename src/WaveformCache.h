@@ -1,4 +1,5 @@
 #pragma once
+#include "AudioImportFormats.h"
 #include "SessionAudioClip.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
@@ -85,7 +86,7 @@ public:
 
     static WaveformCacheResult generate(const juce::File& source,
         const std::function<bool()>& cancelled = {}) {
-        juce::AudioFormatManager formats; formats.registerBasicFormats();
+        juce::AudioFormatManager formats; audio_import::registerFormats(formats);
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(source));
         if (!reader) return {{}, "The waveform decoder could not open this audio file.", false};
         const auto frames = reader->lengthInSamples;

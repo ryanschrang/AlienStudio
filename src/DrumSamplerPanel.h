@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "AudioImportFormats.h"
 #include "DrumSampler.h"
 #include "DrumSliceWaveform.h"
 #include "SessionCapacity.h"
@@ -8,7 +9,7 @@
 namespace alien {
 class DrumSamplerPanel final : public juce::Component {
 public:
-    DrumSamplerPanel() : filter("*.wav;*.mp3", "*", "Audio samples"),
+    DrumSamplerPanel() : filter(audio_import::wildcard, "*", "Audio samples"),
         browser(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             juce::File{}, &filter, nullptr) {
         for (auto* c : std::array<juce::Component*, 18>{&track, &pad, &load, &clear, &audition, &slice, &autoSlice, &waveform,

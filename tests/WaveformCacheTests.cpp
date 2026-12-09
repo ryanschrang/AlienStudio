@@ -36,5 +36,43 @@ int main(){
     bool cancel=true;
     const auto cancelled=alien::LongWaveformCache::generate(source,[&]{return cancel;});
     require(!cancelled.data&&cancelled.error.containsIgnoreCase("cancel"),"obsolete background work cancels between bounded reads");
+
+    // Multi-format waveform cache generation & reuse (.flac, .aiff, .ogg)
+    juce::AudioBuffer<float> stereo(2, 20000);
+    for (int i = 0; i < 20000; ++i) {
+        const float sample = 0.4f * static_cast<float>((i % 200) - 100) / 100.0f;
+        stereo.setSample(0, i, sample);
+        stereo.setSample(1, i, -sample);
+    }
+    juce::FlacAudioFormat flacFmt;
+    juce::AiffAudioFormat aiffFmt;
+    juce::OggVorbisAudioFormat oggFmt;
+    auto writeFmt = [&](const juce::File& target, juce::AudioFormat& fmt, int bits, int quality = 0) {
+        target.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream(target.createOutputStream());
+        if (!stream) return false;
+        auto opts = juce::AudioFormatWriterOptions().withSampleRate(48000.0).withNumChannels(2)
+            .withBitsPerSample(bits).withQualityOptionIndex(quality);
+        auto w = fmt.createWriterFor(stream, opts);
+        const bool ok = w && w->writeFromAudioSampleBuffer(stereo, 0, stereo.getNumSamples());
+        w.reset();
+        return ok;
+    };
+    struct CacheCase { const char* file; juce::AudioFormat& fmt; int bits; int quality; };
+    for (const auto& tc : std::array<CacheCase, 3>{
+            CacheCase{"long.flac", flacFmt, 16, 0},
+            CacheCase{"long.aiff", aiffFmt, 16, 0},
+            CacheCase{"long.ogg", oggFmt, 32, 6}}) {
+        const auto media = root.getChildFile(tc.file);
+        require(writeFmt(media, tc.fmt, tc.bits, tc.quality), "write multi-format waveform source");
+        const auto fmtCache = alien::LongWaveformCache::fileFor(project, media);
+        const auto gen = alien::LongWaveformCache::loadOrCreate(media, fmtCache);
+        require(gen.data && gen.error.isEmpty() && !gen.cacheHit && fmtCache.existsAsFile()
+            && gen.data->channels == 2 && gen.data->frames == 20000 && gen.data->peaks.size() == 20000,
+            "multi-format waveform generation succeeds");
+        const auto hit = alien::LongWaveformCache::loadOrCreate(media, fmtCache);
+        require(hit.data && hit.cacheHit, "multi-format waveform cache hits on second request");
+    }
+
     root.deleteRecursively();
 }

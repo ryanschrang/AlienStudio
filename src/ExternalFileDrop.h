@@ -3,6 +3,7 @@
 // paths become that drag's payload, so the targets' checks, previews and imports are the same code. One file at a
 // time: a Session cell or a Song position names one destination, and a partial import of several would be worse
 // than a clear refusal.
+#include "AudioImportFormats.h"
 #include "MidiClipDrag.h"
 #include "SampleDrag.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -15,7 +16,7 @@ inline bool anyWithExtension(const juce::StringArray& paths, const char* extensi
         if (juce::File::isAbsolutePath(path) && juce::File(path).hasFileExtension(extensions)) return true;
     return false;
 }
-inline bool anySample(const juce::StringArray& paths) { return anyWithExtension(paths, "wav;mp3"); }
+inline bool anySample(const juce::StringArray& paths) { return anyWithExtension(paths, audio_import::extensions); }
 inline bool anyMidi(const juce::StringArray& paths) { return anyWithExtension(paths, "mid;midi"); }
 
 // The browser drag's payload for exactly one file of that kind; void otherwise, which every target refuses.

@@ -35,8 +35,8 @@ inline AudioClipImportResult renderSamplePreview(const juce::File& file, bool ma
         return {{}, "Set source BPM to give a tempo ratio between 0.5 and 2."};
     if (!validPreviewSettings(matchTempo, sourceBpm, projectBpm, semitones))
         return {{}, "This key shift and tempo ratio together stretch the sample too far."};
-    if (!file.hasFileExtension("wav;mp3")) return {{}, "Choose a WAV or MP3 sample."};
-    juce::AudioFormatManager formats; formats.registerBasicFormats();
+    if (!audio_import::isSupportedFile(file)) return {{}, audio_import::chooseSampleMessage()};
+    juce::AudioFormatManager formats; audio_import::registerFormats(formats);
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if (!reader || reader->numChannels < 1 || reader->numChannels > 2 || !std::isfinite(reader->sampleRate)
         || reader->sampleRate < 8000 || reader->sampleRate > 192000 || reader->lengthInSamples <= 0)
@@ -95,8 +95,8 @@ inline AudioClipImportResult renderSamplePreview(const juce::File& file, double 
         return {{}, "Set source BPM to give a tempo ratio between 0.5 and 2."};
     if (!validPreviewSettings(true, sourceBpm, course.front().bpm, semitones))
         return {{}, "This key shift and tempo ratio together stretch the sample too far."};
-    if (!file.hasFileExtension("wav;mp3")) return {{}, "Choose a WAV or MP3 sample."};
-    juce::AudioFormatManager formats; formats.registerBasicFormats();
+    if (!audio_import::isSupportedFile(file)) return {{}, audio_import::chooseSampleMessage()};
+    juce::AudioFormatManager formats; audio_import::registerFormats(formats);
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if (!reader || reader->numChannels < 1 || reader->numChannels > 2 || !std::isfinite(reader->sampleRate)
         || reader->sampleRate < 8000 || reader->sampleRate > 192000 || reader->lengthInSamples <= 0)

@@ -41,5 +41,38 @@ static void audioImportPlanChecks() {
     for(int i=0;i<400 && c.isBusy();++i)pump(10);
     require(!c.isBusy() && c.document().clip(1,2).hasAudio() && !c.document().clip(0,3).hasAudio(),"real decode installs captured destination after selection change");
     file.deleteFile();
+    {
+        const auto flacDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getNonexistentChildFile("AlienFlacAsyncImport", "", false);
+        require(flacDir.createDirectory().wasOk(), "create async FLAC dir");
+        const auto flac = flacDir.getChildFile("Lead.flac");
+        juce::AudioBuffer<float> tone(1, 256);
+        for (int i = 0; i < 256; ++i) tone.setSample(0, i, 0.25f * std::sin(i * 0.2f));
+        std::unique_ptr<juce::OutputStream> stream(flac.createOutputStream());
+        require(bool(stream), "open async FLAC stream");
+        juce::FlacAudioFormat flacFmt;
+        auto opts = juce::AudioFormatWriterOptions().withSampleRate(44100.0).withNumChannels(1).withBitsPerSample(16);
+        auto writer = flacFmt.createWriterFor(stream, opts);
+        require(writer && writer->writeFromAudioSampleBuffer(tone, 0, tone.getNumSamples()), "write async FLAC fixture");
+        writer.reset();
+
+        auto flacEngine = std::make_unique<ToneEngine>();
+        alien::ProjectController fc(*flacEngine);
+        fc.pushDocumentToEngine();
+        alien::command::importAudioFile(fc, flac, 2, 0);
+        require(fc.isBusy(), "async FLAC decoder starts");
+        for (int i = 0; i < 400 && fc.isBusy(); ++i) pump(10);
+        require(!fc.isBusy() && fc.document().clip(2, 0).hasAudio() && fc.document().clip(2, 0).audioFilePath == flac.getFullPathName(),
+            "async FLAC import populates clip and preserves .flac path");
+
+        const auto projFile = flacDir.getChildFile("FlacPortable.alienstudio");
+        alien::SessionProjectData saved;
+        juce::String saveErr;
+        require(alien::writeSessionProjectFile(projFile, alien::toProjectData(fc.document()), true, saved, saveErr), "portable copy preserves imported FLAC");
+        require(saved.clips[0][2].audioFilePath.endsWithIgnoreCase(".flac"), "portable saved path keeps .flac extension");
+        const auto copied = alien::resolveProjectAudio(projFile, saved.clips[0][2].audioFilePath);
+        require(copied.existsAsFile() && alien::decodeSessionAudioClip(copied).clip != nullptr, "collected portable FLAC decodes cleanly");
+        flacDir.deleteRecursively();
+    }
     std::cout<<"PASS: prepared audio import identities, stale refusal, pure candidate, retention/history and real async decode\n";
 }

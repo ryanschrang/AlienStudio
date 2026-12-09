@@ -1,5 +1,6 @@
 #pragma once
 #include "FlLook.h"
+#include "AudioImportFormats.h"
 #include "ProjectController.h"
 #include "CommandEngine.h"
 #include "ParameterAutomation.h"
@@ -223,7 +224,7 @@ public:
         importAudio.setButtonText("Import audio");
         importAudio.setGlyph(ui::Glyph::waveform);
         importAudio.setName("Import audio file to selected Session clip");
-        importAudio.setTooltip("Decode a WAV or MP3 off the audio thread and add it to the selected clip");
+        importAudio.setTooltip(juce::String("Decode an audio file (") + audio_import::formatList + ") off the audio thread and add it to the selected clip");
         importAudio.onClick = [this] {
             controller.chooseAudioFile([&c = controller](const juce::File& file) { command::importAudioFile(c, file, c.document().selectedTrack, c.document().selectedScene); });
         };

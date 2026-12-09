@@ -917,6 +917,32 @@ static void convolutionResponseStateTests() {
     check(writeClipWav(wav, impulse, cancel, error) && decodeConvolutionWav(wav).error.isNotEmpty(),
           "reject a WAV over one second");
     check(wav.deleteFile() && decodeConvolutionWav(wav).error.isNotEmpty(), "reject a missing WAV");
+    {
+        juce::AudioBuffer<float> irBuf(2, 2);
+        irBuf.setSample(0, 0, .5f); irBuf.setSample(0, 1, .25f);
+        irBuf.setSample(1, 0, -.25f); irBuf.setSample(1, 1, .125f);
+        auto writeIr = [&](const juce::File& target, juce::AudioFormat& fmt) {
+            target.deleteFile();
+            std::unique_ptr<juce::OutputStream> s(target.createOutputStream());
+            if (!s) return false;
+            auto w = fmt.createWriterFor(s, juce::AudioFormatWriterOptions().withSampleRate(rate).withNumChannels(2).withBitsPerSample(24));
+            const bool ok = w && w->writeFromAudioSampleBuffer(irBuf, 0, irBuf.getNumSamples());
+            w.reset();
+            return ok;
+        };
+        juce::FlacAudioFormat flacFmt; juce::AiffAudioFormat aiffFmt;
+        const auto irFlac = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienImpulse", ".flac", false);
+        const auto irAiff = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienImpulse", ".aiff", false);
+        const auto badIr = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienImpulse", ".txt", false);
+        check(writeIr(irFlac, flacFmt) && writeIr(irAiff, aiffFmt), "write FLAC and AIFF impulse fixtures");
+        const auto decFlac = decodeConvolutionWav(irFlac);
+        const auto decAiff = decodeConvolutionWav(irAiff);
+        check(decFlac.error.isEmpty() && decFlac.left.size() == 2 && decFlac.right.size() == 2, "decode stereo FLAC impulse response");
+        check(decAiff.error.isEmpty() && decAiff.left.size() == 2 && decAiff.right.size() == 2, "decode stereo AIFF impulse response");
+        badIr.replaceWithText("not audio");
+        check(decodeConvolutionWav(badIr).error.isNotEmpty(), "reject non-audio impulse response extension");
+        irFlac.deleteFile(); irAiff.deleteFile(); badIr.deleteFile();
+    }
     check(convolution.setResponseForNextPrepare(response.rate, std::move(response.left), std::move(response.right)),
           "valid stereo impulse can be staged");
     check(!convolution.setResponseForNextPrepare(rate, {2.f}), "invalid staging preserves saved response");

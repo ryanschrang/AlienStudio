@@ -1,4 +1,5 @@
 #pragma once
+#include "AudioImportFormats.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
 #include <array>
@@ -151,8 +152,8 @@ inline std::optional<TempoEstimate> estimateTempo(const float* mono, std::size_t
 template <class Begin, class Push>
 juce::String readSampleForAnalysis(const juce::File& file, const std::atomic<bool>& cancel, double minSeconds, const juce::String& what, Begin&& begin, Push&& push) {
     const auto title = what.substring(0, 1).toUpperCase() + what.substring(1);
-    if (!file.hasFileExtension("wav;mp3")) return "Choose a WAV or MP3 sample.";
-    juce::AudioFormatManager formats; formats.registerBasicFormats();
+    if (!audio_import::isSupportedFile(file)) return audio_import::chooseSampleMessage();
+    juce::AudioFormatManager formats; audio_import::registerFormats(formats);
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if (!reader || reader->numChannels < 1 || reader->numChannels > 2 || !std::isfinite(reader->sampleRate)
         || reader->sampleRate < 8000 || reader->sampleRate > 192000 || reader->lengthInSamples <= 0)

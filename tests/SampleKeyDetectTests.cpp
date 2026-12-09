@@ -134,6 +134,42 @@ int main() {
         requireNone(audio, rate, "non-finite samples");
     }
     require(!alien::estimateKey(nullptr, 0, rate), "no audio finds nothing");
+    {
+        const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getNonexistentChildFile("AlienKeyDetectFormats", "", false);
+        require(root.createDirectory().wasOk(), "create key detect fixture directory");
+        const auto audio = chordLoop(7, majorChords, rate);
+        juce::AudioBuffer<float> buf(1, static_cast<int>(audio.size()));
+        std::copy(audio.begin(), audio.end(), buf.getWritePointer(0));
+        auto writeFmt = [&](const juce::File& target, juce::AudioFormat& fmt, int bits, int quality = 0) {
+            target.deleteFile();
+            std::unique_ptr<juce::OutputStream> stream(target.createOutputStream());
+            if (!stream) return false;
+            auto opts = juce::AudioFormatWriterOptions().withSampleRate(rate).withNumChannels(1)
+                .withBitsPerSample(bits).withQualityOptionIndex(quality);
+            auto w = fmt.createWriterFor(stream, opts);
+            const bool ok = w && w->writeFromAudioSampleBuffer(buf, 0, buf.getNumSamples());
+            w.reset();
+            return ok;
+        };
+        juce::FlacAudioFormat flacFmt;
+        juce::AiffAudioFormat aiffFmt;
+        juce::OggVorbisAudioFormat oggFmt;
+        std::atomic<bool> cancel{false};
+        struct Case { const char* name; juce::AudioFormat& fmt; int bits; int quality; };
+        for (const auto& c : std::array<Case, 3>{Case{"key.flac", flacFmt, 16, 0}, Case{"key.aiff", aiffFmt, 16, 0}, Case{"key.ogg", oggFmt, 32, 6}}) {
+            const auto file = root.getChildFile(c.name);
+            require(writeFmt(file, c.fmt, c.bits, c.quality), "write key fixture");
+            const auto detected = alien::detectSampleKey(file, cancel);
+            require(detected.key && detected.key->root == 7 && !detected.key->minor,
+                "detectSampleKey finds G major on " + std::string(c.name));
+        }
+        const auto ignored = root.getChildFile("notes.txt");
+        ignored.replaceWithText("ignored");
+        const auto refused = alien::detectSampleKey(ignored, cancel);
+        require(!refused.key && refused.message.isNotEmpty(), "detectSampleKey refuses unsupported extensions");
+        root.deleteRecursively();
+    }
     std::cout << "PASS: sample key detection\n";
     return 0;
 }
