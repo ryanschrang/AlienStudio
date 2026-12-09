@@ -463,6 +463,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             auto* o = new juce::DynamicObject();
             o->setProperty("channel", m.channel); o->setProperty("controller", m.controller);
             o->setProperty("target", juce::String(controller_map::kindName(m.target.kind)));
+            if (m.source != controller_map::Source::cc) o->setProperty("source", juce::String(controller_map::sourceName(m.source)));   // format 73
             if (m.target.track != 0) o->setProperty("track", trackIdText(TrackId{m.target.track}));
             if (m.target.slot >= 0) o->setProperty("slot", m.target.slot);
             if (m.target.instance != 0) o->setProperty("instance", instanceIdString(m.target.instance));   // format 69
@@ -1211,6 +1212,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 if (!o->getProperty("parameterId").isString()) { error = "Invalid MIDI controller mapping parameter."; return false; }
                 m.target.parameterId = o->getProperty("parameterId").toString().toStdString();
             }
+            if (o->hasProperty("source")) {   // format 73
+                const auto named = o->getProperty("source").isString() ? controller_map::sourceNamed(o->getProperty("source").toString()) : std::nullopt;
+                if (!named) { error = "Invalid MIDI controller mapping source."; return false; }
+                if (*named == controller_map::Source::note && static_cast<int>(version) < 73) { error = "A MIDI control mapped from a note requires format 73."; return false; }
+                m.source = *named;
+            }
             if (o->hasProperty("slot")) m.target.slot = static_cast<int>(o->getProperty("slot"));
             if (o->hasProperty("track")) {
                 const auto id = library::parseId<TrackKind>(o->getProperty("track").toString().toStdString());
@@ -1343,7 +1350,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             if (input.isInt()) track.input = static_cast<int>(input);
             if (stereoInput.isBool()) track.stereoInput = static_cast<bool>(stereoInput);
             if (monitor.isInt()) track.monitor = static_cast<int>(monitor);
-            if (formatVersion >= 73) {
+            if (formatVersion >= 74) {
                 const auto midiInputSource = object->getProperty("midiInputSource");
                 const auto midiInputChannel = object->getProperty("midiInputChannel");
                 if (!midiInputSource.isInt() || !midiInputChannel.isInt()) { error = "Invalid track MIDI input route."; return false; }

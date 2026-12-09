@@ -152,10 +152,18 @@ public:
         process(std::forward<Send>(send), [](int, int, int) noexcept {});
     }
     template<class Send, class Control> void process(Send&& send, Control&& control) noexcept {
+        process(std::forward<Send>(send), std::forward<Control>(control), [](int, int, bool) noexcept { return false; });
+    }
+    // `noteTap(channel, note, on)` sees every note-on and note-off before the note state does and returns true to take
+    // it (a pad mapped to a controller target): a taken note never sounds, is never held and is not forwarded.
+    template<class Send, class Control, class NoteTap> void process(Send&& send, Control&& control, NoteTap&& noteTap) noexcept {
         processRouted([&](int n, float v, int ch, std::uint8_t) noexcept { send(n, v, ch); },
-            [&](int ch, int cc, int value, std::uint8_t) noexcept { control(ch, cc, value); });
+            [&](int ch, int cc, int value, std::uint8_t) noexcept { control(ch, cc, value); }, std::forward<NoteTap>(noteTap));
     }
     template<class Send, class Control> void processRouted(Send&& send, Control&& control) noexcept {
+        processRouted(std::forward<Send>(send), std::forward<Control>(control), [](int, int, bool) noexcept { return false; });
+    }
+    template<class Send, class Control, class NoteTap> void processRouted(Send&& send, Control&& control, NoteTap&& noteTap) noexcept {
         auto resetSources = [&]() noexcept {
             for (std::size_t source = 0; source < states.size(); ++source)
                 states[source].reset([&](int n, float v, int ch) noexcept { send(n, v, ch, static_cast<std::uint8_t>(source)); });
@@ -179,7 +187,15 @@ public:
                     control(e.status & 15, 128, e.a | (e.b << 7), e.source);
                 else if ((e.status & 0xf0) == 0xd0)
                     control(e.status & 15, 129, e.a, e.source);   // MIDI-08: channel pressure, 0-127
-                states[e.source].handle(e.status, e.a, e.b, [&](int n, float v, int ch) noexcept { send(n, v, ch, e.source); });
+                const int type = e.status & 0xf0;
+                const bool noteOn = type == 0x90 && e.b > 0;
+                if ((type == 0x80 || type == 0x90) && noteTap(e.status & 15, e.a, noteOn)) {
+                    if (noteOn) states[e.source].handle(0x80 | (e.status & 15), e.a, 0,
+                        [&](int n, float v, int ch) noexcept { send(n, v, ch, e.source); }); // if it sounded before mapping, release it
+                    continue;
+                }
+                states[e.source].handle(e.status, e.a, e.b,
+                    [&](int n, float v, int ch) noexcept { send(n, v, ch, e.source); });
             }
         }
         if (synchronize(resetSources)) control(-1, -1, -1, 0);

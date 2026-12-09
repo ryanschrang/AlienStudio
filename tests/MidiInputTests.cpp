@@ -232,7 +232,45 @@ static void multiDeviceTests() {
     require(!pipe.push(firstToken, 0x90, 64, 100) && pipe.push(secondToken, 0x90, 65, 100),
         "disabling one port rejects its callbacks while preserving the other connection");
 }
+static void noteTapTests() {   // a tap takes a mapped pad's notes before the note state sees them
+    MidiInputPipe pipe; const auto token = pipe.beginSession();
+    Recorder r; int taps = 0, ccs = 0;
+    const auto control = [&](int channel, int, int) noexcept { if (channel >= 0) ++ccs; };
+    const auto tap = [&](int channel, int note, bool) noexcept { ++taps; return channel == 9 && note == 36; };
+    pipe.push(token, 0x99, 36, 10); pipe.push(token, 0x99, 37, 90);
+    pipe.process(r, control, tap);
+    require(r.count == 1 && r.events[0].note == 37 && taps == 2 && !pipe.isNoteOn(36) && pipe.isNoteOn(37),
+        "a note the tap takes (even a soft hit) never reaches the note state; another still does");
+    pipe.push(token, 0x89, 36, 0); pipe.push(token, 0x99, 36, 0); pipe.push(token, 0x89, 37, 0);
+    const auto before = taps;
+    pipe.process(r, control, tap);
+    require(r.count == 2 && r.events[1].note == 37 && r.events[1].velocity == 0 && taps == before + 3 && r.silent(),
+        "its note-offs (and a velocity-zero note-on) are offered to the tap too; the other note releases");
+    pipe.push(token, 0xb9, 36, 127); pipe.push(token, 0xe9, 0, 64);
+    pipe.process(r, control, tap);
+    require(taps == before + 3 && ccs == 2, "CCs and bends are not offered to the tap");
+    {   // a pad mapped while its note sounds: the next hit is taken, so the sounding note must be ended, not left to hang
+        MidiInputPipe held; const auto heldToken = held.beginSession();
+        Recorder hr; bool take = false;
+        const auto takeWhenMapped = [&](int, int, bool) noexcept { return take; };
+        held.push(heldToken, 0x99, 36, 100); held.process(hr, control, takeWhenMapped);
+        require(held.isNoteOn(36) && !hr.silent(), "an unmapped pad's note sounds");
+        take = true;
+        held.push(heldToken, 0x99, 36, 100); held.process(hr, control, takeWhenMapped);
+        require(hr.silent() && !held.isNoteOn(36), "a hit the tap takes ends the note that was sounding");
+        held.push(heldToken, 0x89, 36, 0); held.process(hr, control, takeWhenMapped);
+        require(hr.silent(), "and its release leaves nothing behind");
+    }
+    std::array<bool, 4> kinds{};
+    bool noteOn = true;
+    const auto record = [&](int, int, bool on) noexcept { noteOn = on; return false; };
+    pipe.push(token, 0x90, 60, 100); pipe.process(r, control, record); kinds[0] = noteOn;
+    pipe.push(token, 0x90, 60, 0); pipe.process(r, control, record); kinds[1] = !noteOn;
+    pipe.push(token, 0x80, 60, 64); pipe.process(r, control, record); kinds[2] = !noteOn;
+    require(kinds[0] && kinds[1] && kinds[2] && r.silent(), "the tap is told note-on for a real note-on and off otherwise");
+}
 int main() {
+    noteTapTests();
     translationTests(); queueTests(); lifecycleTests(); multiDeviceTests(); concurrentTests();
     std::cout << "MIDI translation, sustain, bounded queue, device lifecycle, concurrency and allocation passed\n";
 }

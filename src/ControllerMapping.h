@@ -52,15 +52,26 @@ struct Target {
     std::string parameterId;
     bool operator==(const Target&) const = default;
 };
+// What the control sends (part 5, format 73): a CC, or a note (a pad or key). A note presses; it never moves a
+// continuous target. Both share one code space: a CC's code is channel * 128 + CC, a note's is noteCodeBase more.
+enum class Source : int { cc = 0, note = 1 };
+inline const char* sourceName(Source s) noexcept { return s == Source::note ? "note" : "cc"; }
+template <class Text> std::optional<Source> sourceNamed(const Text& name) {
+    if (name == "cc") return Source::cc;
+    if (name == "note") return Source::note;
+    return std::nullopt;
+}
+inline constexpr int noteCodeBase = 16 * 128;
 struct Mapping {
     int channel{};      // 0 to 15
-    int controller{};   // CC 0 to 127
+    int controller{};   // CC 0 to 127, or the note number (0 to 127) for a note source
     Target target;
+    Source source{Source::cc};
     bool operator==(const Mapping&) const = default;
-    int code() const noexcept { return channel * 128 + controller; }
+    int code() const noexcept { return (source == Source::note ? noteCodeBase : 0) + channel * 128 + controller; }
 };
 inline constexpr std::size_t maxMappings = 128;
-inline constexpr int codeCount = 16 * 128;
+inline constexpr int codeCount = 2 * noteCodeBase;
 inline constexpr bool validControl(int channel, int controller) noexcept { return channel >= 0 && channel < 16 && controller >= 0 && controller < 128; }
 
 // The checks a saved or commanded mapping must pass whatever the project holds; whether its track, scene or return
@@ -79,12 +90,13 @@ inline bool validTarget(const Target& t, int maxScenes, int maxReturnSlots) noex
     if (needsTrack(t.kind)) return t.track != 0 && t.slot == -1;
     return t.track == 0 && t.slot == -1;
 }
-// One mapping per control and one control per target.
+// One mapping per control (a CC and a note of one number are two controls) and one control per target.
 inline bool validTable(const std::vector<Mapping>& table, int maxScenes, int maxReturnSlots) {
     if (table.size() > maxMappings) return false;
     for (std::size_t i = 0; i < table.size(); ++i) {
         const auto& m = table[i];
         if (!validControl(m.channel, m.controller) || !validTarget(m.target, maxScenes, maxReturnSlots)) return false;
+        if (m.source == Source::note && continuous(m.target.kind)) return false;
         for (std::size_t j = 0; j < i; ++j)
             if (table[j].code() == m.code() || table[j].target == m.target) return false;
     }

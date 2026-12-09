@@ -271,6 +271,29 @@ static void controllerMappingFormatTests() {
         auto farScene = clips; farScene.controllerMappings.back().target.slot = alien::maxSessionScenes;
         require(!farScene.valid(), "a clip target's scene must exist in the capacity profile");
     }
+    {   // format 73: a control that sends a note (a pad), beside the CC of the same number.
+        auto notes = source;
+        cm::Mapping pad{9, 36, {cm::Kind::clip, 0x66, 3}};
+        pad.source = cm::Source::note;
+        notes.controllerMappings.push_back(pad);
+        notes.controllerMappings.push_back({9, 36, {cm::Kind::play}});
+        const auto noteJson = alien::serializeSessionProject(notes);
+        alien::SessionProjectData back;
+        require(alien::parseSessionProject(noteJson, back, error) && back.controllerMappings == notes.controllerMappings, "a note mapping round-trips beside the CC of its number");
+        require(!json.contains("\"source\"") && noteJson.contains("\"source\""), "only a note mapping writes a source");
+        auto root = juce::JSON::parse(noteJson); root.getDynamicObject()->setProperty("version", 72);
+        require(!alien::parseSessionProject(juce::JSON::toString(root), back, error) && error.contains("format 73"), "a note mapping in a format 72 file is refused");
+        require(alien::parseSessionProject(json, back, error), "and a format 72 table of CCs still loads");
+        auto unknown = juce::JSON::parse(noteJson);
+        for (auto& item : *unknown.getDynamicObject()->getProperty("controllerMappings").getArray())
+            if (item.getDynamicObject()->hasProperty("source")) item.getDynamicObject()->setProperty("source", "knob");
+        require(!alien::parseSessionProject(juce::JSON::toString(unknown), back, error), "an unknown source is refused");
+        auto volume = notes; volume.controllerMappings.front().source = cm::Source::note;   // the first mapping is a track's volume
+        require(!volume.valid() && alien::serializeSessionProject(volume).isEmpty(), "a note on a continuous target is invalid and never written");
+        auto loaded = juce::JSON::parse(json);
+        loaded.getDynamicObject()->getProperty("controllerMappings").getArray()->getReference(0).getDynamicObject()->setProperty("source", "note");
+        require(!alien::parseSessionProject(juce::JSON::toString(loaded), back, error), "a file giving a note to a volume is refused");
+    }
     auto invalid = source; invalid.controllerMappings.push_back({0, 8, {cm::Kind::play, 7, -1}});
     require(!invalid.valid() && alien::serializeSessionProject(invalid).isEmpty(), "an invalid table is never written");
 }
@@ -911,7 +934,7 @@ int main() {
         require(alien::parseSessionProject(json, restoredTarget, error)
             && restoredTarget.trackSettings[0].midiOut == source.trackSettings[0].midiOut
             && restoredTarget.trackSettings[2].midiInputSource == 5 && restoredTarget.trackSettings[2].midiInputChannel == 2,
-            "format 73 saves and restores per-track MIDI input port and channel routes");
+            "format 74 saves and restores per-track MIDI input port and channel routes alongside format 73 note mappings");
         auto previousFormat = juce::JSON::parse(json);
         previousFormat.getDynamicObject()->setProperty("version", 72);
         require(alien::parseSessionProject(juce::JSON::toString(previousFormat), restoredTarget, error)
@@ -933,7 +956,7 @@ int main() {
         auto* tracks = invalidInput.getDynamicObject()->getProperty("trackSettings").getArray();
         (*tracks)[2].getDynamicObject()->setProperty("midiInputSource", 16);
         require(!alien::parseSessionProject(juce::JSON::toString(invalidInput), restoredTarget, error),
-            "format 73 refuses an out-of-range MIDI input source");
+            "format 74 refuses an out-of-range MIDI input source");
     }
     require(json.isNotEmpty(), "valid project serializes to JSON");
     alien::SessionProjectData restored;

@@ -47,11 +47,14 @@ controller_map::Target controllerTarget(const ProjectDocument& d, const MapContr
     if (c.target == Kind::pluginParameter) { t.instance = c.instance; t.parameterId = c.parameterId; }
     return t;
 }
-juce::String controlName(int channel, int controller) { return "channel " + juce::String(channel + 1) + " CC " + juce::String(controller); }
+juce::String controlName(int channel, int controller, controller_map::Source source = controller_map::Source::cc) {
+    return "channel " + juce::String(channel + 1) + (source == controller_map::Source::note ? " note " : " CC ") + juce::String(controller);
+}
 juce::String controllerRefusal(const ProjectDocument& d, const MapController& c) {
     using controller_map::Kind;
     if (!controller_map::validControl(c.channel, c.controller)) return "A MIDI control is a channel from 0 to 15 and a CC from 0 to 127.";
     if (!controller_map::validKind(c.target)) return "A MIDI control's target is scene, stopAll, play, stop, volume, pan, mute, solo, send, macro, parameter or clip.";
+    if (c.source == controller_map::Source::note && controller_map::continuous(c.target)) return "A note can only press: choose a clip, scene, Stop all, Play, Stop, mute or solo.";
     if (c.target == Kind::pluginParameter) {
         if (c.track != -1 || c.slot != -1) return "A plugin parameter target takes an instance and parameter ID, not a track or slot.";
         if (!controller_map::validParameter(c.instance, c.parameterId)) return "A plugin parameter target needs a plugin instance and a parameter ID.";
@@ -73,15 +76,15 @@ juce::String controllerRefusal(const ProjectDocument& d, const MapController& c)
     const auto target = controllerTarget(d, c);
     if (target.kind != Kind::scene && controller_map::needsTrack(target.kind) && target.track == 0) return "The project cannot resolve that track's identity.";
     auto table = d.controllerMappings;
-    controller_map::bind(table, {c.channel, c.controller, target});
+    controller_map::bind(table, {c.channel, c.controller, target, c.source});
     if (table.size() > controller_map::maxMappings) return "A project maps at most " + juce::String(static_cast<int>(controller_map::maxMappings)) + " MIDI controls.";
     return {};
 }
 std::vector<controller_map::Mapping> mappingsAfter(const ProjectDocument& d, const Command& command) {
     auto table = d.controllerMappings;
-    if (const auto* c = std::get_if<MapController>(&command)) controller_map::bind(table, {c->channel, c->controller, controllerTarget(d, *c)});
+    if (const auto* c = std::get_if<MapController>(&command)) controller_map::bind(table, {c->channel, c->controller, controllerTarget(d, *c), c->source});
     if (const auto* c = std::get_if<ClearControllerMapping>(&command))
-        std::erase_if(table, [&](const controller_map::Mapping& m) { return m.channel == c->channel && m.controller == c->controller; });
+        std::erase_if(table, [&](const controller_map::Mapping& m) { return m.channel == c->channel && m.controller == c->controller && m.source == c->source; });
     return table;
 }
 }
@@ -339,9 +342,9 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
                         : c->target == Kind::macro ? "turn " + detail::trackTitle(d, c->track) + "'s macro " + juce::String(c->slot + 1)
                         : c->target == Kind::pluginParameter ? "turn plugin parameter " + juce::String::fromUTF8(c->parameterId.c_str())
                         : "set " + detail::trackTitle(d, c->track) + "'s " + juce::String(controller_map::kindName(c->target));
-        return "Map MIDI " + controlName(c->channel, c->controller) + " to " + what;
+        return "Map MIDI " + controlName(c->channel, c->controller, c->source) + " to " + what;
     }
-    if (const auto* c = std::get_if<ClearControllerMapping>(&command)) return "Unmap MIDI " + controlName(c->channel, c->controller);
+    if (const auto* c = std::get_if<ClearControllerMapping>(&command)) return "Unmap MIDI " + controlName(c->channel, c->controller, c->source);
     if (const auto* c = std::get_if<SetSidechain>(&command)) {
         const auto effect = "FX " + juce::String(c->effect + 1) + " on " + detail::rackTitle(d, *c);
         return c->source < 0 ? "Remove the sidechain key from " + effect : "Key " + effect + " from " + detail::keyTitle(d, *c);
@@ -715,8 +718,9 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     }
     if (const auto* c = std::get_if<MapController>(&command)) return controllerRefusal(d, *c);
     if (const auto* c = std::get_if<ClearControllerMapping>(&command))
-        return controller_map::mappingFor(d.controllerMappings, c->channel * 128 + c->controller) != nullptr && controller_map::validControl(c->channel, c->controller)
-            ? juce::String{} : "No MIDI control is mapped at " + controlName(c->channel, c->controller) + ".";
+        return controller_map::validControl(c->channel, c->controller)
+                   && controller_map::mappingFor(d.controllerMappings, controller_map::Mapping{c->channel, c->controller, {}, c->source}.code()) != nullptr
+            ? juce::String{} : "No MIDI control is mapped at " + controlName(c->channel, c->controller, c->source) + ".";
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
         return std::isfinite(c->offsetMs) && c->offsetMs >= -5000.0 && c->offsetMs <= 5000.0

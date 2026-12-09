@@ -334,8 +334,9 @@ struct RemoveAutomationPoint { automation_edit::LaneRef lane; std::int64_t tick{
 // whatever control the target had. `track` is a track index for volume, pan, mute, solo and send; `slot` is the scene
 // for a scene target and the return slot for a send. Neither is used by stopAll, play or stop (-1).
 struct MapController { controller_map::Kind target{controller_map::Kind::scene}; int track{-1}, slot{-1}; int channel{}, controller{};
-                       std::uint64_t instance{}; std::string parameterId; };   // a plugin parameter target (part 3)
-struct ClearControllerMapping { int channel{}, controller{}; };
+                       std::uint64_t instance{}; std::string parameterId;   // a plugin parameter target (part 3)
+                       controller_map::Source source{controller_map::Source::cc}; };   // a CC, or a pad's note (part 5)
+struct ClearControllerMapping { int channel{}, controller{}; controller_map::Source source{controller_map::Source::cc}; };
 // Sets how a lane takes a recorded move (P0 WS-5): read, write, latch or touch. Arming a lane makes it if needed.
 struct SetAutomationMode { automation_edit::LaneRef lane; automation::WriteMode mode{automation::WriteMode::read}; };
 // Recorded automation (P0 WS-5): the lane's points from tick `from` to tick `to`, both included, become `points`. The

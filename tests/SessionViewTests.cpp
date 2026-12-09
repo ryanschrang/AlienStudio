@@ -1631,7 +1631,7 @@ static void controllerMappingChecks() {
     require(target->getSelectedId() == SessionView::trackTargetId(1, 1) && shown->getText() == "Unmapped" && !unmap->isEnabled(),
             "a track's pan can be chosen, unmapped at first");
     clickButton(*learn);
-    require(rig.engine.controllerMappings.isLearning() && shown->getText().startsWith("Move a MIDI CC"), "Learn listens for the next CC");
+    require(rig.engine.controllerMappings.isLearning() && shown->getText().startsWith("Move a MIDI control"), "Learn listens for the next CC or pad");
     require(!rig.engine.controllerMappings.processCC(2, 10, 64), "the CC that arrives is learned, not played");
     v.tick();
     const auto& table = rig.controller.document().controllerMappings;
@@ -1679,6 +1679,25 @@ static void controllerMappingChecks() {
     const auto* pad = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, 9 * 128 + 36);
     require(pad != nullptr && pad->target == alien::controller_map::Target{alien::controller_map::Kind::clip, rig.controller.document().trackId(alien::TrackRole::session, 0).value, 1}
             && shown->getText() == "CC 36  |  Ch 10", "Learn binds the next CC to that clip");
+    // A pad that sends notes, learned onto a clip, and one refused for a fader target.
+    const int padClipItem = SessionView::clipTargetId(1, 1);
+    target->setSelectedId(padClipItem, juce::sendNotificationSync);
+    clickButton(*learn);
+    require(rig.engine.controllerMappings.processNote(9, 37, true).consumed && !rig.engine.controllerMappings.isLearning(), "a pad's note-on is learned and does not play");
+    v.tick();
+    alien::controller_map::Mapping expectedPad{9, 37, {alien::controller_map::Kind::clip, rig.controller.document().trackId(alien::TrackRole::session, 1).value, 1}};
+    expectedPad.source = alien::controller_map::Source::note;
+    const auto* learnedPad = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, expectedPad.code());
+    require(learnedPad != nullptr && *learnedPad == expectedPad && shown->getText() == "Note 37  |  Ch 10", "Learn binds a pad's note to that clip and the label says Note");
+    const auto learnedRelease = rig.engine.controllerMappings.processNote(9, 37, false);
+    require(learnedRelease.consumed && learnedRelease.code == -1, "the learned pad's release is taken too, and delivers nothing");
+    const auto tableBefore = rig.controller.document().controllerMappings;
+    target->setSelectedId(SessionView::trackTargetId(0, 0), juce::sendNotificationSync);
+    clickButton(*learn);
+    require(rig.engine.controllerMappings.processNote(9, 38, true).consumed, "a pad is learned for a volume target");
+    v.tick();
+    require(rig.controller.document().controllerMappings == tableBefore && shown->getText().contains("note can only press"),
+            "but a note cannot move a fader, and the label says so instead of Unmapped");
     v.handleControllerClip(1, 0);
     require(rig.controller.document().selectedTrack == 1 && rig.controller.document().selectedScene == 0, "a mapped pad launches its clip, selecting it as a click does");
     const auto selected = std::pair{rig.controller.document().selectedTrack, rig.controller.document().selectedScene};
