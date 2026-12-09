@@ -20,6 +20,7 @@
 #include "MidiInputEngine.h"
 #include "MidiOutputEngine.h"
 #include "ExternalSyncEngine.h"
+#include "MidiClockSync.h"
 #include "ParameterAutomation.h"
 #include <string_view>
 #include "MidiControllerMappings.h"
@@ -252,6 +253,7 @@ public:
     alien::MidiInputPipe midi;
     std::array<alien::MidiOutputPipe, sessionTracks> midiOutputs;
     alien::ExternalSyncMailbox<> externalSync;
+    alien::MidiClockOutputScheduler midiClockOutput;
     alien::MidiControllerMappings controllerMappings;
     alien::MidiControllerEventQueue controllerEvents;
     MailboxSlots<alien::PianoRollMailbox, sessionTracks> pianoRollNotes;      // created as slots are used (T1-04 D3)
@@ -716,7 +718,7 @@ private:
     std::array<bool, sessionTracks> audioClipMode{};
     double sampleRate{44100.0};
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes
-    bool wasPlaying{};
+    bool wasPlaying{}, midiClockContinuePending{};
     int wasMode{};
     bool synchronizedScenePending{};
     std::uint64_t synchronizedSceneTracksQueued{};   // a bit per track slot

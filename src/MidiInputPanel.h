@@ -17,6 +17,11 @@ class JuceMidiInputBackend final : public MidiInputBackend {
     private:
         void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& message) override {
             const auto* bytes = message.getRawData();
+            const auto rawSize = message.getRawDataSize();
+            if (rawSize > 0 && static_cast<std::uint8_t>(bytes[0]) >= 0xf0) {
+                pipe.pushSystem(token, reinterpret_cast<const std::uint8_t*>(bytes), static_cast<std::size_t>(rawSize), juce::Time::getMillisecondCounterHiRes());
+                return;
+            }
             // MIDI-08: channel pressure is two bytes (an MPE controller's per-note pressure).
             if (message.getRawDataSize() == 2 && (bytes[0] & 0xf0) == 0xd0) { pipe.push(token, bytes[0], bytes[1], 0); return; }
             if (message.getRawDataSize() != 3) return;
