@@ -169,6 +169,13 @@ public:
 
     // Replace the song with an empty default project.
     void newProject();
+    // Replace the song with the default template if set, otherwise an empty default project.
+    void newProjectFromDefault();
+    // Start a fresh unsaved session initialized from `templateFile`.
+    void openTemplate(const juce::File& templateFile);
+    void saveTemplate(const juce::File& target, bool asDefault = false, std::function<void(bool)> done = {});
+    void saveAsDefaultTemplate(std::function<void(bool)> done = {});
+    void chooseTemplateToSave(std::function<void(bool)> done = {});
 
     // Autosave and crash recovery ----------------------------------------
     static juce::File recoveryDirectory();
@@ -182,6 +189,26 @@ public:
 
     // The project the autosave belonged to, if it had been saved before.
     static juce::File recoveredOriginalFile();
+
+    // Recent projects list (kept locally beside recovery/version settings) ---
+    static constexpr int maxRecentProjects = 10;
+    static juce::File recentProjectsFile() { return recoveryDirectory().getChildFile("RecentProjects.json"); }
+    static std::vector<juce::File> recentProjects();
+    static bool recordRecentProject(const juce::File& project);
+    static bool removeRecentProject(const juce::File& project);
+    static bool clearRecentProjects();
+    static juce::String recentProjectLabel(const juce::File& project, const std::vector<juce::File>& all);
+
+    // Custom project templates and optional default startup template ---------
+    static constexpr int maxListedTemplates = 32;
+    static juce::File templatesDirectory();
+    static juce::File defaultTemplateFile();
+    static bool hasDefaultTemplate() { return defaultTemplateFile().existsAsFile(); }
+    static std::vector<juce::File> projectTemplates();
+    static juce::String templateLabel(const juce::File& file) { return file.getFileNameWithoutExtension(); }
+    static juce::String sanitizeTemplateName(const juce::String& name);
+    static juce::File templateFileForName(const juce::String& name);
+    static bool clearDefaultTemplate();
 
     // CLOUD-01 local version history (opt-in, off by default) ------------
     // When on, each successful save also keeps a copy in a "<Name> versions" folder next to the project
@@ -1013,6 +1040,7 @@ private:
     std::atomic<std::uint64_t> recoveryGeneration{};
     juce::File recoveringFrom;
     juce::File openingVersionOf;   // the project whose kept version is opening (CLOUD-01)
+    bool openingTemplate{};        // opening a template as a fresh untitled session
     std::shared_ptr<int> alive = std::make_shared<int>(0);
     // Scene follow actions: the scene launch waiting to start (by scene identity; 0 a stop), the scene being timed
     // from where the engine says it started, and the engine's count of scene starts last seen.

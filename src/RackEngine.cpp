@@ -266,10 +266,10 @@ void RackPlayer::triggerStep(const Snapshot& snap, const SampleTable& clips, con
                 const auto& note = sequence->notes[n];
                 if (note.startStep < step || note.startStep >= step + 1) continue;
                 if (note.probability < 1.0f && static_cast<double>(nextRandom(instance)) / 4294967296.0 >= note.probability) continue;
-                const auto delay = std::llround((note.startStep - step) * stepSamples) - elapsedSamples;
+                const auto delay = static_cast<std::int64_t>(std::llround((note.startStep - step) * stepSamples)) - elapsedSamples;
                 if (delay < 0) continue; // No chase: only note-ons still ahead of the seek/trim point.
                 if (delay >= remainingSamples) continue;
-                const auto gate = std::min(std::max<std::int64_t>(1, std::llround(note.lengthSteps * stepSamples)), remainingSamples - delay) + 1;
+                const auto gate = std::min<std::int64_t>(std::max<std::int64_t>(1, std::llround(note.lengthSteps * stepSamples)), remainingSamples - delay) + 1;
                 if (delay == 0) play(snap, clips, c, note.velocity, 0, note.pitch - stepPitchBaseNote, gate, patternIndex, token, instance,
                                      &note.expression, noteSamples(note));
                 else schedule({now + delay, gate, note.velocity, 0, c, note.pitch - stepPitchBaseNote, patternIndex, static_cast<int>(n), token,

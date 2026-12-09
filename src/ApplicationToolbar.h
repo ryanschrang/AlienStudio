@@ -18,9 +18,12 @@ public:
         audioSettings, midiSettings, recordingOptions, plugins, recoverTakes, shortcuts, about,
         detachView, dockView, dockAllViews, saveWindowLayout, resetWindowLayout, keepVersionHistory,
         separateAudioStems,
+        newEmptyProject, saveTemplate, saveDefaultTemplate, clearDefaultTemplate, clearRecentProjects,
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         viewBase = 2000, viewCount = 9,
-        versionBase = 2100, versionCount = 20   // File > Open previous version, newest first (CLOUD-01)
+        versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
+        recentBase = 2200, recentCount = 10,     // File > Open recent, most recent first
+        templateBase = 2300, templateCount = 32  // File > New from template
     };
     struct State {
         bool busy{}, recording{}, playing{}, deviceView{}, keyboardVisible{};
@@ -34,6 +37,10 @@ public:
     // when the File menu opens, since it reads the disk.
     struct Versions { bool keep{}; juce::StringArray labels; };
     std::function<Versions()> queryVersions;
+    struct RecentProjects { juce::StringArray labels; };
+    std::function<RecentProjects()> queryRecentProjects;
+    struct Templates { bool hasDefault{}; juce::StringArray labels; };
+    std::function<Templates()> queryTemplates;
     std::function<void(int)> onCommand;
 
     ApplicationToolbar() : menus(this) {
@@ -66,8 +73,11 @@ public:
         if(id>=viewBase&&id<viewBase+viewCount)return true;
         const bool idle=!s.busy&&!s.recording;
         if(id>=versionBase&&id<versionBase+versionCount)return idle;
+        if(id>=recentBase&&id<recentBase+recentCount)return idle;
+        if(id>=templateBase&&id<templateBase+templateCount)return idle;
         switch(id) {
             case newProject:case openProject:case save:case saveAs:case savePortable:
+            case newEmptyProject:case saveTemplate:case saveDefaultTemplate:case clearDefaultTemplate:case clearRecentProjects:
             case saveWindowLayout:case resetWindowLayout:return idle;
             case separateAudioStems:return idle;
             case exportSong:return idle&&s.hasSong;
@@ -93,7 +103,43 @@ public:
         };
         switch(index) {
             case 0:
-                item(newProject,"New project","Ctrl+N");item(openProject,"Open project...","Ctrl+O");
+                item(newProject,"New project","Ctrl+N");
+                {
+                    const auto templates=queryTemplates?queryTemplates():Templates{};
+                    juce::PopupMenu fromTemplate;
+                    auto subItem=[&](int id,juce::String text,bool isEnabled){
+                        juce::PopupMenu::Item entry(text);entry.itemID=id;entry.isEnabled=isEnabled;
+                        fromTemplate.addItem(std::move(entry));
+                    };
+                    subItem(newEmptyProject,"Empty session",enabled(newEmptyProject,s));
+                    if(templates.labels.size()>0){
+                        fromTemplate.addSeparator();
+                        for(int i=0;i<templates.labels.size()&&i<templateCount;++i)
+                            subItem(templateBase+i,templates.labels[i],enabled(templateBase+i,s));
+                    }
+                    fromTemplate.addSeparator();
+                    subItem(saveTemplate,"Save as template...",enabled(saveTemplate,s));
+                    subItem(saveDefaultTemplate,"Save as default template",enabled(saveDefaultTemplate,s));
+                    subItem(clearDefaultTemplate,"Clear default template",enabled(clearDefaultTemplate,s)&&templates.hasDefault);
+                    menu.addSubMenu("New from template",fromTemplate,enabled(newEmptyProject,s));
+                }
+                item(openProject,"Open project...","Ctrl+O");
+                {
+                    const auto recent=queryRecentProjects?queryRecentProjects():RecentProjects{};
+                    juce::PopupMenu recentMenu;
+                    for(int i=0;i<recent.labels.size()&&i<recentCount;++i){
+                        juce::PopupMenu::Item entry(recent.labels[i]);entry.itemID=recentBase+i;entry.isEnabled=enabled(recentBase+i,s);
+                        recentMenu.addItem(std::move(entry));
+                    }
+                    if(recent.labels.size()>0){
+                        recentMenu.addSeparator();
+                        juce::PopupMenu::Item clearEntry("Clear recent projects");
+                        clearEntry.itemID=clearRecentProjects;
+                        clearEntry.isEnabled=enabled(clearRecentProjects,s);
+                        recentMenu.addItem(std::move(clearEntry));
+                    }
+                    menu.addSubMenu("Open recent",recentMenu,recent.labels.size()>0&&enabled(recentBase,s));
+                }
                 menu.addSeparator();item(save,"Save","Ctrl+S");item(saveAs,"Save as...","Ctrl+Shift+S");
                 item(savePortable,"Save portable copy...");menu.addSeparator();
                 {

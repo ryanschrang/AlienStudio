@@ -127,6 +127,86 @@ void ProjectController::newProject() {
     status("New session", {});
 }
 
+void ProjectController::newProjectFromDefault() {
+    if (busy || isRecording() || engine.recording.active()) return;
+    if (hasDefaultTemplate()) openTemplate(defaultTemplateFile());
+    else newProject();
+}
+
+void ProjectController::openTemplate(const juce::File& templateFile) {
+    if (busy || isRecording() || engine.recording.active() || !templateFile.existsAsFile()) return;
+    openingTemplate = true;
+    openProject(templateFile, false);
+}
+
+void ProjectController::saveTemplate(const juce::File& target, bool asDefault, std::function<void(bool)> done) {
+    if (busy || isRecording() || engine.recording.active() || target == juce::File{}) {
+        if (done) done(false);
+        return;
+    }
+    if (onBeforeSnapshot) onBeforeSnapshot();
+    for (int t = 0; t < doc.trackCount(); ++t) trackSettingsEdited(t);
+    for (int r = 0; r < maxReturns; ++r) returnSettingsEdited(r);
+    for (int b = 0; b < maxBuses; ++b) busSettingsEdited(b);
+    masterGainEdited();
+    const auto project = toProjectData(doc);
+    if (!project.valid()) {
+        const auto reason = describeInvalidSession(doc);
+        status("Could not save template: " + reason, reason);
+        if (done) done(false);
+        return;
+    }
+    const auto file = target.hasFileExtension("alienstudio") ? target : target.withFileExtension("alienstudio");
+    setBusy(true);
+    status(ui8("Saving template\xe2\x80\xa6"), {});
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, file, project, asDefault, done] {
+        auto saved = std::make_shared<SessionProjectData>();
+        juce::String error;
+        bool success = file.getParentDirectory().createDirectory().wasOk();
+        if (!success) error = "Could not create template folder.";
+        else success = writeSessionProjectFile(file, project, false, *saved, error);
+        juce::MessageManager::callAsync([this, token, file, asDefault, success, error, done] {
+            if (token.lock() == nullptr) return;
+            setBusy(false);
+            if (!success) {
+                status("Template save failed: " + error, error);
+                if (done) done(false);
+                return;
+            }
+            status(asDefault ? juce::String("Saved default template")
+                             : "Saved template " + templateLabel(file),
+                   file.getFullPathName());
+            if (done) done(true);
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(std::move(job));
+}
+
+void ProjectController::saveAsDefaultTemplate(std::function<void(bool)> done) {
+    saveTemplate(defaultTemplateFile(), true, std::move(done));
+}
+
+void ProjectController::chooseTemplateToSave(std::function<void(bool)> done) {
+    if (busy || isRecording() || engine.recording.active()) {
+        if (done) done(false);
+        return;
+    }
+    const auto dir = templatesDirectory();
+    dir.createDirectory();
+    projectFileChooser = std::make_unique<juce::FileChooser>("Save Alien Studio project template",
+        dir.getChildFile("New Template.alienstudio"), "*.alienstudio");
+    std::weak_ptr<int> token = alive;
+    projectFileChooser->launchAsync(juce::FileBrowserComponent::saveMode
+        | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+        [this, token, done](const juce::FileChooser& chooser) {
+            if (token.lock() == nullptr) return;
+            if (chooser.getResult() != juce::File{}) saveTemplate(chooser.getResult(), false, done);
+            else if (done) done(false);
+        });
+}
+
 juce::File ProjectController::recoveryDirectory() {
     if (recoveryDirectoryOverride() != juce::File{}) return recoveryDirectoryOverride();
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
@@ -140,6 +220,172 @@ juce::File ProjectController::recoveredOriginalFile() {
         if (path.isNotEmpty() && juce::File::isAbsolutePath(path)) return juce::File(path);
     }
     return {};
+}
+
+namespace {
+bool samePath(const juce::String& a, const juce::String& b) {
+    return juce::File::areFileNamesCaseSensitive() ? a == b : a.equalsIgnoreCase(b);
+}
+
+bool sameFile(const juce::File& a, const juce::File& b) {
+    return samePath(a.getFullPathName(), b.getFullPathName());
+}
+
+bool isExcludedFromRecent(const juce::File& file) {
+    if (file == juce::File{} || !file.hasFileExtension("alienstudio")) return true;
+    if (!juce::File::isAbsolutePath(file.getFullPathName())) return true;
+    if (sameFile(file, ProjectController::recoveryFile())) return true;
+    if (sameFile(file, ProjectController::defaultTemplateFile())) return true;
+    if (file.isAChildOf(ProjectController::templatesDirectory())) return true;
+    return false;
+}
+
+bool writeRecentProjects(const std::vector<juce::File>& files) {
+    const auto store = ProjectController::recentProjectsFile();
+    if (!store.getParentDirectory().createDirectory().wasOk()) return false;
+    auto root = std::make_unique<juce::DynamicObject>();
+    root->setProperty("version", 1);
+    juce::Array<juce::var> list;
+    for (const auto& f : files) list.add(f.getFullPathName());
+    root->setProperty("recent", list);
+    juce::TemporaryFile temp(store);
+    return temp.getFile().replaceWithText(juce::JSON::toString(juce::var(root.release())))
+        && temp.overwriteTargetFileWithTemporary();
+}
+} // namespace
+
+juce::File ProjectController::templatesDirectory() {
+    if (recoveryDirectoryOverride() != juce::File{})
+        return recoveryDirectoryOverride().getChildFile("Templates");
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Alien Studio").getChildFile("Templates");
+}
+
+juce::File ProjectController::defaultTemplateFile() {
+    if (recoveryDirectoryOverride() != juce::File{})
+        return recoveryDirectoryOverride().getChildFile("DefaultTemplate.alienstudio");
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Alien Studio").getChildFile("DefaultTemplate.alienstudio");
+}
+
+std::vector<juce::File> ProjectController::recentProjects() {
+    const auto store = recentProjectsFile();
+    if (!store.existsAsFile() || store.getSize() <= 0 || store.getSize() > 262144) return {};
+    const auto parsed = juce::JSON::parse(store.loadFileAsString());
+    const auto* root = parsed.getDynamicObject();
+    if (root == nullptr || !root->getProperty("version").isInt() || static_cast<int>(root->getProperty("version")) != 1)
+        return {};
+    const auto entries = root->getProperty("recent");
+    const auto* array = entries.getArray();
+    if (array == nullptr) return {};
+    std::vector<juce::File> out;
+    for (const auto& entry : *array) {
+        if (!entry.isString()) continue;
+        const auto raw = entry.toString();
+        if (raw.isEmpty() || !juce::File::isAbsolutePath(raw)) continue;
+        const juce::File candidate(raw);
+        if (isExcludedFromRecent(candidate)) continue;
+        const bool duplicate = std::any_of(out.begin(), out.end(), [&](const juce::File& existing) {
+            return sameFile(existing, candidate);
+        });
+        if (!duplicate) {
+            out.push_back(candidate);
+            if (static_cast<int>(out.size()) >= maxRecentProjects) break;
+        }
+    }
+    return out;
+}
+
+bool ProjectController::recordRecentProject(const juce::File& project) {
+    if (isExcludedFromRecent(project)) return false;
+    auto list = recentProjects();
+    std::erase_if(list, [&](const juce::File& f) { return sameFile(f, project); });
+    list.insert(list.begin(), project);
+    if (static_cast<int>(list.size()) > maxRecentProjects)
+        list.resize(static_cast<std::size_t>(maxRecentProjects));
+    return writeRecentProjects(list);
+}
+
+bool ProjectController::removeRecentProject(const juce::File& project) {
+    auto list = recentProjects();
+    const auto erased = std::erase_if(list, [&](const juce::File& f) { return sameFile(f, project); });
+    if (erased == 0) return true;
+    return writeRecentProjects(list);
+}
+
+bool ProjectController::clearRecentProjects() {
+    const auto store = recentProjectsFile();
+    if (!store.exists()) return true;
+    return store.deleteFile() && !store.exists();
+}
+
+juce::String ProjectController::recentProjectLabel(const juce::File& project, const std::vector<juce::File>& all) {
+    const auto stem = project.getFileNameWithoutExtension();
+    std::vector<juce::File> colliding;
+    for (const auto& other : all) {
+        if (sameFile(other, project)) continue;
+        if (samePath(other.getFileNameWithoutExtension(), stem)) colliding.push_back(other);
+    }
+    if (colliding.empty()) return stem;
+    const auto parentName = project.getParentDirectory().getFileName();
+    const bool parentNameUnique = parentName.isNotEmpty()
+        && std::none_of(colliding.begin(), colliding.end(), [&](const juce::File& other) {
+            return samePath(other.getParentDirectory().getFileName(), parentName);
+        });
+    if (parentNameUnique) return stem + " (" + parentName + ")";
+    return stem + " (" + project.getParentDirectory().getFullPathName() + ")";
+}
+
+std::vector<juce::File> ProjectController::projectTemplates() {
+    const auto dir = templatesDirectory();
+    if (!dir.isDirectory()) return {};
+    std::vector<juce::File> found;
+    for (const auto& entry : juce::RangedDirectoryIterator(dir, false, "*.alienstudio", juce::File::findFiles))
+        found.push_back(entry.getFile());
+    std::sort(found.begin(), found.end(), [](const juce::File& a, const juce::File& b) {
+        const int cmp = a.getFileNameWithoutExtension().compareIgnoreCase(b.getFileNameWithoutExtension());
+        return cmp != 0 ? cmp < 0 : a.getFullPathName().compareIgnoreCase(b.getFullPathName()) < 0;
+    });
+    if (static_cast<int>(found.size()) > maxListedTemplates)
+        found.resize(static_cast<std::size_t>(maxListedTemplates));
+    return found;
+}
+
+juce::String ProjectController::sanitizeTemplateName(const juce::String& name) {
+    juce::String filtered;
+    const juce::String forbidden("<>:\"/\\|?*");
+    const auto trimmed = name.trim();
+    for (auto p = trimmed.getCharPointer(); !p.isEmpty();) {
+        const auto ch = p.getAndAdvance();
+        if (ch < 32 || ch == 127 || forbidden.containsChar(ch)) continue;
+        filtered << juce::String::charToString(ch);
+    }
+    filtered = filtered.trimCharactersAtStart(". \t\r\n").trimCharactersAtEnd(". \t\r\n");
+    if (filtered.length() > 80)
+        filtered = filtered.substring(0, 80).trimCharactersAtEnd(". \t\r\n");
+    if (filtered.isEmpty()) return {};
+    const auto baseUpper = filtered.upToFirstOccurrenceOf(".", false, false).trimCharactersAtEnd(" \t").toUpperCase();
+    static constexpr const char* reserved[] = {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+    for (const auto* r : reserved) {
+        if (baseUpper == r) return {};
+    }
+    return filtered;
+}
+
+juce::File ProjectController::templateFileForName(const juce::String& name) {
+    const auto clean = sanitizeTemplateName(name);
+    if (clean.isEmpty()) return {};
+    return templatesDirectory().getChildFile(clean + ".alienstudio");
+}
+
+bool ProjectController::clearDefaultTemplate() {
+    const auto file = defaultTemplateFile();
+    if (!file.exists()) return true;
+    return file.deleteFile() && !file.exists();
 }
 
 bool ProjectController::keepsVersionHistory() {
@@ -1601,6 +1847,7 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
             relocate(doc);
             history.relocateMedia(relocate);
             projectFile = target;
+            recordRecentProject(target);
             savedId = savingId;
             if (!isDirty()) discardRecovery();
             if (versionError.isNotEmpty())
@@ -2831,18 +3078,20 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
     setBusy(false);
     const auto versionOf = std::exchange(openingVersionOf, juce::File{});
     const bool asVersion = versionOf != juce::File{} && !recovered;
-    if (result.error.isNotEmpty()) { status("Open failed: " + result.error, result.error); return; }
+    const bool asTemplate = std::exchange(openingTemplate, false) && !recovered && !asVersion;
+    if (result.error.isNotEmpty()) { status((asTemplate ? "Template open failed: " : "Open failed: ") + result.error, result.error); return; }
     releaseReplacedAudio();   // what earlier opens replaced, if the engine has let go of it
     if (result.decodedBytes > maxSessionAudioBytes - retainedBytes) {
-        status("Open failed: retained audio memory limit reached",
+        status(asTemplate ? "Template open failed: retained audio memory limit reached" : "Open failed: retained audio memory limit reached",
                "Close and restart Alien Studio to release audio from older sessions.");
         return;
     }
     // T1-04 D7: the engine's track slots are prepared before anything is replaced, so an open that cannot
     // have them leaves the open project as it was.
-    if (!prepareEngineTracks(result.project.trackCount(), "Open failed")) return;
+    const juce::String openFailurePrefix = asTemplate ? "Template open failed" : "Open failed";
+    if (!prepareEngineTracks(result.project.trackCount(), openFailurePrefix)) return;
     // T1-04 D8: and so is the Channel Rack's pending-hit queue for its channels.
-    if (!prepareRackChannels(result.project.channelRack.channelCount, "Open failed")) return;
+    if (!prepareRackChannels(result.project.channelRack.channelCount, openFailurePrefix)) return;
     abandonRecording();
     engine.playing.store(false);
     engine.requestedRackClip.store(rack::RackPlayer::noLaunchRequest);
@@ -2895,16 +3144,17 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
     for (const auto& [path, clip] : result.rackClips) { rackAudio[path] = clip; retained.push_back(clip); }
     retainedBytes += result.decodedBytes;
     doc = std::move(loaded);
-    projectFile = recovered ? recoveringFrom : asVersion ? versionOf : file;
+    projectFile = asTemplate ? juce::File{} : recovered ? recoveringFrom : asVersion ? versionOf : file;
     pushDocumentToEngine();
     runtimeDirty = false;
     history.reset(doc);
     // The replaced project's audio, and the rack samples only it used (D14), freed once the engine lets go of them.
     awaitAudioRelease(setAsideRetainedAudio(forgetUnusedRackAudio()));
-    // A recovered session has never been saved by the user.
-    savedId = recovered || asVersion ? 0 : history.currentId();   // nor has a version opened in the project's place
+    // A recovered session or opened version has never been saved by the user; a template starts clean and untitled.
+    savedId = (recovered || asVersion) ? 0 : history.currentId();
     autosavedId = 0;
     if (!recovered) discardRecovery();
+    if (!recovered && !asVersion && !asTemplate) recordRecentProject(file);
     if (onDocumentReplaced) onDocumentReplaced();
     historyChanged();
     const auto offline = result.missing.empty() ? juce::String{}
@@ -2915,6 +3165,10 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
                           + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, offlineDetail);
     else if (asVersion) status("Opened the version of " + projectFile.getFileName() + " from " + versionLabel(file)
                                + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
+    else if (asTemplate) {
+        const auto name = sameFile(file, defaultTemplateFile()) ? juce::String("Default") : templateLabel(file);
+        status("New session from template " + name + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
+    }
     else status("Opened " + file.getFileName() + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
 }
 

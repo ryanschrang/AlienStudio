@@ -69,6 +69,83 @@ static void applicationToolbarChecks() {
         state.busy=true;commands.clear();toolbar.menuItemSelected(Menu::versionBase,0);
         require(commands.empty()&&!earlier().first,"no version opens while the project is busy");
         state.busy=false;commands.clear();
+        toolbar.queryVersions={};
+    }
+    {   // File > Open recent and File > New from template submenus
+        Menu::RecentProjects recent;toolbar.queryRecentProjects=[&]{return recent;};
+        Menu::Templates templates;toolbar.queryTemplates=[&]{return templates;};
+        auto subMenu=[&](const juce::String& name){
+            std::vector<juce::PopupMenu::Item> items;bool submenuEnabled=false;
+            auto menu=toolbar.getMenuForIndex(0,{});
+            for(juce::PopupMenu::MenuItemIterator top(menu);top.next();)
+                if(top.getItem().text==name){
+                    submenuEnabled=top.getItem().isEnabled;
+                    if(auto* sub=top.getItem().subMenu.get())
+                        for(juce::PopupMenu::MenuItemIterator it(*sub);it.next();)
+                            if(!it.getItem().isSeparator)items.push_back(it.getItem());
+                }
+            return std::make_pair(submenuEnabled,items);
+        };
+        auto findItem=[](const std::vector<juce::PopupMenu::Item>& items,int id){
+            for(const auto& it:items)if(it.itemID==id)return it;
+            require(false,"expected submenu item is present");return juce::PopupMenu::Item{};
+        };
+
+        // Empty recent list disables "Open recent"
+        require(!subMenu("Open recent").first&&subMenu("Open recent").second.empty(),"empty recent list disables Open recent submenu");
+        recent.labels={"Song (FolderA)","Song (FolderB)"};
+        const auto [recentEnabled,recentItems]=subMenu("Open recent");
+        require(recentEnabled&&recentItems.size()==3
+                &&recentItems[0].itemID==Menu::recentBase&&recentItems[0].text=="Song (FolderA)"&&recentItems[0].isEnabled
+                &&recentItems[1].itemID==Menu::recentBase+1&&recentItems[1].text=="Song (FolderB)"&&recentItems[1].isEnabled
+                &&recentItems[2].itemID==Menu::clearRecentProjects&&recentItems[2].text=="Clear recent projects"&&recentItems[2].isEnabled,
+                "Open recent lists recent projects most-recent-first plus Clear recent projects");
+        commands.clear();
+        toolbar.menuItemSelected(Menu::recentBase+1,0);
+        toolbar.menuItemSelected(Menu::clearRecentProjects,0);
+        require((commands==std::vector<int>{Menu::recentBase+1,Menu::clearRecentProjects}),"recent project and clear actions dispatch");
+
+        // New from template when idle, without and with custom/default templates
+        const auto [tmplEmptyEnabled,tmplEmptyItems]=subMenu("New from template");
+        require(tmplEmptyEnabled&&tmplEmptyItems.size()==4
+                &&findItem(tmplEmptyItems,Menu::newEmptyProject).isEnabled
+                &&findItem(tmplEmptyItems,Menu::saveTemplate).isEnabled
+                &&findItem(tmplEmptyItems,Menu::saveDefaultTemplate).isEnabled
+                &&!findItem(tmplEmptyItems,Menu::clearDefaultTemplate).isEnabled,
+                "New from template enables empty/save and disables Clear default template when unset");
+
+        templates.hasDefault=true;
+        templates.labels={"Ambient","Club 134"};
+        const auto [tmplEnabled,tmplItems]=subMenu("New from template");
+        require(tmplEnabled&&tmplItems.size()==6
+                &&findItem(tmplItems,Menu::templateBase).text=="Ambient"&&findItem(tmplItems,Menu::templateBase).isEnabled
+                &&findItem(tmplItems,Menu::templateBase+1).text=="Club 134"&&findItem(tmplItems,Menu::templateBase+1).isEnabled
+                &&findItem(tmplItems,Menu::clearDefaultTemplate).isEnabled,
+                "New from template lists custom templates and enables Clear default template when set");
+        commands.clear();
+        toolbar.menuItemSelected(Menu::newEmptyProject,0);
+        toolbar.menuItemSelected(Menu::templateBase+1,0);
+        toolbar.menuItemSelected(Menu::saveTemplate,0);
+        toolbar.menuItemSelected(Menu::saveDefaultTemplate,0);
+        toolbar.menuItemSelected(Menu::clearDefaultTemplate,0);
+        require((commands==std::vector<int>{Menu::newEmptyProject,Menu::templateBase+1,Menu::saveTemplate,Menu::saveDefaultTemplate,Menu::clearDefaultTemplate}),
+                "every template command dispatches its own ID");
+
+        // Busy and recording reject submenu selections and disable submenus
+        for(bool rec:{false,true}){
+            state.busy=!rec;state.recording=rec;commands.clear();
+            require(!subMenu("Open recent").first&&!subMenu("New from template").first,"busy/recording disables Open recent and New from template");
+            toolbar.menuItemSelected(Menu::recentBase,0);
+            toolbar.menuItemSelected(Menu::clearRecentProjects,0);
+            toolbar.menuItemSelected(Menu::newEmptyProject,0);
+            toolbar.menuItemSelected(Menu::templateBase,0);
+            toolbar.menuItemSelected(Menu::saveTemplate,0);
+            toolbar.menuItemSelected(Menu::saveDefaultTemplate,0);
+            toolbar.menuItemSelected(Menu::clearDefaultTemplate,0);
+            require(commands.empty(),"busy/recording rejects stale recent and template commands");
+        }
+        state.busy=false;state.recording=false;commands.clear();
+        toolbar.queryRecentProjects={};toolbar.queryTemplates={};
     }
     require(entry(2,Menu::detachView).text=="Show detached view"&&entry(2,Menu::dockView).isEnabled&&entry(2,Menu::dockAllViews).isEnabled,"View menu exposes raise and docking actions for detached windows");
     std::set<int> ids;

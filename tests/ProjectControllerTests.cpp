@@ -307,6 +307,212 @@ static void versionHistoryTests() {
     std::cout << "PASS: opt-in local version history" << std::endl;
 }
 
+static void recentProjectsAndTemplatesTests() {
+    using PC = alien::ProjectController;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioRecentTemplates", "", false);
+    require(root.createDirectory().wasOk(), "temp directory");
+    PC::recoveryDirectoryOverride() = root.getChildFile("Recovery");
+
+    ToneEngine engine;
+    PC c(engine);
+    juce::String lastStatus;
+    c.onProjectStatus = [&](const juce::String& text, const juce::String&) { lastStatus = text; };
+    alien::command::CommandEngine commands(c);
+
+    auto waitIdle = [&] {
+        for (int i = 0; i < 400 && c.isBusy(); ++i) pump(10);
+        require(!c.isBusy(), "controller finishes");
+    };
+    auto save = [&](const juce::File& file, bool portable = false) {
+        bool done = false, ok = false;
+        c.writeProject(file, portable, [&](bool r) { ok = r; done = true; });
+        for (int i = 0; i < 400 && !done; ++i) pump(10);
+        require(done, "the save finishes");
+        return ok;
+    };
+    auto open = [&](const juce::File& file) {
+        c.openProject(file);
+        waitIdle();
+    };
+
+    // 1. Recent projects lifecycle, ordering, dedup, cap, disambiguation, corruption, exclusions.
+    require(PC::recentProjects().empty(), "recent projects list starts empty");
+    const auto projA = root.getChildFile("ProjectsA/Alpha.alienstudio");
+    const auto projB = root.getChildFile("ProjectsB/Beta.alienstudio");
+    require(projA.getParentDirectory().createDirectory().wasOk() && projB.getParentDirectory().createDirectory().wasOk(), "project folders");
+    require(commands.execute(alien::command::SetTempo{110}).ok && save(projA), "save project A");
+    require(commands.execute(alien::command::SetTempo{125}).ok && save(projB), "save project B");
+    auto recent = PC::recentProjects();
+    require(recent.size() == 2 && recent[0] == projB && recent[1] == projA, "recent projects ordered most-recent-first");
+
+    open(projA);
+    require(c.document().bpm == 110 && c.currentFile() == projA, "reopen project A");
+    recent = PC::recentProjects();
+    require(recent.size() == 2 && recent[0] == projA && recent[1] == projB, "reopening moves project to front without duplicates");
+
+    // Capped at maxRecentProjects (10)
+    for (int i = 1; i <= 12; ++i) {
+        const auto f = root.getChildFile("Cap/Track_" + juce::String(i) + ".alienstudio");
+        f.getParentDirectory().createDirectory();
+        require(save(f), "save cap project");
+    }
+    recent = PC::recentProjects();
+    require(recent.size() == static_cast<std::size_t>(PC::maxRecentProjects)
+            && recent.front().getFileNameWithoutExtension() == "Track_12"
+            && recent.back().getFileNameWithoutExtension() == "Track_3",
+            "recent projects capped at 10 newest entries");
+
+    // Disambiguation when stems match across folders
+    require(PC::clearRecentProjects() && PC::recentProjects().empty(), "clearRecentProjects removes list");
+    const auto song1 = root.getChildFile("FolderOne/Song.alienstudio");
+    const auto song2 = root.getChildFile("FolderTwo/Song.alienstudio");
+    const auto song3 = root.getChildFile("Other/FolderTwo/Song.alienstudio");
+    const auto unique = root.getChildFile("Other/UniqueName.alienstudio");
+    song1.getParentDirectory().createDirectory();
+    song2.getParentDirectory().createDirectory();
+    song3.getParentDirectory().createDirectory();
+    PC::recordRecentProject(song1);
+    PC::recordRecentProject(song2);
+    PC::recordRecentProject(unique);
+    recent = PC::recentProjects();
+    require(recent.size() == 3, "three recent entries recorded");
+    require(PC::recentProjectLabel(song1, recent) == "Song (FolderOne)"
+            && PC::recentProjectLabel(song2, recent) == "Song (FolderTwo)"
+            && PC::recentProjectLabel(unique, recent) == "UniqueName",
+            "disambiguates matching stems by parent folder name");
+    PC::recordRecentProject(song3);
+    recent = PC::recentProjects();
+    require(PC::recentProjectLabel(song2, recent) == "Song (" + song2.getParentDirectory().getFullPathName() + ")"
+            && PC::recentProjectLabel(song3, recent) == "Song (" + song3.getParentDirectory().getFullPathName() + ")",
+            "disambiguates colliding parent folder names by full parent path");
+
+    require(PC::removeRecentProject(song2), "remove single recent entry");
+    recent = PC::recentProjects();
+    require(recent.size() == 3 && std::none_of(recent.begin(), recent.end(), [&](const auto& f) { return f == song2; }),
+            "removed entry is gone");
+
+    // Corrupt RecentProjects.json parses cleanly as empty
+    require(PC::recentProjectsFile().replaceWithText("{not valid json"), "write corrupt recent json");
+    require(PC::recentProjects().empty(), "corrupt recent json returns empty safely");
+    PC::clearRecentProjects();
+
+    // Version history and autosave recovery do not enter recent projects
+    require(PC::setKeepVersionHistory(true), "enable version history");
+    require(commands.execute(alien::command::SetTempo{132}).ok && save(projA), "save A v1");
+    require(commands.execute(alien::command::SetTempo{144}).ok && save(projA), "save A v2");
+    PC::clearRecentProjects();
+    const auto versions = PC::projectVersions(projA);
+    require(versions.size() == 2, "two versions exist");
+    c.openVersion(versions[1]);
+    waitIdle();
+    require(PC::recentProjects().empty(), "opening a kept version does not pollute recent projects");
+
+    // Autosave recovery does not enter recent projects
+    require(commands.execute(alien::command::SetTempo{148}).ok, "dirty edit");
+    c.autosaveIfNeeded();
+    for (int i = 0; i < 200 && (!PC::hasRecoverableSession() || c.isAutosaving()); ++i) pump(10);
+    require(PC::hasRecoverableSession(), "autosave file written");
+    c.recoverSession();
+    waitIdle();
+    require(PC::recentProjects().empty(), "recovering autosave does not pollute recent projects");
+    c.discardRecovery();
+    PC::setKeepVersionHistory(false);
+
+    // 2. Template name sanitization
+    require(PC::sanitizeTemplateName("  Club <134>: \"Mix\"/\\|?*  ") == "Club 134 Mix", "sanitizes forbidden filename chars");
+    require(PC::sanitizeTemplateName("..") == "" && PC::sanitizeTemplateName("CON") == ""
+            && PC::sanitizeTemplateName("nul") == "" && PC::sanitizeTemplateName("CON.v2") == "",
+            "rejects empty, dots, and Windows reserved names");
+    require(PC::sanitizeTemplateName("Concert") == "Concert", "preserves valid names starting with reserved prefixes");
+    require(PC::templateFileForName("CON") == juce::File{}, "templateFileForName returns empty on invalid names");
+
+    // 3. Custom templates & Default template
+    require(save(projB), "save projB as current baseline");
+    const auto recentBeforeTemplate = PC::recentProjects();
+    // Customize open project (dirty state, BPM 134, renamed track, bus, return, Master FX)
+    require(commands.execute(alien::command::SetTempo{134}).ok, "set template bpm");
+    require(commands.execute(alien::command::RenameTrack{0, "Lead"}).ok, "rename track 0");
+    require(commands.execute(alien::command::CreateBus{}).ok, "add bus");
+    require(commands.execute(alien::command::CreateReturn{}).ok, "add return");
+    const auto eqXml = alien::stock::describe(alien::stock::catalog[0]).createXml()->toString();
+    require(commands.execute(alien::command::InsertDevice{alien::RackStage::master, 0, 0, alien::PluginState(eqXml, {})}).ok,
+            "insert Master EQ");
+    require(c.isDirty() && c.currentFile() == projB, "projB is dirty before saving template");
+
+    const auto clubTemplate = PC::templateFileForName("Club 134");
+    require(clubTemplate != juce::File{}, "valid template path");
+    bool tmplDone = false, tmplOk = false;
+    c.saveTemplate(clubTemplate, false, [&](bool ok) { tmplOk = ok; tmplDone = true; });
+    for (int i = 0; i < 400 && !tmplDone; ++i) pump(10);
+    require(tmplDone && tmplOk && clubTemplate.existsAsFile(), "template saved");
+    require(c.currentFile() == projB && c.isDirty(), "saving template leaves currentFile and dirty state untouched");
+    require(PC::recentProjects() == recentBeforeTemplate, "saving template does not enter recent projects");
+    require(lastStatus == "Saved template Club 134", "status reports saved template");
+
+    // Also save an alphabetically earlier template to verify sorted listing
+    const auto ambientTemplate = PC::templateFileForName("Ambient");
+    tmplDone = false; tmplOk = false;
+    c.saveTemplate(ambientTemplate, false, [&](bool ok) { tmplOk = ok; tmplDone = true; });
+    for (int i = 0; i < 400 && !tmplDone; ++i) pump(10);
+    require(tmplDone && tmplOk, "second template saved");
+    const auto templates = PC::projectTemplates();
+    require(templates.size() == 2 && PC::templateLabel(templates[0]) == "Ambient" && PC::templateLabel(templates[1]) == "Club 134",
+            "projectTemplates lists sorted templates");
+
+    // Opening a template starts a clean untitled project with the template's configuration
+    c.openTemplate(clubTemplate);
+    waitIdle();
+    require(c.document().bpm == 134 && c.document().tracks[0].name == "Lead"
+            && c.document().buses[0].used && c.document().returns[4].used
+            && c.document().masterPlugins.effects.size() == 1,
+            "template restores bpm, track name, bus, return, and Master FX");
+    require(c.currentFile() == juce::File{} && !c.isDirty() && !c.canUndo(),
+            "template opens as clean untitled project with reset history");
+    require(PC::recentProjects() == recentBeforeTemplate, "opening template does not enter recent projects");
+    require(lastStatus == "New session from template Club 134", "status reports template origin");
+
+    // Default template workflow
+    require(!PC::hasDefaultTemplate(), "no default template initially");
+    tmplDone = false; tmplOk = false;
+    c.saveAsDefaultTemplate([&](bool ok) { tmplOk = ok; tmplDone = true; });
+    for (int i = 0; i < 400 && !tmplDone; ++i) pump(10);
+    require(tmplDone && tmplOk && PC::hasDefaultTemplate(), "default template saved");
+    require(PC::recentProjects() == recentBeforeTemplate, "saving default template does not enter recent projects");
+    require(lastStatus == "Saved default template", "status reports default template saved");
+
+    c.newProject();
+    require(c.document().bpm == 120 && c.document().tracks[0].name == "Track 1"
+            && c.document().masterPlugins.effects.empty() && c.currentFile() == juce::File{} && !c.isDirty(),
+            "newProject() still opens empty factory defaults");
+
+    c.newProjectFromDefault();
+    waitIdle();
+    require(c.document().bpm == 134 && c.document().tracks[0].name == "Lead"
+            && c.currentFile() == juce::File{} && !c.isDirty(),
+            "newProjectFromDefault() loads the default template as clean untitled session");
+    require(lastStatus == "New session from template Default", "status reports Default template");
+
+    require(PC::clearDefaultTemplate() && !PC::hasDefaultTemplate(), "default template cleared");
+    c.newProjectFromDefault();
+    require(c.document().bpm == 120 && c.document().tracks[0].name == "Track 1" && !c.isDirty(),
+            "newProjectFromDefault() falls back to empty factory defaults after clearing default template");
+
+    // Corrupt template fails cleanly and clears openingTemplate flag
+    const auto brokenTemplate = PC::templateFileForName("Broken");
+    require(brokenTemplate.replaceWithText("{corrupt template json"), "write corrupt template");
+    c.openTemplate(brokenTemplate);
+    waitIdle();
+    require(lastStatus.startsWith("Template open failed:"), "corrupt template reports template error");
+    require(c.document().bpm == 120, "failed template open preserves existing session");
+    open(projA);
+    require(c.currentFile() == projA, "subsequent normal open is not treated as a template");
+
+    c.discardRecovery();
+    PC::recoveryDirectoryOverride() = juce::File{};
+    root.deleteRecursively();
+    std::cout << "PASS: recent projects list and custom/default project templates" << std::endl;
+}
+
 static void recoveryAndPortableRegressionTests() {
     const auto root=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienRegression","",false);
     root.createDirectory(); alien::ProjectController::recoveryDirectoryOverride()=root.getChildFile("Recovery");
@@ -1536,6 +1742,7 @@ int main() {
     mediaIndexTests();
     missingAudioTests();
     versionHistoryTests();
+    recentProjectsAndTemplatesTests();
     timelineIntegrationTests();
     arrangementPublishTests();
     tempoMapControllerTests();
