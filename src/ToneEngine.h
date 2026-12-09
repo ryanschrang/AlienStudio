@@ -19,6 +19,7 @@
 #include "PianoRollSequence.h"
 #include "MidiInputEngine.h"
 #include "MidiOutputEngine.h"
+#include "ExternalSyncEngine.h"
 #include "ParameterAutomation.h"
 #include <string_view>
 #include "MidiControllerMappings.h"
@@ -132,7 +133,8 @@ public:
     std::array<std::atomic<int>, 16> stepVelocities{};
     std::atomic<bool> playing{false};
     std::atomic<bool> arrangementPreparing{false}; // background warp cache is not ready
-    std::atomic<int> bpm{120}, currentStep{-1}, preset{0};
+    std::atomic<double> bpm{120.0};
+    std::atomic<int> currentStep{-1}, preset{0};
     alien::SoundControls liveSound;   // the live synth's drum and string settings (INST-06, INST-05)
     // MIDI-09: the project tuning every built-in synth (live keyboard, Session tracks, rack channels) plays.
     alien::TuningTable tuning;
@@ -249,6 +251,7 @@ public:
     alien::FactoryPresetPreview factoryPresetPreview; // isolated monitor preview; never a project instrument
     alien::MidiInputPipe midi;
     std::array<alien::MidiOutputPipe, sessionTracks> midiOutputs;
+    alien::ExternalSyncMailbox<> externalSync;
     alien::MidiControllerMappings controllerMappings;
     alien::MidiControllerEventQueue controllerEvents;
     MailboxSlots<alien::PianoRollMailbox, sessionTracks> pianoRollNotes;      // created as slots are used (T1-04 D3)
@@ -581,6 +584,7 @@ private:
     void resetRecordingForDeviceChange() noexcept;
     void beginRecording() noexcept;
     void handleRecording() noexcept;
+    void consumeExternalSync() noexcept;
     // Loop recording (T2-05): once the clip is looping, note the first pass that starts at its loop's start (the one
     // now, if the clip has only just begun), and end the take when `passes` passes have played.
     void loopRecordingPass() noexcept;

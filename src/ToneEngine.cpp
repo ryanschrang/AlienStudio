@@ -119,6 +119,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     const auto midiBlockStart = juce::Time::getMillisecondCounterHiRes();
     for (auto& output : midiOutputs) output.beginBlock(sampleRate, midiBlockStart);
+    consumeExternalSync();
     captureBlockStart = captureClock;   // live notes that arrive in this block are stamped with its start
     if (sampleRate > 0.0 && samples > 0) captureClock += samples / sampleRate;
     captureClockNow.store(captureClock, std::memory_order_relaxed);
@@ -1556,6 +1557,23 @@ void ToneEngine::beginRecording() noexcept {
     } else {
         recording.phase.store(alien::RecordControls::recording);
         playing.store(true);
+    }
+}
+
+void ToneEngine::consumeExternalSync() noexcept {
+    alien::SyncCommand command{};
+    for (std::size_t i = 0; i < 256 && externalSync.consume(command); ++i) {
+        switch (command.action) {
+        case alien::SyncAction::start: playing.store(true, std::memory_order_relaxed); break;
+        case alien::SyncAction::stop: playing.store(false, std::memory_order_relaxed); break;
+        case alien::SyncAction::continuePlayback: playing.store(true, std::memory_order_relaxed); break;
+        case alien::SyncAction::setTempo: bpm.store(std::clamp(command.tempo, 30.0, 300.0), std::memory_order_relaxed); break;
+        case alien::SyncAction::setPosition:
+        case alien::SyncAction::setBeatPhase:
+            if (patternMode.load(std::memory_order_relaxed) == 2) timelineSeek.store(static_cast<std::int64_t>(std::llround(command.position * alien::timeline::ticksPerBeat)), std::memory_order_relaxed);
+            else transportBeat = command.position;
+            break;
+        }
     }
 }
 
