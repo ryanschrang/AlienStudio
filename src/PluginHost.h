@@ -844,12 +844,12 @@ private:
         slot.description=state.descriptionXml;
         slot.instanceId=state.instanceId;
         juce::String error; fault::Fault fault;
-        if (PluginRuntime::isLayerSlot(index))
+        if (PluginRuntime::isLayerSlot(index) || rack>=maxSessionTracks)
             if (auto xml=juce::parseXML(state.descriptionXml); xml) {
                 juce::PluginDescription description;
                 if (description.loadFromXml(*xml) && stock::isStockInstrument(description)) {
-                    errors+=description.name+" goes in the track's instrument slot, not an instrument layer"+juce::String("\n");
-                    loadProblems[{rack,index}]="not allowed in a layer";
+                    errors+=description.name+" goes in a track's instrument slot, not an instrument layer or Channel Rack channel"+juce::String("\n");
+                    loadProblems[{rack,index}]="not allowed here";
                     return;
                 }
             }

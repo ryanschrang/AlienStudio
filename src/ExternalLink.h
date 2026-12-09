@@ -90,6 +90,8 @@ protected:
     ExternalLink(const Info& info, Layout layout) : Effect(info, std::move(layout)) {
         returnLevel = source(external::returnGain); trim = source(external::offset);
     }
+    // Whether a ping can send its click at all (the instrument needs an open MIDI output).
+    virtual bool canPing(const HardwareIO*) const noexcept { return true; }
     // The click a ping sends, and what ends it: the effect adds audio to its send, the instrument plays a note.
     virtual void sendClick(const HardwareIO* io, int sample) noexcept = 0;
     virtual void endClick(const HardwareIO* io, int sample) noexcept = 0;
@@ -104,6 +106,7 @@ protected:
     // At the top of a block, on the audio thread: begins a requested ping.
     void beginPing(const HardwareIO* io) noexcept {
         if (!pingRequested.exchange(false)) return;
+        if (!canPing(io)) { pingPhase = PingState::noSignal; return; }
         // Audio already sent is still on its way back: wait it out before listening for the noise floor.
         const int inFlight = measuredSamples() + 2 * (io != nullptr ? io->deviceBlock : 0) + listenSamples;
         pingWait = std::max(static_cast<int>(0.5 * currentSampleRate()), inFlight);

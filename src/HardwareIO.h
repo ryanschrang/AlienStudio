@@ -17,6 +17,14 @@ struct HardwareIO {
     mutable std::uint32_t claimed{}, claimedTwice{};   // audio thread, this block
     std::atomic<std::uint32_t> sharedSends{0};         // the last finished block's shared channels
 
+    // A track's MIDI output, as an External Instrument needs it. The engine fills it; null offline and in most tests.
+    struct MidiPort {
+        enum class State { none, missing, open };   // no output set; set but its port is not open; ready
+        State (*state)(void* context, int track) noexcept{};
+        void (*note)(void* context, int track, int note, float velocity, bool on, int sampleOffset) noexcept{};
+        void* context{};
+    } midi;
+
     void claim(int channel) const noexcept {
         if (channel < 0 || channel >= 32) return;
         const auto bit = std::uint32_t{1} << channel;
@@ -42,6 +50,7 @@ struct HardwareIO {
 struct HardwareDevice {
     virtual ~HardwareDevice() = default;
     virtual void bindHardware(const HardwareIO*) noexcept = 0;
+    virtual void bindTrack(int) noexcept {}   // the track whose instrument slot holds the device
 };
 
 }  // namespace alien

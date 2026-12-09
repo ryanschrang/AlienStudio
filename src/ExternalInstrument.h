@@ -18,6 +18,19 @@ public:
         refreshLatency();
     }
     void reset() override {}
+    void bindTrack(int t) noexcept override { track.store(t); }
+    // The MIDI output is the track's own; the device only says what is wrong with it.
+    juce::String problem() const override {
+        const auto* io = hardware.load();
+        if (io != nullptr && io->midi.state != nullptr && track.load() >= 0) {
+            switch (io->midi.state(io->midi.context, track.load())) {
+            case HardwareIO::MidiPort::State::none: return "No MIDI output set on this track";
+            case HardwareIO::MidiPort::State::missing: return "MIDI port not available";
+            case HardwareIO::MidiPort::State::open: break;
+            }
+        }
+        return returnProblem();
+    }
     // The hardware synth's audio is whatever arrives on the return; the notes themselves go out through the track's MIDI output.
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
         juce::ScopedNoDenormals noDenormals;
@@ -27,6 +40,8 @@ public:
         const auto* io = hardware.load(std::memory_order_relaxed);
         beginPing(io);
         const bool busy = pinging();
+        if (noteHeld && !busy) endClick(io, 0);   // a ping cut short by a restart or a bypass
+        
         const float* in[2]{};
         returnChannels(io, in);
         const float gain = decibels(value(returnLevel));
@@ -42,8 +57,24 @@ public:
     }
 
 private:
-    void sendClick(const HardwareIO*, int) noexcept override {}
-    void endClick(const HardwareIO*, int) noexcept override {}
+    static constexpr int pingNote = 60;       // C3
+    static constexpr float pingVelocity = 100.0f / 127.0f;
+    bool canPing(const HardwareIO* io) const noexcept override {
+        return io != nullptr && io->midi.note != nullptr && io->midi.state != nullptr && track.load() >= 0
+            && io->midi.state(io->midi.context, track.load()) == HardwareIO::MidiPort::State::open;
+    }
+    void sendClick(const HardwareIO* io, int sample) noexcept override {
+        if (io == nullptr || io->midi.note == nullptr) return;
+        io->midi.note(io->midi.context, track.load(), pingNote, pingVelocity, true, io->offset + sample);
+        noteHeld = true;
+    }
+    void endClick(const HardwareIO* io, int sample) noexcept override {
+        if (!noteHeld) return;
+        noteHeld = false;
+        if (io != nullptr && io->midi.note != nullptr) io->midi.note(io->midi.context, track.load(), pingNote, 0.0f, false, io->offset + sample);
+    }
+    std::atomic<int> track{-1};
+    bool noteHeld{};   // audio thread
     static Layout layout() {
         Layout l;
         l.add(floatParameter(external::returnGain, "Return gain", {-24, 24, 0}, 0, dbFormat()));

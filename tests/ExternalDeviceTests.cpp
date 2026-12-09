@@ -635,6 +635,11 @@ static void stockInstrumentSlots() {
     }
     {
         auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        const auto errors = host.restoreRackChannels({instrumentState()}, 48000);
+        check(errors.contains("Channel Rack"), "a Channel Rack channel refuses it: " + errors.toStdString());
+    }
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
         std::vector<PluginRackState> racks(2); PluginRackState master;
         racks[0].instrument = externalState();   // a stock effect in the instrument slot stays refused
         check(host.restore(racks, master, 48000).isNotEmpty(), "an effect is still refused in the instrument slot");
@@ -772,6 +777,97 @@ static void instrumentSilencesTheInternalSynth() {
     check(renderMix(*engine, 4800) > 0.001, "removing the device brings the internal synth back");
 }
 
+// A stand-in for the track's MIDI output: records what a device sends, and has the "synth" answer a note-on on the return.
+struct MidiProbe {
+    struct Event { int note; float velocity; bool on; int offset; };
+    std::vector<Event> events;
+    HardwareIO::MidiPort::State state{HardwareIO::MidiPort::State::open};
+    Loopback* loop{};
+    bool respond{true};
+    static HardwareIO::MidiPort::State stateOf(void* context, int) noexcept { return static_cast<MidiProbe*>(context)->state; }
+    static void noteOf(void* context, int, int note, float velocity, bool on, int offset) noexcept {
+        auto& probe = *static_cast<MidiProbe*>(context);
+        probe.events.push_back({note, velocity, on, offset});
+        if (on && probe.respond && probe.loop != nullptr) probe.loop->out[2][static_cast<std::size_t>(offset)] = probe.loop->out[3][static_cast<std::size_t>(offset)] = 0.25f;
+    }
+    void attach(Loopback& l) { loop = &l; l.io.midi = {&stateOf, &noteOf, this}; }
+};
+
+static void runInstrument(Loopback& loop, stock::ExternalInstrument& d, int blocks) {
+    for (int b = 0; b < blocks; ++b) instrumentHears(d, loop);
+}
+
+static void instrumentPing() {
+    for (const int delay : {1000, 4097}) {
+        Loopback loop(delay); MidiProbe probe; probe.attach(loop);
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        d->startPing();
+        runInstrument(loop, *d, 64);
+        d->collectPing();
+        const auto name = "delay " + std::to_string(delay) + ": ";
+        check(d->pingState() == stock::PingState::done && d->measuredSamples() == delay, name + "the ping measures the round trip to the sample, got " + std::to_string(d->measuredSamples()));
+        check(probe.events.size() == 2 && probe.events[0].on && !probe.events[1].on, name + "one note-on then one note-off");
+        if (probe.events.size() == 2)
+            check(probe.events[0].note == 60 && std::lround(probe.events[0].velocity * 127.0f) == 100 && probe.events[1].note == 60, name + "C3 at velocity 100");
+    }
+    {   // nothing comes back: the ping gives up, keeps the old value and still ends the note
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); probe.respond = false;
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        d->setMeasured(700, 48000, Loopback::block);
+        d->startPing();
+        runInstrument(loop, *d, 260);
+        check(d->pingState() == stock::PingState::noSignal && d->measuredSamples() == 700, "silence: no signal, old latency kept");
+        check(probe.events.size() == 2 && !probe.events[1].on, "silence: the note is ended");
+    }
+    {   // no MIDI output set on the track
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); probe.state = HardwareIO::MidiPort::State::none;
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        check(d->status().contains("No MIDI output"), "no output: the device says so: " + d->status().toStdString());
+        d->startPing(); runInstrument(loop, *d, 5);
+        check(d->pingState() == stock::PingState::noSignal && probe.events.empty(), "no output: the ping fails and sends nothing");
+    }
+    {
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); probe.state = HardwareIO::MidiPort::State::missing;
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        check(d->status().contains("MIDI port not available"), "a port that is gone: " + d->status().toStdString());
+    }
+    {   // the audio device restarts while the note is held
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop);
+        auto d = instrumentDevice(loop); d->bindTrack(0);
+        d->startPing();
+        for (int b = 0; b < 120 && probe.events.empty(); ++b) runInstrument(loop, *d, 1);
+        check(probe.events.size() == 1 && probe.events[0].on, "the note is sounding");
+        d->prepareToPlay(48000, Loopback::block);
+        check(d->pingState() == stock::PingState::noSignal, "a restart ends the ping as failed");
+        runInstrument(loop, *d, 1);
+        check(probe.events.size() == 2 && !probe.events[1].on, "and the next block ends the note");
+    }
+}
+
+static void playedNoteReachesThePortOnce() {
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
+    PluginHost host(*engine->plugins);
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    racks[0].instrument = instrumentState();
+    check(host.restore(racks, master, 48000).isEmpty(), "the device restores");
+    auto* d = dynamic_cast<stock::ExternalInstrument*>(engine->plugins->racks[0].instrument.processor.get());
+    if (d == nullptr) { check(false, "the device is there"); return; }
+    check(d->problem().contains("No MIDI output"), "with no output set the device says so: " + d->problem().toStdString());
+    engine->tracks[0].setMidiOutput({"dev", "Synth", 3});
+    engine->midiOutputs[0].setEnabled(true);
+    check(d->problem().isEmpty(), "with an open output there is no problem: " + d->problem().toStdString());
+    PianoRollPattern pattern;
+    check(pattern.add(60, 0, pattern.loopSteps, 0.8f) != 0, "a held note");
+    engine->pianoRollNotes[0].publish(pattern);
+    engine->patternMode.store(1); engine->playing.store(true);
+    renderMix(*engine, 2400);
+    int noteOns = 0; MidiOutputPipe::Event event;
+    while (engine->midiOutputs[0].popCompleted(event)) if (event.bytes[0] == 0x92 && event.bytes[1] == 60 && event.bytes[2] > 0) ++noteOns;
+    check(noteOns == 1, "the played note reaches the port exactly once: " + std::to_string(noteOns));
+    engine->midiOutputs[0].setEnabled(false);
+    check(d->problem().contains("MIDI port not available"), "a closed port is reported");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -802,6 +898,8 @@ int main() {
     instrumentReturnRules();
     instrumentLinesUpWithDirectTrack();
     instrumentSilencesTheInternalSynth();
+    instrumentPing();
+    playedNoteReachesThePortOnce();
     pingIgnoresAudioStillInFlight();
     analysisRendersWithoutMasterDevice();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
