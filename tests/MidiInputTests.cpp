@@ -205,6 +205,18 @@ static void noteTapTests() {   // a tap takes a mapped pad's notes before the no
     pipe.push(token, 0xb9, 36, 127); pipe.push(token, 0xe9, 0, 64);
     pipe.process(r, control, tap);
     require(taps == before + 3 && ccs == 2, "CCs and bends are not offered to the tap");
+    {   // a pad mapped while its note sounds: the next hit is taken, so the sounding note must be ended, not left to hang
+        MidiInputPipe held; const auto heldToken = held.beginSession();
+        Recorder hr; bool take = false;
+        const auto takeWhenMapped = [&](int, int, bool) noexcept { return take; };
+        held.push(heldToken, 0x99, 36, 100); held.process(hr, control, takeWhenMapped);
+        require(held.isNoteOn(36) && !hr.silent(), "an unmapped pad's note sounds");
+        take = true;
+        held.push(heldToken, 0x99, 36, 100); held.process(hr, control, takeWhenMapped);
+        require(hr.silent() && !held.isNoteOn(36), "a hit the tap takes ends the note that was sounding");
+        held.push(heldToken, 0x89, 36, 0); held.process(hr, control, takeWhenMapped);
+        require(hr.silent(), "and its release leaves nothing behind");
+    }
     std::array<bool, 4> kinds{};
     bool noteOn = true;
     const auto record = [&](int, int, bool on) noexcept { noteOn = on; return false; };

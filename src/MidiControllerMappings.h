@@ -54,7 +54,8 @@ public:
     // must not play. `code` is the control to deliver (a press of 127 on a note-on, 0 on its note-off) or -1 for none
     // (learning). A note-off is taken exactly when its note-on was, so no note is left held or cut short, even if the
     // mapping changed in between.
-    struct NoteOutcome { bool consumed{}; int code{-1}; };
+    // `releaseCode` is a control whose press is still held (its note was hit again after its mapping went): release it first.
+    struct NoteOutcome { bool consumed{}; int code{-1}; int releaseCode{-1}; };
     NoteOutcome processNote(int channel, int note, bool on) noexcept {
         if (channel < 0 || channel > 15 || note < 0 || note > 127) return {};
         const auto index = static_cast<std::size_t>(channel * 128 + note);
@@ -75,8 +76,9 @@ public:
             heldNotes[index] = deliver;
             return {true, code};
         }
+        const bool owed = heldNotes[index] == deliver;
         heldNotes[index] = 0;
-        return {};
+        return owed ? NoteOutcome{false, -1, code} : NoteOutcome{};
     }
     // Audio thread: the input was reset (device change, panic): the synth lets go of every note, so forget taken ones.
     void releaseHeldNotes() noexcept { heldNotes.fill(0); }

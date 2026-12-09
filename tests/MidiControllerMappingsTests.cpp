@@ -117,6 +117,16 @@ int main() {
         notes.publish({pad});
         require(!notes.processNote(9, 36, false).consumed, "and its release is not taken, so the note ends");
 
+        // A taken pad that is hit again after its mapping went: the owed release is reported, so the control is not left held.
+        notes.publish({pad});
+        notes.processNote(9, 36, true);
+        notes.publish({});
+        const auto again = notes.processNote(9, 36, true);
+        require(!again.consumed && again.code == -1 && again.releaseCode == pad.code(), "an unmapped hit of a pad still held as pressed owes its control a release");
+        require(!notes.processNote(9, 36, true).consumed && notes.processNote(9, 36, true).releaseCode == -1, "and only once");
+        notes.publish({pad});
+        notes.releaseHeldNotes();
+
         // Learn takes the next note-on, delivers nothing, and takes the release too.
         notes.beginLearn();
         const auto learned = notes.processNote(9, 41, true);

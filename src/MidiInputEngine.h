@@ -124,7 +124,11 @@ public:
                 else if ((e.status & 0xf0) == 0xd0)
                     control(e.status & 15, 129, e.a);   // MIDI-08: channel pressure, 0-127
                 const int type = e.status & 0xf0;
-                if ((type == 0x80 || type == 0x90) && noteTap(e.status & 15, e.a, type == 0x90 && e.b > 0)) continue;
+                const bool noteOn = type == 0x90 && e.b > 0;
+                if ((type == 0x80 || type == 0x90) && noteTap(e.status & 15, e.a, noteOn)) {
+                    if (noteOn) state.handle(0x80 | (e.status & 15), e.a, 0, send);   // it sounded before it was mapped: end it, no release will come
+                    continue;
+                }
                 state.handle(e.status, e.a, e.b, send);
             }
         }
