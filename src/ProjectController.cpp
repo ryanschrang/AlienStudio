@@ -353,7 +353,8 @@ std::vector<juce::File> ProjectController::projectTemplates() {
 juce::String ProjectController::sanitizeTemplateName(const juce::String& name) {
     juce::String filtered;
     const juce::String forbidden("<>:\"/\\|?*");
-    for (auto p = name.trim().getCharPointer(); !p.isEmpty();) {
+    const auto trimmed = name.trim();
+    for (auto p = trimmed.getCharPointer(); !p.isEmpty();) {
         const auto ch = p.getAndAdvance();
         if (ch < 32 || ch == 127 || forbidden.containsChar(ch)) continue;
         filtered << juce::String::charToString(ch);
@@ -362,14 +363,14 @@ juce::String ProjectController::sanitizeTemplateName(const juce::String& name) {
     if (filtered.length() > 80)
         filtered = filtered.substring(0, 80).trimCharactersAtEnd(". \t\r\n");
     if (filtered.isEmpty()) return {};
-    const auto upper = filtered.toUpperCase();
+    const auto baseUpper = filtered.upToFirstOccurrenceOf(".", false, false).trimCharactersAtEnd(" \t").toUpperCase();
     static constexpr const char* reserved[] = {
         "CON", "PRN", "AUX", "NUL",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
     for (const auto* r : reserved) {
-        if (upper == r) return {};
+        if (baseUpper == r) return {};
     }
     return filtered;
 }

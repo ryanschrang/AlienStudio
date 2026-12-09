@@ -420,8 +420,10 @@ static void recentProjectsAndTemplatesTests() {
 
     // 2. Template name sanitization
     require(PC::sanitizeTemplateName("  Club <134>: \"Mix\"/\\|?*  ") == "Club 134 Mix", "sanitizes forbidden filename chars");
-    require(PC::sanitizeTemplateName("..") == "" && PC::sanitizeTemplateName("CON") == "" && PC::sanitizeTemplateName("nul") == "",
+    require(PC::sanitizeTemplateName("..") == "" && PC::sanitizeTemplateName("CON") == ""
+            && PC::sanitizeTemplateName("nul") == "" && PC::sanitizeTemplateName("CON.v2") == "",
             "rejects empty, dots, and Windows reserved names");
+    require(PC::sanitizeTemplateName("Concert") == "Concert", "preserves valid names starting with reserved prefixes");
     require(PC::templateFileForName("CON") == juce::File{}, "templateFileForName returns empty on invalid names");
 
     // 3. Custom templates & Default template
