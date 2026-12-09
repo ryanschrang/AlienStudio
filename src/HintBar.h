@@ -8,6 +8,7 @@ namespace alien {
 
 class HintBar : public juce::Component {
 public:
+    static constexpr int height = 22;
     static constexpr const char* idleText = "Hover over a control for a hint.  Ctrl+K opens the command palette.";
 
     HintBar() { setOpaque(true); setInterceptsMouseClicks(false, false); }
