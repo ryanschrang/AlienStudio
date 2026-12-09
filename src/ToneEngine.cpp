@@ -348,6 +348,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         [this](int channel, int controller, int value) {
             if (channel < 0) {
                 controllerEvents.push({});   // a reset: held mapped buttons count as released
+                controllerMappings.releaseHeldNotes();
                 stopMidiDrums(); resetMidiControllers();
                 expressionNow.fill({}); expressionChanged = 0;   // MIDI-08 part 2
                 return;
@@ -358,6 +359,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 if (controllerMappings.processCC(channel, controller, value))   // P0 WS-3: a mapped control moved
                     controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value)});
             }
+        },
+        [this](int channel, int note, bool on) noexcept {   // P0 WS-3 part 5: a pad mapped to a target is taken, not played
+            const auto outcome = controllerMappings.processNote(channel, note, on);
+            if (outcome.code >= 0) controllerEvents.push({static_cast<std::int16_t>(outcome.code), static_cast<std::int16_t>(on ? 127 : 0)});
+            return outcome.consumed;
         });
     flushExpressionChanges();   // MIDI-08 part 2
     {   // MIDI-07 Note repeat: strike the held live notes on the grid lines this block covers.

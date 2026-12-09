@@ -30,11 +30,11 @@ public:
         return controller_map::validControl(channel, controller) && mapped[static_cast<std::size_t>(channel * 128 + controller)].load(std::memory_order_acquire);
     }
 
-    // The next CC that arrives is learned instead of played; the message thread takes it and binds it.
+    // The next CC or note-on that arrives is learned instead of played; the message thread takes it and binds it.
     void beginLearn() noexcept { learnedCode.store(-1, std::memory_order_release); learning.store(true, std::memory_order_release); }
     void cancelLearn() noexcept { learning.store(false, std::memory_order_release); }
     bool isLearning() const noexcept { return learning.load(std::memory_order_acquire); }
-    // The learned control (channel * 128 + CC), once, or -1.
+    // The learned control's code (controller_map::Mapping::code: a CC's or a note's), once, or -1.
     int takeLearned() noexcept { return learnedCode.exchange(-1, std::memory_order_acq_rel); }
 
     // Audio thread. True when the move should reach the message thread: the control is mapped and is not being
@@ -50,7 +50,40 @@ public:
         return mapped[static_cast<std::size_t>(channel * 128 + controller)].load(std::memory_order_acquire);
     }
 
+    // Audio thread: what to do with a note-on or note-off from the input pipe. `consumed` means the note is taken and
+    // must not play. `code` is the control to deliver (a press of 127 on a note-on, 0 on its note-off) or -1 for none
+    // (learning). A note-off is taken exactly when its note-on was, so no note is left held or cut short, even if the
+    // mapping changed in between.
+    struct NoteOutcome { bool consumed{}; int code{-1}; };
+    NoteOutcome processNote(int channel, int note, bool on) noexcept {
+        if (channel < 0 || channel > 15 || note < 0 || note > 127) return {};
+        const auto index = static_cast<std::size_t>(channel * 128 + note);
+        const int code = controller_map::noteCodeBase + channel * 128 + note;
+        if (!on) {
+            const auto taken = heldNotes[index];
+            heldNotes[index] = 0;
+            return taken == deliver ? NoteOutcome{true, code} : taken == silent ? NoteOutcome{true, -1} : NoteOutcome{};
+        }
+        bool expected = true;
+        if (learning.load(std::memory_order_acquire)
+            && learning.compare_exchange_strong(expected, false, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+            learnedCode.store(code, std::memory_order_release);
+            heldNotes[index] = silent;
+            return {true, -1};
+        }
+        if (mapped[static_cast<std::size_t>(code)].load(std::memory_order_acquire)) {
+            heldNotes[index] = deliver;
+            return {true, code};
+        }
+        heldNotes[index] = 0;
+        return {};
+    }
+    // Audio thread: the input was reset (device change, panic): the synth lets go of every note, so forget taken ones.
+    void releaseHeldNotes() noexcept { heldNotes.fill(0); }
+
 private:
+    static constexpr std::uint8_t deliver = 1, silent = 2;   // a taken note-on: with its control delivered, or only taken (learn)
+    std::array<std::uint8_t, 16 * 128> heldNotes{};
     std::array<std::atomic<bool>, controller_map::codeCount> mapped{};
     std::atomic<bool> learning{false};
     std::atomic<int> learnedCode{-1};

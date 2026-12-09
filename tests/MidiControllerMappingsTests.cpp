@@ -93,5 +93,45 @@ int main() {
             "binding a note keeps the CC of the same number");
     require(std::string(cm::sourceName(cm::Source::cc)) == "cc" && std::string(cm::sourceName(cm::Source::note)) == "note"
             && cm::sourceNamed(std::string("note")) == cm::Source::note && !cm::sourceNamed(std::string("knob")), "sources have names");
+    // The audio thread's note tap: a mapped pad's notes are taken and delivered as a press and a release.
+    {
+        MidiControllerMappings notes;
+        notes.publish({pad});
+        require(!notes.processNote(9, 40, true).consumed && !notes.processNote(9, 40, false).consumed, "an unmapped note is left to play");
+        const auto press = notes.processNote(9, 36, true);
+        require(press.consumed && press.code == pad.code(), "a mapped note is taken and delivered by its code");
+        const auto release = notes.processNote(9, 36, false);
+        require(release.consumed && release.code == pad.code(), "and so is its release");
+        require(!notes.processNote(9, 36, false).consumed, "a release with no taken press is left alone");
+        require(!notes.processNote(8, 36, true).consumed && !notes.processNote(16, 36, true).consumed && !notes.processNote(9, 128, true).consumed
+                && !notes.processNote(9, -1, true).consumed, "another channel and out-of-range notes are left alone");
+        require(!notes.processCC(9, 36, 127), "the CC of the same number is a separate, unmapped control");
+
+        // A mapping removed between a press and its release: the release is still taken and delivered.
+        notes.processNote(9, 36, true);
+        notes.publish({});
+        const auto late = notes.processNote(9, 36, false);
+        require(late.consumed && late.code == pad.code(), "a release whose mapping was removed is still taken, so nothing is left held");
+        // A mapping added between a note-on that sounded and its note-off: the release must reach the synth.
+        require(!notes.processNote(9, 36, true).consumed, "an unmapped press plays");
+        notes.publish({pad});
+        require(!notes.processNote(9, 36, false).consumed, "and its release is not taken, so the note ends");
+
+        // Learn takes the next note-on, delivers nothing, and takes the release too.
+        notes.beginLearn();
+        const auto learned = notes.processNote(9, 41, true);
+        require(learned.consumed && learned.code == -1 && !notes.isLearning() && notes.takeLearned() == cm::noteCodeBase + 9 * 128 + 41,
+                "learning takes a pad's note-on as a note control, without playing or delivering it");
+        const auto learnedOff = notes.processNote(9, 41, false);
+        require(learnedOff.consumed && learnedOff.code == -1, "and takes its release");
+        notes.beginLearn();
+        require(!notes.processNote(9, 41, false).consumed && notes.isLearning(), "a note-off does not end learning");
+        notes.cancelLearn();
+
+        // A reset forgets held pads: the synth is reset with them.
+        notes.processNote(9, 36, true);
+        notes.releaseHeldNotes();
+        require(!notes.processNote(9, 36, false).consumed, "after a reset a held pad's release is no longer taken");
+    }
     std::cout << "MIDI controller mapping (learn, publish, queue, conversions, table rules) passed\n";
 }
