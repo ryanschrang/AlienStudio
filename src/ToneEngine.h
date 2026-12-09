@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <ableton/Link.hpp>
 
 // Fixed-capacity array stored on the heap. Allocated once at construction, so
 // large per-track buffers do not bloat the engine object (or a test's stack)
@@ -253,6 +254,8 @@ public:
     alien::MidiInputPipe midi;
     std::array<alien::MidiOutputPipe, sessionTracks> midiOutputs;
     alien::ExternalSyncMailbox<> externalSync;
+    std::atomic<alien::SyncSource> syncSource{alien::SyncSource::internal};
+    std::unique_ptr<ableton::Link> linkSession{std::make_unique<ableton::Link>(120.0)};
     alien::MidiClockOutputScheduler midiClockOutput;
     alien::MidiControllerMappings controllerMappings;
     alien::MidiControllerEventQueue controllerEvents;
@@ -563,9 +566,15 @@ private:
     double rateForTempo(double tempo) const noexcept {
         return sampleRate > 0.0 ? tempo * static_cast<double>(alien::timeline::ticksPerBeat) / (sampleRate * 60.0) : 0.0;
     }
-    double songRate(double tick) const noexcept { return rateForTempo(songTempo().tempoAt(tick)); }
+    double songRate(double tick) const noexcept {
+        return rateForTempo(syncSource.load(std::memory_order_relaxed) == alien::SyncSource::internal
+            ? songTempo().tempoAt(tick) : static_cast<double>(bpm.load()));
+    }
     // The tempo the click and count-in run at: the song's where the playhead is in the Song view, else the project's.
-    double clockTempo(int mode) const noexcept { return mode == 2 ? songTempo().tempoAt(timelineTick) : static_cast<double>(bpm.load()); }
+    double clockTempo(int mode) const noexcept {
+        return mode == 2 && syncSource.load(std::memory_order_relaxed) == alien::SyncSource::internal
+            ? songTempo().tempoAt(timelineTick) : static_cast<double>(bpm.load());
+    }
     void setTimelineTick(double tick) noexcept;
     void stopMidiDrums() noexcept;
     // --- Recording --------------------------------------------------------------
@@ -587,6 +596,7 @@ private:
     void beginRecording() noexcept;
     void handleRecording() noexcept;
     void consumeExternalSync() noexcept;
+    void followLinkSession() noexcept;
     // Loop recording (T2-05): once the clip is looping, note the first pass that starts at its loop's start (the one
     // now, if the clip has only just begun), and end the take when `passes` passes have played.
     void loopRecordingPass() noexcept;

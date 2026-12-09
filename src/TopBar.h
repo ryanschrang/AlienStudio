@@ -62,6 +62,13 @@ public:
                             "Off: Play plays the pattern or clips of the view you are in.");
         songMode.setColour(juce::TextButton::buttonOnColourId, col::accent.withAlpha(0.35f));
         songMode.onClick = [this] { if (onSongModeToggled) onSongModeToggled(songMode.getToggleState()); };
+        addAndMakeVisible(syncSource);
+        syncSource.addItem("Sync: Internal", 1);
+        syncSource.addItem("Sync: MIDI Clock", 2);
+        syncSource.addItem("Sync: Ableton Link", 3);
+        syncSource.setSelectedId(1, juce::dontSendNotification);
+        syncSource.setTooltip("Choose the external transport clock source");
+        syncSource.onChange = [this] { if (onSyncSourceChanged) onSyncSourceChanged(syncSource.getSelectedId() - 1); };
         addAndMakeVisible(play);
         play.setButtonText("Play");
         play.setIconOnly(true);
@@ -192,6 +199,7 @@ public:
     std::function<void()> onPlayToggled, onTempoCommitted, onNew, onOpen, onSave, onSavePortable, onUndo, onRedo;
     std::function<void(bool)> onSongModeToggled;   // the "Song mode" switch was clicked (true: on)
     std::function<void(int)> onTempoChanged;
+    std::function<void(int)> onSyncSourceChanged; // 0 internal, 1 MIDI Clock, 2 Ableton Link
 
     void setActiveView(int index) {
         const bool inSwitch = std::find(viewTabs.begin(), viewTabs.end(), index) != viewTabs.end();
@@ -200,6 +208,7 @@ public:
             viewButtons[i].setToggleState(viewTabs[i] == index, juce::dontSendNotification);
     }
     void setSongMode(bool on) { songMode.setToggleState(on, juce::dontSendNotification); }
+    void setSyncSource(int source) { syncSource.setSelectedId(source + 1, juce::dontSendNotification); }
     bool isSongMode() const { return songMode.getToggleState(); }
 
     void setPlaying(bool playing) {
@@ -257,6 +266,7 @@ public:
     void resized() override {
         extraViews.setBounds(12, 62, 155, 24);
         songMode.setBounds(175, 62, 104, 24);
+        syncSource.setBounds(288, 62, 150, 24);
         auto top = getLocalBounds().withHeight(58).reduced(12, 0);
         // Six view buttons plus the full-size file buttons need about 1440 pixels before the clock is still whole.
         const bool compact = getWidth() < 1440;
@@ -499,6 +509,7 @@ private:
     static constexpr std::array<int, viewCount> viewTabs{0, 1, 2, 5, 3, rackTabIndex};
     std::array<ui::GlyphButton, viewCount> viewButtons;
     ui::GlyphButton songMode;
+    juce::ComboBox syncSource;
     ui::GlyphButton play, record, metronome, recordOptions, newButton, openButton, saveButton, portableButton, undoButton, redoButton;
     RecordSettings recordSettings;
     int playInKey{}, noteRepeat{};

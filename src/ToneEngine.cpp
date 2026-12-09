@@ -120,6 +120,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const auto midiBlockStart = juce::Time::getMillisecondCounterHiRes();
     for (auto& output : midiOutputs) output.beginBlock(sampleRate, midiBlockStart);
     consumeExternalSync();
+    followLinkSession();
     captureBlockStart = captureClock;   // live notes that arrive in this block are stamped with its start
     if (sampleRate > 0.0 && samples > 0) captureClock += samples / sampleRate;
     captureClockNow.store(captureClock, std::memory_order_relaxed);
@@ -141,7 +142,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     referencePlayer.begin(referenceMailbox.current(), playNow, modeNow == 2 ? songTempo().secondsBetween(0.0, timelineTick) : -1.0, sampleRate);
     if (modeNow == 2) {
         const auto bar = song->timeline.meterMap().barAt(timelineTick);
-        plugins->begin(samples, songTempo().tempoAt(timelineTick), playNow, timelineTick / alien::timeline::ticksPerBeat,
+        plugins->begin(samples, clockTempo(2), playNow, timelineTick / alien::timeline::ticksPerBeat,
                        songTempo().secondsBetween(0.0, timelineTick), bar.meter.numerator, bar.meter.denominator,
                        static_cast<double>(bar.start) / alien::timeline::ticksPerBeat);
     }
@@ -394,7 +395,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 synchronizedSceneTracksQueued |= std::uint64_t{1} << track;
         }
         if (modeNow == 2)
-            rolls[track].setTiming(sampleRate, songTempo().tempoAt(timelineTick));   // the timeline starts and stops each clip itself
+            rolls[track].setTiming(sampleRate, clockTempo(2));   // the timeline starts and stops each clip itself
         else
             rolls[track].beginBlock(pianoRollNotes.ready(track), playNow && modeNow == 1, sampleRate, bpm.load(),
                 PatternSend{this, track});
@@ -805,7 +806,7 @@ void ToneEngine::renderRack(int samples, bool running, bool timelineRunning, boo
         left[b] = buses.left[b].data(); right[b] = buses.right[b].data();
     }
     if (timelineRunning)
-        rackPlayer.processTimeline(*rackSnapshot, rackSamples, true, rackHits.raw(), rackHitCount, songTempo().tempoAt(timelineTick), static_cast<int>(tracksInUse),
+        rackPlayer.processTimeline(*rackSnapshot, rackSamples, true, rackHits.raw(), rackHitCount, clockTempo(2), static_cast<int>(tracksInUse),
                                    samples, left.data(), right.data());
     else
         rackPlayer.processLaunched(*rackSnapshot, rackSamples, running, bpm.load(), static_cast<int>(tracksInUse), samples, left.data(), right.data(),
@@ -1601,6 +1602,19 @@ void ToneEngine::consumeExternalSync() noexcept {
             break;
         }
     }
+}
+
+void ToneEngine::followLinkSession() noexcept {
+    if (syncSource.load(std::memory_order_relaxed) != alien::SyncSource::abletonLink || !linkSession->isEnabled()) return;
+    const auto now = linkSession->clock().micros();
+    const auto state = linkSession->captureAudioSessionState();
+    bpm.store(std::clamp(state.tempo(), 30.0, 300.0), std::memory_order_relaxed);
+    const double beat = std::max(0.0, state.beatAtTime(now, 4.0));
+    if (patternMode.load(std::memory_order_relaxed) == 2)
+        timelineSeek.store(static_cast<std::int64_t>(std::llround(beat * alien::timeline::ticksPerBeat)), std::memory_order_relaxed);
+    else
+        transportBeat = beat;
+    playing.store(state.isPlaying(), std::memory_order_relaxed);
 }
 
 void ToneEngine::handleRecording() noexcept {

@@ -20,3 +20,10 @@ the full license texts are in `content/Starter Pack/LICENSES`.
 
 Alien Studio is built with JUCE 8 (<https://juce.com>), used under the terms of its
 license. Check the JUCE license that applies before distributing a build.
+
+## Ableton Link
+
+Ableton Link 4.1.1 is fetched at configure time for network tempo, beat-phase and
+transport synchronization (<https://github.com/Ableton/link>). Link is licensed
+under GNU GPL version 2 or later. Its bundled standalone Asio submodule is
+licensed separately; see the fetched source tree for its license terms.

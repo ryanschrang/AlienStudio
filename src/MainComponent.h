@@ -646,6 +646,17 @@ private:
     void wireTopBar() {
         topBar.onViewSelected = [this](int index) { showView(index); };
         topBar.onPlayToggled = [this] { togglePlay(); };
+        topBar.onSyncSourceChanged = [this](int source) {
+            source = juce::jlimit(0, 2, source);
+            engine.externalSync.advanceGeneration();
+            engine.syncSource.store(static_cast<alien::SyncSource>(source), std::memory_order_release);
+            midiClockSync.reset();
+            engine.linkSession->enable(source == 2);
+            engine.linkSession->enableStartStopSync(source == 2);
+            if (source == 2) statusBar.setProjectStatus("Ableton Link sync enabled. Waiting for a Link peer.", {});
+            else if (source == 1) statusBar.setProjectStatus("MIDI Clock sync enabled. Waiting for MIDI clock input.", {});
+            else statusBar.setProjectStatus("External sync is off.", {});
+        };
         controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
         controllerDispatcher.stopAll = [this] { sessionView.handleControllerAction(-1); };
         controllerDispatcher.isPlaying = [this] { return engine.playing.load(); };
@@ -1568,6 +1579,16 @@ private:
     }
 
     void timerCallback() override {
+        if (engine.syncSource.load(std::memory_order_acquire) == alien::SyncSource::midiClock) {
+            alien::MidiInputPipe::SystemEvent event{};
+            const auto generation = engine.externalSync.generation();
+            for (int i = 0; i < 128 && engine.midi.popSystem(event); ++i)
+                if (event.size == 1) midiClockSync.process(event.bytes[0], event.timestampMs, generation,
+                    [this](const alien::SyncCommand& command) { engine.externalSync.publish(command); });
+        } else {
+            alien::MidiInputPipe::SystemEvent discarded{};
+            for (int i = 0; i < 128 && engine.midi.popSystem(discarded); ++i) {}
+        }
         if (!projectBusy) { controller.runFollowActions(); controller.runClipFollowActions(); }   // T2-05: scene and clip follow actions
         // T2-05: Record to Song notes what each track plays; a stop after playing ends the recording.
         if (controller.performanceRecording()) {
@@ -3119,6 +3140,7 @@ private:
     alien::ui::StudioLookAndFeel studioLookAndFeel;
     juce::TooltipWindow tooltipWindow{this, 650};
     ToneEngine engine;
+    alien::MidiClockSync midiClockSync;
     alien::capture::CaptureHistory captureHistory;   // notes played live, for Edit > Capture MIDI (MIDI-04)
     juce::AudioDeviceManager audio;
     juce::MidiKeyboardState keyboardState;
