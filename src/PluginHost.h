@@ -16,8 +16,12 @@ namespace alien {
 // Stock effects are recreated from their identifier, with no plugin scan or file.
 inline std::unique_ptr<juce::AudioProcessor> instantiateStock(
     const juce::PluginDescription& description, const PluginState& state, bool instrument, juce::String& error) {
-    if (instrument) { error="Stock effects go in FX slots, not the instrument slot"; return {}; }
-    auto effect = stock::create(description.fileOrIdentifier);
+    if (instrument != description.isInstrument) {
+        error = instrument ? "Stock effects go in FX slots, not the instrument slot"
+                           : description.name + " goes in a track's instrument slot, not an FX slot";
+        return {};
+    }
+    auto effect = instrument ? stock::createInstrument(description.fileOrIdentifier) : stock::create(description.fileOrIdentifier);
     if (!effect) { error="Unknown stock effect \""+description.fileOrIdentifier+"\" (saved by a newer Alien Studio?)"; return {}; }
     if (state.stateBase64.isNotEmpty()) {
         juce::MemoryBlock bytes;
@@ -569,9 +573,10 @@ public:
         // Hardware devices: take up a finished latency ping or a changed offset before the lines are sized.
         const auto collect = [](PluginRuntime::Slot& slot) {
             if (!slot.processor || slot.faulted.get()) return;
-            if (auto* device = dynamic_cast<stock::ExternalEffect*>(slot.processor.get())) device->collectPing();
+            if (auto* device = dynamic_cast<stock::ExternalLink*>(slot.processor.get())) device->collectPing();
         };
         for (auto& rack : runtime.racks) {
+            collect(rack.instrument);
             for (auto& slot : rack.effects) collect(slot);
             for (auto& layer : rack.layerEffects) for (auto& slot : layer) collect(slot);
         }
@@ -839,6 +844,15 @@ private:
         slot.description=state.descriptionXml;
         slot.instanceId=state.instanceId;
         juce::String error; fault::Fault fault;
+        if (PluginRuntime::isLayerSlot(index))
+            if (auto xml=juce::parseXML(state.descriptionXml); xml) {
+                juce::PluginDescription description;
+                if (description.loadFromXml(*xml) && stock::isStockInstrument(description)) {
+                    errors+=description.name+" goes in the track's instrument slot, not an instrument layer"+juce::String("\n");
+                    loadProblems[{rack,index}]="not allowed in a layer";
+                    return;
+                }
+            }
         if (preflight) {
             juce::PluginDescription description;
             if (auto xml=juce::parseXML(state.descriptionXml); xml && description.loadFromXml(*xml) && description.pluginFormatName=="VST3") {

@@ -15,6 +15,7 @@ public:
     // Choice ids, as the Plugins panel's add path reads them: a stock effect is stockBase + its catalog
     // index; a scanned plugin is its index in the known plugin list + 1. 0 is no choice.
     static constexpr int stockBase = 1000;
+    static constexpr int stockInstrumentBase = 1100;   // + the stock instrument catalog index
     enum class Kind { all, instruments, effects };
     struct Entry {
         int choice{};
@@ -31,6 +32,8 @@ public:
         std::vector<Entry> rows;
         for (std::size_t i = 0; i < stock::catalog.size(); ++i)
             rows.push_back({stockBase + static_cast<int>(i), stock::catalog[i].name, "Alien Studio", "Stock FX", "Built in", false, true, false});
+        for (std::size_t i = 0; i < stock::instrumentCatalog.size(); ++i)
+            rows.push_back({stockInstrumentBase + static_cast<int>(i), stock::instrumentCatalog[i].name, "Alien Studio", "Stock instrument", "Built in", true, true, false});
         const auto types = list.getTypes();
         std::vector<Entry> scanned;
         for (int i = 0; i < types.size(); ++i) {

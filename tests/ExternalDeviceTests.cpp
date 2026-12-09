@@ -603,6 +603,43 @@ static void analysisRendersWithoutMasterDevice() {
     file.deleteFile();
 }
 
+static PluginState instrumentState(bool bypass = false) {
+    return PluginState{stock::describeInstrument(stock::instrumentCatalog[0]).createXml()->toString(), {}, bypass};
+}
+
+static void stockInstrumentSlots() {
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        std::vector<PluginRackState> racks(2); PluginRackState master;
+        racks[0].instrument = instrumentState();
+        check(host.restore(racks, master, 48000).isEmpty(), "the External Instrument restores in the instrument slot");
+        check(dynamic_cast<stock::ExternalInstrument*>(runtime->racks[0].instrument.processor.get()) != nullptr,
+              "and is an External Instrument");
+        check(runtime->hasInstrument(0), "so the track counts as having an instrument");
+    }
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        std::vector<PluginRackState> racks(2); PluginRackState master;
+        racks[0].effects = {instrumentState()};
+        const auto errors = host.restore(racks, master, 48000);
+        check(errors.isNotEmpty() && runtime->racks[0].effects[0].processor == nullptr, "an FX slot refuses it: " + errors.toStdString());
+    }
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        std::vector<PluginRackState> racks(2); PluginRackState master;
+        InstrumentLayer layer; layer.instrument = instrumentState();
+        racks[0].layers = {layer};
+        const auto errors = host.restore(racks, master, 48000);
+        check(errors.contains("layer") && runtime->racks[0].layers[0].processor == nullptr, "a layer refuses it: " + errors.toStdString());
+    }
+    {
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+        std::vector<PluginRackState> racks(2); PluginRackState master;
+        racks[0].instrument = externalState();   // a stock effect in the instrument slot stays refused
+        check(host.restore(racks, master, 48000).isNotEmpty(), "an effect is still refused in the instrument slot");
+    }
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -629,6 +666,7 @@ int main() {
     editorPingDisabledWithoutPorts();
     editorShowsMeasuredLatency();
     deviceSettingsRoundTrip();
+    stockInstrumentSlots();
     pingIgnoresAudioStillInFlight();
     analysisRendersWithoutMasterDevice();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
