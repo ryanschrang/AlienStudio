@@ -8,6 +8,9 @@ namespace external {
 inline constexpr const char *sendGain = "sendGain", *returnGain = "returnGain", *mix = "mix", *offset = "offset";
 }
 
+// Where a latency ping has got to.
+enum class PingState { idle, listening, measuring, done, noSignal, tooNoisy };
+
 class ExternalEffect final : public Effect, public HardwareDevice {
 public:
     struct Port { int first{-1}; bool stereo{true}; };   // channel index; first < 0: none
@@ -22,6 +25,10 @@ public:
         rate = sampleRate;
         for (auto& line : dryLine) line.assign(static_cast<std::size_t>(PluginRuntime::maxDelay) + 1, 0.0f);
         write = 0;
+        // A ping cannot span a device restart.
+        const auto phase = pingPhase.load();
+        if (pingRequested.exchange(false) || phase == PingState::listening || phase == PingState::measuring)
+            pingPhase = PingState::noSignal;
         prepared = true;
         refreshLatency();
     }
@@ -35,7 +42,10 @@ public:
         float* right = buffer.getWritePointer(1);
         sanitise(left, right, count);
         const auto* io = hardware.load(std::memory_order_relaxed);
-        send(io, left, right, count);
+        if (pingRequested.exchange(false)) { pingPhase = PingState::listening; pingCount = 0; pingNoise = 0.0f; }
+        const auto phase = pingPhase.load(std::memory_order_relaxed);
+        const bool pinging = phase == PingState::listening || phase == PingState::measuring;
+        if (!pinging) send(io, left, right, count);   // a ping sends its click and nothing else
 
         const float* in[2]{};
         const auto from = returnPort();
@@ -51,12 +61,13 @@ public:
         float* sides[2]{left, right};
         for (int i = 0; i < count; ++i) {
             const auto read = (write + size - delaySamples) % size;
+            if (pinging) pingSample(io, in, i);
             for (int c = 0; c < 2; ++c) {
                 auto& line = dryLine[static_cast<std::size_t>(c)];
                 line[write] = sides[c][i];
                 float returned = in[c] != nullptr ? in[c][i] * gain : 0.0f;
                 if (!dsp::finite(returned)) returned = 0.0f;
-                sides[c][i] = line[read] * (1.0f - wet) + returned * wet;
+                sides[c][i] = pinging ? 0.0f : line[read] * (1.0f - wet) + returned * wet;
             }
             write = (write + 1) % size;
         }
@@ -96,6 +107,31 @@ public:
         setLatencySamples(next);
         return true;
     }
+    // Message thread: asks the audio thread to send a click and time its return.
+    void startPing() noexcept { pingRequested = true; }
+    PingState pingState() const noexcept { return pingRequested.load() ? PingState::listening : pingPhase.load(); }
+    // Message thread (the host's poll): applies a finished ping and a changed offset. True when the latency changed.
+    bool collectPing() {
+        const int before = getLatencySamples();
+        if (pingReady.exchange(false)) setMeasured(pingResult.load(), pingRate.load(), pingBlock.load());
+        else refreshLatency();
+        return getLatencySamples() != before;
+    }
+    // The one line the device shows: what is wrong, what the ping is doing, or the latency.
+    juce::String status() const {
+        if (const auto wrong = problem(); wrong.isNotEmpty()) return wrong;
+        switch (pingState()) {
+        case PingState::listening:
+        case PingState::measuring: return "Measuring...";
+        case PingState::noSignal: return "No signal came back";
+        case PingState::tooNoisy: return "Too much noise on the return";
+        case PingState::idle:
+        case PingState::done: break;
+        }
+        if (measurementStale()) return "Measured at a different setting, ping again";
+        const int samples = getLatencySamples();
+        return "Latency: " + juce::String(samples) + " samples (" + juce::String(samples * 1000.0 / currentSampleRate(), 1) + " ms)";
+    }
     // What stops the chosen channels from working, as text for the user; empty when nothing does.
     juce::String problem() const {
         const auto* io = hardware.load();
@@ -119,6 +155,41 @@ public:
     }
 
 private:
+    static constexpr int listenSamples = 4096;
+    static constexpr float clickLevel = 0.25f;   // -12 dBFS
+    // One sample of a ping, on the audio thread: listen for the return's noise, send one click, count until it is back.
+    void pingSample(const HardwareIO* io, const float* const (&in)[2], int i) noexcept {
+        float level = 0.0f;
+        for (const float* channel : in) {
+            if (channel == nullptr) continue;
+            const float v = std::abs(channel[i]);
+            level = std::max(level, dsp::finite(v) ? v : 1.0f);
+        }
+        const auto phase = pingPhase.load(std::memory_order_relaxed);
+        if (phase == PingState::listening) {
+            pingNoise = std::max(pingNoise, level);
+            if (++pingCount < listenSamples) return;
+            pingThreshold = std::max(0.02f, 4.0f * pingNoise);
+            pingCount = 0;
+            pingPhase = pingNoise > 0.1f ? PingState::tooNoisy : PingState::measuring;
+            return;
+        }
+        if (phase != PingState::measuring) return;
+        if (pingCount == 0 && io != nullptr) {
+            const auto to = sendPort();
+            for (int c = to.first; to.first >= 0 && c < to.first + (to.stereo ? 2 : 1); ++c)
+                if (float* out = io->send(c)) out[i] = std::clamp(out[i] + clickLevel, -1.0f, 1.0f);
+        }
+        if (level > pingThreshold) {
+            pingResult = pingCount;
+            pingRate = currentSampleRate();
+            pingBlock = io != nullptr ? io->deviceBlock : 0;
+            pingReady = true;
+            pingPhase = PingState::done;
+        } else if (++pingCount >= static_cast<int>(2.0 * currentSampleRate())) {
+            pingPhase = PingState::noSignal;
+        }
+    }
     static int missingChannel(Port p, int available) noexcept {
         if (p.first < 0) return -1;
         if (p.first >= available) return p.first;
@@ -177,6 +248,12 @@ private:
     std::atomic<bool> sendStereo{true}, returnStereo{true};
     std::atomic<double> measuredRate{0.0};
     std::array<std::vector<float>, 2> dryLine;
+    std::atomic<bool> pingRequested{false}, pingReady{false};
+    std::atomic<PingState> pingPhase{PingState::idle};
+    std::atomic<int> pingResult{0}, pingBlock{0};
+    std::atomic<double> pingRate{0.0};
+    int pingCount{};                           // audio thread
+    float pingNoise{}, pingThreshold{};        // audio thread
     std::size_t write{};
 };
 

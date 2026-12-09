@@ -46,6 +46,7 @@ ToneEngine::ToneEngine() {
 }
 
 void ToneEngine::audioDeviceAboutToStart(juce::AudioIODevice* device) {
+    plugins->hardware.deviceBlock = std::max(0, device->getCurrentBufferSizeSamples());
     prepare(device->getCurrentSampleRate());
     deviceLatencySamples.store(std::max(0, device->getOutputLatencyInSamples()));
     deviceInputLatencySamples.store(std::max(0, device->getInputLatencyInSamples()));
@@ -99,7 +100,7 @@ void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, in
     if (auto* take = capture.load(std::memory_order_acquire)) take->append(inputs,inputChannels,samples);
     deviceInputs = inputs; deviceInputCount = inputs != nullptr ? std::max(0, inputChannels) : 0;
     auto& hardware = plugins->hardware;
-    hardware.inputs = inputs; hardware.outputs = outputs; hardware.deviceBlock = samples;
+    hardware.inputs = inputs; hardware.outputs = outputs;
     hardware.inputCount.store(deviceInputCount, std::memory_order_relaxed);
     hardware.outputCount.store(outputs != nullptr ? std::max(0, channels) : 0, std::memory_order_relaxed);
     for (int offset = 0; offset < samples;) {

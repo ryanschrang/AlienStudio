@@ -4,10 +4,21 @@
 #include "ToneEngine.h"
 #include <array>
 #include <cstdio>
+#include <cstdlib>
+#include <new>
 #include <limits>
 #include <memory>
 #include <string>
 #include <vector>
+
+// Count heap allocations made on the calling thread so the audio path can be proven allocation-free.
+static thread_local std::size_t allocations{};
+void* operator new(std::size_t n) { ++allocations; if (auto* p = std::malloc(n ? n : 1)) return p; throw std::bad_alloc(); }
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
 using namespace alien;
 
@@ -234,6 +245,130 @@ static void stateRoundTrip() {
     check(copy->measuredSamples() == 1400, "the measurement follows the sample rate");
 }
 
+// Runs silence through a pinging effect until it finishes; returns the loudest sample it put out.
+static double runPing(Loopback& loop, stock::ExternalEffect& e) {
+    double heard = 0;
+    for (int block = 0; block < 600; ++block) {
+        std::vector<float> l(Loopback::block, 0.5f), r(Loopback::block, 0.5f);
+        process(loop, {&e}, l, r);
+        const auto state = e.pingState();
+        if (state != stock::PingState::listening && state != stock::PingState::measuring) break;
+        heard = std::max({heard, loudest(l), loudest(r)});
+    }
+    return heard;
+}
+
+static void pingFindsKnownDelay() {
+    for (const int delay : {513, 1000, 4097}) {
+        Loopback loop(delay); auto e = external(loop);
+        e->startPing();
+        check(e->pingState() == stock::PingState::listening && e->status() == "Measuring...", "a started ping says it is measuring");
+        check(runPing(loop, *e) == 0.0, "the device is silent while it pings");
+        check(e->pingState() == stock::PingState::done, "the click came back");
+        check(e->collectPing(), "collecting the result changes the latency");
+        check(e->measuredSamples() == delay && e->getLatencySamples() == delay, "the round trip is exact: " + std::to_string(delay));
+        check(e->status() == "Latency: " + juce::String(delay) + " samples (" + juce::String(delay / 48.0, 1) + " ms)", "and is shown");
+        loop.io.deviceBlock = 256;
+        check(e->status() == "Measured at a different setting, ping again", "a new device buffer makes it stale");
+    }
+    Loopback loop(1000); auto e = external(loop);
+    loop.hum = 0.004f;
+    e->startPing(); runPing(loop, *e); e->collectPing();
+    check(e->measuredSamples() == 1000, "a little hum does not disturb the measurement");
+}
+
+static void pingTimesOutOnSilence() {
+    Loopback loop(1000); auto e = external(loop, 2, 2);   // inputs 3-4 hear nothing
+    e->setMeasured(700, 48000, Loopback::block);
+    e->startPing(); runPing(loop, *e); e->collectPing();
+    check(e->pingState() == stock::PingState::noSignal && e->status() == "No signal came back", "silence times out");
+    check(e->measuredSamples() == 700, "the old measurement is kept");
+}
+
+static void pingRefusesNoise() {
+    for (const float noise : {0.3f, std::numeric_limits<float>::infinity()}) {
+        Loopback loop(1000); auto e = external(loop);
+        e->setMeasured(700, 48000, Loopback::block);
+        loop.hum = noise;
+        e->startPing(); runPing(loop, *e); e->collectPing();
+        check(e->pingState() == stock::PingState::tooNoisy && e->status() == "Too much noise on the return", "noise is refused");
+        check(e->measuredSamples() == 700, "the old measurement survives the noise");
+    }
+}
+
+static void restartEndsPing() {
+    Loopback loop(4097); auto e = external(loop);
+    e->setMeasured(700, 48000, Loopback::block);
+    for (const int blocksFirst : {0, 1, 9}) {
+        e->startPing();
+        for (int b = 0; b < blocksFirst; ++b) { std::vector<float> l(512, 0.0f), r(512, 0.0f); process(loop, {e.get()}, l, r); }
+        e->prepareToPlay(48000, Loopback::block);
+        check(e->pingState() == stock::PingState::noSignal, "a device restart ends the ping");
+        e->collectPing();
+        check(e->measuredSamples() == 700, "the old measurement survives a restart");
+    }
+}
+
+static void pingAllocatesNothing() {
+    Loopback loop(1000); auto e = external(loop);
+    juce::AudioBuffer<float> buffer(2, Loopback::block);
+    juce::MidiBuffer midi;
+    e->startPing();
+    std::size_t made = 0;
+    for (int block = 0; block < 20; ++block) {
+        buffer.clear();
+        loop.begin(Loopback::block);
+        const auto before = allocations;
+        e->processBlock(buffer, midi);
+        made += allocations - before;
+        loop.end(Loopback::block);
+    }
+    check(made == 0 && e->pingState() == stock::PingState::done, "pinging allocates nothing on the audio thread");
+}
+
+static void alignmentAfterPing() {
+    Loopback loop(1000);
+    auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000); PluginHost host(*runtime);
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    PluginState state{stock::describe(stock::catalog[18]).createXml()->toString(), {}, false};
+    racks[0].effects = {state};
+    check(host.restore(racks, master, 48000).isEmpty(), "the device restores in a rack");
+    auto* e = dynamic_cast<stock::ExternalEffect*>(runtime->racks[0].effects[0].processor.get());
+    check(e != nullptr, "and is an External Audio Effect");
+    if (e == nullptr) return;
+    e->setSendPort({2, true}); e->setReturnPort({0, true});
+    auto& hardware = runtime->hardware;
+    hardware.inputs = loop.ins; hardware.outputs = loop.outs;
+    hardware.inputCount = Loopback::channels; hardware.outputCount = Loopback::channels; hardware.deviceBlock = Loopback::block;
+    std::array<std::vector<float>, 2> heard;
+    const auto block = [&](bool click) {
+        loop.begin(Loopback::block);
+        hardware.newBlock();
+        runtime->begin(Loopback::block, 120, true, 0);
+        for (int t = 0; t < 2; ++t) {
+            runtime->tracks[static_cast<std::size_t>(t)].clear();
+            if (click) for (int c = 0; c < 2; ++c) runtime->tracks[static_cast<std::size_t>(t)].setSample(c, 0, 0.5f);
+        }
+        runtime->effectsAndAlign(Loopback::block);
+        for (int t = 0; t < 2; ++t) for (int i = 0; i < Loopback::block; ++i)
+            heard[static_cast<std::size_t>(t)].push_back(runtime->tracks[static_cast<std::size_t>(t)].getSample(0, i));
+        loop.end(Loopback::block);
+    };
+    e->startPing();
+    for (int b = 0; b < 20; ++b) block(false);
+    host.poll();
+    check(e->getLatencySamples() == 1000, "the host's poll applies the measurement");
+    for (int b = 0; b < 4; ++b) block(false);
+    for (auto& h : heard) h.clear();
+    block(true);
+    for (int b = 0; b < 5; ++b) block(false);
+    for (std::size_t t = 0; t < 2; ++t) {
+        bool aligned = true;
+        for (std::size_t i = 0; i < heard[t].size(); ++i) aligned = aligned && std::abs(heard[t][i] - (i == 1000 ? 0.5f : 0.0f)) < 1.0e-6f;
+        check(aligned, "track " + std::to_string(t + 1) + " lines up with the hardware return");
+    }
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -246,6 +381,12 @@ int main() {
     hostileAudioStaysFinite();
     sharedSendSumsAndIsReported();
     stateRoundTrip();
+    pingFindsKnownDelay();
+    pingTimesOutOnSilence();
+    pingRefusesNoise();
+    restartEndsPing();
+    pingAllocatesNothing();
+    alignmentAfterPing();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("External device tests passed.");
     return 0;
