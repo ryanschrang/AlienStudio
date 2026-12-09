@@ -319,7 +319,7 @@ static void pingAllocatesNothing() {
     juce::MidiBuffer midi;
     e->startPing();
     std::size_t made = 0;
-    for (int block = 0; block < 20; ++block) {
+    for (int block = 0; block < 64; ++block) {
         buffer.clear();
         loop.begin(Loopback::block);
         const auto before = allocations;
@@ -359,7 +359,7 @@ static void alignmentAfterPing() {
         loop.end(Loopback::block);
     };
     e->startPing();
-    for (int b = 0; b < 20; ++b) block(false);
+    for (int b = 0; b < 64; ++b) block(false);
     host.poll();
     check(e->getLatencySamples() == 1000, "the host's poll applies the measurement");
     for (int b = 0; b < 4; ++b) block(false);
@@ -544,6 +544,65 @@ static void deviceSettingsRoundTrip() {
           && audioDeviceSettingsFile().getParentDirectory().getFileName() == "Alien Studio", "settings live beside the app's other files");
 }
 
+static void pingIgnoresAudioStillInFlight() {
+    const auto feed = [](Loopback& loop, stock::ExternalEffect& e, std::vector<float> l) {
+        auto r = l;
+        process(loop, {&e}, l, r);
+    };
+    const auto pingExactly = [](Loopback& loop, stock::ExternalEffect& e, const char* what) {
+        runPing(loop, e);
+        e.collectPing();
+        check(e.pingState() == stock::PingState::done && e.measuredSamples() == loop.delay,
+              std::string(what) + ": measured " + std::to_string(e.measuredSamples()));
+    };
+    {
+        Loopback loop(5000); auto e = external(loop);
+        feed(loop, *e, std::vector<float>(20480, 0.8f));
+        e->startPing();
+        pingExactly(loop, *e, "ping while the chain was playing");
+    }
+    {
+        Loopback loop(5000); auto e = external(loop);
+        std::vector<float> hit(Loopback::block, 0.0f); hit[500] = 1.0f;
+        feed(loop, *e, hit);
+        e->startPing();
+        pingExactly(loop, *e, "a hit sent just before the ping is not mistaken for the click");
+    }
+    const auto untilMeasuring = [&](Loopback& loop, stock::ExternalEffect& e) {
+        e.startPing();
+        for (int b = 0; b < 200 && e.pingState() != stock::PingState::measuring; ++b)
+            feed(loop, e, std::vector<float>(Loopback::block, 0.0f));
+    };
+    {
+        Loopback loop(5000); auto e = external(loop);
+        untilMeasuring(loop, *e);
+        loop.hum = std::numeric_limits<float>::quiet_NaN();
+        feed(loop, *e, std::vector<float>(Loopback::block, 0.0f));
+        loop.hum = 0.0f;
+        pingExactly(loop, *e, "a glitch while waiting is not the click");
+    }
+    {
+        Loopback loop(5000); auto e = external(loop);
+        e->setMeasured(700, 48000, Loopback::block);
+        untilMeasuring(loop, *e);
+        loop.hum = 0.5f;
+        feed(loop, *e, std::vector<float>(Loopback::block, 0.0f));
+        e->collectPing();
+        check(e->pingState() == stock::PingState::tooNoisy && e->measuredSamples() == 700,
+              "an arrival sooner than the device buffer cannot be the click");
+    }
+}
+
+static void analysisRendersWithoutMasterDevice() {
+    ExportSong s; juce::String error;
+    s.project->masterPlugins.effects = {externalState()};
+    s.options.masterEffects = false;   // the mastering assistant listens before Master FX
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-external", ".wav");
+    check(s.exports(file, error, engine.get()), "a render without Master FX ignores a Master device: " + error.toStdString());
+    file.deleteFile();
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -570,6 +629,8 @@ int main() {
     editorPingDisabledWithoutPorts();
     editorShowsMeasuredLatency();
     deviceSettingsRoundTrip();
+    pingIgnoresAudioStillInFlight();
+    analysisRendersWithoutMasterDevice();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("External device tests passed.");
     return 0;

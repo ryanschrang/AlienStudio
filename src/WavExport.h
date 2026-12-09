@@ -44,6 +44,7 @@ struct WavExportOptions {
     std::array<const SessionAudioClip*, rack::maxChannels> rackClips{};
     int freezeTrack{-1};       // >=0: one post-FX, pre-fader Session track WAV.
     bool stems{false};         // target is a new folder; capture aligned buses before master processing.
+    bool masterEffects{true};  // false: the engine was prepared without Master FX (the mastering assistant)
     ExportFileSettings file{};  // P0-04: the format of a Song export's one file (stems and freezes keep their own)
     int blockFrames{512};       // frames per render call (1..512); the result is the same for any size
 };
@@ -129,8 +130,8 @@ inline std::int64_t exportFrameCount(const timeline::TempoMap& tempo, std::int64
 
 // Hardware devices only run on the audio device, so an offline render through an active one would be missing its
 // sound. Names the first chain that stops this render (freezeTrack >= 0: that track's chain only; stems are taken
-// before the Master), as text for the user; empty when nothing does.
-inline juce::String externalDeviceBlockingRender(const SessionProjectData& project, int freezeTrack, bool stems = false) {
+// before the Master, and some renders leave it out), as text for the user; empty when nothing does.
+inline juce::String externalDeviceBlockingRender(const SessionProjectData& project, int freezeTrack, bool skipMaster = false) {
     const auto active = [](const PluginState& state) {
         if (state.bypass || state.descriptionXml.isEmpty()) return false;
         juce::PluginDescription description;
@@ -155,7 +156,7 @@ inline juce::String externalDeviceBlockingRender(const SessionProjectData& proje
                               "Track " + juce::String(static_cast<int>(t) + 1)));
     }
     if (freezeTrack >= 0) return {};
-    if (!stems && blocks(project.masterPlugins)) return text("Master");
+    if (!skipMaster && blocks(project.masterPlugins)) return text("Master");
     for (std::size_t r = 0; r < project.returnPlugins.size(); ++r)
         if (blocks(project.returnPlugins[r])) return text(defaultReturnName(static_cast<int>(r)));
     for (std::size_t b = 0; b < project.busPlugins.size(); ++b)
@@ -183,7 +184,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         || !livesong.timeline.hasRegions()) {
         error="Add at least one clip or pattern to the Arrangement before exporting."; return false;
     }
-    if (const auto blocked = externalDeviceBlockingRender(project, options.freezeTrack, options.stems); blocked.isNotEmpty()) {
+    if (const auto blocked = externalDeviceBlockingRender(project, options.freezeTrack, options.stems || !options.masterEffects); blocked.isNotEmpty()) {
         error = blocked; return false;
     }
     // The export plays the song through once from the requested start, never looping.

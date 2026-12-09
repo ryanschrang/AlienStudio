@@ -42,7 +42,12 @@ public:
         float* right = buffer.getWritePointer(1);
         sanitise(left, right, count);
         const auto* io = hardware.load(std::memory_order_relaxed);
-        if (pingRequested.exchange(false)) { pingPhase = PingState::listening; pingCount = 0; pingNoise = 0.0f; }
+        if (pingRequested.exchange(false)) {
+            // Audio already sent is still on its way back: wait it out before listening for the noise floor.
+            const int inFlight = measuredSamples() + 2 * (io != nullptr ? io->deviceBlock : 0) + listenSamples;
+            pingWait = std::max(static_cast<int>(0.5 * currentSampleRate()), inFlight);
+            pingPhase = PingState::listening; pingCount = 0; pingNoise = 0.0f;
+        }
         const auto phase = pingPhase.load(std::memory_order_relaxed);
         const bool pinging = phase == PingState::listening || phase == PingState::measuring;
         if (!pinging) send(io, left, right, count);   // a ping sends its click and nothing else
@@ -163,15 +168,17 @@ private:
     // One sample of a ping, on the audio thread: listen for the return's noise, send one click, count until it is back.
     void pingSample(const HardwareIO* io, const float* const (&in)[2], int i) noexcept {
         float level = 0.0f;
+        bool glitch = false;
         for (const float* channel : in) {
             if (channel == nullptr) continue;
             const float v = std::abs(channel[i]);
-            level = std::max(level, dsp::finite(v) ? v : 1.0f);
+            if (dsp::finite(v)) level = std::max(level, v);
+            else glitch = true;   // noise while listening, never the click
         }
         const auto phase = pingPhase.load(std::memory_order_relaxed);
         if (phase == PingState::listening) {
-            pingNoise = std::max(pingNoise, level);
-            if (++pingCount < listenSamples) return;
+            if (pingCount >= pingWait - listenSamples) pingNoise = std::max(pingNoise, glitch ? 1.0f : level);
+            if (++pingCount < pingWait) return;
             pingThreshold = std::max(0.02f, 4.0f * pingNoise);
             pingCount = 0;
             pingPhase = pingNoise > 0.1f ? PingState::tooNoisy : PingState::measuring;
@@ -184,6 +191,8 @@ private:
                 if (float* out = io->send(c)) out[i] = std::clamp(out[i] + clickLevel, -1.0f, 1.0f);
         }
         if (level > pingThreshold) {
+            // A real round trip is at least one device buffer; anything sooner is something else on the return.
+            if (io != nullptr && pingCount < io->deviceBlock) { pingPhase = PingState::tooNoisy; return; }
             pingResult = pingCount;
             pingRate = currentSampleRate();
             pingBlock = io != nullptr ? io->deviceBlock : 0;
@@ -255,7 +264,7 @@ private:
     std::atomic<PingState> pingPhase{PingState::idle};
     std::atomic<int> pingResult{0}, pingBlock{0};
     std::atomic<double> pingRate{0.0};
-    int pingCount{};                           // audio thread
+    int pingCount{}, pingWait{};               // audio thread
     float pingNoise{}, pingThreshold{};        // audio thread
     std::size_t write{};
 };
