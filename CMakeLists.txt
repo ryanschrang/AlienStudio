@@ -790,7 +790,7 @@ endif()
 if(BUILD_TESTING)
     foreach(target IN ITEMS PianoRollSequenceTests PianoRollProcessingTests PianoRollProgressionTests
             PianoRollClipboardTests PianoRollTransposeTests PianoRollSplitTests TypingPianoFocusTests
-            MidiRecordingTests SessionProjectTests)
+            MidiRecordingTests SessionProjectTests ToneEngineTests)
         if(TARGET ${target})
             target_link_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
         endif()
