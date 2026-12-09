@@ -79,15 +79,26 @@ private:
 class MidiInputPipe {
 public:
     using Token = std::uint64_t;
-    struct SystemEvent { Token token{}; double timestampMs{}; std::array<std::uint8_t, 16> bytes{}; std::uint8_t size{}; };
+    static constexpr std::size_t maxSources = 16;
+    struct SystemEvent { Token token{}; std::uint8_t source{}; double timestampMs{}; std::array<std::uint8_t, 16> bytes{}; std::uint8_t size{}; };
     Token beginSession() noexcept {
-        const auto token = session.fetch_add(1, std::memory_order_acq_rel) + 1;
-        requestReset();
+        return beginSession(0);
+    }
+    Token beginSession(std::size_t source) noexcept {
+        if (source >= maxSources) return 0;
+        const auto token = nextToken.fetch_add(1, std::memory_order_acq_rel) + 1;
+        activeTokens[source].store(token, std::memory_order_release);
+        sourceResetMask.fetch_or(static_cast<std::uint32_t>(1u << source), std::memory_order_acq_rel);
         return token;
+    }
+    void endSession(std::size_t source) noexcept {
+        if (source >= maxSources) return;
+        activeTokens[source].store(0, std::memory_order_release);
+        sourceResetMask.fetch_or(static_cast<std::uint32_t>(1u << source), std::memory_order_acq_rel);
     }
     void requestReset() noexcept { revision.fetch_add(1, std::memory_order_acq_rel); }
     bool push(Token token, int status, int a, int b) noexcept {
-        if (token != session.load(std::memory_order_acquire) || token == 0
+        if (!active(token) || token == 0
             || !MidiNoteState::supported(status, a, b)) return false;
         received.fetch_add(1, std::memory_order_relaxed);
         const auto eventRevision = revision.load(std::memory_order_acquire);
@@ -97,13 +108,13 @@ public:
         if (next == read.load(std::memory_order_acquire)) {
             writer.clear(std::memory_order_release); overflow(); return false;
         }
-        events[w] = {token, eventRevision, status, a, b};
+        events[w] = {token, eventRevision, sourceFor(token), status, a, b};
         write.store(next, std::memory_order_release);
         writer.clear(std::memory_order_release);
         return true;
     }
     bool pushSystem(Token token, const std::uint8_t* bytes, std::size_t size, double timestampMs) noexcept {
-        if (token == 0 || token != session.load(std::memory_order_acquire) || bytes == nullptr
+        if (token == 0 || !active(token) || bytes == nullptr
             || !std::isfinite(timestampMs) || size == 0 || size > SystemEvent{}.bytes.size()) return false;
         const auto status = bytes[0];
         const bool realtime = size == 1 && (status == 0xf8 || status == 0xfa || status == 0xfb || status == 0xfc);
@@ -120,7 +131,7 @@ public:
             systemOverflows.fetch_add(1, std::memory_order_relaxed);
             return false;
         }
-        SystemEvent event{token, timestampMs, {}, static_cast<std::uint8_t>(size)};
+        SystemEvent event{token, sourceFor(token), timestampMs, {}, static_cast<std::uint8_t>(size)};
         std::copy_n(bytes, size, event.bytes.begin());
         systemEvents[w] = event;
         systemWrite.store(next, std::memory_order_release);
@@ -133,7 +144,7 @@ public:
             if (r == systemWrite.load(std::memory_order_acquire)) return false;
             const auto candidate = systemEvents[r];
             systemRead.store((r + 1) % systemEvents.size(), std::memory_order_release);
-            if (candidate.token == session.load(std::memory_order_acquire)) { event = candidate; return true; }
+            if (active(candidate.token)) { event = candidate; return true; }
         }
     }
     std::uint64_t systemOverflowCount() const noexcept { return systemOverflows.load(std::memory_order_relaxed); }
@@ -146,35 +157,56 @@ public:
     // `noteTap(channel, note, on)` sees every note-on and note-off before the note state does and returns true to take
     // it (a pad mapped to a controller target): a taken note never sounds, is never held and is not forwarded.
     template<class Send, class Control, class NoteTap> void process(Send&& send, Control&& control, NoteTap&& noteTap) noexcept {
-        if (synchronize(send)) control(-1, -1, -1); // Device reset, panic or queue overflow.
+        processRouted([&](int n, float v, int ch, std::uint8_t) noexcept { send(n, v, ch); },
+            [&](int ch, int cc, int value, std::uint8_t) noexcept { control(ch, cc, value); }, std::forward<NoteTap>(noteTap));
+    }
+    template<class Send, class Control> void processRouted(Send&& send, Control&& control) noexcept {
+        processRouted(std::forward<Send>(send), std::forward<Control>(control), [](int, int, bool) noexcept { return false; });
+    }
+    template<class Send, class Control, class NoteTap> void processRouted(Send&& send, Control&& control, NoteTap&& noteTap) noexcept {
+        auto resetSources = [&]() noexcept {
+            for (std::size_t source = 0; source < states.size(); ++source)
+                states[source].reset([&](int n, float v, int ch) noexcept { send(n, v, ch, static_cast<std::uint8_t>(source)); });
+        };
+        if (synchronize(resetSources)) control(-1, -1, -1, 0); // Device reset, panic or queue overflow.
+        const auto resetMask = sourceResetMask.exchange(0, std::memory_order_acq_rel);
+        for (std::size_t source = 0; source < states.size(); ++source)
+            if ((resetMask & static_cast<std::uint32_t>(1u << source)) != 0)
+                states[source].reset([&](int n, float v, int ch) noexcept { send(n, v, ch, static_cast<std::uint8_t>(source)); });
         // Bound consumption even while producers continue to send.
         for (std::size_t i = 0; i < events.size(); ++i) {
             const auto r = read.load(std::memory_order_relaxed);
             if (r == write.load(std::memory_order_acquire)) break;
             const auto e = events[r];
             read.store((r + 1) % events.size(), std::memory_order_release);
-            if (e.token == session.load(std::memory_order_acquire) && e.revision == appliedRevision
+            if (active(e.token) && e.revision == appliedRevision
                 && e.revision == revision.load(std::memory_order_acquire)) {
                 if ((e.status & 0xf0) == 0xb0)
-                    control(e.status & 15, e.a, e.b);
+                    control(e.status & 15, e.a, e.b, e.source);
                 else if ((e.status & 0xf0) == 0xe0)
-                    control(e.status & 15, 128, e.a | (e.b << 7));
+                    control(e.status & 15, 128, e.a | (e.b << 7), e.source);
                 else if ((e.status & 0xf0) == 0xd0)
-                    control(e.status & 15, 129, e.a);   // MIDI-08: channel pressure, 0-127
+                    control(e.status & 15, 129, e.a, e.source);   // MIDI-08: channel pressure, 0-127
                 const int type = e.status & 0xf0;
                 const bool noteOn = type == 0x90 && e.b > 0;
                 if ((type == 0x80 || type == 0x90) && noteTap(e.status & 15, e.a, noteOn)) {
-                    if (noteOn) state.handle(0x80 | (e.status & 15), e.a, 0, send);   // it sounded before it was mapped: end it, no release will come
+                    if (noteOn) states[e.source].handle(0x80 | (e.status & 15), e.a, 0,
+                        [&](int n, float v, int ch) noexcept { send(n, v, ch, e.source); }); // if it sounded before mapping, release it
                     continue;
                 }
-                state.handle(e.status, e.a, e.b, send);
+                states[e.source].handle(e.status, e.a, e.b,
+                    [&](int n, float v, int ch) noexcept { send(n, v, ch, e.source); });
             }
         }
-        if (synchronize(send)) control(-1, -1, -1);
+        if (synchronize(resetSources)) control(-1, -1, -1, 0);
         publish();
     }
     template<class Send> void resetAudio(Send&& send) noexcept {
-        requestReset(); synchronize(send); publish();
+        requestReset();
+        synchronize([]() noexcept { });
+        for (std::size_t source = 0; source < states.size(); ++source)
+            states[source].reset([&](int n, float v, int ch) noexcept { send(n, v, ch); });
+        publish();
     }
     bool isNoteOn(int note) const noexcept {
         return note >= 0 && note < 128 && published[static_cast<std::size_t>(note)].load(std::memory_order_relaxed) != 0;
@@ -185,13 +217,27 @@ private:
     void overflow() noexcept { overflows.fetch_add(1, std::memory_order_relaxed); requestReset(); }
     template<class Send> bool synchronize(Send&& send) noexcept {
         const auto latest = revision.load(std::memory_order_acquire);
-        if (latest != appliedRevision) { state.reset(send); appliedRevision = latest; return true; }
+        if (latest != appliedRevision) { send(); appliedRevision = latest; return true; }
         return false;
     }
     void publish() noexcept {
-        for (std::size_t n = 0; n < published.size(); ++n) published[n].store(state.pitchMask(n), std::memory_order_relaxed);
+        for (std::size_t n = 0; n < published.size(); ++n) {
+            std::uint16_t mask{};
+            for (const auto& sourceState : states) mask |= sourceState.pitchMask(n);
+            published[n].store(mask, std::memory_order_relaxed);
+        }
     }
-    struct Event { Token token{}, revision{}; int status{}, a{}, b{}; };
+    bool active(Token token) const noexcept {
+        if (token == 0) return false;
+        for (const auto& activeToken : activeTokens) if (activeToken.load(std::memory_order_acquire) == token) return true;
+        return false;
+    }
+    std::uint8_t sourceFor(Token token) const noexcept {
+        for (std::size_t i = 0; i < activeTokens.size(); ++i)
+            if (activeTokens[i].load(std::memory_order_acquire) == token) return static_cast<std::uint8_t>(i);
+        return 0;
+    }
+    struct Event { Token token{}, revision{}; std::uint8_t source{}; int status{}, a{}, b{}; };
     std::array<SystemEvent, 256> systemEvents{};
     std::atomic<std::size_t> systemRead{}, systemWrite{};
     std::atomic_flag systemWriter = ATOMIC_FLAG_INIT;
@@ -199,9 +245,11 @@ private:
     std::array<Event, 512> events{};
     std::atomic<std::size_t> read{}, write{};
     std::atomic_flag writer = ATOMIC_FLAG_INIT;
-    std::atomic<Token> session{}, revision{1}, received{}, overflows{};
+    std::array<std::atomic<Token>, maxSources> activeTokens{};
+    std::atomic<Token> nextToken{}, revision{1}, received{}, overflows{};
+    std::atomic<std::uint32_t> sourceResetMask{};
     std::array<std::atomic<std::uint16_t>, 128> published{};
-    MidiNoteState state;
+    std::array<MidiNoteState, maxSources> states{};
     Token appliedRevision{};
     static_assert(std::atomic<Token>::is_always_lock_free && std::atomic<std::uint16_t>::is_always_lock_free
         && std::atomic<std::size_t>::is_always_lock_free);

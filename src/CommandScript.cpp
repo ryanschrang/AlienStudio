@@ -8,6 +8,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("bus", c->bus); return result; }
     if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("device", c->device); object->setProperty("deviceName", c->deviceName); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) { object->setProperty("track", c->track); object->setProperty("clock", c->clock); object->setProperty("programChange", c->programChange); object->setProperty("offsetMs", c->offsetMs); return result; }
+    if (const auto* c = std::get_if<SetTrackMidiInput>(&command)) { object->setProperty("track", c->track); object->setProperty("source", c->source); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<MapController>(&command)) {   // P0 WS-3: "track" and "slot" only where the target takes them
         object->setProperty("target", juce::String(controller_map::kindName(c->target)));
         object->setProperty("channel", c->channel); object->setProperty("controller", c->controller);
@@ -478,7 +479,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
     if (index == 202) { error = "WriteAutomationLane takes recorded points, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
-    static const std::array<juce::StringArray, detail::stableCommandCount> allowed{
+    static std::array<juce::StringArray, detail::stableCommandCount> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
         juce::StringArray{"track", "name"}, juce::StringArray{"track", "colour"},
         juce::StringArray{"track", "gain"}, juce::StringArray{"track", "pan"},
@@ -534,6 +535,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "mode"},
         juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId", "source"}, juce::StringArray{"channel", "controller", "source"}, juce::StringArray{}
     };
+    allowed[203] = juce::StringArray{"track", "source", "channel"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -955,6 +957,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             break;
         }
         case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }
+        case 203: { command = SetTrackMidiInput{integer("track"), integer("source"), integer("channel")}; break; }
         case 173: {
             const int channel = integer("channel"); const bool on = boolean("on"); const double position = number("position");
             const double grain = number("grainMs"); const double density = number("density");

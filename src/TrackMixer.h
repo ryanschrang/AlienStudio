@@ -31,6 +31,8 @@ struct TrackSettings {
     int freezeScene{-1}; // >=0: rendered Session cell; original regions live in the timeline archive.
     int output{-1};      // where the track's fader goes: -1 the master, 0.. that group bus
     MidiOutputTarget midiOut;
+    // MIDI input route: source is the enabled device slot (-1 = any), channel is 0 (any) or 1..16.
+    int midiInputSource{-1}, midiInputChannel{};
     // Drum and string settings (format 59): how the track's synth preset plays when it is a drum or a string sound.
     DrumSettings drum;
     StringSettings strings;
@@ -42,7 +44,8 @@ struct TrackSettings {
             && input >= 0 && input + (stereoInput ? 1 : 0) < maxTrackInputs && monitor >= 0 && monitor <= 2
             && drum.valid() && strings.valid() && midiOut.channel >= 1 && midiOut.channel <= 16
             && std::isfinite(midiOut.offsetMs) && midiOut.offsetMs >= -5000.0 && midiOut.offsetMs <= 5000.0
-            && midiOut.deviceName.length() <= 255 && (midiOut.deviceIdentifier.isEmpty() || midiOut.valid());
+            && midiOut.deviceName.length() <= 255 && (midiOut.deviceIdentifier.isEmpty() || midiOut.valid())
+            && midiInputSource >= -1 && midiInputSource < 16 && midiInputChannel >= 0 && midiInputChannel <= 16;
     }
     // Whether the track plays its input now.
     bool monitoring() const noexcept {
@@ -90,7 +93,7 @@ struct SoundControls {
 
 struct TrackControls {
     std::atomic<CrossfadeSide> crossfadeSide{CrossfadeSide::off};
-    std::atomic<int> preset{0}, instrument{0}, input{0}, monitor{0}, freezeScene{-1}, output{-1};
+    std::atomic<int> preset{0}, instrument{0}, input{0}, monitor{0}, freezeScene{-1}, output{-1}, midiInputSource{-1}, midiInputChannel{0};
     std::atomic<float> gain{1.0f}, pan{0.0f}, peak{0.0f};
     std::atomic<float> inputPeak{0.0f};   // loudest input sample since the GUI last read it (armed or monitoring tracks)
     std::atomic<bool> mute{false}, solo{false}, armed{false}, stereoInput{false};
@@ -108,6 +111,8 @@ struct TrackControls {
         for (std::size_t r = 0; r < s.send.size(); ++r) { s.send[r] = send[r].load(); s.sendPre[r] = sendPre[r].load(); }
         s.freezeScene = freezeScene.load();
         s.output = output.load();
+        s.midiInputSource = midiInputSource.load(std::memory_order_relaxed);
+        s.midiInputChannel = midiInputChannel.load(std::memory_order_relaxed);
         // Audio callback snapshots copy only lock-free scalar routing state. The
         // persistent JUCE strings are read and written on the message thread.
         s.midiOut.deviceIdentifier.clear();
@@ -121,6 +126,8 @@ struct TrackControls {
     }
     void set(const TrackSettings& s) noexcept {
         freezeScene.store(s.freezeScene); output.store(s.output);
+        midiInputSource.store(s.midiInputSource, std::memory_order_relaxed);
+        midiInputChannel.store(s.midiInputChannel, std::memory_order_relaxed);
         setMidiOutput(s.midiOut);
         preset.store(s.preset); gain.store(s.gain); pan.store(s.pan);
         mute.store(s.mute); solo.store(s.solo); instrument.store(s.instrument);

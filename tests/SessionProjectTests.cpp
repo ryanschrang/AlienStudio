@@ -901,6 +901,7 @@ int main() {
     source.trackSettings[0] = {1, 0.5f, -0.75f, true, false};
     source.trackSettings[3] = {2, 1.5f, 0.5f, false, true, 1};
     source.trackSettings[0].midiOut = {"midi-device-1", "External Synth", 3, false, true, 12.5};
+    source.trackSettings[2].midiInputSource = 5; source.trackSettings[2].midiInputChannel = 2;
     source.trackSettings[1].armed = true; source.trackSettings[1].input = 2; source.trackSettings[1].stereoInput = true;
     source.trackSettings[1].monitor = static_cast<int>(alien::InputMonitor::off);
     source.stepPattern = {true, false, true, false, false, true, false, false,
@@ -931,8 +932,14 @@ int main() {
     {
         alien::SessionProjectData restoredTarget;
         require(alien::parseSessionProject(json, restoredTarget, error)
-            && restoredTarget.trackSettings[0].midiOut == source.trackSettings[0].midiOut,
-            "format 62 saves and restores a track MIDI output target");
+            && restoredTarget.trackSettings[0].midiOut == source.trackSettings[0].midiOut
+            && restoredTarget.trackSettings[2].midiInputSource == 5 && restoredTarget.trackSettings[2].midiInputChannel == 2,
+            "format 74 saves and restores per-track MIDI input port and channel routes alongside format 73 note mappings");
+        auto previousFormat = juce::JSON::parse(json);
+        previousFormat.getDynamicObject()->setProperty("version", 72);
+        require(alien::parseSessionProject(juce::JSON::toString(previousFormat), restoredTarget, error)
+            && restoredTarget.trackSettings[2].midiInputSource == -1 && restoredTarget.trackSettings[2].midiInputChannel == 0,
+            "format 72 projects open with the default unrestricted MIDI input route");
         auto legacyTarget = juce::JSON::parse(json);
         legacyTarget.getDynamicObject()->setProperty("version", 60);
         auto* legacyTracks = legacyTarget.getDynamicObject()->getProperty("trackSettings").getArray();
@@ -945,6 +952,11 @@ int main() {
         (*invalidTracks)[0].getDynamicObject()->getProperty("midiOut").getDynamicObject()->setProperty("channel", 17);
         require(!alien::parseSessionProject(juce::JSON::toString(invalidTarget), restoredTarget, error),
             "format 62 refuses an out-of-range MIDI output channel");
+        auto invalidInput = juce::JSON::parse(json);
+        auto* tracks = invalidInput.getDynamicObject()->getProperty("trackSettings").getArray();
+        (*tracks)[2].getDynamicObject()->setProperty("midiInputSource", 16);
+        require(!alien::parseSessionProject(juce::JSON::toString(invalidInput), restoredTarget, error),
+            "format 74 refuses an out-of-range MIDI input source");
     }
     require(json.isNotEmpty(), "valid project serializes to JSON");
     alien::SessionProjectData restored;

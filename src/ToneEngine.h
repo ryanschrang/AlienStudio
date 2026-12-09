@@ -625,6 +625,7 @@ private:
 
     void sendMidi(int note, float velocity, int channel) noexcept;
     void playMidiNote(int note, float velocity, int channel) noexcept;
+    void playMidiInputNote(int note, float velocity, int channel, std::uint8_t source) noexcept;
     void sendMidiControl(int channel,int controller,int value) noexcept;
     void resetMidiControllers() noexcept;
     void resetMidiInput() noexcept;   // the pipe's reset, and every mapped pad and button released
