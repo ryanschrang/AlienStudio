@@ -53,6 +53,19 @@ static void controlSurfaceChecks() {
          [&] { return mappings.size() == 7 && mappings.back().target == cm::Target{cm::Kind::clip, track2, 1}; },
          "a pad to one clip, by its track's identity and its scene");
     require(cmd::describe(c.document(), clipPad).contains("launch clip") && cmd::describe(c.document(), clipPad).contains("scene 2"), "it names the clip");
+    // Part 5: a pad's note is a control of its own, beside the CC of the same number.
+    const cmd::MapController notePad{cm::Kind::clip, 2, 0, 9, 36, 0, "", cm::Source::note};
+    cm::Mapping expectedNote{9, 36, {cm::Kind::clip, track2, 0}};
+    expectedNote.source = cm::Source::note;
+    step(notePad, "Map MIDI control", [&] { return mappings.size() == 8 && mappings.back() == expectedNote; }, "a pad's note to one clip");
+    require(cmd::describe(c.document(), notePad).contains("channel 10 note 36"), "it names the note");
+    step(cmd::MapController{cm::Kind::stopAll, -1, -1, 9, 36}, "Map MIDI control",
+         [&] { return mappings.size() == 9 && cm::mappingFor(mappings, 9 * 128 + 36) != nullptr && cm::mappingFor(mappings, expectedNote.code()) != nullptr; },
+         "CC 36 and note 36 on one channel are two mappings");
+    step(cmd::ClearControllerMapping{9, 36, cm::Source::note}, "Unmap MIDI control",
+         [&] { return mappings.size() == 8 && cm::mappingFor(mappings, expectedNote.code()) == nullptr && cm::mappingFor(mappings, 9 * 128 + 36) != nullptr; },
+         "unmapping the note leaves the CC");
+    require(commands.execute(notePad).ok && mappings.size() == 9, "the note pad is mapped again");
     require(cmd::describe(c.document(), cmd::MapController{cm::Kind::trackPan, 1, -1, 2, 10}).contains("channel 3 CC 10"), "it names the control");
     {
         const auto says = [&](const cmd::Command& edit, const char* why) {
@@ -74,6 +87,9 @@ static void controlSurfaceChecks() {
         says(cmd::MapController{cm::Kind::pluginParameter, 1, -1, 0, 1, 0x1234, "cutoff"}, "not a track or slot");
         says(cmd::MapController{cm::Kind::trackVolume, 1, -1, 0, 1, 0x1234, "cutoff"}, "Only a plugin parameter target");
         says(cmd::MapController{cm::Kind::scene, -1, 999, 0, 1}, "no scene 999");
+        says(cmd::MapController{cm::Kind::trackVolume, 1, -1, 9, 50, 0, "", cm::Source::note}, "note can only press");
+        says(cmd::MapController{cm::Kind::pluginParameter, -1, -1, 9, 51, 0x1234, "cutoff", cm::Source::note}, "note can only press");
+        says(cmd::ClearControllerMapping{9, 99, cm::Source::note}, "No MIDI control is mapped");
         says(cmd::MapController{cm::Kind::clip, 1, 999, 0, 1}, "no scene 999");
         says(cmd::MapController{cm::Kind::clip, 1, -1, 0, 1}, "no scene -1");
         says(cmd::MapController{cm::Kind::clip, -1, 0, 0, 1}, "no track -1");
@@ -97,6 +113,12 @@ static void controlSurfaceChecks() {
     require(audio.isMapped(0, 7) && audio.isMapped(0, 20) && audio.isMapped(1, 24) && !audio.isMapped(1, 25), "sync tells the audio thread what is mapped");
     const auto move = [&](int channel, int control, int value) {
         if (audio.processCC(channel, control, value)) queue.push({static_cast<std::int16_t>(channel * 128 + control), static_cast<std::int16_t>(value)});
+    };
+    // A pad's notes, as the audio thread passes them on.
+    const auto pad = [&](int channel, int note, bool on) {
+        const auto outcome = audio.processNote(channel, note, on);
+        if (outcome.code >= 0) queue.push({static_cast<std::int16_t>(outcome.code), static_cast<std::int16_t>(on ? 127 : 0)});
+        return outcome.consumed;
     };
     const auto volumeOf = [&](int t) { return c.document().tracks[static_cast<std::size_t>(t)].settings.gain; };
     const float startGain = volumeOf(1);
@@ -129,6 +151,31 @@ static void controlSurfaceChecks() {
     require(dispatcher.drain(queue, c) == 0 && launchedClip.first == -1, "holding or releasing it launches nothing more");
     move(1, 26, 100);
     require(dispatcher.drain(queue, c) == 1 && launchedClip == std::pair<int, int>{2, 1}, "the next press launches it again");
+    {   // Part 5: the same clip's neighbour on a pad that sends notes.
+        launchedClip = {-1, -1};
+        require(pad(9, 36, true) && dispatcher.drain(queue, c) == 1 && launchedClip == std::pair<int, int>{2, 0}, "a pad's note launches its clip and is taken");
+        launchedClip = {-1, -1};
+        pad(9, 36, true);
+        require(dispatcher.drain(queue, c) == 0 && launchedClip.first == -1, "a pad held down launches nothing more");
+        require(pad(9, 36, false) && dispatcher.drain(queue, c) == 0, "its release is taken and does nothing");
+        require(pad(9, 36, true) && dispatcher.drain(queue, c) == 1 && launchedClip == std::pair<int, int>{2, 0}, "the next hit launches it again");
+        launched = 0;
+        move(9, 36, 127);
+        require(dispatcher.drain(queue, c) == 1 && launched == -2, "CC 36 on that channel is still Stop all");
+        require(!pad(9, 40, true) && dispatcher.drain(queue, c) == 0, "a note nobody mapped plays");
+        // A reset while a pad is held counts it as released.
+        queue.push({}); audio.releaseHeldNotes();
+        require(pad(9, 36, true) && dispatcher.drain(queue, c) == 1, "after a device reset the next hit fires");
+        // A mapping removed between a press and its release leaves nothing held; mapping it again, the next hit fires.
+        require(commands.execute(cmd::ClearControllerMapping{9, 36, cm::Source::note}).ok, "unmap the note");
+        dispatcher.sync(c.document(), audio);
+        require(pad(9, 36, false) && dispatcher.drain(queue, c) == 0, "a release taken after its mapping went does nothing");
+        require(commands.execute(notePad).ok, "map the note again");
+        dispatcher.sync(c.document(), audio);
+        launchedClip = {-1, -1};
+        require(pad(9, 36, true) && dispatcher.drain(queue, c) == 1 && launchedClip == std::pair<int, int>{2, 0}, "and the pad fires on its next hit");
+        require(pad(9, 36, false) && dispatcher.drain(queue, c) == 0, "released");
+    }
     {
         int pushed = 0;
         dispatcher.macrosChanged = [&] { ++pushed; };
@@ -183,11 +230,22 @@ static void controlSurfaceChecks() {
     for (const cmd::Command& command : {cmd::Command{cmd::MapController{cm::Kind::send, 2, 0, 3, 40}}, cmd::Command{cmd::MapController{cm::Kind::scene, -1, 2, 0, 1}},
                                         cmd::Command{cmd::MapController{cm::Kind::stopAll, -1, -1, 15, 127}}, cmd::Command{cmd::ClearControllerMapping{3, 40}},
                                         cmd::Command{cmd::MapController{cm::Kind::macro, 1, 5, 2, 50}}, cmd::Command{cmd::MapController{cm::Kind::clip, 1, 3, 5, 70}},
+                                        cmd::Command{cmd::MapController{cm::Kind::clip, 1, 0, 9, 36, 0, "", cm::Source::note}}, cmd::Command{cmd::ClearControllerMapping{9, 36, cm::Source::note}},
                                         cmd::Command{cmd::MapController{cm::Kind::pluginParameter, -1, -1, 4, 60, 0xabcdef0123456789ull, "Filter Cutoff"}}}) {
         error.clear();
         const auto parsed = cmd::parse(cmd::name(command), juce::JSON::parse(juce::JSON::toString(cmd::arguments(command))), error);
         require(parsed && parsed->index() == command.index() && juce::JSON::toString(cmd::arguments(*parsed)) == juce::JSON::toString(cmd::arguments(command)),
                 "controller commands round-trip through JSON");
+    }
+    error.clear();
+    {
+        const auto old = cmd::parse("MapController", juce::JSON::parse(R"({"target": "stopAll", "channel": 0, "controller": 1})"), error);
+        require(old && !juce::JSON::toString(cmd::arguments(*old)).contains("source"), "a script with no source maps a CC, and writes none");
+        const auto note = cmd::parse("MapController", juce::JSON::parse(R"({"target": "stopAll", "channel": 0, "controller": 1, "source": "note"})"), error);
+        require(note && juce::JSON::parse(juce::JSON::toString(cmd::arguments(*note))).getProperty("source", {}).toString() == "note", "a note source is written and read");
+        error.clear();
+        require(!cmd::parse("MapController", juce::JSON::parse(R"({"target": "stopAll", "channel": 0, "controller": 1, "source": "knob"})"), error) && error.contains("\"source\""),
+                "an unknown source is refused by the script");
     }
     error.clear();
     require(!cmd::parse("MapController", juce::JSON::parse(R"({"target": "fader", "channel": 0, "controller": 1})"), error) && error.contains("needs \"target\""),

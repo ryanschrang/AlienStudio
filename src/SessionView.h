@@ -196,7 +196,7 @@ public:
             engine.controllerMappings.cancelLearn();
             setLearning(-1);
             if (const auto* mapping = selectedMapping())
-                command::CommandEngine(controller).execute(command::ClearControllerMapping{mapping->channel, mapping->controller});
+                command::CommandEngine(controller).execute(command::ClearControllerMapping{mapping->channel, mapping->controller, mapping->source});
             updateControllerMappingLabel();
         };
         addAndMakeVisible(controllerMappingLabel);

@@ -15,9 +15,14 @@ juce::var arguments(const Command& command) {
         if (c->slot >= 0) object->setProperty("slot", c->slot);
         if (c->instance != 0) object->setProperty("instance", instanceIdString(c->instance));
         if (!c->parameterId.empty()) object->setProperty("parameterId", juce::String::fromUTF8(c->parameterId.c_str()));
+        if (c->source != controller_map::Source::cc) object->setProperty("source", juce::String(controller_map::sourceName(c->source)));
         return result;
     }
-    if (const auto* c = std::get_if<ClearControllerMapping>(&command)) { object->setProperty("channel", c->channel); object->setProperty("controller", c->controller); return result; }
+    if (const auto* c = std::get_if<ClearControllerMapping>(&command)) {
+        object->setProperty("channel", c->channel); object->setProperty("controller", c->controller);
+        if (c->source != controller_map::Source::cc) object->setProperty("source", juce::String(controller_map::sourceName(c->source)));
+        return result;
+    }
     if (const auto* c = std::get_if<AddRackChannel>(&command)) { object->setProperty("sound", c->sound); return result; }
     if (const auto* c = std::get_if<AddRackSynthChannel>(&command)) { object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<RemoveRackChannel>(&command)) { object->setProperty("channel", c->channel); return result; }
@@ -527,7 +532,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "device", "deviceName", "channel"},
         juce::StringArray{"track", "clock", "programChange", "offsetMs"},
         juce::StringArray{"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "mode"},
-        juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId"}, juce::StringArray{"channel", "controller"}, juce::StringArray{}
+        juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId", "source"}, juce::StringArray{"channel", "controller", "source"}, juce::StringArray{}
     };
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -556,6 +561,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         return juce::String{};
     };
     std::optional<Command> command;
+    // P0 WS-3 part 5: the optional "source" of a controller mapping, "cc" (the default) or "note".
+    auto controllerSource = [&] {
+        if (object == nullptr || !object->hasProperty("source")) return controller_map::Source::cc;
+        const auto named = controller_map::sourceNamed(text("source"));
+        if (ok && !named) { error = commandName + " needs \"source\" to be cc or note."; ok = false; }
+        return named.value_or(controller_map::Source::cc);
+    };
     auto number = [&](const char* key) {
         const auto value = object != nullptr ? object->getProperty(key) : juce::var{};
         if (ok && (value.isInt() || value.isInt64() || value.isDouble())) {
@@ -939,10 +951,10 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                 error = commandName + " needs an \"instance\" of 16 hex digits."; ok = false;
             }
             const auto parameterId = object != nullptr && object->hasProperty("parameterId") ? text("parameterId").toStdString() : std::string{};
-            command = MapController{kind.value_or(controller_map::Kind::scene), track, slot, channel, control, instance, parameterId};
+            command = MapController{kind.value_or(controller_map::Kind::scene), track, slot, channel, control, instance, parameterId, controllerSource()};
             break;
         }
-        case 201: { const int channel = integer("channel"); command = ClearControllerMapping{channel, integer("controller")}; break; }
+        case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }
         case 173: {
             const int channel = integer("channel"); const bool on = boolean("on"); const double position = number("position");
             const double grain = number("grainMs"); const double density = number("density");
