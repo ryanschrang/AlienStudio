@@ -36,6 +36,7 @@ public:
             case HardwareIO::MidiPort::State::open: break;
             }
         }
+        if (returnPort().first < 0) return "Choose a return input";
         return returnProblem();
     }
     // The hardware synth's audio is whatever arrives on the return; the notes themselves go out through the track's MIDI output.
@@ -46,8 +47,10 @@ public:
         const int count = buffer.getNumSamples();
         const auto* io = hardware.load(std::memory_order_relaxed);
         beginPing(io);
-        const bool busy = pinging();
-        if (noteHeld && !busy) endClick(io, 0);   // a ping cut short by a restart or a bypass
+        bool busy = pinging();
+        // The song's own notes would be taken for the return: playback ends a ping.
+        if (busy && transportRunning()) { endClick(io, 0); pingPhase = PingState::transportBusy; busy = false; }
+        if (noteHeld && !busy) endClick(io, 0);   // a ping cut short by a restart
         
         const float* in[2]{};
         returnChannels(io, in);
@@ -66,8 +69,15 @@ public:
 private:
     static constexpr int pingNote = 60;       // C3
     static constexpr float pingVelocity = 100.0f / 127.0f;
+    bool transportRunning() const noexcept {
+        const auto* head = getPlayHead();
+        if (head == nullptr) return false;
+        const auto position = head->getPosition();
+        return position.hasValue() && position->getIsPlaying();
+    }
+    PingState refusedState(const HardwareIO*) const noexcept override { return transportRunning() ? PingState::transportBusy : PingState::idle; }
     bool canPing(const HardwareIO* io) const noexcept override {
-        return io != nullptr && io->midi.note != nullptr && io->midi.state != nullptr && track.load() >= 0
+        return !transportRunning() && io != nullptr && io->midi.note != nullptr && io->midi.state != nullptr && track.load() >= 0
             && io->midi.state(io->midi.context, track.load()) == HardwareIO::MidiPort::State::open;
     }
     void sendClick(const HardwareIO* io, int sample) noexcept override {

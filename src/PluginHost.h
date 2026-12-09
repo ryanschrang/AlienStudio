@@ -848,7 +848,8 @@ private:
             if (auto xml=juce::parseXML(state.descriptionXml); xml) {
                 juce::PluginDescription description;
                 if (description.loadFromXml(*xml) && stock::isStockInstrument(description)) {
-                    errors+=description.name+" goes in a track's instrument slot, not an instrument layer or Channel Rack channel"+juce::String("\n");
+                    errors+=description.name+" goes in a track's instrument slot, not "
+                           +(PluginRuntime::isLayerSlot(index) ? juce::String("an instrument layer") : rack>=PluginRuntime::channelBase ? juce::String("a Channel Rack channel") : juce::String("an FX slot"))+juce::String("\n");
                     loadProblems[{rack,index}]="not allowed here";
                     return;
                 }

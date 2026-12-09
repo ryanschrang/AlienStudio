@@ -66,10 +66,11 @@ public:
         g.setColour(text);
         g.setFont(ui::font(16.0f, true));
         g.drawText(effect.getName(), juce::Rectangle<int>(margin + 12, 0, 300, headerHeight), juce::Justification::centredLeft);
-        ui::drawCaption(g, "Stock effect", getLocalBounds().removeFromTop(headerHeight).reduced(margin, 0), textFaint,
+        ui::drawCaption(g, headerNote, getLocalBounds().removeFromTop(headerHeight).reduced(margin, 0), textFaint,
                         juce::Justification::centredRight);
     }
     juce::Rectangle<int> content() const { return getLocalBounds().withTrimmedTop(headerHeight).reduced(margin); }
+    juce::String headerNote{"Stock effect"};   // the small caption at the right of the header
     std::size_t knobCount() const noexcept { return knobs.size(); }
     Knob& knob(std::size_t i) { return *knobs[i]; }
     // Message thread, 30 times a second: catch the controls up with host automation, then
@@ -992,6 +993,7 @@ private:
 class ExternalInstrumentEditor final : public EffectEditor {
 public:
     explicit ExternalInstrumentEditor(ExternalInstrument& e) : EffectEditor(e, ui::colours::accent, 640, 280), device(e) {
+        headerNote = "Stock instrument";
         addKnob(external::returnGain, "Return gain"); addKnob(external::offset, "Offset");
         addAndMakeVisible(returns); addAndMakeVisible(ping);
         returns.onChange = [this] { device.setReturnPort(externalmenu::port(returns.getSelectedId())); tick(); };

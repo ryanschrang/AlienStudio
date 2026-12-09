@@ -17,7 +17,7 @@ struct HardwareIO {
     mutable std::uint32_t claimed{}, claimedTwice{};   // audio thread, this block
     std::atomic<std::uint32_t> sharedSends{0};         // the last finished block's shared channels
 
-    // A track's MIDI output, as an External Instrument needs it. The engine fills it; null offline and in most tests.
+    // A track's MIDI output, as an External Instrument needs it. The engine fills it; null in most tests (the offline render engine fills it too, but a render is refused while a device is active).
     struct MidiPort {
         enum class State { none, missing, open };   // no output set; set but its port is not open; ready
         State (*state)(void* context, int track) noexcept{};

@@ -136,7 +136,7 @@ private:
         if (row < 0 || row >= resultCount()) return;
         const auto& e = result(row);
         if (isSelected) g.fillAll(ui::colours::accent.withAlpha(.2f));
-        const auto tag = e.blocked ? juce::String("BLOCKED") : e.stock ? juce::String("STOCK FX") : e.instrument ? juce::String("INSTRUMENT") : juce::String("FX");
+        const auto tag = e.blocked ? juce::String("BLOCKED") : e.stock ? juce::String(e.instrument ? "STOCK INST" : "STOCK FX") : e.instrument ? juce::String("INSTRUMENT") : juce::String("FX");
         auto area = juce::Rectangle<int>(0, 0, width, height).reduced(8, 3);
         auto badge = area.removeFromRight(84);
         g.setColour(e.blocked ? ui::colours::mute : e.instrument ? ui::colours::accent : ui::colours::solo);
@@ -155,7 +155,7 @@ private:
     juce::String getNameForRow(int row) override {
         if (row < 0 || row >= resultCount()) return {};
         const auto& e = result(row);
-        return e.name + ", " + (e.blocked ? "blocked" : e.stock ? "stock effect" : e.instrument ? "instrument" : "effect") + (e.maker.isNotEmpty() ? ", " + e.maker : juce::String());
+        return e.name + ", " + (e.blocked ? "blocked" : e.stock ? (e.instrument ? "stock instrument" : "stock effect") : e.instrument ? "instrument" : "effect") + (e.maker.isNotEmpty() ? ", " + e.maker : juce::String());
     }
     void selectedRowsChanged(int) override { if (onSelectionChanged) onSelectionChanged(); }
     void listBoxItemDoubleClicked(int, const juce::MouseEvent&) override { choose(); }

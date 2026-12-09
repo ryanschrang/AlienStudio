@@ -9,7 +9,7 @@ inline constexpr const char *sendGain = "sendGain", *returnGain = "returnGain", 
 }
 
 // Where a latency ping has got to.
-enum class PingState { idle, listening, measuring, done, noSignal, tooNoisy };
+enum class PingState { idle, listening, measuring, done, noSignal, tooNoisy, transportBusy };
 
 class ExternalLink : public Effect, public HardwareDevice {
 public:
@@ -67,6 +67,7 @@ public:
         case PingState::measuring: return "Measuring...";
         case PingState::noSignal: return "No signal came back";
         case PingState::tooNoisy: return "Too much noise on the return";
+        case PingState::transportBusy: return "Stop playback to measure";
         case PingState::idle:
         case PingState::done: break;
         }
@@ -92,6 +93,8 @@ protected:
     }
     // Whether a ping can send its click at all (the instrument needs an open MIDI output).
     virtual bool canPing(const HardwareIO*) const noexcept { return true; }
+    // What a refused ping leaves behind: idle (nothing was measured, so nothing failed) unless a device says more.
+    virtual PingState refusedState(const HardwareIO*) const noexcept { return PingState::idle; }
     // The click a ping sends, and what ends it: the effect adds audio to its send, the instrument plays a note.
     virtual void sendClick(const HardwareIO* io, int sample) noexcept = 0;
     virtual void endClick(const HardwareIO* io, int sample) noexcept = 0;
@@ -106,7 +109,7 @@ protected:
     // At the top of a block, on the audio thread: begins a requested ping.
     void beginPing(const HardwareIO* io) noexcept {
         if (!pingRequested.exchange(false)) return;
-        if (!canPing(io)) { pingPhase = PingState::noSignal; return; }
+        if (!canPing(io)) { pingPhase = refusedState(io); return; }
         // Audio already sent is still on its way back: wait it out before listening for the noise floor.
         const int inFlight = measuredSamples() + 2 * (io != nullptr ? io->deviceBlock : 0) + listenSamples;
         pingWait = std::max(static_cast<int>(0.5 * currentSampleRate()), inFlight);

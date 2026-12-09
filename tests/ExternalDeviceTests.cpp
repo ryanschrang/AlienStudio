@@ -824,7 +824,7 @@ static void instrumentPing() {
         auto d = instrumentDevice(loop); d->bindTrack(0);
         check(d->status().contains("No MIDI output"), "no output: the device says so: " + d->status().toStdString());
         d->startPing(); runInstrument(loop, *d, 5);
-        check(d->pingState() == stock::PingState::noSignal && probe.events.empty(), "no output: the ping fails and sends nothing");
+        check(d->pingState() == stock::PingState::idle && probe.events.empty(), "no output: the ping is refused, sends nothing and leaves no failed result");
     }
     {
         Loopback loop(1000); MidiProbe probe; probe.attach(loop); probe.state = HardwareIO::MidiPort::State::missing;
@@ -855,7 +855,7 @@ static void playedNoteReachesThePortOnce() {
     check(d->problem().contains("No MIDI output"), "with no output set the device says so: " + d->problem().toStdString());
     engine->tracks[0].setMidiOutput({"dev", "Synth", 3});
     engine->midiOutputs[0].setEnabled(true);
-    check(d->problem().isEmpty(), "with an open output there is no problem: " + d->problem().toStdString());
+    check(d->problem() == "Choose a return input", "with an open output only the missing return is left: " + d->problem().toStdString());
     PianoRollPattern pattern;
     check(pattern.add(60, 0, pattern.loopSteps, 0.8f) != 0, "a held note");
     engine->pianoRollNotes[0].publish(pattern);
@@ -917,6 +917,58 @@ static void exportRefusesAnInstrument() {
     file.deleteFile();
 }
 
+struct FakeTransport : juce::AudioPlayHead {
+    bool playing{};
+    juce::Optional<PositionInfo> getPosition() const override { PositionInfo p; p.setIsPlaying(playing); return p; }
+};
+
+static void pingRefusedWhilePlaying() {
+    {   // the track's own notes would be taken for the return
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); FakeTransport transport; transport.playing = true;
+        auto d = instrumentDevice(loop); d->bindTrack(0); d->setPlayHead(&transport);
+        d->startPing(); runInstrument(loop, *d, 5);
+        check(d->pingState() == stock::PingState::transportBusy && probe.events.empty(), "no ping while the song plays, and no note is sent");
+        check(d->status() == "Stop playback to measure", "and the device says so: " + d->status().toStdString());
+    }
+    {   // playback starts while the note is held
+        Loopback loop(1000); MidiProbe probe; probe.attach(loop); FakeTransport transport;
+        auto d = instrumentDevice(loop); d->bindTrack(0); d->setPlayHead(&transport);
+        d->startPing();
+        for (int b = 0; b < 120 && probe.events.empty(); ++b) runInstrument(loop, *d, 1);
+        check(probe.events.size() == 1 && probe.events[0].on, "the note is sounding");
+        transport.playing = true;
+        runInstrument(loop, *d, 1);
+        check(d->pingState() == stock::PingState::transportBusy, "starting playback ends the ping");
+        check(probe.events.size() == 2 && !probe.events[1].on, "and ends the note");
+        transport.playing = false;
+        d->startPing();
+        runInstrument(loop, *d, 64);
+        d->collectPing();
+        check(d->pingState() == stock::PingState::done && d->measuredSamples() == 1000, "a ping after stopping works");
+    }
+}
+
+static void instrumentSaysWhyItIsSilent() {
+    Loopback loop(1000);
+    auto d = instrumentDevice(loop, -1);
+    check(d->problem() == "Choose a return input", "a new instrument says it has no return: " + d->problem().toStdString());
+    d->setReturnPort({0, true});
+    check(d->problem().isEmpty(), "and stops once one is chosen");
+}
+
+static void instrumentStateRoundTrips() {
+    Loopback loop(1000);
+    auto a = instrumentDevice(loop, 2, false);
+    a->setMeasured(777, 48000, Loopback::block);
+    setParam(*a, stock::external::offset, 5.0);
+    juce::MemoryBlock bytes; a->getStateInformation(bytes);
+    auto b = std::make_unique<stock::ExternalInstrument>();
+    b->setRateAndBufferSizeDetails(48000, Loopback::block); b->prepareToPlay(48000, Loopback::block);
+    b->setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
+    check(b->returnPort().first == 2 && !b->returnPort().stereo && b->measuredSamples() == 777, "the return and the measurement are saved");
+    check(b->getLatencySamples() == 777 + 240, "and so is the offset, in the latency: " + std::to_string(b->getLatencySamples()));
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -951,6 +1003,9 @@ int main() {
     playedNoteReachesThePortOnce();
     instrumentWindow();
     exportRefusesAnInstrument();
+    pingRefusedWhilePlaying();
+    instrumentSaysWhyItIsSilent();
+    instrumentStateRoundTrips();
     pingIgnoresAudioStillInFlight();
     analysisRendersWithoutMasterDevice();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
