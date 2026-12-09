@@ -32,7 +32,7 @@ static void require(bool ok, const char* message) {
 // GUI, MIDI hardware, or timing sleeps are involved.
 struct OfflineEngine {
     ToneEngine engine;
-    std::array<float, 256> left{}, right{};
+    std::array<float, 256> left{}, right{}, extra{};
     OfflineEngine() { engine.prepare(48000); }
     double render(int samples) {
         double energy = 0;
@@ -40,13 +40,15 @@ struct OfflineEngine {
             const int count = std::min(samples, static_cast<int>(left.size()));
             left.fill(std::numeric_limits<float>::quiet_NaN());
             right.fill(std::numeric_limits<float>::quiet_NaN());
-            float* outputs[]{left.data(), nullptr, right.data()};
-            engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 3, count, {});
+            extra.fill(std::numeric_limits<float>::quiet_NaN());
+            float* outputs[]{left.data(), right.data(), nullptr, extra.data()};
+            engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 4, count, {});
             for (int i = 0; i < count; ++i) {
                 require(std::isfinite(left[static_cast<std::size_t>(i)])
                     && left[static_cast<std::size_t>(i)] == right[static_cast<std::size_t>(i)]
                     && std::abs(left[static_cast<std::size_t>(i)]) <= 1.00001f,
-                    "device callback must write finite matching samples to every valid output");
+                    "device callback must write finite matching samples to both mix outputs");
+                require(extra[static_cast<std::size_t>(i)] == 0.0f, "outputs past the first two stay silent");
                 energy += left[static_cast<std::size_t>(i)] * left[static_cast<std::size_t>(i)];
             }
             samples -= count;

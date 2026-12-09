@@ -66,10 +66,11 @@ public:
         g.setColour(text);
         g.setFont(ui::font(16.0f, true));
         g.drawText(effect.getName(), juce::Rectangle<int>(margin + 12, 0, 300, headerHeight), juce::Justification::centredLeft);
-        ui::drawCaption(g, "Stock effect", getLocalBounds().removeFromTop(headerHeight).reduced(margin, 0), textFaint,
+        ui::drawCaption(g, headerNote, getLocalBounds().removeFromTop(headerHeight).reduced(margin, 0), textFaint,
                         juce::Justification::centredRight);
     }
     juce::Rectangle<int> content() const { return getLocalBounds().withTrimmedTop(headerHeight).reduced(margin); }
+    juce::String headerNote{"Stock effect"};   // the small caption at the right of the header
     std::size_t knobCount() const noexcept { return knobs.size(); }
     Knob& knob(std::size_t i) { return *knobs[i]; }
     // Message thread, 30 times a second: catch the controls up with host automation, then
@@ -901,6 +902,143 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 5, area.getWidth() / 5); }
 };
 
+// ---- External Audio Effect ---------------------------------------------------------
+
+// The channel menus both hardware devices use.
+namespace externalmenu {
+// Menu ids: 1 is None; a port is 2 + 2 * first channel, plus 1 when it is a single channel.
+inline int id(ExternalLink::Port p) noexcept { return p.first < 0 ? 1 : 2 + 2 * p.first + (p.stereo ? 0 : 1); }
+inline ExternalLink::Port port(int id) noexcept {
+    if (id < 2) return {-1, true};
+    return {(id - 2) / 2, (id - 2) % 2 == 0};
+}
+inline juce::String label(ExternalLink::Port p) {
+    return p.stereo ? juce::String(p.first + 1) + "-" + juce::String(p.first + 2) : juce::String(p.first + 1);
+}
+// Rebuilds a menu only when the device's channels or the chosen port change, so an open list is left alone.
+inline void fill(juce::ComboBox& box, std::pair<int, int>& key, ExternalLink::Port chosen, int lowest, int available) {
+    const std::pair<int, int> next{available, id(chosen)};
+    if (next == key) return;
+    key = next;
+    box.clear(juce::dontSendNotification);
+    box.addItem("None", 1);
+    for (int c = lowest; c + 1 < available; c += 2) box.addItem(label({c, true}), id({c, true}));
+    for (int c = lowest; c < available; ++c) box.addItem(label({c, false}), id({c, false}));
+    if (box.indexOfItemId(id(chosen)) < 0) {   // saved with another device: keep it, and say so
+        const bool present = chosen.first >= lowest && chosen.first + (chosen.stereo ? 1 : 0) < available;
+        box.addItem(label(chosen) + (present ? "" : " (unavailable)"), id(chosen));
+    }
+    box.setSelectedId(id(chosen), juce::dontSendNotification);
+}
+}  // namespace externalmenu
+
+class ExternalEditor final : public EffectEditor {
+public:
+    explicit ExternalEditor(ExternalEffect& e) : EffectEditor(e, ui::colours::accent, 640, 280), device(e) {
+        addKnob(external::sendGain, "Send gain"); addKnob(external::returnGain, "Return gain");
+        addKnob(external::mix, "Mix"); addKnob(external::offset, "Offset");
+        addAndMakeVisible(sends); addAndMakeVisible(returns); addAndMakeVisible(ping);
+        sends.onChange = [this] { device.setSendPort(port(sends.getSelectedId())); tick(); };
+        returns.onChange = [this] { device.setReturnPort(port(returns.getSelectedId())); tick(); };
+        ping.onClick = [this] { device.startPing(); };
+        tick();
+        finishSetup();
+    }
+    juce::ComboBox& sendMenu() noexcept { return sends; }
+    juce::ComboBox& returnMenu() noexcept { return returns; }
+    juce::TextButton& pingButton() noexcept { return ping; }
+    const juce::String& statusLine() const noexcept { return shown; }
+
+    void tick() override {
+        fill(sends, sendKey, device.sendPort(), 2, device.availableOutputs());
+        fill(returns, returnKey, device.returnPort(), 0, device.availableInputs());
+        const auto state = device.pingState();
+        ping.setEnabled(device.sendPort().first >= 0 && device.returnPort().first >= 0
+                        && state != PingState::listening && state != PingState::measuring);
+        if (const auto next = device.status(); next != shown) { shown = next; repaint(statusArea); }
+    }
+    void paint(juce::Graphics& g) override {
+        EffectEditor::paint(g);
+        ui::drawCaption(g, "Send", sendCaption);
+        ui::drawCaption(g, "Return", returnCaption);
+        ui::drawCaption(g, shown, statusArea, ui::colours::text);
+    }
+    void resized() override {
+        auto area = content();
+        auto row = area.removeFromTop(32);
+        sendCaption = row.removeFromLeft(48); sends.setBounds(row.removeFromLeft(160)); row.removeFromLeft(18);
+        returnCaption = row.removeFromLeft(64); returns.setBounds(row.removeFromLeft(160)); row.removeFromLeft(18);
+        ping.setBounds(row.removeFromLeft(90));
+        area.removeFromTop(8);
+        statusArea = area.removeFromTop(20);
+        area.removeFromTop(12);
+        layoutKnobs(area, 0, 4, area.getWidth() / 4);
+    }
+private:
+    static int id(ExternalLink::Port p) noexcept { return externalmenu::id(p); }
+    static ExternalLink::Port port(int id) noexcept { return externalmenu::port(id); }
+    static void fill(juce::ComboBox& box, std::pair<int, int>& key, ExternalLink::Port chosen, int lowest, int available) {
+        externalmenu::fill(box, key, chosen, lowest, available);
+    }
+    ExternalEffect& device;
+    juce::ComboBox sends, returns;
+    juce::TextButton ping{"Ping"};
+    std::pair<int, int> sendKey{-1, -1}, returnKey{-1, -1};
+    juce::Rectangle<int> sendCaption, returnCaption, statusArea;
+    juce::String shown;
+};
+
+// ---- External Instrument -----------------------------------------------------------
+
+class ExternalInstrumentEditor final : public EffectEditor {
+public:
+    explicit ExternalInstrumentEditor(ExternalInstrument& e) : EffectEditor(e, ui::colours::accent, 640, 280), device(e) {
+        headerNote = "Stock instrument";
+        addKnob(external::returnGain, "Return gain"); addKnob(external::offset, "Offset");
+        addAndMakeVisible(returns); addAndMakeVisible(ping);
+        returns.onChange = [this] { device.setReturnPort(externalmenu::port(returns.getSelectedId())); tick(); };
+        ping.onClick = [this] { device.startPing(); };
+        tick();
+        finishSetup();
+    }
+    juce::ComboBox& returnMenu() noexcept { return returns; }
+    juce::TextButton& pingButton() noexcept { return ping; }
+    const juce::String& statusLine() const noexcept { return shown; }
+    const juce::String& midiLine() const noexcept { return midi; }
+
+    void tick() override {
+        externalmenu::fill(returns, returnKey, device.returnPort(), 0, device.availableInputs());
+        const auto state = device.pingState();
+        ping.setEnabled(device.returnPort().first >= 0 && state != PingState::listening && state != PingState::measuring);
+        if (const auto next = device.status(); next != shown) { shown = next; repaint(statusArea); }
+        if (const auto next = device.midiOutLine(); next != midi) { midi = next; repaint(midiArea); }
+    }
+    void paint(juce::Graphics& g) override {
+        EffectEditor::paint(g);
+        ui::drawCaption(g, "Return", returnCaption);
+        ui::drawCaption(g, midi, midiArea, ui::colours::textDim);
+        ui::drawCaption(g, shown, statusArea, ui::colours::text);
+    }
+    void resized() override {
+        auto area = content();
+        auto row = area.removeFromTop(32);
+        returnCaption = row.removeFromLeft(64); returns.setBounds(row.removeFromLeft(160)); row.removeFromLeft(18);
+        ping.setBounds(row.removeFromLeft(90));
+        area.removeFromTop(8);
+        midiArea = area.removeFromTop(20);
+        statusArea = area.removeFromTop(20);
+        area.removeFromTop(12);
+        layoutKnobs(area, 0, 2, area.getWidth() / 4);
+    }
+private:
+    ExternalInstrument& device;
+    juce::ComboBox returns;
+    juce::TextButton ping{"Ping"};
+    std::pair<int, int> returnKey{-1, -1};
+    juce::Rectangle<int> returnCaption, midiArea, statusArea;
+    juce::String shown, midi;
+};
+
 inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     const juce::String id(effect.effectInfo().id);
     if (id == catalog[0].id) return new EqEditor(static_cast<EqEffect&>(effect));
@@ -921,6 +1059,8 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[15].id) return new MultibandEditor(static_cast<MultibandEffect&>(effect));
     if (id == catalog[16].id) return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
     if (id == catalog[17].id) return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
+    if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
+    if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
 // Including this header installs the editors; without it the host shows its generic one.

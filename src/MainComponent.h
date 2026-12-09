@@ -7,6 +7,7 @@
 #include "PianoRollAudition.h"
 #include "PianoRollGhostSources.h"
 #include "MidiClipImport.h"
+#include "MidiClipExport.h"
 #include "MidiCapture.h"
 #include "CompactWorkspace.h"
 #include "TrackMixerPanel.h"
@@ -30,6 +31,7 @@
 #include "TempoWarp.h"
 #include "StreamingTempoWarp.h"
 #include "WavExport.h"
+#include "AudioDeviceSettings.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
 #endif
@@ -75,6 +77,13 @@ public:
             syncMidiOutputTargets();
         };
         syncMidiOutputTargets();
+        // The External Instrument's window shows the track's MIDI output, which the MIDI Out panel owns.
+        alien::stock::ExternalInstrument::midiLabel = [this](int track) {
+            const auto& document = controller.document();
+            if (track < 0 || track >= document.trackCount()) return juce::String();
+            const auto& target = document.tracks[static_cast<std::size_t>(track)].settings.midiOut;
+            return target.valid() ? target.deviceName + ", channel " + juce::String(target.channel) : juce::String();
+        };
 
         addWorkspace("16-step sequencer", stepsView);
         addWorkspace("Piano roll", pianoRoll);
@@ -283,7 +292,10 @@ public:
         typingInput.octaveChanged = [this] { updateOctave(); };
         updateOctave();
         keyboardState.addListener(this);
-        const auto audioError = audio.initialiseWithDefaultDevices(0, 2);
+        // The devices and channels chosen last time, or the default stereo output when there are none to restore.
+        const auto savedAudio = alien::loadAudioDeviceSettings(alien::audioDeviceSettingsFile());
+        const auto audioError = audio.initialise(0, 2, savedAudio.get(), true);
+        audio.addChangeListener(this);
         audio.addAudioCallback(&engine);
         syncViewButtons();
         startTimerHz(20);
@@ -295,9 +307,11 @@ public:
     }
 
     ~MainComponent() override {
+        alien::stock::ExternalInstrument::midiLabel = nullptr;
         stopTimer();
         if (keySource != nullptr) keySource->removeKeyListener(this);
         tabs.getTabbedButtonBar().removeChangeListener(this);
+        audio.removeChangeListener(this);
         releaseNotes();
         keyboardState.removeListener(this);
         if (audioWorkCancellation) audioWorkCancellation->store(true);
@@ -532,6 +546,7 @@ private:
 #endif
                 case Menu::exportSong:showView(5);chooseWavExport();break;
                 case Menu::exportLoop:showView(5);chooseWavExport(controller.timeline().loopStart,controller.timeline().loopEnd);break;
+                case Menu::exportMidi:showView(5);chooseMidiSongExport();break;
                 case Menu::quit:if(auto* app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();break;
                 case Menu::undo:undo();break;
                 case Menu::redo:redo();break;
@@ -744,6 +759,7 @@ private:
     void wireTimeline() {
         timelineView.onExport = [this](std::int64_t from, std::int64_t to) { chooseWavExport(from, to); };
         timelineView.onExportStems = [this](std::int64_t from, std::int64_t to) { chooseStemExport(from, to); };
+        timelineView.onExportMidi = [this](std::int64_t from, std::int64_t to) { chooseMidiSongExport(from, to); };
         timelineView.onFreezeTrack=[this](int track){startTrackFreeze(track);};
         // The automation editor offers the parameters of the plugins on the chosen track (T1-09).
         timelineView.trackAutomation().pluginParameters = [this](int track) {
@@ -944,6 +960,42 @@ private:
             const auto growth = alien::midi_import::loopGrowth(clip);
             const auto result = pianoRoll.importNotes(notes, growable ? &growth : nullptr);
             pianoRoll.showStatus(alien::midi_import::describe(clip, result, file.getFileNameWithoutExtension()));
+        };
+        pianoRoll.queryExportName = [this]() -> juce::String {
+            const auto& d = controller.document();
+            if (rollTarget.rack) {
+                const auto& rack = controller.channelRack();
+                const auto& ch = rack.info[static_cast<std::size_t>(rollTarget.channel)].name;
+                const auto& pat = rack.patternNames[static_cast<std::size_t>(rack.selectedPattern)];
+                return juce::String::fromUTF8(ch.c_str(), static_cast<int>(ch.size())) + " - "
+                     + juce::String::fromUTF8(pat.c_str(), static_cast<int>(pat.size()));
+            }
+            const auto trackName = d.selectedTrack >= 0 && d.selectedTrack < d.trackCount()
+                ? d.tracks[static_cast<std::size_t>(d.selectedTrack)].name : juce::String("Track");
+            if (rollTarget.placement != 0) {
+                const auto placement = d.placementName(rollTarget.placement);
+                return trackName + " - " + (placement.isNotEmpty() ? placement : juce::String("Song clip"));
+            }
+            const auto sceneName = d.selectedScene >= 0 && d.selectedScene < d.sceneCount()
+                ? d.scenes[static_cast<std::size_t>(d.selectedScene)].name : juce::String("Scene");
+            return trackName + " - " + sceneName;
+        };
+        pianoRoll.onExportMidiFile = [this](const juce::File& file) {
+            const auto target = alien::midi_export::ensureMidiExtension(file);
+            const auto& d = controller.document();
+            const auto meter = d.timeline.meterMap().meterAtBar(0);
+            alien::midi_export::ClipExportOptions opts;
+            opts.trackName = pianoRoll.queryExportName ? pianoRoll.queryExportName() : juce::String("Clip");
+            opts.bpm = static_cast<double>(d.bpm);
+            opts.numerator = meter.numerator;
+            opts.denominator = meter.denominator;
+            const bool isDrumTrack = !rollTarget.rack && d.selectedTrack >= 0 && d.selectedTrack < d.trackCount()
+                && d.tracks[static_cast<std::size_t>(d.selectedTrack)].settings.instrument == 1;
+            opts.channel = isDrumTrack ? alien::midi_export::gmDrumChannel : 1;
+            const auto result = alien::midi_export::exportClipToFile(target, pianoRoll.getPattern(), opts);
+            const auto msg = alien::midi_export::describeExport(result, target);
+            pianoRoll.showStatus(msg);
+            statusBar.setProjectStatus(msg, result.ok ? target.getFullPathName() : result.error);
         };
         // Edit > Capture MIDI: the last phrase played live goes in at the cursor the same way, as one undo step.
         pianoRoll.onCaptureMidi = [this] {
@@ -1513,7 +1565,11 @@ private:
     }
 
     // Callbacks ---------------------------------------------------------------
-    void changeListenerCallback(juce::ChangeBroadcaster*) override {
+    void changeListenerCallback(juce::ChangeBroadcaster* source) override {
+        if (source == &audio) {   // the user changed the audio setup: remember it
+            alien::saveAudioDeviceSettings(alien::audioDeviceSettingsFile(), audio.createStateXml().get());
+            return;
+        }
         const int tab = tabs.getCurrentTabIndex();
         const int newMode = modeForTab(tab);
         if (tab == 1 && rollTarget.rack) loadSelectedClip();   // the rack may have changed while another view showed
@@ -1667,7 +1723,7 @@ private:
     void showAudioSettings() {
         if(projectBusy || activeCapture) return;
         if(audioSettingsWindow){audioSettingsWindow->toFront(true);return;}
-        auto* selector=new juce::AudioDeviceSelectorComponent(audio,0,alien::maxTrackInputs,0,2,false,false,true,false);
+        auto* selector=new juce::AudioDeviceSelectorComponent(audio,0,alien::maxTrackInputs,0,alien::maxTrackInputs,false,false,true,false);
         selector->setSize(560,420);
         juce::DialogWindow::LaunchOptions options;options.content.setOwned(selector);
         options.dialogTitle="Audio input & output";options.dialogBackgroundColour=alien::ui::colours::surface;
@@ -1902,6 +1958,39 @@ private:
                     safe->exportWav(chooser.getResult().withFileExtension(extension), from, to, false, false, settings);
             });
     }
+    void chooseMidiSongExport(std::int64_t from = 0, std::int64_t to = -1) {
+        if (exportCancellation || projectBusy || controller.isBusy() || controller.isRecording()) return;
+        if (!alien::midi_export::songHasExportableMidi(controller.document(), from, to)) {
+            const juce::String msg = "No MIDI notes to export in the selected song range.";
+            timelineView.setStatus(msg);
+            statusBar.setProjectStatus(msg, msg);
+            return;
+        }
+        const auto current = controller.currentFile();
+        auto stem = current != juce::File{}
+            ? juce::File::createLegalFileName(current.getFileNameWithoutExtension()).trim()
+            : juce::String("Alien Studio Song");
+        if (stem.isEmpty()) stem = "Alien Studio Song";
+        const auto parent = current != juce::File{} && current.getParentDirectory().isDirectory()
+            ? current.getParentDirectory() : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+        exportFileChooser = std::make_unique<juce::FileChooser>("Export Song as Standard MIDI (.mid)",
+            parent.getChildFile(stem + ".mid"), "*.mid");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        exportFileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                       | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe, from, to, stem](const juce::FileChooser& chooser) {
+                if (safe == nullptr || chooser.getResult() == juce::File{}) return;
+                const auto target = alien::midi_export::ensureMidiExtension(chooser.getResult());
+                alien::midi_export::SongExportOptions opts;
+                opts.fromTick = from;
+                opts.toTick = to;
+                opts.sequenceName = stem;
+                const auto result = alien::midi_export::exportSongToFile(target, safe->controller.document(), opts);
+                const auto msg = alien::midi_export::describeExport(result, target);
+                safe->timelineView.setStatus(msg);
+                safe->statusBar.setProjectStatus(msg, result.ok ? target.getFullPathName() : result.error);
+            });
+    }
     void startTrackFreeze(int track) {
         if(exportCancellation || projectBusy || controller.isBusy())return;
         const auto refusal=controller.freezeRefusal(track);
@@ -2044,6 +2133,7 @@ private:
         auto exportRacks=pluginStates();
         for(std::size_t t=0;t<exportRacks.size();++t)if(controller.isTrackFrozen(static_cast<int>(t)))exportRacks[t]={};
         const bool withMaster = !stems && !analyse;
+        options.masterEffects = withMaster;
         { auto errors=renderHost->restore(exportRacks,withMaster ? controller.document().masterPlugins : alien::PluginRackState{},controller.returnRacks(),controller.busRacks(),renderRate);
           errors+=renderHost->restoreRackChannels(controller.rackPlugins(),renderRate);
           for (const auto& [rack, state] : documentRacks())   // the render's plugins follow the macros too
@@ -2274,6 +2364,10 @@ private:
     }
     // The browser's choice: a stock effect or a scanned plugin.
     std::optional<juce::PluginDescription> browserChoice(int choice) const {
+        if(choice>=alien::PluginBrowser::stockInstrumentBase) {
+            const int index=choice-alien::PluginBrowser::stockInstrumentBase; if(index<0 || index>=static_cast<int>(alien::stock::instrumentCatalog.size()))return std::nullopt;
+            return alien::stock::describeInstrument(alien::stock::instrumentCatalog[static_cast<std::size_t>(index)]);
+        }
         if(choice>=alien::PluginPanel::stockBase) {
             const int stockIndex=choice-alien::PluginPanel::stockBase; if(stockIndex<0 || stockIndex>=static_cast<int>(alien::stock::catalog.size()))return std::nullopt;
             return alien::stock::describe(alien::stock::catalog[static_cast<std::size_t>(stockIndex)]);
@@ -2288,6 +2382,7 @@ private:
         const auto chosen=browserChoice(choice);
         if(!chosen)return;
         if(!chosen->isInstrument){pluginPanel.setStatus("A layer is an instrument; effects go in FX slots.");return;}
+        if(alien::stock::isStockInstrument(*chosen)){pluginPanel.setStatus(chosen->name+" goes in the track's instrument slot, not a layer.");return;}
         runPluginCommand(alien::command::AddInstrumentLayer{t,alien::PluginState{chosen->createXml()->toString(),{},false},0,127,1.0});
     }
     // Instrument racks part 3: the chosen effect at the end of a layer's own FX.

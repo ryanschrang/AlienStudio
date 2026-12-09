@@ -107,8 +107,8 @@ struct Rig {
         std::vector<float> out;
         while (samples > 0) {
             const int count = std::min({samples, block, static_cast<int>(left.size())});
-            float* outputs[]{left.data(), nullptr, right.data()};
-            engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 3, count, {});
+            float* outputs[]{left.data(), right.data()};
+            engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, count, {});
             out.insert(out.end(), left.begin(), left.begin() + count);
             samples -= count;
         }
@@ -138,8 +138,8 @@ struct Rig {
             const int count = std::min(samples, static_cast<int>(left.size()));
             left.fill(std::numeric_limits<float>::quiet_NaN());
             right.fill(std::numeric_limits<float>::quiet_NaN());
-            float* outputs[]{left.data(), nullptr, right.data()};
-            engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 3, count, {});
+            float* outputs[]{left.data(), right.data()};
+            engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, count, {});
             for (int i = 0; i < count; ++i) {
                 const auto k = static_cast<std::size_t>(i);
                 require(std::isfinite(left[k]) && left[k] == right[k] && std::abs(left[k]) <= 1.00001f,

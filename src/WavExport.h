@@ -6,6 +6,7 @@
 #include "SpectralBalance48k.h"
 #include "IntegratedLoudness48k.h"
 #include "ExportSettings.h"
+#include "StockEffects.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cmath>
 #include <limits>
@@ -43,6 +44,7 @@ struct WavExportOptions {
     std::array<const SessionAudioClip*, rack::maxChannels> rackClips{};
     int freezeTrack{-1};       // >=0: one post-FX, pre-fader Session track WAV.
     bool stems{false};         // target is a new folder; capture aligned buses before master processing.
+    bool masterEffects{true};  // false: the engine was prepared without Master FX (the mastering assistant)
     ExportFileSettings file{};  // P0-04: the format of a Song export's one file (stems and freezes keep their own)
     int blockFrames{512};       // frames per render call (1..512); the result is the same for any size
 };
@@ -126,6 +128,48 @@ inline std::int64_t exportFrameCount(const timeline::TempoMap& tempo, std::int64
     return static_cast<std::int64_t>(std::ceil(frames - 1.0e-9L));
 }
 
+// Hardware devices only run on the audio device, so an offline render through an active one would be missing its
+// sound. Names the first chain that stops this render (freezeTrack >= 0: that track's chain only; stems are taken
+// before the Master, and some renders leave it out), as text for the user; empty when nothing does.
+inline juce::String externalDeviceBlockingRender(const SessionProjectData& project, int freezeTrack, bool skipMaster = false) {
+    // The name of the hardware device a slot holds, or empty when it holds none or it is bypassed.
+    const auto device = [](const PluginState& state) -> juce::String {
+        if (state.bypass || state.descriptionXml.isEmpty()) return {};
+        juce::PluginDescription description;
+        const auto xml = juce::parseXML(state.descriptionXml);
+        if (!xml || !description.loadFromXml(*xml) || !stock::isStock(description)) return {};
+        if (description.fileOrIdentifier == stock::catalog[18].id) return "External Audio Effect";
+        if (description.fileOrIdentifier == stock::instrumentCatalog[0].id) return "External Instrument";
+        return {};
+    };
+    juce::String found;
+    const auto active = [&](const PluginState& state) { found = device(state); return found.isNotEmpty(); };
+    const auto blocks = [&](const PluginRackState& rack) {
+        if (active(rack.instrument)) return true;
+        if (std::any_of(rack.effects.begin(), rack.effects.end(), active)) return true;
+        return std::any_of(rack.layers.begin(), rack.layers.end(),
+            [&](const InstrumentLayer& layer) { return std::any_of(layer.effects.begin(), layer.effects.end(), active); });
+    };
+    const auto text = [&](const juce::String& chain) {
+        return chain + " has an " + found + ", which only runs on the audio device. Bypass it to render.";
+    };
+    const auto named = [](const juce::String& own, const juce::String& otherwise) { return own.isNotEmpty() ? own : otherwise; };
+    for (std::size_t t = 0; t < project.plugins.size(); ++t) {
+        if (freezeTrack >= 0 && static_cast<int>(t) != freezeTrack) continue;
+        if (t < project.trackSettings.size() && project.trackSettings[t].frozen()) continue;
+        if (blocks(project.plugins[t]))
+            return text(named(t < project.trackNames.size() ? project.trackNames[t] : juce::String(),
+                              "Track " + juce::String(static_cast<int>(t) + 1)));
+    }
+    if (freezeTrack >= 0) return {};
+    if (!skipMaster && blocks(project.masterPlugins)) return text("Master");
+    for (std::size_t r = 0; r < project.returnPlugins.size(); ++r)
+        if (blocks(project.returnPlugins[r])) return text(defaultReturnName(static_cast<int>(r)));
+    for (std::size_t b = 0; b < project.busPlugins.size(); ++b)
+        if (blocks(project.busPlugins[b])) return text(named(project.buses[b].name, "Bus " + juce::String(static_cast<int>(b) + 1)));
+    return {};
+}
+
 // Worker-only render, with an isolated engine using exactly the live DSP path.
 // The caller retains all pointed-to sample assets until this function returns.
 inline bool exportArrangementWav(const juce::File& target, const SessionProjectData& project,
@@ -145,6 +189,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     if (!project.valid() || !livesong.timeline.valid(project.trackCount(), project.sceneCount(), project.channelRack.patternCount)
         || !livesong.timeline.hasRegions()) {
         error="Add at least one clip or pattern to the Arrangement before exporting."; return false;
+    }
+    if (const auto blocked = externalDeviceBlockingRender(project, options.freezeTrack, options.stems || !options.masterEffects); blocked.isNotEmpty()) {
+        error = blocked; return false;
     }
     // The export plays the song through once from the requested start, never looping.
     // (A snapshot is megabytes: it lives on the heap, never on this thread's stack.)

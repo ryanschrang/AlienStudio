@@ -1,4 +1,5 @@
 #pragma once
+#include "HardwareIO.h"
 #include "ParameterAutomation.h"
 #include "PluginFault.h"
 #include "PluginState.h"
@@ -25,6 +26,7 @@ class PluginRuntime {
 public:
     // Racks: one per Session track, then the master, then the return slots (A-H), then the group buses.
     static constexpr int blockSize = 512, maxDelay = 96000, masterIndex = maxSessionTracks;
+    HardwareIO hardware;   // the audio device's channels for the block being rendered; external devices read it
     static constexpr int maxPluginChannels = 64;   // the most channels a hosted instrument may keep (T1-09)
     static constexpr int returnBase = masterIndex + 1, busBase = returnBase + maxReturns, rackCount = busBase + maxBuses;
     static constexpr int returnIndex(int r) noexcept { return returnBase + r; }
@@ -686,6 +688,7 @@ public:
         fault::Fault fault;
         const bool ready=fault::guarded([&]{
             slot.processor->setPlayHead(&playHead);
+            if (auto* device=dynamic_cast<HardwareDevice*>(slot.processor.get())) { device->bindHardware(&hardware); device->bindTrack(rack); }
             slot.processor->setRateAndBufferSizeDetails(rate,blockSize);
             slot.processor->prepareToPlay(rate,blockSize);
         },fault);
