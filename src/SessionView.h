@@ -725,6 +725,14 @@ public:
         else if (action < 0) controller.stopAllTracks();
         refreshClips();
     }
+    // Called by the owner when a MIDI pad mapped to one clip was pressed: it launches as a click on its cell does.
+    void handleControllerClip(int track, int scene) {
+        if (!controller.document().isValidCell(track, scene)) return;
+        controller.launchClip(track, scene);
+        launched();
+        selectionChanged();
+        refreshClips();
+    }
 
     std::pair<int, int> sampleDropCell(juce::Point<int> point) const {
         const auto local = viewport.getLocalPoint(this, point);
@@ -1265,8 +1273,11 @@ public:
     static constexpr int trackTargetId(int track, int item) noexcept { return trackTargetBase + track * trackTargetStride + item; }
     static constexpr int macroTargetItem = 4 + maxReturns;
     static constexpr int pluginTargetId = 8;   // the plugin parameter last touched (part 3)
+    // The chooser item of track `track`'s clip in scene `scene` (part 4), in the track's Clip submenu.
+    static constexpr int clipTargetId(int track, int scene) noexcept { return clipTargetBase + track * maxSessionScenes + scene; }
 private:
-    static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7, trackTargetBase = 100, trackTargetStride = 32;
+    static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7, trackTargetBase = 100, trackTargetStride = 32, clipTargetBase = 10000;
+    static_assert(trackTargetBase + maxSessionTracks * trackTargetStride <= clipTargetBase, "clip items must not overlap track items");
     static_assert(macroTargetItem + controller_map::macroCount <= trackTargetStride);
     std::optional<std::pair<alien::automation::ParameterTarget, juce::String>> touchedParameter() const {
         return lastTouchedParameter ? lastTouchedParameter() : std::nullopt;
@@ -1277,6 +1288,7 @@ private:
         juce::String signature(d.trackCount());
         if (touched) signature << "|p" << juce::String(static_cast<juce::uint64>(touched->first.instance)) << "/" << juce::String::fromUTF8(touched->first.parameterId.c_str())
                                << "/" << touched->second;
+        for (const auto& scene : d.scenes) signature << "|s" << scene.name;
         for (const auto& t : d.tracks) {
             signature << "|" << t.name;
             for (const auto& macro : t.plugins.macros) signature << "/" << macro.name;
@@ -1304,6 +1316,13 @@ private:
                 const auto& macroName = macros[static_cast<std::size_t>(m)].name;
                 menu.addItem(base + macroTargetItem + m, macroName.isNotEmpty() ? macroName : "Macro " + juce::String(m + 1));
             }
+            juce::PopupMenu clips;
+            for (int s = 0; s < d.sceneCount() && s < maxSessionScenes; ++s) {
+                const auto& sceneName = d.scenes[static_cast<std::size_t>(s)].name;
+                clips.addItem(clipTargetId(t, s), "Scene " + juce::String(s + 1) + (sceneName.isNotEmpty() ? ": " + sceneName : juce::String()));
+            }
+            menu.addSeparator();
+            menu.addSubMenu("Clip", clips);
             const auto& name = d.tracks[static_cast<std::size_t>(t)].name;
             controllerTarget.getRootMenu()->addSubMenu(name.isNotEmpty() ? name : "Track " + juce::String(t + 1), menu);
         }
@@ -1322,6 +1341,10 @@ private:
             const auto touched = touchedParameter();
             if (!touched) return std::nullopt;
             return command::MapController{Kind::pluginParameter, -1, -1, 0, 0, touched->first.instance, touched->first.parameterId};
+        }
+        if (id >= clipTargetBase) {
+            const int clipTrack = (id - clipTargetBase) / maxSessionScenes, clipScene = (id - clipTargetBase) % maxSessionScenes;
+            return d.isValidCell(clipTrack, clipScene) ? std::optional(command::MapController{Kind::clip, clipTrack, clipScene}) : std::nullopt;
         }
         const int track = (id - trackTargetBase) / trackTargetStride, item = (id - trackTargetBase) % trackTargetStride;
         if (id < trackTargetBase || track >= d.trackCount()) return std::nullopt;

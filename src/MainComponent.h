@@ -671,6 +671,7 @@ private:
             else statusBar.setProjectStatus("External sync is off.", {});
         };
         controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
+        controllerDispatcher.launchClip = [this](int track, int scene) { sessionView.handleControllerClip(track, scene); };
         controllerDispatcher.stopAll = [this] { sessionView.handleControllerAction(-1); };
         controllerDispatcher.isPlaying = [this] { return engine.playing.load(); };
         controllerDispatcher.togglePlay = [this] { togglePlay(); };

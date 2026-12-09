@@ -1669,6 +1669,21 @@ static void controllerMappingChecks() {
     const auto* knob = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, 5 * 128 + 70);
     require(knob != nullptr && knob->target == alien::controller_map::Target{alien::controller_map::Kind::pluginParameter, 0, -1, 0x42, "gain"}
             && shown->getText() == "CC 70  |  Ch 6", "Learn binds the next CC to that parameter");
+    // One clip, from the track's Clip submenu: track 1, scene 2.
+    const int clipItem = SessionView::clipTargetId(0, 1);
+    target->setSelectedId(clipItem, juce::sendNotificationSync);
+    require(target->getSelectedId() == clipItem && shown->getText() == "Unmapped", "a clip can be chosen, unmapped at first");
+    clickButton(*learn);
+    require(!rig.engine.controllerMappings.processCC(9, 36, 127), "the pad is learned");
+    v.tick();
+    const auto* pad = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, 9 * 128 + 36);
+    require(pad != nullptr && pad->target == alien::controller_map::Target{alien::controller_map::Kind::clip, rig.controller.document().trackId(alien::TrackRole::session, 0).value, 1}
+            && shown->getText() == "CC 36  |  Ch 10", "Learn binds the next CC to that clip");
+    v.handleControllerClip(1, 0);
+    require(rig.controller.document().selectedTrack == 1 && rig.controller.document().selectedScene == 0, "a mapped pad launches its clip, selecting it as a click does");
+    const auto selected = std::pair{rig.controller.document().selectedTrack, rig.controller.document().selectedScene};
+    v.handleControllerClip(99, 0); v.handleControllerClip(0, 999);
+    require(std::pair{rig.controller.document().selectedTrack, rig.controller.document().selectedScene} == selected, "a clip that is not there is ignored");
 }
 
 int main() {

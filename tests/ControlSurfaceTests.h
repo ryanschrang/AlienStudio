@@ -47,6 +47,12 @@ static void controlSurfaceChecks() {
          [&] { return mappings.size() == 6 && mappings.back().target == cm::Target{cm::Kind::pluginParameter, 0, -1, 0x1234, "cutoff"}; },
          "a knob to a plugin parameter, by the plugin's identity and the parameter's ID");
     require(cmd::describe(c.document(), plugin).contains("cutoff"), "it names the parameter");
+    const auto track2 = c.document().trackId(alien::TrackRole::session, 2).value;
+    const cmd::MapController clipPad{cm::Kind::clip, 2, 1, 1, 26};
+    step(clipPad, "Map MIDI control",
+         [&] { return mappings.size() == 7 && mappings.back().target == cm::Target{cm::Kind::clip, track2, 1}; },
+         "a pad to one clip, by its track's identity and its scene");
+    require(cmd::describe(c.document(), clipPad).contains("launch clip") && cmd::describe(c.document(), clipPad).contains("scene 2"), "it names the clip");
     require(cmd::describe(c.document(), cmd::MapController{cm::Kind::trackPan, 1, -1, 2, 10}).contains("channel 3 CC 10"), "it names the control");
     {
         const auto says = [&](const cmd::Command& edit, const char* why) {
@@ -68,6 +74,10 @@ static void controlSurfaceChecks() {
         says(cmd::MapController{cm::Kind::pluginParameter, 1, -1, 0, 1, 0x1234, "cutoff"}, "not a track or slot");
         says(cmd::MapController{cm::Kind::trackVolume, 1, -1, 0, 1, 0x1234, "cutoff"}, "Only a plugin parameter target");
         says(cmd::MapController{cm::Kind::scene, -1, 999, 0, 1}, "no scene 999");
+        says(cmd::MapController{cm::Kind::clip, 1, 999, 0, 1}, "no scene 999");
+        says(cmd::MapController{cm::Kind::clip, 1, -1, 0, 1}, "no scene -1");
+        says(cmd::MapController{cm::Kind::clip, -1, 0, 0, 1}, "no track -1");
+        says(cmd::MapController{cm::Kind::clip, 99, 0, 0, 1}, "no track 99");
         says(cmd::MapController{static_cast<cm::Kind>(12), -1, -1, 0, 1}, "target is scene");
         says(cmd::ClearControllerMapping{5, 5}, "No MIDI control is mapped");
     }
@@ -79,6 +89,8 @@ static void controlSurfaceChecks() {
     int launched = -1; bool playing = false;
     dispatcher.launchScene = [&](int scene) { launched = scene; };
     dispatcher.stopAll = [&] { launched = -2; };
+    std::pair<int, int> launchedClip{-1, -1};
+    dispatcher.launchClip = [&](int track, int scene) { launchedClip = {track, scene}; };
     dispatcher.isPlaying = [&] { return playing; };
     dispatcher.togglePlay = [&] { playing = !playing; };
     dispatcher.sync(c.document(), audio);
@@ -110,6 +122,13 @@ static void controlSurfaceChecks() {
     require(dispatcher.drain(queue, c) == 1 && c.document().tracks[2].settings.send[0] == 1.0f, "a knob sets a send");
     move(1, 24, 127);
     require(dispatcher.drain(queue, c) == 1 && launched == 0, "a pad launches its scene");
+    move(1, 26, 127);
+    require(dispatcher.drain(queue, c) == 1 && launchedClip == std::pair<int, int>{2, 1} && launched == 0, "a pad launches its clip, and only its clip");
+    launchedClip = {-1, -1};
+    move(1, 26, 127); move(1, 26, 0);
+    require(dispatcher.drain(queue, c) == 0 && launchedClip.first == -1, "holding or releasing it launches nothing more");
+    move(1, 26, 100);
+    require(dispatcher.drain(queue, c) == 1 && launchedClip == std::pair<int, int>{2, 1}, "the next press launches it again");
     {
         int pushed = 0;
         dispatcher.macrosChanged = [&] { ++pushed; };
@@ -149,12 +168,21 @@ static void controlSurfaceChecks() {
     dispatcher.sync(c.document(), audio);
     move(0, 7, 127);
     require(dispatcher.drain(queue, c) == 0 && cm::mappingFor(c.document().controllerMappings, 7) != nullptr, "a stale track target is kept and ignored");
+    launchedClip = {-1, -1};
+    move(1, 26, 0); move(1, 26, 127);
+    require(dispatcher.drain(queue, c) == 1 && launchedClip == std::pair<int, int>{1, 1}, "a clip pad follows its track when tracks above it are deleted");
+    require(commands.execute(cmd::DeleteTrack{1}).ok, "delete the track the clip pad points at");
+    dispatcher.sync(c.document(), audio);
+    launchedClip = {-1, -1};
+    move(1, 26, 0); move(1, 26, 127);
+    require(dispatcher.drain(queue, c) == 0 && launchedClip.first == -1 && cm::mappingFor(c.document().controllerMappings, 1 * 128 + 26) != nullptr,
+            "a clip pad whose track is gone is kept and launches nothing");
 
     // Scripts.
     juce::String error;
     for (const cmd::Command& command : {cmd::Command{cmd::MapController{cm::Kind::send, 2, 0, 3, 40}}, cmd::Command{cmd::MapController{cm::Kind::scene, -1, 2, 0, 1}},
                                         cmd::Command{cmd::MapController{cm::Kind::stopAll, -1, -1, 15, 127}}, cmd::Command{cmd::ClearControllerMapping{3, 40}},
-                                        cmd::Command{cmd::MapController{cm::Kind::macro, 1, 5, 2, 50}},
+                                        cmd::Command{cmd::MapController{cm::Kind::macro, 1, 5, 2, 50}}, cmd::Command{cmd::MapController{cm::Kind::clip, 1, 3, 5, 70}},
                                         cmd::Command{cmd::MapController{cm::Kind::pluginParameter, -1, -1, 4, 60, 0xabcdef0123456789ull, "Filter Cutoff"}}}) {
         error.clear();
         const auto parsed = cmd::parse(cmd::name(command), juce::JSON::parse(juce::JSON::toString(cmd::arguments(command))), error);
