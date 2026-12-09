@@ -49,7 +49,7 @@ public:
         folder.setButtonText("Choose sample folder..."); folder.onClick = [this] { chooseFolder(); };
         starter.setButtonText("Starter Pack"); starter.setTooltip("Drum sounds that come with Alien Studio");
         starter.onClick = [this] { showStarterPack(); };
-        search.setName("Sample search"); search.setTextToShowWhenEmpty("Search WAV / MP3 / MIDI names and folders", ui::colours::textFaint);
+        search.setName("Sample search"); search.setTextToShowWhenEmpty(juce::String("Search ") + audio_import::shortFormatList + " / MIDI names and folders", ui::colours::textFaint);
         search.onTextChange = [this] { rebuild(); }; search.onReturnKey = [this] { audition(); }; search.onEscapeKey = [this] { stop(); };
         empty.setText("No matching samples", juce::dontSendNotification); empty.setInterceptsMouseClicks(false, false);
         list.setColour(juce::ListBox::backgroundColourId, ui::colours::inset);
@@ -172,7 +172,7 @@ public:
             });
         });
     }
-    static bool supported(const juce::File& file) { return file.hasFileExtension("wav;mp3") || mididrag::supported(file); }
+    static bool supported(const juce::File& file) { return audio_import::isSupportedFile(file) || mididrag::supported(file); }
 private:
     void chooseFolder() {
         chooser = std::make_unique<juce::FileChooser>("Choose sample folder", folderRoot);

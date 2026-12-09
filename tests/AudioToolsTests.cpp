@@ -107,6 +107,47 @@ int main(){
     cancel.store(true); check(!alien::renderSamplePreview(file, true, 180, 120, cancel).clip, "cancelled preview returns no partial asset");
     check(!alien::renderSamplePreview(file, false, 0, 0, cancel, 3).clip, "cancelled key-shifted preview returns no partial asset");
     file.loadFileAsData(after); check(before == after, "tempo preview preserves source file byte-for-byte"); file.deleteFile();
+    cancel.store(false);
+    {
+        juce::AudioBuffer<float> stereo(2, static_cast<int>(source.frames));
+        std::copy(source.left.begin(), source.left.end(), stereo.getWritePointer(0));
+        std::copy(source.right.begin(), source.right.end(), stereo.getWritePointer(1));
+        auto writeFmt = [&](const juce::File& target, juce::AudioFormat& fmt, int bits, int quality = 0) {
+            target.deleteFile();
+            std::unique_ptr<juce::OutputStream> stream(target.createOutputStream());
+            if (!stream) return false;
+            auto opts = juce::AudioFormatWriterOptions().withSampleRate(48000.0).withNumChannels(2)
+                .withBitsPerSample(bits).withQualityOptionIndex(quality);
+            auto w = fmt.createWriterFor(stream, opts);
+            const bool ok = w && w->writeFromAudioSampleBuffer(stereo, 0, stereo.getNumSamples());
+            w.reset();
+            return ok;
+        };
+        juce::FlacAudioFormat flacFmt; juce::AiffAudioFormat aiffFmt; juce::OggVorbisAudioFormat oggFmt;
+        struct PreviewCase { const char* ext; juce::AudioFormat& fmt; int bits; int quality; };
+        for (const auto& tc : std::array<PreviewCase, 3>{
+                PreviewCase{".flac", flacFmt, 24, 0},
+                PreviewCase{".aiff", aiffFmt, 24, 0},
+                PreviewCase{".ogg", oggFmt, 32, 6}}) {
+            const auto fmtFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getNonexistentChildFile("alien-preview-test", tc.ext, false);
+            check(writeFmt(fmtFile, tc.fmt, tc.bits, tc.quality), "write multi-format preview fixture");
+            auto plainFmt = alien::renderSamplePreview(fmtFile, false, 0, 0, cancel);
+            auto syncedFmt = alien::renderSamplePreview(fmtFile, true, 180, 120, cancel, 2);
+            check(plainFmt.clip && plainFmt.clip->valid() && plainFmt.clip->frames == 48000,
+                "plain multi-format preview renders expected duration");
+            check(syncedFmt.clip && syncedFmt.clip->valid() && syncedFmt.clip->frames == 72000,
+                "tempo/key-matched multi-format preview renders expected duration");
+            int crosses = 0;
+            const auto& data = syncedFmt.clip->left;
+            for (std::size_t i = 7200; i < data.size() - 7200; ++i)
+                if (data[i - 1] <= 0 && data[i] > 0) ++crosses;
+            const double hz = crosses * 48000.0 / static_cast<double>(data.size() - 14400);
+            const double want = 440.0 * std::pow(2.0, 2.0 / 12.0);
+            check(std::abs(hz - want) < want * 0.025, "tempo/key-matched multi-format preview hits expected pitch");
+            fmtFile.deleteFile();
+        }
+    }
     cancel.store(false);auto unwritable=file.getChildFile("missing").getChildFile("take.wav");
     check(!alien::writeClipWav(unwritable,*take,cancel,error) && take->valid(),"failed write preserves take for retry");
     std::cout<<"Capture, device stop, recording WAV and pitch-preserving tempo tests passed\n";

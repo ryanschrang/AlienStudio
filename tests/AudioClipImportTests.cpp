@@ -1,5 +1,6 @@
 #include "AudioClipImport.h"
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -33,6 +34,25 @@ static juce::File createTestWav() {
     return file;
 }
 
+static bool writeEncodedAudio(const juce::File& file, juce::AudioFormat& format,
+                              double rate, int channels, int bitsPerSample,
+                              const juce::AudioBuffer<float>& buffer, int quality = 0) {
+    file.getParentDirectory().createDirectory();
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
+    if (!stream) return false;
+    auto options = juce::AudioFormatWriterOptions()
+        .withSampleRate(rate)
+        .withNumChannels(channels)
+        .withBitsPerSample(bitsPerSample)
+        .withQualityOptionIndex(quality);
+    auto writer = format.createWriterFor(stream, options);
+    if (!writer) return false;
+    const bool ok = writer->writeFromAudioSampleBuffer(buffer, 0, buffer.getNumSamples());
+    writer.reset();
+    return ok && file.existsAsFile() && file.getSize() > 0;
+}
+
 int main() {
     const auto wav = createTestWav();
     const auto decoded = alien::decodeSessionAudioClip(wav);
@@ -47,5 +67,103 @@ int main() {
     require(!alien::decodeSessionAudioClip(unsupported).clip,
         "unsupported file extensions are rejected before decoder lookup");
     wav.deleteFile();
-    std::cout << "Background-import WAV decoding and format validation passed\n";
+
+    // Centralized format extension checks (case-insensitive across WAV/MP3/FLAC/AIFF/AIF/OGG)
+    namespace ai = alien::audio_import;
+    for (const auto* validName : {"Kick.wav", "HIT.WAV", "Snare.MP3", "Sub.flac", "LOOP.FLAC",
+                                  "Pad.aiff", "Perc.AIFF", "Vox.aif", "Chord.AIF", "Atmos.ogg", "FX.OGG"}) {
+        const auto candidate = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(validName);
+        require(ai::isSupportedFile(candidate), "isSupportedFile accepts all supported formats case-insensitively");
+        require(ai::isSupportedExtension(candidate.getFileExtension()), "isSupportedExtension accepts leading dot extensions");
+    }
+    for (const auto* badName : {"notes.txt", "clip.mid", "noext", "fake.flac.txt", "loop.xyz"}) {
+        const auto candidate = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(badName);
+        require(!ai::isSupportedFile(candidate), "isSupportedFile rejects unsupported extensions");
+        require(!ai::isSupportedExtension(candidate.getFileExtension()), "isSupportedExtension rejects unsupported extensions");
+    }
+    require(!ai::isSupportedFile(juce::File{}) && !ai::isSupportedExtension("") && !ai::isSupportedExtension("."),
+        "empty files and blank extensions are rejected");
+
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("AlienAudioClipImportFormats", "", false);
+    require(root.createDirectory().wasOk(), "create format fixture directory");
+
+    juce::AudioBuffer<float> stereo48(2, 24000);
+    for (int i = 0; i < stereo48.getNumSamples(); ++i) {
+        const float v = 0.45f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 440.0 * i / 48000.0));
+        stereo48.setSample(0, i, v);
+        stereo48.setSample(1, i, -v);
+    }
+    juce::AudioBuffer<float> mono16k(1, 256);
+    for (int i = 0; i < mono16k.getNumSamples(); ++i)
+        mono16k.setSample(0, i, 0.5f * static_cast<float>(std::cos(2.0 * juce::MathConstants<double>::pi * i / 32.0)));
+
+    juce::FlacAudioFormat flacFormat;
+    juce::AiffAudioFormat aiffFormat;
+    juce::OggVorbisAudioFormat oggFormat;
+
+    // 1) Mono 16-bit FLAC + Stereo 24-bit FLAC
+    const auto flacMono = root.getChildFile("mono16.flac");
+    require(writeEncodedAudio(flacMono, flacFormat, 44100.0, 1, 16, mono16k), "write mono 16-bit FLAC");
+    const auto resFlacMono = alien::decodeSessionAudioClip(flacMono);
+    require(resFlacMono.clip && resFlacMono.error.isEmpty() && resFlacMono.clip->channels == 1
+        && resFlacMono.clip->sampleRate == 44100.0 && resFlacMono.clip->frames == 256, "mono FLAC imports cleanly");
+
+    const auto flacStereo = root.getChildFile("stereo24.FLAC");
+    require(writeEncodedAudio(flacStereo, flacFormat, 48000.0, 2, 24, stereo48), "write stereo 24-bit FLAC");
+    const auto resFlacStereo = alien::importSessionAudioClip(flacStereo);
+    require(resFlacStereo.clip && resFlacStereo.error.isEmpty() && resFlacStereo.clip->channels == 2
+        && resFlacStereo.clip->sampleRate == 48000.0 && resFlacStereo.clip->frames == 24000
+        && resFlacStereo.clip->waveformCount > 0, "stereo FLAC imports and analyses");
+    for (int i = 0; i < 1000; ++i)
+        require(std::abs(resFlacStereo.clip->left[static_cast<std::size_t>(i)] - stereo48.getSample(0, i)) < 1e-4f
+            && std::abs(resFlacStereo.clip->right[static_cast<std::size_t>(i)] - stereo48.getSample(1, i)) < 1e-4f,
+            "FLAC decode preserves PCM values cleanly");
+
+    // 2) Stereo 24-bit AIFF and uppercase mono 16-bit AIF
+    const auto aiffFile = root.getChildFile("loop.aiff");
+    require(writeEncodedAudio(aiffFile, aiffFormat, 48000.0, 2, 24, stereo48), "write stereo 24-bit AIFF");
+    const auto resAiff = alien::importSessionAudioClip(aiffFile);
+    require(resAiff.clip && resAiff.error.isEmpty() && resAiff.clip->channels == 2
+        && resAiff.clip->sampleRate == 48000.0 && resAiff.clip->frames == 24000, "AIFF imports cleanly");
+    for (int i = 0; i < 1000; ++i)
+        require(std::abs(resAiff.clip->left[static_cast<std::size_t>(i)] - stereo48.getSample(0, i)) < 1e-4f
+            && std::abs(resAiff.clip->right[static_cast<std::size_t>(i)] - stereo48.getSample(1, i)) < 1e-4f,
+            "AIFF decode preserves PCM values cleanly");
+
+    const auto aifFile = root.getChildFile("HIT.AIF");
+    require(writeEncodedAudio(aifFile, aiffFormat, 44100.0, 1, 16, mono16k), "write mono 16-bit AIF");
+    const auto resAif = alien::decodeSessionAudioClip(aifFile);
+    require(resAif.clip && resAif.error.isEmpty() && resAif.clip->channels == 1
+        && resAif.clip->sampleRate == 44100.0 && resAif.clip->frames == 256, ".AIF imports cleanly");
+
+    // 3) Lossy Stereo Ogg Vorbis (.ogg): verify duration, channels, anti-phase relationship, and 440 Hz tone
+    const auto oggFile = root.getChildFile("pad.ogg");
+    require(writeEncodedAudio(oggFile, oggFormat, 48000.0, 2, 32, stereo48, 6), "write stereo OGG");
+    const auto resOgg = alien::importSessionAudioClip(oggFile);
+    require(resOgg.clip && resOgg.error.isEmpty() && resOgg.clip->channels == 2
+        && resOgg.clip->sampleRate == 48000.0 && resOgg.clip->frames == 24000
+        && resOgg.clip->waveformCount > 0, "OGG imports and analyses");
+    {
+        int crosses = 0;
+        const std::size_t begin = 2400, end = resOgg.clip->frames - 2400;
+        for (std::size_t i = begin; i < end; ++i) {
+            if (resOgg.clip->left[i - 1] <= 0.0f && resOgg.clip->left[i] > 0.0f) ++crosses;
+            require(std::abs(resOgg.clip->left[i] + resOgg.clip->right[i]) < 0.05f,
+                "OGG keeps stereo phase relationship within lossy tolerance");
+        }
+        const double hz = crosses * 48000.0 / static_cast<double>(end - begin);
+        require(std::abs(hz - 440.0) < 5.0, "OGG decode preserves 440 Hz pitch");
+    }
+
+    // 4) Damaged/corrupt files for every supported extension fail with clear non-empty error
+    for (const auto* corruptName : {"bad.wav", "bad.mp3", "bad.flac", "bad.aiff", "bad.aif", "bad.ogg"}) {
+        const auto bad = root.getChildFile(corruptName);
+        require(bad.replaceWithText("corrupt audio bytes"), "create corrupt audio fixture");
+        const auto fail = alien::decodeSessionAudioClip(bad);
+        require(!fail.clip && fail.error.isNotEmpty(), "corrupt supported file fails with non-empty error");
+    }
+
+    root.deleteRecursively();
+    std::cout << "Background-import WAV, FLAC, AIFF, AIF and OGG decoding and format validation passed\n";
 }

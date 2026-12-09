@@ -1,9 +1,10 @@
 #pragma once
+#include "AudioImportFormats.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace alien::sampledrag {
 inline juce::var encode(const juce::File& file) {
-    if (file == juce::File{} || !file.hasFileExtension("wav;mp3")) return {};
+    if (!audio_import::isSupportedFile(file)) return {};
     return "alien-local-sample\n" + file.getFullPathName();
 }
 inline juce::File decode(const juce::var& value) {
@@ -14,6 +15,6 @@ inline juce::File decode(const juce::var& value) {
     const auto path = text.substring(prefix.length());
     if (path.containsAnyOf("\r\n") || !juce::File::isAbsolutePath(path)) return {};
     const juce::File file(path);
-    return file.hasFileExtension("wav;mp3") ? file : juce::File{};
+    return audio_import::isSupportedFile(file) ? file : juce::File{};
 }
 } // namespace alien::sampledrag

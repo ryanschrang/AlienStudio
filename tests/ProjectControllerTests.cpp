@@ -453,14 +453,19 @@ static void mediaIndexTests() {
         const auto file = root.getChildFile(relative);
         require(file.getParentDirectory().createDirectory().wasOk() && file.replaceWithText("x"), "create index fixture");
     };
-    touch("a/Kick.WAV"); touch("moved/samples/kick.wav"); touch("moved/kick.wav"); touch("moved/deep/er/snare.mp3"); touch("moved/notes.txt");
+    touch("a/Kick.WAV"); touch("moved/samples/kick.wav"); touch("moved/kick.wav"); touch("moved/deep/er/snare.mp3");
+    touch("moved/pads/pad.FLAC"); touch("moved/loops/break.aiff"); touch("moved/hits/rim.AIF"); touch("moved/fx/sweep.ogg");
+    touch("moved/notes.txt");
     alien::MediaIndex index(root);
-    require(index.filesIndexed() == 4 && !index.wasTruncated(), "only wav/mp3 files are indexed");
+    require(index.filesIndexed() == 8 && !index.wasTruncated(), "all supported audio extensions (wav/mp3/flac/aiff/aif/ogg) are indexed");
     // The original lived in <something>/samples/kick.wav: the copy that keeps that folder name wins.
     auto found = index.candidates("C:\\Music\\Old Project\\samples\\KICK.wav");
     require(found.size() == 3 && found[0] == root.getChildFile("moved/samples/kick.wav"),
         "names match case-insensitively and a matching folder layout is preferred");
     require(index.candidates("/x/y/snare.mp3").size() == 1 && index.candidates("/x/y/hat.wav").empty(), "unknown names have no candidates");
+    require(index.candidates("/old/pad.flac").size() == 1 && index.candidates("/old/break.AIFF").size() == 1
+        && index.candidates("/old/rim.aif").size() == 1 && index.candidates("/old/sweep.OGG").size() == 1,
+        "FLAC, AIFF, AIF and OGG relink candidates match case-insensitively");
     require(alien::MissingMedia::fileNameOf("C:\\a\\b\\c.wav") == "c.wav" && alien::MissingMedia::fileNameOf("rel/d.wav") == "d.wav"
         && alien::MissingMedia::fileNameOf("e.wav") == "e.wav", "file names are read from Windows and POSIX paths");
     // A file that does not decode is skipped in favour of one that does.
@@ -470,6 +475,30 @@ static void mediaIndexTests() {
     require(alien::writeClipWav(root.getChildFile("moved/kick.wav"), *good, cancel, error), "write a real WAV");
     const auto decoded = alien::decodeFirstCandidate(index.candidates("samples/kick.wav"));
     require(decoded.clip != nullptr && decoded.file == root.getChildFile("moved/kick.wav"), "undecodable candidates are skipped");
+    {
+        juce::AudioBuffer<float> tone(1, 2000);
+        for (int i = 0; i < 2000; ++i) tone.setSample(0, i, 0.2f * std::sin(i * 0.1f));
+        auto writeRelinkFmt = [&](const juce::File& target, juce::AudioFormat& fmt, int bits, int quality = 0) {
+            target.deleteFile();
+            std::unique_ptr<juce::OutputStream> stream(target.createOutputStream());
+            if (!stream) return false;
+            auto opts = juce::AudioFormatWriterOptions().withSampleRate(44100.0).withNumChannels(1)
+                .withBitsPerSample(bits).withQualityOptionIndex(quality);
+            auto w = fmt.createWriterFor(stream, opts);
+            const bool ok = w && w->writeFromAudioSampleBuffer(tone, 0, tone.getNumSamples());
+            w.reset();
+            return ok;
+        };
+        juce::FlacAudioFormat flacFmt; juce::AiffAudioFormat aiffFmt; juce::OggVorbisAudioFormat oggFmt;
+        require(writeRelinkFmt(root.getChildFile("moved/pads/pad.FLAC"), flacFmt, 16), "write relink FLAC");
+        require(writeRelinkFmt(root.getChildFile("moved/loops/break.aiff"), aiffFmt, 16), "write relink AIFF");
+        require(writeRelinkFmt(root.getChildFile("moved/hits/rim.AIF"), aiffFmt, 16), "write relink AIF");
+        require(writeRelinkFmt(root.getChildFile("moved/fx/sweep.ogg"), oggFmt, 32, 6), "write relink OGG");
+        for (const auto* targetPath : {"pads/pad.flac", "loops/break.aiff", "hits/rim.aif", "fx/sweep.ogg"}) {
+            const auto relinked = alien::decodeFirstCandidate(index.candidates(targetPath));
+            require(relinked.clip != nullptr && relinked.error.isEmpty(), "relink decodes multi-format candidate");
+        }
+    }
     require(alien::decodeFirstCandidate({}).clip == nullptr, "no candidates, no audio");
     root.deleteRecursively();
 }

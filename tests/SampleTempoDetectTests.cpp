@@ -115,6 +115,41 @@ int main() {
         const auto audio = clicks(128, 15, rate); std::atomic<bool> stopped{true};
         require(!alien::estimateTempo(audio.data(), audio.size(), rate, stopped), "a cancelled estimate finds nothing");
     }
+    {
+        const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getNonexistentChildFile("AlienTempoDetectFormats", "", false);
+        require(root.createDirectory().wasOk(), "create tempo detect fixture directory");
+        const auto audio = drumLoop(128, 15, rate);
+        juce::AudioBuffer<float> buf(1, static_cast<int>(audio.size()));
+        std::copy(audio.begin(), audio.end(), buf.getWritePointer(0));
+        auto writeFmt = [&](const juce::File& target, juce::AudioFormat& fmt, int bits, int quality = 0) {
+            target.deleteFile();
+            std::unique_ptr<juce::OutputStream> stream(target.createOutputStream());
+            if (!stream) return false;
+            auto opts = juce::AudioFormatWriterOptions().withSampleRate(rate).withNumChannels(1)
+                .withBitsPerSample(bits).withQualityOptionIndex(quality);
+            auto w = fmt.createWriterFor(stream, opts);
+            const bool ok = w && w->writeFromAudioSampleBuffer(buf, 0, buf.getNumSamples());
+            w.reset();
+            return ok;
+        };
+        juce::FlacAudioFormat flacFmt;
+        juce::AiffAudioFormat aiffFmt;
+        juce::OggVorbisAudioFormat oggFmt;
+        struct Case { const char* name; juce::AudioFormat& fmt; int bits; int quality; };
+        for (const auto& c : std::array<Case, 3>{Case{"loop.flac", flacFmt, 16, 0}, Case{"loop.aiff", aiffFmt, 16, 0}, Case{"loop.ogg", oggFmt, 32, 6}}) {
+            const auto file = root.getChildFile(c.name);
+            require(writeFmt(file, c.fmt, c.bits, c.quality), "write tempo fixture");
+            const auto detected = alien::detectSampleTempo(file, running);
+            require(detected.tempo && std::abs(detected.tempo->bpm - 128.0) <= 0.6,
+                "detectSampleTempo succeeds on " + std::string(c.name));
+        }
+        const auto ignored = root.getChildFile("notes.txt");
+        ignored.replaceWithText("ignored");
+        const auto refused = alien::detectSampleTempo(ignored, running);
+        require(!refused.tempo && refused.message.isNotEmpty(), "detectSampleTempo refuses unsupported extensions");
+        root.deleteRecursively();
+    }
     std::cout << "PASS: sample tempo detection\n";
     return 0;
 }

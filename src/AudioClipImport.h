@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioImportFormats.h"
 #include "ClipTempo.h"
 #include "DiskAudioFile.h"
 #include "SessionAudioClip.h"
@@ -32,18 +33,15 @@ inline AudioClipImportResult inspectStreamedSessionAudio(const juce::File& file)
 // Called only from an import worker. With allowStreaming, files beyond the
 // decoded-memory threshold become metadata-backed Session clips.
 inline AudioClipImportResult decodeSessionAudioClip(const juce::File& file, bool allowStreaming = false) {
-    const auto extension = file.getFileExtension().toLowerCase();
-    if (extension != ".wav" && extension != ".mp3")
-        return {{}, "Choose a WAV or MP3 audio file."};
+    if (!audio_import::isSupportedFile(file))
+        return {{}, audio_import::chooseAudioFileMessage()};
     if (!file.existsAsFile()) return {{}, "The selected audio file no longer exists."};
 
     juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
+    audio_import::registerFormats(formats);
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if (!reader)
-        return {{}, extension == ".mp3"
-            ? "This build could not decode the MP3 file. On Windows, check that the system MP3 codec is available."
-            : "The WAV file is damaged or uses an unsupported encoding."};
+        return {{}, audio_import::decodeFailureMessage(file)};
 
     const auto channels = static_cast<int>(reader->numChannels);
     const auto frames64 = reader->lengthInSamples;

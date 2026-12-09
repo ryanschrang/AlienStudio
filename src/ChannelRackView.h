@@ -8,6 +8,7 @@
 // a name to hear it.
 // Changes go through controller operations and named commands, so undo, saving and the
 // audio engine need nothing from this file.
+#include "AudioImportFormats.h"
 #include "ExternalFileDrop.h"
 #include "MidiClipDrag.h"
 #include "ProjectController.h"
@@ -945,7 +946,7 @@ public:
     juce::File starterFolder = starterPack::folder();
     void chooseSample(int row) {
         const auto drums = starterFolder.getChildFile("Drums");
-        chooser = std::make_unique<juce::FileChooser>("Load a sample into this channel", drums.isDirectory() ? drums : juce::File{}, "*.wav;*.mp3");
+        chooser = std::make_unique<juce::FileChooser>("Load a sample into this channel", drums.isDirectory() ? drums : juce::File{}, audio_import::wildcard);
         juce::Component::SafePointer<ChannelRackGrid> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safe, row](const juce::FileChooser& result) {
@@ -961,7 +962,7 @@ public:
         };
         if (multisampleChooser) { multisampleChooser(std::move(picked)); return; }
         chooser = std::make_unique<juce::FileChooser>("Choose 2 to " + juce::String(rack::maxKeyZones)
-            + " samples for this channel's keys (names with a note, like Piano_C4, set each file's key)", juce::File{}, "*.wav;*.mp3");
+            + " samples for this channel's keys (names with a note, like Piano_C4, set each file's key)", juce::File{}, audio_import::wildcard);
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
             [picked](const juce::FileChooser& result) {
                 std::vector<juce::File> files;

@@ -1,4 +1,5 @@
 #pragma once
+#include "AudioImportFormats.h"
 #include "SessionAudioClip.h"
 #include "WaveformCache.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -122,7 +123,7 @@ private:
         if (state == State::offline) return "Audio offline. Use Relink audio to locate the source.";
         if (state == State::loading) return "Generating waveform in the background...";
         if (state == State::error) return "Waveform unavailable: " + errorText;
-        return "No audio in this clip. Use Import audio to add a WAV or MP3.";
+        return juce::String("No audio in this clip. Use Import audio to add a ") + audio_import::formatList + " file.";
     }
     std::size_t peakTotal() const noexcept {
         if (state == State::readyStreaming && detail) return detail->peaks.size();

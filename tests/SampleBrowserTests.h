@@ -1,6 +1,7 @@
 #pragma once
 #include "SampleBrowser.h"
 #include "AudioFileWrite.h"
+#include "ExternalFileDrop.h"
 
 static void sampleBrowserChecks() {
     alien::timeline::Timeline tempoSong;
@@ -58,6 +59,12 @@ static void sampleBrowserChecks() {
     require(alien::writeClipWav(wav, clip, cancel, error), "write browser audio fixture");
     root.getChildFile("ignore.txt").replaceWithText("ignored");
     require(alien::SampleBrowser::supported(juce::File("C:/Snare.MP3")) && !alien::SampleBrowser::supported(root.getChildFile("ignore.txt")), "WAV and MP3 extension filtering");
+    for (const auto* sampleName : {"Lead.flac", "Pad.FLAC", "Strings.aiff", "Vox.AIF", "FX.ogg", "Perc.OGG"}) {
+        const auto f = root.getChildFile(sampleName);
+        require(alien::SampleBrowser::supported(f), "SampleBrowser lists FLAC/AIFF/AIF/OGG");
+        require(alien::sampledrag::decode(alien::sampledrag::encode(f)) == f, "sampledrag preserves FLAC/AIFF/AIF/OGG");
+        require(alien::filedrop::anySample(juce::StringArray{f.getFullPathName()}), "filedrop::anySample accepts FLAC/AIFF/AIF/OGG");
+    }
     require(alien::SampleBrowser::supported(juce::File("C:/Groove.MID")) && alien::SampleBrowser::supported(juce::File("C:/Chords.midi")), "MIDI clips are listed too");
     require(alien::mididrag::decode(alien::mididrag::encode(juce::File("C:/My Clips/Groove.mid"))) == juce::File("C:/My Clips/Groove.mid"), "a MIDI drag keeps its full path");
     for (const juce::var bad : {juce::var(3), juce::var("alien-midi-clip\nrelative.mid"), juce::var("alien-midi-clip\nC:/song.wav"), juce::var("alien-local-sample\nC:/clip.mid"),
@@ -409,6 +416,46 @@ static void sampleBrowserChecks() {
         browser.transportSeek();
         require(stops == previousStops, "explicit seek does not stop an unmatched browser preview");
         browser.onStop = nullptr;
+    }
+    {
+        const auto multiRoot = root.getChildFile("MultiFormat");
+        require(multiRoot.createDirectory().wasOk(), "multi-format browser fixture directory");
+        juce::AudioBuffer<float> tone(1, 8000 * 6);
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+            tone.setSample(0, i, 0.2f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 220.0 * i / 8000.0)));
+        auto writeFmt = [&](const juce::File& target, juce::AudioFormat& fmt, int bits, int quality = 0) {
+            target.deleteFile();
+            std::unique_ptr<juce::OutputStream> s(target.createOutputStream());
+            if (!s) return false;
+            auto w = fmt.createWriterFor(s, juce::AudioFormatWriterOptions().withSampleRate(8000.0).withNumChannels(1)
+                .withBitsPerSample(bits).withQualityOptionIndex(quality));
+            const bool ok = w && w->writeFromAudioSampleBuffer(tone, 0, tone.getNumSamples());
+            w.reset();
+            return ok;
+        };
+        juce::FlacAudioFormat flacFmt; juce::AiffAudioFormat aiffFmt; juce::OggVorbisAudioFormat oggFmt;
+        require(writeFmt(multiRoot.getChildFile("Loop.flac"), flacFmt, 16), "write browser FLAC fixture");
+        require(writeFmt(multiRoot.getChildFile("Pad.aiff"), aiffFmt, 16), "write browser AIFF fixture");
+        require(writeFmt(multiRoot.getChildFile("Vox.ogg"), oggFmt, 32, 6), "write browser OGG fixture");
+
+        alien::SampleBrowser browser; browser.setSize(360, 400); browser.addToDesktop(0); browser.setVisible(true);
+        browser.scan(multiRoot);
+        auto pump = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(10); };
+        for (int i = 0; i < 400 && browser.resultCount() < 3; ++i) pump();
+        require(browser.resultCount() == 3, "SampleBrowser recursive scan finds FLAC, AIFF and OGG files");
+        int previews = 0;
+        browser.onPreview = [&](const alien::SessionAudioClip& sample, bool matched) {
+            require(!matched && sample.frames == 40000, "multi-format browser preview renders five seconds");
+            ++previews;
+        };
+        for (auto* c : browser.getChildren()) {
+            if (auto* b = dynamic_cast<juce::Button*>(c); b && b->getButtonText() == "Preview 5s") {
+                b->onClick();
+                break;
+            }
+        }
+        for (int i = 0; i < 400 && previews == 0; ++i) pump();
+        require(previews == 1, "Preview 5s succeeds on scanned multi-format sample");
     }
     require(root.deleteRecursively(), "remove sample fixtures");
 }

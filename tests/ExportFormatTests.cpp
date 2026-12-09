@@ -1,5 +1,6 @@
 // P0-04: a Song export's file format, bit depth and dither (WAV, FLAC or AIFF; 16, 24 or 32-bit float; TPDF dither).
 #include "WavExport.h"
+#include "AudioClipImport.h"
 #include "ExportRange.h"
 #include "RackSounds.h"
 #include <cmath>
@@ -217,6 +218,10 @@ static void exportTests() {
               && std::abs(*levels->integratedLufs - *referenceLevels->integratedLufs) < 0.5,
               "the same song measures the same integrated loudness at any rate");
         check(std::abs(20 * std::log10(levels->truePeak / referenceLevels->truePeak)) < 1.0, "and about the same true peak");
+        const auto reimported = alien::decodeSessionAudioClip(file, true);
+        check(reimported.clip && reimported.error.isEmpty() && reimported.clip->sampleRate == c.rate
+              && reimported.clip->channels == 2 && reimported.clip->frames == static_cast<std::size_t>(3 * rateBar),
+              "exported WAV/FLAC/AIFF file can be re-imported cleanly");
         file.deleteFile();
     }
 
@@ -281,6 +286,9 @@ static void exportTests() {
         check(loudest > target - 0.05 && loudest <= target + 3.0 / 32768.0, "and peaks at the target, dither aside");
         check(small.samples.getMagnitude(0, 0, 88200 / 2) > 0 && small.samples.getMagnitude(0, 0, 88200 / 2) <= 2.0f / 32768.0f,
               "its silent bar carries only the dither");
+        const auto reimportedFlac = alien::decodeSessionAudioClip(flacFile, true);
+        check(reimportedFlac.clip && reimportedFlac.error.isEmpty() && reimportedFlac.clip->sampleRate == 44100.0
+              && reimportedFlac.clip->frames == 3 * 88200, "normalized exported FLAC re-imports cleanly");
         flacFile.deleteFile();
 
         std::atomic<bool> cancel{true};

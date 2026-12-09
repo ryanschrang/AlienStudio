@@ -1,4 +1,5 @@
 #pragma once
+#include "AudioImportFormats.h"
 #include "DiskRecording.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -130,7 +131,7 @@ bool streamMappedTempoWarp(std::int64_t length,double rate,int channels,std::int
 inline RecordingResult warpTempoFile(const juce::File& source,const juce::File& destination,double ratio,
                                     const std::atomic<bool>& cancel, const juce::File& recovery = RecordingFile::recoveryDirectory()) {
     RecordingResult result;
-    juce::AudioFormatManager formats;formats.registerBasicFormats();
+    juce::AudioFormatManager formats; audio_import::registerFormats(formats);
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(source));
     if(!reader){result.error="Cannot read tempo-warp source audio";return result;}
     if(reader->numChannels<1 || reader->numChannels>2 || reader->lengthInSamples<=0

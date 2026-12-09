@@ -1,4 +1,5 @@
 #pragma once
+#include "AudioImportFormats.h"
 #include "StemSeparation.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <filesystem>
@@ -15,7 +16,7 @@ inline FileResult exportFiles(const juce::File& source, const juce::File& parent
                               std::size_t window, std::size_t overlap, const Infer& infer, const Cancel& cancel) {
     const auto failure = [](const juce::String& message) { return FileResult{{}, message}; };
     juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
+    audio_import::registerFormats(formats);
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(source));
     if (!reader || reader->lengthInSamples <= 0 || reader->numChannels < 1 || reader->numChannels > 2)
         return failure("Choose a readable mono or stereo audio file.");

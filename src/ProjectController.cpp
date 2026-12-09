@@ -1,5 +1,6 @@
 #include "ProjectController.h"
 #include "AudioFileWrite.h"
+#include "AudioImportFormats.h"
 #include <algorithm>
 #include <utility>
 
@@ -1521,7 +1522,7 @@ void ProjectController::chooseProjectToOpen() {
 }
 
 void ProjectController::chooseAudioFile(std::function<void(const juce::File&)> chosen) {
-    audioFileChooser = std::make_unique<juce::FileChooser>("Import audio clip", juce::File{}, "*.wav;*.mp3");
+    audioFileChooser = std::make_unique<juce::FileChooser>("Import audio clip", juce::File{}, audio_import::wildcard);
     std::weak_ptr<int> token = alive;
     audioFileChooser->launchAsync(juce::FileBrowserComponent::openMode
         | juce::FileBrowserComponent::canSelectFiles,
