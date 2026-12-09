@@ -132,20 +132,26 @@ inline std::int64_t exportFrameCount(const timeline::TempoMap& tempo, std::int64
 // sound. Names the first chain that stops this render (freezeTrack >= 0: that track's chain only; stems are taken
 // before the Master, and some renders leave it out), as text for the user; empty when nothing does.
 inline juce::String externalDeviceBlockingRender(const SessionProjectData& project, int freezeTrack, bool skipMaster = false) {
-    const auto active = [](const PluginState& state) {
-        if (state.bypass || state.descriptionXml.isEmpty()) return false;
+    // The name of the hardware device a slot holds, or empty when it holds none or it is bypassed.
+    const auto device = [](const PluginState& state) -> juce::String {
+        if (state.bypass || state.descriptionXml.isEmpty()) return {};
         juce::PluginDescription description;
         const auto xml = juce::parseXML(state.descriptionXml);
-        return xml && description.loadFromXml(*xml) && stock::isStock(description)
-            && description.fileOrIdentifier == stock::catalog[18].id;
+        if (!xml || !description.loadFromXml(*xml) || !stock::isStock(description)) return {};
+        if (description.fileOrIdentifier == stock::catalog[18].id) return "External Audio Effect";
+        if (description.fileOrIdentifier == stock::instrumentCatalog[0].id) return "External Instrument";
+        return {};
     };
+    juce::String found;
+    const auto active = [&](const PluginState& state) { found = device(state); return found.isNotEmpty(); };
     const auto blocks = [&](const PluginRackState& rack) {
+        if (active(rack.instrument)) return true;
         if (std::any_of(rack.effects.begin(), rack.effects.end(), active)) return true;
         return std::any_of(rack.layers.begin(), rack.layers.end(),
             [&](const InstrumentLayer& layer) { return std::any_of(layer.effects.begin(), layer.effects.end(), active); });
     };
-    const auto text = [](const juce::String& chain) {
-        return chain + " has an External Audio Effect, which only runs on the audio device. Bypass it to render.";
+    const auto text = [&](const juce::String& chain) {
+        return chain + " has an " + found + ", which only runs on the audio device. Bypass it to render.";
     };
     const auto named = [](const juce::String& own, const juce::String& otherwise) { return own.isNotEmpty() ? own : otherwise; };
     for (std::size_t t = 0; t < project.plugins.size(); ++t) {

@@ -896,6 +896,27 @@ static void instrumentWindow() {
     stock::ExternalInstrument::midiLabel = nullptr;
 }
 
+static void exportRefusesAnInstrument() {
+    ExportSong s;
+    s.project->plugins[1].instrument = instrumentState();
+    s.project->trackNames[1] = "Hardware synth";
+    check(externalDeviceBlockingRender(*s.project, -1) == "Hardware synth has an External Instrument, which only runs on the audio device. Bypass it to render.",
+          "an active instrument stops the export and is named: " + externalDeviceBlockingRender(*s.project, -1).toStdString());
+    juce::String error;
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-external", ".wav");
+    check(!s.exports(file, error) && error.contains("External Instrument"), "the export refuses: " + error.toStdString());
+    check(externalDeviceBlockingRender(*s.project, 1).isNotEmpty() && externalDeviceBlockingRender(*s.project, 0).isEmpty(),
+          "a freeze refuses only for the track that holds it");
+    s.options.stems = true;
+    check(!s.exports(file, error) && error.contains("External Instrument"), "stems refuse too");
+    s.project->plugins[1].instrument.bypass = true;
+    check(externalDeviceBlockingRender(*s.project, -1).isEmpty(), "a bypassed instrument does not stop an export");
+    s.project->plugins[1].instrument.bypass = false;
+    s.project->trackSettings[1].freezeScene = 0;
+    check(externalDeviceBlockingRender(*s.project, -1).isEmpty(), "a frozen track's chain is not rendered");
+    file.deleteFile();
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     hardwareViewRefusesMainOutputs();
@@ -929,6 +950,7 @@ int main() {
     instrumentPing();
     playedNoteReachesThePortOnce();
     instrumentWindow();
+    exportRefusesAnInstrument();
     pingIgnoresAudioStillInFlight();
     analysisRendersWithoutMasterDevice();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
