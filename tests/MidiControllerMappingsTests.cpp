@@ -66,5 +66,32 @@ int main() {
         && !cm::validTable({{0, 1, {cm::Kind::play, 3, -1}}}, 4, 8) && !cm::validTable({{0, 1, {cm::Kind::send, 3, 8}}}, 4, 8)
         && !cm::validTable({{16, 1, {cm::Kind::play}}}, 4, 8) && !cm::validTable({{0, 1, {static_cast<cm::Kind>(9)}}}, 4, 8),
         "out-of-range scenes, missing or extra tracks, bad sends, channels and kinds are invalid");
+    // Note sources: a pad's note is its own control, in a code space beside the CCs.
+    cm::Mapping pad{9, 36, {cm::Kind::clip, 5, 2}};
+    pad.source = cm::Source::note;
+    require(pad.code() == cm::noteCodeBase + 9 * 128 + 36 && cm::Mapping{9, 36, {cm::Kind::clip, 5, 2}}.code() == 9 * 128 + 36, "a note's code sits above every CC's");
+    require(cm::codeCount == 2 * cm::noteCodeBase && pad.code() < cm::codeCount, "the code space holds both sources");
+    cm::Mapping sameNumberCc{9, 36, {cm::Kind::stopAll}};
+    require(cm::validTable({sameNumberCc, pad}, 4, 8), "CC 36 and note 36 on one channel are two controls");
+    require(!(pad == cm::Mapping{9, 36, {cm::Kind::clip, 5, 2}}), "the source is part of a mapping's identity");
+    cm::Mapping volumePad{9, 37, {cm::Kind::trackVolume, 5, -1}};
+    volumePad.source = cm::Source::note;
+    require(!cm::validTable({volumePad}, 4, 8), "a note cannot move a continuous target");
+    for (const cm::Target& target : {cm::Target{cm::Kind::send, 5, 1}, cm::Target{cm::Kind::trackPan, 5, -1}, cm::Target{cm::Kind::macro, 5, 2},
+                                      cm::Target{cm::Kind::pluginParameter, 0, -1, 7, "id"}}) {
+        cm::Mapping continuous{9, 41, target};
+        require(cm::validTable({continuous}, 4, 8), "that target is valid for a CC");
+        continuous.source = cm::Source::note;
+        require(!cm::validTable({continuous}, 4, 8), "and refused for a note");
+    }
+    cm::Mapping scenePad{9, 38, {cm::Kind::scene, 0, 1}}, stopPad{9, 39, {cm::Kind::stopAll}}, mutePad{9, 40, {cm::Kind::trackMute, 5, -1}};
+    scenePad.source = stopPad.source = mutePad.source = cm::Source::note;
+    require(cm::validTable({pad, scenePad, stopPad, mutePad}, 4, 8), "a note may press a clip, scene, Stop all or mute");
+    std::vector<cm::Mapping> mixed{sameNumberCc};
+    cm::bind(mixed, pad);
+    require(mixed.size() == 2 && cm::mappingFor(mixed, 9 * 128 + 36)->target.kind == cm::Kind::stopAll && cm::mappingFor(mixed, pad.code())->target.kind == cm::Kind::clip,
+            "binding a note keeps the CC of the same number");
+    require(std::string(cm::sourceName(cm::Source::cc)) == "cc" && std::string(cm::sourceName(cm::Source::note)) == "note"
+            && cm::sourceNamed(std::string("note")) == cm::Source::note && !cm::sourceNamed(std::string("knob")), "sources have names");
     std::cout << "MIDI controller mapping (learn, publish, queue, conversions, table rules) passed\n";
 }
