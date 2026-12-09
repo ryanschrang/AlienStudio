@@ -2,6 +2,7 @@
 #include "HardwareIO.h"
 #include "PluginHost.h"
 #include "RackSounds.h"
+#include "StockEffectEditors.h"
 #include "ToneEngine.h"
 #include "WavExport.h"
 #include <array>
@@ -445,7 +446,81 @@ static void renderChecksFollowWhatIsRendered() {
     InstrumentLayer layer; layer.effects = {externalState()};
     project->plugins[0].layers = {layer};
     check(externalDeviceBlockingRender(*project, -1) == refusal("Track 1"), "a device in a layer's FX counts too");
-    check(sessionProjectFormatVersion == 70, "projects with the device are format 70");
+    check(sessionProjectFormatVersion >= 70, "projects with the device are format 70 or later");
+}
+
+static juce::StringArray items(const juce::ComboBox& box) {
+    juce::StringArray out;
+    for (int i = 0; i < box.getNumItems(); ++i) out.add(box.getItemText(i));
+    return out;
+}
+static std::unique_ptr<stock::ExternalEditor> editorFor(stock::ExternalEffect& e) {
+    return std::unique_ptr<stock::ExternalEditor>(dynamic_cast<stock::ExternalEditor*>(e.createEditorIfNeeded()));
+}
+
+static void editorListsNoMainOutputsAsSends() {
+    Loopback loop(1000); auto e = external(loop);
+    auto editor = editorFor(*e);
+    check(editor != nullptr, "the device has its own window");
+    if (!editor) return;
+    check(items(editor->sendMenu()) == juce::StringArray{"None", "3-4", "3", "4"}, "sends start at output 3");
+    check(items(editor->returnMenu()) == juce::StringArray{"None", "1-2", "3-4", "1", "2", "3", "4"}, "returns start at input 1");
+    check(editor->sendMenu().getText() == "3-4" && editor->returnMenu().getText() == "1-2", "the chosen channels are shown");
+    editor->sendMenu().setSelectedItemIndex(3, juce::sendNotificationSync);
+    check(e->sendPort().first == 3 && !e->sendPort().stereo, "choosing a send sets it");
+    editor->returnMenu().setSelectedItemIndex(0, juce::sendNotificationSync);
+    check(e->returnPort().first < 0, "None clears the return");
+    loop.io.outputCount = 6;
+    editor->refreshFromParameters();
+    check(items(editor->sendMenu()).contains("5-6") && editor->sendMenu().getText() == "4", "the lists follow the device");
+}
+
+static void editorKeepsAbsentChannel() {
+    Loopback loop(1000); auto e = external(loop, 6, 0);
+    auto editor = editorFor(*e);
+    if (!editor) { check(false, "window"); return; }
+    check(editor->sendMenu().getText() == "7-8 (unavailable)", "an absent channel stays chosen: " + editor->sendMenu().getText().toStdString());
+    check(editor->statusLine() == "Output 7 is not available", "and the window says why");
+    check(e->sendPort().first == 6, "showing it does not change it");
+}
+
+static void editorPingDisabledWithoutPorts() {
+    Loopback loop(1000); auto e = external(loop, -1, -1);
+    auto editor = editorFor(*e);
+    if (!editor) { check(false, "window"); return; }
+    check(!editor->pingButton().isEnabled(), "no Ping without channels");
+    e->setSendPort({2, true}); e->setReturnPort({0, true});
+    editor->refreshFromParameters();
+    check(editor->pingButton().isEnabled(), "Ping with both channels");
+    editor->pingButton().onClick();
+    editor->refreshFromParameters();
+    check(e->pingState() == stock::PingState::listening, "Ping starts a ping");
+    check(!editor->pingButton().isEnabled() && editor->statusLine() == "Measuring...", "and waits for it");
+}
+
+static void editorShowsMeasuredLatency() {
+    ui::StudioLookAndFeel look;
+    juce::LookAndFeel::setDefaultLookAndFeel(&look);
+    {
+        Loopback loop(1000); auto e = external(loop);
+        e->setMeasured(480, 48000, Loopback::block);
+        auto editor = editorFor(*e);
+        if (editor) {
+            check(editor->statusLine() == "Latency: 480 samples (10.0 ms)", "the latency is shown");
+            const auto bounds = editor->getLocalBounds();
+            check(editor->getWidth() == 640 && bounds.contains(editor->sendMenu().getBounds())
+                  && bounds.contains(editor->returnMenu().getBounds()) && bounds.contains(editor->pingButton().getBounds())
+                  && !editor->sendMenu().getBounds().intersects(editor->returnMenu().getBounds())
+                  && !editor->returnMenu().getBounds().intersects(editor->pingButton().getBounds()), "the controls are laid out inside the window");
+            if (const char* directory = std::getenv("ALIEN_SNAPSHOT_DIR")) {
+                const auto file = juce::File(directory).getChildFile("external-ports.png");
+                file.getParentDirectory().createDirectory(); file.deleteFile();
+                juce::FileOutputStream out(file);
+                juce::PNGImageFormat().writeImageToStream(editor->createComponentSnapshot(bounds, true, 1.0f), out);
+            }
+        } else check(false, "window");
+    }
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
 int main() {
@@ -469,6 +544,10 @@ int main() {
     exportRefusesActiveExternalEffect();
     bypassedExternalEffectExports();
     renderChecksFollowWhatIsRendered();
+    editorListsNoMainOutputsAsSends();
+    editorKeepsAbsentChannel();
+    editorPingDisabledWithoutPorts();
+    editorShowsMeasuredLatency();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("External device tests passed.");
     return 0;

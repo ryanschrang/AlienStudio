@@ -148,6 +148,9 @@ public:
         }
         return {};
     }
+    // How many channels the device offers right now (0 while it is stopped).
+    int availableOutputs() const noexcept { const auto* io = hardware.load(); return io != nullptr ? io->outputCount.load() : 0; }
+    int availableInputs() const noexcept { const auto* io = hardware.load(); return io != nullptr ? io->inputCount.load() : 0; }
     void setStateInformation(const void* data, int size) override {
         Effect::setStateInformation(data, size);
         mirror();
