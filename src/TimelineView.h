@@ -1167,7 +1167,8 @@ public:
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206,
-                   cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400 };
+                   cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
+                   cmdMidiSourceBase = 600, cmdMidiChannelBase = 620 };
     juce::PopupMenu placeMenu(int row) const {
         juce::PopupMenu menu;
         const auto& d = controller.document();
@@ -2479,7 +2480,7 @@ private:
     juce::PopupMenu recordingMenu(int track) const {
         const auto& s = controller.document().tracks[static_cast<std::size_t>(track)].settings;
         const auto names = inputNames ? inputNames() : juce::StringArray();
-        juce::PopupMenu menu, inputs, monitor;
+        juce::PopupMenu menu, inputs, monitor, midiSource, midiChannel;
         if (names.isEmpty()) inputs.addItem(cmdInputMonoBase, "No inputs are enabled (Audio settings)", false);
         for (int i = 0; i < names.size() && i < maxTrackInputs; ++i)
             inputs.addItem(cmdInputMonoBase + i, "Mono: " + juce::String(i + 1) + "  " + names[i], true, !s.stereoInput && s.input == i);
@@ -2490,10 +2491,18 @@ private:
         monitor.addItem(cmdMonitorBase + static_cast<int>(InputMonitor::automatic), "Auto (while armed)", true, s.monitor == static_cast<int>(InputMonitor::automatic));
         monitor.addItem(cmdMonitorBase + static_cast<int>(InputMonitor::always), "In (always)", true, s.monitor == static_cast<int>(InputMonitor::always));
         monitor.addItem(cmdMonitorBase + static_cast<int>(InputMonitor::off), "Off", true, s.monitor == static_cast<int>(InputMonitor::off));
+        midiSource.addItem(cmdMidiSourceBase, "Any enabled port", true, s.midiInputSource < 0);
+        for (int source = 0; source < static_cast<int>(MidiInputPipe::maxSources); ++source)
+            midiSource.addItem(cmdMidiSourceBase + source + 1, "Enabled port " + juce::String(source + 1), true, s.midiInputSource == source);
+        midiChannel.addItem(cmdMidiChannelBase, "Any channel", true, s.midiInputChannel == 0);
+        for (int channel = 1; channel <= 16; ++channel)
+            midiChannel.addItem(cmdMidiChannelBase + channel, "Channel " + juce::String(channel), true, s.midiInputChannel == channel);
         menu.addItem(cmdArm, s.armed ? "Disarm recording" : "Arm for recording", !s.frozen(), s.armed);
         menu.addItem(s.frozen()?cmdUnfreeze:cmdFreeze,s.frozen()?"Unfreeze track":"Freeze track (render audio)",!controller.isBusy() && !controller.isRecording());
         menu.addSubMenu("Input (" + inputText(track) + ")", inputs,!s.frozen());
         menu.addSubMenu("Monitor input", monitor,!s.frozen());
+        menu.addSubMenu("MIDI input port", midiSource, !s.frozen());
+        menu.addSubMenu("MIDI input channel", midiChannel, !s.frozen());
         menu.addSeparator();
         const auto takes = takesOf(track).size();
         menu.addItem(cmdTakeLanes, takes == 0 ? juce::String("Show take lanes (no takes yet)") : "Show take lanes (" + juce::String(static_cast<int>(takes)) + ")",
@@ -2508,6 +2517,14 @@ private:
         else if (id >= cmdMonitorBase && id <= cmdMonitorBase + 2) setTrackMonitor(track, static_cast<InputMonitor>(id - cmdMonitorBase));
         else if (id >= cmdInputMonoBase && id < cmdInputMonoBase + maxTrackInputs) setTrackInput(track, id - cmdInputMonoBase, false);
         else if (id >= cmdInputStereoBase && id < cmdInputStereoBase + maxTrackInputs) setTrackInput(track, id - cmdInputStereoBase, true);
+        else if (id >= cmdMidiSourceBase && id <= cmdMidiSourceBase + static_cast<int>(MidiInputPipe::maxSources)) {
+            const int source = id == cmdMidiSourceBase ? -1 : id - cmdMidiSourceBase - 1;
+            const auto& settings = controller.document().tracks[static_cast<std::size_t>(track)].settings;
+            command::CommandEngine(controller).execute(command::SetTrackMidiInput{track, source, settings.midiInputChannel});
+        } else if (id >= cmdMidiChannelBase && id <= cmdMidiChannelBase + 16) {
+            const auto& settings = controller.document().tracks[static_cast<std::size_t>(track)].settings;
+            command::CommandEngine(controller).execute(command::SetTrackMidiInput{track, settings.midiInputSource, id - cmdMidiChannelBase});
+        }
     }
 
     // ---- painting pieces ----------------------------------------------------------------------------------------

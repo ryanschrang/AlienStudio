@@ -361,15 +361,39 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         synth.setMpe(mpeNow);
         for (std::size_t t = 0; t < sessionTracks; ++t) trackSynths[t].setMpe(mpeNow);
     }
-    midi.process([this](int n, float v, int ch) { sendMidi(n, v, ch); },
-        [this](int channel, int controller, int value) {
+    midi.processRouted([this](int n, float v, int ch, std::uint8_t source) { playMidiInputNote(n, v, ch, source); },
+        [this](int channel, int controller, int value, std::uint8_t source) {
             if (channel < 0) {
                 controllerEvents.push({});   // a reset: held mapped buttons count as released
                 stopMidiDrums(); resetMidiControllers();
                 expressionNow.fill({}); expressionChanged = 0;   // MIDI-08 part 2
                 return;
             }
-            sendMidiControl(channel,controller,value);
+            // Routed MIDI controls follow the same track filter as notes.
+            bool routed = false, hasListeners = false;
+            for (std::size_t t = 0; t < sessionTracks; ++t) {
+                const auto& controls = tracks[t];
+                const bool listens = controls.armed.load(std::memory_order_relaxed)
+                    || controls.monitor.load(std::memory_order_relaxed) == static_cast<int>(alien::InputMonitor::always);
+                hasListeners = hasListeners || listens;
+                const int selectedSource = controls.midiInputSource.load(std::memory_order_relaxed);
+                const int selectedChannel = controls.midiInputChannel.load(std::memory_order_relaxed);
+                if (!listens || (selectedSource >= 0 && selectedSource != source)
+                    || (selectedChannel != 0 && selectedChannel != channel + 1)) continue;
+                routed = true;
+                sendExternalTrackControl(t, controller, value, plugins->sampleOffset);
+                if (plugins->hasInstrument(t)) {
+                    if (controller == 128) plugins->pitchWheel(t, channel + 1, value);
+                    else if (controller == 129) plugins->channelPressure(t, channel + 1, value);
+                    else plugins->controller(t, channel + 1, controller, value);
+                } else if (instrumentModes[t] == 0) {
+                    if (controller == 128) trackSynths[t].setPitchWheel(channel + 65, value);
+                    else if (controller == 1) trackSynths[t].setModulation(channel + 65, value);
+                    else if (controller == 129) trackSynths[t].setPressure(channel + 65, value);
+                    else if (controller == 74) trackSynths[t].setSlide(channel + 65, value);
+                }
+            }
+            if (!routed && !hasListeners) sendMidiControl(channel, controller, value);
             noteExpressionChange(channel, controller, value);   // MIDI-08 part 2
             if(controller<128) {
                 if (controllerMappings.processCC(channel, controller, value))   // P0 WS-3: a mapped control moved
@@ -1802,6 +1826,45 @@ void ToneEngine::playMidiNote(int note, float velocity, int channel) noexcept {
     if (note < 0) synth.allSoundOff(source);
     else if (velocity > 0) synth.noteOn(note, velocity, source);
     else synth.noteOff(note, source);
+}
+
+void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::uint8_t source) noexcept {
+    bool routed = false, hasListeners = false;
+    for (std::size_t track = 0; track < sessionTracks; ++track) {
+        const auto& controls = tracks[track];
+        const bool armed = controls.armed.load(std::memory_order_relaxed);
+        const int monitor = controls.monitor.load(std::memory_order_relaxed);
+        const bool listens = armed || monitor == static_cast<int>(alien::InputMonitor::always);
+        const bool monitoring = monitor == static_cast<int>(alien::InputMonitor::always)
+            || (monitor == static_cast<int>(alien::InputMonitor::automatic) && armed);
+        hasListeners = hasListeners || listens;
+        const int selectedSource = controls.midiInputSource.load(std::memory_order_relaxed);
+        const int selectedChannel = controls.midiInputChannel.load(std::memory_order_relaxed);
+        if (!listens || (selectedSource >= 0 && selectedSource != source)
+            || (selectedChannel != 0 && selectedChannel != channel + 1)) continue;
+        routed = true;
+        const int noteSource = 64 + static_cast<int>(source) * 16 + channel;
+        if (note < 0) {
+            if (!monitoring) continue;
+            if (plugins->hasInstrument(track)) {
+                plugins->silence(track, channel + 1);
+            } else if (instrumentModes[track] == 1) drumSamplers[track].stop(noteSource - 56);
+            else trackSynths[track].allSoundOff(noteSource);
+            midiOutputs[track].reset();
+            continue;
+        }
+        const int target = recording.targetTrack.load(std::memory_order_relaxed);
+        if (armed && target == static_cast<int>(track)) captureNote(note, velocity, channel);
+        if (monitoring) {
+            captureLive(note, velocity, channel);
+            if (velocity > 0.0f) dispatchTrackNote(track, note, velocity, true, noteSource, channel + 1);
+            else dispatchTrackNote(track, note, 0.0f, false, noteSource, channel + 1);
+        }
+    }
+    if (!routed && !hasListeners) {
+        // Preserve the familiar live synth when no armed or monitored track is listening.
+        sendMidi(note, velocity, channel);
+    }
 }
 
 void ToneEngine::sendMidiControl(int channel, int controller, int value) noexcept {

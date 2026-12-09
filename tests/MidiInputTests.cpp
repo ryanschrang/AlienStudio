@@ -125,6 +125,26 @@ static void queueTests() {
         synth.nextSample(); pipe.resetAudio(send);
     }
     require(allocations.load() == before, "MIDI callback delivery, audio processing and cleanup never allocate");
+
+    // Two inputs may hold the same channel and pitch independently; disconnecting one
+    // must release only that source and leave the other source's gate open.
+    MidiInputPipe multi;
+    const auto firstToken = multi.beginSession(2), secondToken = multi.beginSession(5);
+    struct SourceEvent { int note; float velocity; std::uint8_t source; };
+    std::array<SourceEvent, 8> sourceEvents{}; std::size_t sourceEventCount{};
+    const auto routedSend = [&](int note, float velocity, int, std::uint8_t source) noexcept {
+        sourceEvents[sourceEventCount++] = {note, velocity, source};
+    };
+    multi.push(firstToken, 0x90, 60, 100); multi.push(secondToken, 0x90, 60, 90);
+    multi.processRouted(routedSend, [](int, int, int, std::uint8_t) noexcept {});
+    require(sourceEventCount == 2 && sourceEvents[0].source == 2 && sourceEvents[1].source == 5,
+        "MIDI events retain their independent physical input source");
+    multi.endSession(2); multi.processRouted(routedSend, [](int, int, int, std::uint8_t) noexcept {});
+    require(sourceEventCount == 3 && sourceEvents[2].source == 2 && sourceEvents[2].velocity == 0 && multi.isNoteOn(60),
+        "disconnecting one input releases its notes without silencing another controller");
+    multi.push(secondToken, 0x80, 60, 0); multi.processRouted(routedSend, [](int, int, int, std::uint8_t) noexcept {});
+    require(sourceEventCount == 4 && sourceEvents[3].source == 5 && !multi.isNoteOn(60),
+        "the remaining input's note-off clears the combined live note state");
 }
 struct FakeBackend final : MidiInputBackend {
     struct Connection final : MidiInputConnection {
@@ -135,9 +155,10 @@ struct FakeBackend final : MidiInputBackend {
     };
     std::vector<MidiInputDevice> devices{{"one", "Keyboard"}, {"two", "Keyboard"}};
     int opens{}, starts{}, stops{}; bool fail{}, lateAccepted{}; MidiInputPipe::Token token{};
+    std::vector<MidiInputPipe::Token> tokens;
     std::vector<MidiInputDevice> available() override { return devices; }
     std::unique_ptr<MidiInputConnection> open(const std::string&, MidiInputPipe& pipe, MidiInputPipe::Token t) override {
-        ++opens; token = t; if (fail) return {};
+        ++opens; token = t; tokens.push_back(t); if (fail) return {};
         return std::make_unique<Connection>(*this, pipe, t);
     }
 };
@@ -196,7 +217,22 @@ static void concurrentTests() {
     first.join(); second.join(); pipe.requestReset(); pipe.process(send);
     require(r.silent(), "concurrent producers, contention and overflow cannot leave held notes after reset");
 }
+static void multiDeviceTests() {
+    FakeBackend backend; MidiInputPipe pipe;
+    MidiInputDeviceManager manager(backend, pipe);
+    require(manager.enableDevice("one", true) && manager.enableDevice("two", true),
+        "manager enables two physical ports concurrently");
+    require(manager.enabledIdentifiers().size() == 2 && backend.starts == 2
+        && manager.sourceFor("one") == 0 && manager.sourceFor("two") == 1,
+        "enabled devices get stable independent queue sources");
+    const auto firstToken = backend.tokens[0], secondToken = backend.tokens[1];
+    require(pipe.push(firstToken, 0x90, 60, 100) && pipe.push(secondToken, 0x90, 62, 100),
+        "both open input ports deliver into the shared real-time queue");
+    manager.enableDevice("one", false);
+    require(!pipe.push(firstToken, 0x90, 64, 100) && pipe.push(secondToken, 0x90, 65, 100),
+        "disabling one port rejects its callbacks while preserving the other connection");
+}
 int main() {
-    translationTests(); queueTests(); lifecycleTests(); concurrentTests();
+    translationTests(); queueTests(); lifecycleTests(); multiDeviceTests(); concurrentTests();
     std::cout << "MIDI translation, sustain, bounded queue, device lifecycle, concurrency and allocation passed\n";
 }

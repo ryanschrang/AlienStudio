@@ -537,6 +537,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("freezeScene",track.freezeScene);
         object->setProperty("armed", track.armed); object->setProperty("input", track.input);
         object->setProperty("stereoInput", track.stereoInput); object->setProperty("monitor", track.monitor);
+        object->setProperty("midiInputSource", track.midiInputSource);
+        object->setProperty("midiInputChannel", track.midiInputChannel);
         object->setProperty("output", track.output);
         // Drum and string settings (format 59), written only when they differ from the default.
         if (!track.drum.isDefault()) object->setProperty("drum", rack::detail::drumToVar(track.drum));
@@ -1341,6 +1343,13 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             if (input.isInt()) track.input = static_cast<int>(input);
             if (stereoInput.isBool()) track.stereoInput = static_cast<bool>(stereoInput);
             if (monitor.isInt()) track.monitor = static_cast<int>(monitor);
+            if (formatVersion >= 73) {
+                const auto midiInputSource = object->getProperty("midiInputSource");
+                const auto midiInputChannel = object->getProperty("midiInputChannel");
+                if (!midiInputSource.isInt() || !midiInputChannel.isInt()) { error = "Invalid track MIDI input route."; return false; }
+                track.midiInputSource = static_cast<int>(midiInputSource);
+                track.midiInputChannel = static_cast<int>(midiInputChannel);
+            }
             // Absent before version 19: the master. Checked against the buses with the rest of the project.
             const auto output = object->getProperty("output");
             if ((formatVersion >= 19 && !output.isInt()) || (!output.isVoid() && !output.isInt())) { error = "Invalid track output."; return false; }

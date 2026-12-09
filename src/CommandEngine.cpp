@@ -326,6 +326,9 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         ? "Clear MIDI output from " + detail::trackTitle(d, c->track)
         : "Send MIDI from " + detail::trackTitle(d, c->track) + " to " + c->deviceName + " on channel " + juce::String(c->channel);
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) return "Change MIDI output options for " + detail::trackTitle(d, c->track);
+    if (const auto* c = std::get_if<SetTrackMidiInput>(&command))
+        return "Route MIDI input to " + detail::trackTitle(d, c->track) + (c->source < 0 ? " from any enabled port" : " from enabled port " + juce::String(c->source + 1))
+            + (c->channel == 0 ? " on any channel" : " on channel " + juce::String(c->channel));
     if (const auto* c = std::get_if<MapController>(&command)) {
         using controller_map::Kind;
         const auto what = c->target == Kind::scene ? "launch scene " + juce::String(c->slot + 1)
@@ -570,6 +573,10 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
         target.sendClock = c->clock; target.sendProgramChange = c->programChange; target.offsetMs = c->offsetMs;
         return {};
     }
+    if (const auto* c = std::get_if<SetTrackMidiInput>(&command)) {
+        auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
+        settings.midiInputSource = c->source; settings.midiInputChannel = c->channel; return {};
+    }
     if (const auto* c = std::get_if<SetReturnVolume>(&command)) { d.returns[static_cast<std::size_t>(c->returnSlot)].settings.gain = static_cast<float>(c->gain); return {}; }
     if (const auto* c = std::get_if<SetReturnPan>(&command)) { d.returns[static_cast<std::size_t>(c->returnSlot)].settings.pan = static_cast<float>(c->pan); return {}; }
     if (const auto* c = std::get_if<SetReturnMute>(&command)) { d.returns[static_cast<std::size_t>(c->returnSlot)].settings.mute = c->muted; return {}; }
@@ -633,6 +640,13 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
 }
 
 juce::String refusal(const ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard) {
+    if (const auto* c = std::get_if<SetTrackMidiInput>(&command)) {
+        if (c->track < 0 || c->track >= d.trackCount()) return "There is no track " + juce::String(c->track + 1) + ".";
+        if (d.tracks[static_cast<std::size_t>(c->track)].settings.frozen()) return "Unfreeze the track before changing its recording setup.";
+        return c->source >= -1 && c->source < static_cast<int>(MidiInputPipe::maxSources)
+            && c->channel >= 0 && c->channel <= 16 ? juce::String{}
+            : juce::String("MIDI input source must be any port or a valid port slot; channel must be any or 1 to 16.");
+    }
     if (const auto* c = std::get_if<LoadRackSample>(&command); c != nullptr && c->clip == nullptr) return "There is no decoded audio to load.";
     if (const auto* c = std::get_if<LoadRackMultisample>(&command)) {
         if (c->clips.size() != c->paths.size() || std::any_of(c->clips.begin(), c->clips.end(), [](const auto& clip) { return clip == nullptr || !clip->valid(); }))
@@ -1005,6 +1019,11 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
         const auto& current = controller.document().tracks[static_cast<std::size_t>(c->track)].settings.midiOut;
         return (current.sendClock == c->clock && current.sendProgramChange == c->programChange && current.offsetMs == c->offsetMs)
             || controller.setTrackMidiOutputOptions(c->track, c->clock, c->programChange, c->offsetMs);
+    }
+    if (const auto* c = std::get_if<SetTrackMidiInput>(&command)) {
+        const auto& current = controller.document().tracks[static_cast<std::size_t>(c->track)].settings;
+        return (current.midiInputSource == c->source && current.midiInputChannel == c->channel)
+            || controller.setTrackMidiInput(c->track, c->source, c->channel);
     }
     if (std::holds_alternative<MapController>(command) || std::holds_alternative<ClearControllerMapping>(command)) {   // P0 WS-3
         auto table = mappingsAfter(controller.document(), command);

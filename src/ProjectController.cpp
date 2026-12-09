@@ -804,6 +804,18 @@ bool ProjectController::setTrackMidiOutputOptions(int track, bool clock, bool pr
     return true;
 }
 
+bool ProjectController::setTrackMidiInput(int track, int source, int channel) {
+    if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())
+        || source < -1 || source >= static_cast<int>(MidiInputPipe::maxSources) || channel < 0 || channel > 16
+        || doc.tracks[static_cast<std::size_t>(track)].settings.frozen()) return false;
+    auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    if (settings.midiInputSource == source && settings.midiInputChannel == channel) return false;
+    settings.midiInputSource = source; settings.midiInputChannel = channel;
+    engine.tracks[static_cast<std::size_t>(track)].midiInputSource.store(source, std::memory_order_relaxed);
+    engine.tracks[static_cast<std::size_t>(track)].midiInputChannel.store(channel, std::memory_order_relaxed);
+    return true;
+}
+
 bool ProjectController::applyPluginPresetCommand(const preset_edit::Prepared& edit) {
     return canEditMidiClips() && preset_edit::apply(doc, edit).isEmpty();
 }

@@ -75,6 +75,28 @@ public:
             clearActivity();
             rebuild(); updateStatus();
         };
+        addAndMakeVisible(ports); ports.setButtonText("Ports…"); ports.setName("Enable MIDI input ports");
+        ports.setTooltip("Enable several MIDI controllers at the same time");
+        ports.onClick = [this] {
+            manager.refresh();
+            juce::PopupMenu menu;
+            const auto& available = manager.getDevices();
+            for (std::size_t i = 0; i < available.size(); ++i) {
+                auto title = juce::String(available[i].name);
+                int duplicates = 0;
+                for (const auto& item : available) if (item.name == available[i].name) ++duplicates;
+                if (duplicates > 1) title += " (port " + juce::String(static_cast<int>(i + 1)) + ")";
+                menu.addItem(static_cast<int>(i + 1), title, true, manager.isEnabled(available[i].identifier));
+            }
+            if (available.empty()) menu.addItem(1, "No MIDI devices found", false);
+            juce::Component::SafePointer<MidiInputPanel> safe(this);
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&ports), [safe](int choice) {
+                if (safe == nullptr || choice <= 0 || static_cast<std::size_t>(choice) > safe->manager.getDevices().size()) return;
+                const auto id = safe->manager.getDevices()[static_cast<std::size_t>(choice - 1)].identifier;
+                safe->manager.enableDevice(id, !safe->manager.isEnabled(id));
+                safe->manager.refresh(); safe->clearActivity(); safe->updateStatus(); safe->rebuild();
+            });
+        };
         addAndMakeVisible(refresh); refresh.setButtonText("Refresh"); refresh.setName("Refresh and retry MIDI input");
         refresh.setTooltip("Scan for controllers and reconnect the selected input; releases its held notes");
         refresh.onClick = [this] { refreshDevices(true); };
@@ -137,10 +159,10 @@ public:
         updateStatus();
     }
     void resized() override {
-        label.setBounds(0,2,36,28); inputs.setBounds(38,2,184,28);
-        refresh.setBounds(228,2,65,28); testNote.setBounds(300,2,64,28);
-        sustain.setBounds(370,2,78,28);
-        const int start=manager.getState()==MidiInputDeviceManager::State::test?454:300;
+        label.setBounds(0,2,36,28); inputs.setBounds(38,2,160,28);
+        ports.setBounds(202,2,66,28); refresh.setBounds(272,2,65,28); testNote.setBounds(344,2,64,28);
+        sustain.setBounds(414,2,78,28);
+        const int start=manager.getState()==MidiInputDeviceManager::State::test?498:344;
         status.setBounds(start,2,juce::jmax(1,getWidth()-start),28);
         profileBox.setBounds(38,38,184,28); assignment.setBounds(228,38,112,28);
         mappingValue.setBounds(346,38,126,28); resetMappings.setBounds(478,38,82,28);
@@ -159,6 +181,8 @@ private:
     }
     void rebuild() {
         listed = manager.getDevices();
+        const auto activePorts = std::count_if(manager.enabledIdentifiers().begin(), manager.enabledIdentifiers().end(), [](const auto& id) { return !id.empty(); });
+        ports.setButtonText("Ports (" + juce::String(static_cast<int>(activePorts)) + ")");
         inputs.clear(juce::dontSendNotification);
         inputs.addItem("None (off)", 1); inputs.addItem("Test input (no controller)", 2);
         int selected = manager.getState() == MidiInputDeviceManager::State::test ? 2 : 1;
@@ -198,7 +222,10 @@ private:
             default: message="Key input";break;
             }
         } else if(state==State::test) message="Test input ready";
-        else message=juce::String(midiControllerFamilyName(profile.active()))+" connected";
+        else if (state == State::connected) {
+            const auto activePorts = std::count_if(manager.enabledIdentifiers().begin(), manager.enabledIdentifiers().end(), [](const auto& id) { return !id.empty(); });
+            message = juce::String(static_cast<int>(activePorts)) + " MIDI input port" + (activePorts == 1 ? " connected" : "s connected");
+        } else message=juce::String(midiControllerFamilyName(profile.active()))+" connected";
         status.setText(message, juce::dontSendNotification);
         status.setColour(juce::Label::textColourId, active ? juce::Colour(0xff7ee8a2)
             : state == State::error || state == State::disconnected ? juce::Colour(0xffffc478) : juce::Colour(0xffc5d6df));
@@ -224,7 +251,7 @@ private:
     juce::Label label, status;
     juce::ComboBox inputs,profileBox,assignment;
     juce::Slider mappingValue;
-    juce::TextButton refresh,testNote,resetMappings;
+    juce::TextButton ports{"Ports…"},refresh,testNote,resetMappings;
     juce::ToggleButton sustain;
     bool testDown{}, testBlocked{};
     unsigned ticks{};
