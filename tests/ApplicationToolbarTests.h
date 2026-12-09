@@ -153,6 +153,73 @@ static void applicationToolbarChecks() {
         toolbar.queryRecentProjects={};toolbar.queryTemplates={};
     }
     require(entry(2,Menu::detachView).text=="Show detached view"&&entry(2,Menu::dockView).isEnabled&&entry(2,Menu::dockAllViews).isEnabled,"View menu exposes raise and docking actions for detached windows");
+    {   // PARITY-23: the command palette indexes every menu action, from the live menus
+        state={};state.hasSong=true;state.hasLoop=true;
+        Menu::RecentProjects recent;recent.labels={"Song (FolderA)"};toolbar.queryRecentProjects=[&]{return recent;};
+        Menu::Templates templates;templates.hasDefault=true;templates.labels={"Ambient"};toolbar.queryTemplates=[&]{return templates;};
+        auto find=[](const std::vector<alien::palette::Entry>& entries,int id)->const alien::palette::Entry* {
+            for(const auto& e:entries)if(e.id==id)return &e;
+            return nullptr;
+        };
+        // Expected set: every id with text in any menu or submenu, counted once.
+        std::set<int> expected;
+        std::function<void(const juce::PopupMenu&)> collect=[&](const juce::PopupMenu& menu){
+            for(juce::PopupMenu::MenuItemIterator it(menu,false);it.next();){
+                const auto& item=it.getItem();
+                if(item.isSeparator||item.isSectionHeader)continue;
+                if(auto* sub=item.subMenu.get()){collect(*sub);continue;}
+                if(item.itemID!=0&&item.text.isNotEmpty())expected.insert(item.itemID);
+            }
+        };
+        for(int index=0;index<6;++index)collect(toolbar.getMenuForIndex(index,{}));
+        auto entries=toolbar.paletteEntries();
+        std::set<int> got;
+        for(const auto& e:entries){
+            require(got.insert(e.id).second,"palette entry ids are unique (recording options appears in two menus)");
+            require(e.id!=0&&e.label.isNotEmpty()&&e.group.isNotEmpty(),"palette entries have an id, a label and a group");
+        }
+        require(got==expected&&entries.size()==expected.size(),"every menu item appears exactly once in the palette");
+        require(find(entries,Menu::recentBase)&&find(entries,Menu::templateBase)&&find(entries,Menu::clearRecentProjects),
+                "recent projects and templates are in the palette");
+        const auto* np=find(entries,Menu::newProject);
+        require(np&&np->label=="New project"&&np->group=="File"&&np->shortcut=="Ctrl+N"&&np->enabled,"New project: label, File group, Ctrl+N");
+        const auto* rec=find(entries,Menu::recordingOptions);
+        require(rec&&rec->group=="Transport","recording options keeps its first (Transport) menu");
+        const auto* about=find(entries,Menu::about);
+        require(about&&about->group=="Help"&&about->label=="About Alien Studio..."&&about->shortcut.isEmpty(),"About: Help group, no shortcut");
+        require(find(entries,Menu::playStop)&&find(entries,Menu::playStop)->group=="Transport","Transport items are grouped Transport");
+        const auto* r0=find(entries,Menu::recentBase);
+        require(r0&&r0->group=="File > Open recent"&&r0->label=="Song (FolderA)"&&r0->enabled,"recent project carries its submenu in the group");
+        const auto* t0=find(entries,Menu::templateBase);
+        require(t0&&t0->group=="File > New from template"&&t0->label=="Ambient","template carries its submenu in the group");
+        require(find(entries,Menu::saveTemplate)->group=="File > New from template","submenu command carries its submenu in the group");
+        // Disabled state mirrors enabled(), and the label tracks the live undo text.
+        state.undoLabel={};state.redoLabel={};
+        entries=toolbar.paletteEntries();
+        require(find(entries,Menu::undo)->label=="Undo"&&!find(entries,Menu::undo)->enabled&&find(entries,Menu::undo)->shortcut=="Ctrl+Z",
+                "Undo with nothing to undo is disabled");
+        state.undoLabel="Move clip";
+        entries=toolbar.paletteEntries();
+        require(find(entries,Menu::undo)->enabled&&find(entries,Menu::undo)->label.contains("Move clip"),"Undo with a label is enabled and shows it");
+        for(const auto& e:entries)require(e.enabled==Menu::enabled(e.id,state),"palette enabled flag mirrors enabled()");
+        state.recording=true;
+        entries=toolbar.paletteEntries();
+        for(const auto& e:entries)require(e.enabled==Menu::enabled(e.id,state),"palette enabled flag mirrors enabled() while recording");
+        require(!find(entries,Menu::save)->enabled&&!find(entries,Menu::recentBase)->enabled,"save and recent projects are disabled while recording");
+        // PARITY-23: the palette's own menu item.
+        for(auto [rec2,busy]:{std::pair{false,false},std::pair{true,false},std::pair{false,true},std::pair{true,true}}){
+            state={};state.recording=rec2;state.busy=busy;
+            entries=toolbar.paletteEntries();
+            const auto* cp=find(entries,Menu::commandPalette);
+            require(cp&&cp->label=="Command palette..."&&cp->group=="Help"&&cp->shortcut=="Ctrl+K"&&cp->enabled,
+                    "Command palette item is in Help with Ctrl+K and always enabled");
+            commands.clear();toolbar.menuItemSelected(Menu::commandPalette,5);
+            require(commands==std::vector<int>{Menu::commandPalette},"Command palette item reaches the callback even when busy or recording");
+        }
+        toolbar.queryRecentProjects={};toolbar.queryTemplates={};
+        state={};state.hasSong=true;state.hasLoop=true;state.undoLabel="Edit";state.redoLabel="Edit";
+        state.viewDetached=true;state.hasDetachedViews=true;commands.clear();
+    }
     std::set<int> ids;
     for(int index=0;index<6;++index) {
         auto menu=toolbar.getMenuForIndex(index,{});
@@ -164,7 +231,7 @@ static void applicationToolbarChecks() {
             require(commands.size()==before+1&&commands.back()==item.itemID,"every listed action reaches callback with its own ID");
         }}
     }
-    require(ids.size()==42,"all application commands and nine views are reachable");
+    require(ids.size()==43,"all application commands and nine views are reachable");
     for(int index:{-1,6,99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
     for(int width:{960,1180,1280,1920}) {
         toolbar.setSize(width,Menu::height);
