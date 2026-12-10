@@ -1881,7 +1881,7 @@ private:
     void showAudioSettings() {
         if(projectBusy || activeCapture) return;
         if(audioSettingsWindow){audioSettingsWindow->toFront(true);return;}
-        auto* selector=new juce::AudioDeviceSelectorComponent(audio,0,alien::maxTrackInputs,0,alien::maxTrackInputs,false,false,true,false);
+        auto* selector=new juce::AudioDeviceSelectorComponent(audio,0,alien::maxTrackInputs,0,alien::physicalOutputLimit,false,false,true,false);
         selector->setSize(560,420);
         juce::DialogWindow::LaunchOptions options;options.content.setOwned(selector);
         options.dialogTitle="Audio input & output";options.dialogBackgroundColour=alien::ui::colours::surface;
@@ -3336,7 +3336,7 @@ private:
     alien::SessionView sessionView{controller, engine};
     alien::ControllerDispatcher controllerDispatcher;   // P0 WS-3: mapped MIDI controls to edits
     alien::AutomationWriter automationWriter;           // P0 WS-5: armed automation lanes record mixer moves
-    alien::TrackMixerPanel mixerPanel{controller, engine.tracks, engine.returns, engine.masterControls, engine.buses, &engine.crossfadePosition};
+    alien::TrackMixerPanel mixerPanel{controller, engine.tracks, engine.returns, engine.masterControls, engine.buses, &engine.crossfadePosition, &engine.cueOutput};
 
     alien::DevicesView devicesView{engine.midi, engine.midiOutputs};
     juce::TabbedComponent tabs{juce::TabbedButtonBar::TabsAtTop};

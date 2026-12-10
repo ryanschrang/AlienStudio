@@ -19,6 +19,7 @@
 #include "PianoRollSequence.h"
 #include "MidiInputEngine.h"
 #include "MidiOutputEngine.h"
+#include "CueOutput.h"
 #include "ExternalSyncEngine.h"
 #include "MidiClockSync.h"
 #include "ParameterAutomation.h"
@@ -145,6 +146,7 @@ public:
     std::array<alien::BusControls, alien::maxBuses> buses;   // group buses; `active` says which exist
     std::unique_ptr<alien::StemCapture> stemCapture; // Idle offline engine only; never set on live engine.
     alien::MasterControls masterControls;
+    alien::CueOutputControls cueOutput;
     // Live crossfader position: -1 is A, 0 is centre, +1 is B.
     std::atomic<float> crossfadePosition{0.0f};
     // Record, count-in and metronome state shared with the GUI, and the delay the

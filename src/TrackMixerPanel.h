@@ -605,8 +605,28 @@ private:
 // shows when the mix is hot enough to be bent by it.
 class MasterChannelStrip final : public juce::Component {
 public:
-    MasterChannelStrip(ProjectController& projectController, MasterControls& masterControls, std::function<void()> commandCallback)
-        : controller(projectController), controls(masterControls), commandExecuted(std::move(commandCallback)) {
+    MasterChannelStrip(ProjectController& projectController, MasterControls& masterControls,
+                       std::function<void()> commandCallback, CueOutputControls* cue)
+        : controller(projectController), controls(masterControls), commandExecuted(std::move(commandCallback)), cueControls(cue) {
+        if (cueControls != nullptr) {
+            cueLabel.setText("CUE OUTPUT", juce::dontSendNotification);
+            cueLabel.setFont(ui::font(10.0f, true));
+            cueLabel.setJustificationType(juce::Justification::centred);
+            addAndMakeVisible(cueLabel);
+            addAndMakeVisible(cueSelector);
+            cueSelector.setName("Cue output");
+            cueSelector.setTooltip("Output for the metronome and sample and preset previews. Enable extra channels in Audio settings.");
+            cueSelector.setTextWhenNothingSelected("Unavailable");
+            cueSelector.onChange = [this] {
+                const int id = cueSelector.getSelectedId();
+                if (id == 0) return;
+                const int selected = id == 1 ? cueOnMain : id == 2 ? cueMuted : id - 3;
+                if (selected < 0 || cueCallbackChannel(cueControls->activeChannels.load(), selected) >= 0)
+                    cueControls->target.store(selected);
+                refreshCueOutput();
+            };
+            refreshCueOutput();
+        }
         for (auto* c : std::array<juce::Component*, 4>{&title, &gainLabel, &gain, &meter}) addAndMakeVisible(c);
         title.setText("MASTER", juce::dontSendNotification);
         title.setFont(ui::font(13.0f, true));
@@ -644,12 +664,17 @@ public:
         gain.setValue(controls.gain.load() * 100, juce::dontSendNotification);
         gain.updateText();
     }
-    void tick() { meter.setPeak(controls.peak.load()); }
+    void tick() { meter.setPeak(controls.peak.load()); refreshCueOutput(); }
 
     void resized() override {
         auto r = getLocalBounds().reduced(8, 8);
         title.setBounds(r.removeFromBottom(26));
         r.removeFromBottom(8);
+        if (cueControls != nullptr) {
+            cueSelector.setBounds(r.removeFromBottom(24));
+            cueLabel.setBounds(r.removeFromBottom(14));
+            r.removeFromBottom(4);
+        }
         gainLabel.setBounds(r.removeFromTop(12));
         r.removeFromTop(4);
         const int faderW = 40, meterW = 6;
@@ -678,6 +703,28 @@ private:
     ProjectController& controller;
     MasterControls& controls;
     std::function<void()> commandExecuted;
+    CueOutputControls* cueControls;
+    juce::Label cueLabel;
+    juce::ComboBox cueSelector;
+    std::uint64_t shownOutputs{};
+    int shownCueTarget{};
+
+    void refreshCueOutput() {
+        if (cueControls == nullptr) return;
+        const auto outputs = cueControls->activeChannels.load();
+        const int target = cueControls->target.load();
+        if (outputs == shownOutputs && target == shownCueTarget && cueSelector.getNumItems() > 0) return;
+        shownOutputs = outputs;
+        shownCueTarget = target;
+        cueSelector.clear(juce::dontSendNotification);
+        cueSelector.addItem("Main", 1);
+        cueSelector.addItem("Off", 2);
+        for (int pair = 2; pair < physicalOutputLimit - 1; pair += 2)
+            if (cueCallbackChannel(outputs, pair) >= 0)
+                cueSelector.addItem("Out " + juce::String(pair + 1) + "-" + juce::String(pair + 2), pair + 3);
+        const int id = target == cueOnMain ? 1 : target == cueMuted ? 2 : target + 3;
+        cueSelector.setSelectedId(id, juce::dontSendNotification);
+    }
     bool dragging{};
     std::uint32_t gestureScope{};
     juce::String gesture;
@@ -698,10 +745,10 @@ public:
                     std::array<ReturnControls, maxReturns>& engineReturnControls,
                     MasterControls& masterControls,
                     std::array<BusControls, maxBuses>& engineBusControls,
-                    std::atomic<float>* liveCrossfade = nullptr)
+                    std::atomic<float>* liveCrossfade = nullptr, CueOutputControls* cue = nullptr)
         : controller(projectController), controls(engineControls), returnControls(engineReturnControls), busControls(engineBusControls), crossfadePosition(liveCrossfade),
 
-          masterStrip(projectController, masterControls, [this] { if (onMasterCommandExecuted) onMasterCommandExecuted(); }), routingGraph(projectController), sidechainGraph(projectController) {
+          masterStrip(projectController, masterControls, [this] { if (onMasterCommandExecuted) onMasterCommandExecuted(); }, cue), routingGraph(projectController), sidechainGraph(projectController) {
         if (crossfadePosition) {
             addAndMakeVisible(crossfadeLabel);
             crossfadeLabel.setText("Crossfader", juce::dontSendNotification);

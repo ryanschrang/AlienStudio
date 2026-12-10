@@ -934,6 +934,51 @@ static void factoryPresetPreviewTests() {
     std::cout << "PASS: isolated factory previews, bounded release, stop/panic/device lifecycle and callback safety\n";
 }
 
+static void cueOutputTests() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    constexpr int frames = 512;
+    std::array<std::array<float, frames>, 5> audio{};
+    float* outputs[]{audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data(), audio[4].data()};
+    const auto render = [&](int channels = 5) {
+        const auto before = allocationCount;
+        engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, channels, frames, {});
+        require(allocationCount == before, "Cue routing never allocates on the callback");
+    };
+    const auto audible = [&](int channel) {
+        for (const auto sample : audio[static_cast<std::size_t>(channel)]) if (std::abs(sample) > 1.0e-6f) return true;
+        return false;
+    };
+    // Physical 1, 3, 5, 6 and 7 are packed into five callback channels.
+    engine->cueOutput.activeChannels.store(0b1110101);
+    engine->cueOutput.target.store(4);
+    require(engine->factoryPresetPreview.request(0), "queue a factory preview");
+    render();
+    require(!audible(0) && !audible(1) && audible(2) && audible(3) && !audible(4),
+        "physical Cue pair 5/6 is isolated and resolves through gaps in the active channel mask");
+
+    outputs[3] = nullptr;
+    render();
+    require(!audible(0) && !audible(1) && !audible(2), "a missing Cue buffer mutes the whole pair");
+    outputs[3] = audio[3].data();
+    engine->cueOutput.activeChannels.store(0b110101);
+    render();
+    require(audible(2) && audible(3), "a complete pair stays available after unrelated output changes");
+    engine->cueOutput.activeChannels.store(0b010101);
+    render();
+    require(!audible(0) && !audible(1) && !audible(2) && !audible(3), "disconnected Cue never spills to Main");
+
+    engine->cueOutput.activeChannels.store(0b1111);
+    engine->cueOutput.target.store(2);
+    engine->factoryPresetPreview.stop();
+    render(4);
+    engine->patternMode.store(1);
+    engine->recording.metronome.store(true);
+    engine->playing.store(true);
+    render(4);
+    require(!audible(0) && !audible(1) && audible(2) && audible(3), "metronome can play privately on Outputs 3/4");
+}
+
 static void samplePreviewTests() {
     alien::SamplePreview preview; preview.prepare(48000);
     std::vector<float> left(4800, .8f), right(4800, -.4f);
@@ -1111,6 +1156,7 @@ int main() {
     referenceTrackTests();
     masterCompareTests();
     sessionAudioLoopEngineTests();
+    cueOutputTests();
     samplePreviewTests();
     factoryPresetPreviewTests();
     inputMonitoringTests();
