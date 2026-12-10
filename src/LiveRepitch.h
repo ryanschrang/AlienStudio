@@ -8,12 +8,14 @@ namespace alien {
 // the source cursor without rebuilding a clip or accumulating cursor error.
 inline std::array<float, 2> liveRepitchSample(const SessionAudioClip& clip,
                                               const timeline::Region& region, double tick) noexcept {
-    if (clip.streamed() || clip.frames == 0) return {};
+    if (clip.streamed() || clip.frames == 0 || !region.liveWarp()) return {};
     const double frames = static_cast<double>(clip.frames);
     double frame = timeline::warpSeconds(region.warp, region.offset + tick - region.start) * clip.sampleRate;
     if (!std::isfinite(frame) || frame < 0.0) return {};
     if (region.loopSource && frame >= frames) {
-        const double start = std::clamp(region.audioOffset * clip.sampleRate, 0.0, frames - 1.0);
+        const auto origin = std::min(region.offset, region.warp.front().tick);
+        const double start = std::clamp(timeline::warpSeconds(region.warp, static_cast<double>(origin)) * clip.sampleRate,
+                                        0.0, frames - 1.0);
         frame = start + std::fmod(frame - start, frames - start);
     }
     if (region.reversed) frame = frames - 1.0 - frame;

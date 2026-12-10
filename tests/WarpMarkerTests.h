@@ -1,4 +1,5 @@
 #pragma once
+#include "LiveRepitch.h"
 // Included after the TimelineViewTests Rig: real menus/drag handlers plus worker
 // preparation, cache decoding and controller history, without an audio device.
 static void waitForWarp(ProjectController& controller) {
@@ -67,6 +68,41 @@ static void warpRenderChecks() {
     require(loudReader && loudReader->read(800,loudL.data(),loudR.data(),1024) && *std::max_element(loudL.begin(),loudL.end())>1.4f,"float warp cache preserves source headroom above full scale");
     std::cout << "PASS: tempo-aware pitch-preserving warp render, stereo, seeks, cancellation and transient analysis\n";
 }
+static void liveRepitchEditorChecks() {
+    const auto source = warpTestSine();
+    timeline::Region loop;
+    loop.warpMode = timeline::WarpMode::repitch;
+    loop.warp = {{0, 0}, {3840, 4}};
+    loop.loopSource = true;
+    auto trimmed = loop;
+    trimmed.start = trimmed.offset = 503;
+    trimmed.audioOffset = timeline::warpSeconds(loop.warp, 503);
+    require(liveRepitchSample(*source, trimmed, 3000) == liveRepitchSample(*source, loop, 3000),
+        "trimming a looped Re-Pitch clip preserves the source loop origin");
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    auto& controller = rig->controller;
+    const auto id = rig->id.au;
+    rig->engine.playing.store(true);
+    rig->rightClick(rig->at(bar, 2));
+    require(rig->menu.shown, "Song audio region opens the warp mode menu");
+    rig->menu.done(TimelineCanvas::cmdLiveRepitch);
+    const auto stillPlaying = [&] {
+        return rig->engine.playing.load() && !rig->engine.arrangementPreparing.load() && !controller.isBusy();
+    };
+    require(controller.timeline().find(id)->liveWarp() && stillPlaying(),
+        "the menu selects Re-Pitch without starting a cache job");
+    controller.auditionTempo(135);
+    require(rig->engine.bpm.load() == 135 && stillPlaying(), "a tempo gesture leaves the transport running");
+    require(alien::command::setProjectTempo(controller, 135).changed && stillPlaying(), "a tempo commit leaves transport running");
+    require(alien::command::CommandEngine(controller).execute(alien::command::SetTempoChange{bar, 90}).changed
+        && stillPlaying(), "a tempo map edit leaves transport running");
+    require(alien::command::CommandEngine(controller).execute(alien::command::AddSongWarpMarker{id, bar}).changed
+        && controller.timeline().find(id)->liveWarp() && stillPlaying(), "a marker edit retains live mode and the running transport");
+    require(controller.undo() && controller.timeline().find(id)->liveWarp() && stillPlaying(),
+        "undo republishes the live mode without cache preparation");
+}
+
 static void warpEditorChecks() {
     auto rig=std::make_unique<Rig>();rig->song();auto& c=rig->controller;const auto id=rig->id.au;
     rig->rightClick(rig->at(bar,2));
