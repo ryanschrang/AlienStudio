@@ -22,9 +22,13 @@ class JuceMidiInputBackend final : public MidiInputBackend {
                 pipe.pushSystem(token, reinterpret_cast<const std::uint8_t*>(bytes), static_cast<std::size_t>(rawSize), juce::Time::getMillisecondCounterHiRes());
                 return;
             }
-            // MIDI-08: channel pressure is two bytes (an MPE controller's per-note pressure).
-            if (message.getRawDataSize() == 2 && (bytes[0] & 0xf0) == 0xd0) { pipe.push(token, bytes[0], bytes[1], 0); return; }
-            if (message.getRawDataSize() != 3) return;
+            if (rawSize == 0) return;
+            const int type = bytes[0] & 0xf0;
+            if (type == 0xc0 || type == 0xd0) {
+                if (rawSize == 2) pipe.push(token, bytes[0], bytes[1], 0);
+                return;
+            }
+            if (rawSize != 3) return;
             const int mapped=profile.translate(bytes[0],bytes[1],bytes[2]);
             pipe.push(token,bytes[0],mapped,bytes[2]);
         }

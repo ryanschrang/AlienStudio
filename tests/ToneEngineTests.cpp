@@ -507,6 +507,30 @@ static void hardwareMidiOutputTests() {
         if (event.bytes[0] == 0x86 && event.bytes[1] == 67) noteOff = true;
     require(noteOff, "live MIDI note-off reaches the configured track output");
 
+    const auto routedDevice = engine.midi.beginSession(3);
+    engine.tracks[0].monitor.store(static_cast<int>(alien::InputMonitor::always));
+    engine.tracks[0].midiInputSource.store(3);
+    engine.tracks[0].midiInputChannel.store(3);
+    live.render(256);
+    while (engine.midiOutputs[0].popCompleted(event)) {}
+    engine.midi.push(device, 0xc2, 100, 0);       // Wrong device.
+    engine.midi.push(routedDevice, 0xc1, 101, 0); // Wrong input channel.
+    engine.midi.push(routedDevice, 0xb2, 0, 4);
+    engine.midi.push(routedDevice, 0xb2, 32, 8);
+    engine.midi.push(routedDevice, 0xc2, 12, 0);
+    engine.midi.push(routedDevice, 0xa2, 67, 91);
+    allocationCount = 0;
+    live.render(512);
+    require(allocationCount == 0, "live program changes and poly pressure are allocation-free");
+    const std::array<std::array<std::uint8_t, 4>, 4> expected{{
+        {0xb6, 0, 4, 3}, {0xb6, 32, 8, 3}, {0xc6, 12, 0, 2}, {0xa6, 67, 91, 3}
+    }};
+    for (const auto& message : expected)
+        require(engine.midiOutputs[0].popCompleted(event) && event.bytes[0] == message[0]
+                && event.bytes[1] == message[1] && event.bytes[2] == message[2] && event.size == message[3],
+                "live bank, program and poly pressure preserve order and use the configured port and output channel");
+    require(!engine.midiOutputs[0].popCompleted(event), "live advanced messages respect input source and channel filters");
+
     OfflineEngine sequenced;
     auto& song = sequenced.engine;
     song.tracks[0].setMidiOutput({"clip-device", "Clip Synth", 2});

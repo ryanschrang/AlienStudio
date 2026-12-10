@@ -90,7 +90,7 @@ public:
                 MidiActivityKind::key,data1,data2);
             return data1;
         }
-        if(type==0x80||type==0x90) {
+        if(type==0x80||type==0x90||type==0xa0) {
             for(int i=0;i<padCount;++i)
                 if(padInputs[static_cast<std::size_t>(i)].load(std::memory_order_relaxed)==data1) {
                     const int mapped=padTargets[static_cast<std::size_t>(i)].load(std::memory_order_relaxed);

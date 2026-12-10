@@ -168,6 +168,7 @@ int main(){
     check(profile.translate(0x99,36,100)==48&&profile.lastActivity()==MidiActivityKind::pad
         &&profile.lastControl()==0,"editable pad preset translates bank A");
     check(profile.translate(0x89,36,0)==48,"pad note-off uses the same translation");
+    check(profile.translate(0xa9,36,72)==48,"pad poly pressure uses the same translated pitch as its note");
     profile.setKnobTarget(0,21);
     check(profile.translate(0xb0,70,93)==21&&profile.lastActivity()==MidiActivityKind::knob,
         "editable knob preset translates CC");
