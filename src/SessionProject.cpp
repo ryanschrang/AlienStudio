@@ -641,6 +641,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 juce::Array<juce::var> markers;
                 for (const auto& m : r.warp) { auto v = juce::var(new juce::DynamicObject()); v.getDynamicObject()->setProperty("tick", static_cast<int>(m.tick)); v.getDynamicObject()->setProperty("seconds", m.seconds); markers.add(v); }
                 object->setProperty("warp", markers);
+                if (r.liveWarp()) object->setProperty("warpMode", "repitch");
             }
             object->setProperty("gain", r.gain); object->setProperty("fadeIn", static_cast<int>(r.fadeIn));
             object->setProperty("fadeOut", static_cast<int>(r.fadeOut)); object->setProperty("loopSource", r.loopSource);
@@ -901,6 +902,13 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
                 region.warp.push_back({static_cast<int>(o->getProperty("tick")), static_cast<double>(o->getProperty("seconds"))});
             }
             if (!timeline::validWarp(region.warp)) { error = "Warp markers must increase in source time and musical time."; return false; }
+        }
+        if (const auto mode = r->getProperty("warpMode"); !mode.isVoid()) {
+            if (!mode.isString() || mode.toString() != "repitch" || region.warp.empty()) {
+                error = "Invalid warp mode.";
+                return false;
+            }
+            region.warpMode = timeline::WarpMode::repitch;
         }
         const auto gain = r->getProperty("gain"), fadeIn = r->getProperty("fadeIn"), fadeOut = r->getProperty("fadeOut"),
                    loopSource = r->getProperty("loopSource"), reversed = r->getProperty("reversed");

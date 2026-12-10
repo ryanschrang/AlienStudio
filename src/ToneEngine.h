@@ -460,6 +460,8 @@ private:
         alien::timeline::FadeCurve fadeInCurve{}, fadeOutCurve{}, crossfadeCurve{alien::timeline::FadeCurve::equalPower};
         bool loopSource{}, reversed{};
         const alien::SessionAudioClip* audio{};
+        const alien::timeline::Region* liveWarp{}; // belongs to the current Song snapshot
+        int liveFadeLeft{};
         double boundary{-1.0};         // sync when the playhead reaches this tick
         std::int64_t nextStep{};       // rack lanes: the next pattern step due, counted from the region's content start
         // Audio streamed from disk: the track waits for the stream to be buffered, and the next region's stream is asked for ahead of time.
@@ -476,6 +478,7 @@ private:
         double start{}, end{};
         double gain{1.0};
         const alien::SessionAudioClip* audio{};
+        const alien::timeline::Region* liveWarp{}; // rebound on Song publication
         std::int64_t origin{};         // tick at which the clip's audioOffset plays
         double audioOffset{};
         alien::timeline::FadeCurve curve{alien::timeline::FadeCurve::equalPower};   // the crossfade's shape (the incoming region's)

@@ -1,0 +1,30 @@
+#pragma once
+#include "SessionAudioClip.h"
+#include "Timeline.h"
+
+namespace alien {
+
+// Render from the Song's musical position, so tempo and marker edits change
+// the source cursor without rebuilding a clip or accumulating cursor error.
+inline std::array<float, 2> liveRepitchSample(const SessionAudioClip& clip,
+                                              const timeline::Region& region, double tick) noexcept {
+    if (clip.streamed() || clip.frames == 0) return {};
+    const double frames = static_cast<double>(clip.frames);
+    double frame = timeline::warpSeconds(region.warp, region.offset + tick - region.start) * clip.sampleRate;
+    if (!std::isfinite(frame) || frame < 0.0) return {};
+    if (region.loopSource && frame >= frames) {
+        const double start = std::clamp(region.audioOffset * clip.sampleRate, 0.0, frames - 1.0);
+        frame = start + std::fmod(frame - start, frames - start);
+    }
+    if (region.reversed) frame = frames - 1.0 - frame;
+    if (frame < 0.0 || frame >= frames) return {};
+    const auto first = static_cast<std::size_t>(frame);
+    const auto second = std::min(first + 1, clip.frames - 1);
+    const float fraction = static_cast<float>(frame - first);
+    const float left = std::lerp(clip.sampleAt(0, first), clip.sampleAt(0, second), fraction);
+    const float right = clip.channels == 2
+        ? std::lerp(clip.sampleAt(1, first), clip.sampleAt(1, second), fraction) : left;
+    return {left, right};
+}
+
+} // namespace alien

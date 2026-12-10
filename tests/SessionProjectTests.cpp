@@ -613,6 +613,14 @@ static void warpFormatChecks() {
     require(source.timeline.place(r),"warp format fixture");
     const auto text=alien::serializeSessionProject(source);
     require(!text.isEmpty() && alien::parseSessionProject(text,loaded,error) && loaded.timeline.regions[0].warp==r.warp,"format 30 round-trips source/musical warp anchors");
+    require(!loaded.timeline.regions[0].liveWarp(), "projects that only contain warp markers use pitch-preserving mode");
+    auto repitch = source;
+    auto& edit = repitch.timeline.regions[0];
+    require(repitch.timeline.setWarp(edit.id, edit.warp, alien::timeline::WarpMode::repitch)
+        && !repitch.timeline.playbackEquals(source.timeline), "a mode-only edit changes playback");
+    const auto repitchText = alien::serializeSessionProject(repitch);
+    require(alien::parseSessionProject(repitchText, loaded, error) && loaded.timeline.regions[0].liveWarp(),
+        "Live Re-Pitch round-trips with its source markers");
     auto json=juce::JSON::parse(text);auto* root=json.getDynamicObject();
     auto* regions=root->getProperty("timeline").getDynamicObject()->getProperty("regions").getArray();
     auto* region=regions->getReference(0).getDynamicObject();

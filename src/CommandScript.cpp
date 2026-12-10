@@ -222,6 +222,8 @@ juce::var arguments(const Command& command) {
                     markers.add(juce::var(marker));
                 }
                 object->setProperty("markers", markers);
+                if (edit->warpMode)
+                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : "pitchPreserving");
             }
             if (edit->kind == Kind::moveWarp || edit->kind == Kind::removeWarp) object->setProperty("marker", edit->index);
             if (edit->kind == Kind::addWarp || edit->kind == Kind::moveWarp) object->setProperty("tick", static_cast<juce::int64>(edit->ticks));
@@ -743,7 +745,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                 }
                 markers.push_back({static_cast<std::int64_t>(static_cast<juce::int64>(tick)), static_cast<double>(seconds)});
             }
-            command = SetSongClipWarp{id, std::move(markers)};
+            std::optional<timeline::WarpMode> mode;
+            if (const auto value = object != nullptr ? object->getProperty("mode") : juce::var{}; !value.isVoid()) {
+                if (value.isString() && value.toString() == "repitch") mode = timeline::WarpMode::repitch;
+                else if (value.isString() && value.toString() == "pitchPreserving") mode = timeline::WarpMode::pitchPreserving;
+                else { error = commandName + " has an invalid warp mode."; ok = false; }
+            }
+            command = SetSongClipWarp{id, std::move(markers), mode};
             break;
         }
         case 124: { const auto id = marker("clip"); command = AddSongWarpMarker{id, wide("tick")}; break; }
