@@ -307,6 +307,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetStepVelocity>(&command)) { object->setProperty("step", c->step); object->setProperty("velocity", c->velocity); return result; }
     if (const auto* c = std::get_if<SetTrackArmed>(&command)) { object->setProperty("track", c->track); object->setProperty("armed", c->armed); return result; }
     if (const auto* c = std::get_if<UnfreezeTrack>(&command)) { object->setProperty("track", c->track); return result; }
+    if (const auto* c = std::get_if<FlattenTrack>(&command)) { object->setProperty("track", c->track); return result; }
     if (const auto* c = std::get_if<SetTrackInput>(&command)) { object->setProperty("track", c->track); object->setProperty("input", c->input); object->setProperty("stereo", c->stereo); return result; }
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) { object->setProperty("track", c->track); object->setProperty("mode", c->mode); return result; }
     if (const auto* c = std::get_if<SetLiveDrum>(&command)) {
@@ -543,6 +544,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     };
     allowed[203] = juce::StringArray{"track", "source", "channel"};
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
+    allowed[205] = juce::StringArray{"track"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -975,6 +977,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }
         case 203: { command = SetTrackMidiInput{integer("track"), integer("source"), integer("channel")}; break; }
         case 204: { auto ids = clips("clips"); command = SetSongClipPitch{std::move(ids), integer("semitones"), integer("cents")}; break; }
+        case 205: command = FlattenTrack{integer("track")}; break;
         case 173: {
             const int channel = integer("channel"); const bool on = boolean("on"); const double position = number("position");
             const double grain = number("grainMs"); const double density = number("density");

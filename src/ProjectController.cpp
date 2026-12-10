@@ -2156,6 +2156,13 @@ bool ProjectController::applyFreezeTrackCommand(const freeze_edit::Install& edit
     return true;
 }
 
+bool ProjectController::applyFlattenCommand(int track) {
+    if (!canEditMidiClips() || freeze_edit::flatten(doc, track).isNotEmpty()) return false;
+    pushDocumentToEngine();
+    if (onDocumentRestored) onDocumentRestored();
+    return true;
+}
+
 bool ProjectController::applyUnfreezeCommand(int track) {
     if(!canEditMidiClips())return false;
     auto candidate=doc;

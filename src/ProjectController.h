@@ -682,6 +682,7 @@ public:
     bool applyFreezeTrackCommand(const freeze_edit::Install& edit);
     // Live side of UnfreezeTrack (the Song track menu's Unfreeze). CommandEngine owns the history entry.
     bool applyUnfreezeCommand(int track);
+    bool applyFlattenCommand(int track);
 
     DrumSliceTarget drumSliceTarget(int track, int pad) const;
     // Drum pad edits (see DrumPadEdit.h) -------------------------------------

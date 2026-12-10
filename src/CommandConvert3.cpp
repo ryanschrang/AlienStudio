@@ -53,5 +53,6 @@ ALIEN_COMMAND_CONVERSION(ClearControllerMapping)
 ALIEN_COMMAND_CONVERSION(WriteAutomationLane)
 ALIEN_COMMAND_CONVERSION(SetTrackMidiInput)
 ALIEN_COMMAND_CONVERSION(SetSongClipPitch)
-static_assert(std::variant_size_v<CommandVariant> == 205, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(FlattenTrack)
+static_assert(std::variant_size_v<CommandVariant> == 206, "list a new command type above");
 } // namespace alien::command

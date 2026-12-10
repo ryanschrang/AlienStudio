@@ -29,6 +29,37 @@ inline juce::String unfreeze(ProjectDocument& d, int track) {
     return {};
 }
 
+inline juce::String flatten(ProjectDocument& doc, int track) {
+    if (const auto why = refusal(doc, track); why.isNotEmpty()) return why;
+    auto candidate = doc;
+    auto& owner = candidate.tracks[static_cast<std::size_t>(track)];
+    const auto scene = owner.settings.freezeScene;
+    const auto render = std::find_if(candidate.timeline.regions.begin(), candidate.timeline.regions.end(),
+        [=](const auto& region) { return region.row == track && region.source == scene && region.playsCell(); });
+    if (render == candidate.timeline.regions.end() || !candidate.isValidCell(track, scene)
+        || !candidate.clip(track, scene).audio || candidate.clip(track, scene).audioFilePath.isEmpty())
+        return "Relink the frozen audio before flattening this track.";
+    if (std::erase_if(candidate.timeline.frozenOriginals, [=](const auto& r) { return r.row == track; }) == 0)
+        return "The frozen track has no archived Song clips.";
+
+    // The freeze WAV is post-FX and pre-fader. Drop the baked rack and its controls,
+    // retaining the render, mixer controls, sends and their automation.
+    const auto trackId = candidate.trackId(TrackRole::session, track).value;
+    std::erase_if(candidate.timeline.parameterLanes, [&](const auto& lane) { return owner.plugins.hasDevice(lane.target.instance); });
+    std::erase_if(candidate.timeline.macroLanes, [=](const auto& lane) { return lane.track == trackId; });
+    std::erase_if(candidate.controllerMappings, [&](const auto& map) {
+        return (map.target.kind == controller_map::Kind::macro && map.target.track == trackId)
+            || (map.target.kind == controller_map::Kind::pluginParameter && owner.plugins.hasDevice(map.target.instance));
+    });
+    owner.plugins = {};
+    owner.settings.freezeScene = -1;
+    if (std::none_of(candidate.tracks.begin(), candidate.tracks.end(), [](const auto& t) { return t.settings.frozen(); }))
+        candidate.timeline.freezeBaseLengthBars = 0; // Keep the rendered tail in the Song.
+    if (!toProjectData(candidate).valid()) return "Flattening the track would make the project invalid.";
+    doc = std::move(candidate);
+    return {};
+}
+
 struct Target {
     std::uint32_t scope{}, trackId{};
     int track{-1};
