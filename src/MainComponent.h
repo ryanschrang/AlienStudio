@@ -2052,7 +2052,7 @@ private:
         };audioWorkPool.addJob(std::move(job));
     }
     void chooseTempoWarp() {
-        if(audioWorkCancellation){audioWorkCancellation->store(true);audioTools.setStatus("Cancelling tempo renderâ€¦");return;}
+        if(audioWorkCancellation){audioWorkCancellation->store(true);audioTools.setStatus("Cancelling tempo render...");return;}
         if(projectBusy || controller.isBusy())return;
         const int track=controller.document().selectedTrack,scene=controller.document().selectedScene;
         const auto& clip=controller.document().clip(track,scene);
@@ -2075,7 +2075,7 @@ private:
         if(projectBusy || controller.isBusy())return;
         if(file.exists()){audioTools.setStatus("Choose a new filename to preserve existing audio.");return;}
         const auto available=std::min<std::size_t>(controller.availableAudioBytes(),alien::SessionAudioClip::maxDecodedBytes);
-        setProjectBusy(true);audioTools.setBusy(true,false,true);audioTools.setStatus("Streaming pitch-preserving tempo match to diskâ€¦");
+        setProjectBusy(true);audioTools.setBusy(true,false,true);audioTools.setStatus("Streaming pitch-preserving tempo match to disk...");
         audioWorkCancellation=std::make_shared<std::atomic<bool>>(false);auto cancel=audioWorkCancellation;
         juce::Component::SafePointer<MainComponent> safe(this);
         std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,file,source,track,scene,ratio,cancel,available]{
@@ -3213,7 +3213,7 @@ private:
             [safe, stage, rack, slot, instance, scope, request](const juce::FileChooser& chooser) {
                 const auto file = chooser.getResult();
                 if (!safe || safe->impulseRequest != request || file == juce::File{}) return;
-                safe->pluginPanel.setStatus("Reading impulse responseâ€¦");
+                safe->pluginPanel.setStatus("Reading impulse response...");
                 std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, stage, rack, slot, instance, scope, request, file] {
                     auto result = alien::decodeConvolutionWav(file);
                     juce::MessageManager::callAsync([safe, stage, rack, slot, instance, scope, request, result = std::move(result)]() mutable {

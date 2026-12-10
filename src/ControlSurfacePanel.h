@@ -95,7 +95,7 @@ public:
         if (activeProfile == Profile::launchpad) {
             if (readClip) session.refresh(readClip, [this](const auto& message) { send(message); });
             status.setText("Tracks " + range(session.trackOffset(), trackCount, launchpad_x::bankSize)
-                + " Â· Scenes " + range(session.sceneOffset(), sceneCount, launchpad_x::bankSize), juce::dontSendNotification);
+                + " | Scenes " + range(session.sceneOffset(), sceneCount, launchpad_x::bankSize), juce::dontSendNotification);
         } else {
             if (handshake == Handshake::challenged || handshake == Handshake::rejected) {
                 status.setText(handshake == Handshake::challenged ? "Waiting for MCU handshake" : "MCU handshake failed",
@@ -129,7 +129,7 @@ private:
     PortSelection& portsFor(Profile current) { return selectedPorts[static_cast<std::size_t>(current) - 1]; }
     static juce::String range(int offset, int count, int width) {
         return count == 0 ? juce::String("0")
-            : juce::String(offset + 1) + "â€“" + juce::String(std::min(count, offset + width));
+            : juce::String(offset + 1) + "-" + juce::String(std::min(count, offset + width));
     }
 
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& message) override {
@@ -307,7 +307,7 @@ private:
     juce::String activeInput, activeOutput;
     unsigned ticks{};
     juce::ComboBox profile;
-    juce::TextButton ports{"PortsÃ¢â‚¬Â¦"};
+    juce::TextButton ports{"Ports..."};
     juce::Label status;
 };
 
