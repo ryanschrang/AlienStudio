@@ -386,6 +386,9 @@ static void freezeWorkflow() {
         require(alien::test::run(c, {alien::command::AddAutomationPoint{lane, 0, 0.25f}, alien::command::AddAutomationPoint{lane, 960, 0.75f}}, "Parameter automation"),
                 "parameter lane added before freeze");
     }
+    require(alien::command::CommandEngine(c).batch({alien::command::SetTrackVolume{0, 0.65},
+        alien::command::SetTrackPan{0, -0.25}, alien::command::SetTrackSend{0, 0, 0.4}}, "Freeze mixer settings").changed,
+        "freeze fixture has non-default mixer settings");
     const auto original=c.timeline();
     auto cached=std::make_shared<alien::SessionAudioClip>();cached->sampleRate=48000;cached->channels=1;cached->frames=144000;
     cached->left.assign(cached->frames,0.4f);cached->buildWaveform();
@@ -421,6 +424,10 @@ static void freezeWorkflow() {
         const auto preview = flatten.preview(commands::FlattenTrack{0});
         require(preview.ok && preview.changed && !preview.after.tracks[0].settings.frozen() && c.isTrackFrozen(0),
             "preview shows a flattened track without changing the project");
+        engine->recording.phase.store(alien::RecordControls::countIn);
+        require(!flatten.execute(commands::FlattenTrack{0}).ok && c.timeline() == frozen,
+            "flatten is blocked during count-in");
+        engine->recording.phase.store(alien::RecordControls::idle);
         require(flatten.execute(commands::FlattenTrack{0}).changed && c.undoLabel() == "Flatten frozen track",
             "flatten is one named edit");
         const auto& mixed = c.document().tracks[0].settings;
