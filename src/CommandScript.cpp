@@ -535,7 +535,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "device", "deviceName", "channel"},
         juce::StringArray{"track", "clock", "programChange", "offsetMs"},
         juce::StringArray{"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "mode"},
-        juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId", "source"}, juce::StringArray{"channel", "controller", "source"}, juce::StringArray{}
+        juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId", "source", "options"}, juce::StringArray{"channel", "controller", "source"}, juce::StringArray{}
     };
     allowed[203] = juce::StringArray{"track", "source", "channel"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
