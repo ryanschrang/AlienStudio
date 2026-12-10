@@ -2,6 +2,13 @@
 
 Alien Studio is an original, free/open-source Windows 11 DAW written in C++20 with JUCE 8 and CMake.
 
+## Multi-agent coordination
+- Before starting a workstream, load `.agents/skills/cross-agent-coordination/SKILL.md`.
+- Hard claim: open a draft PR whose title starts with the workstream or parity ID (see `docs/ROADMAP.md`).
+- Check open PRs/issues for that ID first; do not duplicate an active claim.
+- Optional soft status files live under `.agents/claims/` using the skill's status schema; they never override an open PR claim.
+- Product build/audio/command rules: follow this file and `.opencode/skills/alien-studio/SKILL.md`.
+
 ## Development rules
 - Make incremental changes in feature branches and open pull requests; do not push directly to main.
 - Preserve the working 16-step prototype and existing CMake configuration.
