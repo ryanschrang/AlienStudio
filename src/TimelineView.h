@@ -102,6 +102,7 @@ public:
     // ---- what the owner hears about ---------------------------------------------------------------
     std::function<void(std::int64_t)> onSeek;                  // the play position was set (a click on the ruler, a marker...)
     std::function<void(int)> onFreezeTrack, onUnfreezeTrack;
+    std::function<void(const timeline::Ids&, std::int64_t, std::int64_t)> onConsolidate;
     std::function<void()> onPlayToggle;                        // Space
     std::function<void(int row, int source)> onOpenSource;     // double-click on a region: edit what it plays
     std::function<void(std::uint32_t region)> onOpenPlacement; // Open the notes with this occurrence as context.
@@ -483,13 +484,25 @@ public:
         }
         return {first, last};
     }
+    bool consolidateSelection() {
+        if (!onConsolidate) return false;
+        const auto [from, to] = timeSelection ? *timeSelection : selectionRange();
+        if (from < to) onConsolidate(selected, from, to);
+        else say("Select Song clips or Shift-drag across the bar ruler to choose a time range.");
+        return true;
+    }
     void setSelection(const timeline::Ids& ids) {
+        timeSelection.reset();
         selected = committed().expandGroups(ids);
         selectedMarker = 0;
         stateChanged();
     }
-    void clearSelection() { if (selected.empty() && selectedMarker == 0) return; selected.clear(); selectedMarker = 0; stateChanged(); }
+    void clearSelection() {
+        if (selected.empty() && selectedMarker == 0 && !timeSelection) return;
+        selected.clear(); selectedMarker = 0; timeSelection.reset(); stateChanged();
+    }
     void selectAll() {
+        timeSelection.reset();
         selected.clear();
         for (const auto& r : committed().regions) selected.push_back(r.id);
         selectedMarker = 0; stateChanged();
@@ -543,7 +556,10 @@ public:
         const bool markerThere = std::any_of(t.markers.begin(), t.markers.end(), [&](const auto& m) { return m.id == selectedMarker; });
         if (!markerThere) selectedMarker = 0;
         if (takeById(selectedTake) == nullptr) selectedTake = 0;
-        if (laneScope != controller.document().identityScope) { laneTracks.clear(); laneScope = controller.document().identityScope; }
+        if (laneScope != controller.document().identityScope) {
+            laneTracks.clear(); laneScope = controller.document().identityScope; timeSelection.reset();
+        }
+        if (timeSelection && timeSelection->second > t.length()) timeSelection.reset();
         std::erase_if(laneTracks, [&](TrackId id) { return controller.document().trackSlot(id, TrackRole::session) < 0; });
         cursor = std::clamp<std::int64_t>(cursor, 0, t.length());
         const int d = displayRowOf(focus);
@@ -1164,7 +1180,7 @@ public:
     // The items of the right-click menus.
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
-                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
+                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
@@ -1387,6 +1403,7 @@ public:
         drag.anchorTick = tickAtX(static_cast<double>(e.x));
         drag.mods = e.mods;
         if (e.mods.isPopupMenu()) { rightClick(hit, e); drag = {}; return; }
+        if (timeSelection) { timeSelection.reset(); repaint(); }
         if (hit.displayRow >= 0 && hit.zone != Zone::header) setFocusRow(timelineRow(hit.displayRow));
 
         switch (hit.zone) {
@@ -1399,6 +1416,12 @@ public:
             }
             break;
         case Zone::ruler:
+            if (e.mods.isShiftDown()) {
+                clearSelection();
+                drag.kind = DragKind::timeRange;
+                drag.newAnchor = std::min(snapTick(drag.anchorTick, bypass), committed().length());
+                break;
+            }
             if (hit.tempo >= 0) {
                 drag.kind = DragKind::tempo; drag.newAnchor = hit.tempo;
                 drag.grabOffset = static_cast<double>(hit.tempo) - drag.anchorTick;
@@ -1524,6 +1547,13 @@ public:
             drag.change=command::MoveSongWarpMarker{id,static_cast<int>(index),tick};updatePreview();break;
         }
         case DragKind::scrub: setCursor(snapTick(tickNow, bypass)); break;
+        case DragKind::timeRange: {
+            const auto end = std::min(snapTick(tickNow, bypass), committed().length());
+            if (end == drag.newAnchor) timeSelection.reset();
+            else timeSelection = {std::min(drag.newAnchor, end), std::max(drag.newAnchor, end)};
+            repaint();
+            break;
+        }
         case DragKind::slip: {
             // Relative to the original press, never the previous preview. Right
             // reveals later source audio. Alt slips freely at integer-tick resolution.
@@ -1749,7 +1779,7 @@ public:
         const auto letter = juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(code));
         if (code == juce::KeyPress::escapeKey && controller.cancelWarpPreparation()) return true;
         if (code == juce::KeyPress::escapeKey) {
-            if (dragging()) { drag = {}; preview.reset(); repaint(); return true; }
+            if (dragging()) { if (drag.kind == DragKind::timeRange) timeSelection.reset(); drag = {}; preview.reset(); repaint(); return true; }
             clearSelection(); return true;
         }
         if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) return deleteSelection() || !selected.empty();
@@ -1781,6 +1811,7 @@ public:
             if (letter == 'D' && !shift) { duplicateSelection(); return true; }
             if (letter == 'G') { if (shift) ungroupSelection(); else groupSelection(); return true; }
             if (letter == 'E' && !shift) { splitAtCursor(); return true; }
+            if (letter == 'J' && !shift) return consolidateSelection();
             if (code == '0' || code == juce::KeyPress::numberPad0) { zoomToFit(); return true; }
             if (isZoomIn(key)) { zoomBy(1.25); return true; }
             if (isZoomOut(key)) { zoomBy(0.8); return true; }
@@ -1824,7 +1855,7 @@ public:
     }
 
 private:
-    enum class DragKind { warp, none, scrub, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp };
+    enum class DragKind { warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp };
     struct Drag {
         DragKind kind{DragKind::none};
         bool active{};
@@ -1959,6 +1990,7 @@ private:
                 }
             }
             menu.addSeparator();
+            menu.addItem(cmdConsolidate, "Consolidate clips (Ctrl+J)", onConsolidate != nullptr);
             menu.addItem(cmdDuplicate, "Duplicate");
             menu.addItem(cmdCopy, "Copy"); menu.addItem(cmdCut, "Cut"); menu.addItem(cmdDelete, "Delete");
             menu.addSeparator();
@@ -2025,6 +2057,7 @@ private:
                 case cmdFadeShapeBase + 20: case cmdFadeShapeBase + 21: case cmdFadeShapeBase + 22: case cmdFadeShapeBase + 23: case cmdFadeShapeBase + 24:
                     setFadeShapeSelection(static_cast<timeline::FadeEdge>((id - cmdFadeShapeBase) / 10), static_cast<timeline::FadeCurve>((id - cmdFadeShapeBase) % 10));
                     break;
+                case cmdConsolidate: consolidateSelection(); break;
                 case cmdDuplicate: duplicateSelection(); break; case cmdCopy: copySelection(); break;
                 case cmdCut: cutSelection(); break; case cmdDelete: deleteSelection(); break;
                 case cmdGroup: groupSelection(); break; case cmdUngroup: ungroupSelection(); break;
@@ -2372,6 +2405,8 @@ private:
             juce::PopupMenu menu;
             menu.addItem(cmdAddMarker, "Add marker here");
             if (hit.zone == Zone::ruler) {
+                menu.addItem(cmdConsolidate, "Consolidate time selection (Ctrl+J)", timeSelection.has_value() && onConsolidate != nullptr);
+                menu.addSeparator();
                 menu.addItem(cmdTempo, "Add tempo change here...", tick > 0);
                 menu.addItem(cmdRemoveTempo, "Remove all tempo changes", !committed().tempoChanges.empty());
                 menu.addSeparator();
@@ -2381,6 +2416,7 @@ private:
             }
             launch(std::move(menu), area, [this, tick](int id) {
                 if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
+                else if (id == cmdConsolidate && timeSelection) consolidateSelection();
                 else if (id == cmdTempo) askTempo(tick);
                 else if (id == cmdRemoveTempo) songCommand(command::ClearTempoChanges{});
                 else if (id == cmdMeter) askMeter(static_cast<int>(committed().meterMap().barAt(static_cast<double>(tick)).index));
@@ -3006,6 +3042,15 @@ private:
         // Ruler: a number every few bars, ticks at the bars, beats and sixteenths that fit.
         const int labelStep = barLabelStep();
         const int rulerTop = markerStripHeight + loopStripHeight;
+        if (timeSelection) {
+            const auto [from, to] = *timeSelection;
+            const float left = static_cast<float>(std::max<double>(headerWidth, xForTick(static_cast<double>(from))));
+            const float right = static_cast<float>(std::min<double>(getWidth(), xForTick(static_cast<double>(to))));
+            if (right > left) {
+                g.setColour(col::accent.withAlpha(0.45f));
+                g.fillRect(left, static_cast<float>(rulerTop), right - left, static_cast<float>(rulerHeight));
+            }
+        }
         forEachGridLine(t, scrollX, scrollX + visibleTicks(), fineGrid(), [&](std::int64_t whole, int kind, std::int64_t barIndex, std::int64_t beatIndex) {
             const float x = static_cast<float>(xForTick(static_cast<double>(whole)));
             if (x < headerWidth || x > getWidth()) return;
@@ -3070,6 +3115,7 @@ private:
     int scrollYpx{0};
     tlui::Snap snapMode{tlui::Snap::automatic};
     timeline::Ids selected;
+    std::optional<std::pair<std::int64_t, std::int64_t>> timeSelection;
     std::uint32_t selectedMarker{0};
     std::int64_t cursor{0}, playhead{-1};
     int focus{0};

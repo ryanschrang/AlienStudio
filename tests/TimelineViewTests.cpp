@@ -1843,6 +1843,32 @@ static void playbackChecks() {
 }
 
 // ---- the song-length control and the readout ----------------------------------------------------------------
+static void consolidationSelectionChecks() {
+    Rig rig;
+    rig.song();
+    tl::Ids ids;
+    std::pair<std::int64_t, std::int64_t> range;
+    int requests = 0;
+    rig.c.onConsolidate = [&](const tl::Ids& selection, auto from, auto to) {
+        ids = selection;
+        range = {from, to};
+        ++requests;
+    };
+    const juce::KeyPress shortcut('J', juce::ModifierKeys::ctrlModifier, 0);
+    const auto bar = tl::ticksPerBar;
+    rig.c.setSelection({rig.id.a, rig.id.au});
+    const auto selectedRange = rig.c.selectionRange();
+    require(rig.c.keyPressed(shortcut) && ids.size() == 2 && range == selectedRange,
+            "Ctrl+J sends only the selected clips and their bounding ticks");
+
+    const auto loopBefore = rig.t().loopEnabled;
+    rig.drag(rig.ruler(2 * bar), {rig.ruler(bar)}, leftButton | juce::ModifierKeys::shiftModifier);
+    require(rig.c.keyPressed(shortcut) && ids.empty() && range == std::make_pair(bar, 2 * bar)
+            && rig.t().loopEnabled == loopBefore, "Shift-drag selects a time slice independently of the loop");
+    rig.c.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+    require(rig.c.keyPressed(shortcut) && requests == 2, "Escape clears the consolidation selection");
+}
+
 static void sectionExportChecks() {
     auto fixture = std::make_unique<Rig>();
     auto& rig = *fixture;
@@ -2798,6 +2824,7 @@ int main() {
     chordNavigationChecks();
     sectionNavigationChecks();
     sectionExportChecks();
+    consolidationSelectionChecks();
     robustnessChecks();
     snapshots();
     if (failures != 0) { std::cerr << failures << " checks failed\n"; return 1; }

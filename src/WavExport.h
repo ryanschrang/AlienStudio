@@ -47,6 +47,7 @@ struct WavExportOptions {
     bool masterEffects{true};  // false: the engine was prepared without Master FX (the mastering assistant)
     ExportFileSettings file{};  // P0-04: the format of a Song export's one file (stems and freezes keep their own)
     int blockFrames{512};       // frames per render call (1..512); the result is the same for any size
+    bool consolidate{false};   // exact range, with preroll and the mix before master processing
 };
 
 struct MasterExportLevels {
@@ -203,14 +204,15 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const std::int64_t from = std::clamp<std::int64_t>(options.fromTick, 0, songEnd);
     const std::int64_t to = options.toTick < 0 ? songEnd : std::clamp<std::int64_t>(options.toTick, 0, songEnd);
     if (to <= from) { error="Nothing to export in that range."; return false; }
-    if (!prepareArrangementWarps(*song, cancelled, error, from, to)) return false;
+    const auto renderFrom = options.consolidate ? std::int64_t{0} : from;
+    if (!prepareArrangementWarps(*song, cancelled, error, renderFrom, to)) return false;
 
     // Open every streamed source this render will play before touching the destination, so a missing
     // file is reported up front. Each voice later opens its own reader, so a clip placed twice is read
     // independently each time.
     for (const auto& region : song->timeline.regions) {
         if (region.muted || region.row < 0 || region.row >= project.trackCount()
-            || region.end() <= from || region.start >= to) continue;
+            || region.end() <= renderFrom || region.start >= to) continue;
         const auto* clip = song->clipFor(region, static_cast<std::size_t>(region.row)).audio;
         if (clip == nullptr || !clip->streamed()) continue;
         std::unique_ptr<DiskAudioReader> reader;
@@ -303,9 +305,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         for (std::size_t p=0;p<drumPadCount;++p)
             engine->drumKits[t].samples[p].store(drums[t][p]);
     }
-    double tailSeconds=engine->plugins->tailSeconds();
+    double tailSeconds = options.consolidate ? 0.0 : engine->plugins->tailSeconds();
     // How long past the end an outside plugin's undeclared tail may ring before the render stops (T1-09), or 0 for none.
-    double measuredTailSeconds = engine->plugins->hasOutsidePlugins() ? 30.0 : 0.0;
+    double measuredTailSeconds = !options.consolidate && engine->plugins->hasOutsidePlugins() ? 30.0 : 0.0;
     if(freezing) {
         if(project.plugins[static_cast<std::size_t>(options.freezeTrack)].instrument.descriptionXml.isEmpty()) {
             const auto& settings=project.trackSettings[static_cast<std::size_t>(options.freezeTrack)];
@@ -329,7 +331,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     if(!engine->arrangementMailbox.publish(std::shared_ptr<const ArrangementPlayback>(song))) { error="Invalid song data.";return false; }
     for (std::size_t c = 0; c < options.rackClips.size(); ++c) engine->rackSamples[c].store(options.rackClips[c]);
     engine->rackMailbox.publish(project.channelRack.snapshot());
-    engine->timelineSeek.store(from);
+    engine->timelineSeek.store(renderFrom);
     engine->timelineEnd.store(!freezing && to < songEnd ? to : -1);
     engine->playing.store(true);
 
@@ -390,7 +392,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         if (!writer) { error=juce::String("Cannot create the ")+(freezing ? "WAV" : options.file.formatName())+" writer."; return false; }
     }
 
-    const int block = std::clamp(options.blockFrames, 1, 512);
+    const int block = std::clamp(options.blockFrames, 1, PluginRuntime::blockSize);
     juce::AudioBuffer<float> buffer(2,block);
     // The written copy of each block takes the dither; the master levels below measure the mix itself.
     const bool dithering = !capture && !normalizing && options.file.dithered();   // a normalized export dithers when it scales
@@ -403,7 +405,10 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     if (frames <= 0 || frames > std::numeric_limits<std::int64_t>::max() - latency - tail) {
         error="Export duration is too long."; return false;
     }
-    const auto total=frames+latency+tail;
+    // Use the selected interval's frame count, even if the preroll start falls between samples.
+    const auto preroll = exportFrameCount(song->timeline.tempoMap(), renderFrom, from, exportRate);
+    const auto skip = latency + preroll;
+    const auto total = frames + skip + tail;
     // T1-09: an outside plugin's declared tail is not trusted (Valhalla Supermassive declares none and rings for about
     // 7 s), so an export or freeze with one keeps rendering past it until the output (the master, every stem, or the
     // frozen track) has been below exportSilence for exportQuietSeconds, at most 30 s past the end. Stock effects declare
@@ -428,6 +433,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         float* outputs[]{buffer.getWritePointer(0),buffer.getWritePointer(1)};
         engine->audioDeviceIOCallbackWithContext(nullptr,0,outputs,2,count,{});
         if(freezing)for(int c=0;c<2;++c)buffer.copyFrom(c,0,engine->stemCapture->buses[static_cast<std::size_t>(options.freezeTrack)],c,0,count);
+        // The prepared engine has no Master FX. Take its aligned mix before master gain and the output limiter.
+        if (options.consolidate)
+            for (int c = 0; c < 2; ++c) buffer.copyFrom(c, 0, engine->plugins->master, c, 0, count);
         if (cancelled.load()) {
             error=options.stems ? "Stem export cancelled; no folder published." : "Export cancelled; existing file unchanged.";return false;
         }
@@ -437,8 +445,8 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
                 error="Reading streamed source failed for track " + juce::String(static_cast<int>(t) + 1) + ".";
                 return false;
             }
-        const int start=static_cast<int>(std::clamp<std::int64_t>(latency-offset,0,count));
-        if (capture && engine->plugins->faultCount.load() != faultsBefore) {
+        const int start=static_cast<int>(std::clamp<std::int64_t>(skip-offset,0,count));
+        if ((capture || options.consolidate) && engine->plugins->faultCount.load() != faultsBefore) {
             error="Plugin failed during offline capture; no output published."; return false;
         }
         // A plugin reported more latency than its alignment stage held (T1-04 D): this pass is out of step. The stem capture's
@@ -476,7 +484,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
                         for (int c = 0; c < 2; ++c) dithered.setSample(c, i, buffer.getSample(c, i) + dither.next());
                     source = &dithered;
                 }
-                if ((freezing && (!allFinite(buffer.getReadPointer(0)+start,count-start) || !allFinite(buffer.getReadPointer(1)+start,count-start)))
+                if (((freezing || options.consolidate) && (!allFinite(buffer.getReadPointer(0)+start,count-start) || !allFinite(buffer.getReadPointer(1)+start,count-start)))
                     || !writer->writeFromAudioSampleBuffer(*source,start,count-start)) {
                     error="Audio write failed (check available space)."; return false;
                 }
