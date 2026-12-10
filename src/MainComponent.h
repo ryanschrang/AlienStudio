@@ -88,6 +88,16 @@ public:
             if (state != State::empty && state != State::offline) sessionView.handleControllerClip(track, scene);
         };
         surface.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
+        surface.resolveMcuTrack = [this](int row) {
+            return controller.document().trackId(alien::TrackRole::session, row).value;
+        };
+        surface.readMcuStrip = [this](int row) { return mcuStrip(row); };
+        surface.readMcuOutput = [this] {
+            return alien::ControlSurfacePanel::McuOutput{
+                controller.document().masterGain, alien::maxMasterGain,
+                {engine.playing.load(), controller.isRecording(), engine.recording.phase.load() == alien::RecordControls::countIn}};
+        };
+        surface.performMcuAction = [this](const alien::mcu::Action& action) { performMcuAction(action); };
         // The External Instrument's window shows the track's MIDI output, which the MIDI Out panel owns.
         alien::stock::ExternalInstrument::midiLabel = [this](int track) {
             const auto& document = controller.document();
@@ -483,6 +493,63 @@ public:
     }
 
 private:
+    alien::mcu::Strip mcuStrip(int row) const {
+        const auto& document = controller.document();
+        if (row < 0 || row >= document.trackCount()) return {};
+        const auto& track = document.tracks[static_cast<std::size_t>(row)];
+        const auto& settings = track.settings;
+        auto name = track.name.isNotEmpty() ? track.name : "Track " + juce::String(row + 1);
+        if (name.startsWith("Track ")) {
+            const auto suffix = name.substring(6);
+            if (suffix.isNotEmpty() && suffix.containsOnly("0123456789")) name = "Trk " + suffix;
+        }
+        const auto level = settings.gain > 0 ? juce::String(juce::Decibels::gainToDecibels(settings.gain), 1) : juce::String("-inf");
+        return {document.trackId(alien::TrackRole::session, row).value, name.toStdString(), level.toStdString(),
+                settings.gain, settings.pan, settings.mute, settings.solo, document.selectedTrack == row};
+    }
+
+    void performMcuAction(const alien::mcu::Action& action) {
+        using Action = alien::mcu::Action;
+        using namespace alien::command;
+        const bool countIn = engine.recording.phase.load() == alien::RecordControls::countIn;
+        switch (action.kind) {
+        case Action::start: if (!engine.playing.load() && !countIn) togglePlay(); return;
+        case Action::stop: if (engine.playing.load() || countIn) togglePlay(); return;
+        case Action::record: toggleRecording(); return;
+        default: break;
+        }
+        if (projectBusy) return;
+        CommandEngine commands(controller);
+        const auto gesture = [&] { return "MCU fader " + juce::String(static_cast<juce::uint64>(action.gesture)); };
+        if (action.kind == Action::master) {
+            commands.execute(SetMasterVolume{alien::mcu::faderGain(action.value, alien::maxMasterGain)}, gesture(), true);
+            return;
+        }
+        const auto& document = controller.document();
+        const int row = document.trackSlot(alien::TrackId{action.track}, alien::TrackRole::session);
+        if (row < 0 || row >= document.trackCount()) return;
+        const auto& settings = document.tracks[static_cast<std::size_t>(row)].settings;
+        switch (action.kind) {
+        case Action::fader:
+            commands.execute(SetTrackVolume{row, alien::mcu::faderGain(action.value, 2.0)}, gesture(), true);
+            break;
+        case Action::pan:
+            commands.execute(SetTrackPan{row, std::clamp(settings.pan + action.value * 0.02, -1.0, 1.0)},
+                             "MCU pan " + juce::String(static_cast<juce::uint64>(action.track)));
+            break;
+        case Action::mute: commands.execute(SetTrackMute{row, !settings.mute}); break;
+        case Action::solo: commands.execute(SetTrackSolo{row, !settings.solo}); break;
+        case Action::select:
+            if (row != document.selectedTrack) {
+                controller.selectClip(row, document.selectedScene);
+                rollTarget = {};
+                loadSelectedClip();
+            }
+            break;
+        default: break;
+        }
+    }
+
     alien::launchpad_x::ClipState surfaceClipState(int track, int scene) const {
         using State = alien::launchpad_x::ClipState;
         const auto& document = controller.document();
@@ -932,6 +999,7 @@ private:
             releaseNotes();
             rollTarget = {};
             sessionView.cancelControllerLearn();
+            devicesView.controlSurface().resetMcuSession();
         };
         controller.onDocumentReplaced = [this] {
             restorePlugins(true);
@@ -1914,7 +1982,7 @@ private:
         };audioWorkPool.addJob(std::move(job));
     }
     void chooseTempoWarp() {
-        if(audioWorkCancellation){audioWorkCancellation->store(true);audioTools.setStatus("Cancelling tempo render…");return;}
+        if(audioWorkCancellation){audioWorkCancellation->store(true);audioTools.setStatus("Cancelling tempo renderâ€¦");return;}
         if(projectBusy || controller.isBusy())return;
         const int track=controller.document().selectedTrack,scene=controller.document().selectedScene;
         const auto& clip=controller.document().clip(track,scene);
@@ -1937,7 +2005,7 @@ private:
         if(projectBusy || controller.isBusy())return;
         if(file.exists()){audioTools.setStatus("Choose a new filename to preserve existing audio.");return;}
         const auto available=std::min<std::size_t>(controller.availableAudioBytes(),alien::SessionAudioClip::maxDecodedBytes);
-        setProjectBusy(true);audioTools.setBusy(true,false,true);audioTools.setStatus("Streaming pitch-preserving tempo match to disk…");
+        setProjectBusy(true);audioTools.setBusy(true,false,true);audioTools.setStatus("Streaming pitch-preserving tempo match to diskâ€¦");
         audioWorkCancellation=std::make_shared<std::atomic<bool>>(false);auto cancel=audioWorkCancellation;
         juce::Component::SafePointer<MainComponent> safe(this);
         std::function<juce::ThreadPoolJob::JobStatus()> job=[safe,file,source,track,scene,ratio,cancel,available]{
@@ -3000,7 +3068,7 @@ private:
             [safe, stage, rack, slot, instance, scope, request](const juce::FileChooser& chooser) {
                 const auto file = chooser.getResult();
                 if (!safe || safe->impulseRequest != request || file == juce::File{}) return;
-                safe->pluginPanel.setStatus("Reading impulse response…");
+                safe->pluginPanel.setStatus("Reading impulse responseâ€¦");
                 std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, stage, rack, slot, instance, scope, request, file] {
                     auto result = alien::decodeConvolutionWav(file);
                     juce::MessageManager::callAsync([safe, stage, rack, slot, instance, scope, request, result = std::move(result)]() mutable {
