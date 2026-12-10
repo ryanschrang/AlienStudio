@@ -25,8 +25,22 @@ static void trackOutputCommandChecks() {
     require(c.undo(), "routed again");
 
     const auto steady = c.document();
-    for (const auto& bad : std::vector<cmd::Command>{cmd::SetTrackOutput{1, 1}, cmd::SetTrackOutput{1, -2}, cmd::SetTrackOutput{1, alien::maxBuses}, cmd::SetTrackOutput{-1, 0}, cmd::SetTrackOutput{99, 0}})
+    for (const auto& bad : std::vector<cmd::Command>{cmd::SetTrackOutput{1, 1}, cmd::SetTrackOutput{1, -3}, cmd::SetTrackOutput{1, alien::maxBuses}, cmd::SetTrackOutput{-1, 0}, cmd::SetTrackOutput{99, 0}})
         require(!commands.execute(bad).ok && alien::sameContent(steady, c.document()) && engine->tracks[1].output.load() == 0, "a bad output or track refuses");
+
+    {
+        const cmd::Command hardware = cmd::SetTrackOutput{1, -2};
+        juce::String error;
+        const auto parsed = cmd::parse("SetTrackOutput", cmd::arguments(hardware), error);
+        require(parsed && std::get<cmd::SetTrackOutput>(*parsed).bus == -2, "Outputs 3-4 round-trip in the command script");
+        const auto hardwarePreview = commands.preview(*parsed);
+        require(hardwarePreview.ok && hardwarePreview.changed && hardwarePreview.changes[0].contains("Out 3-4"),
+            "preview names the hardware pair");
+        require(commands.execute(*parsed).changed && engine->tracks[1].output.load() == -2,
+            "the command routes the track to Outputs 3-4");
+        require(c.undo() && alien::sameContent(steady, c.document()) && engine->tracks[1].output.load() == 0,
+            "undo restores the group bus after a hardware route");
+    }
 
     // A batch sees earlier commands, and a no-op inside it does not undo the rest.
     const auto add = commands.batch({cmd::CreateBus{}, cmd::SetTrackOutput{2, 1}, cmd::SetTrackOutput{1, 0}}, "Group keys");

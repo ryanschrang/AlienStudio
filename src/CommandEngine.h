@@ -129,7 +129,7 @@ struct SetBusMute { int bus{-1}; bool muted{}; };
 struct SetBusSolo { int bus{-1}; bool soloed{}; };
 
 // Routing. A track's bus is also its group: there is no separate membership to set.
-struct SetTrackOutput { int track{-1}, bus{-1}; };   // -1 is the master
+struct SetTrackOutput { int track{-1}, bus{-1}; };   // The script key accepts Master, bus slots, and hardware destinations.
 // What keys an effect's sidechain input. `rack` is a track, return slot or bus slot (0 for
 // the master); `source` is a track, bus slot or return slot, or -1 for no key.
 struct SetSidechain { RackStage stage{RackStage::track}; int rack{-1}, effect{-1}; KeySource from{KeySource::track}; int source{-1}; };
