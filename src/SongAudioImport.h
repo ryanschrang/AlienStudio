@@ -15,6 +15,7 @@ struct Request {
     std::shared_ptr<SessionAudioClip> clip;
     bool keepClips{};   // refuse rather than replace Song clips the sample would cover
     std::int64_t exactLength{};  // optional tick length of an offline render rounded to whole audio frames
+    double gain{1.0};
 };
 
 inline juce::String apply(ProjectDocument& d, const Request& r) {
@@ -54,6 +55,7 @@ inline juce::String apply(ProjectDocument& d, const Request& r) {
     timeline::Region region;
     region.row = r.track; region.source = scene;
     region.start = r.tick; region.length = std::max<std::int64_t>(1, last - r.tick);
+    region.gain = r.gain;
     if (!(r.exactLength > 0 ? song.place(region) : song.recordTake(region)) || !song.valid(next.trackCount(), next.sceneCount(), next.channelRack.patternCount)) return unplaced;
     next.timeline = std::move(song);
     next.selectedTrack = r.track; next.selectedScene = scene;

@@ -1874,11 +1874,12 @@ static void consolidationSelectionChecks() {
     const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("consolidation-test.wav");
     const auto result = rack_cmd::CommandEngine(rig.controller).batch({
         rack_cmd::CreateTrack{}, rack_cmd::RenameTrack{track, "Consolidated"}, rack_cmd::SetTrackMute{track, true},
-        rack_cmd::ImportSongAudio{{track, bar, file, audio, true, 2 * bar + 1}},
+        rack_cmd::ImportSongAudio{{track, bar, file, audio, true, 2 * bar + 1, 1.0 / ToneEngine::audioClipLevel}},
     }, "Consolidate Song selection");
     const auto& regions = rig.t().regions;
     const auto inserted = std::find_if(regions.begin(), regions.end(), [track](const auto& region) { return region.row == track; });
     require(result.changed && inserted != regions.end() && inserted->start == bar && inserted->length == 2 * bar + 1
+        && inserted->gain * ToneEngine::audioClipLevel == 1.0
         && rig.t().takes == original.takes && rig.controller.document().tracks[track].settings.mute,
         "one consolidation edit adds a muted track and an exact-length editable placement");
     require(rig.controller.undo() && rig.controller.document().trackCount() == track && rig.t() == original,

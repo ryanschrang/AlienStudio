@@ -2345,6 +2345,7 @@ private:
     void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false,
                    alien::ExportFileSettings fileSettings = {}, std::optional<alien::timeline::Ids> consolidate = {}) {
         if (projectBusy || controller.isBusy()) return;
+        snapshotPlugins();
         auto song = controller.captureArrangement();
         const auto scope = controller.document().identityScope;
         if (consolidate) {
@@ -2366,7 +2367,6 @@ private:
                 return;
             }
         }
-        snapshotPlugins();
         alien::WavExportOptions options;
         options.fromTick = from; options.toTick = to; options.stems = stems;
         options.consolidate = consolidate.has_value();
@@ -2404,9 +2404,16 @@ private:
         std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive, analyse, scope]() mutable {
             juce::String error;
             std::optional<alien::MasterExportLevels> levels;
-            const bool ok = alien::exportArrangementWav(file, *project, *song, drums, *cancel, error, renderEngine.get(), options, options.consolidate ? nullptr : &levels);
+            bool ok = false;
             alien::AudioClipImportResult bounced;
-            if (options.consolidate && ok && !cancel->load()) bounced = alien::importSessionAudioClip(file);
+            try {
+                ok = alien::exportArrangementWav(file, *project, *song, drums, *cancel, error, renderEngine.get(), options,
+                                                options.consolidate ? nullptr : &levels);
+                if (options.consolidate && ok && !cancel->load()) bounced = alien::importSessionAudioClip(file);
+            } catch (const std::exception& e) {
+                ok = false;
+                error = "Could not finish rendering the Song. " + juce::String(e.what());
+            }
             if (analyse) file.deleteFile();   // only its measurements were wanted
             juce::MessageManager::callAsync([safe, file, ok, error, levels, analyse, options, scope, cancel, bounced = std::move(bounced),
                                              engine = std::move(renderEngine), host = std::move(renderHost)] {
@@ -2466,7 +2473,8 @@ private:
             using namespace alien::command;
             const auto result = CommandEngine(controller).batch({
                 CreateTrack{}, RenameTrack{track, "Consolidated"}, SetTrackMute{track, true},
-                ImportSongAudio{{track, options.fromTick, file, bounced.clip, true, options.toTick - options.fromTick}},
+                ImportSongAudio{{track, options.fromTick, file, bounced.clip, true, options.toTick - options.fromTick,
+                                 1.0 / ToneEngine::audioClipLevel}},
             }, "Consolidate Song selection");
             if (result.changed) {
                 refreshExtraViews();
