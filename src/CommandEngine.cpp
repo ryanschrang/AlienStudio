@@ -431,6 +431,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (std::holds_alternative<FreezeTrack>(command)) return label(command);
     if (std::holds_alternative<SetConvolutionResponse>(command) || std::holds_alternative<PlaceHarmonicMidi>(command)) return label(command);
     if (const auto* c = std::get_if<UnfreezeTrack>(&command)) return "Unfreeze " + detail::trackTitle(d, c->track) + ", restoring its original Song clips";
+    if (const auto* c = std::get_if<FlattenTrack>(&command)) return "Flatten " + detail::trackTitle(d, c->track) + " to editable Song audio";
     if (const auto* c = std::get_if<SetTrackArmed>(&command)) return (c->armed ? "Arm " : "Disarm ") + detail::trackTitle(d, c->track) + (c->armed ? " for recording" : "");
     if (const auto* c = std::get_if<SetTrackInput>(&command))
         return "Record " + detail::trackTitle(d, c->track) + (c->stereo ? " from inputs " + juce::String(c->input + 1) + " and " + juce::String(c->input + 2) : " from input " + juce::String(c->input + 1));
@@ -620,6 +621,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     }
     if (const auto edit = drumPadEdit(command)) return drum_pad::apply(d, *edit);
     if (const auto* c = std::get_if<UnfreezeTrack>(&command)) return freeze_edit::unfreeze(d, c->track);
+    if (const auto* c = std::get_if<FlattenTrack>(&command)) return freeze_edit::flatten(d, c->track);
     if (const auto* c = std::get_if<SetProjectScale>(&command)) { d.musicalScale = {true, c->root, static_cast<ScaleType>(c->type)}; return {}; }
     if (const auto* c = std::get_if<SetProjectTuning>(&command)) { d.tuning = detail::projectTuning(*c); return {}; }
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) { d.recording = c->settings; return {}; }
@@ -831,6 +833,7 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
               + " bars and latency offsets within " + juce::String(RecordSettings::maxLatencyOffsetMs) + " ms.";
     if (const auto edit = drumPadEdit(command)) { auto candidate = d; return drum_pad::apply(candidate, *edit); }
     if (const auto* c = std::get_if<UnfreezeTrack>(&command)) { auto candidate = d; return freeze_edit::unfreeze(candidate, c->track); }
+    if (const auto* c = std::get_if<FlattenTrack>(&command)) return freeze_edit::refusal(d, c->track);
     // Trial runs, which take no identities.
     if (const auto* c = std::get_if<NewSongClip>(&command)) { object_ids::PreviewScope trial; auto candidate = d; return song_placement::newClip(candidate, c->row, c->start); }
     if (const auto* c = std::get_if<MakeSongClipUnique>(&command)) { object_ids::PreviewScope trial; auto candidate = d; return song_placement::makeUnique(candidate, c->clip); }
@@ -945,6 +948,7 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
     if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return std::holds_alternative<RecordAudioTakes>(c); })) return refused("Stop recording before installing recorded takes.");
     if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return std::holds_alternative<FreezeTrack>(c); })) return refused("Stop recording before freezing a track.");
     if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return std::holds_alternative<UnfreezeTrack>(c); })) return refused("Stop recording before unfreezing a track.");
+    if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return std::holds_alternative<FlattenTrack>(c); })) return refused("Stop recording before flattening a track.");
     if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return returnEdit(c).has_value(); })) return refused("Stop recording before adding, renaming or removing returns.");
     if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return busEdit(c).has_value(); })) return refused("Stop recording before adding, renaming or deleting buses.");
     if (!controller.canEditMidiClips() && std::any_of(commands.begin(), commands.end(), [](const auto& c) { return sidechainEdit(c).has_value(); })) return refused("Stop recording before changing a sidechain key.");
@@ -1102,6 +1106,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     }
     if (const auto edit = drumPadEdit(command)) return controller.applyDrumPadCommand(*edit);
     if (const auto* c = std::get_if<UnfreezeTrack>(&command)) return controller.applyUnfreezeCommand(c->track);
+    if (const auto* c = std::get_if<FlattenTrack>(&command)) return controller.applyFlattenCommand(c->track);
     if (const auto* c = std::get_if<SetProjectScale>(&command)) return controller.applyProjectScale(c->root, static_cast<ScaleType>(c->type));
     if (const auto* c = std::get_if<SetProjectTuning>(&command)) return controller.applyProjectTuning(detail::projectTuning(*c));
     if (const auto* c = std::get_if<SetRecordSettings>(&command)) return controller.applyRecordSettings(c->settings);

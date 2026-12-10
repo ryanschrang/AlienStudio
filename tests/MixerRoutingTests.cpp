@@ -412,6 +412,36 @@ static void freezeWorkflow() {
         && alien::toProjectData(c.document()).valid(),"frozen cache references follow reordered scenes");
     require(c.undo() && c.timeline()==frozen,"scene reorder undo restores frozen references");
 
+    {
+        namespace commands = alien::command;
+        commands::CommandEngine flatten(c);
+        const int freezeScene = c.document().tracks[0].settings.freezeScene;
+        const auto cacheId = frozen.regions.front().id;
+        const auto settings = c.document().tracks[0].settings;
+        const auto preview = flatten.preview(commands::FlattenTrack{0});
+        require(preview.ok && preview.changed && !preview.after.tracks[0].settings.frozen() && c.isTrackFrozen(0),
+            "preview shows a flattened track without changing the project");
+        require(flatten.execute(commands::FlattenTrack{0}).changed && c.undoLabel() == "Flatten frozen track",
+            "flatten is one named edit");
+        const auto& mixed = c.document().tracks[0].settings;
+        require(!c.isTrackFrozen(0) && engine->tracks[0].freezeScene.load() == -1
+            && mixed.gain == settings.gain && mixed.pan == settings.pan && mixed.send == settings.send
+            && c.timeline().find(cacheId) != nullptr && c.timeline().regions == frozen.regions
+            && c.timeline().lengthBars == frozen.lengthBars && c.timeline().freezeBaseLengthBars == 0,
+            "flatten keeps the rendered placement, mixer controls and tail");
+        require(c.document().clip(0, freezeScene).audio == cached && file.existsAsFile()
+            && c.timeline().frozenOriginals.empty() && c.document().tracks[0].plugins.effects.empty()
+            && c.timeline().parameterLanes.empty() && alien::toProjectData(c.document()).valid(),
+            "flatten reuses the same WAV and removes the baked effects and their automation");
+        require(flatten.execute(commands::SetSongClipGain{{cacheId}, 1.0}).changed && c.undo(),
+            "the flattened placement can be edited");
+        require(c.undo() && c.isTrackFrozen(0) && c.timeline() == frozen
+            && c.document().tracks[0].plugins.effects[0].instanceId == instance && file.existsAsFile(),
+            "one Undo restores the freeze, original clips, rack and automation");
+        require(c.redo() && !c.isTrackFrozen(0) && c.undo() && c.isTrackFrozen(0),
+            "redo reapplies flatten and leaves the original fixture available");
+    }
+
     require(alien::command::CommandEngine(c).execute(alien::command::UnfreezeTrack{0}).changed && !c.isTrackFrozen(0) && c.timeline().lengthBars==1
         && c.timeline().find(original.regions.front().id)!=nullptr && c.timeline().frozenOriginals.empty(),"unfreeze restores originals and song length");
     require(c.timeline().parameterLanes == original.parameterLanes
