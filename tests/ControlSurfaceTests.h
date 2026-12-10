@@ -2,8 +2,13 @@
 // P0 WS-3 part 1: MIDI controls mapped to Session, transport and mixer targets. The mapping table is document state
 // set by MapController and ClearControllerMapping; ControllerDispatcher turns a mapped control's moves into edits.
 #include "ControllerDispatcher.h"
+#include "ControlSurfacePanel.h"
 
 static void controlSurfaceChecks() {
+    alien::ControlSurfacePanel panel;
+    juce::TextButton* portsButton = nullptr;
+    for (auto* child : panel.getChildren()) if (auto* button = dynamic_cast<juce::TextButton*>(child)) portsButton = button;
+    require(portsButton != nullptr && portsButton->getButtonText() == "Ports...", "control surface port button label is readable");
     namespace cm = alien::controller_map;
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine);
