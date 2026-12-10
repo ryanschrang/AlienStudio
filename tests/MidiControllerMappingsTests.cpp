@@ -53,6 +53,43 @@ int main() {
     require(cm::sendLevel(0) == 0.0 && cm::sendLevel(127) == 1.0, "a send is linear");
     require(cm::pressed(64) && !cm::pressed(63), "a press is 64 or more");
 
+    cm::ControlOptions options{cm::ControlMode::absolute14, 0.2, 0.8, true};
+    require(std::abs(cm::parameterValue(options, 0, 0.0f) - 0.8f) < 0.00001f
+        && std::abs(cm::parameterValue(options, 16383, 0.0f) - 0.2f) < 0.00001f,
+        "14-bit controls scale and invert the configured endpoints");
+    require(cm::parameterValue(options, 8192, 0.0f) < cm::parameterValue(options, 8191, 0.0f),
+        "an LSB step changes the parameter");
+    options = {cm::ControlMode::relativeTwosComplement, 0.2, 0.8, false};
+    require(cm::parameterValue(options, 1, 0.5f) > 0.5f
+        && cm::parameterValue(options, 127, 0.5f) < 0.5f
+        && cm::parameterValue(options, 0, 0.5f) == 0.5f,
+        "relative encoders interpret positive, negative and neutral messages");
+    options.inverted = true;
+    require(cm::parameterValue(options, 1, 0.2f) == 0.2f
+        && cm::parameterValue(options, 127, 0.5f) > 0.5f, "relative inversion and clamping");
+    require(cm::relativeDelta(cm::ControlMode::relativeBinaryOffset, 64) == 0
+        && cm::relativeDelta(cm::ControlMode::relativeBinaryOffset, 63) == -1
+        && cm::relativeDelta(cm::ControlMode::relativeSignMagnitude, 65) == -1,
+        "alternative relative encoder encodings");
+    cm::HighResolutionCc pair;
+    require(!pair.update(true, 6) && pair.update(false, 4) == 518 && pair.update(true, 7) == 519,
+        "a paired control waits for both bytes and then follows either byte");
+    cm::Mapping highResolution{2, 11, {cm::Kind::pluginParameter, 0, -1, 7, "id"}};
+    highResolution.options.mode = cm::ControlMode::absolute14;
+    require(cm::validTable({highResolution}, 4, 8)
+        && !cm::validTable({highResolution, {2, 43, {cm::Kind::play}}}, 4, 8)
+        && cm::validTable({highResolution, {3, 43, {cm::Kind::play}}}, 4, 8),
+        "each 14-bit mapping reserves its LSB CC on the same channel");
+    mappings.publish({highResolution});
+    require(mappings.processCC(2, 11, 4) && mappings.processCC(2, 43, 7) && !mappings.processCC(3, 43, 7),
+        "both halves reach the dispatcher");
+    mappings.publish({});
+    mappings.beginLearn(MidiControllerMappings::Learn::cc14);
+    require(!mappings.processNote(2, 30, true).consumed && !mappings.processCC(2, 43, 7) && mappings.isLearning(),
+        "14-bit Learn waits for an MSB without swallowing notes");
+    require(!mappings.processCC(2, 11, 4) && mappings.takeLearned() == 267,
+        "14-bit Learn captures the primary CC only");
+
     // The table's rules: one mapping per control and per target, bounded, targets checked.
     std::vector<cm::Mapping> bound;
     cm::bind(bound, {1, 24, {cm::Kind::scene, 0, 0}});

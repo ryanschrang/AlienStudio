@@ -54,6 +54,7 @@ juce::String controllerRefusal(const ProjectDocument& d, const MapController& c)
     using controller_map::Kind;
     if (!controller_map::validControl(c.channel, c.controller)) return "A MIDI control is a channel from 0 to 15 and a CC from 0 to 127.";
     if (!controller_map::validKind(c.target)) return "A MIDI control's target is scene, stopAll, play, stop, volume, pan, mute, solo, send, macro, parameter or clip.";
+    if (c.source != controller_map::Source::cc && c.source != controller_map::Source::note) return "A MIDI control source must be a CC or a note.";
     if (c.source == controller_map::Source::note && controller_map::continuous(c.target)) return "A note can only press: choose a clip, scene, Stop all, Play, Stop, mute or solo.";
     if (c.target == Kind::pluginParameter) {
         if (c.track != -1 || c.slot != -1) return "A plugin parameter target takes an instance and parameter ID, not a track or slot.";
@@ -76,13 +77,19 @@ juce::String controllerRefusal(const ProjectDocument& d, const MapController& c)
     const auto target = controllerTarget(d, c);
     if (target.kind != Kind::scene && controller_map::needsTrack(target.kind) && target.track == 0) return "The project cannot resolve that track's identity.";
     auto table = d.controllerMappings;
-    controller_map::bind(table, {c.channel, c.controller, target, c.source});
+    const controller_map::Mapping mapping{c.channel, c.controller, target, c.source, c.options};
+    if (!controller_map::validOptions(mapping)) return "Use a range from 0 to 100% on a plugin CC. A 14-bit control needs a primary CC from 0 to 31.";
+    for (const auto& existing : table) {
+        if (existing.target != target && existing.code() != mapping.code() && controller_map::overlaps(existing, mapping))
+            return "The paired CC is already assigned to another target.";
+    }
+    controller_map::bind(table, mapping);
     if (table.size() > controller_map::maxMappings) return "A project maps at most " + juce::String(static_cast<int>(controller_map::maxMappings)) + " MIDI controls.";
     return {};
 }
 std::vector<controller_map::Mapping> mappingsAfter(const ProjectDocument& d, const Command& command) {
     auto table = d.controllerMappings;
-    if (const auto* c = std::get_if<MapController>(&command)) controller_map::bind(table, {c->channel, c->controller, controllerTarget(d, *c), c->source});
+    if (const auto* c = std::get_if<MapController>(&command)) controller_map::bind(table, {c->channel, c->controller, controllerTarget(d, *c), c->source, c->options});
     if (const auto* c = std::get_if<ClearControllerMapping>(&command))
         std::erase_if(table, [&](const controller_map::Mapping& m) { return m.channel == c->channel && m.controller == c->controller && m.source == c->source; });
     return table;

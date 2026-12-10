@@ -2,6 +2,7 @@
 #include "CommandEngine.h"
 #include "ControllerMapping.h"
 #include "MidiControllerMappings.h"
+#include "MidiInputEngine.h"
 #include "ParameterAutomation.h"
 #include <array>
 #include <functional>
@@ -27,10 +28,13 @@ public:
     std::function<void()> macrosChanged;   // a control moved a rack macro: set its mapped plugin parameters
     std::function<bool(const automation::ParameterTarget&, float)> setPluginParameter;   // false: not loaded
 
+    std::function<std::optional<float>(const automation::ParameterTarget&)> getPluginParameter;
+
     void sync(const ProjectDocument& d, MidiControllerMappings& mappings) {
         if (published && d.controllerMappings == *published) return;
         mappings.publish(d.controllerMappings);
         published = d.controllerMappings;
+        highResolution = {};
     }
 
     // Returns how many moves reached a target.
@@ -41,9 +45,33 @@ public:
         int fired = 0;
         MidiControllerEvent event;
         while (queue.pop(event)) {
-            if (event.code < 0 || event.code >= controller_map::codeCount) { down.fill(false); continue; }
-            const auto* mapping = controller_map::mappingFor(controller.document().controllerMappings, event.code);
+            if (event.code < 0 || event.code >= controller_map::codeCount) {
+                down.fill(false);
+                highResolution = {};
+                continue;
+            }
+            const auto& table = controller.document().controllerMappings;
+            const auto* mapping = controller_map::mappingFor(table, event.code);
+            const int cc = event.code % 128;
+            constexpr int lsb = controller_map::highResolutionOffset;
+            if (mapping == nullptr && event.code < controller_map::noteCodeBase && cc >= lsb && cc < 2 * lsb) {
+                const auto* paired = controller_map::mappingFor(table, event.code - lsb);
+                if (paired != nullptr && paired->options.mode == controller_map::ControlMode::absolute14) mapping = paired;
+            }
             if (mapping == nullptr) { down[static_cast<std::size_t>(event.code)] = false; continue; }   // a release of an unmapped control must not leave it held
+            if (mapping->options.mode == controller_map::ControlMode::absolute14) {
+                if (event.source >= highResolution.size()) continue;
+                auto& pair = highResolution[event.source][static_cast<std::size_t>(mapping->channel * lsb + mapping->controller)];
+                const auto value = pair.update(cc >= lsb, event.value);
+                if (!value) continue;
+                event.code = static_cast<std::int16_t>(mapping->code());
+                event.value = static_cast<std::int16_t>(*value);
+            }
+            // Encoder deltas are incremental and must all be applied in input order.
+            if (controller_map::relative(mapping->options.mode)) {
+                fired += apply(*mapping, event.value, controller);
+                continue;
+            }
             if (controller_map::continuous(mapping->target.kind)) {
                 std::size_t i = 0;
                 while (i < latestCount && latest[i].code != event.code) ++i;
@@ -82,9 +110,20 @@ private:
         case Kind::stopAll: if (!stopAll) return 0; stopAll(); return 1;
         case Kind::play: if (!isPlaying || !togglePlay || isPlaying()) return 0; togglePlay(); return 1;
         case Kind::stop: if (!isPlaying || !togglePlay || !isPlaying()) return 0; togglePlay(); return 1;
-        case Kind::pluginParameter:
+        case Kind::pluginParameter: {
             if (!setPluginParameter) return 0;
-            return setPluginParameter(automation::ParameterTarget{target.instance, target.parameterId}, controller_map::parameterValue(value)) ? 1 : 0;
+            const automation::ParameterTarget parameter{target.instance, target.parameterId};
+            float current = 0.0f;
+            if (controller_map::relative(mapping.options.mode)) {
+                if (!getPluginParameter || controller_map::relativeDelta(mapping.options.mode, value) == 0) return 0;
+                const auto read = getPluginParameter(parameter);
+                if (!read || !std::isfinite(*read)) return 0;
+                current = *read;
+            }
+            const float next = controller_map::parameterValue(mapping.options, value, current);
+            if (controller_map::relative(mapping.options.mode) && next == current) return 0;
+            return setPluginParameter(parameter, next) ? 1 : 0;
+        }
         default: break;
         }
         const int track = d.trackSlot(TrackId{target.track}, TrackRole::session);
@@ -111,6 +150,8 @@ private:
     }
 
     std::optional<std::vector<controller_map::Mapping>> published;
+    std::array<std::array<controller_map::HighResolutionCc, 16 * controller_map::highResolutionOffset>,
+               MidiInputPipe::maxSources> highResolution{};
     std::array<bool, controller_map::codeCount> down{};   // buttons held, by control
 };
 

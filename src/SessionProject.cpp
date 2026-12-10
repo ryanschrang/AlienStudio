@@ -2,6 +2,7 @@
 // moved out of SessionProject.h unchanged so that each file including the header no longer compiles them.
 // Built into the app and AlienCore; see ALIEN_SESSION_PROJECT_TESTS in CMakeLists.txt.
 #include "SessionProject.h"
+#include "ControllerMappingJson.h"
 
 namespace alien {
 
@@ -468,6 +469,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             if (m.target.slot >= 0) o->setProperty("slot", m.target.slot);
             if (m.target.instance != 0) o->setProperty("instance", instanceIdString(m.target.instance));   // format 69
             if (!m.target.parameterId.empty()) o->setProperty("parameterId", juce::String::fromUTF8(m.target.parameterId.c_str()));
+            controller_map::writeOptions(*o, m.options);
             mappings.add(juce::var(o));
         }
         rootObject->setProperty("controllerMappings", juce::var(mappings));
@@ -1224,7 +1226,13 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 if (!id) { error = "Invalid MIDI controller mapping track."; return false; }
                 m.target.track = id->value;
             }
-            parsed.controllerMappings.push_back(m);
+            if (o->hasProperty("options") && static_cast<int>(version) < 75) {
+                error = "Plugin MIDI control options require format 75."; return false;
+            }
+            const auto options = controller_map::readOptions(*o);
+            if (!options) { error = "Invalid plugin MIDI control options."; return false; }
+            m.options = *options;
+            parsed.controllerMappings.push_back(std::move(m));
         }
         if (!controller_map::validTable(parsed.controllerMappings, maxSessionScenes, maxReturns)) { error = "The MIDI controller mappings are out of range."; return false; }
     }

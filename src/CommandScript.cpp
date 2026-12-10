@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "ControllerMappingJson.h"
 
 namespace alien::command {
 
@@ -17,6 +18,7 @@ juce::var arguments(const Command& command) {
         if (c->instance != 0) object->setProperty("instance", instanceIdString(c->instance));
         if (!c->parameterId.empty()) object->setProperty("parameterId", juce::String::fromUTF8(c->parameterId.c_str()));
         if (c->source != controller_map::Source::cc) object->setProperty("source", juce::String(controller_map::sourceName(c->source)));
+        controller_map::writeOptions(*object, c->options);
         return result;
     }
     if (const auto* c = std::get_if<ClearControllerMapping>(&command)) {
@@ -953,7 +955,10 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                 error = commandName + " needs an \"instance\" of 16 hex digits."; ok = false;
             }
             const auto parameterId = object != nullptr && object->hasProperty("parameterId") ? text("parameterId").toStdString() : std::string{};
-            command = MapController{kind.value_or(controller_map::Kind::scene), track, slot, channel, control, instance, parameterId, controllerSource()};
+            const auto options = object == nullptr ? std::optional(controller_map::ControlOptions{}) : controller_map::readOptions(*object);
+            if (ok && !options) { error = commandName + " has invalid plugin MIDI control options."; ok = false; }
+            command = MapController{kind.value_or(controller_map::Kind::scene), track, slot, channel, control, instance,
+                                    parameterId, controllerSource(), options.value_or(controller_map::ControlOptions{})};
             break;
         }
         case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }

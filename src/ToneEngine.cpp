@@ -405,7 +405,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             noteExpressionChange(channel, controller, value);   // MIDI-08 part 2
             if(controller<128) {
                 if (controllerMappings.processCC(channel, controller, value))   // P0 WS-3: a mapped control moved
-                    controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value)});
+                    controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value), source});
             }
         },
         [this](int channel, int note, bool on) noexcept {   // P0 WS-3 part 5: a pad mapped to a target is taken, not played

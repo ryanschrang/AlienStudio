@@ -23,31 +23,36 @@ public:
     // Message thread: the set of mapped controls, from the document's table.
     void publish(const std::vector<controller_map::Mapping>& table) noexcept {
         std::array<bool, controller_map::codeCount> next{};
-        for (const auto& m : table) if (controller_map::validControl(m.channel, m.controller)) next[static_cast<std::size_t>(m.code())] = true;
+        for (const auto& m : table) {
+            if (!controller_map::validControl(m.channel, m.controller)) continue;
+            next[static_cast<std::size_t>(m.code())] = true;
+            if (m.source == controller_map::Source::cc && m.options.mode == controller_map::ControlMode::absolute14 && m.controller < 32)
+                next[static_cast<std::size_t>(m.code() + controller_map::highResolutionOffset)] = true;
+        }
         for (std::size_t c = 0; c < next.size(); ++c) mapped[c].store(next[c], std::memory_order_release);
     }
     bool isMapped(int channel, int controller) const noexcept {
         return controller_map::validControl(channel, controller) && mapped[static_cast<std::size_t>(channel * 128 + controller)].load(std::memory_order_acquire);
     }
 
-    // The next CC or note-on that arrives is learned instead of played; the message thread takes it and binds it.
-    void beginLearn() noexcept { learnedCode.store(-1, std::memory_order_release); learning.store(true, std::memory_order_release); }
-    void cancelLearn() noexcept { learning.store(false, std::memory_order_release); }
-    bool isLearning() const noexcept { return learning.load(std::memory_order_acquire); }
-    // The learned control's code (controller_map::Mapping::code: a CC's or a note's), once, or -1.
-    int takeLearned() noexcept { return learnedCode.exchange(-1, std::memory_order_acq_rel); }
+    enum class Learn : int { any = -2, cc = -3, cc14 = -4 };
+    void beginLearn(Learn mode = Learn::any) noexcept { learnState.store(static_cast<int>(mode), std::memory_order_release); }
+    void cancelLearn() noexcept { learnState.store(idle, std::memory_order_release); }
+    bool isLearning() const noexcept { return learnState.load(std::memory_order_acquire) < idle; }
+    // The code of a learned control, once, or -1. An armed learn survives a poll.
+    int takeLearned() noexcept {
+        int state = learnState.load(std::memory_order_acquire);
+        return state >= 0 && learnState.compare_exchange_strong(state, idle) ? state : -1;
+    }
 
-    // Audio thread. True when the move should reach the message thread: the control is mapped and is not being
-    // learned. While learning, the first CC is taken as the learned control and goes nowhere.
+    // Audio thread. True when the move should reach the message thread.
     bool processCC(int channel, int controller, int value) noexcept {
         if (!controller_map::validControl(channel, controller) || value < 0 || value > 127) return false;
-        bool expected = true;
-        if (learning.load(std::memory_order_acquire)
-            && learning.compare_exchange_strong(expected, false, std::memory_order_acq_rel, std::memory_order_relaxed)) {
-            learnedCode.store(channel * 128 + controller, std::memory_order_release);
-            return false;
-        }
-        return mapped[static_cast<std::size_t>(channel * 128 + controller)].load(std::memory_order_acquire);
+        const int code = channel * 128 + controller;
+        int state = learnState.load(std::memory_order_acquire);
+        if (state < idle && (state != static_cast<int>(Learn::cc14) || controller < controller_map::highResolutionOffset)
+            && learnState.compare_exchange_strong(state, code)) return false;
+        return mapped[static_cast<std::size_t>(code)].load(std::memory_order_acquire);
     }
 
     // Audio thread: what to do with a note-on or note-off from the input pipe. `consumed` means the note is taken and
@@ -65,10 +70,8 @@ public:
             heldNotes[index] = 0;
             return taken == deliver ? NoteOutcome{true, code} : taken == silent ? NoteOutcome{true, -1} : NoteOutcome{};
         }
-        bool expected = true;
-        if (learning.load(std::memory_order_acquire)
-            && learning.compare_exchange_strong(expected, false, std::memory_order_acq_rel, std::memory_order_relaxed)) {
-            learnedCode.store(code, std::memory_order_release);
+        int state = static_cast<int>(Learn::any);
+        if (learnState.load(std::memory_order_acquire) == state && learnState.compare_exchange_strong(state, code)) {
             heldNotes[index] = silent;
             return {true, -1};
         }
@@ -87,13 +90,13 @@ private:
     static constexpr std::uint8_t deliver = 1, silent = 2;   // a taken note-on: with its control delivered, or only taken (learn)
     std::array<std::uint8_t, 16 * 128> heldNotes{};
     std::array<std::atomic<bool>, controller_map::codeCount> mapped{};
-    std::atomic<bool> learning{false};
-    std::atomic<int> learnedCode{-1};
+    static constexpr int idle = -1;
+    std::atomic<int> learnState{idle};
 };
 
 // A mapped control's move, from the audio thread to the message thread. `code` -1 is a reset: the MIDI device went
 // away or was reset, so every held button counts as released.
-struct MidiControllerEvent { std::int16_t code{-1}; std::int16_t value{}; };
+struct MidiControllerEvent { std::int16_t code{-1}; std::int16_t value{}; std::uint8_t source{}; };
 
 class MidiControllerEventQueue {
 public:

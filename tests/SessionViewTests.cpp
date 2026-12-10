@@ -1669,6 +1669,18 @@ static void controllerMappingChecks() {
     const auto* knob = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, 5 * 128 + 70);
     require(knob != nullptr && knob->target == alien::controller_map::Target{alien::controller_map::Kind::pluginParameter, 0, -1, 0x42, "gain"}
             && shown->getText() == "CC 70  |  Ch 6", "Learn binds the next CC to that parameter");
+    target->setSelectedId(SessionView::nextPluginTargetId, juce::sendNotificationSync);
+    clickButton(*learn);
+    require(!rig.engine.controllerMappings.isLearning() && shown->getText() == "Touch a plug-in parameter",
+            "next-touch learn waits for a plug-in gesture before taking MIDI");
+    v.learnPluginParameter({0x43, "tone"});
+    v.learnPluginParameter({0x44, "other"});
+    require(rig.engine.controllerMappings.isLearning() && !rig.engine.controllerMappings.processCC(5, 71, 64),
+            "the first plug-in gesture arms CC capture");
+    v.tick();
+    const auto* nextKnob = alien::controller_map::mappingFor(rig.controller.document().controllerMappings, 5 * 128 + 71);
+    require(nextKnob != nullptr && nextKnob->target.instance == 0x43 && nextKnob->target.parameterId == "tone",
+            "learn binds the exact parameter from the first gesture");
     // One clip, from the track's Clip submenu: track 1, scene 2.
     const int clipItem = SessionView::clipTargetId(0, 1);
     target->setSelectedId(clipItem, juce::sendNotificationSync);

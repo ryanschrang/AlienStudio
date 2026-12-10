@@ -168,6 +168,7 @@ public:
     ~PluginHost() { closeEditors(); clearListeners(); }
     // Message thread: called with a readable description whenever a plugin is found to have failed.
     std::function<void(const juce::String&)> onProblem;
+    std::function<void(const automation::ParameterTarget&)> onParameterTouched;
     // Message thread: called from poll() with what latencyProblems() found (T1-04 D13). Unset, poll() leaves
     // them for whoever calls latencyProblems() (an export does, after its render).
     std::function<void(const juce::String&)> onLatencyProblem;
@@ -907,8 +908,14 @@ private:
         if (hosted==nullptr) return;
         const std::pair<std::uint64_t,std::string> key{found->slot->instanceId,hosted->getParameterID().toStdString()};
         auto at=edits.find(key);
-        if (gesture>0) { if (at==edits.end()) at=edits.emplace(key,Edit{}).first; at->second.held=true;
-                         if (!controlling) lastTouched=automation::ParameterTarget{key.first,key.second}; }
+        if (gesture > 0) {
+            if (at == edits.end()) at = edits.emplace(key, Edit{}).first;
+            at->second.held = true;
+            if (!controlling) {
+                lastTouched = automation::ParameterTarget{key.first, key.second};
+                if (onParameterTouched) onParameterTouched(*lastTouched);
+            }
+        }
         if (at==edits.end()) return;
         if (gesture<0) at->second.held=false;
         if (value!=nullptr && at->second.held) { at->second.edited=*value; ++at->second.moves; }
