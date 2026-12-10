@@ -48,6 +48,11 @@ ToneEngine::ToneEngine() {
 void ToneEngine::audioDeviceAboutToStart(juce::AudioIODevice* device) {
     plugins->hardware.deviceBlock = std::max(0, device->getCurrentBufferSizeSamples());
     prepare(device->getCurrentSampleRate());
+    const auto activeOutputs = device->getActiveOutputChannels();
+    std::uint64_t outputMask{};
+    for (int channel = 0; channel < alien::physicalOutputLimit; ++channel)
+        if (activeOutputs[channel]) outputMask |= std::uint64_t{1} << channel;
+    cueOutput.activeChannels.store(outputMask);
     deviceLatencySamples.store(std::max(0, device->getOutputLatencyInSamples()));
     deviceInputLatencySamples.store(std::max(0, device->getInputLatencyInSamples()));
 }
@@ -85,6 +90,7 @@ void ToneEngine::prepare(double rate) {
 }
 
 void ToneEngine::audioDeviceStopped() {
+    cueOutput.activeChannels.store(0);
     if (auto* take = capture.load()) take->done.store(true);
     resetRecordingForDeviceChange();
     plugins->hardware.inputCount.store(0); plugins->hardware.outputCount.store(0);
@@ -742,6 +748,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const float masterTarget = alien::sanitizedMasterGain(masterControls.gain.load(std::memory_order_relaxed));
     float masterPeak = 0.0f;
     const bool hearReference = referenceListening.load(std::memory_order_relaxed);
+    const int cueTarget = cueOutput.target.load(std::memory_order_relaxed);
+    const bool cueOnMain = cueTarget == alien::cueOnMain;
+    const int cueChannel = alien::cueCallbackChannel(cueOutput.activeChannels.load(std::memory_order_relaxed), cueTarget);
+    const bool cueAvailable = cueChannel >= 0 && cueChannel + 1 < channels
+        && outputs[cueChannel] != nullptr && outputs[cueChannel + 1] != nullptr;
     for (int i = 0; i < samples; ++i) {
         masterRamp += masterRampCoefficient * (masterTarget - masterRamp);
         if (std::abs(masterRamp - masterTarget) < 1.0e-6f) masterRamp = masterTarget;
@@ -762,18 +773,26 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         const float mixLeft = hearReference ? reference[0] : compared[0];
         const float mixRight = hearReference ? reference[1] : compared[1];
         const float extraLeft = preview + sampleAudition[0] * masterRamp, extraRight = preview + sampleAudition[1] * masterRamp;
-        const float left = mixLeft * masterRamp + extraLeft, right = mixRight * masterRamp + extraRight;
+        const float left = mixLeft * masterRamp + (cueOnMain ? extraLeft : 0.0f);
+        const float right = mixRight * masterRamp + (cueOnMain ? extraRight : 0.0f);
         if (std::isfinite(left) && std::isfinite(right)) {
             masterPeak = std::max(masterPeak, std::max(std::abs(left), std::abs(right)));
             // While the reference is heard, the meter pauses, so it keeps measuring the mix alone. It measures the
             // mix after Master FX even while the mix before them is compared.
-            if (!hearReference) masterLoudness.push(afterLeft * masterRamp + extraLeft, afterRight * masterRamp + extraRight);
+            if (!hearReference) masterLoudness.push(afterLeft * masterRamp + (cueOnMain ? extraLeft : 0.0f),
+                                                    afterRight * masterRamp + (cueOnMain ? extraRight : 0.0f));
             masterSpectrum.push(left, right);
             masterStereo.push(left, right);
         }
+        const float clickSample = clickBuffer[static_cast<std::size_t>(i)];
         for (int c = 0; c < std::min(channels, 2); ++c) if (outputs[c]) {
-            const float sample = (c == 0 ? left : right) + clickBuffer[static_cast<std::size_t>(i)];
+            const float sample = (c == 0 ? left : right) + (cueOnMain ? clickSample : 0.0f);
             outputs[c][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
+        }
+        if (cueAvailable) {
+            const float cueLeft = extraLeft + clickSample, cueRight = extraRight + clickSample;
+            if (std::isfinite(cueLeft)) outputs[cueChannel][i + outputOffset] += alien::softLimit(cueLeft);
+            if (std::isfinite(cueRight)) outputs[cueChannel + 1][i + outputOffset] += alien::softLimit(cueRight);
         }
     }
     masterControls.peak.store(masterPeak, std::memory_order_relaxed);
