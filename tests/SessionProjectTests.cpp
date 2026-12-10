@@ -616,7 +616,10 @@ static void clipPitchFormatChecks() {
         && !project.timeline.setPitch({clip}, 25, 37), "accept an in-range pitch and refuse an invalid one");
     juce::String error;
     require(alien::parseSessionProject(alien::serializeSessionProject(project), loaded, error)
-        && loaded.timeline.find(clip)->transpose == -12 && loaded.timeline.find(clip)->detune == 37,
+        && loaded.timeline.regions.size() == 1, "reopen the project with its pitched placement");
+    const auto& restored = loaded.timeline.regions.front();
+    require(restored.transpose == -12 && restored.detune == 37
+        && restored.start == region.start && restored.length == region.length,
         "audio pitch round-trips without changing the placement");
 }
 
