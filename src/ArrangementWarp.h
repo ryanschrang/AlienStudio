@@ -23,10 +23,11 @@ private:
 // Worker only. Bounded decoding buffers support both decoded and long-file clips.
 inline std::shared_ptr<SessionAudioClip> renderRegionWarp(const SessionAudioClip& input,
     const timeline::Region& region, const timeline::Timeline& song, std::int64_t tailTicks,
-    const std::atomic<bool>& cancel, juce::String& error) {
+    const std::atomic<bool>& cancel, juce::String& error, bool wholeSource = false) {
     if (!input.valid()) {error="Invalid warp source audio.";return {};}
     const timeline::TempoMap tempo{song.tempoChanges, song.tempo};
-    const auto totalSeconds = tempo.secondsBetween(static_cast<double>(region.start), static_cast<double>(region.end() + tailTicks));
+    const auto totalSeconds = wholeSource ? static_cast<double>(input.frames) / input.sampleRate
+        : tempo.secondsBetween(static_cast<double>(region.start), static_cast<double>(region.end() + tailTicks));
     const double pitch = std::exp2((region.transpose + region.detune / 100.0) / 12.0);
     if (!timeline::validClipPitch(region.transpose, region.detune) || !timeline::validWarp(region.warp)
         || !std::isfinite(totalSeconds) || totalSeconds <= 0
@@ -34,7 +35,8 @@ inline std::shared_ptr<SessionAudioClip> renderRegionWarp(const SessionAudioClip
         error = "Invalid warp or pitch duration.";
         return {};
     }
-    const auto total = static_cast<std::int64_t>(std::ceil(totalSeconds * input.sampleRate));
+    const auto total = wholeSource ? static_cast<std::int64_t>(input.frames)
+        : static_cast<std::int64_t>(std::ceil(totalSeconds * input.sampleRate));
     const auto stretched = static_cast<std::int64_t>(std::ceil(total * pitch));
     const auto sourceAt = [&](std::int64_t frame) {
         const double seconds = (frame / pitch) / input.sampleRate;
@@ -136,6 +138,17 @@ inline std::shared_ptr<SessionAudioClip> renderRegionWarp(const SessionAudioClip
     auto clip=std::make_shared<SessionAudioClip>();clip->sampleRate=cache->sampleRate;clip->channels=cache->channels;clip->frames=static_cast<std::size_t>(cache->frames);
     clip->streamSource=std::make_shared<WarpCacheFile>(std::move(cache),std::move(directory));
     return clip;
+}
+
+// Session audio has no timeline region. Prepare the exact source length so a
+// one-shot or loop retains its original endpoint independently of project tempo.
+// Like a Song warp, the generated cache has the lifetime of its stream source.
+inline std::shared_ptr<SessionAudioClip> renderSessionClipPitch(const SessionAudioClip& input,
+    int semitones, int cents, const std::atomic<bool>& cancel, juce::String& error) {
+    timeline::Region source;
+    source.transpose = semitones;
+    source.detune = cents;
+    return renderRegionWarp(input, source, {}, 0, cancel, error, true);
 }
 
 // Worker-side onset suggestions. Linked stereo peak energy avoids antiphase

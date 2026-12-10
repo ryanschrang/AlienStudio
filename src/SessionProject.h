@@ -58,10 +58,18 @@ using SessionReturns = std::array<SessionReturn, maxReturns>;
 // Returns A-D at unity: a new project, and every project saved before version 23.
 SessionReturns defaultSessionReturns();
 
+struct SessionClipPitch {
+    int semitones{}, cents{};
+    bool active() const noexcept { return semitones != 0 || cents != 0; }
+    bool valid() const noexcept { return timeline::validClipPitch(semitones, cents); }
+    bool operator==(const SessionClipPitch&) const = default;
+};
+
 struct SessionProjectClip {
     SharedPianoRoll pattern;   // shared with the document; empty clips share nothing at all
     juce::String audioFilePath;
     bool audioLoop{};   // format 49: the audio plays over and over in Session
+    SessionClipPitch audioPitch;
     SceneFollow follow{};   // format 50: what the clip launches on its track after playing
     // Cells with the same nonzero link play one shared clip content: an edit of one is an edit of
     // all. 0: the cell's content is its own. Saved from format 22 (absent before: every cell its own).

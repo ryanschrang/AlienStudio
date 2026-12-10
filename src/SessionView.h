@@ -357,7 +357,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -439,6 +439,11 @@ public:
             menu.addItem(pitchCorrect, d.musicalScale.defined ? "Pitch-correct to the project scale (new clip in the next empty cell)"
                                                              : "Pitch-correct to the project scale (set a project scale first)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && d.musicalScale.defined && generatedAudioFolder != nullptr);
+        if (sourceClip.isAudioClip()) {
+            menu.addItem(transposeAudio, "Transpose and detune...",
+                         canEdit && sourceClip.audio && !controller.audioLoopActive()
+                             && !d.tracks[static_cast<std::size_t>(track)].settings.frozen());
+        }
         if (sourceClip.isAudioClip())
             menu.addItem(loopAudio, "Loop audio (play over and over)", canEdit && !d.tracks[static_cast<std::size_t>(track)].settings.frozen(), sourceClip.audioLoop);
         if (sourceClip.isAudioClip() && sourceClip.audioLoop) {   // T2-05: enabled while this loop plays
@@ -463,7 +468,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack;
-            if (moving || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -565,6 +570,7 @@ public:
                 if (made.result.changed) safe->structureChanged(false);
                 return;
             }
+            if (choice == transposeAudio) { safe->askAudioPitch(track, scene, audio); return; }
             if (choice == loopAudio) {
                 const auto clip = c.document().clip(track, scene);
                 safe->executeTrackCommand(command::SetClipAudioLoop{track, scene, !clip.audioLoop});
@@ -623,6 +629,43 @@ public:
     // while the Song or a count-in is what plays).
     std::function<void(bool started)> onLaunched;
     std::function<void()> onClearClip;                  // refresh after the selected clip was cleared (already committed)
+    void askAudioPitch(int track, int scene, const std::shared_ptr<const SessionAudioClip>& source) {
+        const auto& doc = controller.document();
+        if (!doc.isValidCell(track, scene) || !source || doc.clip(track, scene).audio != source) {
+            setImportStatus("The audio changed. Open the clip menu again.", {});
+            return;
+        }
+        const auto cell = doc.cellClip(track, scene);
+        const auto scope = doc.identityScope;
+        const auto initial = doc.clip(track, scene).audioPitch;
+        auto* dialog = new juce::AlertWindow("Transpose and detune", "Change the clip pitch and keep its original duration.",
+                                             juce::MessageBoxIconType::NoIcon, this);
+        dialog->addTextEditor("transpose", juce::String(initial.semitones), "Transpose (-24 to 24 semitones)");
+        dialog->addTextEditor("detune", juce::String(initial.cents), "Detune (-100 to 100 cents)");
+        dialog->getTextEditor("transpose")->setInputRestrictions(3, "-0123456789");
+        dialog->getTextEditor("detune")->setInputRestrictions(4, "-0123456789");
+        dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<SessionView> safe(this);
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, track, scene, source, cell, scope](int choice) {
+            if (!safe || choice != 1) return;
+            const auto& current = safe->controller.document();
+            if (current.identityScope != scope || !current.isValidCell(track, scene)
+                || current.cellClip(track, scene) != cell || current.clip(track, scene).audio != source) {
+                safe->setImportStatus("The audio changed. Open the clip menu again.", {});
+                return;
+            }
+            const auto transpose = dialog->getTextEditorContents("transpose");
+            const auto detune = dialog->getTextEditorContents("detune");
+            const SessionClipPitch pitch{transpose.getIntValue(), detune.getIntValue()};
+            if (!pitch.valid() || juce::String(pitch.semitones) != transpose || juce::String(pitch.cents) != detune) {
+                safe->setImportStatus("Enter whole numbers from -24 to 24 semitones and -100 to 100 cents.", {});
+                return;
+            }
+            safe->controller.prepareSessionAudioPitch(track, scene, pitch);
+        }), true);
+    }
+
     std::function<void()> onRelinkAudio;                // choose a folder to search for missing audio
     std::function<void()> onTitleChanged;               // header subtitle text changed
     std::function<void()> onStructureChanged;           // tracks/scenes added, removed, renamed or moved

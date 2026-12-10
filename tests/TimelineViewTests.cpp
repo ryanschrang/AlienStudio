@@ -2809,6 +2809,7 @@ int main() {
     explorerDropChecks();
     recordingCommandViewChecks();
     clipPitchRenderChecks();
+    sessionClipPitchChecks();
     clipPitchCommandChecks();
     warpRenderChecks();
     warpEditorChecks();
