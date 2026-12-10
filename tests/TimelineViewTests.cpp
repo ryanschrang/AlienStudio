@@ -1862,7 +1862,7 @@ static void consolidationSelectionChecks() {
             "Ctrl+J sends only the selected clips and their bounding ticks");
 
     const auto loopBefore = rig.t().loopEnabled;
-    rig.drag(rig.ruler(2 * bar), {rig.ruler(bar)}, leftButton | juce::ModifierKeys::shiftModifier);
+    rig.drag(rig.ruler(2 * bar), {rig.ruler(bar)}, shiftLeft);
     require(rig.c.keyPressed(shortcut) && ids.empty() && range == std::make_pair(bar, 2 * bar)
             && rig.t().loopEnabled == loopBefore, "Shift-drag selects a time slice independently of the loop");
     rig.c.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
