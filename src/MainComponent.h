@@ -21,6 +21,7 @@
 #include "TopBar.h"
 #include "ApplicationToolbar.h"
 #include "CommandPalette.h"
+#include "PaletteCatalog.h"
 #include "HintBar.h"
 #include "DetachableView.h"
 #include "ViewModes.h"
@@ -314,7 +315,22 @@ public:
         updateOctave();
         // PARITY-23: the command palette sits on top of every child; the hint bar follows the mouse over them all.
         addChildComponent(palette);
-        palette.onChoose = [this](int id) { applicationToolbar.menuItemSelected(id, 0); };
+        palette.onChoose = [this](int id) {
+            if (alien::palette::isFactoryPresetId(id)) {
+                if (devicesView.onPresetChanged) devicesView.onPresetChanged(alien::palette::factoryPresetIndex(id));
+                return;
+            }
+            const int pluginIndex = alien::palette::pluginPaletteIndex(id);
+            if (pluginIndex >= 0 && pluginIndex < static_cast<int>(palettePluginChoices.size())) {
+                const auto& row = palettePluginChoices[static_cast<std::size_t>(pluginIndex)];
+                if (row.blocked) return;
+                showView(7);
+                pluginPanel.pluginBrowser().select(row.choice);
+                addPlugin(row.instrument, row.choice);
+                return;
+            }
+            applicationToolbar.menuItemSelected(id, 0);
+        };
         palette.onDismiss = [this] {
             releaseNotes();
             if (paletteReturnFocus != nullptr && paletteReturnFocus->isShowing()) paletteReturnFocus->grabKeyboardFocus();
@@ -467,10 +483,16 @@ public:
         saveWindowLayout();
     }
 
-    // PARITY-23: lists the menu actions as they are right now (labels, shortcuts, enabled state) and opens the palette.
+    // PARITY-23: menu actions, factory presets and the plugin catalog, then opens the palette.
     void openCommandPalette() {
         if (!palette.isOpen()) paletteReturnFocus = juce::Component::getCurrentlyFocusedComponent();
-        palette.setEntries(applicationToolbar.paletteEntries());
+        auto entries = applicationToolbar.paletteEntries();
+        const auto presets = alien::palette::factoryPresetEntries();
+        entries.insert(entries.end(), presets.begin(), presets.end());
+        palettePluginChoices = alien::PluginBrowser::entriesFor(knownPlugins, pluginPanel.isBlocked);
+        const auto plugins = alien::palette::pluginPaletteEntries(palettePluginChoices);
+        entries.insert(entries.end(), plugins.begin(), plugins.end());
+        palette.setEntries(std::move(entries));
         palette.open();
     }
 
@@ -3344,6 +3366,7 @@ private:
     TypingPianoRouter typingInput{*this, keyboardState};
     juce::Component::SafePointer<juce::Component> keySource;
     alien::CommandPalette palette;                       // PARITY-23: added as a child last (constructor) so it is on top
+    std::vector<alien::PluginBrowser::Entry> palettePluginChoices;  // snapshot taken when the palette opens
     juce::Component::SafePointer<juce::Component> paletteReturnFocus;   // where keyboard focus goes back to
     std::unique_ptr<alien::HintTracker> hintTracker;     // destroyed before hintBar
     bool loadingClip{}, suppressPianoRollCommit{}, wasDirty{};
