@@ -7,12 +7,31 @@
 #include "SoundSettings.h"
 #include "SynthEngine.h"
 #include "MidiOutputTarget.h"
+#include "CueOutput.h"
 
 namespace alien {
 // Audio input channels a track can listen to, counted among the device's enabled inputs.
 inline constexpr int maxTrackInputs = 32;
 // When a track plays what comes in on its input: while it is armed, always, or never.
 enum class InputMonitor { automatic = 0, always = 1, off = 2 };
+
+// Negative even values encode the zero-based first physical channel of a stereo pair.
+// Master (-1) and the existing group bus slots keep their established values.
+inline constexpr bool isHardwareTrackOutput(int output) noexcept {
+    return output <= -2 && output >= -(physicalOutputLimit - 2) && output % 2 == 0;
+}
+
+inline juce::String hardwareOutputName(int firstChannel) {
+    return "Out " + juce::String(firstChannel + 1) + "-" + juce::String(firstChannel + 2);
+}
+
+inline constexpr int trackOutputMenuId(int output) noexcept {
+    return isHardwareTrackOutput(output) ? maxBuses + 2 - output : output + 2;
+}
+
+inline constexpr int trackOutputFromMenuId(int id) noexcept {
+    return id >= maxBuses + 2 ? maxBuses + 2 - id : id - 2;
+}
 
 struct TrackSettings {
     int preset{};
@@ -29,7 +48,7 @@ struct TrackSettings {
     std::array<float, maxReturns> send{};
     std::array<bool, maxReturns> sendPre{};
     int freezeScene{-1}; // >=0: rendered Session cell; original regions live in the timeline archive.
-    int output{-1};      // where the track's fader goes: -1 the master, 0.. that group bus
+    int output{-1};      // Master, group bus, or a physical stereo pair.
     MidiOutputTarget midiOut;
     // MIDI input route: source is the enabled device slot (-1 = any), channel is 0 (any) or 1..16.
     int midiInputSource{-1}, midiInputChannel{};
@@ -39,7 +58,7 @@ struct TrackSettings {
     bool frozen() const noexcept { return freezeScene >= 0; }
     bool valid() const noexcept {
         for (const float level : send) if (!std::isfinite(level) || level < 0 || level > 1) return false;
-        return output >= -1 && output < maxBuses && freezeScene >= -1 && freezeScene < maxSessionScenes && instrument >= 0 && instrument <= 1 && preset >= 0 && preset < presetCount && std::isfinite(gain) && gain >= 0 && gain <= 2
+        return ((output >= -1 && output < maxBuses) || isHardwareTrackOutput(output)) && freezeScene >= -1 && freezeScene < maxSessionScenes && instrument >= 0 && instrument <= 1 && preset >= 0 && preset < presetCount && std::isfinite(gain) && gain >= 0 && gain <= 2
             && std::isfinite(pan) && pan >= -1 && pan <= 1
             && input >= 0 && input + (stereoInput ? 1 : 0) < maxTrackInputs && monitor >= 0 && monitor <= 2
             && drum.valid() && strings.valid() && midiOut.channel >= 1 && midiOut.channel <= 16

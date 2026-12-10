@@ -775,7 +775,8 @@ bool ProjectController::deleteReturn(int r) {
 
 bool ProjectController::setTrackOutput(int track, int output) {
     if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())
-        || output < -1 || output >= maxBuses || (output >= 0 && !doc.buses[static_cast<std::size_t>(output)].used)) return false;
+        || (output < -1 && !isHardwareTrackOutput(output)) || output >= maxBuses
+        || (output >= 0 && !doc.buses[static_cast<std::size_t>(output)].used)) return false;
     auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
     if (settings.output == output) return false;
     settings.output = output;

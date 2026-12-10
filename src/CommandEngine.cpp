@@ -331,7 +331,11 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         if (const auto* c = std::get_if<RemoveMeterChange>(&command)) return "Remove the time signature change at bar " + juce::String(c->bar + 1);
         return "Remove every time signature change";
     }
-    if (const auto* c = std::get_if<SetTrackOutput>(&command)) return "Send " + detail::trackTitle(d, c->track) + " to " + (c->bus < 0 ? juce::String("the master") : "bus " + busName(c->bus));
+    if (const auto* c = std::get_if<SetTrackOutput>(&command)) {
+        const auto destination = isHardwareTrackOutput(c->bus) ? hardwareOutputName(-c->bus)
+            : c->bus < 0 ? juce::String("the master") : "bus " + busName(c->bus);
+        return "Send " + detail::trackTitle(d, c->track) + " to " + destination;
+    }
     if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) return c->device.isEmpty()
         ? "Clear MIDI output from " + detail::trackTitle(d, c->track)
         : "Send MIDI from " + detail::trackTitle(d, c->track) + " to " + c->deviceName + " on channel " + juce::String(c->channel);
@@ -713,6 +717,8 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto edit = automationEdit(command)) return automation_edit::refusal(d, *edit);
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) {
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
+        if (c->bus < -1)
+            return isHardwareTrackOutput(c->bus) ? juce::String{} : juce::String("Invalid physical stereo output pair.");
         return c->bus == -1 || bus_edit::slotInUse(d, c->bus) ? juce::String{} : "Bus slot " + juce::String(c->bus) + " is not in use.";
     }
     if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) {

@@ -18,6 +18,7 @@ public:
     std::function<bool(int, int, double)> onSendRequested;
     std::function<bool(int, int, bool)> onSendModeRequested;
     bool showsSends() const noexcept { return sendView; }
+    void setHardwareOutputs(std::uint64_t channels) noexcept { activeHardwareOutputs = channels; }
     void showSends(bool shown) { sendView = shown; refresh(); }
     struct Request {
         std::uint32_t scope{};
@@ -36,7 +37,9 @@ public:
     }
     bool choose(const Request& request, int bus) {
         const auto& d = controller.document();
-        if (sendView || !isEnabled() || request.scope != d.identityScope || bus < -1 || bus >= maxBuses) return false;
+        if (sendView || !isEnabled() || request.scope != d.identityScope || bus >= maxBuses) return false;
+        if (bus < -1 && (!isHardwareTrackOutput(bus) || hardwareCallbackChannel(activeHardwareOutputs, -bus) < 0))
+            return false;
         const int track = d.trackSlot(request.track, TrackRole::session);
         if (track < 0) return false;
         if (bus >= 0 && (!d.buses[static_cast<std::size_t>(bus)].used
@@ -89,19 +92,33 @@ public:
         for (int t = 0; t < d.trackCount(); ++t) {
             auto button = std::make_unique<juce::TextButton>(d.tracks[static_cast<std::size_t>(t)].name);
             button->setName("Route " + d.tracks[static_cast<std::size_t>(t)].name);
-            button->setTooltip(sendView ? "Choose a return send level and pre/post-fader mode" : "Choose this track's output: Master or a group bus");
+            button->setTooltip(sendView ? "Choose a return send level and pre/post-fader mode" : "Choose this track's output: Master, a group bus, or a hardware pair");
             button->onClick = [this, t] { showOutputs(t); };
             addAndMakeVisible(*button); tracks.push_back(std::move(button));
         }
         resized(); repaint();
     }
-    int contentHeight() const { return 64 + juce::jmax(juce::jmax(maxBuses, maxReturns), static_cast<int>(tracks.size())) * 52; }
+    int contentHeight() const {
+        const int rows = std::max({maxBuses, maxReturns, static_cast<int>(tracks.size()),
+                                   sendView ? 1 : 1 + std::popcount(usedHardwareOutputs())});
+        return 64 + rows * 52;
+    }
     int outputFor(int track) const {
         const auto& d = controller.document();
         return track >= 0 && track < d.trackCount() ? d.tracks[static_cast<std::size_t>(track)].settings.output : -1;
     }
     juce::Rectangle<int> busBounds(int bus) const { return {getWidth() / 2 - 80, 44 + bus * 52, 160, 34}; }
     juce::Rectangle<int> masterBounds() const { return {getWidth() - 184, 44, 160, 34}; }
+    std::uint64_t usedHardwareOutputs() const noexcept {
+        std::uint64_t used{};
+        for (const auto& track : controller.document().tracks)
+            if (isHardwareTrackOutput(track.settings.output)) used |= std::uint64_t{1} << -track.settings.output;
+        return used;
+    }
+    juce::Rectangle<int> hardwareBounds(int pair, std::uint64_t used) const {
+        const auto before = (std::uint64_t{1} << pair) - 1;
+        return masterBounds().translated(0, 52 * (1 + std::popcount(used & before)));
+    }
     void resized() override {
         for (std::size_t t = 0; t < tracks.size(); ++t) tracks[t]->setBounds(24, 44 + static_cast<int>(t) * 52, 160, 34);
     }
@@ -127,6 +144,7 @@ public:
             }
             g.setColour(ui::colours::accent.withAlpha(.7f)); g.strokePath(path, juce::PathStrokeType(2));
         };
+        const auto hardware = usedHardwareOutputs();
         for (std::size_t t = 0; t < tracks.size(); ++t) {
             if (sendView) {
                 for (int r = 0; r < maxReturns; ++r) if (sendFor(static_cast<int>(t), r) > 0)
@@ -134,7 +152,9 @@ public:
                 continue;
             }
             const int output = outputFor(static_cast<int>(t));
-            connect(tracks[t]->getBounds(), output < 0 ? masterBounds() : busBounds(output), output < 0);
+            const auto destination = isHardwareTrackOutput(output) ? hardwareBounds(-output, hardware)
+                : output < 0 ? masterBounds() : busBounds(output);
+            connect(tracks[t]->getBounds(), destination, output < 0);
         }
         const auto node = [&](juce::Rectangle<int> bounds, const juce::String& title) {
             g.setColour(ui::colours::raised); g.fillRoundedRectangle(bounds.toFloat(), 5);
@@ -146,6 +166,11 @@ public:
         }
         if (!sendView) for (int b = 0; b < maxBuses; ++b) if (d.buses[static_cast<std::size_t>(b)].used) {
             connect(busBounds(b), masterBounds()); node(busBounds(b), d.buses[static_cast<std::size_t>(b)].name);
+        }
+        if (!sendView) for (int pair = 2; pair < physicalOutputLimit - 1; pair += 2) {
+            if ((hardware & (std::uint64_t{1} << pair)) == 0) continue;
+            const bool available = hardwareCallbackChannel(activeHardwareOutputs, pair) >= 0;
+            node(hardwareBounds(pair, hardware), hardwareOutputName(pair) + (available ? "" : " (unavailable)"));
         }
         node(masterBounds(), "Master");
     }
@@ -190,6 +215,12 @@ private:
             menu.addItem(1, "Master", true, outputFor(track) == -1);
             for (int b = 0; b < maxBuses; ++b) if (d.buses[static_cast<std::size_t>(b)].used)
                 menu.addItem(b + 2, d.buses[static_cast<std::size_t>(b)].name, true, outputFor(track) == b);
+            for (int pair = 2; pair < physicalOutputLimit - 1; pair += 2) {
+                const bool available = hardwareCallbackChannel(activeHardwareOutputs, pair) >= 0;
+                const bool selected = outputFor(track) == -pair;
+                if (available || selected) menu.addItem(trackOutputMenuId(-pair),
+                    hardwareOutputName(pair) + (available ? "" : " (unavailable)"), available, selected);
+            }
         }
         juce::Component::SafePointer<OutputRoutingView> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(tracks[static_cast<std::size_t>(track)].get()),
@@ -200,11 +231,12 @@ private:
                     if (action < 4) safe->chooseSend(request, r, std::array<double, 4>{0,.25,.5,1}[static_cast<std::size_t>(action)]);
                     else if (action < 6) safe->chooseSendMode(request, r, action == 4);
                     else if (action == 6) safe->editSendLevel(request, r);
-                } else if (result != 999) safe->choose(request, result - 2);
+                } else if (result != 999) safe->choose(request, trackOutputFromMenuId(result));
             });
     }
     ProjectController& controller;
     std::vector<std::unique_ptr<juce::TextButton>> tracks;
     bool sendView{};
+    std::uint64_t activeHardwareOutputs{};
 };
 } // namespace alien

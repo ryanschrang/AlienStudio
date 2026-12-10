@@ -16,7 +16,7 @@ struct CueOutputControls {
 
 // JUCE packs active device channels into consecutive callback buffers. The first
 // two buffers belong to Main, even when some lower physical channels are disabled.
-inline int cueCallbackChannel(std::uint64_t activeChannels, int physicalFirst) noexcept {
+inline int hardwareCallbackChannel(std::uint64_t activeChannels, int physicalFirst) noexcept {
     if (physicalFirst < 2 || physicalFirst >= physicalOutputLimit - 1 || physicalFirst % 2 != 0) return -1;
     const auto pair = std::uint64_t{3} << physicalFirst;
     if ((activeChannels & pair) != pair) return -1;

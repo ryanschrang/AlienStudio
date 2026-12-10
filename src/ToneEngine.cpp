@@ -232,11 +232,25 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const bool transportStopped = previouslyPlaying && !playNow;
     wasPlaying = playNow; wasMode = modeNow;
     synth.setPatch(liveSound.applied(alien::presets[static_cast<std::size_t>(juce::jlimit(0, alien::presetCount - 1, preset.load()))]));
-    // Where each track goes this block (a missing bus means the master), and who solo leaves audible.
+    // Offline renders have no device mask and include direct tracks in the stereo mix.
+    const auto activeOutputs = cueOutput.activeChannels.load(std::memory_order_relaxed);
+    constexpr int noDirectOutput = -1, unavailableDirectOutput = -2;
+    std::array<int, sessionTracks> directOutputs{};
+    std::uint64_t directChannels{};
     soloState = {};
     for (std::size_t t = 0; t < blockTracks; ++t) {
         const int output = tracks[t].output.load();
         trackOutputs[t] = output >= 0 && output < alien::maxBuses && buses[static_cast<std::size_t>(output)].active.load() ? output : -1;
+        directOutputs[t] = noDirectOutput;
+        if (activeOutputs != 0 && alien::isHardwareTrackOutput(output)) {
+            const int channel = alien::hardwareCallbackChannel(activeOutputs, -output);
+            if (channel >= 0 && channel + 1 < channels && outputs[channel] && outputs[channel + 1]) {
+                directOutputs[t] = channel;
+                directChannels |= std::uint64_t{3} << channel;
+            } else {
+                directOutputs[t] = unavailableDirectOutput;
+            }
+        }
         soloState.addTrack(trackOutputs[t], tracks[t].solo.load());
     }
     // Which returns exist this block. A missing one takes no send and is not mixed.
@@ -713,7 +727,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             if (const int bus = trackOutputs[t]; bus >= 0) {
                 plugins->buses[static_cast<std::size_t>(bus)].addSample(0, i, l);
                 plugins->buses[static_cast<std::size_t>(bus)].addSample(1, i, r);
-            } else { left += l; right += r; }
+            } else if (const int direct = directOutputs[t]; direct >= 0) {
+                if (std::isfinite(l)) outputs[direct][i + outputOffset] += l;
+                if (std::isfinite(r)) outputs[direct + 1][i + outputOffset] += r;
+            } else if (direct == noDirectOutput) {
+                left += l; right += r;
+            }
             if (!sending[t]) continue;
             for (std::size_t k = 0; k < static_cast<std::size_t>(alien::maxReturns); ++k) {
                 const float gate = sendPre[t][k] && (settings.mute || (anySolo && !settings.solo)) ? 0.0f : 1.0f;
@@ -750,7 +769,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const bool hearReference = referenceListening.load(std::memory_order_relaxed);
     const int cueTarget = cueOutput.target.load(std::memory_order_relaxed);
     const bool cueOnMain = cueTarget == alien::cueOnMain;
-    const int cueChannel = alien::cueCallbackChannel(cueOutput.activeChannels.load(std::memory_order_relaxed), cueTarget);
+    const int cueChannel = alien::hardwareCallbackChannel(activeOutputs, cueTarget);
     const bool cueAvailable = cueChannel >= 0 && cueChannel + 1 < channels
         && outputs[cueChannel] != nullptr && outputs[cueChannel + 1] != nullptr;
     for (int i = 0; i < samples; ++i) {
@@ -791,9 +810,18 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         }
         if (cueAvailable) {
             const float cueLeft = extraLeft + clickSample, cueRight = extraRight + clickSample;
-            if (std::isfinite(cueLeft)) outputs[cueChannel][i + outputOffset] += alien::softLimit(cueLeft);
-            if (std::isfinite(cueRight)) outputs[cueChannel + 1][i + outputOffset] += alien::softLimit(cueRight);
+            const bool shared = (directChannels & (std::uint64_t{1} << cueChannel)) != 0;
+            if (std::isfinite(cueLeft)) outputs[cueChannel][i + outputOffset] += shared ? cueLeft : alien::softLimit(cueLeft);
+            if (std::isfinite(cueRight)) outputs[cueChannel + 1][i + outputOffset] += shared ? cueRight : alien::softLimit(cueRight);
         }
+    }
+    // Limit each direct output once, after all tracks and any shared Cue have been summed.
+    while (directChannels != 0) {
+        const int channel = std::countr_zero(directChannels);
+        directChannels &= directChannels - 1;
+        auto* output = outputs[channel] + outputOffset;
+        for (int i = 0; i < samples; ++i)
+            output[i] = std::isfinite(output[i]) ? alien::softLimit(output[i]) : 0.0f;
     }
     masterControls.peak.store(masterPeak, std::memory_order_relaxed);
     if (playNow) transportBeat += samples * bpm.load() / (sampleRate * 60.0);

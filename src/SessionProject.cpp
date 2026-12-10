@@ -373,7 +373,10 @@ juce::var trackReferencesToVar(const SessionProjectData& p) {
     const auto target = [&](TrackRole role, int slot) { return trackIdText(p.trackRegistry.idFor({role, static_cast<std::uint64_t>(slot + 1)})); };
     const auto master = target(TrackRole::master, 0);
     juce::Array<juce::var> outputs, rackOutputs;
-    for (const auto& track : p.trackSettings) outputs.add(track.output < 0 ? master : target(TrackRole::bus, track.output));
+    for (const auto& track : p.trackSettings) {
+        if (isHardwareTrackOutput(track.output)) outputs.add("hardware:" + juce::String(-track.output + 1));
+        else outputs.add(track.output < 0 ? master : target(TrackRole::bus, track.output));
+    }
     for (int c = 0; c < p.channelRack.channelCount; ++c) {
         const int output = p.channelRack.channels[static_cast<std::size_t>(c)].output;
         rackOutputs.add(output < 0 ? master : target(TrackRole::session, output));
@@ -1369,6 +1372,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             const auto output = object->getProperty("output");
             if ((formatVersion >= 19 && !output.isInt()) || (!output.isVoid() && !output.isInt())) { error = "Invalid track output."; return false; }
             if (output.isInt()) track.output = static_cast<int>(output);
+            if (formatVersion < 76 && isHardwareTrackOutput(track.output)) {
+                error = "Direct hardware track outputs require format 76.";
+                return false;
+            }
             if (formatVersion >= 62 && object->hasProperty("midiOut")) {
                 const auto midiValue = object->getProperty("midiOut");
                 const auto* midi = midiValue.getDynamicObject();

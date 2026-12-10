@@ -603,8 +603,43 @@ static void mixerCommandHistory() {
     std::cout << "PASS: Mixer command history, long/separate/no-op gestures, busy rejection, stable identity and Session synchronization\n";
 }
 
+static void directOutputMenuAndProject() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    engine->cueOutput.activeChannels.store(0b1111);
+    alien::TrackMixerPanel panel(controller, engine->tracks, engine->returns, engine->masterControls,
+                                engine->buses, nullptr, &engine->cueOutput);
+    constexpr int destination = -2;
+    const int menuId = alien::trackOutputMenuId(destination);
+    auto& menu = panel.trackStrip(0)->outputBox();
+    require(menu.indexOfItemId(menuId) >= 0, "the Mixer lists active hardware pairs");
+    menu.setSelectedId(menuId, juce::sendNotificationSync);
+    require(controller.document().tracks[0].settings.output == destination && engine->tracks[0].output.load() == destination,
+        "selecting a pair updates both the project and engine through the routing command");
+    require(controller.undo() && engine->tracks[0].output.load() == -1
+        && controller.redo() && engine->tracks[0].output.load() == destination, "direct output supports undo and redo");
+    require(!panel.chooseOutput(0, -3) && engine->tracks[0].output.load() == destination, "non-pair destinations are refused");
+    engine->cueOutput.activeChannels.store(0b0011);
+    panel.tick();
+    require(menu.getText().contains("unavailable") && engine->tracks[0].output.load() == destination,
+        "unplugging the pair keeps the saved destination visible");
+
+    alien::SessionProjectData project;
+    project.trackSettings[0].output = destination;
+    auto json = alien::serializeSessionProject(project);
+    alien::SessionProjectData back;
+    juce::String error;
+    require(alien::parseSessionProject(json, back, error) && back.trackSettings[0].output == destination,
+        "direct output round-trips through the project format");
+    auto older = juce::JSON::parse(json);
+    older.getDynamicObject()->setProperty("version", 75);
+    require(!alien::parseSessionProject(juce::JSON::toString(older), back, error) && error.contains("format 76"),
+        "older formats cannot claim to contain hardware output routes");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
+    directOutputMenuAndProject();
     mixerCommandHistory();
     freezeWorkflow();
     freezeAudioAndSuspension();
