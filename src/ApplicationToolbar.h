@@ -1,7 +1,10 @@
 #pragma once
+#include "CommandPaletteSearch.h"
 #include "StudioWidgets.h"
 #include <array>
 #include <functional>
+#include <set>
+#include <vector>
 #include <utility>
 
 namespace alien {
@@ -19,6 +22,7 @@ public:
         detachView, dockView, dockAllViews, saveWindowLayout, resetWindowLayout, keepVersionHistory,
         separateAudioStems,
         newEmptyProject, saveTemplate, saveDefaultTemplate, clearDefaultTemplate, clearRecentProjects,
+        commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
         viewBase = 2000, viewCount = 9,
@@ -89,7 +93,7 @@ public:
             case audioSettings:case recordingOptions:case recoverTakes:case songMode:return idle;
             case record:return !s.busy||s.recording;
             case devices:case keyboard:case playStop:case metronome:case midiSettings:
-            case plugins:case sampleBrowser:case presetBrowser:case pluginBrowser:case shortcuts:case about:case quit:
+            case plugins:case sampleBrowser:case presetBrowser:case pluginBrowser:case shortcuts:case about:case quit:case commandPalette:
             case keepVersionHistory:return true;
             case detachView:return !s.deviceView&&s.view>=0&&s.view<viewCount;
             case dockView:return !s.deviceView&&s.viewDetached;
@@ -97,7 +101,26 @@ public:
             default:return false;
         }
     }
-    juce::PopupMenu getMenuForIndex(int index,const juce::String&) override {
+    juce::PopupMenu getMenuForIndex(int index,const juce::String&) override {return buildMenu(index);}
+    // PARITY-23: every menu action a person can run with no arguments, for the command palette. Built from the
+    // live menus so labels (Undo ...), shortcuts and enabled state always match what the menus show.
+    std::vector<palette::Entry> paletteEntries() const {
+        std::vector<palette::Entry> out;std::set<int> seen;
+        const auto names=const_cast<ApplicationToolbar*>(this)->getMenuBarNames();
+        std::function<void(const juce::PopupMenu&,const juce::String&)> walk=[&](const juce::PopupMenu& menu,const juce::String& group){
+            juce::PopupMenu::MenuItemIterator it(menu,false);
+            while(it.next()){
+                const auto& item=it.getItem();
+                if(item.isSeparator||item.isSectionHeader)continue;
+                if(auto* sub=item.subMenu.get()){walk(*sub,group+" > "+item.text);continue;}
+                if(item.itemID==0||item.text.isEmpty()||!seen.insert(item.itemID).second)continue;
+                out.push_back({item.itemID,item.text,group,item.shortcutKeyDescription,item.isEnabled});
+            }
+        };
+        for(int i=0;i<names.size();++i)walk(buildMenu(i),names[i]);
+        return out;
+    }
+    juce::PopupMenu buildMenu(int index) const {
         const auto s=currentState();juce::PopupMenu menu;
         auto item=[&](int id,juce::String text,juce::String shortcut={},bool ticked=false){
             juce::PopupMenu::Item entry(text);entry.itemID=id;entry.isEnabled=enabled(id,s);
@@ -181,7 +204,7 @@ public:
                 item(audioSettings,"Audio settings...","Ctrl+,");item(midiSettings,"MIDI input / controller settings...");
                 item(recordingOptions,"Recording options...");item(plugins,"Plugin instruments & FX...");
                 menu.addSeparator();item(recoverTakes,"Recover recorded takes...");break;
-            case 5:item(shortcuts,"Keyboard shortcuts...");item(about,"About Alien Studio...");break;
+            case 5:item(shortcuts,"Keyboard shortcuts...");item(commandPalette,"Command palette...","Ctrl+K");item(about,"About Alien Studio...");break;
             default:break;
         }
         return menu;

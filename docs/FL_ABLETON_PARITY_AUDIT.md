@@ -47,7 +47,7 @@ Contributors can start these **immediately in parallel** with no `sessionProject
 | `PARITY-03` (FLAC/AIFF/OGG) | JUCE basic formats already support these codecs | `src/AudioClipImport.h`, `src/SamplePreviewRender.h`, `src/AudioRelink.h` | **Open** |
 | `PARITY-04` (Part 1: Zoom + Snap) | Pure editor viewport & quantization UI; zero format change | `src/PianoRollEditor.h` | **Open** |
 | `PARITY-22` | MIDI note/clip model & importer exist; writer module is self-contained | New `src/MidiClipExport.h`, export action UI | **Open** |
-| `PARITY-23` | `CommandEngine` already exposes 203 labeled commands | New palette/hint UI, `src/MainComponent.h`, `src/ApplicationToolbar.h` | **Open** |
+| `PARITY-23` | `CommandEngine` already exposes 203 labeled commands | New palette/hint UI, `src/MainComponent.h`, `src/ApplicationToolbar.h` | **Done (PR pending)** |
 | `PARITY-12` | Local sidecar catalog/tag/multi-folder scanner | `src/SampleBrowser.h` + local browser index | **Open** |
 | `PARITY-35` | Connects existing ONNX stem output (`src/StemFileExport.h`) into timeline tracks | `src/StemFileExport.h`, `src/TimelineView.h` | **Open** |
 
@@ -83,7 +83,7 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-20` | Tier 3 | Multi-Output Instrument Plugin Routing (Separate Mixer Channels) | Plugins & Mixing | High | High | Yes | Open |
 | `PARITY-21` | Tier 3 | Bidirectional Control Surfaces (MCU/HUI/Push/FLkey) & Curve/Relative Learn | Hardware & Control | High | High | Yes | Partial (`P0-03` #707) |
 | `PARITY-22` | Tier 4 | Standard MIDI File Export (`.mid`) | Export & Interchange | Medium | Low | None | Open |
-| `PARITY-23` | Tier 4 | Persistent Contextual Hint Bar & Global Command Palette (`Ctrl+K`) | Workspace UX & Discovery | Medium | Low | None | Open |
+| `PARITY-23` | Tier 4 | Persistent Contextual Hint Bar & Global Command Palette (`Ctrl+K`) | Workspace UX & Discovery | Medium | Low | None | Done (PR pending) |
 | `PARITY-24` | Tier 4 | Expanded Tempo Range (20–999 BPM, Fractional), Ramps, Tap Tempo & Nudge | Transport & Tempo | Medium | Low–Medium | Yes (ramps) | Open |
 | `PARITY-25` | Tier 4 | Per-Slot Host Dry/Wet Mix Knob & Dynamic FX Slot Limit (`>8` Slots) | Mixing & Racks | Medium | Low–Medium | Yes | Open |
 | `PARITY-26` | Tier 4 | Console Channel-Strip Utilities (Polarity Invert, Split Stereo Pan, Delay) | Mixing & Routing | Medium | Low–Medium | Yes | Open |
@@ -306,12 +306,13 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 - **Suggested Tests & Acceptance:** Export -> re-import round-trip tests through `MidiClipImport` preserving exact ticks, tempos, and track counts across single-clip and multi-track Songs.
 
 ### `PARITY-23` — Persistent Contextual Hint / Info Bar & Global Command Palette (`Ctrl+K`)
-- **Area:** Workspace UX & Discovery | **Priority:** Medium | **Effort:** Low | **Format Bump:** None | **Status:** Open
+- **Area:** Workspace UX & Discovery | **Priority:** Medium | **Effort:** Low | **Format Bump:** None | **Status:** Done (PR pending on `parity-23-command-palette`)
 - **Confidence:** `Inferred` (absence verified in `src/MainComponent.h`, `src/ApplicationToolbar.h`; `203` named/labeled commands already live in `src/CommandEngine.h:414-425`)
 - **What it does:** Adds an FL/Ableton-style bottom **Hint / Info Bar** showing hovered control names, shortcuts, and current knob values, plus a fuzzy-searchable **Global Command Palette (`Ctrl+K`)** indexing all `203+` `CommandEngine` actions, plugins, presets, and recent actions.
 - **Trigger / Inputs / Expected Output:** Mouse hovers over any toolbar button, fader, or timeline icon (shows concise description + shortcut in Hint Bar), OR user presses `Ctrl+K`, types `"normalize"` or `"reverb"`, and hits `Enter`. Expected output: action executes via `CommandEngine` immediately without hunting through menus.
 - **Current Code Touchpoints:** `src/CommandEngine.h:414-425`, `src/MainComponent.h`, `src/ApplicationToolbar.h`, `src/StudioTheme.h`.
 - **Suggested Tests & Acceptance:** Fuzzy search ranking tests over command labels, keyboard navigation/focus restoration tests (making sure typing into the palette doesn't trigger the typing piano), and UI smoke checks.
+- **Delivered scope:** the palette indexes the menu actions that take no arguments (File, Edit, View, Transport, Options, Help), not the argument-taking `CommandEngine` edits.
 
 ### `PARITY-24` — Expanded Tempo Range (20–999 BPM, Fractional), Gradual Tempo Ramps & Tap Tempo / Live Nudge
 - **Area:** Transport & Tempo | **Priority:** Medium | **Effort:** Low–Medium | **Format Bump:** Yes (ramps / wider BPM) | **Status:** Open

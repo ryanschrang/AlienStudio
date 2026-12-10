@@ -20,6 +20,8 @@
 #include "AutomationWriter.h"
 #include "TopBar.h"
 #include "ApplicationToolbar.h"
+#include "CommandPalette.h"
+#include "HintBar.h"
 #include "DetachableView.h"
 #include "ViewModes.h"
 #include "ShellPanels.h"
@@ -65,6 +67,7 @@ public:
         addAndMakeVisible(topBar);
         addAndMakeVisible(applicationToolbar);
         addAndMakeVisible(statusBar);
+        addAndMakeVisible(hintBar);
         addChildComponent(keyboardDock);
         wireTopBar();
         wireApplicationToolbar();
@@ -291,6 +294,15 @@ public:
 
         typingInput.octaveChanged = [this] { updateOctave(); };
         updateOctave();
+        // PARITY-23: the command palette sits on top of every child; the hint bar follows the mouse over them all.
+        addChildComponent(palette);
+        palette.onChoose = [this](int id) { applicationToolbar.menuItemSelected(id, 0); };
+        palette.onDismiss = [this] {
+            releaseNotes();
+            if (paletteReturnFocus != nullptr && paletteReturnFocus->isShowing()) paletteReturnFocus->grabKeyboardFocus();
+            paletteReturnFocus = nullptr;
+        };
+        hintTracker = std::make_unique<alien::HintTracker>(hintBar, *this);
         keyboardState.addListener(this);
         // The devices and channels chosen last time, or the default stereo output when there are none to restore.
         const auto savedAudio = alien::loadAudioDeviceSettings(alien::audioDeviceSettingsFile());
@@ -332,11 +344,13 @@ public:
         applicationToolbar.setBounds(area.removeFromTop(alien::ApplicationToolbar::height));
         topBar.setBounds(area.removeFromTop(alien::TopBar::height));
         statusBar.setBounds(area.removeFromBottom(alien::StatusBar::height));
+        hintBar.setBounds(area.removeFromBottom(alien::HintBar::height));
         keyboardDock.setVisible(keyboardVisible);
         keyboardDock.setBounds(keyboardVisible ? area.removeFromBottom(getHeight() < 760 ? alien::KeyboardDock::compactHeight
                                                                                        : alien::KeyboardDock::fullHeight)
                                                : juce::Rectangle<int>{});
         workspace.setBounds(area);
+        palette.setBounds(getLocalBounds());
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(alien::ui::colours::window); }
@@ -433,6 +447,13 @@ public:
         if (restoreMainWindow) restoreMainWindow(state.mainWindow);
         restoreWindowLayout(state);
         saveWindowLayout();
+    }
+
+    // PARITY-23: lists the menu actions as they are right now (labels, shortcuts, enabled state) and opens the palette.
+    void openCommandPalette() {
+        if (!palette.isOpen()) paletteReturnFocus = juce::Component::getCurrentlyFocusedComponent();
+        palette.setEntries(applicationToolbar.paletteEntries());
+        palette.open();
     }
 
     void releaseNotes() {
@@ -580,9 +601,10 @@ private:
                         "F10: open application menus (arrows to navigate, Escape to close)\n"
                         "Ctrl+,: audio device settings\nCtrl+N / O / S: new, open, save\n"
                         "Ctrl+Shift+S: save as\nCtrl+Z: undo\nCtrl+Shift+Z / Ctrl+Y: redo\n"
-                        "Shift+Tab: switch editor / devices\nZ / X: typing-piano octave\n"
+                        "Ctrl+K: command palette\nShift+Tab: switch editor / devices\nZ / X: typing-piano octave\n"
                         "Song: Ctrl+Shift+Up / Down jumps between chord starts\n\n"
                         "Editors keep their own shortcuts. Text fields keep normal text editing.","OK",this);break;
+                case Menu::commandPalette:openCommandPalette();break;
                 case Menu::about:
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
                         "Alien Studio 0.1.0\nAn original, free and open-source digital audio workstation.\n\n"
@@ -1501,6 +1523,13 @@ private:
     bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
         if (key.getKeyCode()==juce::KeyPress::escapeKey && controller.cancelWarpPreparation()) return true;
         const auto mods = key.getModifiers();
+        // PARITY-23: Ctrl+K toggles the palette before any other shortcut; while it is open nothing else acts.
+        if (mods.isCommandDown() && !mods.isAltDown() && !mods.isShiftDown()
+            && juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(key.getKeyCode())) == 'K') {
+            if (palette.isOpen()) palette.close(); else { releaseNotes(); openCommandPalette(); }
+            return true;
+        }
+        if (palette.isOpen()) return false;
         if(key.getKeyCode()==juce::KeyPress::F10Key&&!mods.isAnyModifierKeyDown()) {
             releaseNotes();applicationToolbar.openMenus();return true;
         }
@@ -3193,6 +3222,7 @@ private:
     alien::TopBar topBar;
     alien::ApplicationToolbar applicationToolbar;
     alien::StatusBar statusBar;
+    alien::HintBar hintBar;
     alien::KeyboardDock keyboardDock{keyboardState};
     alien::StepSequencerView stepsView{controller};
     alien::PianoRollEditor pianoRoll;
@@ -3206,6 +3236,9 @@ private:
     alien::CompactWorkspace workspace{tabs, devicesView};
     TypingPianoRouter typingInput{*this, keyboardState};
     juce::Component::SafePointer<juce::Component> keySource;
+    alien::CommandPalette palette;                       // PARITY-23: added as a child last (constructor) so it is on top
+    juce::Component::SafePointer<juce::Component> paletteReturnFocus;   // where keyboard focus goes back to
+    std::unique_ptr<alien::HintTracker> hintTracker;     // destroyed before hintBar
     bool loadingClip{}, suppressPianoRollCommit{}, wasDirty{};
     // What the piano roll edits: the selected Session clip, or a Channel Rack channel in the rack's selected pattern.
     // What the piano roll edits: the selected Session clip (the default), a Channel Rack channel,
