@@ -26,8 +26,9 @@ namespace rack_cmd = alien::command;
 
 namespace {
 std::atomic<std::int64_t> liveBytes{0}, peakBytes{0};
-// T1-04 D7: a throwing allocation of exactly this many bytes fails, as if memory had run out (0: none).
-std::atomic<std::size_t> failSize{0};
+// D7/D8: simulate allocation failure while the controller prepares engine slots on this thread.
+// Project loading runs on a worker that can request the same allocation size for unrelated data.
+thread_local std::size_t failSize{};
 
 void track(std::int64_t delta) noexcept {
     const auto now = liveBytes.fetch_add(delta, std::memory_order_relaxed) + delta;
@@ -55,7 +56,7 @@ void release(void* pointer) noexcept {
     std::free(reinterpret_cast<void*>(words[-1]));
 }
 void* allocateOrThrow(std::size_t size, std::size_t alignment) {
-    if (size != 0 && size == failSize.load(std::memory_order_relaxed)) throw std::bad_alloc();
+    if (size != 0 && size == failSize) throw std::bad_alloc();
     if (auto* p = allocate(size, alignment)) return p;
     throw std::bad_alloc();
 }
@@ -571,9 +572,9 @@ static void resourceRefusalTests() {
     {
         auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
         require(engine->preparedTracks() == 4, "a new engine prepares the default four tracks");
-        failSize.store(slotMemory);
+        failSize = slotMemory;
         const bool grew = engine->setActiveTracks(8);
-        failSize.store(0);
+        failSize = 0;
         require(!grew && engine->preparedTracks() == 4 && engine->activeTracks.load() == 4 && engine->reservedNoteSlots() == 4,
                 "a slot that cannot be prepared is not counted, and the published count stays at the slots that exist");
         std::array<float, 512> left{}, right{};
@@ -603,9 +604,9 @@ static void resourceRefusalTests() {
     require(engine->pianoRollLaunches.reservedCount() == 4, "stopping playback for an open creates no launch mailbox for unused slots");
     const auto before = c->document().tracks.front().id;
 
-    failSize.store(slotMemory);
-    c->openProject(eight); waitIdle(*c);
-    failSize.store(0);
+    failSize = slotMemory;
+    c->openProject(eight); waitIdle(*c, "opening a project under a track-slot allocation failure");
+    failSize = 0;
     require(said.startsWith("Open failed: not enough memory for 8 tracks") && why.contains("could prepare 4 tracks"),
             "an open whose tracks cannot be prepared says why");
     require(c->document().trackCount() == 4 && c->document().tracks.front().id == before && engine->activeTracks.load() == 4,
@@ -614,9 +615,9 @@ static void resourceRefusalTests() {
     c->openProject(eight); waitIdle(*c); settle(*engine, *c);
     require(c->document().trackCount() == 8 && engine->preparedTracks() == 8, "with memory available, the same open succeeds");
 
-    failSize.store(slotMemory);
+    failSize = slotMemory;
     const bool added = c->addTrack();
-    failSize.store(0);
+    failSize = 0;
     require(!added && c->document().trackCount() == 8 && said.startsWith("Could not add a track: not enough memory for 9 tracks"),
             "adding a track whose slot cannot be prepared is refused with a reason");
     require(c->addTrack() && c->document().trackCount() == 9 && engine->preparedTracks() == 9, "and succeeds once memory is available");
@@ -677,9 +678,9 @@ static void rackQueueTests() {
     c->onProjectStatus = [&](const juce::String& text, const juce::String& tip) { said = text; why = tip; };
     const auto before = c->document().tracks.front().id;
 
-    failSize.store(chunk);
+    failSize = chunk;
     c->openProject(big); waitIdle(*c);
-    failSize.store(0);
+    failSize = 0;
     require(said.startsWith("Open failed: not enough memory for 10 Channel Rack channels") && why.contains("could prepare " + juce::String(defaultChannels)),
             "an open whose rack channels cannot be prepared says why");
     require(c->document().channelRack.channelCount == defaultChannels && c->document().tracks.front().id == before,
@@ -689,10 +690,10 @@ static void rackQueueTests() {
     require(c->document().channelRack.channelCount == 10 && engine->preparedRackChannels() == 10, "with memory available, the same open succeeds");
 
     said.clear();
-    failSize.store(chunk);
+    failSize = chunk;
     const bool added = rack_cmd::CommandEngine(*c).batch({rack_cmd::AddRackChannel{},
             rack_cmd::RenameRackChannel{(*c).channelRack().channelCount, "x"}}, "Add").changed;
-    failSize.store(0);
+    failSize = 0;
     require(added && c->document().channelRack.channelCount == 11 && engine->preparedRackChannels() == 10
                 && said.startsWith("Not enough memory for 11 Channel Rack channels"),
             "a rack edit whose channel cannot be reserved still happens, and says so");
