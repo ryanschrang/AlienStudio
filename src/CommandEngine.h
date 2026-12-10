@@ -315,7 +315,11 @@ struct ForgetSongTake { std::uint32_t take{}; };
 // Warp markers pin an audio clip's source seconds to ticks of its content (counted like Region::offset).
 // SetSongClipWarp sets the whole list: none turns warp off, two or more turn it on. The first and last markers
 // bound the warped audio, so Add puts one between them and Move and Remove leave those two alone.
-struct SetSongClipWarp { std::uint32_t clip{}; std::vector<timeline::WarpMarker> markers; };
+struct SetSongClipWarp {
+    std::uint32_t clip{};
+    std::vector<timeline::WarpMarker> markers;
+    std::optional<timeline::WarpMode> mode{};
+};
 struct AddSongWarpMarker { std::uint32_t clip{}; std::int64_t tick{}; };
 struct MoveSongWarpMarker { std::uint32_t clip{}; int marker{}; std::int64_t tick{}; };
 struct RemoveSongWarpMarker { std::uint32_t clip{}; int marker{}; };

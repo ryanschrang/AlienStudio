@@ -129,7 +129,8 @@ inline std::vector<timeline::WarpMarker> detectWarpTransients(const SessionAudio
 inline bool prepareArrangementWarps(ArrangementPlayback& song, const std::atomic<bool>& cancel, juce::String& error, std::int64_t from=0, std::int64_t to=timeline::maxLength) try {
     if(cancel.load()){error="Warp preparation cancelled.";return false;}
     for (auto& r : song.timeline.regions) {
-        if (r.warp.empty()) continue;
+        // Live Re-Pitch reads its source in the callback, including during export.
+        if (!r.needsWarpCache()) continue;
         std::int64_t tail=0;
         for(const auto& next:song.timeline.regions)if(next.row==r.row && next.start==r.end())tail=std::max(tail,next.crossfade);
         if (r.muted || r.start>=to || r.end()+tail<=from) {r.warp.clear();r.muted=true;continue;}

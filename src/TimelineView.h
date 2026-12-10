@@ -1165,7 +1165,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620 };
@@ -1937,11 +1937,15 @@ private:
                     menu.addItem(cmdQuickGranularSource, "Quick granular sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickResynthesisSource, "Quick resynthesis of source to Channel Rack", canSample && source.audio != nullptr);
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
+                    juce::PopupMenu warpMode;
+                    warpMode.addItem(cmdCachedWarp, "Pitch-preserving", !r->needsWarpCache(), r->needsWarpCache());
+                    warpMode.addItem(cmdLiveRepitch, "Live Re-Pitch", source.audio != nullptr && !source.audio->streamed(), r->liveWarp());
+                    menu.addSubMenu("Warp mode", warpMode);
                     menu.addItem(cmdAddWarp,"Add warp marker here",!r->warp.empty());
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
                     menu.addItem(cmdDetectTransients,"Detect transients as warp markers",!r->warp.empty());
                     menu.addItem(cmdDisableWarp,"Disable warp",!r->warp.empty());
-                    menu.addItem(cmdRebuildWarp,"Rebuild warped audio",!r->warp.empty());
+                    menu.addItem(cmdRebuildWarp,"Rebuild warped audio",r->needsWarpCache());
                     menu.addItem(cmdFade, "Fade in and out"); menu.addItem(cmdCrossfade, "Crossfade", canCrossfadeSelection());
                     menu.addItem(cmdRemoveFades, "Remove fades", selectionHasFades());
                     // One submenu per fade: its shape (the first selected clip's is ticked).
@@ -2010,6 +2014,14 @@ private:
                     break;
                 }
                 case cmdWarp: enableWarp(region); break;
+                case cmdCachedWarp:
+                case cmdLiveRepitch:
+                    if (const auto* r = committed().find(region)) {
+                        const auto mode = id == cmdLiveRepitch ? timeline::WarpMode::repitch : timeline::WarpMode::pitchPreserving;
+                        auto markers = r->warp.empty() ? controller.fittedWarp(region) : std::optional{r->warp};
+                        if (markers) clipCommand(command::SetSongClipWarp{region, std::move(*markers), mode}, "Change warp mode");
+                    }
+                    break;
                 case cmdAddWarp: if (const auto* r = committed().find(region)) clipCommand(command::AddSongWarpMarker{region, r->offset + tick - r->start}); break;
                 case cmdRemoveWarp: clipCommand(command::RemoveSongWarpMarker{region, warpIndex}); break;
                 case cmdDisableWarp: clipCommand(command::SetSongClipWarp{region, {}}, "Disable audio warp"); break;
@@ -2668,7 +2680,7 @@ private:
             if (box.getWidth() > 24.0f) {
                 g.setColour(col::text.withAlpha(r.muted ? 0.5f : 0.95f));
                 g.setFont(ui::font(11.0f, true));
-                g.drawText(r.warp.empty()?regionName(r):"Warp: "+regionName(r), box.withTrimmedLeft(6.0f).withTrimmedRight(14.0f).withHeight(15.0f).toNearestInt(), juce::Justification::centredLeft, true);
+                g.drawText(r.warp.empty() ? regionName(r) : (r.liveWarp() ? "Re-Pitch: " : "Warp: ") + regionName(r), box.withTrimmedLeft(6.0f).withTrimmedRight(14.0f).withHeight(15.0f).toNearestInt(), juce::Justification::centredLeft, true);
             }
             if (r.group != 0 && box.getWidth() > 16.0f) {
                 g.setColour(col::text.withAlpha(0.8f));

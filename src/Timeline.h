@@ -21,6 +21,7 @@
 #include "SessionCapacity.h"
 #include "ParameterAutomation.h"
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -258,6 +259,8 @@ enum class FadeEdge { in, out, crossfade };
 
 // Source seconds at musical content ticks. Trims/splits retain this map and
 // advance Region::offset, so markers remain attached to the same source audio.
+enum class WarpMode { pitchPreserving, repitch };
+
 struct WarpMarker {
     std::int64_t tick{};
     double seconds{};
@@ -305,6 +308,10 @@ struct Region {
     std::int64_t offset{};
     double audioOffset{};
     std::vector<WarpMarker> warp; // empty: ordinary, unstretched audio
+    WarpMode warpMode{WarpMode::pitchPreserving};
+    bool liveWarp() const noexcept { return warpMode == WarpMode::repitch && !warp.empty(); }
+    bool needsWarpCache() const noexcept { return !warp.empty() && warpMode == WarpMode::pitchPreserving; }
+    bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || liveWarp(); }
     bool muted{};
     // Non-destructive audio edits. The source file is immutable; playback and export
     // interpret these values when reading it.
@@ -471,7 +478,7 @@ struct Timeline {
         if (takes.size() > maxTakes) return false;
         for (std::size_t i = 0; i < takes.size(); ++i) {
             const auto& r = takes[i];
-            if (!validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes
+            if (!r.validWarpMode() || !validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes
                 || r.start < 0 || r.start > length() || r.length < 1 || r.length > length() - r.start
                 || r.offset < 0 || r.offset > maxLength || !std::isfinite(r.audioOffset) || r.audioOffset < 0
                 || !std::isfinite(r.gain) || r.gain < 0 || r.gain > 64
@@ -512,7 +519,7 @@ struct Timeline {
         std::vector<const Region*> order;
         order.reserve(regions.size());
         for (const auto& r : regions) {
-            if (!validWarp(r.warp) || (!r.warp.empty() && r.isPattern()) || r.id == 0 || r.start < 0 || r.length < 1 || r.end() > length() || r.offset < 0
+            if (!r.validWarpMode() || !validWarp(r.warp) || (!r.warp.empty() && r.isPattern()) || r.id == 0 || r.start < 0 || r.length < 1 || r.end() > length() || r.offset < 0
                 || !std::isfinite(r.audioOffset) || r.audioOffset < 0.0 || !std::isfinite(r.gain) || r.gain < 0.0 || r.gain > 64.0
                 || r.fadeIn < 0 || r.fadeOut < 0 || r.fadeIn > r.length || r.fadeOut > r.length
                 || r.crossfade < 0 || r.crossfade > r.length
@@ -571,7 +578,7 @@ struct Timeline {
         for (std::size_t i = 0; i < regions.size(); ++i) {
             const auto& a = regions[i]; const auto& b = o.regions[i];
             if (a.row != b.row || a.source != b.source || a.clip != b.clip || a.rackClip != b.rackClip || a.start != b.start || a.length != b.length
-                || a.warp != b.warp || a.offset != b.offset || a.audioOffset != b.audioOffset || a.gain != b.gain
+                || a.warp != b.warp || a.warpMode != b.warpMode || a.offset != b.offset || a.audioOffset != b.audioOffset || a.gain != b.gain
                 || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
                 || a.reversed != b.reversed || a.muted != b.muted
                 || a.fadeInCurve != b.fadeInCurve || a.fadeOutCurve != b.fadeOutCurve || a.crossfadeCurve != b.crossfadeCurve) return false;
@@ -848,10 +855,14 @@ struct Timeline {
         }
         return changed && adopt(std::move(next));
     }
-    bool setWarp(std::uint32_t id, std::vector<WarpMarker> markers) {
+    bool setWarp(std::uint32_t id, std::vector<WarpMarker> markers, std::optional<WarpMode> requested = {}) {
         auto* r = find(id);
-        if (!r || r->isPattern() || !validWarp(markers) || r->warp == markers) return false;
-        r->warp = std::move(markers); return true;
+        if (!r || r->isPattern() || !validWarp(markers)) return false;
+        const auto mode = markers.empty() ? WarpMode::pitchPreserving : requested.value_or(r->warpMode);
+        if ((mode != WarpMode::pitchPreserving && mode != WarpMode::repitch) || (r->warp == markers && r->warpMode == mode)) return false;
+        r->warp = std::move(markers);
+        r->warpMode = mode;
+        return true;
     }
     bool addWarpMarker(std::uint32_t id, std::int64_t tick) {
         const auto* r = find(id);

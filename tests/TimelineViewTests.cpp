@@ -2767,6 +2767,7 @@ int main() {
     recordingCommandViewChecks();
     warpRenderChecks();
     warpEditorChecks();
+    liveRepitchEditorChecks();
     freezeMenuChecks();
     placementClipChecks();
     rackPlacementUniqueMenuChecks();

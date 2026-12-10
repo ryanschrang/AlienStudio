@@ -66,7 +66,7 @@ public:
     ArrangementMailbox() : box(std::make_shared<const ArrangementPlayback>()) {}
     static bool validSnapshot(const ArrangementPlayback& value) {
         if (!value.timeline.valid()) return false;
-        for (const auto& r : value.timeline.regions) if (!r.warp.empty()) return false; // prepare worker caches before publication
+        for (const auto& r : value.timeline.regions) if (r.needsWarpCache()) return false; // legacy pitch-preserving warps need their worker caches
         for (std::size_t i=0;i<value.warped.size();++i) {
             const auto& w=value.warped[i];
             if (!w.owner || w.content.audio!=w.owner.get() || !w.owner->valid() || w.id==0

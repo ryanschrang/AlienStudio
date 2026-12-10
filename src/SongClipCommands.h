@@ -36,6 +36,7 @@ struct Edit {
     std::uint32_t take{};           // comp, forget: the recorded take's id (`clips` is empty)
     std::int64_t end{};             // comp: plays the take from `ticks` to `end`
     std::vector<timeline::WarpMarker> warp;   // setWarp: the clip's whole marker list (empty: no warp)
+    std::optional<timeline::WarpMode> warpMode; // unset preserves the clip's current choice
     int index{};                    // moveWarp, removeWarp: which marker; addWarp and moveWarp use `ticks` as its source tick
     int row{}, source{};            // place: a track and scene, or a rack lane row and pattern; `ticks` is the start
     std::int64_t length{};          // place: in ticks; 0 is the clip's natural length
@@ -313,6 +314,10 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (e.kind == Kind::setWarp) {
             if (!e.warp.empty() && (!d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip())) return refuse("Warp markers are for audio clips.");
             if (!validWarp(e.warp)) return refuse("Warp needs 2 to 256 markers, each later in the clip and in the source than the one before.");
+            if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) == WarpMode::repitch) {
+                const auto& audio = d.clip(r.row, r.source).audio;
+                if (!audio || audio->streamed()) return refuse("Live Re-Pitch needs decoded audio.");
+            }
         } else if (r.warp.empty()) {
             return refuse("Turn on warp for that clip first.");
         } else if (e.kind == Kind::addWarp) {
@@ -381,7 +386,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::duplicate: done = next.duplicate(ids); break;
     case Kind::copy: done = next.paste(song.copy(ids), first + e.ticks, e.lanes); break;
     case Kind::comp: case Kind::forget: break;   // handled above
-    case Kind::setWarp: done = next.setWarp(ids[0], e.warp); break;
+    case Kind::setWarp: done = next.setWarp(ids[0], e.warp, e.warpMode); break;
     case Kind::addWarp: done = next.addWarpMarker(ids[0], e.ticks); break;
     case Kind::moveWarp: done = next.moveWarpMarker(ids[0], static_cast<std::size_t>(e.index), e.ticks); break;
     case Kind::removeWarp: done = next.removeWarpMarker(ids[0], static_cast<std::size_t>(e.index)); break;

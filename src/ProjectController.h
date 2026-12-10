@@ -544,6 +544,7 @@ public:
     bool setStepPitch(int step, int pitch);
     bool setStepVelocity(int step, int velocity);
     bool hasWarpedAudio() const;
+    bool hasCachedWarpAudio() const;
     // Warped audio is prepared for one tempo, so nothing may change it while a take is being captured.
     bool tempoLocked() const;
     // Why the project's state, as opposed to the edit's arguments, refuses a tempo or time signature command.
