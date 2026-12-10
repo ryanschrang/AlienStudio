@@ -163,6 +163,7 @@ public:
         addAndMakeVisible(surface);
         addAndMakeVisible(browser);
         addAndMakeVisible(sampleBrowser);
+        sampleBrowser.loadPersistedLibrary();
         browser.onApply = [this](int index) { if (onPresetChanged) onPresetChanged(index); };
     }
 

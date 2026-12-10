@@ -79,7 +79,7 @@ static void sampleBrowserChecks() {
         require(browser.resultCount() == 1 && browser.selectedFile() == wav, "recursive scan selects WAV and excludes other files");
         juce::TextEditor* search = nullptr; juce::Button* preview = nullptr; juce::Button* import = nullptr;
         for (auto* c : browser.getChildren()) {
-            if (auto* editor = dynamic_cast<juce::TextEditor*>(c)) search = editor;
+            if (auto* editor = dynamic_cast<juce::TextEditor*>(c); editor && editor->getName() == "Sample search") search = editor;
             if (auto* button = dynamic_cast<juce::Button*>(c)) {
                 if (button->getButtonText() == "Preview 5s") preview = button;
                 if (button->getButtonText() == "Import to empty Session cell") import = button;
@@ -456,6 +456,48 @@ static void sampleBrowserChecks() {
         }
         for (int i = 0; i < 400 && previews == 0; ++i) pump();
         require(previews == 1, "Preview 5s succeeds on scanned multi-format sample");
+    }
+    {
+        const auto drums = root.getChildFile("LibraryDrums");
+        const auto music = root.getChildFile("LibraryMusic");
+        require(drums.createDirectory().wasOk() && music.createDirectory().wasOk(), "library place folders");
+        alien::SessionAudioClip tone; tone.sampleRate = 8000; tone.channels = 1; tone.frames = 2000; tone.left.assign(tone.frames, .2f); tone.buildWaveform();
+        std::atomic<bool> writing{false}; juce::String writeError;
+        const auto kick = drums.getChildFile("Kick_128bpm_Cmin.wav");
+        const auto pad = music.getChildFile("Pad_100bpm_Fmaj.wav");
+        require(alien::writeClipWav(kick, tone, writing, writeError) && alien::writeClipWav(pad, tone, writing, writeError), "library browser fixtures");
+        alien::SampleBrowser browser; browser.setSize(360, 400); browser.addToDesktop(0); browser.setVisible(true);
+        browser.useLibraryStore(root.getChildFile("browser-library.json"));
+        juce::String error;
+        std::atomic<bool> cancel{false};
+        auto supported = [](const juce::File& file) { return alien::SampleBrowser::supported(file); };
+        auto audio = [](const juce::File& file) { return alien::audio_import::isSupportedFile(file); };
+        require(browser.library().addPlace(drums, error) && browser.library().ingest(0, cancel, supported, audio), "index the drum place");
+        require(browser.library().addPlace(music, error) && browser.library().ingest(1, cancel, supported, audio), "index the music place");
+        require(browser.library().setFavorite(kick, true) && browser.library().setTagsCsv(kick, "dusty"), "star and tag the kick");
+        browser.showLibraryResults();
+        for (int i = 0; i < 20; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        require(browser.resultCount() == 2, "the library lists both places at once");
+        juce::TextEditor* search = nullptr; juce::TextEditor* bpm = nullptr; juce::ComboBox* collection = nullptr; juce::ComboBox* places = nullptr; juce::Button* similar = nullptr;
+        for (auto* child : browser.getChildren()) {
+            require(browser.getLocalBounds().contains(child->getBounds()), "library controls fit the compact browser");
+            if (child->getName() == "Sample search") search = dynamic_cast<juce::TextEditor*>(child);
+            if (child->getName() == "Sample BPM filter") bpm = dynamic_cast<juce::TextEditor*>(child);
+            if (child->getName() == "Sample collection") collection = dynamic_cast<juce::ComboBox*>(child);
+            if (child->getName() == "Sample places") places = dynamic_cast<juce::ComboBox*>(child);
+            if (child->getName() == "Find similar sounds") similar = dynamic_cast<juce::Button*>(child);
+        }
+        require(search && bpm && collection && places && similar && places->getSelectedId() == 2, "places, collection, bpm and similar controls are in the browser");
+        search->setText("dusty", false); search->onTextChange();
+        require(browser.resultCount() == 1 && browser.selectedFile() == kick, "search matches a saved tag across places");
+        search->setText({}, false); search->onTextChange();
+        collection->setSelectedId(2, juce::sendNotificationSync);
+        require(browser.resultCount() == 1 && browser.selectedFile() == kick, "Favorites shows the starred sample");
+        collection->setSelectedId(1, juce::sendNotificationSync);
+        bpm->setText("120-140", false); bpm->onTextChange();
+        require(browser.resultCount() == 1 && browser.selectedFile() == kick, "the bpm filter uses the saved tempo");
+        bpm->setText({}, false); bpm->onTextChange();
+        require(browser.resultCount() == 2, "clearing the bpm filter restores both places");
     }
     require(root.deleteRecursively(), "remove sample fixtures");
 }
