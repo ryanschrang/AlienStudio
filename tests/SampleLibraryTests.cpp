@@ -120,9 +120,13 @@ int main() {
     require(restored.ingest(0, cancel, supported, isAudio) && restored.find(kickFile) == nullptr, "a deleted file leaves the index");
 
     Library filtered;
+    // Paths go through juce::File so Windows and Linux store the same string the filter looks up.
+    // The folder is never created: the filter reads only the cached records.
+    const auto indexRoot = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-synth-index");
     for (int i = 0; i < 2000; ++i) {
+        const auto file = indexRoot.getChildFile("k" + juce::String(i));
         Record record;
-        record.path = "/synth/k" + juce::String(i);
+        record.path = file.getFullPathName();
         record.audio = true;
         record.bpm = i % 2 == 0 ? 128 : 90;
         record.hasKey = true;
@@ -135,7 +139,7 @@ int main() {
     Filter fast; fast.bpmMin = 120; fast.bpmMax = 140; fast.keyRoot = 0;
     int favoriteCount = 0, fastCount = 0;
     for (int i = 0; i < 2000; ++i) {
-        const auto file = juce::File("/synth/k" + juce::String(i));
+        const auto file = indexRoot.getChildFile("k" + juce::String(i));
         if (filtered.passes(file, favorites)) ++favoriteCount;
         if (filtered.passes(file, fast)) ++fastCount;
     }
