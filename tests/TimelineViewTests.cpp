@@ -1867,6 +1867,22 @@ static void consolidationSelectionChecks() {
             && rig.t().loopEnabled == loopBefore, "Shift-drag selects a time slice independently of the loop");
     rig.c.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
     require(rig.c.keyPressed(shortcut) && requests == 2, "Escape clears the consolidation selection");
+
+    const auto original = rig.t();
+    const int track = rig.controller.document().trackCount();
+    auto audio = std::make_shared<SessionAudioClip>(*rig.controller.document().clip(2, 0).audio);
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("consolidation-test.wav");
+    const auto result = rack_cmd::CommandEngine(rig.controller).batch({
+        rack_cmd::CreateTrack{}, rack_cmd::RenameTrack{track, "Consolidated"}, rack_cmd::SetTrackMute{track, true},
+        rack_cmd::ImportSongAudio{{track, bar, file, audio, true, 2 * bar + 1}},
+    }, "Consolidate Song selection");
+    const auto& regions = rig.t().regions;
+    const auto inserted = std::find_if(regions.begin(), regions.end(), [track](const auto& region) { return region.row == track; });
+    require(result.changed && inserted != regions.end() && inserted->start == bar && inserted->length == 2 * bar + 1
+        && rig.t().takes == original.takes && rig.controller.document().tracks[track].settings.mute,
+        "one consolidation edit adds a muted track and an exact-length editable placement");
+    require(rig.controller.undo() && rig.controller.document().trackCount() == track && rig.t() == original,
+        "one Undo restores the original Song and track count");
 }
 
 static void sectionExportChecks() {
@@ -2791,8 +2807,11 @@ int main() {
     sampleDropChecks();
     explorerDropChecks();
     recordingCommandViewChecks();
+    clipPitchRenderChecks();
+    clipPitchCommandChecks();
     warpRenderChecks();
     warpEditorChecks();
+    liveRepitchEditorChecks();
     freezeMenuChecks();
     placementClipChecks();
     rackPlacementUniqueMenuChecks();

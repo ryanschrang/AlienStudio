@@ -373,7 +373,10 @@ juce::var trackReferencesToVar(const SessionProjectData& p) {
     const auto target = [&](TrackRole role, int slot) { return trackIdText(p.trackRegistry.idFor({role, static_cast<std::uint64_t>(slot + 1)})); };
     const auto master = target(TrackRole::master, 0);
     juce::Array<juce::var> outputs, rackOutputs;
-    for (const auto& track : p.trackSettings) outputs.add(track.output < 0 ? master : target(TrackRole::bus, track.output));
+    for (const auto& track : p.trackSettings) {
+        if (isHardwareTrackOutput(track.output)) outputs.add("hardware:" + juce::String(-track.output + 1));
+        else outputs.add(track.output < 0 ? master : target(TrackRole::bus, track.output));
+    }
     for (int c = 0; c < p.channelRack.channelCount; ++c) {
         const int output = p.channelRack.channels[static_cast<std::size_t>(c)].output;
         rackOutputs.add(output < 0 ? master : target(TrackRole::session, output));
@@ -641,7 +644,10 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 juce::Array<juce::var> markers;
                 for (const auto& m : r.warp) { auto v = juce::var(new juce::DynamicObject()); v.getDynamicObject()->setProperty("tick", static_cast<int>(m.tick)); v.getDynamicObject()->setProperty("seconds", m.seconds); markers.add(v); }
                 object->setProperty("warp", markers);
+                if (r.liveWarp()) object->setProperty("warpMode", "repitch");
             }
+            if (r.transpose != 0) object->setProperty("transpose", r.transpose);
+            if (r.detune != 0) object->setProperty("detune", r.detune);
             object->setProperty("gain", r.gain); object->setProperty("fadeIn", static_cast<int>(r.fadeIn));
             object->setProperty("fadeOut", static_cast<int>(r.fadeOut)); object->setProperty("loopSource", r.loopSource);
             object->setProperty("reversed", r.reversed); object->setProperty("crossfade", static_cast<int>(r.crossfade));
@@ -902,6 +908,21 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             }
             if (!timeline::validWarp(region.warp)) { error = "Warp markers must increase in source time and musical time."; return false; }
         }
+        if (const auto mode = r->getProperty("warpMode"); !mode.isVoid()) {
+            if (!mode.isString() || mode.toString() != "repitch" || region.warp.empty()) {
+                error = "Invalid warp mode.";
+                return false;
+            }
+            region.warpMode = timeline::WarpMode::repitch;
+        }
+        const auto transpose = r->getProperty("transpose"), detune = r->getProperty("detune");
+        if ((!transpose.isVoid() && !transpose.isInt()) || (!detune.isVoid() && !detune.isInt())
+            || !timeline::validClipPitch(static_cast<int>(transpose), static_cast<int>(detune))) {
+            error = "Invalid audio clip pitch.";
+            return false;
+        }
+        region.transpose = static_cast<int>(transpose);
+        region.detune = static_cast<int>(detune);
         const auto gain = r->getProperty("gain"), fadeIn = r->getProperty("fadeIn"), fadeOut = r->getProperty("fadeOut"),
                    loopSource = r->getProperty("loopSource"), reversed = r->getProperty("reversed");
         if (requireAudioEdits || !gain.isVoid() || !fadeIn.isVoid() || !fadeOut.isVoid() || !loopSource.isVoid() || !reversed.isVoid()) {
@@ -1369,6 +1390,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             const auto output = object->getProperty("output");
             if ((formatVersion >= 19 && !output.isInt()) || (!output.isVoid() && !output.isInt())) { error = "Invalid track output."; return false; }
             if (output.isInt()) track.output = static_cast<int>(output);
+            if (formatVersion < 76 && isHardwareTrackOutput(track.output)) {
+                error = "Direct hardware track outputs require format 76.";
+                return false;
+            }
             if (formatVersion >= 62 && object->hasProperty("midiOut")) {
                 const auto midiValue = object->getProperty("midiOut");
                 const auto* midi = midiValue.getDynamicObject();

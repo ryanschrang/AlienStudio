@@ -222,6 +222,8 @@ juce::var arguments(const Command& command) {
                     markers.add(juce::var(marker));
                 }
                 object->setProperty("markers", markers);
+                if (edit->warpMode)
+                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : "pitchPreserving");
             }
             if (edit->kind == Kind::moveWarp || edit->kind == Kind::removeWarp) object->setProperty("marker", edit->index);
             if (edit->kind == Kind::addWarp || edit->kind == Kind::moveWarp) object->setProperty("tick", static_cast<juce::int64>(edit->ticks));
@@ -240,6 +242,8 @@ juce::var arguments(const Command& command) {
         case Kind::split: object->setProperty("tick", static_cast<juce::int64>(edit->ticks)); break;
         case Kind::slip: object->setProperty("ticks", static_cast<juce::int64>(edit->ticks)); break;
         case Kind::mute: object->setProperty("muted", edit->on); break;
+        case Kind::pitch:
+            object->setProperty("semitones", edit->semitones); object->setProperty("cents", edit->cents); break;
         case Kind::gain: object->setProperty("gain", edit->gain); break;
         case Kind::fades: object->setProperty("fadeIn", static_cast<juce::int64>(edit->ticks)); object->setProperty("fadeOut", static_cast<juce::int64>(edit->fadeOut)); break;
         case Kind::fadeShape: object->setProperty("edge", detail::fadeEdgeName(edit->edge)); object->setProperty("curve", static_cast<int>(edit->curve)); break;
@@ -538,6 +542,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId", "source", "options"}, juce::StringArray{"channel", "controller", "source"}, juce::StringArray{}
     };
     allowed[203] = juce::StringArray{"track", "source", "channel"};
+    allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -743,7 +748,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                 }
                 markers.push_back({static_cast<std::int64_t>(static_cast<juce::int64>(tick)), static_cast<double>(seconds)});
             }
-            command = SetSongClipWarp{id, std::move(markers)};
+            std::optional<timeline::WarpMode> mode;
+            if (const auto value = object != nullptr ? object->getProperty("mode") : juce::var{}; !value.isVoid()) {
+                if (value.isString() && value.toString() == "repitch") mode = timeline::WarpMode::repitch;
+                else if (value.isString() && value.toString() == "pitchPreserving") mode = timeline::WarpMode::pitchPreserving;
+                else { error = commandName + " has an invalid warp mode."; ok = false; }
+            }
+            command = SetSongClipWarp{id, std::move(markers), mode};
             break;
         }
         case 124: { const auto id = marker("clip"); command = AddSongWarpMarker{id, wide("tick")}; break; }
@@ -963,6 +974,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }
         case 203: { command = SetTrackMidiInput{integer("track"), integer("source"), integer("channel")}; break; }
+        case 204: { auto ids = clips("clips"); command = SetSongClipPitch{std::move(ids), integer("semitones"), integer("cents")}; break; }
         case 173: {
             const int channel = integer("channel"); const bool on = boolean("on"); const double position = number("position");
             const double grain = number("grainMs"); const double density = number("density");

@@ -934,6 +934,38 @@ static void factoryPresetPreviewTests() {
     std::cout << "PASS: isolated factory previews, bounded release, stop/panic/device lifecycle and callback safety\n";
 }
 
+static void directTrackOutputTests() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    engine->patternMode.store(1);
+    engine->playing.store(true);
+    engine->pianoRollNotes[0].publish(heldPattern(60));
+    engine->tracks[0].output.store(-2); // Physical outputs 3/4.
+    std::array<std::array<float, 512>, 4> audio{};
+    float* outputs[]{audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data()};
+    const auto render = [&](int channels) {
+        const auto before = allocationCount;
+        engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, channels, 512, {});
+        require(allocationCount == before, "direct hardware routing does not allocate");
+    };
+    const auto audible = [&](int channel) {
+        for (const auto value : audio[static_cast<std::size_t>(channel)]) if (std::abs(value) > 1.0e-6f) return true;
+        return false;
+    };
+    engine->cueOutput.activeChannels.store(0b1111);
+    render(4);
+    require(!audible(0) && !audible(1) && audible(2) && audible(3), "direct output sends the playing track to the selected pair only");
+    engine->cueOutput.activeChannels.store(0b0111);
+    render(4);
+    require(!audible(0) && !audible(1) && !audible(2) && !audible(3), "a live missing pair silences the direct output");
+    engine->cueOutput.activeChannels.store(0);
+    render(2);
+    require(audible(0) && audible(1), "offline stereo render folds direct tracks into Main");
+    engine->tracks[0].mute.store(true);
+    for (int block = 0; block < 8; ++block) render(2);
+    require(!audible(0) && !audible(1), "offline fallback still respects track mute");
+}
+
 static void cueOutputTests() {
     auto engine = std::make_unique<ToneEngine>();
     engine->prepare(48000);
@@ -1156,6 +1188,7 @@ int main() {
     referenceTrackTests();
     masterCompareTests();
     sessionAudioLoopEngineTests();
+    directTrackOutputTests();
     cueOutputTests();
     samplePreviewTests();
     factoryPresetPreviewTests();

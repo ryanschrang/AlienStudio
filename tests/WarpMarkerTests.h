@@ -1,4 +1,5 @@
 #pragma once
+#include "LiveRepitch.h"
 // Included after the TimelineViewTests Rig: real menus/drag handlers plus worker
 // preparation, cache decoding and controller history, without an audio device.
 static void waitForWarp(ProjectController& controller) {
@@ -13,6 +14,57 @@ static std::shared_ptr<SessionAudioClip> warpTestSine() {
     for(std::size_t i=0;i<clip->frames;++i) {clip->left[i]=static_cast<float>(.4*std::sin(2*3.141592653589793*220*i/8000));clip->right[i]=-clip->left[i];}
     clip->buildWaveform();return clip;
 }
+static void clipPitchCommandChecks() {
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    auto& controller = rig->controller;
+    std::uint32_t second{};
+    require(alien::test::placeSongClip(controller, 2, 0, 3 * bar, &second), "place another instance of the same source");
+    const auto* source = controller.document().clip(2, 0).audio.get();
+    const auto before = controller.timeline();
+    alien::command::CommandEngine command(controller);
+    const auto result = command.execute(alien::command::SetSongClipPitch{{rig->id.au, second}, -7, 20});
+    require(result.changed && controller.isBusy(), "apply pitch to multiple Song regions and start background preparation");
+    waitForWarp(controller);
+    require(controller.timeline().find(rig->id.au)->transpose == -7 && controller.timeline().find(second)->detune == 20
+        && controller.document().clip(2, 0).audio.get() == source, "each placement stores pitch without replacing the source");
+    require(controller.undo() && controller.timeline() == before, "one Undo restores the entire pitch edit");
+    waitForWarp(controller);
+    require(!command.execute(alien::command::SetSongClipPitch{{rig->id.au, rig->id.a}, 5, 0}).ok
+        && controller.timeline() == before, "a mixed MIDI/audio selection refuses the entire edit");
+}
+
+static void clipPitchRenderChecks() {
+    const auto source = warpTestSine();
+    timeline::Timeline song;
+    timeline::Region region;
+    region.length = timeline::ticksPerBeat * 2;
+    region.transpose = 12;
+    region.detune = 50;
+    std::atomic<bool> cancel{false};
+    juce::String error;
+    const auto original = source->left;
+    auto shifted = renderRegionWarp(*source, region, song, 0, cancel, error);
+    require(shifted && shifted->frames == 8000 && source->left == original, "pitch render retains duration and source samples");
+    std::array<float, 4000> left{}, right{};
+    auto reader = shifted->streamSource->open();
+    require(reader && reader->read(1000, left.data(), right.data(), left.size()), "read the stereo pitch cache");
+    int crossings{};
+    for (std::size_t i = 1; i < left.size(); ++i) {
+        if (left[i - 1] <= 0 && left[i] > 0) ++crossings;
+        require(std::abs(left[i] + right[i]) < 1e-6f, "pitch render keeps stereo channels aligned");
+    }
+    const double hz = crossings * 2.0;
+    require(hz > 445 && hz < 460, "an octave plus 50 cents raises the tested tone to about 453 Hz");
+    ArrangementPlayback snapshot;
+    snapshot.clips[0][0].audio = source.get();
+    require(snapshot.timeline.place(region) && !ArrangementMailbox::validSnapshot(snapshot),
+        "raw pitch settings need preparation before playback");
+    require(prepareArrangementWarps(snapshot, cancel, error) && snapshot.warped.size() == 1
+        && ArrangementMailbox::validSnapshot(snapshot) && snapshot.timeline.regions[0].length == region.length,
+        "playback and export share the prepared pitch cache");
+}
+
 static void warpRenderChecks() {
     auto source=warpTestSine();timeline::Region region;region.length=1920;region.warp={{0,0},{960,.5},{1920,2}};
     timeline::Timeline song;song.tempo=120;require(song.setTempoChange(960,60),"warp tempo fixture");
@@ -67,6 +119,41 @@ static void warpRenderChecks() {
     require(loudReader && loudReader->read(800,loudL.data(),loudR.data(),1024) && *std::max_element(loudL.begin(),loudL.end())>1.4f,"float warp cache preserves source headroom above full scale");
     std::cout << "PASS: tempo-aware pitch-preserving warp render, stereo, seeks, cancellation and transient analysis\n";
 }
+static void liveRepitchEditorChecks() {
+    const auto source = warpTestSine();
+    timeline::Region loop;
+    loop.warpMode = timeline::WarpMode::repitch;
+    loop.warp = {{0, 0}, {3840, 4}};
+    loop.loopSource = true;
+    auto trimmed = loop;
+    trimmed.start = trimmed.offset = 503;
+    trimmed.audioOffset = timeline::warpSeconds(loop.warp, 503);
+    require(liveRepitchSample(*source, trimmed, 3000) == liveRepitchSample(*source, loop, 3000),
+        "trimming a looped Re-Pitch clip preserves the source loop origin");
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    auto& controller = rig->controller;
+    const auto id = rig->id.au;
+    rig->engine.playing.store(true);
+    rig->rightClick(rig->at(bar, 2));
+    require(rig->menu.shown, "Song audio region opens the warp mode menu");
+    rig->menu.done(TimelineCanvas::cmdLiveRepitch);
+    const auto stillPlaying = [&] {
+        return rig->engine.playing.load() && !rig->engine.arrangementPreparing.load() && !controller.isBusy();
+    };
+    require(controller.timeline().find(id)->liveWarp() && stillPlaying(),
+        "the menu selects Re-Pitch without starting a cache job");
+    controller.auditionTempo(135);
+    require(rig->engine.bpm.load() == 135 && stillPlaying(), "a tempo gesture leaves the transport running");
+    require(alien::command::setProjectTempo(controller, 135).changed && stillPlaying(), "a tempo commit leaves transport running");
+    require(alien::command::CommandEngine(controller).execute(alien::command::SetTempoChange{bar, 90}).changed
+        && stillPlaying(), "a tempo map edit leaves transport running");
+    require(alien::command::CommandEngine(controller).execute(alien::command::AddSongWarpMarker{id, bar}).changed
+        && controller.timeline().find(id)->liveWarp() && stillPlaying(), "a marker edit retains live mode and the running transport");
+    require(controller.undo() && controller.timeline().find(id)->liveWarp() && stillPlaying(),
+        "undo republishes the live mode without cache preparation");
+}
+
 static void warpEditorChecks() {
     auto rig=std::make_unique<Rig>();rig->song();auto& c=rig->controller;const auto id=rig->id.au;
     rig->rightClick(rig->at(bar,2));

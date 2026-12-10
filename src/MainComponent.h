@@ -20,7 +20,9 @@
 #include "AutomationWriter.h"
 #include "TopBar.h"
 #include "ApplicationToolbar.h"
+#include "AppearancePanel.h"
 #include "CommandPalette.h"
+#include "PaletteCatalog.h"
 #include "HintBar.h"
 #include "DetachableView.h"
 #include "ViewModes.h"
@@ -61,6 +63,13 @@ public:
     MainComponent() {
         setLookAndFeel(&studioLookAndFeel);
         juce::LookAndFeel::setDefaultLookAndFeel(&studioLookAndFeel);
+        appearance = alien::prefs::loadAppearance(alien::prefs::appearanceFile());
+        keymap = alien::keys::loadKeymap(alien::keys::keymapFile());
+        alien::ui::applyPalette(alien::prefs::resolveTheme(appearance).palette);
+        studioLookAndFeel.applyCurrentColours();
+        if (appearance.scale != 1.0f)
+            juce::Desktop::getInstance().setGlobalScaleFactor(appearance.scale);
+        applicationToolbar.setKeymap(keymap);
         setOpaque(true);
         setSize(1280, 800);
 
@@ -314,7 +323,22 @@ public:
         updateOctave();
         // PARITY-23: the command palette sits on top of every child; the hint bar follows the mouse over them all.
         addChildComponent(palette);
-        palette.onChoose = [this](int id) { applicationToolbar.menuItemSelected(id, 0); };
+        palette.onChoose = [this](int id) {
+            if (alien::palette::isFactoryPresetId(id)) {
+                if (devicesView.onPresetChanged) devicesView.onPresetChanged(alien::palette::factoryPresetIndex(id));
+                return;
+            }
+            const int pluginIndex = alien::palette::pluginPaletteIndex(id);
+            if (pluginIndex >= 0 && pluginIndex < static_cast<int>(palettePluginChoices.size())) {
+                const auto& row = palettePluginChoices[static_cast<std::size_t>(pluginIndex)];
+                if (row.blocked) return;
+                showView(7);
+                pluginPanel.pluginBrowser().select(row.choice);
+                addPlugin(row.instrument, row.choice);
+                return;
+            }
+            applicationToolbar.menuItemSelected(id, 0);
+        };
         palette.onDismiss = [this] {
             releaseNotes();
             if (paletteReturnFocus != nullptr && paletteReturnFocus->isShowing()) paletteReturnFocus->grabKeyboardFocus();
@@ -467,10 +491,16 @@ public:
         saveWindowLayout();
     }
 
-    // PARITY-23: lists the menu actions as they are right now (labels, shortcuts, enabled state) and opens the palette.
+    // PARITY-23: menu actions, factory presets and the plugin catalog, then opens the palette.
     void openCommandPalette() {
         if (!palette.isOpen()) paletteReturnFocus = juce::Component::getCurrentlyFocusedComponent();
-        palette.setEntries(applicationToolbar.paletteEntries());
+        auto entries = applicationToolbar.paletteEntries();
+        const auto presets = alien::palette::factoryPresetEntries();
+        entries.insert(entries.end(), presets.begin(), presets.end());
+        palettePluginChoices = alien::PluginBrowser::entriesFor(knownPlugins, pluginPanel.isBlocked);
+        const auto plugins = alien::palette::pluginPaletteEntries(palettePluginChoices);
+        entries.insert(entries.end(), plugins.begin(), plugins.end());
+        palette.setEntries(std::move(entries));
         palette.open();
     }
 
@@ -691,14 +721,7 @@ private:
                 case Menu::saveWindowLayout:saveWindowLayout();break;
                 case Menu::resetWindowLayout:resetWindowLayout();break;
                 case Menu::recoverTakes:showView(6);chooseTakeRecovery();break;
-                case Menu::shortcuts:
-                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Keyboard shortcuts",
-                        "F10: open application menus (arrows to navigate, Escape to close)\n"
-                        "Ctrl+,: audio device settings\nCtrl+N / O / S: new, open, save\n"
-                        "Ctrl+Shift+S: save as\nCtrl+Z: undo\nCtrl+Shift+Z / Ctrl+Y: redo\n"
-                        "Ctrl+K: command palette\nShift+Tab: switch editor / devices\nZ / X: typing-piano octave\n"
-                        "Song: Ctrl+Shift+Up / Down jumps between chord starts\n\n"
-                        "Editors keep their own shortcuts. Text fields keep normal text editing.","OK",this);break;
+                case Menu::shortcuts: showAppearance(); break;
                 case Menu::commandPalette:openCommandPalette();break;
                 case Menu::about:
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
@@ -1649,31 +1672,26 @@ private:
     // Ctrl+Z first; this only sees keys nothing else used.
     bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
         if (key.getKeyCode()==juce::KeyPress::escapeKey && controller.cancelWarpPreparation()) return true;
-        const auto mods = key.getModifiers();
-        // PARITY-23: Ctrl+K toggles the palette before any other shortcut; while it is open nothing else acts.
-        if (mods.isCommandDown() && !mods.isAltDown() && !mods.isShiftDown()
-            && juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(key.getKeyCode())) == 'K') {
+        // PARITY-40: the keymap supplies these chords. Ctrl+K still toggles the palette, and while it is open
+        // nothing else acts, so typing in the palette does not trigger the other bindings.
+        if (keymap.matches(alien::keys::Action::commandPalette, key)) {
             if (palette.isOpen()) palette.close(); else { releaseNotes(); openCommandPalette(); }
             return true;
         }
         if (palette.isOpen()) return false;
-        if(key.getKeyCode()==juce::KeyPress::F10Key&&!mods.isAnyModifierKeyDown()) {
-            releaseNotes();applicationToolbar.openMenus();return true;
-        }
-        if (!mods.isCommandDown() || mods.isAltDown()) return false;
-        if(key.getKeyCode()==','&&!mods.isShiftDown()) {
-            applicationToolbar.menuItemSelected(alien::ApplicationToolbar::audioSettings,4);return true;
-        }
-        const auto code = juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(key.getKeyCode()));
-        if (code == 'J' && !mods.isShiftDown() && timelineView.isShowing()
+        if (keymap.matches(alien::keys::Action::openMenus, key)) { releaseNotes(); applicationToolbar.openMenus(); return true; }
+        if (keymap.matches(alien::keys::Action::audioSettings, key)) { applicationToolbar.menuItemSelected(alien::ApplicationToolbar::audioSettings, 4); return true; }
+        if (keymap.matches(alien::keys::Action::undo, key)) { undo(); return true; }
+        if (keymap.matches(alien::keys::Action::redo, key)) { redo(); return true; }
+        if (keymap.matches(alien::keys::Action::saveAs, key)) { controller.chooseSavePath(false); return true; }
+        if (keymap.matches(alien::keys::Action::save, key)) { controller.save(); return true; }
+        if (keymap.matches(alien::keys::Action::openProject, key)) { openProject(); return true; }
+        if (keymap.matches(alien::keys::Action::newProject, key)) { newProject(); return true; }
+        const auto mods = key.getModifiers();
+        if (mods.isCommandDown() && !mods.isAltDown() && !mods.isShiftDown() && alien::keys::normalizeKey(key) == 'J'
+            && timelineView.isShowing()
             && dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) == nullptr)
             return timelineView.timelineCanvas().consolidateSelection();
-        if (code == 'Z' && !mods.isShiftDown()) { undo(); return true; }
-        if ((code == 'Z' && mods.isShiftDown()) || code == 'Y') { redo(); return true; }
-        if (code == 'S' && mods.isShiftDown()) { controller.chooseSavePath(false); return true; }
-        if (code == 'S') { controller.save(); return true; }
-        if (code == 'O') { openProject(); return true; }
-        if (code == 'N') { newProject(); return true; }
         return false;
     }
 
@@ -1900,6 +1918,35 @@ private:
     void handleNoteOff(juce::MidiKeyboardState*, int channel, int note, float) override {
         if (channel == 4) return;
         if (!keyboardState.isNoteOnForChannels(0x7, note)) engine.notes.push(note, 0);
+    }
+
+    void applyUserAppearance(const alien::prefs::Appearance& nextAppearance, const alien::keys::Keymap& nextKeymap) {
+        appearance = nextAppearance;
+        appearance.scale = alien::prefs::snapUiScale(appearance.scale);
+        keymap = nextKeymap;
+        alien::prefs::saveAppearance(appearance, alien::prefs::appearanceFile());
+        alien::keys::saveKeymap(keymap, alien::keys::keymapFile());
+        alien::ui::applyPalette(alien::prefs::resolveTheme(appearance).palette);
+        studioLookAndFeel.applyCurrentColours();
+        juce::Desktop::getInstance().setGlobalScaleFactor(appearance.scale);
+        for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
+            if (auto* component = juce::Desktop::getInstance().getComponent(i)) component->sendLookAndFeelChange();
+        applicationToolbar.setKeymap(keymap);
+    }
+
+    void showAppearance() {
+        if (appearanceWindow != nullptr) { appearanceWindow->toFront(true); return; }
+        auto* panel = new alien::AppearancePanel(appearance, keymap);
+        panel->onChanged = [this](const alien::prefs::Appearance& nextAppearance, const alien::keys::Keymap& nextKeymap) {
+            applyUserAppearance(nextAppearance, nextKeymap);
+        };
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(panel);
+        options.dialogTitle = "Theme, shortcuts and scaling";
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        appearanceWindow = options.launchAsync();
     }
 
     void showAudioSettings() {
@@ -3435,6 +3482,7 @@ private:
     TypingPianoRouter typingInput{*this, keyboardState};
     juce::Component::SafePointer<juce::Component> keySource;
     alien::CommandPalette palette;                       // PARITY-23: added as a child last (constructor) so it is on top
+    std::vector<alien::PluginBrowser::Entry> palettePluginChoices;  // snapshot taken when the palette opens
     juce::Component::SafePointer<juce::Component> paletteReturnFocus;   // where keyboard focus goes back to
     std::unique_ptr<alien::HintTracker> hintTracker;     // destroyed before hintBar
     bool loadingClip{}, suppressPianoRollCommit{}, wasDirty{};
@@ -3459,6 +3507,9 @@ private:
     int takeTrack{}, takeScene{};
     std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow;
+    alien::prefs::Appearance appearance;
+    alien::keys::Keymap keymap = alien::keys::Keymap::stock();
     std::shared_ptr<std::atomic<bool>> audioWorkCancellation, exportCancellation;
     juce::ThreadPool audioWorkPool{1};
     juce::ThreadPool scanPool{1};   // plugin scans can take minutes; they must not queue behind audio-tool jobs

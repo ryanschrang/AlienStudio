@@ -14,7 +14,7 @@
 namespace alien::song_clip {
 enum class Kind { move, trimStart, trimEnd, slip, remove, mute, gain, fades, fadeIn, fadeOut, fadeShape, clearFades,
                   crossfade, group, ungroup, loopSource, reverse, split, duplicate, copy, comp, forget,
-                  setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections };
+                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections };
 // What a Song Paste carries: the copied clips, with rows and sources already this project's and starts relative to
 // the earliest, and the placement clips' notes and names as they were copied, so a paste can bring back one that was
 // cut (or edited since) as part of its own edit.
@@ -29,6 +29,7 @@ struct Edit {
     std::int64_t fadeOut{};         // fades
     int lanes{};                    // move, copy: rack lanes
     double gain{1.0};               // gain
+    int semitones{}, cents{};       // pitch
     bool on{};                      // mute, loopSource, reverse
     timeline::FadeEdge edge{};      // fadeShape
     timeline::FadeCurve curve{};    // fadeShape
@@ -36,6 +37,7 @@ struct Edit {
     std::uint32_t take{};           // comp, forget: the recorded take's id (`clips` is empty)
     std::int64_t end{};             // comp: plays the take from `ticks` to `end`
     std::vector<timeline::WarpMarker> warp;   // setWarp: the clip's whole marker list (empty: no warp)
+    std::optional<timeline::WarpMode> warpMode; // unset preserves the clip's current choice
     int index{};                    // moveWarp, removeWarp: which marker; addWarp and moveWarp use `ticks` as its source tick
     int row{}, source{};            // place: a track and scene, or a rack lane row and pattern; `ticks` is the start
     std::int64_t length{};          // place: in ticks; 0 is the clip's natural length
@@ -313,6 +315,10 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (e.kind == Kind::setWarp) {
             if (!e.warp.empty() && (!d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip())) return refuse("Warp markers are for audio clips.");
             if (!validWarp(e.warp)) return refuse("Warp needs 2 to 256 markers, each later in the clip and in the source than the one before.");
+            if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) == WarpMode::repitch) {
+                const auto& audio = d.clip(r.row, r.source).audio;
+                if (!audio || audio->streamed()) return refuse("Live Re-Pitch needs decoded audio.");
+            }
         } else if (r.warp.empty()) {
             return refuse("Turn on warp for that clip first.");
         } else if (e.kind == Kind::addWarp) {
@@ -327,6 +333,14 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         }
     }
     switch (e.kind) {
+    case Kind::pitch:
+        if (!validClipPitch(e.semitones, e.cents)) return refuse("Transpose must be within 24 semitones and detune within 100 cents.");
+        for (const auto id : e.clips) {
+            const auto& r = *song.find(id);
+            if (!r.playsCell() || !d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip())
+                return refuse("Select only Song audio clips to change pitch.");
+        }
+        break;
     case Kind::gain:
         if (!std::isfinite(e.gain) || e.gain < 0.0 || e.gain > 64.0) return refuse("Clip gain must be from 0 to 64.");
         break;
@@ -366,6 +380,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::slip: done = next.slip(ids, e.ticks); break;
     case Kind::remove: done = next.remove(ids); break;
     case Kind::mute: done = next.setMuted(ids, e.on); break;
+    case Kind::pitch: done = next.setPitch(ids, e.semitones, e.cents); break;
     case Kind::gain: done = next.setGain(ids, e.gain); break;
     case Kind::fades: done = next.setFades(ids, e.ticks, e.fadeOut); break;
     case Kind::fadeIn: done = next.setFadeIn(ids[0], e.ticks); break;
@@ -381,7 +396,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::duplicate: done = next.duplicate(ids); break;
     case Kind::copy: done = next.paste(song.copy(ids), first + e.ticks, e.lanes); break;
     case Kind::comp: case Kind::forget: break;   // handled above
-    case Kind::setWarp: done = next.setWarp(ids[0], e.warp); break;
+    case Kind::setWarp: done = next.setWarp(ids[0], e.warp, e.warpMode); break;
     case Kind::addWarp: done = next.addWarpMarker(ids[0], e.ticks); break;
     case Kind::moveWarp: done = next.moveWarpMarker(ids[0], static_cast<std::size_t>(e.index), e.ticks); break;
     case Kind::removeWarp: done = next.removeWarpMarker(ids[0], static_cast<std::size_t>(e.index)); break;

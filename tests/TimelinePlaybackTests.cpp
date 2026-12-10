@@ -1587,6 +1587,55 @@ static void streamedSessionRackScene() {
     require(launched, "ready streamed scene eventually launches its rack source");
 }
 
+static void liveRepitchChecks() {
+    const auto input = makeSine(2, 400);
+    auto song = newSong(2);
+    song->clips[0][0].audio = &input;
+    auto region = regionOf(0, 0, 0, 4 * ticksPerBeat);
+    region.warp = {{0, 0}, {ticksPerBeat, .5}, {4 * ticksPerBeat, 2}};
+    region.warpMode = WarpMode::repitch;
+    const auto id = place(*song, region);
+    require(alien::ArrangementMailbox::validSnapshot(*song), "live warp maps publish without a cache");
+    std::atomic<bool> cancel{false}; juce::String error;
+    require(alien::prepareArrangementWarps(*song, cancel, error) && song->warped.empty()
+        && song->timeline.find(id)->liveWarp(), "offline render uses the live map and prepares no cache");
+
+    const auto play = [&](int block) {
+        Rig rig; rig.block = block; rig.publish(song); rig.seek(120); rig.play(); rig.render(4800);
+        return rig.out;
+    };
+    require(play(64) == play(311), "live Re-Pitch seek is sample-identical across callback sizes");
+
+    Rig rig;
+    rig.publish(song); rig.seek(0); rig.play(); rig.render(4800);
+    const auto crossings = [&](int start) {
+        int count = 0;
+        for (int i = start + 129; i < start + 4800; ++i)
+            if (rig.out[i - 1] <= 0 && rig.out[i] > 0) ++count;
+        return count;
+    };
+    const auto beforeTempo = rig.position();
+    rig.engine.bpm.store(240);
+    rig.render(4800);
+    require(rig.engine.playing.load() && rig.position() > beforeTempo
+        && std::abs(crossings(4800) - 2 * crossings(0)) <= 2,
+        "changing tempo doubles pitch without restarting the playhead");
+
+    auto updated = std::make_shared<alien::ArrangementPlayback>(*song);
+    auto markers = updated->timeline.find(id)->warp;
+    markers[1].seconds = .25;
+    require(updated->timeline.setWarp(id, markers), "edit the active map");
+    rig.publish(updated);
+    rig.render(4800);
+    require(rig.engine.playing.load() && std::abs(crossings(9600) - crossings(0)) <= 2,
+        "a republished marker edit is audible without stopping");
+
+    std::array<float, 64> left{}, right{}; float* outputs[]{left.data(), right.data()};
+    const auto allocations = allocationCount;
+    rig.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    require(allocationCount == allocations, "live Re-Pitch does not allocate on the callback");
+}
+
 static void warpedPlaybackChecks() {
     auto input=makeSine(2);
     auto song=newSong(2);song->clips[0][0].audio=&input;
@@ -1619,6 +1668,7 @@ static void warpedPlaybackChecks() {
 }
 
 int main() {
+    timed("live Re-Pitch", liveRepitchChecks);
     timed("warped audio", warpedPlaybackChecks);
     timed("streamed Session rack scene", streamedSessionRackScene);
     timed("take comp", takeCompPlaybackTests);

@@ -607,12 +607,36 @@ static void parameterPersistenceTests() {
     require(replacement.instanceId != first.instanceId && PluginState{}.instanceId == 0, "new insertions have fresh identities and empty slots do not");
 }
 
+static void clipPitchFormatChecks() {
+    alien::SessionProjectData project, loaded;
+    alien::timeline::Region region;
+    std::uint32_t clip{};
+    require(project.timeline.place(region, &clip), "place a clip for pitch persistence");
+    require(project.timeline.setPitch({clip}, -12, 37)
+        && !project.timeline.setPitch({clip}, 25, 37), "accept an in-range pitch and refuse an invalid one");
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(project), loaded, error)
+        && loaded.timeline.regions.size() == 1, "reopen the project with its pitched placement");
+    const auto& restored = loaded.timeline.regions.front();
+    require(restored.transpose == -12 && restored.detune == 37
+        && restored.start == region.start && restored.length == region.length,
+        "audio pitch round-trips without changing the placement");
+}
+
 static void warpFormatChecks() {
     alien::SessionProjectData source, loaded; juce::String error;
     alien::timeline::Region r; r.warp={{0,0},{960,.5},{3840,2}};
     require(source.timeline.place(r),"warp format fixture");
     const auto text=alien::serializeSessionProject(source);
     require(!text.isEmpty() && alien::parseSessionProject(text,loaded,error) && loaded.timeline.regions[0].warp==r.warp,"format 30 round-trips source/musical warp anchors");
+    require(!loaded.timeline.regions[0].liveWarp(), "projects that only contain warp markers use pitch-preserving mode");
+    auto repitch = source;
+    auto& edit = repitch.timeline.regions[0];
+    require(repitch.timeline.setWarp(edit.id, edit.warp, alien::timeline::WarpMode::repitch)
+        && !repitch.timeline.playbackEquals(source.timeline), "a mode-only edit changes playback");
+    const auto repitchText = alien::serializeSessionProject(repitch);
+    require(alien::parseSessionProject(repitchText, loaded, error) && loaded.timeline.regions[0].liveWarp(),
+        "Live Re-Pitch round-trips with its source markers");
     auto json=juce::JSON::parse(text);auto* root=json.getDynamicObject();
     auto* regions=root->getProperty("timeline").getDynamicObject()->getProperty("regions").getArray();
     auto* region=regions->getReference(0).getDynamicObject();
@@ -897,6 +921,7 @@ int main() {
     drumSliceProjectTests();
     capacityRefusalTests();
     songRowFormatTests();
+    clipPitchFormatChecks();
     warpFormatChecks();
     freezeFormatTests();
     takeFormatTests();

@@ -775,7 +775,8 @@ bool ProjectController::deleteReturn(int r) {
 
 bool ProjectController::setTrackOutput(int track, int output) {
     if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())
-        || output < -1 || output >= maxBuses || (output >= 0 && !doc.buses[static_cast<std::size_t>(output)].used)) return false;
+        || (output < -1 && !isHardwareTrackOutput(output)) || output >= maxBuses
+        || (output >= 0 && !doc.buses[static_cast<std::size_t>(output)].used)) return false;
     auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
     if (settings.output == output) return false;
     settings.output = output;
@@ -1590,7 +1591,11 @@ bool ProjectController::setStepVelocity(int step, int velocity) {
 }
 
 bool ProjectController::hasWarpedAudio() const {
-    return std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty();});
+    return std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty() || r.pitchShifted();});
+}
+
+bool ProjectController::hasCachedWarpAudio() const {
+    return std::any_of(doc.timeline.regions.begin(), doc.timeline.regions.end(), [](const auto& r) { return r.needsWarpCache(); });
 }
 
 bool ProjectController::tempoLocked() const {
@@ -1617,7 +1622,7 @@ juce::String ProjectController::songClipRefusal(const song_clip::Edit& e) const 
     timeline::id_stream::Scope asking;   // a split or copy's new ids are the live edit's to take
     const auto o=song_clip::outcome(doc,e);
     if(!o.next)return {};
-    const bool warp=hasWarpedAudio() || std::any_of(o.next->regions.begin(),o.next->regions.end(),[](const auto& r){return !r.warp.empty();});
+    const bool warp=hasWarpedAudio() || std::any_of(o.next->regions.begin(),o.next->regions.end(),[](const auto& r){return !r.warp.empty() || r.pitchShifted();});
     if(warp && !o.next->playbackEquals(doc.timeline))return "Stop recording before changing Song clips while the song has warped audio.";
     return {};
 }
@@ -1646,7 +1651,7 @@ bool ProjectController::applyTempoCommand(const tempo_edit::Edit& e) {
     if(busy || tempoEditRefusal(e).isNotEmpty() || tempo_edit::refusal(doc,e).isNotEmpty())return false;
     if(tempo_edit::changesNothing(doc,e))return true;
     const bool unfreezing=tempo_edit::changesTempo(e) && anyFrozenTrack();
-    if(e.kind==tempo_edit::Kind::projectTempo && hasWarpedAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
+    if(e.kind==tempo_edit::Kind::projectTempo && hasCachedWarpAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
     if(tempo_edit::apply(doc,e).isNotEmpty())return false;
     engine.bpm.store(doc.bpm);
     if(unfreezing){
@@ -1660,7 +1665,7 @@ bool ProjectController::applyTempoCommand(const tempo_edit::Edit& e) {
 void ProjectController::auditionTempo(int bpm) {
     if(busy || tempoLocked())return;
     const int value=juce::jlimit(tempo_edit::minProjectBpm,tempo_edit::maxProjectBpm,bpm);
-    if(value!=doc.bpm && hasWarpedAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
+    if(value!=doc.bpm && hasCachedWarpAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
     engine.bpm.store(value);
 }
 
@@ -1978,7 +1983,7 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
 }
 
 bool ProjectController::songDiffersFromPublished() const {
-    if (!published.known || (published.bpm != doc.bpm && std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty();})) || published.tracks != doc.trackCount() || published.scenes != doc.sceneCount()
+    if (!published.known || (published.bpm != doc.bpm && std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty() || r.pitchShifted();})) || published.tracks != doc.trackCount() || published.scenes != doc.sceneCount()
         || !published.timeline.playbackEquals(doc.timeline)) return true;
     std::size_t index = 0;
     for (int s = 0; s < doc.sceneCount(); ++s)
@@ -2015,7 +2020,7 @@ void ProjectController::publishArrangement() {
     if (warpWorkActive) return;
     if (!songDiffersFromPublished()) { if(!warpWorkActive)engine.arrangementPreparing.store(false); return; }
     auto song = captureArrangement();
-    const bool warped = std::any_of(song->timeline.regions.begin(), song->timeline.regions.end(), [](const auto& r) { return !r.warp.empty(); });
+    const bool warped = std::any_of(song->timeline.regions.begin(), song->timeline.regions.end(), [](const auto& r) { return r.needsWarpCache(); });
     if (!warped) { if (engine.arrangementMailbox.publish(song)) rememberPublishedSong(); engine.arrangementPreparing.store(false); return; }
     // The document is committed immediately; edits wait while a private cache
     // is rendered. Never publish mismatched tempo/audio or do DSP in the GUI.
@@ -2044,7 +2049,7 @@ void ProjectController::publishArrangement() {
                 for (const auto& w : song->warped) engine.retainDiskAudioSource(w.owner->streamSource);
             } else {
                 // A failed warp is silent, never silently played unstretched.
-                for (auto& r : song->timeline.regions) if (!r.warp.empty() || std::any_of(song->warped.begin(),song->warped.end(),[&](const auto& w){return w.id==r.id;})) {r.muted = true;r.warp.clear();}
+                for (auto& r : song->timeline.regions) if (r.needsWarpCache() || std::any_of(song->warped.begin(),song->warped.end(),[&](const auto& w){return w.id==r.id;})) {r.muted = true;r.warp.clear();r.transpose=0;r.detune=0;}
             }
             if (!engine.arrangementMailbox.publish(song)) {
                 warpWorkActive=false;setBusy(false);status("Warp playback snapshot was rejected; Undo or rebuild before playing.",{});return;

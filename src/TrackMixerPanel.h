@@ -136,28 +136,39 @@ public:
             mode.setVisible(returnNames[r].isNotEmpty());
         }
 
-        // Where the fader goes: the master, or one of the group buses.
+        // Post-fader destination: Master, a group bus, or a physical pair.
         outputLabel.setText("OUTPUT", juce::dontSendNotification);
         outputLabel.setFont(ui::font(10.0f, true));
         outputLabel.setColour(juce::Label::textColourId, ui::colours::textFaint);
         outputLabel.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(outputLabel);
         addAndMakeVisible(output);
-        output.setTooltip("Where this track goes after its fader: the master, or a group bus");
-        output.onChange = [this] { if (onOutputChosen && output.getSelectedId() > 0) onOutputChosen(output.getSelectedId() - 2); };
+        output.setTooltip("Where this track goes after its fader: Master, a group bus, or an enabled hardware output pair");
+        output.onChange = [this] {
+            if (onOutputChosen && output.getSelectedId() > 0) onOutputChosen(trackOutputFromMenuId(output.getSelectedId()));
+        };
     }
 
     std::function<void()> onMixCommandExecuted;
 
-    // Called with -1 (the master) or a bus slot when the user picks an output.
+    // Called with the project destination when the user picks an output.
     std::function<void(int)> onOutputChosen;
     // busNames: one per bus slot, empty for a slot not in use.
-    void setOutputs(const std::array<juce::String, maxBuses>& busNames, int current) {
+    void setOutputs(const std::array<juce::String, maxBuses>& busNames, int current,
+                    std::uint64_t activeOutputs = 0) {
         output.clear(juce::dontSendNotification);
         output.addItem("Master", 1);
         for (int b = 0; b < maxBuses; ++b)
             if (busNames[static_cast<std::size_t>(b)].isNotEmpty()) output.addItem(busNames[static_cast<std::size_t>(b)], b + 2);
-        output.setSelectedId(output.indexOfItemId(current + 2) >= 0 ? current + 2 : 1, juce::dontSendNotification);
+        for (int pair = 2; pair < physicalOutputLimit - 1; pair += 2) {
+            const bool available = hardwareCallbackChannel(activeOutputs, pair) >= 0;
+            if (!available && current != -pair) continue;
+            const int menuId = trackOutputMenuId(-pair);
+            output.addItem(hardwareOutputName(pair) + (available ? "" : " (unavailable)"), menuId);
+            output.setItemEnabled(menuId, available);
+        }
+        const int selected = trackOutputMenuId(current);
+        output.setSelectedId(output.indexOfItemId(selected) >= 0 ? selected : 1, juce::dontSendNotification);
     }
 
     // returnNames: one per return slot, empty for a slot not in use. Only the existing returns get a knob.
@@ -621,7 +632,7 @@ public:
                 const int id = cueSelector.getSelectedId();
                 if (id == 0) return;
                 const int selected = id == 1 ? cueOnMain : id == 2 ? cueMuted : id - 3;
-                if (selected < 0 || cueCallbackChannel(cueControls->activeChannels.load(), selected) >= 0)
+                if (selected < 0 || hardwareCallbackChannel(cueControls->activeChannels.load(), selected) >= 0)
                     cueControls->target.store(selected);
                 refreshCueOutput();
             };
@@ -720,7 +731,7 @@ private:
         cueSelector.addItem("Main", 1);
         cueSelector.addItem("Off", 2);
         for (int pair = 2; pair < physicalOutputLimit - 1; pair += 2)
-            if (cueCallbackChannel(outputs, pair) >= 0)
+            if (hardwareCallbackChannel(outputs, pair) >= 0)
                 cueSelector.addItem("Out " + juce::String(pair + 1) + "-" + juce::String(pair + 2), pair + 3);
         const int id = target == cueOnMain ? 1 : target == cueMuted ? 2 : target + 3;
         cueSelector.setSelectedId(id, juce::dontSendNotification);
@@ -746,7 +757,7 @@ public:
                     MasterControls& masterControls,
                     std::array<BusControls, maxBuses>& engineBusControls,
                     std::atomic<float>* liveCrossfade = nullptr, CueOutputControls* cue = nullptr)
-        : controller(projectController), controls(engineControls), returnControls(engineReturnControls), busControls(engineBusControls), crossfadePosition(liveCrossfade),
+        : controller(projectController), controls(engineControls), returnControls(engineReturnControls), busControls(engineBusControls), crossfadePosition(liveCrossfade), outputControls(cue),
 
           masterStrip(projectController, masterControls, [this] { if (onMasterCommandExecuted) onMasterCommandExecuted(); }, cue), routingGraph(projectController), sidechainGraph(projectController) {
         if (crossfadePosition) {
@@ -769,8 +780,8 @@ public:
         }
         addAndMakeVisible(masterStrip);
         addAndMakeVisible(help);
-        help.setText("Independent instrument, level, balance and sends for each Session track. Output sends a track to the master "
-                     "or a group bus; each send feeds the return with its letter (bus and return FX are set in Plugins).",
+        help.setText("Output routes the track to Master, a group bus, or an enabled hardware pair. "
+                     "Sends feed the matching returns. Set bus and return FX in Plugins.",
             juce::dontSendNotification);
         help.setColour(juce::Label::textColourId, ui::colours::textFaint);
         help.setFont(ui::font(12.5f));
@@ -870,6 +881,8 @@ public:
 
     void refreshSettings() {
         masterStrip.refreshSettings();
+        activeHardwareOutputs = outputControls != nullptr ? outputControls->activeChannels.load() : 0;
+        routingGraph.setHardwareOutputs(activeHardwareOutputs);
         const auto& d = controller.document();
         // A strip that came or went (an undo, a loaded project) is rebuilt first.
         std::vector<int> used;
@@ -892,7 +905,7 @@ public:
         for (std::size_t r = 0; r < returnNames.size(); ++r) if (d.returns[r].used) returnNames[r] = d.returns[r].name;
         for (std::size_t t = 0; t < strips.size() && t < d.tracks.size(); ++t) {
             strips[t]->setTrack(d.tracks[t].name, ui::trackColour(d.tracks[t].colour));
-            strips[t]->setOutputs(busNames, d.tracks[t].settings.output);
+            strips[t]->setOutputs(busNames, d.tracks[t].settings.output, activeHardwareOutputs);
             strips[t]->setReturns(returnNames);
             strips[t]->refreshSettings();
         }
@@ -902,11 +915,13 @@ public:
         }
         addBusButton.setEnabled(busStrips.size() < static_cast<std::size_t>(maxBuses));
         addReturnButton.setEnabled(returnStrips.size() < static_cast<std::size_t>(maxReturns));
-        if (routingShown && !sidechainsShown) routingGraph.refresh();
+        if (routingShown && !sidechainsShown) { routingGraph.refresh(); resized(); }
         if (routingShown && sidechainsShown) { sidechainGraph.refresh(); resized(); }
     }
 
     void tick() {
+        if (outputControls != nullptr && outputControls->activeChannels.load() != activeHardwareOutputs)
+            refreshSettings();
         if (!isShowing()) return;
         if (routingShown && sidechainsShown) {
             const int height = sidechainGraph.contentHeight(); sidechainGraph.refresh();
@@ -1176,6 +1191,8 @@ private:
     std::array<BusControls, maxBuses>& busControls;
 
     std::atomic<float>* crossfadePosition{};
+    CueOutputControls* outputControls{};
+    std::uint64_t activeHardwareOutputs{};
     std::uint32_t crossfadeScope{};
     std::map<std::uint32_t, CrossfadeSide> crossfadeAssignments;
     juce::Slider crossfader;

@@ -9,33 +9,86 @@
 // glyph library so icons stay crisp at any DPI without bundling image files.
 namespace alien::ui {
 
+// One swatch set. `colours::` holds the set currently on screen (message thread only). Built-in
+// themes and a custom skin copy their values in through applyPalette, then the window repaints.
+struct Palette {
+    juce::Colour window, surface, raised, control, hover, inset, line, lineStrong;
+    juce::Colour text, textDim, textFaint;
+    juce::Colour accent, accentInk, warning, danger, mute, solo, lcd, lcdText;
+    juce::Colour titleBar, titleBarText, thumb;
+};
+
+inline Palette graphitePalette() {
+    return {
+        juce::Colour(0xff0f1013), juce::Colour(0xff16171b), juce::Colour(0xff1d1f24), juce::Colour(0xff272a30),
+        juce::Colour(0xff31343b), juce::Colour(0xff0b0c0e), juce::Colour(0xff26282d), juce::Colour(0xff363940),
+        juce::Colour(0xffe8eaed), juce::Colour(0xff9ea3ab), juce::Colour(0xff686d75),
+        juce::Colour(0xff4fe0b6), juce::Colour(0xff06231a), juce::Colour(0xffffb547), juce::Colour(0xffff5d5d),
+        juce::Colour(0xffffc94a), juce::Colour(0xff5aa9ff), juce::Colour(0xff0a1411), juce::Colour(0xff8ff5d6),
+        juce::Colour(0xff0310a8), juce::Colour(0xffffffff), juce::Colour(0xfff2f4f6)
+    };
+}
+
+inline Palette lightPalette() {
+    return {
+        juce::Colour(0xfff3f0e8), juce::Colour(0xfffbfaf6), juce::Colour(0xffffffff), juce::Colour(0xffe6e1d6),
+        juce::Colour(0xffd9d3c6), juce::Colour(0xffece7dc), juce::Colour(0xffd0c9bb), juce::Colour(0xffb7af9f),
+        juce::Colour(0xff1c1b19), juce::Colour(0xff5c574e), juce::Colour(0xff8a8478),
+        juce::Colour(0xff0c7a5c), juce::Colour(0xfff3fffb), juce::Colour(0xff8a5a00), juce::Colour(0xffb42318),
+        juce::Colour(0xff8a6a00), juce::Colour(0xff1d4f91), juce::Colour(0xff10241c), juce::Colour(0xff0c7a5c),
+        juce::Colour(0xff0310a8), juce::Colour(0xffffffff), juce::Colour(0xff2a2824)
+    };
+}
+
+inline Palette highContrastPalette() {
+    return {
+        juce::Colour(0xff000000), juce::Colour(0xff000000), juce::Colour(0xff000000), juce::Colour(0xff000000),
+        juce::Colour(0xff1a1a1a), juce::Colour(0xff000000), juce::Colour(0xffffffff), juce::Colour(0xffffffff),
+        juce::Colour(0xffffffff), juce::Colour(0xffffffff), juce::Colour(0xffe6e6e6),
+        juce::Colour(0xffffe14a), juce::Colour(0xff000000), juce::Colour(0xffffe14a), juce::Colour(0xffff5d5d),
+        juce::Colour(0xffffe14a), juce::Colour(0xff8ec8ff), juce::Colour(0xff000000), juce::Colour(0xffffe14a),
+        juce::Colour(0xff000000), juce::Colour(0xffffffff), juce::Colour(0xffffffff)
+    };
+}
+
 namespace colours {
-// Neutral graphite surfaces, darkest to lightest.
-inline const juce::Colour window   {0xff0f1013};
-inline const juce::Colour surface  {0xff16171b};
-inline const juce::Colour raised   {0xff1d1f24};
-inline const juce::Colour control  {0xff272a30};
-inline const juce::Colour hover    {0xff31343b};
-inline const juce::Colour inset    {0xff0b0c0e};
-inline const juce::Colour line     {0xff26282d};
-inline const juce::Colour lineStrong{0xff363940};
-// Text.
-inline const juce::Colour text     {0xffe8eaed};
-inline const juce::Colour textDim  {0xff9ea3ab};
-inline const juce::Colour textFaint{0xff686d75};
-// Brand accent and semantic colours.
-inline const juce::Colour accent   {0xff4fe0b6};
-inline const juce::Colour accentInk{0xff06231a};
-inline const juce::Colour warning  {0xffffb547};
-inline const juce::Colour danger   {0xffff5d5d};
-inline const juce::Colour mute     {0xffffc94a};
-inline const juce::Colour solo     {0xff5aa9ff};
-inline const juce::Colour lcd      {0xff0a1411};
-inline const juce::Colour lcdText  {0xff8ff5d6};
-// Window title bars: the royal blue of the logo's starfield.
-inline const juce::Colour titleBar    {0xff0310a8};
-inline const juce::Colour titleBarText{0xffffffff};
+// Neutral graphite surfaces, darkest to lightest. Reassigned when the user picks another theme.
+inline juce::Colour window   = graphitePalette().window;
+inline juce::Colour surface  = graphitePalette().surface;
+inline juce::Colour raised   = graphitePalette().raised;
+inline juce::Colour control  = graphitePalette().control;
+inline juce::Colour hover    = graphitePalette().hover;
+inline juce::Colour inset    = graphitePalette().inset;
+inline juce::Colour line     = graphitePalette().line;
+inline juce::Colour lineStrong = graphitePalette().lineStrong;
+inline juce::Colour text     = graphitePalette().text;
+inline juce::Colour textDim  = graphitePalette().textDim;
+inline juce::Colour textFaint = graphitePalette().textFaint;
+inline juce::Colour accent   = graphitePalette().accent;
+inline juce::Colour accentInk = graphitePalette().accentInk;
+inline juce::Colour warning  = graphitePalette().warning;
+inline juce::Colour danger   = graphitePalette().danger;
+inline juce::Colour mute     = graphitePalette().mute;
+inline juce::Colour solo     = graphitePalette().solo;
+inline juce::Colour lcd      = graphitePalette().lcd;
+inline juce::Colour lcdText  = graphitePalette().lcdText;
+inline juce::Colour titleBar = graphitePalette().titleBar;
+inline juce::Colour titleBarText = graphitePalette().titleBarText;
+inline juce::Colour thumb    = graphitePalette().thumb;
 } // namespace colours
+
+inline void applyPalette(const Palette& palette) {
+    colours::window = palette.window; colours::surface = palette.surface; colours::raised = palette.raised;
+    colours::control = palette.control; colours::hover = palette.hover; colours::inset = palette.inset;
+    colours::line = palette.line; colours::lineStrong = palette.lineStrong;
+    colours::text = palette.text; colours::textDim = palette.textDim; colours::textFaint = palette.textFaint;
+    colours::accent = palette.accent; colours::accentInk = palette.accentInk;
+    colours::warning = palette.warning; colours::danger = palette.danger;
+    colours::mute = palette.mute; colours::solo = palette.solo;
+    colours::lcd = palette.lcd; colours::lcdText = palette.lcdText;
+    colours::titleBar = palette.titleBar; colours::titleBarText = palette.titleBarText;
+    colours::thumb = palette.thumb;
+}
 
 inline juce::Colour trackColour(int index) {
     static const std::array<juce::Colour, 8> palette{
@@ -249,7 +302,10 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> r, 
 
 class StudioLookAndFeel final : public juce::LookAndFeel_V4 {
 public:
-    StudioLookAndFeel() {
+    StudioLookAndFeel() { applyCurrentColours(); }
+
+    // Copies the current palette into every stock control colour. Call it after applyPalette.
+    void applyCurrentColours() {
         using namespace colours;
         setDefaultSansSerifTypefaceName(sansTypefaceName());
         setColour(juce::ResizableWindow::backgroundColourId, window);
@@ -269,7 +325,7 @@ public:
         setColour(juce::ComboBox::focusedOutlineColourId, accent);
         setColour(juce::Slider::trackColourId, accent);
         setColour(juce::Slider::backgroundColourId, inset);
-        setColour(juce::Slider::thumbColourId, juce::Colour(0xfff2f4f6));
+        setColour(juce::Slider::thumbColourId, thumb);
         setColour(juce::Slider::rotarySliderFillColourId, accent);
         setColour(juce::Slider::rotarySliderOutlineColourId, inset);
         setColour(juce::Slider::textBoxTextColourId, text);
