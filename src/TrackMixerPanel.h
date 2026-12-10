@@ -920,6 +920,8 @@ public:
     }
 
     void tick() {
+        if (outputControls != nullptr && outputControls->activeChannels.load() != activeHardwareOutputs)
+            refreshSettings();
         if (!isShowing()) return;
         if (routingShown && sidechainsShown) {
             const int height = sidechainGraph.contentHeight(); sidechainGraph.refresh();
@@ -928,8 +930,6 @@ public:
         for (auto& strip : strips) strip->tick();
         for (auto& [slot, strip] : busStrips) strip->tick();
         for (auto& [slot, strip] : returnStrips) strip->tick();
-        if (outputControls != nullptr && outputControls->activeChannels.load() != activeHardwareOutputs)
-            refreshSettings();
         masterStrip.tick();
     }
 
