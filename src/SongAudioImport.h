@@ -14,6 +14,8 @@ struct Request {
     juce::File file;
     std::shared_ptr<SessionAudioClip> clip;
     bool keepClips{};   // refuse rather than replace Song clips the sample would cover
+    std::int64_t exactLength{};  // optional tick length of an offline render rounded to whole audio frames
+    double gain{1.0};
 };
 
 inline juce::String apply(ProjectDocument& d, const Request& r) {
@@ -22,8 +24,10 @@ inline juce::String apply(ProjectDocument& d, const Request& r) {
     if (d.tracks[static_cast<std::size_t>(r.track)].settings.frozen()) return "Unfreeze the track before importing a sample to it.";
     if (r.tick < 0) return "Sample does not fit in the Song.";
     const auto end = timeline::TempoMap{d.timeline.tempoChanges, static_cast<double>(d.bpm)}.tickAfter(static_cast<double>(r.tick), r.clip->frames / r.clip->sampleRate);
-    if (end > timeline::maxLength || end <= r.tick) return "Sample does not fit in the Song.";
-    const auto last = static_cast<std::int64_t>(std::ceil(end));
+    if (r.exactLength < 0 || r.tick > timeline::maxLength || r.exactLength > timeline::maxLength - r.tick
+        || (r.exactLength == 0 && (end > timeline::maxLength || end <= r.tick)))
+        return "Sample does not fit in the Song.";
+    const auto last = r.exactLength > 0 ? r.tick + r.exactLength : static_cast<std::int64_t>(std::ceil(end));
     if (r.keepClips && std::any_of(d.timeline.regions.begin(), d.timeline.regions.end(), [&](const auto& region) {
             return region.row == r.track && region.start < last && region.start + region.length > r.tick; }))
         return "Drop onto a free Song range; existing clips were preserved.";
@@ -51,7 +55,8 @@ inline juce::String apply(ProjectDocument& d, const Request& r) {
     timeline::Region region;
     region.row = r.track; region.source = scene;
     region.start = r.tick; region.length = std::max<std::int64_t>(1, last - r.tick);
-    if (!song.recordTake(region) || !song.valid(next.trackCount(), next.sceneCount(), next.channelRack.patternCount)) return unplaced;
+    region.gain = r.gain;
+    if (!(r.exactLength > 0 ? song.place(region) : song.recordTake(region)) || !song.valid(next.trackCount(), next.sceneCount(), next.channelRack.patternCount)) return unplaced;
     next.timeline = std::move(song);
     next.selectedTrack = r.track; next.selectedScene = scene;
     d = std::move(next);

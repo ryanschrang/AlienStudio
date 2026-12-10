@@ -374,6 +374,39 @@ int main() {
         check(reference.frames > 0 && maxDifference(reference, streamed) < 3.0e-7, "an exported range of streamed clips matches the decoded one");
     }
 
+    {   // An exact bounce preserves its offset, has no tail after the selection, and leaves master gain out.
+        std::array<std::unique_ptr<Material>, 4> a;
+        auto song = busySong(a, 0xF);
+        alien::WavExportOptions selection;
+        selection.masterEffects = false;
+        selection.consolidate = true;
+        selection.file.bitDepth = 32;
+        selection.file.dither = false;
+        selection.fromTick = ticksPerBar + 777;
+        selection.toTick = 3 * ticksPerBar + 333;
+        const auto withGain = render(song, selection);
+        song.project->masterGain = 0.12f;
+        const auto withoutGain = render(song, selection);
+        const TempoMap map{song.playback->timeline.tempoChanges, static_cast<double>(song.project->bpm)};
+        check(withGain.frames == alien::exportFrameCount(map, selection.fromTick, selection.toTick, 48000.0)
+            && energy(withGain, 0, static_cast<int>(withGain.frames)) > 0.001, "consolidation writes audible audio at the exact range length");
+        check(maxDifference(withGain, withoutGain) < 3.0e-7, "the bounce leaves master gain out");
+        selection.blockFrames = 117;
+        check(maxDifference(withGain, render(song, selection)) < 3.0e-7, "the bounce is independent of render block size");
+
+        // Compare the selected file to the same pre-master samples rendered from the start.
+        auto fromStart = selection;
+        fromStart.fromTick = 0;
+        const auto whole = render(song, fromStart);
+        const auto first = alien::exportFrameCount(map, 0, selection.fromTick, 48000.0);
+        double error = 0.0;
+        const auto overlap = std::min(withGain.frames, whole.frames - first);
+        for (int i = 0; i < overlap; ++i)
+            error = std::max(error, std::abs(static_cast<double>(withGain.samples.getSample(0, i)
+                - whole.samples.getSample(0, static_cast<int>(first) + i))));
+        check(error < 3.0e-7, "preroll retains the audio and fades at the first tick");
+    }
+
     // --- The result does not depend on the size of the blocks it is rendered in ---------------------------------
     {
         std::array<std::unique_ptr<Material>, 4> a, b, c;

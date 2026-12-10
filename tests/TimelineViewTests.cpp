@@ -1843,6 +1843,49 @@ static void playbackChecks() {
 }
 
 // ---- the song-length control and the readout ----------------------------------------------------------------
+static void consolidationSelectionChecks() {
+    Rig rig;
+    rig.song();
+    tl::Ids ids;
+    std::pair<std::int64_t, std::int64_t> range;
+    int requests = 0;
+    rig.c.onConsolidate = [&](const tl::Ids& selection, auto from, auto to) {
+        ids = selection;
+        range = {from, to};
+        ++requests;
+    };
+    const juce::KeyPress shortcut('J', juce::ModifierKeys::ctrlModifier, 0);
+    const auto bar = tl::ticksPerBar;
+    rig.c.setSelection({rig.id.a, rig.id.au});
+    const auto selectedRange = rig.c.selectionRange();
+    require(rig.c.keyPressed(shortcut) && ids.size() == 2 && range == selectedRange,
+            "Ctrl+J sends only the selected clips and their bounding ticks");
+
+    const auto loopBefore = rig.t().loopEnabled;
+    rig.drag(rig.ruler(2 * bar), {rig.ruler(bar)}, shiftLeft);
+    require(rig.c.keyPressed(shortcut) && ids.empty() && range == std::make_pair(bar, 2 * bar)
+            && rig.t().loopEnabled == loopBefore, "Shift-drag selects a time slice independently of the loop");
+    rig.c.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+    require(rig.c.keyPressed(shortcut) && requests == 2, "Escape clears the consolidation selection");
+
+    const auto original = rig.t();
+    const int track = rig.controller.document().trackCount();
+    auto audio = std::make_shared<SessionAudioClip>(*rig.controller.document().clip(2, 0).audio);
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("consolidation-test.wav");
+    const auto result = rack_cmd::CommandEngine(rig.controller).batch({
+        rack_cmd::CreateTrack{}, rack_cmd::RenameTrack{track, "Consolidated"}, rack_cmd::SetTrackMute{track, true},
+        rack_cmd::ImportSongAudio{{track, bar, file, audio, true, 2 * bar + 1, 1.0 / ToneEngine::audioClipLevel}},
+    }, "Consolidate Song selection");
+    const auto& regions = rig.t().regions;
+    const auto inserted = std::find_if(regions.begin(), regions.end(), [track](const auto& region) { return region.row == track; });
+    require(result.changed && inserted != regions.end() && inserted->start == bar && inserted->length == 2 * bar + 1
+        && inserted->gain * ToneEngine::audioClipLevel == 1.0
+        && rig.t().takes == original.takes && rig.controller.document().tracks[track].settings.mute,
+        "one consolidation edit adds a muted track and an exact-length editable placement");
+    require(rig.controller.undo() && rig.controller.document().trackCount() == track && rig.t() == original,
+        "one Undo restores the original Song and track count");
+}
+
 static void sectionExportChecks() {
     auto fixture = std::make_unique<Rig>();
     auto& rig = *fixture;
@@ -2801,6 +2844,7 @@ int main() {
     chordNavigationChecks();
     sectionNavigationChecks();
     sectionExportChecks();
+    consolidationSelectionChecks();
     robustnessChecks();
     snapshots();
     if (failures != 0) { std::cerr << failures << " checks failed\n"; return 1; }

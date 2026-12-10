@@ -933,6 +933,27 @@ private:
         };
         timelineView.onTitleChanged = [this] { if (tabs.getCurrentTabIndex() == 5) updateEditorTitle(); };
         auto& canvas = timelineView.timelineCanvas();
+        canvas.onConsolidate = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) {
+            if (exportCancellation || projectBusy || controller.isBusy()) return;
+            if (!controller.canEditMidiClips()) {
+                timelineView.setStatus("Stop recording before consolidating Song clips.");
+                return;
+            }
+            if (!controller.document().canAddTrack()) {
+                timelineView.setStatus("Consolidation needs a free track.");
+                return;
+            }
+            const auto folder = songTakeFolder();
+            if (const auto result = folder.createDirectory(); result.failed()) {
+                timelineView.setStatus("Cannot create the Song takes folder. " + result.getErrorMessage());
+                return;
+            }
+            alien::ExportFileSettings settings;
+            settings.bitDepth = 32;
+            settings.dither = false;
+            exportWav(folder.getChildFile("Consolidated-" + juce::Uuid().toString() + ".wav"),
+                      from, to, false, false, settings, clips);
+        };
         // The audio callback receives only the enabled inputs, in order; a track's input counts among those.
         canvas.inputNames = [this] {
             juce::StringArray names;
@@ -1666,6 +1687,11 @@ private:
         if (keymap.matches(alien::keys::Action::save, key)) { controller.save(); return true; }
         if (keymap.matches(alien::keys::Action::openProject, key)) { openProject(); return true; }
         if (keymap.matches(alien::keys::Action::newProject, key)) { newProject(); return true; }
+        const auto mods = key.getModifiers();
+        if (mods.isCommandDown() && !mods.isAltDown() && !mods.isShiftDown() && alien::keys::normalizeKey(key) == 'J'
+            && timelineView.isShowing()
+            && dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) == nullptr)
+            return timelineView.timelineCanvas().consolidateSelection();
         return false;
     }
 
@@ -2317,12 +2343,33 @@ private:
     // `analyse` (T2-03, FINISH-02): the mastering assistant's render. The Song is rendered with Master FX left out, to a
     // temporary file, and what it measures sets a mastering chain on Master FX instead of being reported.
     void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false,
-                   alien::ExportFileSettings fileSettings = {}) {
+                   alien::ExportFileSettings fileSettings = {}, std::optional<alien::timeline::Ids> consolidate = {}) {
         if (projectBusy || controller.isBusy()) return;
         snapshotPlugins();
         auto song = controller.captureArrangement();
+        const auto scope = controller.document().identityScope;
+        if (consolidate) {
+            std::erase_if(song->timeline.regions, [&](const auto& region) {
+                return region.start >= to || (!consolidate->empty() && !alien::timeline::contains(*consolidate, region.id));
+            });
+            bool hasMaterial = false;
+            for (auto& region : song->timeline.regions) {
+                region.group = 0; // the render can contain only part of a group
+                if (region.muted) continue;
+                if (!region.isPattern() && controller.document().placementContent(region).audioOffline()) {
+                    timelineView.setStatus("Relink offline source audio before consolidating the selection.");
+                    return;
+                }
+                hasMaterial |= region.end() > from;
+            }
+            if (!hasMaterial) {
+                timelineView.setStatus("The time selection has no unmuted Song clips.");
+                return;
+            }
+        }
         alien::WavExportOptions options;
         options.fromTick = from; options.toTick = to; options.stems = stems;
+        options.consolidate = consolidate.has_value();
         if (!stems && !analyse) options.file = fileSettings;
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
         options.rackClips = controller.rackClipsForExport(*keepAlive);
@@ -2335,30 +2382,46 @@ private:
         auto renderHost = std::make_shared<alien::PluginHost>(*renderEngine->plugins, hostLogFile());
         auto exportRacks=pluginStates();
         for(std::size_t t=0;t<exportRacks.size();++t)if(controller.isTrackFrozen(static_cast<int>(t)))exportRacks[t]={};
-        const bool withMaster = !stems && !analyse;
+        const bool withMaster = !stems && !analyse && !consolidate;
         options.masterEffects = withMaster;
         { auto errors=renderHost->restore(exportRacks,withMaster ? controller.document().masterPlugins : alien::PluginRackState{},controller.returnRacks(),controller.busRacks(),renderRate);
           errors+=renderHost->restoreRackChannels(controller.rackPlugins(),renderRate);
           for (const auto& [rack, state] : documentRacks())   // the render's plugins follow the macros too
               if (withMaster || rack != alien::PluginRuntime::masterIndex) renderHost->applyMacros(rack, state);
 
-          if(errors.isNotEmpty()){ timelineView.setStatus((analyse ? "Analysis stopped: " : "Export stopped: ") + errors);return; } }
+          if(errors.isNotEmpty()){ timelineView.setStatus((consolidate ? "Consolidation stopped. " : analyse ? "Analysis stopped: " : "Export stopped: ") + errors);return; } }
         auto assets = controller.document();
         alien::DrumSamplePointers drums{};
         for (int t = 0; t < assets.trackCount(); ++t) for (int p = 0; p < alien::drumPadCount; ++p) drums[t][p] = assets.tracks[t].drumAssets[p].get();
         exportCancellation = std::make_shared<std::atomic<bool>>(false); auto cancel = exportCancellation;
         setProjectBusy(true); timelineView.setExporting(true);
-        timelineView.setStatus(analyse ? "Listening to the mix before Master FX. Click Cancel export to stop."
+        timelineView.setStatus(consolidate ? "Consolidating Song selection. Click Cancel export to stop."
+                               : analyse ? "Listening to the mix before Master FX. Click Cancel export to stop."
                                : stems ? "Exporting stems. Click Cancel export to stop."
                                : "Exporting " + fileSettings.describe() + ". Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
         // The engine and host are handed to the message thread when the render ends, so the plugins are destroyed there (plugins expect that).
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive, analyse]() mutable {
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive, analyse, scope]() mutable {
             juce::String error;
             std::optional<alien::MasterExportLevels> levels;
-            const bool ok = alien::exportArrangementWav(file, *project, *song, drums, *cancel, error, renderEngine.get(), options, &levels);
+            bool ok = false;
+            alien::AudioClipImportResult bounced;
+            try {
+                ok = alien::exportArrangementWav(file, *project, *song, drums, *cancel, error, renderEngine.get(), options,
+                                                options.consolidate ? nullptr : &levels);
+                if (options.consolidate && ok && !cancel->load()) bounced = alien::importSessionAudioClip(file);
+            } catch (const std::exception& e) {
+                ok = false;
+                error = "Could not finish rendering the Song. " + juce::String(e.what());
+            }
             if (analyse) file.deleteFile();   // only its measurements were wanted
-            juce::MessageManager::callAsync([safe, file, ok, error, levels, analyse, engine = std::move(renderEngine), host = std::move(renderHost)] {
+            juce::MessageManager::callAsync([safe, file, ok, error, levels, analyse, options, scope, cancel, bounced = std::move(bounced),
+                                             engine = std::move(renderEngine), host = std::move(renderHost)] {
+                if (options.consolidate) {
+                    if (safe) safe->finishConsolidation(file, options, scope, cancel->load(), bounced, error, *engine, *host);
+                    else file.deleteFile();
+                    return;
+                }
                 // Reports from plugins that failed while rendering are only collected here, on the message thread.
                 juce::String pluginFailures; host->onProblem = [&pluginFailures](const juce::String& text) { pluginFailures = text; };
                 host->poll();
@@ -2390,6 +2453,44 @@ private:
             return juce::ThreadPoolJob::jobHasFinished;
         };
         audioWorkPool.addJob(std::move(job));
+    }
+
+    void finishConsolidation(const juce::File& file, const alien::WavExportOptions& options, decltype(alien::ProjectDocument::identityScope) scope,
+                             bool cancelled, const alien::AudioClipImportResult& bounced, juce::String error,
+                             const ToneEngine& renderEngine, alien::PluginHost& host) {
+        exportCancellation.reset();
+        setProjectBusy(false);
+        timelineView.setExporting(false);
+        const auto report = alien::PluginHost::freezeOutcome(host.renderReport(),
+            alien::droppedNotesText(renderEngine.droppedRackHits(), renderEngine.droppedTrackMidi()));
+        if (cancelled) error = "Consolidation cancelled.";
+        else if (error.isEmpty() && !bounced.clip) error = bounced.error;
+        else if (error.isEmpty() && !report.install) error = report.status;
+        if (error.isEmpty() && scope != controller.document().identityScope)
+            error = "The project changed during consolidation.";
+        if (error.isEmpty() && bounced.clip) {
+            const int track = controller.document().trackCount();
+            using namespace alien::command;
+            const auto result = CommandEngine(controller).batch({
+                CreateTrack{}, RenameTrack{track, "Consolidated"}, SetTrackMute{track, true},
+                ImportSongAudio{{track, options.fromTick, file, bounced.clip, true, options.toTick - options.fromTick,
+                                 1.0 / ToneEngine::audioClipLevel}},
+            }, "Consolidate Song selection");
+            if (result.changed) {
+                refreshExtraViews();
+                auto& canvas = timelineView.timelineCanvas();
+                const auto& regions = controller.timeline().regions;
+                const auto placed = std::find_if(regions.begin(), regions.end(), [track](const auto& region) { return region.row == track; });
+                if (placed != regions.end()) canvas.setSelection({placed->id});
+                canvas.setFocusRow(track);
+                canvas.scrollRowIntoView(track);
+                timelineView.setStatus("Consolidated to a new muted track. Unmute and solo it to audition.");
+                return;
+            }
+            error = result.error;
+        }
+        file.deleteFile();
+        timelineView.setStatus(error.isNotEmpty() ? error : "Could not add the consolidated audio.");
     }
 
     static juce::File pluginListFile() {
