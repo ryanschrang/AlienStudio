@@ -14,6 +14,7 @@ namespace rack_cmd = alien::command;
 #include <iomanip>
 #include <iostream>
 #include <new>
+#include <source_location>
 #include <string_view>
 
 
@@ -138,9 +139,13 @@ std::shared_ptr<alien::SessionAudioClip> toneClip(double seconds) {
     return clip;
 }
 
-void waitIdle(alien::ProjectController& c) {
+void waitIdle(alien::ProjectController& c, const char* operation = "project operation",
+              const std::source_location caller = std::source_location::current()) {
     for (int i = 0; i < 3000 && c.isBusy(); ++i) pump();
-    require(!c.isBusy(), "the controller finishes");
+    if (c.isBusy()) {
+        std::cerr << caller.file_name() << ':' << caller.line() << ": timed out waiting for " << operation << '\n';
+        require(false, "the controller finishes");
+    }
 }
 
 // A few callbacks, as a running device would: the engine adopts what was published and hands back what it
@@ -512,7 +517,8 @@ static void rackCacheTests() {
         auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
         auto c = std::make_unique<alien::ProjectController>(*engine);
         c->pushDocumentToEngine();
-        alien::command::loadRackSample(*c, wav, 0); waitIdle(*c);
+        alien::command::loadRackSample(*c, wav, 0);
+        waitIdle(*c, cut ? "loading the sliced rack fixture sample" : "loading the plain rack fixture sample");
         if (cut) {
             require(rack_cmd::CommandEngine(*c).batch({rack_cmd::SliceRackChannel{0, {0, 96000, 240000, 480000}}}, "Slice").changed, "slice the sample");
             require(rack_cmd::CommandEngine(*c).batch({rack_cmd::SetRackChannelKeySlices{0, {0, 120000, 480000}, 60}}, "Zones").changed,
@@ -527,7 +533,7 @@ static void rackCacheTests() {
     auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
     auto c = std::make_unique<alien::ProjectController>(*engine);
     const auto empty = c->availableAudioBytes();
-    c->openProject(sliced); waitIdle(*c); settle(*engine, *c);
+    c->openProject(sliced); waitIdle(*c, "opening the sliced rack fixture"); settle(*engine, *c);
     require(c->channelRack().info[0].hasZones() && !c->channelRack().info[1].wholeSample(), "the sliced project opens with its zones and slices");
     require(c->rackChannelAudio(0) != nullptr && c->rackChannelAudio(0)->keyZones && c->rackChannelAudio(1)->sliceSource,
             "its channels play a key map and slice views");
@@ -536,13 +542,13 @@ static void rackCacheTests() {
 
     // The same project again: the decode it replaces goes, with the views and key map made from it.
     for (int again = 0; again < 3; ++again) {
-        c->openProject(sliced); waitIdle(*c); settle(*engine, *c);
+        c->openProject(sliced); waitIdle(*c, "opening the sliced rack fixture"); settle(*engine, *c);
         require(empty - c->availableAudioBytes() == sampleBytes(10.0), "reopening a rack project frees the sample it replaced");
         require(liveBytes.load() - slicedLive < (1 << 20), "reopening a rack project frees its old slice views and key map");
     }
 
     // Another project: the first one's sample is not used, so it goes, but only once the engine has let go.
-    c->openProject(plain); waitIdle(*c);
+    c->openProject(plain); waitIdle(*c, "opening the plain rack fixture");
     require(c->replacedAudioBytes() >= sampleBytes(10.0) && c->releaseReplacedAudio() == 0,
             "with no callback since the open, the replaced rack sample waits");
     settle(*engine, *c);
