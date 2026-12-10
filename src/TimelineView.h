@@ -17,6 +17,7 @@
 #include "StudioWidgets.h"
 #include "Timeline.h"
 #include <algorithm>
+#include <charconv>
 #include <map>
 #include <cmath>
 #include <functional>
@@ -1165,7 +1166,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620 };
@@ -1204,6 +1205,35 @@ public:
         juce::Component::SafePointer<TimelineCanvas> safe(this);
         window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, done = std::move(done)](int result) {
             if (safe != nullptr && result == 1) done(window->getTextEditorContents("name").trim());
+        }), true);
+    }
+
+    void askForClipPitch(const timeline::Ids& ids, std::uint32_t scope) {
+        if (ids.empty() || scope != controller.document().identityScope) return;
+        const auto* first = committed().find(ids.front());
+        if (first == nullptr) return;
+        auto* window = new juce::AlertWindow("Audio clip pitch", "Apply the same pitch settings to the selected audio clips.",
+                                            juce::MessageBoxIconType::NoIcon, this);
+        window->addTextEditor("semitones", juce::String(first->transpose), "Transpose (-24 to 24 semitones)");
+        window->addTextEditor("cents", juce::String(first->detune), "Detune (-100 to 100 cents)");
+        window->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<TimelineCanvas> safe(this);
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, ids, scope](int result) {
+            if (!safe || result != 1 || scope != safe->controller.document().identityScope) return;
+            const auto integer = [&](const char* key) -> std::optional<int> {
+                const auto text = window->getTextEditorContents(key).trim().toStdString();
+                int n{};
+                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), n);
+                if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) return std::nullopt;
+                return n;
+            };
+            const auto semitones = integer("semitones"), cents = integer("cents");
+            if (!semitones || !cents || !timeline::validClipPitch(*semitones, *cents)) {
+                safe->say("Use whole numbers within 24 semitones and 100 cents.");
+                return;
+            }
+            safe->clipCommand(command::SetSongClipPitch{ids, *semitones, *cents}, "Change audio clip pitch");
         }), true);
     }
 
@@ -1936,6 +1966,7 @@ private:
                     menu.addItem(cmdQuickSampleSource, "Quick sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickGranularSource, "Quick granular sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickResynthesisSource, "Quick resynthesis of source to Channel Rack", canSample && source.audio != nullptr);
+                    menu.addItem(cmdClipPitch, "Transpose and detune...");
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     juce::PopupMenu warpMode;
                     warpMode.addItem(cmdCachedWarp, "Pitch-preserving", !r->needsWarpCache(), r->needsWarpCache());
@@ -1945,7 +1976,7 @@ private:
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
                     menu.addItem(cmdDetectTransients,"Detect transients as warp markers",!r->warp.empty());
                     menu.addItem(cmdDisableWarp,"Disable warp",!r->warp.empty());
-                    menu.addItem(cmdRebuildWarp,"Rebuild warped audio",r->needsWarpCache());
+                    menu.addItem(cmdRebuildWarp,"Rebuild edited audio",r->needsWarpCache());
                     menu.addItem(cmdFade, "Fade in and out"); menu.addItem(cmdCrossfade, "Crossfade", canCrossfadeSelection());
                     menu.addItem(cmdRemoveFades, "Remove fades", selectionHasFades());
                     // One submenu per fade: its shape (the first selected clip's is ticked).
@@ -2013,6 +2044,7 @@ private:
                     say(result.ok ? juce::String(status) : result.error);
                     break;
                 }
+                case cmdClipPitch: askForClipPitch(chordSelection, scope); break;
                 case cmdWarp: enableWarp(region); break;
                 case cmdCachedWarp:
                 case cmdLiveRepitch:

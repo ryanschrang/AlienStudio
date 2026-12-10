@@ -646,6 +646,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 object->setProperty("warp", markers);
                 if (r.liveWarp()) object->setProperty("warpMode", "repitch");
             }
+            if (r.transpose != 0) object->setProperty("transpose", r.transpose);
+            if (r.detune != 0) object->setProperty("detune", r.detune);
             object->setProperty("gain", r.gain); object->setProperty("fadeIn", static_cast<int>(r.fadeIn));
             object->setProperty("fadeOut", static_cast<int>(r.fadeOut)); object->setProperty("loopSource", r.loopSource);
             object->setProperty("reversed", r.reversed); object->setProperty("crossfade", static_cast<int>(r.crossfade));
@@ -913,6 +915,14 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             }
             region.warpMode = timeline::WarpMode::repitch;
         }
+        const auto transpose = r->getProperty("transpose"), detune = r->getProperty("detune");
+        if ((!transpose.isVoid() && !transpose.isInt()) || (!detune.isVoid() && !detune.isInt())
+            || !timeline::validClipPitch(static_cast<int>(transpose), static_cast<int>(detune))) {
+            error = "Invalid audio clip pitch.";
+            return false;
+        }
+        region.transpose = static_cast<int>(transpose);
+        region.detune = static_cast<int>(detune);
         const auto gain = r->getProperty("gain"), fadeIn = r->getProperty("fadeIn"), fadeOut = r->getProperty("fadeOut"),
                    loopSource = r->getProperty("loopSource"), reversed = r->getProperty("reversed");
         if (requireAudioEdits || !gain.isVoid() || !fadeIn.isVoid() || !fadeOut.isVoid() || !loopSource.isVoid() || !reversed.isVoid()) {

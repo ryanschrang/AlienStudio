@@ -1591,7 +1591,7 @@ bool ProjectController::setStepVelocity(int step, int velocity) {
 }
 
 bool ProjectController::hasWarpedAudio() const {
-    return std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty();});
+    return std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty() || r.pitchShifted();});
 }
 
 bool ProjectController::hasCachedWarpAudio() const {
@@ -1622,7 +1622,7 @@ juce::String ProjectController::songClipRefusal(const song_clip::Edit& e) const 
     timeline::id_stream::Scope asking;   // a split or copy's new ids are the live edit's to take
     const auto o=song_clip::outcome(doc,e);
     if(!o.next)return {};
-    const bool warp=hasWarpedAudio() || std::any_of(o.next->regions.begin(),o.next->regions.end(),[](const auto& r){return !r.warp.empty();});
+    const bool warp=hasWarpedAudio() || std::any_of(o.next->regions.begin(),o.next->regions.end(),[](const auto& r){return !r.warp.empty() || r.pitchShifted();});
     if(warp && !o.next->playbackEquals(doc.timeline))return "Stop recording before changing Song clips while the song has warped audio.";
     return {};
 }
@@ -1983,7 +1983,7 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
 }
 
 bool ProjectController::songDiffersFromPublished() const {
-    if (!published.known || (published.bpm != doc.bpm && std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty();})) || published.tracks != doc.trackCount() || published.scenes != doc.sceneCount()
+    if (!published.known || (published.bpm != doc.bpm && std::any_of(doc.timeline.regions.begin(),doc.timeline.regions.end(),[](const auto& r){return !r.warp.empty() || r.pitchShifted();})) || published.tracks != doc.trackCount() || published.scenes != doc.sceneCount()
         || !published.timeline.playbackEquals(doc.timeline)) return true;
     std::size_t index = 0;
     for (int s = 0; s < doc.sceneCount(); ++s)
@@ -2049,7 +2049,7 @@ void ProjectController::publishArrangement() {
                 for (const auto& w : song->warped) engine.retainDiskAudioSource(w.owner->streamSource);
             } else {
                 // A failed warp is silent, never silently played unstretched.
-                for (auto& r : song->timeline.regions) if (r.needsWarpCache() || std::any_of(song->warped.begin(),song->warped.end(),[&](const auto& w){return w.id==r.id;})) {r.muted = true;r.warp.clear();}
+                for (auto& r : song->timeline.regions) if (r.needsWarpCache() || std::any_of(song->warped.begin(),song->warped.end(),[&](const auto& w){return w.id==r.id;})) {r.muted = true;r.warp.clear();r.transpose=0;r.detune=0;}
             }
             if (!engine.arrangementMailbox.publish(song)) {
                 warpWorkActive=false;setBusy(false);status("Warp playback snapshot was rejected; Undo or rebuild before playing.",{});return;

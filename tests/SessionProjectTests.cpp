@@ -607,6 +607,22 @@ static void parameterPersistenceTests() {
     require(replacement.instanceId != first.instanceId && PluginState{}.instanceId == 0, "new insertions have fresh identities and empty slots do not");
 }
 
+static void clipPitchFormatChecks() {
+    alien::SessionProjectData project, loaded;
+    alien::timeline::Region region;
+    std::uint32_t clip{};
+    require(project.timeline.place(region, &clip), "place a clip for pitch persistence");
+    require(project.timeline.setPitch({clip}, -12, 37)
+        && !project.timeline.setPitch({clip}, 25, 37), "accept an in-range pitch and refuse an invalid one");
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(project), loaded, error)
+        && loaded.timeline.regions.size() == 1, "reopen the project with its pitched placement");
+    const auto& restored = loaded.timeline.regions.front();
+    require(restored.transpose == -12 && restored.detune == 37
+        && restored.start == region.start && restored.length == region.length,
+        "audio pitch round-trips without changing the placement");
+}
+
 static void warpFormatChecks() {
     alien::SessionProjectData source, loaded; juce::String error;
     alien::timeline::Region r; r.warp={{0,0},{960,.5},{3840,2}};
@@ -905,6 +921,7 @@ int main() {
     drumSliceProjectTests();
     capacityRefusalTests();
     songRowFormatTests();
+    clipPitchFormatChecks();
     warpFormatChecks();
     freezeFormatTests();
     takeFormatTests();
