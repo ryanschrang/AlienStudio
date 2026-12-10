@@ -1,5 +1,6 @@
 #include "MidiControllerProfile.h"
 #include "LaunchpadX.h"
+#include "MackieControl.h"
 #include <vector>
 #include <cstdlib>
 #include <iostream>
@@ -53,8 +54,109 @@ static void checkLaunchpadX() {
     check(!session.handle({0x90, 81, 127}), "new device session starts clear");
 }
 
+static void checkMcuMixer() {
+    using namespace mcu;
+    check(isPortName("MCU Pro") && isPortName("Mackie Control Universal") && !isPortName("MCU Pro XT")
+          && !isPortName("Keyboard") && !isPortName("Mackie Control HUI"), "identify unambiguous MCU main ports");
+    constexpr std::array<std::uint8_t, 18> request{0xf0, 0, 0, 0x66, 0x14, 1, 'A', 'B', 'C', 'D', 'E', 'F', 'G', 1, 2, 3, 4, 0xf7};
+    const auto reply = connectionReply(request);
+    check(reply && *reply == std::array<std::uint8_t, 18>{0xf0, 0, 0, 0x66, 0x14, 2, 'A', 'B', 'C', 'D', 'E', 'F', 'G', 5, 5, 123, 47, 0xf7},
+          "reply to a documented MCU connection query");
+    auto malformed = request;
+    malformed[16] = 0x80;
+    check(!connectionReply(malformed) && !connectionReply(deviceQuery), "ignore incomplete and non-MIDI handshake data");
+    check(faderMessage(8, 8193) == Midi{0xe8, 1, 64}
+          && faderGain(0, 2) == 0 && faderGain(lastPosition, 2) == 2
+          && faderPosition(faderGain(8193, 2), 2) == 8193, "14-bit fader bytes and gain mapping round-trip");
+    const auto text = lcdText("Long Track");
+    check(text == LcdText{'L', 'o', 'n', 'g', ' ', 'T', ' '}
+          && lcdMessage(5, true, text) == std::array<std::uint8_t, 15>{0xf0, 0, 0, 0x66, 0x14, 0x12, 91, 'L', 'o', 'n', 'g', ' ', 'T', ' ', 0xf7},
+          "position and pad each scribble-strip field");
+
+    Mixer mixer;
+    mixer.resize(10);
+    std::array<Track, 10> tracks{101, 102, 103, 104, 105, 106, 107, 108, 109, 110};
+    const auto resolve = [&tracks](int row) { return tracks[static_cast<std::size_t>(row)]; };
+    check(!mixer.handle({0xe0, 1, 64}, resolve), "ignore fader movement from a motor or an untouched control");
+    mixer.handle({0x90, touchFirst, 127}, resolve);
+    auto first = mixer.handle({0xe0, 1, 64}, resolve);
+    check(first && first->kind == Action::fader && first->track == 101 && first->value == 8193 && first->gesture != 0,
+          "touch gates a full-resolution fader gesture");
+    std::swap(tracks[0], tracks[1]);
+    const auto moved = mixer.handle({0xe0, 2, 64}, resolve);
+    check(moved && moved->track == 101 && moved->gesture == first->gesture, "a held fader follows the track identity during reordering");
+    mixer.handle({0x90, bankRight, 127}, resolve);
+    check(mixer.trackOffset() == 0, "banking waits until the track fader is released");
+    mixer.handle({0x80, touchFirst, 64}, resolve);
+    mixer.handle({0x90, bankRight, 0}, resolve);
+    mixer.handle({0x90, bankRight, 127}, resolve);
+    check(mixer.trackOffset() == 8 && mixer.handle({0x90, muteFirst, 127}, resolve) == Action{Action::mute, 109}
+          && !mixer.handle({0x90, soloFirst + 2, 127}, resolve), "partial banks target only present tracks");
+    check(!mixer.handle({0x90, muteFirst, 127}, resolve), "a repeated button press cannot toggle mute twice");
+    mixer.handle({0x80, muteFirst, 1}, resolve);
+    check(mixer.handle({0x90, muteFirst, 127}, resolve) == Action{Action::mute, 109}, "release allows the next button press");
+    check(mixer.handle({0xb0, panFirst, 0x43}, resolve) == Action{Action::pan, 109, -3}
+          && !mixer.handle({0xb0, panFirst, 0x40}, resolve), "decode relative pan movements");
+    check(mixer.handle({0x90, play, 127}, resolve) == Action{Action::start}
+          && mixer.handle({0x90, stop, 127}, resolve) == Action{Action::stop}
+          && mixer.handle({0x90, record, 127}, resolve) == Action{Action::record}
+          && !mixer.handle({0x90, play, 0}, resolve), "dispatch transport presses and ignore releases");
+    mixer.handle({0x90, touchFirst + masterStrip, 127}, resolve);
+    const auto master = mixer.handle({0xe8, 127, 127}, resolve);
+    check(master && master->kind == Action::master && master->value == lastPosition && master->gesture != first->gesture,
+          "the independent master fader carries its own gesture");
+    check(!mixer.handle({0xe9, 127, 127}, resolve), "ignore unsupported fader channels");
+
+    ActionBatch batch;
+    std::vector<Action> edits;
+    const auto apply = [&](const Action& action) { edits.push_back(action); };
+    batch.push(*first, apply);
+    batch.push(*master, apply);
+    batch.push(*moved, apply);
+    batch.push(Action{Action::mute, 109}, apply);
+    check(edits == std::vector<Action>{*moved, *master, {Action::mute, 109}},
+          "a burst applies one move per fader gesture before the next button command");
+
+    std::vector<std::vector<std::uint8_t>> feedback;
+    double gain = 1.0;
+    Transport transport{true, false, false};
+    const auto render = [&] {
+        mixer.refresh([&](int row) {
+            check(row >= 8 && row < 10, "feedback reads only available bank rows");
+            return Strip{resolve(row), "Track " + std::to_string(row + 1), "0.0", gain, 0.0, row == 8, false, row == 8};
+        }, 1.0, 4.0, transport, [&](const auto& bytes) { feedback.emplace_back(bytes.begin(), bytes.end()); });
+    };
+    const auto contains = [&](const auto& bytes) {
+        return std::find(feedback.begin(), feedback.end(), std::vector<std::uint8_t>(bytes.begin(), bytes.end())) != feedback.end();
+    };
+    render();
+    check(contains(faderMessage(0, faderPosition(1.0, 2.0))) && contains(faderMessage(7, 0))
+          && !contains(faderMessage(8, faderPosition(1.0, 4.0)))
+          && contains(lcdMessage(0, false, lcdText("Track 9"))) && contains(led(muteFirst, true)) && contains(led(play, true)),
+          "connect publishes motor positions, names and lamps, without moving the held master");
+    feedback.clear();
+    render();
+    check(feedback.empty(), "steady state produces no repeating feedback");
+    mixer.handle({0x90, touchFirst, 127}, resolve);
+    gain = 0.5;
+    render();
+    check(feedback.size() == 1 && contains(faderMessage(1, faderPosition(0.5, 2.0))),
+          "external gain changes update the other motor while the touched strip stays under the user");
+    feedback.clear();
+    mixer.handle({0x90, touchFirst, 0}, resolve);
+    mixer.handle({0x90, touchFirst + masterStrip, 0}, resolve);
+    transport = {false, false, true};
+    render();
+    check(contains(faderMessage(0, faderPosition(0.5, 2.0))) && contains(faderMessage(8, faderPosition(1.0, 4.0)))
+          && contains(led(play, false)) && contains(led(record, true)), "release resynchronizes motors and count-in lights Record");
+    mixer.reset();
+    mixer.resize(10);
+    check(mixer.trackOffset() == 0 && !mixer.handle({0xe0, 0, 64}, resolve), "reconnect clears bank and held gestures");
+}
+
 int main(){
     checkLaunchpadX();
+    checkMcuMixer();
     check(recognizeMidiController("MPK mini 3")==MidiControllerFamily::mpkMini,"recognize MPK mini");
     check(recognizeMidiController("Akai MPK mini Plus")==MidiControllerFamily::mpkMiniPlus,"recognize Plus");
     check(recognizeMidiController("MPK mini IV")==MidiControllerFamily::mpkMiniIV,"recognize IV");
