@@ -635,6 +635,7 @@ private:
     static alien::HardwareIO::MidiPort::State hardwareMidiState(void* context, int track) noexcept;
     static void hardwareMidiNote(void* context, int track, int note, float velocity, bool on, int sampleOffset) noexcept;
     void sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset) noexcept;
+    void routeLiveChannelVoice(int status, int data1, int data2, std::uint8_t source) noexcept;
     // Where a track's clip sends its notes. MIDI-08 part 2: a note recorded with MPE expression comes with an
     // expression voice and plays on a synth channel of its own (see PianoRollScheduler).
     struct PatternSend {

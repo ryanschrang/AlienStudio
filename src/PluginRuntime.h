@@ -387,6 +387,10 @@ public:
         if(track<tracks.size()&&!racks[track].frozen&&channel>=1&&channel<=16&&roomFor(track))
             midi[track].addEvent(juce::MidiMessage::channelPressureChange(channel,std::clamp(value,0,127)),sampleOffset);
     }
+    void shortMidiMessage(std::size_t track, const juce::MidiMessage& message) noexcept {
+        if (track < tracks.size() && !racks[track].frozen && roomFor(track))
+            midi[track].addEvent(message, sampleOffset);
+    }
     void note(std::size_t track, int note, float velocity, bool on, int channel = 1) noexcept {
         if(track>=tracks.size()||racks[track].frozen||!roomFor(track))return;
         midi[track].addEvent(on ? juce::MidiMessage::noteOn(channel,note,velocity) : juce::MidiMessage::noteOff(channel,note), sampleOffset);

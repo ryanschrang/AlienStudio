@@ -13,14 +13,14 @@ namespace alien {
 class MidiNoteState {
 public:
     static bool supported(int status, int a, int b) noexcept {
-        if (status < 0x80 || status > 0xef || a < 0 || a > 127 || b < 0 || b > 127) return false;
-        return (status & 0xf0) == 0x80 || (status & 0xf0) == 0x90 || (status & 0xf0) == 0xb0
-            || (status & 0xf0) == 0xd0 || (status & 0xf0) == 0xe0;
+        // All seven MIDI 1.0 channel voice statuses. For two-byte messages, b is padding.
+        return status >= 0x80 && status <= 0xef && a >= 0 && a <= 127 && b >= 0 && b <= 127;
     }
     template<class Send> void handle(int status, int a, int b, Send&& send) noexcept {
         if (!supported(status, a, b)) return;
         const auto channel = static_cast<std::size_t>(status & 15);
-        if ((status & 0xf0) == 0xe0 || (status & 0xf0) == 0xd0) return; // forwarded through the control callback
+        const int type = status & 0xf0;
+        if (type != 0x80 && type != 0x90 && type != 0xb0) return;
         auto& c = channels[channel];
         if ((status & 0xf0) == 0xb0) {
             if (a == 64) {
@@ -171,6 +171,11 @@ public:
     // A consumer assembling a multi-byte control can use the event's token to distinguish devices reusing a port slot.
     template<class Send, class Control, class NoteTap>
     void processRoutedWithToken(Send&& send, Control&& control, NoteTap&& noteTap) noexcept {
+        processRoutedWithToken(std::forward<Send>(send), std::forward<Control>(control),
+            std::forward<NoteTap>(noteTap), [](int, int, int, std::uint8_t) noexcept {});
+    }
+    template<class Send, class Control, class NoteTap, class ChannelVoice>
+    void processRoutedWithToken(Send&& send, Control&& control, NoteTap&& noteTap, ChannelVoice&& channelVoice) noexcept {
         auto resetSources = [&]() noexcept {
             for (std::size_t source = 0; source < states.size(); ++source)
                 states[source].reset([&](int n, float v, int ch) noexcept { send(n, v, ch, static_cast<std::uint8_t>(source)); });
@@ -195,6 +200,10 @@ public:
                 else if ((e.status & 0xf0) == 0xd0)
                     control(e.status & 15, 129, e.a, e.source, e.token);   // MIDI-08: channel pressure, 0-127
                 const int type = e.status & 0xf0;
+                if (type == 0xa0 || type == 0xc0) {
+                    channelVoice(e.status, e.a, e.b, e.source);
+                    continue;
+                }
                 const bool noteOn = type == 0x90 && e.b > 0;
                 if ((type == 0x80 || type == 0x90) && noteTap(e.status & 15, e.a, noteOn)) {
                     if (noteOn) states[e.source].handle(0x80 | (e.status & 15), e.a, 0,

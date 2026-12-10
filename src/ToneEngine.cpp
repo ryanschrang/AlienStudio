@@ -414,6 +414,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             if (outcome.releaseCode >= 0) controllerEvents.push({static_cast<std::int16_t>(outcome.releaseCode), 0});
             if (outcome.code >= 0) controllerEvents.push({static_cast<std::int16_t>(outcome.code), static_cast<std::int16_t>(on ? 127 : 0)});
             return outcome.consumed;
+        },
+        [this](int status, int data1, int data2, std::uint8_t source) noexcept {
+            routeLiveChannelVoice(status, data1, data2, source);
         });
     flushExpressionChanges();   // MIDI-08 part 2
     {   // MIDI-07 Note repeat: strike the held live notes on the grid lines this block covers.
@@ -1880,6 +1883,41 @@ void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::u
         // Preserve the familiar live synth when no armed or monitored track is listening.
         sendMidi(note, velocity, channel);
     }
+}
+
+void ToneEngine::routeLiveChannelVoice(int status, int data1, int data2, std::uint8_t source) noexcept {
+    const int type = status & 0xf0;
+    const int channel = (status & 0x0f) + 1;
+    const auto message = type == 0xa0 ? juce::MidiMessage::aftertouchChange(channel, data1, data2)
+                                      : juce::MidiMessage::programChange(channel, data1);
+    auto send = [&](std::size_t track) noexcept {
+        if (plugins->racks[track].frozen) return;
+        if (plugins->hasInstrument(track)) plugins->shortMidiMessage(track, message);
+        const auto& controls = tracks[track];
+        if (!controls.midiOutputActive.load(std::memory_order_acquire)) return;
+        const int outputChannel = controls.midiChannel.load(std::memory_order_relaxed);
+        if (outputChannel < 1 || outputChannel > 16) return;
+        midiOutputs[track].push(static_cast<std::uint8_t>(type | (outputChannel - 1)),
+                               static_cast<std::uint8_t>(data1), static_cast<std::uint8_t>(data2),
+                               plugins->sampleOffset, controls.midiOffsetMs.load(std::memory_order_relaxed));
+    };
+    bool hasListeners = false;
+    for (std::size_t track = 0; track < sessionTracks; ++track) {
+        const auto& controls = tracks[track];
+        const bool armed = controls.armed.load(std::memory_order_relaxed);
+        const int monitor = controls.monitor.load(std::memory_order_relaxed);
+        const bool always = monitor == static_cast<int>(alien::InputMonitor::always);
+        hasListeners = hasListeners || armed || always;
+        if (!always && !(armed && monitor == static_cast<int>(alien::InputMonitor::automatic))) continue;
+        const int selectedSource = controls.midiInputSource.load(std::memory_order_relaxed);
+        const int selectedChannel = controls.midiInputChannel.load(std::memory_order_relaxed);
+        if ((selectedSource < 0 || selectedSource == source) && (selectedChannel == 0 || selectedChannel == channel))
+            send(track);
+    }
+    if (hasListeners) return;
+    if (monitorTrack >= 0) send(static_cast<std::size_t>(monitorTrack));
+    else if (currentLiveDrumTrack >= 0) send(static_cast<std::size_t>(currentLiveDrumTrack));
+    else if (currentLiveRackChannel >= 0) plugins->liveRack(currentLiveRackChannel, message);
 }
 
 void ToneEngine::sendMidiControl(int channel, int controller, int value) noexcept {

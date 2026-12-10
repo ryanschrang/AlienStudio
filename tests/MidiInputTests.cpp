@@ -280,7 +280,51 @@ static void noteTapTests() {   // a tap takes a mapped pad's notes before the no
     pipe.push(token, 0x80, 60, 64); pipe.process(r, control, record); kinds[2] = !noteOn;
     require(kinds[0] && kinds[1] && kinds[2] && r.silent(), "the tap is told note-on for a real note-on and off otherwise");
 }
+static void advancedMessageTests() {
+    MidiInputPipe pipe;
+    const auto token = pipe.beginSession(3);
+    Recorder gates;
+    std::array<std::array<int, 3>, 5> messages{};
+    std::size_t count{};
+    auto append = [&](int status, int a, int b) noexcept {
+        require(count < messages.size(), "unexpected advanced MIDI message");
+        messages[count++] = {status, a, b};
+    };
+    require(pipe.push(token, 0x94, 60, 100), "hold note before poly pressure");
+    require(pipe.push(token, 0xb4, 0, 3) && pipe.push(token, 0xb4, 32, 9), "queue bank select");
+    require(pipe.push(token, 0xc4, 42, 0), "queue program change");
+    require(pipe.push(token, 0xa4, 60, 99) && pipe.push(token, 0xa4, 60, 0), "queue poly pressure and its zero value");
+    require(!pipe.push(token, 0xc4, 128, 0) && !pipe.push(token, 0xa4, 60, 128), "reject invalid MIDI data");
+    const auto before = allocations.load();
+    auto drain = [&] {
+        pipe.processRoutedWithToken(
+            [&](int n, float v, int ch, std::uint8_t) noexcept { gates(n, v, ch); },
+            [&](int ch, int cc, int value, std::uint8_t source, MidiInputPipe::Token session) noexcept {
+                if (ch < 0) return;
+                require(source == 3 && session == token, "bank select source");
+                append(0xb0 | ch, cc, value);
+            },
+            [](int, int, bool) noexcept { return false; },
+            [&](int status, int a, int b, std::uint8_t source) noexcept {
+                require(source == 3, "advanced MIDI source");
+                append(status, a, b);
+            });
+    };
+    drain();
+    const std::array<std::array<int, 3>, 5> expected{{{0xb4, 0, 3}, {0xb4, 32, 9}, {0xc4, 42, 0},
+                                                    {0xa4, 60, 99}, {0xa4, 60, 0}}};
+    require(count == messages.size() && messages == expected, "bank, program and pressure retain input order");
+    require(gates.count == 1 && gates.gates[4][60], "advanced events leave note gates alone");
+    require(pipe.push(token, 0xc4, 43, 0), "queue message before device disconnect");
+    pipe.endSession(3);
+    drain();
+    require(count == messages.size() && gates.silent(), "disconnect discards queued program and releases the note");
+    require(allocations.load() == before, "advanced MIDI input drain never allocates");
+}
+
+
 int main() {
+    advancedMessageTests();
     noteTapTests();
     translationTests(); queueTests(); lifecycleTests(); multiDeviceTests(); concurrentTests();
     std::cout << "MIDI translation, sustain, bounded queue, device lifecycle, concurrency and allocation passed\n";
