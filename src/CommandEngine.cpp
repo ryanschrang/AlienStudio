@@ -257,6 +257,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::copy: return "Copy " + clips + " " + ticks + " ticks later" + (edit->lanes != 0 ? " and " + juce::String(edit->lanes) + " lanes down" : juce::String{});
         case Kind::comp: return "Comp ticks " + ticks + " to " + juce::String(edit->end) + " from take " + juce::String(static_cast<juce::int64>(edit->take));
         case Kind::forget: return "Forget take " + juce::String(static_cast<juce::int64>(edit->take));
+        case Kind::pitch: return "Set audio pitch of " + clips + " to " + juce::String(edit->semitones)
+            + " semitones and " + juce::String(edit->cents) + " cents";
         case Kind::setWarp: return edit->warp.empty() ? "Turn off warp for " + clips : "Warp " + clips + " with " + juce::String(static_cast<int>(edit->warp.size())) + " markers";
         case Kind::addWarp: return "Add a warp marker to " + clips + " at content tick " + ticks;
         case Kind::moveWarp: return "Move warp marker " + juce::String(edit->index) + " of " + clips + " to content tick " + ticks;
@@ -1311,6 +1313,9 @@ std::optional<song_clip::Edit> songClipEdit(const Command& command) {
     if (const auto* c = std::get_if<DeleteSongClips>(&command)) { e.kind = Kind::remove; e.clips = c->clips; return e; }
     if (const auto* c = std::get_if<SetSongClipsMuted>(&command)) { e.kind = Kind::mute; e.clips = c->clips; e.on = c->muted; return e; }
     if (const auto* c = std::get_if<SetSongClipGain>(&command)) { e.kind = Kind::gain; e.clips = c->clips; e.gain = c->gain; return e; }
+    if (const auto* c = std::get_if<SetSongClipPitch>(&command)) {
+        e.kind = Kind::pitch; e.clips = c->clips; e.semitones = c->semitones; e.cents = c->cents; return e;
+    }
     if (const auto* c = std::get_if<SetSongClipFades>(&command)) { e.kind = Kind::fades; e.clips = c->clips; e.ticks = c->fadeIn; e.fadeOut = c->fadeOut; return e; }
     if (const auto* c = std::get_if<SetSongClipFadeIn>(&command)) { e.kind = Kind::fadeIn; e.clips = {c->clip}; e.ticks = c->ticks; return e; }
     if (const auto* c = std::get_if<SetSongClipFadeOut>(&command)) { e.kind = Kind::fadeOut; e.clips = {c->clip}; e.ticks = c->ticks; return e; }

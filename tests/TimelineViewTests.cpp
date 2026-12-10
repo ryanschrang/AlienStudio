@@ -2765,6 +2765,8 @@ int main() {
     sampleDropChecks();
     explorerDropChecks();
     recordingCommandViewChecks();
+    clipPitchRenderChecks();
+    clipPitchCommandChecks();
     warpRenderChecks();
     warpEditorChecks();
     liveRepitchEditorChecks();

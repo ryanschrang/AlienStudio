@@ -27,14 +27,22 @@ inline std::shared_ptr<SessionAudioClip> renderRegionWarp(const SessionAudioClip
     if (!input.valid()) {error="Invalid warp source audio.";return {};}
     const timeline::TempoMap tempo{song.tempoChanges, song.tempo};
     const auto totalSeconds = tempo.secondsBetween(static_cast<double>(region.start), static_cast<double>(region.end() + tailTicks));
-    if (!timeline::validWarp(region.warp) || region.warp.empty() || !std::isfinite(totalSeconds) || totalSeconds <= 0
-        || totalSeconds * input.sampleRate > static_cast<double>(INT64_MAX - 8192)) { error = "Invalid warp duration."; return {}; }
+    const double pitch = std::exp2((region.transpose + region.detune / 100.0) / 12.0);
+    if (!timeline::validClipPitch(region.transpose, region.detune) || !timeline::validWarp(region.warp)
+        || !std::isfinite(totalSeconds) || totalSeconds <= 0
+        || totalSeconds * input.sampleRate * std::max(1.0, pitch) >= static_cast<double>(INT64_MAX / 2)) {
+        error = "Invalid warp or pitch duration.";
+        return {};
+    }
     const auto total = static_cast<std::int64_t>(std::ceil(totalSeconds * input.sampleRate));
-    auto sourceAt = [&](std::int64_t frame) {
-        const double tick = tempo.tickAfter(static_cast<double>(region.start), frame / input.sampleRate);
+    const auto stretched = static_cast<std::int64_t>(std::ceil(total * pitch));
+    const auto sourceAt = [&](std::int64_t frame) {
+        const double seconds = (frame / pitch) / input.sampleRate;
+        if (region.warp.empty()) return (region.audioOffset + seconds) * input.sampleRate;
+        const double tick = tempo.tickAfter(static_cast<double>(region.start), seconds);
         return timeline::warpSeconds(region.warp, region.offset + tick - region.start) * input.sampleRate;
     };
-    const double firstSource=sourceAt(0),lastSource=sourceAt(total);
+    const double firstSource=sourceAt(0),lastSource=sourceAt(stretched);
     if(!std::isfinite(firstSource) || !std::isfinite(lastSource) || std::abs(firstSource)>static_cast<double>(INT64_MAX/2) || std::abs(lastSource)>static_cast<double>(INT64_MAX/2)) {error="Warp source range is too large.";return {};}
     // Refuse extreme settings rather than silently changing pitch or using an unbounded search.
     std::vector<double> breaks{static_cast<double>(region.start), static_cast<double>(region.end() + tailTicks)};
@@ -45,8 +53,11 @@ inline std::shared_ptr<SessionAudioClip> renderRegionWarp(const SessionAudioClip
         const double a=std::max(breaks[i-1], static_cast<double>(region.start)), b=std::min(breaks[i], static_cast<double>(region.end()+tailTicks));
         if (b<=a) continue;
         const double sourceSeconds=timeline::warpSeconds(region.warp,region.offset+b-region.start)-timeline::warpSeconds(region.warp,region.offset+a-region.start);
-        const double duration=tempo.secondsBetween(a,b);
-        if (sourceSeconds > 0 && (duration/sourceSeconds < .125 || duration/sourceSeconds > 8)) { error="Warp segment exceeds the supported 1/8 to 8x duration range."; return {}; }
+        const double duration=tempo.secondsBetween(a,b) * pitch;
+        if (sourceSeconds > 0 && (duration/sourceSeconds < .125 || duration/sourceSeconds > 8)) {
+            error = "Combined warp and pitch stretch exceeds the supported 1/8 to 8x duration range.";
+            return {};
+        }
     }
     std::unique_ptr<DiskAudioReader> reader;
     if (input.streamed()) { reader=input.streamSource->open(); if (!reader) { error="Cannot open warp source audio."; return {}; } }
@@ -82,9 +93,41 @@ inline std::shared_ptr<SessionAudioClip> renderRegionWarp(const SessionAudioClip
         }
         return true;
     };
-    const auto virtualLength=region.loopSource?std::max(sourceLength,static_cast<std::int64_t>(sourceAt(total))+16384):sourceLength;
-    const bool ok=streamMappedTempoWarp(virtualLength,input.sampleRate,input.channels,total,sourceAt,cancel,read,
-        [&](const float* const* data,int channels,int count) { return output->writeFromFloatArrays(data,channels,count); });
+    const auto virtualLength=region.loopSource?std::max(sourceLength,static_cast<std::int64_t>(lastSource)+16384):sourceLength;
+    // Stretch by the pitch factor first, then resample into a duration-matched cache.
+    // Each intermediate block can be discarded once the next source position is known.
+    constexpr int chunk = 4096;
+    std::array<float, chunk> leftOut{}, rightOut{};
+    const float* out[]{leftOut.data(), rightOut.data()};
+    std::int64_t sourceFrame{}, written{};
+    int buffered{};
+    std::array<float, 2> previous{};
+    const auto emit = [&](float l, float r) {
+        leftOut[buffered] = l; rightOut[buffered] = r;
+        ++buffered; ++written;
+        if (buffered < chunk) return true;
+        buffered = 0;
+        return output->writeFromFloatArrays(out, input.channels, chunk);
+    };
+    bool ok = streamMappedTempoWarp(virtualLength, input.sampleRate, input.channels, stretched, sourceAt, cancel, read,
+        [&](const float* const* data, int channels, int count) {
+            if (pitch == 1.0) return output->writeFromFloatArrays(data, channels, count);
+            for (int i = 0; i < count; ++i, ++sourceFrame) {
+                const std::array<float, 2> current{data[0][i], channels == 2 ? data[1][i] : data[0][i]};
+                if (sourceFrame == 0) previous = current;
+                while (written < total && written * pitch <= sourceFrame) {
+                    const float fraction = static_cast<float>(written * pitch - (sourceFrame - 1));
+                    if (!emit(std::lerp(previous[0], current[0], fraction), std::lerp(previous[1], current[1], fraction)))
+                        return false;
+                }
+                previous = current;
+            }
+            return true;
+        });
+    if (ok && pitch != 1.0) {
+        while (ok && written < total && !cancel.load()) ok = emit(previous[0], previous[1]);
+        if (ok && buffered > 0) ok = output->writeFromFloatArrays(out, input.channels, buffered);
+    }
     if (!ok || cancel.load()) {output.reset();error=cancel.load()?"Warp render cancelled.":"Warp source read or cache write failed.";return {};}
     const bool flushed=output->flush();output.reset();
     if (!flushed) {error="Could not flush the warp cache.";return {};}
@@ -133,20 +176,21 @@ inline bool prepareArrangementWarps(ArrangementPlayback& song, const std::atomic
         if (!r.needsWarpCache()) continue;
         std::int64_t tail=0;
         for(const auto& next:song.timeline.regions)if(next.row==r.row && next.start==r.end())tail=std::max(tail,next.crossfade);
-        if (r.muted || r.start>=to || r.end()+tail<=from) {r.warp.clear();r.muted=true;continue;}
+        if (r.muted || r.start>=to || r.end()+tail<=from) {r.warp.clear();r.transpose=0;r.detune=0;r.muted=true;continue;}
         const auto* source=song.clipFor(r,static_cast<std::size_t>(r.row)).audio;
         if (!source) {error="A warped region has no available audio source.";return false;}
         // Retain the original musical origin through a trim/split. Rendering
         // from each new cut would reset WSOLA's alignment and change the sound.
-        const auto prefix=std::min<std::int64_t>(timeline::maxLength,std::max<std::int64_t>(0,r.offset-r.warp.front().tick));
+        const auto prefix=r.warp.empty() ? 0 : std::min<std::int64_t>(timeline::maxLength,std::max<std::int64_t>(0,r.offset-r.warp.front().tick));
         auto renderRegion=r;renderRegion.start-=prefix;renderRegion.length+=prefix;renderRegion.offset-=prefix;
-        renderRegion.audioOffset=std::max(0.0,timeline::warpSeconds(r.warp,static_cast<double>(renderRegion.offset)));
+        if (!r.warp.empty())
+            renderRegion.audioOffset=std::max(0.0,timeline::warpSeconds(r.warp,static_cast<double>(renderRegion.offset)));
         auto clip=renderRegionWarp(*source,renderRegion,song.timeline,tail,cancel,error);
         if (!clip) return false;
         const auto at=std::lower_bound(song.warped.begin(),song.warped.end(),r.id,[](const auto& w,std::uint32_t id){return w.id<id;});
         song.warped.insert(at,ArrangementPlayback::WarpedRegion{r.id,std::move(clip)});
         r.audioOffset=timeline::TempoMap{song.timeline.tempoChanges,song.timeline.tempo}.secondsBetween(static_cast<double>(renderRegion.start),static_cast<double>(r.start));
-        r.loopSource=false;r.reversed=false;r.warp.clear();
+        r.loopSource=false;r.reversed=false;r.warp.clear();r.transpose=0;r.detune=0;
     }
     if(cancel.load()){error="Warp preparation cancelled.";return false;}
     return true;

@@ -292,6 +292,10 @@ inline double warpTick(const std::vector<WarpMarker>& markers, double seconds) n
     return a->tick + (seconds - a->seconds) * static_cast<double>(b->tick - a->tick) / (b->seconds - a->seconds);
 }
 
+inline constexpr bool validClipPitch(int semitones, int cents) noexcept {
+    return semitones >= -24 && semitones <= 24 && cents >= -100 && cents <= 100;
+}
+
 struct Region {
     std::uint32_t id{};
     std::uint32_t group{};            // 0: not grouped. Regions sharing a group move, copy and select together.
@@ -309,8 +313,11 @@ struct Region {
     double audioOffset{};
     std::vector<WarpMarker> warp; // empty: ordinary, unstretched audio
     WarpMode warpMode{WarpMode::pitchPreserving};
+    int transpose{}, detune{}; // semitones and cents
     bool liveWarp() const noexcept { return warpMode == WarpMode::repitch && !warp.empty(); }
-    bool needsWarpCache() const noexcept { return !warp.empty() && warpMode == WarpMode::pitchPreserving; }
+    bool pitchShifted() const noexcept { return transpose != 0 || detune != 0; }
+    // Live Re-Pitch reads the source in the callback. A pitch-preserving warp or a transpose still needs a worker cache.
+    bool needsWarpCache() const noexcept { return pitchShifted() || (!warp.empty() && warpMode == WarpMode::pitchPreserving); }
     bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || liveWarp(); }
     bool muted{};
     // Non-destructive audio edits. The source file is immutable; playback and export
@@ -478,7 +485,7 @@ struct Timeline {
         if (takes.size() > maxTakes) return false;
         for (std::size_t i = 0; i < takes.size(); ++i) {
             const auto& r = takes[i];
-            if (!r.validWarpMode() || !validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes
+            if (!r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes
                 || r.start < 0 || r.start > length() || r.length < 1 || r.length > length() - r.start
                 || r.offset < 0 || r.offset > maxLength || !std::isfinite(r.audioOffset) || r.audioOffset < 0
                 || !std::isfinite(r.gain) || r.gain < 0 || r.gain > 64
@@ -519,7 +526,7 @@ struct Timeline {
         std::vector<const Region*> order;
         order.reserve(regions.size());
         for (const auto& r : regions) {
-            if (!r.validWarpMode() || !validWarp(r.warp) || (!r.warp.empty() && r.isPattern()) || r.id == 0 || r.start < 0 || r.length < 1 || r.end() > length() || r.offset < 0
+            if (!r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || (!r.warp.empty() && r.isPattern()) || r.id == 0 || r.start < 0 || r.length < 1 || r.end() > length() || r.offset < 0
                 || !std::isfinite(r.audioOffset) || r.audioOffset < 0.0 || !std::isfinite(r.gain) || r.gain < 0.0 || r.gain > 64.0
                 || r.fadeIn < 0 || r.fadeOut < 0 || r.fadeIn > r.length || r.fadeOut > r.length
                 || r.crossfade < 0 || r.crossfade > r.length
@@ -578,7 +585,7 @@ struct Timeline {
         for (std::size_t i = 0; i < regions.size(); ++i) {
             const auto& a = regions[i]; const auto& b = o.regions[i];
             if (a.row != b.row || a.source != b.source || a.clip != b.clip || a.rackClip != b.rackClip || a.start != b.start || a.length != b.length
-                || a.warp != b.warp || a.warpMode != b.warpMode || a.offset != b.offset || a.audioOffset != b.audioOffset || a.gain != b.gain
+                || a.warp != b.warp || a.warpMode != b.warpMode || a.transpose != b.transpose || a.detune != b.detune || a.offset != b.offset || a.audioOffset != b.audioOffset || a.gain != b.gain
                 || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
                 || a.reversed != b.reversed || a.muted != b.muted
                 || a.fadeInCurve != b.fadeInCurve || a.fadeOutCurve != b.fadeOutCurve || a.crossfadeCurve != b.crossfadeCurve) return false;
@@ -885,6 +892,22 @@ struct Timeline {
     }
     bool setLoopSource(const Ids& ids, bool looped) { return editAudio(ids, [=](Region& r) { if (r.loopSource == looped) return false; r.loopSource = looped; return true; }); }
     bool setReversed(const Ids& ids, bool reversed) { return editAudio(ids, [=](Region& r) { if (r.reversed == reversed) return false; r.reversed = reversed; return true; }); }
+    bool setPitch(const Ids& ids, int semitones, int cents) {
+        if (!validClipPitch(semitones, cents) || ids.empty()) return false;
+        for (const auto id : ids) {
+            const auto* region = find(id);
+            if (!region || !region->playsCell()) return false;
+        }
+        bool changed = false;
+        for (auto& region : regions) if (contains(ids, region.id)
+            && (region.transpose != semitones || region.detune != cents)) {
+            region.transpose = semitones;
+            region.detune = cents;
+            changed = true;
+        }
+        return changed;
+    }
+
     bool setGain(const Ids& ids, double gain) {
         if (!std::isfinite(gain) || gain < 0.0 || gain > 64.0) return false;
         return editAudio(ids, [=](Region& r) { if (std::abs(r.gain - gain) < 1.0e-12) return false; r.gain = gain; return true; });
