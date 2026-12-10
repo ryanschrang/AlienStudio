@@ -4,7 +4,7 @@
 
 - Fewer duplicate implementations of the same workstream ID.
 - Fewer surprise conflicts on shared hot files and format versions.
-- Clear handoffs between Grok Build, Codex, Claude Code, and Antigravity.
+- Clear handoffs between Grok Build, Codex, Claude Code, Antigravity, and OpenCode.
 - Works from a clone alone; no agent-vendor lock-in.
 
 ## Sources of truth
@@ -13,11 +13,12 @@
 | --- | --- |
 | What to build next | `docs/ROADMAP.md` order + `docs/FEATURE_CHECKLIST.md` status |
 | Hard ownership of an ID | Open GitHub PR (draft or ready) titled with that ID |
-| Soft status / mailbox | `.agents/claims/` (if enabled) and/or PR comments |
+| Soft progress / decisions / advisory locks | `.shared-context/` |
 | Process rules | Root `AGENTS.md` + this skill |
 | Product AI assistant | `docs/AI_ASSISTANT_PLAN.md` (unrelated to this protocol) |
 
-If soft claim text and an open PR disagree, **the open PR wins**.
+If soft files and an open PR disagree, **the open PR wins**. Soft locks are
+advisory; stale locks are expected.
 
 ## Claim lifecycle
 
@@ -28,9 +29,9 @@ unclaimed -> claimed (draft PR) -> in-progress -> blocked? -> review -> done
 ```
 
 1. **Claim early.** Draft PR before substantial coding.
-2. **One active claim per ID.** Sub-slices of the same ID must be sequenced or
-   explicitly partitioned in the PR description (disjoint files).
-3. **Release on abandon.** Close the PR and clear/release the soft claim.
+2. **One hard claim per ID.** Soft progress may note adjacent slices only when
+   the human partitions files explicitly.
+3. **Release on abandon.** Close the PR and clear/release soft progress and locks.
 
 ## Parallelism rules (from ROADMAP, restated for agents)
 
@@ -42,41 +43,44 @@ unclaimed -> claimed (draft PR) -> in-progress -> blocked? -> review -> done
 - Checklist/roadmap table rows are never edited in feature PRs; use
   `docs/changes/`.
 
-## Status updates
+## Soft shared state (`.shared-context/`)
 
-Use the field list in `status-schema.md`. Prefer:
+| Subdir | Use |
+| --- | --- |
+| `progress/` | Live workstream status (`<id>-<agent>.md`) |
+| `decisions/` | Short architectural notes other agents should see |
+| `locks/` | Advisory path intents — not mutexes |
+| `templates/` | Copy-from starters |
+| `SCHEMA.md` | Field reference |
 
-- Short PR comment when the only readers are GitHub users.
-- Soft claim file update when another agent may not see GitHub UI state yet
-  (offline clone, different tool).
-
-Keep updates factual: files touched, blockers, next step, format bump.
+Prefer updating soft files when another agent may not see GitHub UI state yet.
+Keep a short PR comment for human reviewers when blocked or handing off.
 
 ## Conflict examples
 
 | Situation | Correct action |
 | --- | --- |
 | Open PR `PARITY-02: …` exists | Do not start another `PARITY-02` implementation |
-| Two agents need `CommandEngine` appends | Sequence PRs; second rebases and appends after the first merges |
-| Soft claim says free, draft PR exists | Treat as claimed |
-| Draft PR closed without merge | ID is free after soft claim `released` / file removed |
-| Listening check still pending | Do not open a second code PR for the same ID unless the human splits a new slice |
+| Soft progress says free, draft PR exists | Treat as claimed |
+| Advisory lock exists, no open PR, lock is stale | Proceed after checking open PRs; replace/remove the stale lock |
+| Two agents need `CommandEngine` appends | Sequence PRs; second rebases after the first merges |
+| Soft file edited to contradict an open PR | Ignore; open PR remains ownership |
 
 ## Security
 
-- Never write secrets, API keys, tokens, credential manager paths, or private
-  machine-local paths into claims, status files, or PR bodies beyond what the
+- Never write secrets, API keys, tokens, credential paths, or private
+  machine-local paths into `.shared-context/` or PR bodies beyond what the
   project already publishes.
-- Do not paste private cloud-agent transcripts or access tokens into the repo.
-- Agents should only create or update **their own** soft claim files unless the
-  human owner explicitly reassigns the claim.
+- Cloud-agent IDs may appear in soft status for debugging; they are not ownership.
+- Do not edit another agent's soft files as authority over an open PR. Update
+  your own progress/locks; ask the human to reassign hard claims.
 
-## Adapter notes
+## Adapter map
 
-- **Codex / Antigravity:** discover this skill under `.agents/skills/`.
-- **Claude Code:** expect `.claude/skills/cross-agent-coordination` (symlink)
-  once adapters are approved.
-- **OpenCode:** keep using `.opencode/skills/alien-studio` for product rules;
-  add a coordination symlink when approved.
-- **Grok Build:** follow `AGENTS.md`; load this skill when starting or
-  coordinating workstreams.
+| Agent | Skill discovery | Root pointer |
+| --- | --- | --- |
+| Codex | `.agents/skills/cross-agent-coordination/` | `AGENTS.md` |
+| Antigravity | `.agents/skills/…` | `AGENTS.md`, thin `GEMINI.md` |
+| Claude Code | `.claude/skills/cross-agent-coordination` → canonical | thin `CLAUDE.md` |
+| OpenCode | `.opencode/skills/cross-agent-coordination` → canonical; keep `alien-studio` in place | — |
+| Grok Build / Cursor | load canonical skill via `AGENTS.md` | `AGENTS.md` |

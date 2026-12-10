@@ -1,45 +1,36 @@
-# Agent coordination for Alien Studio
+# Agent skills for Alien Studio
 
-This directory is the **canonical, git-native** home for coding-agent skills and
-optional soft claims. Codex and Antigravity load `.agents/skills/` by default.
-Other agents use thin adapters (see below) or follow `AGENTS.md`.
+Canonical, git-native home for coding-agent skills. Codex and Antigravity load
+`.agents/skills/` by default. Claude Code and OpenCode discover the same skill
+via symlinks under `.claude/skills/` and `.opencode/skills/`.
 
 ## Layout
 
 ```
 .agents/
-  README.md                          # this file
-  claims/                            # optional soft claims (see claims/README.md)
+  README.md
   skills/
-    cross-agent-coordination/        # claim / status / handoff protocol
+    cross-agent-coordination/   # claim / shared-context / handoff protocol
       SKILL.md
       references/
-```
 
-Build, audio-thread, command-registration, and project-format rules live in
-`AGENTS.md` and (today) `.opencode/skills/alien-studio/SKILL.md`. Coordination
-does not replace those rules.
+.shared-context/                # soft progress, decisions, advisory locks
+.claude/skills/cross-agent-coordination -> ../../.agents/skills/cross-agent-coordination
+.opencode/skills/cross-agent-coordination -> ../../.agents/skills/cross-agent-coordination
+.opencode/skills/alien-studio/  # product skill (stays here; not relocated)
+```
 
 ## Adapters
 
 | Agent | Discovery |
 | --- | --- |
 | Codex | `.agents/skills/*/SKILL.md` + root `AGENTS.md` |
-| Antigravity | `.agents/skills/*/SKILL.md` + root `AGENTS.md` (optional `GEMINI.md` later) |
-| Claude Code | symlink or copy under `.claude/skills/` (pending) + optional `CLAUDE.md` |
-| OpenCode | `.opencode/skills/` (existing `alien-studio`; coordination symlink pending) |
-| Cursor / Grok Build | root `AGENTS.md`; load this skill before claiming a workstream |
+| Antigravity | `.agents/skills/*/SKILL.md` + `AGENTS.md` / thin `GEMINI.md` |
+| Claude Code | `.claude/skills/` symlink + thin `CLAUDE.md` |
+| OpenCode | `.opencode/skills/` (`alien-studio` + coordination symlink) |
+| Cursor / Grok Build | root `AGENTS.md`; load the coordination skill before claiming work |
 
-## Non-goals
+## Hard vs soft
 
-- No proprietary shared runtime, bot, or RPC between agents.
-- No secrets, tokens, or private host paths in claim/status files.
-- Engine audio mailboxes (`RetiringMailbox`, etc.) are unrelated.
-
-## Hard vs soft ownership
-
-- **Hard claim:** an open GitHub PR (usually draft) whose title starts with the
-  workstream or parity ID (`T1-06:…`, `PARITY-02:…`). This matches
-  `docs/ROADMAP.md`.
-- **Soft claim / status:** optional files under `.agents/claims/` using the
-  schema in the coordination skill. Soft files never override an open PR claim.
+- **Hard claim:** open GitHub PR titled with the workstream ID (`docs/ROADMAP.md`).
+- **Soft state:** `.shared-context/` — advisory only; never overrides an open PR.
