@@ -644,7 +644,7 @@ public:
             sceneButton->setButtonText(d.scenes[static_cast<std::size_t>(scene)].name);
             sceneButton->setTooltip("Launch every track's clip in " + d.scenes[static_cast<std::size_t>(scene)].name
                                     + ". Right-click to rename, duplicate, move or delete.");
-            sceneButton->onClick = [this, scene] { controller.launchScene(scene); launched(); refreshClips(); };
+            sceneButton->onClick = [this, scene] { handleControllerAction(scene); };
             sceneButton->onRightClick = [this, scene] { showSceneMenu(scene); };
             sceneStrip.addAndMakeVisible(*sceneButton);
             sceneButtons.push_back(std::move(sceneButton));
@@ -755,8 +755,12 @@ public:
 
     // Called by the owner when a MIDI controller fired a Session action: a scene index, or -1 for Stop all.
     void handleControllerAction(int action) {
-        if (action >= 0 && action < controller.document().sceneCount()) controller.launchScene(action);
-        else if (action < 0) controller.stopAllTracks();
+        if (action >= 0 && action < controller.document().sceneCount()) {
+            controller.launchScene(action);
+            launched();
+        } else if (action < 0) {
+            controller.stopAllTracks();
+        }
         refreshClips();
     }
     // Called by the owner when a MIDI pad mapped to one clip was pressed: it launches as a click on its cell does.
