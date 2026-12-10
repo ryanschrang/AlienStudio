@@ -322,9 +322,8 @@ public:
         };
         hintTracker = std::make_unique<alien::HintTracker>(hintBar, *this);
         keyboardState.addListener(this);
-        // The devices and channels chosen last time, or the default stereo output when there are none to restore.
         const auto savedAudio = alien::loadAudioDeviceSettings(alien::audioDeviceSettingsFile());
-        const auto audioError = audio.initialise(0, 2, savedAudio.get(), true);
+        const auto audioError = alien::initialiseStartupAudio(audio, savedAudio.get());
         audio.addChangeListener(this);
         audio.addAudioCallback(&engine);
         syncViewButtons();

@@ -525,6 +525,60 @@ static void editorShowsMeasuredLatency() {
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
 }
 
+static void deviceStartupPolicy() {
+    struct Manager {
+        struct Attempt { int input, output; const juce::XmlElement* saved; bool useDefaultOnFailure; };
+        std::vector<Attempt> attempts;
+        juce::String firstError, fallbackError;
+        bool hasDevice{true}, fallbackHasDevice{true};
+        juce::String initialise(int in, int out, const juce::XmlElement* saved, bool useDefaultOnFailure) {
+            attempts.push_back({in, out, saved, useDefaultOnFailure});
+            return attempts.size() == 1 ? firstError : fallbackError;
+        }
+        const Manager* getCurrentAudioDevice() const {
+            const bool open = attempts.size() == 1 ? hasDevice : fallbackHasDevice;
+            return open ? this : nullptr;
+        }
+    };
+    Manager fresh;
+    check(initialiseStartupAudio(fresh, nullptr).isEmpty() && fresh.attempts.size() == 1
+          && fresh.attempts[0].input == 2 && fresh.attempts[0].output == 2,
+          "fresh startup requests default stereo input and output");
+    Manager rejected;
+    rejected.firstError = "Input denied";
+    check(initialiseStartupAudio(rejected, nullptr).isEmpty() && rejected.attempts.size() == 2
+          && rejected.attempts[1].input == 0 && rejected.attempts[1].output == 2,
+          "failed duplex opening retries output-only without showing the input error");
+    Manager noDevice;
+    noDevice.hasDevice = false;
+    check(initialiseStartupAudio(noDevice, nullptr).isEmpty() && noDevice.attempts.size() == 2
+          && noDevice.attempts[1].input == 0, "a successful return with no open device also retries");
+    Manager noOutput;
+    noOutput.firstError = "Input unavailable";
+    noOutput.fallbackHasDevice = false;
+    check(initialiseStartupAudio(noOutput, nullptr).isNotEmpty(), "no open output surfaces a startup error");
+    Manager outputError;
+    outputError.firstError = "Input unavailable";
+    outputError.fallbackError = "Output denied";
+    check(initialiseStartupAudio(outputError, nullptr) == "Output denied", "keep the output error after both attempts fail");
+
+    juce::XmlElement saved("DEVICESETUP");
+    saved.setAttribute("audioOutputDeviceName", "Interface output");
+    saved.setAttribute("audioDeviceOutChans", "1100");
+    Manager outOnly;
+    check(initialiseStartupAudio(outOnly, &saved).isEmpty() && outOnly.attempts.size() == 1
+          && outOnly.attempts[0].input == 0 && outOnly.attempts[0].saved == &saved,
+          "restore saved output routing with the input device disabled");
+    saved.setAttribute("audioInputDeviceName", "Interface input");
+    saved.setAttribute("audioDeviceInChans", "100");
+    Manager chosen;
+    check(initialiseStartupAudio(chosen, &saved).isEmpty() && chosen.attempts.size() == 1
+          && chosen.attempts[0].input == 2 && chosen.attempts[0].saved == &saved
+          && chosen.attempts[0].useDefaultOnFailure,
+          "restore the original input mask and request stereo if JUCE needs to use defaults");
+}
+
+
 static void deviceSettingsRoundTrip() {
     const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-device-settings", "");
     const auto file = folder.getChildFile("AudioDevice.xml");
@@ -994,6 +1048,7 @@ int main() {
     editorKeepsAbsentChannel();
     editorPingDisabledWithoutPorts();
     editorShowsMeasuredLatency();
+    deviceStartupPolicy();
     deviceSettingsRoundTrip();
     stockInstrumentSlots();
     instrumentReturnRules();
