@@ -1,5 +1,6 @@
 #pragma once
 #include "CommandPaletteSearch.h"
+#include "Keymap.h"
 #include "StudioWidgets.h"
 #include <array>
 #include <functional>
@@ -47,6 +48,8 @@ public:
     struct Templates { bool hasDefault{}; juce::StringArray labels; };
     std::function<Templates()> queryTemplates;
     std::function<void(int)> onCommand;
+    keys::Keymap keymap = keys::Keymap::stock();
+    void setKeymap(const keys::Keymap& next) { keymap = next; menuItemsChanged(); }
 
     ApplicationToolbar() : menus(this) {
         setName("Application settings toolbar");
@@ -128,7 +131,7 @@ public:
         };
         switch(index) {
             case 0:
-                item(newProject,"New project","Ctrl+N");
+                item(newProject,"New project",keymap.shortcutFor(keys::Action::newProject));
                 {
                     const auto templates=queryTemplates?queryTemplates():Templates{};
                     juce::PopupMenu fromTemplate;
@@ -148,7 +151,7 @@ public:
                     subItem(clearDefaultTemplate,"Clear default template",enabled(clearDefaultTemplate,s)&&templates.hasDefault);
                     menu.addSubMenu("New from template",fromTemplate,enabled(newEmptyProject,s));
                 }
-                item(openProject,"Open project...","Ctrl+O");
+                item(openProject,"Open project...",keymap.shortcutFor(keys::Action::openProject));
                 {
                     const auto recent=queryRecentProjects?queryRecentProjects():RecentProjects{};
                     juce::PopupMenu recentMenu;
@@ -165,7 +168,7 @@ public:
                     }
                     menu.addSubMenu("Open recent",recentMenu,recent.labels.size()>0&&enabled(recentBase,s));
                 }
-                menu.addSeparator();item(save,"Save","Ctrl+S");item(saveAs,"Save as...","Ctrl+Shift+S");
+                menu.addSeparator();item(save,"Save",keymap.shortcutFor(keys::Action::save));item(saveAs,"Save as...",keymap.shortcutFor(keys::Action::saveAs));
                 item(savePortable,"Save portable copy...");menu.addSeparator();
                 {
                     const auto versions=queryVersions?queryVersions():Versions{};
@@ -184,8 +187,8 @@ public:
 #endif
                 menu.addSeparator();item(quit,"Exit Alien Studio");break;
             case 1:
-                item(undo,s.undoLabel.isEmpty()?juce::String("Undo"):"Undo "+s.undoLabel,"Ctrl+Z");
-                item(redo,s.redoLabel.isEmpty()?juce::String("Redo"):"Redo "+s.redoLabel,"Ctrl+Shift+Z / Ctrl+Y");break;
+                item(undo,s.undoLabel.isEmpty()?juce::String("Undo"):"Undo "+s.undoLabel,keymap.shortcutFor(keys::Action::undo));
+                item(redo,s.redoLabel.isEmpty()?juce::String("Redo"):"Redo "+s.redoLabel,keymap.shortcutFor(keys::Action::redo));break;
             case 2: {
                 const std::array<const char*,viewCount> names{"Steps","Piano Roll","Session","Mixer","Drums","Song","Audio lab","Plugins","Channel Rack"};
                 for(int i=0;i<viewCount;++i)item(viewBase+i,names[static_cast<size_t>(i)],{},!s.deviceView&&s.view==i);
@@ -201,10 +204,11 @@ public:
                 item(metronome,"Metronome",{},s.metronome);item(songMode,"Song mode",{},s.songMode);
                 item(recordingOptions,"Recording options...");break;
             case 4:
-                item(audioSettings,"Audio settings...","Ctrl+,");item(midiSettings,"MIDI input / controller settings...");
+                item(audioSettings,"Audio settings...",keymap.shortcutFor(keys::Action::audioSettings));item(midiSettings,"MIDI input / controller settings...");
                 item(recordingOptions,"Recording options...");item(plugins,"Plugin instruments & FX...");
-                menu.addSeparator();item(recoverTakes,"Recover recorded takes...");break;
-            case 5:item(shortcuts,"Keyboard shortcuts...");item(commandPalette,"Command palette...","Ctrl+K");item(about,"About Alien Studio...");break;
+                menu.addSeparator();item(recoverTakes,"Recover recorded takes...");
+                menu.addSeparator();item(shortcuts,"Theme, shortcuts and scaling...");break;
+            case 5:item(shortcuts,"Theme, shortcuts and scaling...");item(commandPalette,"Command palette...",keymap.shortcutFor(keys::Action::commandPalette));item(about,"About Alien Studio...");break;
             default:break;
         }
         return menu;
