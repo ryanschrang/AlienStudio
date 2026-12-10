@@ -3,7 +3,7 @@ title: Sample library places, collections, tags and similarity
 agent: grok
 branch: cursor/parity-12-sample-library-b141
 status: review
-pr:
+pr: https://github.com/ryanschrang/AlienStudio/pull/727
 cloud-agent:
 files: src/SampleLibrary.h, src/SampleBrowser.h, src/ShellPanels.h, tests/SampleLibraryTests.cpp, tests/SampleBrowserTests.h, CMakeLists.txt, docs/changes/PARITY-12-sample-library.md
 format-bump: none
