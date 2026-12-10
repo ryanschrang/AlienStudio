@@ -3311,7 +3311,7 @@ void ProjectController::restore(const ProjectDocument& state, const DocumentHist
             if (active < 0 || active >= doc.sceneCount() || requested != active) continue;
             const auto& before = previous.clip(t, active);
             const auto& after = doc.clip(t, active);
-            if (before.audio != after.audio) publishClip(t, active);
+            if (before.playbackAudio() != after.playbackAudio()) publishClip(t, active);
             else if (!after.isAudioClip() && before.pattern != after.pattern) engine.pianoRollNotes[index].publish(after.notes());
         }
     }

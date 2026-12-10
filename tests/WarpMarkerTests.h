@@ -39,6 +39,9 @@ static void sessionClipPitchChecks() {
     rig->song();
     auto& controller = rig->controller;
     const auto original = controller.document().clip(2, 0);
+    rig->engine.requestedPianoRollClip[2].store(0);
+    rig->engine.activePianoRollClip[2].store(0);
+    auto& launches = rig->engine.pianoRollLaunches[2];
     controller.prepareSessionAudioPitch(2, 0, {12, 50});
     require(controller.isBusy(), "Session pitch schedules preparation off the UI thread");
     waitForWarp(controller);
@@ -48,8 +51,12 @@ static void sessionClipPitchChecks() {
         "Session pitch retains the source and plays a cache of the same length");
     require(controller.captureArrangement()->clips[0][2].audio == shifted.playbackAudio().get(),
         "Song and export use the prepared audio for a Session source");
+    const auto* renewed = launches.consume();
+    require(renewed && renewed->audio == shifted.playbackAudio().get(), "the active Session slot gets the shifted source");
     require(controller.undo() && controller.document().clip(2, 0).playbackAudio() == original.audio,
         "one Undo restores the original Session audio");
+    const auto* reverted = launches.consume();
+    require(reverted && reverted->audio == original.audio.get(), "Undo refreshes the active clip's audio");
     require(controller.redo() && controller.document().clip(2, 0).playbackAudio() == shifted.playbackAudio(),
         "Redo brings the same cache back");
     controller.prepareSessionAudioPitch(2, 0, {0, 0});
