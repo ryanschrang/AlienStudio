@@ -108,6 +108,52 @@ int main() {
         require(rightClear, "long text is clipped inside the padding");
     }
 
+    // Live reading: name, value with its unit, shortcut, and the tooltip as the explanation.
+    {
+        juce::Slider gain;
+        gain.setName("Track gain");
+        gain.setRange(-60.0, 12.0, 0.1);
+        gain.setNumDecimalPlacesToDisplay(1);
+        gain.setTextValueSuffix(" dB");
+        gain.setValue(-6.0, juce::dontSendNotification);
+        gain.setTooltip("Output level");
+        require(HintBar::liveHint(&gain) == "Track gain   -6.0 dB  —  Output level", "a dB slider shows its name, reading and explanation");
+
+        juce::Slider cutoff;
+        cutoff.setName("Filter cutoff");
+        cutoff.setRange(20.0, 20000.0, 1.0);
+        cutoff.setNumDecimalPlacesToDisplay(0);
+        cutoff.setValue(440.0, juce::dontSendNotification);
+        cutoff.setTooltip("Cutoff frequency");
+        require(HintBar::liveHint(&cutoff) == "Filter cutoff   440 Hz  —  Cutoff frequency", "a frequency slider gains an Hz unit from its name");
+
+        juce::Slider playhead;
+        playhead.setName("Playhead");
+        playhead.setRange(0.0, 100000.0, 1.0);
+        playhead.setNumDecimalPlacesToDisplay(0);
+        playhead.setValue(960.0, juce::dontSendNotification);
+        playhead.setTooltip("Song position in ticks");
+        require(HintBar::liveHint(&playhead) == "Playhead   960 ticks  —  Song position in ticks", "a position slider is read in ticks");
+
+        juce::TextButton audio("Audio settings");
+        audio.setTooltip("Device and buffer (Ctrl+,)");
+        require(HintBar::liveHint(&audio) == "Audio settings   Ctrl+,  —  Device and buffer", "a shortcut in the tooltip is its own column");
+
+        juce::TextButton save("Save");
+        save.getProperties().set("shortcut", "Ctrl+S");
+        require(HintBar::liveHint(&save) == "Save   Ctrl+S", "a shortcut property is shown when there is no tooltip");
+
+        HintBar bar;
+        juce::Component root; root.setSize(200, 40);
+        root.addAndMakeVisible(gain); gain.setBounds(0, 0, 80, 20);
+        HintTracker tracker(bar, root);
+        tracker.update(&gain);
+        require(bar.hint().contains("-6.0 dB"), "the tracker shows the live reading");
+        gain.setValue(-12.0, juce::dontSendNotification);
+        tracker.refresh();
+        require(bar.hint().contains("-12.0 dB"), "refresh reads the new value without another mouse move");
+    }
+
     std::cout << "HintBarTests passed\n";
     return 0;
 }
