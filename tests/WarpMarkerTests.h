@@ -34,6 +34,41 @@ static void clipPitchCommandChecks() {
         && controller.timeline() == before, "a mixed MIDI/audio selection refuses the entire edit");
 }
 
+static void sessionClipPitchChecks() {
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    auto& controller = rig->controller;
+    const auto original = controller.document().clip(2, 0);
+    controller.prepareSessionAudioPitch(2, 0, {12, 50});
+    require(controller.isBusy(), "Session pitch schedules preparation off the UI thread");
+    waitForWarp(controller);
+    const auto shifted = controller.document().clip(2, 0);
+    require(shifted.audio == original.audio && shifted.audioPitch == SessionClipPitch{12, 50}
+        && shifted.playbackAudio() != original.audio && shifted.playbackAudio()->frames == original.audio->frames,
+        "Session pitch retains the source and plays a cache of the same length");
+    require(controller.captureArrangement()->clips[0][2].audio == shifted.playbackAudio().get(),
+        "Song and export use the prepared audio for a Session source");
+    require(controller.undo() && controller.document().clip(2, 0).playbackAudio() == original.audio,
+        "one Undo restores the original Session audio");
+    require(controller.redo() && controller.document().clip(2, 0).playbackAudio() == shifted.playbackAudio(),
+        "Redo brings the same cache back");
+    controller.prepareSessionAudioPitch(2, 0, {0, 0});
+    require(controller.document().clip(2, 0).playbackAudio() == original.audio, "zero pitch bypasses the cache");
+
+    const auto source = warpTestSine();
+    const std::atomic<bool> cancelled{false};
+    juce::String error;
+    auto prepared = renderSessionClipPitch(*source, -12, 0, cancelled, error);
+    require(prepared && prepared->frames == source->frames, "Session render retains the source's exact frame count");
+    std::array<float, 8000> left{}, right{};
+    const auto reader = prepared->streamSource->open();
+    require(reader && reader->read(2000, left.data(), right.data(), static_cast<int>(left.size())), "read the Session pitch cache");
+    int crossings = 0;
+    for (std::size_t i = 1; i < left.size(); ++i)
+        if (left[i - 1] <= 0 && left[i] > 0) ++crossings;
+    require(crossings >= 106 && crossings <= 114, "Session pitch lowers a 220 Hz tone by one octave");
+}
+
 static void clipPitchRenderChecks() {
     const auto source = warpTestSine();
     timeline::Timeline song;

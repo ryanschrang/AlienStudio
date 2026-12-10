@@ -621,6 +621,19 @@ static void clipPitchFormatChecks() {
     require(restored.transpose == -12 && restored.detune == 37
         && restored.start == region.start && restored.length == region.length,
         "audio pitch round-trips without changing the placement");
+    auto& session = project.clips[0][0];
+    session.audioFilePath = "Audio/sample.wav";
+    session.audioPitch = {24, -100};
+    session.audioLoop = true;
+    require(alien::parseSessionProject(alien::serializeSessionProject(project), loaded, error)
+        && loaded.clips[0][0].audioPitch == session.audioPitch && loaded.clips[0][0].audioLoop
+        && loaded.clips[0][0].audioFilePath == session.audioFilePath,
+        "Session audio pitch and loop settings preserve the original source reference");
+    session.audioPitch.cents = 101;
+    require(!project.valid(), "reject Session pitch outside the supported range");
+    session.audioPitch = {};
+    require(alien::parseSessionProject(alien::serializeSessionProject(project), loaded, error)
+        && !loaded.clips[0][0].audioPitch.active(), "clips without saved pitch settings play at source pitch");
 }
 
 static void warpFormatChecks() {

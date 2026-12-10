@@ -48,12 +48,23 @@ inline const std::shared_ptr<const PianoRollPattern>& emptyPattern() {
 
 // What one Session cell plays: a read-only view of its clip in the document's library
 // (ProjectDocument::clip). To change a cell, change a copy and give it to setClip.
+struct SessionPitchRender {
+    std::shared_ptr<const SessionAudioClip> source, playback;
+    SessionClipPitch settings;
+};
+
 struct SessionClip {
     std::shared_ptr<const PianoRollPattern> pattern = emptyPattern();
     // Decoded audio is immutable and retained by the ProjectController for the
     // lifetime of the engine, so the engine may hold raw pointers to it.
     std::shared_ptr<const SessionAudioClip> audio;
     juce::String audioFileName, audioFilePath;
+    SessionClipPitch audioPitch;
+    std::shared_ptr<const SessionPitchRender> audioPitchRender;
+    const std::shared_ptr<const SessionAudioClip>& playbackAudio() const noexcept {
+        return audioPitchRender && audioPitchRender->source == audio && audioPitchRender->settings == audioPitch
+            ? audioPitchRender->playback : audio;
+    }
     bool audioLoop{};   // T2-05: an audio clip plays over and over in Session, not once (format 49)
     std::uint64_t rackClip{};
     juce::String rackName;
@@ -80,6 +91,8 @@ struct SessionClip {
 struct SessionMedia {
     std::shared_ptr<const SessionAudioClip> audio;
     juce::String fileName, filePath;
+    SessionClipPitch pitch;
+    std::shared_ptr<const SessionPitchRender> pitchRender;
     bool operator==(const SessionMedia&) const = default;
 };
 
@@ -258,7 +271,14 @@ struct ProjectDocument {
             if (const auto* notes = std::get_if<library::NoteLane>(&lane.content)) view.pattern = notes->notes;
             else if (const auto* audio = std::get_if<library::AudioLane>(&lane.content)) {
                 const auto found = media.find(audio->media.value);
-                if (found != media.end()) { view.audio = found->second.audio; view.audioFileName = found->second.fileName; view.audioFilePath = found->second.filePath; }
+                if (found != media.end()) {
+                    const auto& asset = found->second;
+                    view.audio = asset.audio;
+                    view.audioFileName = asset.fileName;
+                    view.audioFilePath = asset.filePath;
+                    view.audioPitch = asset.pitch;
+                    view.audioPitchRender = asset.pitchRender;
+                }
                 view.audioLoop = audio->loop;
             }
         }
@@ -532,7 +552,14 @@ private:
     // The media entry for `content`'s audio: the cell's own entry when it already plays that audio
     // from that file, otherwise a new one.
     library::MediaId mediaFor(int track, int scene, const SessionClip& content) {
-        const SessionMedia wanted{content.audio, content.audioFileName, content.audioFilePath};
+        auto render = content.audioPitchRender;
+        auto pitch = content.audioPitch;
+        // Replacing a source must never reuse the previous source's rendered samples.
+        if (render && (render->source != content.audio || render->settings != pitch)) {
+            render.reset();
+            pitch = {};
+        }
+        const SessionMedia wanted{content.audio, content.audioFileName, content.audioFilePath, pitch, std::move(render)};
         if (const auto existing = library.content(cellClip(track, scene)))
             for (const auto& lane : existing->lanes)
                 if (const auto* audio = std::get_if<library::AudioLane>(&lane.content)) {
@@ -578,7 +605,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             const auto y = b.clip(t, s);
             // Audio paths are excluded: they only change with the audio itself, or
             // when a portable save re-points them at collected copies.
-            if (x.pattern != y.pattern || x.audio != y.audio || x.audioLoop != y.audioLoop) return false;
+            if (x.pattern != y.pattern || x.audio != y.audio || x.audioLoop != y.audioLoop || x.audioPitch != y.audioPitch) return false;
             if (a.clipFollow(t, s) != b.clipFollow(t, s)) return false;
             // Which cells share content is part of the song: linking two equal cells is an edit.
             if (a.linkOf(t, s) != b.linkOf(t, s)) return false;
@@ -653,6 +680,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
             destination.pattern = doc.clip(t, s).pattern;   // shared, not copied
             destination.audioFilePath = doc.clip(t, s).audioFilePath;
             destination.audioLoop = doc.clip(t, s).isAudioClip() && doc.clip(t, s).audioLoop;
+            destination.audioPitch = doc.clip(t, s).audioPitch;
             destination.follow = doc.clipFollow(t, s);
             destination.rackClip = doc.clip(t, s).rackClip;
             if (const auto link = doc.linkOf(t, s); destination.rackClip == 0 && link != 0
@@ -738,6 +766,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
             clip.pattern = source.pattern.shared() != nullptr ? source.pattern.shared() : emptyPattern();
             clip.audioFilePath = source.audioFilePath;
             clip.audioLoop = source.audioLoop;
+            clip.audioPitch = source.audioPitch;
             // Nonzero saved identity distinguishes an explicit empty clip.
             doc.setClip(t, s, clip, source.link != 0);
             if (!source.follow.isDefault()) doc.setClipFollow(t, s, source.follow);

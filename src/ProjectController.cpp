@@ -1153,7 +1153,7 @@ void ProjectController::publishClip(int track, int scene) {
     engine.requestedPianoRollClip[index].store(scene);
     SessionClipLaunch launch;
     launch.pattern = clip.isAudioClip() ? PianoRollPattern{} : clip.notes();
-    launch.audio = clip.audio.get();
+    launch.audio = clip.playbackAudio().get();
     launch.loop = clip.audioLoop;
     launch.keepPlaying = launch.audio != nullptr && launch.audio == seamlessLoop;   // T2-05 overdub
     launch.clipIndex = scene;
@@ -1247,6 +1247,7 @@ juce::String ProjectController::audioOverdubRefusal(int track, int scene) const 
     if (isTrackFrozen(track)) return "Unfreeze the track before recording.";
     const auto& clip = doc.clip(track, scene);
     if (!clip.isAudioClip() || clip.audio == nullptr || !clip.audioLoop) return "Overdub needs a looping audio clip. Turn on Loop audio in the clip's menu first.";
+    if (clip.audioPitch.active()) return "Reset the loop's pitch before overdubbing.";
     if (clip.audio->streamed() || clip.audio->sliceSource || clip.audio->keyZones) return "This clip is too long to overdub in memory.";
     if (!engine.playing.load() || engine.activePianoRollClip[static_cast<std::size_t>(track)].load() != scene)
         return "Launch the loop first: overdub adds to a loop while it plays.";
@@ -1729,6 +1730,67 @@ int ProjectController::placementTrack(std::uint64_t clip) const {
     return -1;
 }
 
+static std::shared_ptr<const SessionPitchRender> prepareSessionPitch(
+    const std::shared_ptr<const SessionAudioClip>& source, SessionClipPitch settings, juce::String& error) {
+    if (!source || !settings.active()) return {};
+    const std::atomic<bool> cancelled{false};
+    try {
+        if (auto playback = renderSessionClipPitch(*source, settings.semitones, settings.cents, cancelled, error))
+            return std::make_shared<SessionPitchRender>(SessionPitchRender{source, std::move(playback), settings});
+    } catch (const std::exception& e) {
+        error = "Could not prepare Session clip pitch. " + juce::String(e.what());
+    }
+    return {};
+}
+
+void ProjectController::prepareSessionAudioPitch(int track, int scene, SessionClipPitch settings) {
+    if (!canEditMidiClips() || audioLoopActive() || !doc.isValidCell(track, scene) || isTrackFrozen(track)) {
+        importStatus("Finish recording or unfreeze the track before changing clip pitch.", {});
+        return;
+    }
+    const auto clip = doc.clip(track, scene);
+    if (!settings.valid() || !clip.audio) {
+        importStatus("Choose valid transpose and detune values for a loaded audio clip.", {});
+        return;
+    }
+    if (settings == clip.audioPitch && (!settings.active() || clip.audioPitchRender)) return;
+    const auto scope = doc.identityScope;
+    const auto cell = doc.cellClip(track, scene);
+    const auto source = clip.audio;
+    std::weak_ptr<int> token = alive;
+    auto install = [this, token, track, scene, settings, scope, cell, source](const auto& render, const juce::String& error) {
+        if (!token.lock()) return;
+        setBusy(false);
+        if (doc.identityScope != scope || !doc.isValidCell(track, scene) || doc.cellClip(track, scene) != cell
+            || doc.clip(track, scene).audio != source || !canEditMidiClips() || audioLoopActive() || isTrackFrozen(track)) {
+            importStatus("The clip changed while preparing pitch.", {});
+            return;
+        }
+        if (settings.active() && (!render || !retain(render->playback))) {
+            importStatus(error.isNotEmpty() ? error : "Could not keep the prepared Session audio.", {});
+            return;
+        }
+        auto revised = doc.clip(track, scene);
+        revised.audioPitch = settings;
+        revised.audioPitchRender = render;
+        doc.setClip(track, scene, revised);
+        republishIfLive(track, scene);
+        republishLinked(track, scene);
+        commit("Change Session clip pitch", track, scene);
+        importStatus(settings.active() ? "Session clip pitch updated." : "Session clip pitch reset.", {});
+    };
+    if (!settings.active()) { install(std::shared_ptr<const SessionPitchRender>{}, {}); return; }
+    setBusy(true);
+    importStatus("Preparing Session clip pitch.", {});
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [source, settings, install = std::move(install)] {
+        juce::String error;
+        auto render = prepareSessionPitch(source, settings, error);
+        juce::MessageManager::callAsync([install, render = std::move(render), error] { install(render, error); });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(std::move(job));
+}
+
 bool ProjectController::applyClipAudioLoopCommand(int track, int scene, bool loop) {
     if (!canEditMidiClips() || session_clip::audioLoopRefusal(doc, track, scene).isNotEmpty()) return false;
     const auto link = doc.linkOf(track, scene);
@@ -1974,8 +2036,9 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
     song->timeline = doc.timeline; song->timeline.tempo = doc.bpm;
     for (int s = 0; s < doc.sceneCount(); ++s) for (int t = 0; t < doc.trackCount(); ++t) {
         // An offline audio clip stays silent; it must not fall back to playing stray notes.
-        if (!doc.clip(t, s).audioOffline()) song->clips[s][t].pattern = doc.clip(t, s).pattern;   // shared, not copied
-        song->clips[s][t].audio = doc.clip(t, s).audio.get();
+        const auto clip = doc.clip(t, s);
+        if (!clip.audioOffline()) song->clips[s][t].pattern = clip.pattern;   // shared, not copied
+        song->clips[s][t].audio = clip.playbackAudio().get();
     }
     for (const auto id : doc.placementClips()) song->placements.push_back({id, {doc.contentOf(alien::library::ClipId{id}).pattern, nullptr}});
     song->macros = automation_edit::macroPlayback(doc);
@@ -1989,7 +2052,7 @@ bool ProjectController::songDiffersFromPublished() const {
     for (int s = 0; s < doc.sceneCount(); ++s)
         for (int t = 0; t < doc.trackCount(); ++t, ++index) {
             const auto& clip = doc.clip(t, s);
-            if (published.patterns[index] != clip.pattern || published.audio[index] != clip.audio) return true;
+            if (published.patterns[index] != clip.pattern || published.audio[index] != clip.playbackAudio()) return true;
         }
     const auto ids = doc.placementClips();
     if (ids.size() != published.placements.size()) return true;
@@ -2009,7 +2072,7 @@ void ProjectController::rememberPublishedSong() {
     for (int s = 0; s < doc.sceneCount(); ++s)
         for (int t = 0; t < doc.trackCount(); ++t) {
             published.patterns.push_back(doc.clip(t, s).pattern);
-            published.audio.push_back(doc.clip(t, s).audio);
+            published.audio.push_back(doc.clip(t, s).playbackAudio());
         }
     published.placements.clear();
     for (const auto id : doc.placementClips()) published.placements.push_back(doc.contentOf(alien::library::ClipId{id}).pattern);
@@ -2604,6 +2667,7 @@ void ProjectController::relinkMissingAudio(const juce::File& folder, RelinkCompl
             if (!item.drumPad) {
                 target.sceneId = doc.scenes[static_cast<std::size_t>(item.slot)].id;
                 target.cell = doc.cellClip(item.track, item.slot);
+                target.pitch = doc.clip(item.track, item.slot).audioPitch;
             }
         }
         prepared->targets.push_back(std::move(target));
@@ -2621,6 +2685,11 @@ void ProjectController::relinkMissingAudio(const juce::File& folder, RelinkCompl
             if (found == decodedByPath.end())
                 found = decodedByPath.emplace(target.item.path, decodeFirstCandidate(index.candidates(target.item.path))).first;
             target.found = found->second;
+            if (target.found.clip && target.pitch.active()) {
+                juce::String error;
+                target.pitchRender = prepareSessionPitch(target.found.clip, target.pitch, error);
+                if (!target.pitchRender) target.found.clip.reset();
+            }
         }
         juce::MessageManager::callAsync([this, token, prepared, complete] {
             if (token.lock() == nullptr) return;
@@ -2949,6 +3018,7 @@ ProjectController::RelinkPlan ProjectController::planRelink(const PreparedRelink
         } else {
             auto clip = plan.after.clip(track, scene);
             clip.audio = found.clip;
+            clip.audioPitchRender = want.pitchRender;
             clip.audioFilePath = found.file.getFullPathName();
             clip.audioFileName = found.file.getFileName();
             plan.after.setClip(track, scene, clip);
@@ -2968,6 +3038,8 @@ void ProjectController::installRelink(RelinkPlan& plan) {
     for (auto& [path, clip] : plan.rackAssets) rackAudio.try_emplace(path, std::move(clip));
     doc = std::move(plan.after);
     for (const auto& [track, scene] : plan.cells) {
+        const auto clip = doc.clip(track, scene);
+        if (clip.audioPitchRender) retain(clip.audioPitchRender->playback);
         republishIfLive(track, scene);
         republishLinked(track, scene);
     }
@@ -3034,8 +3106,18 @@ ProjectController::LoadResult ProjectController::loadProjectFile(const juce::Fil
                 result.error = "Project audio exceeds the 512 MiB session limit.";
                 return result;
             }
+            const auto cell = static_cast<std::size_t>(s * tracks + t);
+            if (clip.audioPitch.active()) {
+                juce::String error;
+                auto render = prepareSessionPitch(decoded.clip, clip.audioPitch, error);
+                if (!render) {
+                    result.missing.push_back({false, t, s, location.getFullPathName(), error});
+                    continue;
+                }
+                result.pitchRenders.emplace(cell, std::move(render));
+            }
             result.decodedBytes += bytes;
-            result.audio[static_cast<std::size_t>(s * tracks + t)] = decoded.clip;
+            result.audio[cell] = decoded.clip;
             // Kits made from Session clips can reuse their decoded file.
             if (!decoded.clip->streamed()) {
                 drumSources.try_emplace(location.getFullPathName(), decoded);
@@ -3137,8 +3219,12 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
             } else {
                 clip.audioFileName = MissingMedia::fileNameOf(clip.audioFilePath); // keep the saved reference as written
             }
-            const auto& asset = result.audio[static_cast<std::size_t>(s * loaded.trackCount() + t)];
+            const auto cell = static_cast<std::size_t>(s * loaded.trackCount() + t);
+            const auto& asset = result.audio[cell];
             clip.audio = asset;
+            if (const auto pitched = result.pitchRenders.find(cell); pitched != result.pitchRenders.end()
+                && retain(pitched->second->playback))
+                clip.audioPitchRender = pitched->second;
             loaded.setClip(t, s, clip);
             if (asset != nullptr) { registerStream(asset); retained.push_back(asset); }
         }

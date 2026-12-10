@@ -592,6 +592,7 @@ public:
     // The track whose Song regions play placement clip `clip` (-1 when none does).
     int placementTrack(std::uint64_t clip) const;
 
+    void prepareSessionAudioPitch(int track, int scene, SessionClipPitch settings);
     bool applyClipAudioLoopCommand(int track, int scene, bool loop);   // T2-05: SetClipAudioLoop
     bool applyClipFollowCommand(int track, int scene, const SceneFollow& follow) { return !busy && canEditMidiClips() && doc.setClipFollow(track, scene, follow); }
     bool applyRemoveClipAudioCommand(int track, int scene);
@@ -781,6 +782,8 @@ public:
         std::uint32_t trackId{}, sceneId{};
         library::ClipId cell;
         RelinkedAudio found;
+        SessionClipPitch pitch;
+        std::shared_ptr<const SessionPitchRender> pitchRender;
     };
     struct PreparedRelink {
         std::uint32_t scope{};
@@ -893,6 +896,7 @@ private:
     struct LoadResult {
         SessionProjectData project;
         std::vector<std::shared_ptr<SessionAudioClip>> audio; // [scene * tracks + track]
+        std::map<std::size_t, std::shared_ptr<const SessionPitchRender>> pitchRenders;
         std::vector<std::array<std::shared_ptr<const SessionAudioClip>, drumPadCount>> drums;
         std::vector<std::pair<std::string, std::shared_ptr<SessionAudioClip>>> rackClips; // by resolved path
         std::size_t decodedBytes{};

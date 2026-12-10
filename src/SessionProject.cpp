@@ -186,7 +186,8 @@ bool SessionProjectData::valid() const noexcept {
     for (const auto& scene : clips) {
         if (static_cast<int>(scene.size()) != tracks) return false;
         for (const auto& clip : scene) {
-            if (!clip.pattern->valid()) return false;
+            if (!clip.pattern->valid() || !clip.audioPitch.valid()
+                || (clip.audioPitch.active() && clip.audioFilePath.isEmpty())) return false;
             if (clip.rackClip != 0) {
                 if (rackIndex(clip.rackClip) < 0 || clip.pattern->notes.size() != 0 || clip.pattern->loopSteps != PianoRollPattern::defaultLoopSteps
                     || clip.audioFilePath.isNotEmpty() || clip.link != 0) return false;
@@ -267,6 +268,10 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
     clipObject->setProperty("loopSteps", pattern.loopSteps);
     clipObject->setProperty("audioFilePath", clip.audioFilePath);
     if (clip.audioLoop) clipObject->setProperty("audioLoop", true);   // format 49
+    if (clip.audioPitch.active()) {
+        clipObject->setProperty("audioTranspose", clip.audioPitch.semitones);
+        clipObject->setProperty("audioDetune", clip.audioPitch.cents);
+    }
     if (!clip.follow.isDefault()) {   // format 50
         auto follow = juce::var(new juce::DynamicObject());
         follow.getDynamicObject()->setProperty("action", followActionName(clip.follow.action));
@@ -799,6 +804,15 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         error = "A project clip has an unsupported loop length."; return false;
     }
     if (path.isString()) clip.audioFilePath = path.toString();
+    if (clipObject->hasProperty("audioTranspose") || clipObject->hasProperty("audioDetune")) {
+        const auto transpose = clipObject->getProperty("audioTranspose");
+        const auto detune = clipObject->getProperty("audioDetune");
+        if (!transpose.isInt() || !detune.isInt() || clip.audioFilePath.isEmpty()) {
+            error = "Invalid Session audio pitch settings."; return false;
+        }
+        clip.audioPitch = {static_cast<int>(transpose), static_cast<int>(detune)};
+        if (!clip.audioPitch.valid()) { error = "Session audio pitch is out of range."; return false; }
+    }
     if (clipObject->hasProperty("audioLoop")) {
         const auto loop = clipObject->getProperty("audioLoop");
         if (!loop.isBool() || clip.audioFilePath.isEmpty()) { error = "A project clip loops audio it does not have."; return false; }
