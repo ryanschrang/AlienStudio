@@ -308,6 +308,9 @@ static void launchingIsHeard() {
     e.patternMode.store(0);   // the 16-step sequencer
     clickButton(*rig.view.sceneLauncher(0));
     require(!e.playing.load(), "and so it does for the 16-step sequencer");
+    e.patternMode.store(sessionMode);
+    rig.view.handleControllerAction(0);
+    require(e.playing.load() && reports.back(), "hardware scene launch starts stopped Session transport just like the scene button");
 }
 
 // The real device callback rendered without a device: two tracks loop a clip, one is stopped from its header, and at the
@@ -1657,10 +1660,6 @@ static void controllerMappingChecks() {
     require(bound != nullptr && bound->target.kind == alien::controller_map::Kind::macro && bound->target.slot == 2
             && bound->target.track == rig.controller.document().trackId(alien::TrackRole::session, 0).value && shown->getText() == "CC 30  |  Ch 1",
             "Learn binds it to that track's macro");
-    require(!rig.engine.playing.load(), "the transport starts stopped");
-    v.handleControllerAction(1);
-    require(rig.engine.playing.load(), "hardware scene launch starts stopped transport just like the scene button");
-
     // The plugin parameter last touched in a plugin's window (P0 WS-3 part 3).
     require(!target->isItemEnabled(SessionView::pluginTargetId), "with no parameter touched, the plugin choice is off");
     v.lastTouchedParameter = [] { return std::optional(std::pair{alien::automation::ParameterTarget{0x42, "gain"}, juce::String("Synth: Gain")}); };
