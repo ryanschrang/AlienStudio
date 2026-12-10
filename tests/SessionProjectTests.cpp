@@ -294,6 +294,24 @@ static void controllerMappingFormatTests() {
         loaded.getDynamicObject()->getProperty("controllerMappings").getArray()->getReference(0).getDynamicObject()->setProperty("source", "note");
         require(!alien::parseSessionProject(juce::JSON::toString(loaded), back, error), "a file giving a note to a volume is refused");
     }
+    {
+        auto scaled = source;
+        scaled.controllerMappings.push_back({4, 12, {cm::Kind::pluginParameter, 0, -1, 0x42, "gain"}, cm::Source::cc,
+                                             {cm::ControlMode::absolute14, 0.15, 0.85, true}});
+        const auto scaledJson = alien::serializeSessionProject(scaled);
+        alien::SessionProjectData back;
+        require(alien::parseSessionProject(scaledJson, back, error) && back.controllerMappings == scaled.controllerMappings,
+                "format 75 round-trips custom MIDI control options");
+        auto root = juce::JSON::parse(scaledJson);
+        root.getDynamicObject()->setProperty("version", 74);
+        require(!alien::parseSessionProject(juce::JSON::toString(root), back, error) && error.contains("format 75"),
+                "format 74 refuses custom options");
+        root.getDynamicObject()->setProperty("version", 75);
+        const auto* items = root.getDynamicObject()->getProperty("controllerMappings").getArray();
+        items->getLast().getDynamicObject()->getProperty("options").getDynamicObject()->setProperty("min", 0.95);
+        require(!alien::parseSessionProject(juce::JSON::toString(root), back, error),
+                "reversed endpoints are rejected on load");
+    }
     auto invalid = source; invalid.controllerMappings.push_back({0, 8, {cm::Kind::play, 7, -1}});
     require(!invalid.valid() && alien::serializeSessionProject(invalid).isEmpty(), "an invalid table is never written");
 }

@@ -2,6 +2,7 @@
 #include "StudioWidgets.h"
 #include "MidiInputPanel.h"
 #include "MidiOutputPanel.h"
+#include "ControlSurfacePanel.h"
 #include "SynthEngine.h"
 #include "PresetBrowser.h"
 #include "SampleBrowser.h"
@@ -159,6 +160,7 @@ public:
         presetLabel.setText("LIVE / STEP SYNTH", juce::dontSendNotification);
         addAndMakeVisible(midiInput);
         addAndMakeVisible(midiOutput);
+        addAndMakeVisible(surface);
         addAndMakeVisible(browser);
         addAndMakeVisible(sampleBrowser);
         browser.onApply = [this](int index) { if (onPresetChanged) onPresetChanged(index); };
@@ -171,6 +173,7 @@ public:
     PresetBrowser& presets() noexcept { return browser; }
     MidiInputPanel& midi() noexcept { return midiInput; }
     MidiOutputPanel& midiOut() noexcept { return midiOutput; }
+    ControlSurfacePanel& controlSurface() noexcept { return surface; }
 
     void resized() override {
         auto r = getLocalBounds().reduced(20, 16);
@@ -179,9 +182,9 @@ public:
         auto samplesArea = r.removeFromRight(juce::jmax(280, r.getWidth() / 2));
         sampleBrowser.setBounds(samplesArea.reduced(12, 0));
         const int cardWidth = r.getWidth();
-        synthCard = r.removeFromTop(juce::jlimit(200, 320, r.getHeight() - 182)).withWidth(cardWidth);
+        synthCard = r.removeFromTop(juce::jlimit(200, 320, r.getHeight() - 220)).withWidth(cardWidth);
         r.removeFromTop(14);
-        midiCard = r.removeFromTop(juce::jmin(168, r.getHeight())).withWidth(cardWidth);
+        midiCard = r.removeFromTop(juce::jmin(206, r.getHeight())).withWidth(cardWidth);
         auto synth = synthCard.reduced(18, 14).withTrimmedLeft(4);
         presetLabel.setBounds(synth.removeFromTop(16));
         synth.removeFromTop(10);
@@ -192,6 +195,8 @@ public:
         midiInput.setBounds(midi.removeFromTop(72));
         midi.removeFromTop(4);
         midiOutput.setBounds(midi.removeFromTop(32));
+        midi.removeFromTop(6);
+        surface.setBounds(midi.removeFromTop(32));
     }
 
     void paint(juce::Graphics& g) override {
@@ -208,6 +213,7 @@ public:
 private:
     MidiInputPanel midiInput;
     MidiOutputPanel midiOutput;
+    ControlSurfacePanel surface;
     juce::Label deviceHelp, presetLabel, midiLabel;
     PresetBrowser browser;
     SampleBrowser sampleBrowser;

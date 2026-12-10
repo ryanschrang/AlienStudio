@@ -62,11 +62,35 @@ template <class Text> std::optional<Source> sourceNamed(const Text& name) {
     return std::nullopt;
 }
 inline constexpr int noteCodeBase = 16 * 128;
+enum class ControlMode { absolute7, absolute14, relativeTwosComplement, relativeBinaryOffset, relativeSignMagnitude };
+inline constexpr const char* controlModeNames[] = {"absolute7", "absolute14", "relativeTwosComplement", "relativeBinaryOffset", "relativeSignMagnitude"};
+inline constexpr int controlModeCount = static_cast<int>(sizeof(controlModeNames) / sizeof(controlModeNames[0]));
+inline constexpr const char* controlModeName(ControlMode mode) noexcept {
+    const int index = static_cast<int>(mode);
+    return index >= 0 && index < controlModeCount ? controlModeNames[index] : "";
+}
+template <class Text> std::optional<ControlMode> controlModeNamed(const Text& name) {
+    for (int mode = 0; mode < controlModeCount; ++mode)
+        if (name == controlModeNames[mode]) return static_cast<ControlMode>(mode);
+    return std::nullopt;
+}
+inline constexpr bool relative(ControlMode mode) noexcept {
+    return mode == ControlMode::relativeTwosComplement || mode == ControlMode::relativeBinaryOffset
+        || mode == ControlMode::relativeSignMagnitude;
+}
+struct ControlOptions {
+    ControlMode mode{ControlMode::absolute7};
+    double minimum{};
+    double maximum{1.0};
+    bool inverted{};
+    bool operator==(const ControlOptions&) const = default;
+};
 struct Mapping {
     int channel{};      // 0 to 15
     int controller{};   // CC 0 to 127, or the note number (0 to 127) for a note source
     Target target;
     Source source{Source::cc};
+    ControlOptions options;
     bool operator==(const Mapping&) const = default;
     int code() const noexcept { return (source == Source::note ? noteCodeBase : 0) + channel * 128 + controller; }
 };
@@ -90,15 +114,31 @@ inline bool validTarget(const Target& t, int maxScenes, int maxReturnSlots) noex
     if (needsTrack(t.kind)) return t.track != 0 && t.slot == -1;
     return t.track == 0 && t.slot == -1;
 }
+inline bool validOptions(const Mapping& mapping) noexcept {
+    const auto& options = mapping.options;
+    if (options == ControlOptions{}) return true;
+    const auto mode = static_cast<int>(options.mode);
+    return mapping.target.kind == Kind::pluginParameter && mapping.source == Source::cc
+        && mode >= 0 && mode < controlModeCount && options.minimum >= 0.0 && options.maximum <= 1.0
+        && options.minimum <= options.maximum
+        && (options.mode != ControlMode::absolute14 || mapping.controller < 32);
+}
+inline constexpr int highResolutionOffset = 32;
+inline bool overlaps(const Mapping& a, const Mapping& b) noexcept {
+    return a.code() == b.code()
+        || (a.options.mode == ControlMode::absolute14 && a.code() + highResolutionOffset == b.code())
+        || (b.options.mode == ControlMode::absolute14 && b.code() + highResolutionOffset == a.code());
+}
 // One mapping per control (a CC and a note of one number are two controls) and one control per target.
 inline bool validTable(const std::vector<Mapping>& table, int maxScenes, int maxReturnSlots) {
     if (table.size() > maxMappings) return false;
     for (std::size_t i = 0; i < table.size(); ++i) {
         const auto& m = table[i];
         if (!validControl(m.channel, m.controller) || !validTarget(m.target, maxScenes, maxReturnSlots)) return false;
-        if (m.source == Source::note && continuous(m.target.kind)) return false;
+        if ((m.source != Source::cc && m.source != Source::note) || !validOptions(m)
+            || (m.source == Source::note && continuous(m.target.kind))) return false;
         for (std::size_t j = 0; j < i; ++j)
-            if (table[j].code() == m.code() || table[j].target == m.target) return false;
+            if (overlaps(table[j], m) || table[j].target == m.target) return false;
     }
     return true;
 }
@@ -125,7 +165,36 @@ inline double panValue(int value) noexcept {
 }
 inline double sendLevel(int value) noexcept { return std::clamp(value, 0, 127) / 127.0; }
 inline double macroValue(int value) noexcept { return std::clamp(value, 0, 127) / 127.0; }
-inline float parameterValue(int value) noexcept { return static_cast<float>(std::clamp(value, 0, 127) / 127.0); }
+inline int relativeDelta(ControlMode mode, int value) noexcept {
+    switch (mode) {
+    case ControlMode::relativeTwosComplement: return value < 64 ? value : value - 128;
+    case ControlMode::relativeBinaryOffset: return value - 64;
+    case ControlMode::relativeSignMagnitude: return value < 64 ? value : 64 - value;
+    default: return 0;
+    }
+}
+inline float parameterValue(const ControlOptions& options, int value, float current) noexcept {
+    const double span = options.maximum - options.minimum;
+    if (relative(options.mode)) {
+        const int delta = relativeDelta(options.mode, value);
+        if (delta == 0) return current;
+        const double direction = options.inverted ? -1.0 : 1.0;
+        return static_cast<float>(std::clamp(current + direction * delta * span / 127.0,
+                                             options.minimum, options.maximum));
+    }
+    const int last = options.mode == ControlMode::absolute14 ? 16383 : 127;
+    const int position = std::clamp(value, 0, last);
+    return static_cast<float>(options.minimum + (options.inverted ? last - position : position) * span / last);
+}
+struct HighResolutionCc {
+    std::optional<int> update(bool lowByte, int value) noexcept {
+        (lowByte ? low : high) = value;
+        if (high < 0 || low < 0) return std::nullopt;
+        return high * 128 + low;
+    }
+private:
+    int high{-1}, low{-1};
+};
 inline constexpr bool pressed(int value) noexcept { return value >= 64; }
 
 } // namespace alien::controller_map

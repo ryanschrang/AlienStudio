@@ -145,6 +145,17 @@ static void queueTests() {
     multi.push(secondToken, 0x80, 60, 0); multi.processRouted(routedSend, [](int, int, int, std::uint8_t) noexcept {});
     require(sourceEventCount == 4 && sourceEvents[3].source == 5 && !multi.isNoteOn(60),
         "the remaining input's note-off clears the combined live note state");
+
+    const auto replacement = multi.beginSession(2);
+    require(!multi.push(firstToken, 0xb0, 11, 4) && multi.push(replacement, 0xb0, 43, 18),
+        "the reused port slot accepts only its new connection");
+    MidiInputPipe::Token deliveredToken{};
+    multi.processRoutedWithToken(routedSend,
+        [&](int channel, int cc, int value, std::uint8_t source, MidiInputPipe::Token token) noexcept {
+            if (channel == 0 && cc == 43 && value == 18 && source == 2) deliveredToken = token;
+        }, [](int, int, bool) noexcept { return false; });
+    require(deliveredToken == replacement && deliveredToken != firstToken,
+        "an input's CC preserves its connection token across slot reuse");
 }
 struct FakeBackend final : MidiInputBackend {
     struct Connection final : MidiInputConnection {

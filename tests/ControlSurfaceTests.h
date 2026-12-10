@@ -198,7 +198,33 @@ static void controlSurfaceChecks() {
         require(dispatcher.drain(queue, c) == 1 && setValue == 0.0f, "and follows it");
         loaded = false; move(0, 31, 64);
         require(dispatcher.drain(queue, c) == 0, "a plugin that is not loaded moves nothing");
-        require(cm::parameterValue(200) == 1.0f && cm::parameterValue(0) == 0.0f, "CC values map onto 0 to 1");
+        require(cm::parameterValue({}, 200, 0.0f) == 1.0f && cm::parameterValue({}, 0, 0.0f) == 0.0f, "CC values map onto 0 to 1");
+        loaded = true;
+        setValue = 0.5f;
+        dispatcher.getPluginParameter = [&](const alien::automation::ParameterTarget&) { return std::optional(setValue); };
+        cmd::MapController plugin{cm::Kind::pluginParameter, -1, -1, 0, 31, 0x1234, "cutoff"};
+        plugin.options = {cm::ControlMode::relativeTwosComplement, 0.25, 0.75, true};
+        require(commands.execute(plugin).ok, "change the mapped plug-in's range and encoder mode");
+        dispatcher.sync(c.document(), audio);
+        move(0, 31, 1); move(0, 31, 1); move(0, 31, 0);
+        require(dispatcher.drain(queue, c) == 2 && std::abs(setValue - (0.5f - 1.0f / 127.0f)) < 1e-6f,
+                "relative deltas accumulate in order from the live value and a neutral event does nothing");
+        plugin.options.mode = cm::ControlMode::absolute14;
+        require(commands.execute(plugin).ok, "switch to a paired CC");
+        dispatcher.sync(c.document(), audio);
+        move(0, 31, 64);
+        require(queue.push({63, 1, 1}) && dispatcher.drain(queue, c) == 0, "bytes from different input devices cannot form a single value");
+        move(0, 63, 2);
+        require(dispatcher.drain(queue, c) == 1 && std::abs(setValue - (0.75f - (8194.0f * 0.5f / 16383.0f))) < 1e-6f,
+                "paired bytes from one input drive the plug-in over the configured range");
+        require(queue.push({63, 3, 0, 1}) && dispatcher.drain(queue, c) == 0,
+                "a replacement device cannot pair a new LSB with the old device's MSB");
+        require(queue.push({31, 64, 0, 1}) && dispatcher.drain(queue, c) == 1,
+                "two bytes from the replacement device move the parameter");
+        require(queue.push({}) && queue.push({63, 3, 0, 1}) && dispatcher.drain(queue, c) == 0,
+                "a global reset also discards partial pair state");
+        require(!commands.execute(cmd::MapController{cm::Kind::stop, -1, -1, 0, 63}).ok,
+                "a 14-bit mapping also reserves its second CC");
         require(cm::macroValue(-5) == 0.0 && cm::macroValue(127) == 1.0 && std::abs(cm::macroValue(64) - 64.0 / 127.0) < 1e-12, "CC values map 0 to 127 onto 0 to 1");
     }
     require(commands.execute(cmd::MapController{cm::Kind::play, -1, -1, 1, 25}).ok, "Play mapped again");
@@ -231,7 +257,8 @@ static void controlSurfaceChecks() {
                                         cmd::Command{cmd::MapController{cm::Kind::stopAll, -1, -1, 15, 127}}, cmd::Command{cmd::ClearControllerMapping{3, 40}},
                                         cmd::Command{cmd::MapController{cm::Kind::macro, 1, 5, 2, 50}}, cmd::Command{cmd::MapController{cm::Kind::clip, 1, 3, 5, 70}},
                                         cmd::Command{cmd::MapController{cm::Kind::clip, 1, 0, 9, 36, 0, "", cm::Source::note}}, cmd::Command{cmd::ClearControllerMapping{9, 36, cm::Source::note}},
-                                        cmd::Command{cmd::MapController{cm::Kind::pluginParameter, -1, -1, 4, 60, 0xabcdef0123456789ull, "Filter Cutoff"}}}) {
+                                        cmd::Command{cmd::MapController{cm::Kind::pluginParameter, -1, -1, 4, 20, 0xabcdef0123456789ull, "Filter Cutoff",
+                                                                           cm::Source::cc, {cm::ControlMode::absolute14, 0.1, 0.8, true}}}}) {
         error.clear();
         const auto parsed = cmd::parse(cmd::name(command), juce::JSON::parse(juce::JSON::toString(cmd::arguments(command))), error);
         require(parsed && parsed->index() == command.index() && juce::JSON::toString(cmd::arguments(*parsed)) == juce::JSON::toString(cmd::arguments(command)),

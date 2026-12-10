@@ -1,0 +1,3 @@
+# Launchpad X and direct plug-in MIDI Learn options
+checklist-id: MIDI-01
+checklist: Launchpad X uses its USB DAW port for Session clip and scene launching, track and scene banking, and pad LED feedback. Direct plug-in MIDI Learn can arm before a parameter gesture. Plug-in mappings support a normalized range, inversion, three relative encoder formats and 14-bit MIDI CC pairs. Format 75 saves the options alongside existing project mappings. The protocol, mapping, command, project format and Session Learn have focused regression coverage. Physical Launchpad X hardware and third-party plug-in testing are pending.

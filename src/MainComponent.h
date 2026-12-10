@@ -80,6 +80,14 @@ public:
             syncMidiOutputTargets();
         };
         syncMidiOutputTargets();
+        auto& surface = devicesView.controlSurface();
+        surface.readClip = [this](int track, int scene) { return surfaceClipState(track, scene); };
+        surface.launchClip = [this](int track, int scene) {
+            using State = alien::launchpad_x::ClipState;
+            const auto state = surfaceClipState(track, scene);
+            if (state != State::empty && state != State::offline) sessionView.handleControllerClip(track, scene);
+        };
+        surface.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
         // The External Instrument's window shows the track's MIDI output, which the MIDI Out panel owns.
         alien::stock::ExternalInstrument::midiLabel = [this](int track) {
             const auto& document = controller.document();
@@ -320,6 +328,7 @@ public:
 
     ~MainComponent() override {
         alien::stock::ExternalInstrument::midiLabel = nullptr;
+        pluginHost.onParameterTouched = {};
         stopTimer();
         if (keySource != nullptr) keySource->removeKeyListener(this);
         tabs.getTabbedButtonBar().removeChangeListener(this);
@@ -474,6 +483,26 @@ public:
     }
 
 private:
+    alien::launchpad_x::ClipState surfaceClipState(int track, int scene) const {
+        using State = alien::launchpad_x::ClipState;
+        const auto& document = controller.document();
+        if (!document.isValidCell(track, scene)) return State::empty;
+        const auto& clip = document.clip(track, scene);
+        if (clip.audioOffline()) return State::offline;
+        if (clip.rackClip == 0 && !clip.hasAudio() && clip.notes().notes.empty() && !document.cellClip(track, scene))
+            return State::empty;
+
+        const auto index = static_cast<std::size_t>(track);
+        if (clip.rackClip != 0) {
+            if (engine.activeTrackRackClip[index].load() == clip.rackClip) return State::playing;
+            if (engine.queuedTrackRackClip[index].load() == clip.rackClip) return State::queued;
+        } else {
+            if (engine.activePianoRollClip[index].load() == scene) return State::playing;
+            if (engine.requestedPianoRollClip[index].load() == scene) return State::queued;
+        }
+        return State::ready;
+    }
+
     void syncMidiOutputTargets() {
         std::array<alien::MidiOutputTarget, alien::midiOutputTracks> targets{};
         const auto& document = controller.document();
@@ -701,7 +730,12 @@ private:
         controllerDispatcher.setPluginParameter = [this](const alien::automation::ParameterTarget& target, float value) {   // part 3
             return pluginHost.setParameterFromControl(target, value);
         };
+        controllerDispatcher.getPluginParameter = [this](const alien::automation::ParameterTarget& target) -> std::optional<float> {
+            if (const auto touch = pluginHost.parameterTouch(target)) return touch->current;
+            return std::nullopt;
+        };
         sessionView.lastTouchedParameter = [this] { return pluginHost.lastTouchedParameter(); };
+        pluginHost.onParameterTouched = [this](const alien::automation::ParameterTarget& target) { sessionView.learnPluginParameter(target); };
         topBar.onSongModeToggled = [this](bool on) { setSongMode(on); };
         topBar.onRecordToggled = [this] { toggleRecording(); };
         topBar.onMetronomeToggled = [this](bool on) {
@@ -893,7 +927,12 @@ private:
             drumPanel.setBusy(busy || projectBusy);
             updateStatusState();
         };
-        controller.beforeDocumentReplaced = [this] { ++impulseRequest; releaseNotes(); rollTarget = {}; };
+        controller.beforeDocumentReplaced = [this] {
+            ++impulseRequest;
+            releaseNotes();
+            rollTarget = {};
+            sessionView.cancelControllerLearn();
+        };
         controller.onDocumentReplaced = [this] {
             restorePlugins(true);
             refreshAll();
@@ -1721,6 +1760,7 @@ private:
                            songPosition, songMeter);
         devicesView.midi().tick();
         devicesView.midiOut().tick();
+        devicesView.controlSurface().tick(d.trackCount(), d.sceneCount());
         syncMidiOutputTargets();
         mixerPanel.tick();
         controllerDispatcher.sync(controller.document(), engine.controllerMappings);   // P0 WS-3

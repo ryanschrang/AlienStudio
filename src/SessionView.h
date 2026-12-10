@@ -1,4 +1,5 @@
 #pragma once
+#include <charconv>
 #include "FlLook.h"
 #include "AudioImportFormats.h"
 #include "ProjectController.h"
@@ -180,11 +181,17 @@ public:
         learnController.setColour(juce::TextButton::buttonOnColourId, col::warning);
         learnController.onClick = [this] {
             if (learningTarget >= 0) {
-                engine.controllerMappings.cancelLearn();
-                setLearning(-1);
+                cancelControllerLearn();
             } else {
-                engine.controllerMappings.beginLearn();
-                setLearning(controllerTarget.getSelectedId());
+                const int target = controllerTarget.getSelectedId();
+                setLearning(target);
+                if (target == pluginTargetId) {
+                    const auto command = targetCommand(target);
+                    if (command) armPluginControl(*command, selectedPluginOptions());
+                    else setLearning(-1);
+                } else if (target != nextPluginTargetId) {
+                    engine.controllerMappings.beginLearn();
+                }
             }
             updateControllerMappingLabel();
         };
@@ -199,6 +206,11 @@ public:
                 command::CommandEngine(controller).execute(command::ClearControllerMapping{mapping->channel, mapping->controller, mapping->source});
             updateControllerMappingLabel();
         };
+        addAndMakeVisible(controllerOptions);
+        controllerOptions.setName("MIDI control options");
+        controllerOptions.setTooltip("Set the plug-in parameter range, inversion and MIDI encoder mode");
+        controllerOptions.onClick = [this] { openControllerOptions(); };
+        controllerOptions.setVisible(false);
         addAndMakeVisible(controllerMappingLabel);
         controllerMappingLabel.setName("MIDI controller assignment");
         controllerMappingLabel.setFont(ui::monoFont(12.0f));
@@ -632,7 +644,7 @@ public:
             sceneButton->setButtonText(d.scenes[static_cast<std::size_t>(scene)].name);
             sceneButton->setTooltip("Launch every track's clip in " + d.scenes[static_cast<std::size_t>(scene)].name
                                     + ". Right-click to rename, duplicate, move or delete.");
-            sceneButton->onClick = [this, scene] { controller.launchScene(scene); launched(); refreshClips(); };
+            sceneButton->onClick = [this, scene] { handleControllerAction(scene); };
             sceneButton->onRightClick = [this, scene] { showSceneMenu(scene); };
             sceneStrip.addAndMakeVisible(*sceneButton);
             sceneButtons.push_back(std::move(sceneButton));
@@ -703,6 +715,19 @@ public:
             + dot() + "launch on next " + (d.launchQuantizationSteps == 4 ? "beat" : "bar");
     }
 
+    void cancelControllerLearn() {
+        engine.controllerMappings.cancelLearn();
+        setLearning(-1);
+    }
+
+    // A plug-in editor gesture is delivered on the message thread before the hardware control is moved.
+    void learnPluginParameter(const automation::ParameterTarget& parameter) {
+        if (learningTarget != nextPluginTargetId || learningPluginCommand || !parameter.valid()) return;
+        armPluginControl({controller_map::Kind::pluginParameter, -1, -1, 0, 0, parameter.instance, parameter.parameterId},
+                         newPluginOptions);
+        updateControllerMappingLabel();
+    }
+
     // 20 Hz from the owner: live clip states and MIDI-learn feedback.
     void tick() {
         refreshClips();
@@ -711,7 +736,8 @@ public:
         const int learned = engine.controllerMappings.takeLearned();
         if (learned >= 0 && learningTarget >= 0) {   // P0 WS-3: the learned CC is bound by a command, one Undo step
             juce::String refusal;
-            if (auto command = targetCommand(learningTarget)) {   // a pad's note (part 5) sits above every CC in the code space
+            const bool newPlugin = learningTarget == nextPluginTargetId;
+            if (auto command = learningPluginCommand ? learningPluginCommand : targetCommand(learningTarget)) {
                 const bool note = learned >= controller_map::noteCodeBase;
                 const int control = note ? learned - controller_map::noteCodeBase : learned;
                 command->channel = control / 128; command->controller = control % 128;
@@ -720,15 +746,21 @@ public:
                 if (!result.ok) refusal = result.error;
             }
             setLearning(-1);
-            learnRefusal = refusal;   // shown instead of "Unmapped", until the next learn or choice
+            if (newPlugin && refusal.isEmpty() && touchedParameter() && controllerTarget.isItemEnabled(pluginTargetId))
+                controllerTarget.setSelectedId(pluginTargetId, juce::dontSendNotification);
+            learnRefusal = refusal;
         }
         if (learned >= 0 || learningTarget < 0) updateControllerMappingLabel();
     }
 
     // Called by the owner when a MIDI controller fired a Session action: a scene index, or -1 for Stop all.
     void handleControllerAction(int action) {
-        if (action >= 0 && action < controller.document().sceneCount()) controller.launchScene(action);
-        else if (action < 0) controller.stopAllTracks();
+        if (action >= 0 && action < controller.document().sceneCount()) {
+            controller.launchScene(action);
+            launched();
+        } else if (action < 0) {
+            controller.stopAllTracks();
+        }
         refreshClips();
     }
     // Called by the owner when a MIDI pad mapped to one clip was pressed: it launches as a click on its cell does.
@@ -828,7 +860,7 @@ public:
         r.removeFromTop(8);
 
         // Reserve the action bar and a minimum clip detail area below the grid.
-        const int belowGrid = 14 + 30 + 14 + 96;
+        const int belowGrid = 14 + 30 + 6 + 30 + 14 + 96;
         const int scenes = juce::jmax(1, d.sceneCount()), tracks = juce::jmax(1, d.trackCount());
         const int bar = viewport.getScrollBarThickness();
         const int contentHeight = tracks * (rowHeight + gap);
@@ -880,16 +912,21 @@ public:
         clearClip.setBounds(actions.removeFromLeft(104));
         actions.removeFromLeft(6);
         linkClip.setBounds(actions.removeFromLeft(118));
-        actions.removeFromLeft(18);
-        mappingBounds = actions;
-        actions.removeFromLeft(66); // "MIDI map" caption.
-        controllerTarget.setBounds(actions.removeFromLeft(120));
-        actions.removeFromLeft(6);
-        learnController.setBounds(actions.removeFromLeft(112));
-        actions.removeFromLeft(6);
-        clearController.setBounds(actions.removeFromLeft(66));
-        actions.removeFromLeft(10);
-        controllerMappingLabel.setBounds(actions);
+        r.removeFromTop(6);
+        auto mapping = r.removeFromTop(30);
+        mappingBounds = mapping;
+        mapping.removeFromLeft(66);
+        controllerTarget.setBounds(mapping.removeFromLeft(206));
+        mapping.removeFromLeft(6);
+        learnController.setBounds(mapping.removeFromLeft(112));
+        mapping.removeFromLeft(6);
+        clearController.setBounds(mapping.removeFromLeft(66));
+        mapping.removeFromLeft(6);
+        if (controllerOptions.isVisible()) {
+            controllerOptions.setBounds(mapping.removeFromLeft(72));
+            mapping.removeFromLeft(6);
+        }
+        controllerMappingLabel.setBounds(mapping);
         r.removeFromTop(14);
 
         clipDetailBounds = r;
@@ -908,8 +945,6 @@ public:
         g.fillRoundedRectangle(viewport.getBounds().toFloat(), 5.0f);
 
         ui::drawCaption(g, "MIDI map", mappingBounds.withWidth(62), col::textFaint);
-        g.setColour(col::line);
-        g.fillRect(mappingBounds.getX() - 10, mappingBounds.getY() + 5, 1, mappingBounds.getHeight() - 10);
 
         ui::drawCard(g, clipDetailBounds.toFloat(), col::raised);
         const auto& track = d.tracks[static_cast<std::size_t>(d.selectedTrack)];
@@ -1266,6 +1301,7 @@ private:
 
     void setLearning(int target) {
         learningTarget = target;
+        learningPluginCommand.reset();
         learnController.setButtonText(target >= 0 ? "Cancel learn" : "Learn");
         learnRefusal = {};
         learnController.setToggleState(target >= 0, juce::dontSendNotification);
@@ -1279,7 +1315,8 @@ public:
     // (macroTargetItem on).
     static constexpr int trackTargetId(int track, int item) noexcept { return trackTargetBase + track * trackTargetStride + item; }
     static constexpr int macroTargetItem = 4 + maxReturns;
-    static constexpr int pluginTargetId = 8;   // the plugin parameter last touched (part 3)
+    static constexpr int pluginTargetId = 8;
+    static constexpr int nextPluginTargetId = 9;
     // The chooser item of track `track`'s clip in scene `scene` (part 4), in the track's Clip submenu.
     static constexpr int clipTargetId(int track, int scene) noexcept { return clipTargetBase + track * maxSessionScenes + scene; }
 private:
@@ -1311,6 +1348,7 @@ private:
         controllerTarget.addItem("Stop", stopTargetId);
         controllerTarget.addItem(touched ? "Plugin: " + touched->second : juce::String("Touch a plugin parameter to map it"), pluginTargetId);
         controllerTarget.setItemEnabled(pluginTargetId, touched.has_value());
+        controllerTarget.addItem("Touch next plug-in parameter", nextPluginTargetId);
         for (int t = 0; t < d.trackCount() && t < maxSessionTracks; ++t) {
             juce::PopupMenu menu;
             const int base = trackTargetBase + t * trackTargetStride;
@@ -1334,7 +1372,7 @@ private:
             controllerTarget.getRootMenu()->addSubMenu(name.isNotEmpty() ? name : "Track " + juce::String(t + 1), menu);
         }
         // A choice whose track or return has gone falls back to Scene 1.
-        controllerTarget.setSelectedId(targetCommand(selected) ? selected : 1, juce::dontSendNotification);
+        controllerTarget.setSelectedId(selected == nextPluginTargetId || targetCommand(selected) ? selected : 1, juce::dontSendNotification);
     }
     // The command that maps the chooser item `id` (without its channel and CC), or none for an item no longer there.
     std::optional<command::MapController> targetCommand(int id) const {
@@ -1374,17 +1412,103 @@ private:
         return controller_map::mappingFor(d.controllerMappings, target);
     }
 
+    void armPluginControl(command::MapController command, controller_map::ControlOptions options) {
+        command.options = options;
+        learningPluginCommand = std::move(command);
+        using Learn = MidiControllerMappings::Learn;
+        engine.controllerMappings.beginLearn(options.mode == controller_map::ControlMode::absolute14 ? Learn::cc14 : Learn::cc);
+    }
+
+    controller_map::ControlOptions selectedPluginOptions() const {
+        if (const auto* mapping = selectedMapping()) return mapping->options;
+        return newPluginOptions;
+    }
+
+    void openControllerOptions() {
+        const auto options = selectedPluginOptions();
+        auto command = targetCommand(controllerTarget.getSelectedId());
+        if (const auto* mapping = selectedMapping(); mapping != nullptr && command) {
+            command->channel = mapping->channel;
+            command->controller = mapping->controller;
+        } else {
+            command.reset();
+        }
+
+        const auto scope = controller.document().identityScope;
+        auto* window = new juce::AlertWindow("MIDI control options", "Set the plug-in parameter range in percent.", juce::MessageBoxIconType::NoIcon, this);
+        window->addComboBox("mode", {"Absolute (7-bit CC)", "Absolute (14-bit CC pair)", "Relative (two's complement)",
+                                     "Relative (binary offset)", "Relative (sign magnitude)"}, "Control mode");
+        window->getComboBoxComponent("mode")->setSelectedId(static_cast<int>(options.mode) + 1);
+        window->addTextEditor("minimum", juce::String(options.minimum * 100.0, 4), "Minimum (%)");
+        window->addTextEditor("maximum", juce::String(options.maximum * 100.0, 4), "Maximum (%)");
+        window->addComboBox("direction", {"Normal", "Inverted"}, "Direction");
+        window->getComboBoxComponent("direction")->setSelectedId(options.inverted ? 2 : 1);
+        window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        window->enterModalState(true, juce::ModalCallbackFunction::create(
+            [safe = juce::Component::SafePointer<SessionView>(this), window, command, scope](int result) {
+                if (safe == nullptr || result != 1 || safe->controller.document().identityScope != scope) return;
+                const auto percent = [window](const char* field) -> std::optional<double> {
+                    const auto text = window->getTextEditorContents(field).trim().toStdString();
+                    double number = 0.0;
+                    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+                    if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(number)) return std::nullopt;
+                    return number / 100.0;
+                };
+                const auto minimum = percent("minimum"), maximum = percent("maximum");
+                if (!minimum || !maximum || *minimum < 0 || *maximum > 1 || *minimum > *maximum) {
+                    safe->learnRefusal = "Use a range between 0 and 100%.";
+                } else {
+                    const controller_map::ControlOptions chosen{
+                        static_cast<controller_map::ControlMode>(window->getComboBoxComponent("mode")->getSelectedId() - 1),
+                        *minimum, *maximum, window->getComboBoxComponent("direction")->getSelectedId() == 2};
+                    safe->learnRefusal = {};
+                    if (command) {
+                        auto changed = *command;
+                        changed.options = chosen;
+                        const auto edit = command::CommandEngine(safe->controller).execute(changed);
+                        if (!edit.ok) safe->learnRefusal = edit.error;
+                    } else {
+                        safe->newPluginOptions = chosen;
+                    }
+                }
+                safe->updateControllerMappingLabel();
+            }), true);
+    }
+
     void updateControllerMappingLabel() {
         const auto* mapping = selectedMapping();
         clearController.setEnabled(learningTarget < 0 && mapping != nullptr);
+        const int target = controllerTarget.getSelectedId();
+        const bool plugin = target == pluginTargetId || target == nextPluginTargetId;
+        if (controllerOptions.isVisible() != plugin) {
+            controllerOptions.setVisible(plugin);
+            resized();
+        }
+        controllerOptions.setEnabled(learningTarget < 0);
+        if (learningTarget == nextPluginTargetId && !learningPluginCommand) {
+            controllerMappingLabel.setText("Touch a plug-in parameter", juce::dontSendNotification);
+            return;
+        }
+        if (learningPluginCommand) {
+            controllerMappingLabel.setText(learningPluginCommand->options.mode == controller_map::ControlMode::absolute14
+                ? "Move a 14-bit MIDI control" : "Move a MIDI control", juce::dontSendNotification);
+            return;
+        }
         if (learningTarget >= 0) {
             controllerMappingLabel.setText(juce::String(juce::CharPointer_UTF8("Move a MIDI control or hit a pad\xe2\x80\xa6")),
                                            juce::dontSendNotification);
             return;
         }
-        if (mapping == nullptr) controllerMappingLabel.setText(learnRefusal.isNotEmpty() ? learnRefusal : juce::String("Unmapped"), juce::dontSendNotification);
-        else controllerMappingLabel.setText((mapping->source == controller_map::Source::note ? "Note " : "CC ") + juce::String(mapping->controller) + "  |  Ch " + juce::String(mapping->channel + 1),
-                                            juce::dontSendNotification);
+        if (learnRefusal.isNotEmpty() || mapping == nullptr) {
+            controllerMappingLabel.setText(learnRefusal.isNotEmpty() ? learnRefusal : juce::String("Unmapped"), juce::dontSendNotification);
+            return;
+        }
+        juce::String control = (mapping->source == controller_map::Source::note ? "Note " : "CC ") + juce::String(mapping->controller);
+        if (mapping->options.mode == controller_map::ControlMode::absolute14)
+            control << "+" << (mapping->controller + controller_map::highResolutionOffset);
+        if (controller_map::relative(mapping->options.mode)) control << " (rel)";
+        controllerMappingLabel.setText(control + "  |  Ch " + juce::String(mapping->channel + 1), juce::dontSendNotification);
     }
 
     ProjectController& controller;
@@ -1394,7 +1518,9 @@ private:
     juce::String learnRefusal;   // why the last learned control was not bound, if it was not
     ui::GlyphButton addTrackButton, addSceneButton, learnController;
     juce::TextButton captureSceneButton, captureLinkedSceneButton, recordToSongButton;
-    juce::TextButton clearController;
+    juce::TextButton clearController, controllerOptions{"Options"};
+    controller_map::ControlOptions newPluginOptions;
+    std::optional<command::MapController> learningPluginCommand;
     juce::TextButton rackClipsButton;
     SessionTrackStrip trackStrip{controller, engine};
     GridViewport viewport;
