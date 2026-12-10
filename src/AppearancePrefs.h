@@ -1,0 +1,156 @@
+#pragma once
+#include "StudioTheme.h"
+#include <cmath>
+#include <optional>
+
+// Theme name and UI scale. Stored beside the keymap, not in the project. Message thread only.
+namespace alien::prefs {
+
+inline constexpr const char* appearanceFormat = "AlienStudioAppearance";
+inline constexpr const char* themeFormat = "AlienStudioTheme";
+
+enum class ThemeId { graphite, light, highContrast, custom };
+
+inline constexpr std::array<float, 6> uiScales{{0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f}};
+
+inline float snapUiScale(float value) {
+    float best = uiScales[0];
+    float distance = std::abs(value - best);
+    for (float scale : uiScales) {
+        const float next = std::abs(value - scale);
+        if (next < distance) { best = scale; distance = next; }
+    }
+    return best;
+}
+
+inline juce::String scaleLabel(float scale) {
+    return juce::String(juce::roundToInt(scale * 100.0f)) + "%";
+}
+
+inline juce::String themeId(ThemeId theme) {
+    switch (theme) {
+        case ThemeId::graphite: return "graphite";
+        case ThemeId::light: return "light";
+        case ThemeId::highContrast: return "highContrast";
+        case ThemeId::custom: return "custom";
+    }
+    return "graphite";
+}
+
+inline ThemeId themeFromId(const juce::String& id) {
+    if (id == "light") return ThemeId::light;
+    if (id == "highContrast") return ThemeId::highContrast;
+    if (id == "custom") return ThemeId::custom;
+    return ThemeId::graphite;
+}
+
+struct Appearance {
+    ThemeId theme{ThemeId::graphite};
+    juce::String customPath;
+    float scale{1.0f};
+};
+
+inline juce::File appearanceFile() {
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Alien Studio").getChildFile("Appearance.json");
+}
+
+inline std::optional<juce::Colour> colourFromHex(juce::String text) {
+    text = text.trim();
+    if (text.startsWithChar('#')) text = text.substring(1);
+    if (text.length() == 6) text = "ff" + text;
+    if (text.length() != 8) return std::nullopt;
+    for (auto character : text)
+        if (juce::CharacterFunctions::getHexDigitValue(character) < 0) return std::nullopt;
+    return juce::Colour(static_cast<juce::uint32>(text.getHexValue64()));
+}
+
+// A custom skin starts from Graphite. Named colours replace one swatch each. A bad file is refused.
+inline std::optional<ui::Palette> paletteFromThemeVar(const juce::var& parsed) {
+    if (!parsed.isObject()) return std::nullopt;
+    if (parsed["format"].toString() != themeFormat || static_cast<int>(parsed["version"]) != 1) return std::nullopt;
+    auto palette = ui::graphitePalette();
+    auto take = [&](const char* name, juce::Colour& slot) {
+        if (!parsed.hasProperty(name)) return true;
+        const auto colour = colourFromHex(parsed[name].toString());
+        if (!colour) return false;
+        slot = *colour;
+        return true;
+    };
+    if (!take("window", palette.window) || !take("surface", palette.surface) || !take("raised", palette.raised)
+        || !take("control", palette.control) || !take("hover", palette.hover) || !take("inset", palette.inset)
+        || !take("line", palette.line) || !take("lineStrong", palette.lineStrong)
+        || !take("text", palette.text) || !take("textDim", palette.textDim) || !take("textFaint", palette.textFaint)
+        || !take("accent", palette.accent) || !take("accentInk", palette.accentInk)
+        || !take("warning", palette.warning) || !take("danger", palette.danger)
+        || !take("mute", palette.mute) || !take("solo", palette.solo)
+        || !take("lcd", palette.lcd) || !take("lcdText", palette.lcdText)
+        || !take("titleBar", palette.titleBar) || !take("titleBarText", palette.titleBarText)
+        || !take("thumb", palette.thumb))
+        return std::nullopt;
+    return palette;
+}
+
+inline std::optional<ui::Palette> paletteFromThemeFile(const juce::File& file) {
+    if (!file.existsAsFile() || file.getSize() <= 0 || file.getSize() > 64 * 1024) return std::nullopt;
+    return paletteFromThemeVar(juce::JSON::parse(file));
+}
+
+struct ResolvedTheme {
+    ui::Palette palette{ui::graphitePalette()};
+    bool usedFallback{false};
+};
+
+inline ResolvedTheme resolveTheme(const Appearance& appearance) {
+    switch (appearance.theme) {
+        case ThemeId::light: return {ui::lightPalette(), false};
+        case ThemeId::highContrast: return {ui::highContrastPalette(), false};
+        case ThemeId::custom: {
+            if (auto palette = paletteFromThemeFile(juce::File(appearance.customPath)))
+                return {*palette, false};
+            return {ui::graphitePalette(), true};
+        }
+        case ThemeId::graphite: break;
+    }
+    return {ui::graphitePalette(), false};
+}
+
+inline juce::var toVar(const Appearance& appearance) {
+    auto* root = new juce::DynamicObject();
+    root->setProperty("format", appearanceFormat);
+    root->setProperty("version", 1);
+    root->setProperty("theme", themeId(appearance.theme));
+    root->setProperty("customTheme", appearance.customPath);
+    root->setProperty("scale", snapUiScale(appearance.scale));
+    return juce::var(root);
+}
+
+inline bool saveAppearance(const Appearance& appearance, const juce::File& file) {
+    file.getParentDirectory().createDirectory();
+    return file.replaceWithText(juce::JSON::toString(toVar(appearance)));
+}
+
+inline Appearance loadAppearance(const juce::File& file, bool* ok = nullptr) {
+    const auto stock = [&](bool good) {
+        if (ok != nullptr) *ok = good;
+        return Appearance{};
+    };
+    if (!file.existsAsFile()) return stock(true);
+    if (file.getSize() > 64 * 1024) return stock(false);
+    const auto parsed = juce::JSON::parse(file);
+    if (!parsed.isObject()) return stock(false);
+    if (parsed["format"].toString() != appearanceFormat || static_cast<int>(parsed["version"]) != 1) return stock(false);
+    Appearance appearance;
+    appearance.theme = themeFromId(parsed["theme"].toString());
+    appearance.customPath = parsed["customTheme"].toString();
+    if (!parsed.hasProperty("scale")) appearance.scale = 1.0f;
+    else {
+        const auto scale = static_cast<double>(parsed["scale"]);
+        if (!std::isfinite(scale)) return stock(false);
+        appearance.scale = snapUiScale(static_cast<float>(scale));
+    }
+    if (ok != nullptr) *ok = true;
+    return appearance;
+}
+
+} // namespace alien::prefs
