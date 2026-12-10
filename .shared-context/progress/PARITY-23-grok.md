@@ -3,7 +3,7 @@ title: Live hint readings and preset/plugin command palette
 agent: grok
 branch: cursor/parity-23-live-hint-palette-b141
 status: review
-pr: 
+pr: https://github.com/ryanschrang/AlienStudio/pull/729
 cloud-agent: 
 files: src/HintBar.h, src/PaletteCatalog.h, src/MainComponent.h, tests/HintBarTests.cpp, tests/PaletteCatalogTests.cpp, CMakeLists.txt, docs/changes/PARITY-23-live-hints-and-catalog.md
 format-bump: none
