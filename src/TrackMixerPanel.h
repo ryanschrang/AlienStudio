@@ -136,7 +136,7 @@ public:
             mode.setVisible(returnNames[r].isNotEmpty());
         }
 
-        // Where the fader goes: the master, or one of the group buses.
+        // Post-fader destination: Master, a group bus, or a physical pair.
         outputLabel.setText("OUTPUT", juce::dontSendNotification);
         outputLabel.setFont(ui::font(10.0f, true));
         outputLabel.setColour(juce::Label::textColourId, ui::colours::textFaint);
@@ -780,8 +780,8 @@ public:
         }
         addAndMakeVisible(masterStrip);
         addAndMakeVisible(help);
-        help.setText("Independent instrument, level, balance and sends for each Session track. Output sends a track to the master "
-                     "or a group bus; each send feeds the return with its letter (bus and return FX are set in Plugins).",
+        help.setText("Output routes the track to Master, a group bus, or an enabled hardware pair. "
+                     "Sends feed the matching returns. Set bus and return FX in Plugins.",
             juce::dontSendNotification);
         help.setColour(juce::Label::textColourId, ui::colours::textFaint);
         help.setFont(ui::font(12.5f));
