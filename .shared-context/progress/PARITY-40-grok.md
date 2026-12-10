@@ -3,7 +3,7 @@ title: Custom keymap, themes and UI scale
 agent: grok
 branch: cursor/parity-40-appearance-b141
 status: review
-pr: 
+pr: https://github.com/ryanschrang/AlienStudio/pull/731
 cloud-agent: 
 files: src/StudioTheme.h, src/Keymap.h, src/AppearancePrefs.h, src/AppearancePanel.h, src/ApplicationToolbar.h, src/MainComponent.h, tests/AppearanceTests.cpp, CMakeLists.txt, docs/changes/PARITY-40-appearance.md
 format-bump: none
