@@ -96,7 +96,12 @@ private:
 
 // A mapped control's move, from the audio thread to the message thread. `code` -1 is a reset: the MIDI device went
 // away or was reset, so every held button counts as released.
-struct MidiControllerEvent { std::int16_t code{-1}; std::int16_t value{}; std::uint8_t source{}; };
+struct MidiControllerEvent {
+    std::int16_t code{-1};
+    std::int16_t value{};
+    std::uint8_t source{};
+    std::uint64_t sourceToken{};  // changes when a port slot reconnects or is assigned to a new device
+};
 
 class MidiControllerEventQueue {
 public:

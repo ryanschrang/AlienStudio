@@ -217,9 +217,12 @@ static void controlSurfaceChecks() {
         move(0, 63, 2);
         require(dispatcher.drain(queue, c) == 1 && std::abs(setValue - (0.75f - (8194.0f * 0.5f / 16383.0f))) < 1e-6f,
                 "paired bytes from one input drive the plug-in over the configured range");
-        require(queue.push({}), "queue a MIDI device reset");
-        move(0, 63, 3);
-        require(dispatcher.drain(queue, c) == 0, "reset discards partial pair state");
+        require(queue.push({63, 3, 0, 1}) && dispatcher.drain(queue, c) == 0,
+                "a replacement device cannot pair a new LSB with the old device's MSB");
+        require(queue.push({31, 64, 0, 1}) && dispatcher.drain(queue, c) == 1,
+                "two bytes from the replacement device move the parameter");
+        require(queue.push({}) && queue.push({63, 3, 0, 1}) && dispatcher.drain(queue, c) == 0,
+                "a global reset also discards partial pair state");
         require(!commands.execute(cmd::MapController{cm::Kind::stop, -1, -1, 0, 63}).ok,
                 "a 14-bit mapping also reserves its second CC");
         require(cm::macroValue(-5) == 0.0 && cm::macroValue(127) == 1.0 && std::abs(cm::macroValue(64) - 64.0 / 127.0) < 1e-12, "CC values map 0 to 127 onto 0 to 1");

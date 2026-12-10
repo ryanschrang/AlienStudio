@@ -368,8 +368,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         synth.setMpe(mpeNow);
         for (std::size_t t = 0; t < sessionTracks; ++t) trackSynths[t].setMpe(mpeNow);
     }
-    midi.processRouted([this](int n, float v, int ch, std::uint8_t source) { playMidiInputNote(n, v, ch, source); },
-        [this](int channel, int controller, int value, std::uint8_t source) {
+    midi.processRoutedWithToken([this](int n, float v, int ch, std::uint8_t source) { playMidiInputNote(n, v, ch, source); },
+        [this](int channel, int controller, int value, std::uint8_t source, alien::MidiInputPipe::Token token) {
             if (channel < 0) {
                 controllerEvents.push({});   // a reset: held mapped buttons count as released
                 controllerMappings.releaseHeldNotes();
@@ -405,7 +405,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             noteExpressionChange(channel, controller, value);   // MIDI-08 part 2
             if(controller<128) {
                 if (controllerMappings.processCC(channel, controller, value))   // P0 WS-3: a mapped control moved
-                    controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value), source});
+                    controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value),
+                                           source, token});
             }
         },
         [this](int channel, int note, bool on) noexcept {   // P0 WS-3 part 5: a pad mapped to a target is taken, not played

@@ -61,7 +61,12 @@ public:
             if (mapping == nullptr) { down[static_cast<std::size_t>(event.code)] = false; continue; }   // a release of an unmapped control must not leave it held
             if (mapping->options.mode == controller_map::ControlMode::absolute14) {
                 if (event.source >= highResolution.size()) continue;
-                auto& pair = highResolution[event.source][static_cast<std::size_t>(mapping->channel * lsb + mapping->controller)];
+                auto& source = highResolution[event.source];
+                if (source.token != event.sourceToken) {
+                    source.pairs = {};
+                    source.token = event.sourceToken;
+                }
+                auto& pair = source.pairs[static_cast<std::size_t>(mapping->channel * lsb + mapping->controller)];
                 const auto value = pair.update(cc >= lsb, event.value);
                 if (!value) continue;
                 event.code = static_cast<std::int16_t>(mapping->code());
@@ -150,8 +155,11 @@ private:
     }
 
     std::optional<std::vector<controller_map::Mapping>> published;
-    std::array<std::array<controller_map::HighResolutionCc, 16 * controller_map::highResolutionOffset>,
-               MidiInputPipe::maxSources> highResolution{};
+    struct SourceCcState {
+        std::array<controller_map::HighResolutionCc, 16 * controller_map::highResolutionOffset> pairs{};
+        std::uint64_t token{};
+    };
+    std::array<SourceCcState, MidiInputPipe::maxSources> highResolution{};
     std::array<bool, controller_map::codeCount> down{};   // buttons held, by control
 };
 

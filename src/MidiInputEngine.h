@@ -164,11 +164,18 @@ public:
         processRouted(std::forward<Send>(send), std::forward<Control>(control), [](int, int, bool) noexcept { return false; });
     }
     template<class Send, class Control, class NoteTap> void processRouted(Send&& send, Control&& control, NoteTap&& noteTap) noexcept {
+        processRoutedWithToken(std::forward<Send>(send),
+            [&](int channel, int cc, int value, std::uint8_t source, Token) noexcept { control(channel, cc, value, source); },
+            std::forward<NoteTap>(noteTap));
+    }
+    // A consumer assembling a multi-byte control can use the event's token to distinguish devices reusing a port slot.
+    template<class Send, class Control, class NoteTap>
+    void processRoutedWithToken(Send&& send, Control&& control, NoteTap&& noteTap) noexcept {
         auto resetSources = [&]() noexcept {
             for (std::size_t source = 0; source < states.size(); ++source)
                 states[source].reset([&](int n, float v, int ch) noexcept { send(n, v, ch, static_cast<std::uint8_t>(source)); });
         };
-        if (synchronize(resetSources)) control(-1, -1, -1, 0); // Device reset, panic or queue overflow.
+        if (synchronize(resetSources)) control(-1, -1, -1, 0, 0); // Device reset, panic or queue overflow.
         const auto resetMask = sourceResetMask.exchange(0, std::memory_order_acq_rel);
         for (std::size_t source = 0; source < states.size(); ++source)
             if ((resetMask & static_cast<std::uint32_t>(1u << source)) != 0)
@@ -182,11 +189,11 @@ public:
             if (active(e.token) && e.revision == appliedRevision
                 && e.revision == revision.load(std::memory_order_acquire)) {
                 if ((e.status & 0xf0) == 0xb0)
-                    control(e.status & 15, e.a, e.b, e.source);
+                    control(e.status & 15, e.a, e.b, e.source, e.token);
                 else if ((e.status & 0xf0) == 0xe0)
-                    control(e.status & 15, 128, e.a | (e.b << 7), e.source);
+                    control(e.status & 15, 128, e.a | (e.b << 7), e.source, e.token);
                 else if ((e.status & 0xf0) == 0xd0)
-                    control(e.status & 15, 129, e.a, e.source);   // MIDI-08: channel pressure, 0-127
+                    control(e.status & 15, 129, e.a, e.source, e.token);   // MIDI-08: channel pressure, 0-127
                 const int type = e.status & 0xf0;
                 const bool noteOn = type == 0x90 && e.b > 0;
                 if ((type == 0x80 || type == 0x90) && noteTap(e.status & 15, e.a, noteOn)) {
@@ -198,7 +205,7 @@ public:
                     [&](int n, float v, int ch) noexcept { send(n, v, ch, e.source); });
             }
         }
-        if (synchronize(resetSources)) control(-1, -1, -1, 0);
+        if (synchronize(resetSources)) control(-1, -1, -1, 0, 0);
         publish();
     }
     template<class Send> void resetAudio(Send&& send) noexcept {
