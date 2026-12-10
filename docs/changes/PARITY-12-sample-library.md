@@ -1,0 +1,4 @@
+roadmap-id: T1-10
+roadmap: Sample library (PARITY-12, no format bump) pins multiple folders as Places, with colour-coded collections, Favorites, filename BPM/key/instrument tags, a saved local index and Find similar. SampleLibraryTests and SampleBrowserTests cover parse, filter, persistence, corrupt-file recovery and the browser filters. Windows listening and a large pack on disk are not verified.
+checklist-id: BROWSE-01
+checklist: Sample library (PARITY-12): Places, Favorites, colour-coded collections, filename BPM/key/instrument tags and Find similar are saved in the user-local SampleLibrary.json (not the project). SampleLibraryTests and the sample-browser section of SongFlowTests cover two-folder filtering, tag search, persistence, a changed-file refresh and corrupt-index recovery. Not listened to, and a large watched pack is not timed.
