@@ -66,7 +66,7 @@ struct PianoRollSelection {
 };
 
 inline bool samePianoRollPattern(const PianoRollPattern& a, const PianoRollPattern& b) noexcept {
-    if (a.notes.size() != b.notes.size() || a.loopSteps != b.loopSteps || a.notes.size() > a.maxNotes) return false;
+    if (a.controllers != b.controllers || a.notes.size() != b.notes.size() || a.loopSteps != b.loopSteps || a.notes.size() > a.maxNotes) return false;
     for (std::size_t i = 0; i < a.notes.size(); ++i) {
         const auto& x = a.notes[i];
         const auto& y = b.notes[i];

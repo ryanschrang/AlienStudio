@@ -1142,8 +1142,9 @@ private:
             // Song placement's length is laid out on the timeline, so those keep their length and cut the clip.
             const bool growable = !rollTarget.rack && rollTarget.placement == 0 && !multiClip.active();
             const auto growth = alien::midi_import::loopGrowth(clip);
-            const auto result = pianoRoll.importNotes(notes, growable ? &growth : nullptr);
-            pianoRoll.showStatus(alien::midi_import::describe(clip, result, file.getFileNameWithoutExtension()));
+            int controllerCount = 0;
+            const auto result = pianoRoll.importNotes(notes, growable ? &growth : nullptr, clip.controllers, &controllerCount);
+            pianoRoll.showStatus(alien::midi_import::describe(clip, result, file.getFileNameWithoutExtension(), controllerCount));
         };
         pianoRoll.queryExportName = [this]() -> juce::String {
             const auto& d = controller.document();
@@ -1343,6 +1344,7 @@ private:
             const auto& rack = controller.channelRack();
             pianoRoll.setPattern(alien::rack::channelNotes(rack.pattern(rack.selectedPattern), rollTarget.channel));
         } else if (!loadMultiClip(allowMultiClip)) pianoRoll.setPattern(controller.document().selectedClip().notes());
+        pianoRoll.setControllerLanesAvailable(!rollTarget.rack && !multiClip.active());
         pianoRoll.setEnabled(rollTarget.rack || ((rollTarget.placement != 0 || controller.document().selectedClip().rackClip == 0) && !controller.isTrackFrozen(rollTarget.placement != 0 ? controller.placementTrack(rollTarget.placement)
                                                                                                  : controller.document().selectedTrack)));
         refreshGhostNotes();

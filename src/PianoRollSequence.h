@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace alien {
@@ -87,6 +88,16 @@ struct PianoRollNote {
 // pattern allocates, so the audio thread never holds one by value: it reads a
 // snapshot through a pointer (PianoRollMailbox, SharedPianoRoll) and the
 // scheduler copies the notes into storage of its own.
+struct MidiControllerPoint {
+    static constexpr int pitchBend = 128;
+    int tick{};
+    int controller{}; // CC 0..127 or channel pitch bend
+    int value{};
+    static constexpr int maxValue(int controller) noexcept { return controller == pitchBend ? 16383 : 127; }
+    auto key() const noexcept { return std::pair{tick, controller}; }
+    bool operator==(const MidiControllerPoint&) const = default;
+};
+
 struct PianoRollPattern {
     static constexpr std::size_t maxNotes = 1024;
     static constexpr int defaultLoopSteps = 64, maxLoopSteps = 256, ticksPerStep = 240;
@@ -97,7 +108,35 @@ struct PianoRollPattern {
             static_cast<double>(maxLoopSteps)) * ticksPerStep));
     }
     static constexpr double fromTicks(int ticks) noexcept { return static_cast<double>(ticks) / ticksPerStep; }
+    static constexpr std::size_t maxControllerPoints = 8192;
     std::vector<PianoRollNote> notes;
+    std::vector<MidiControllerPoint> controllers;
+    bool empty() const noexcept { return notes.empty() && controllers.empty(); }
+    bool validControllerPoint(MidiControllerPoint point) const noexcept {
+        return point.tick >= 0 && point.tick < loopSteps * ticksPerStep
+            && point.controller >= 0 && point.controller <= MidiControllerPoint::pitchBend
+            && point.value >= 0 && point.value <= MidiControllerPoint::maxValue(point.controller);
+    }
+    bool setControllerPoint(MidiControllerPoint point) {
+        if (!loopValid() || !validControllerPoint(point)) return false;
+        const auto it = std::lower_bound(controllers.begin(), controllers.end(), point.key(),
+            [](const auto& existing, const auto& key) { return existing.key() < key; });
+        if (it != controllers.end() && it->key() == point.key()) {
+            if (*it == point) return false;
+            *it = point;
+            return true;
+        }
+        if (controllers.size() >= maxControllerPoints) return false;
+        controllers.insert(it, point);
+        return true;
+    }
+    bool eraseControllerPoint(MidiControllerPoint point) {
+        const auto it = std::lower_bound(controllers.begin(), controllers.end(), point.key(),
+            [](const auto& existing, const auto& key) { return existing.key() < key; });
+        if (it == controllers.end() || it->key() != point.key()) return false;
+        controllers.erase(it);
+        return true;
+    }
     int loopSteps{defaultLoopSteps};
 
     // The whole-pattern check: every note, and that IDs are unique. Allocation-free
@@ -105,7 +144,11 @@ struct PianoRollPattern {
     // snapshot it reads. Edits do not run it; they check only what they change.
     bool valid() const noexcept {
         const std::size_t count = notes.size();
-        if (count > maxNotes || !loopValid()) return false;
+        if (count > maxNotes || !loopValid() || controllers.size() > maxControllerPoints) return false;
+        for (std::size_t i = 0; i < controllers.size(); ++i) {
+            if (!validControllerPoint(controllers[i]) || (i > 0 && controllers[i - 1].key() >= controllers[i].key()))
+                return false;
+        }
         for (const auto& n : notes) if (!noteValid(n)) return false;
         std::array<std::uint32_t, maxNotes> ids{};
         for (std::size_t i = 0; i < count; ++i) ids[i] = notes[i].id;
@@ -196,9 +239,10 @@ struct PianoRollPattern {
         notes.erase(it);   // keeps the other notes in order
         return true;
     }
-    void clear() noexcept { notes.clear(); }
+    void clear() noexcept { notes.clear(); controllers.clear(); }
     void setLoopSteps(int length) noexcept {
         loopSteps = std::clamp(length, 1, maxLoopSteps);
+        std::erase_if(controllers, [this](auto point) { return point.tick >= loopSteps * ticksPerStep; });
         for (auto& n : notes) {
             const int start = std::min(toTicks(n.startStep), loopSteps * ticksPerStep - 1);
             n.startStep = fromTicks(start);

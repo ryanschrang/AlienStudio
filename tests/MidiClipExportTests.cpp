@@ -417,6 +417,17 @@ static void uiMenuEnablementChecks() {
     std::puts("PASS: Piano Roll and Application Toolbar MIDI export menu wiring");
 }
 
+static void controllerClipRoundTrip(const juce::File& root) {
+    PianoRollPattern pattern;
+    const std::vector<MidiControllerPoint> points{{0, 1, 127}, {123, 64, 127}, {241, 128, 9216}, {488, 64, 0}};
+    for (auto point : points) require(pattern.setControllerPoint(point), "adds a controller point");
+    const auto file = root.getChildFile("Controllers.mid");
+    require(midi_export::exportClipToFile(file, pattern).ok, "exports a controller-only clip");
+    const auto imported = midi_import::read(file);
+    require(imported.ok() && imported.notes.empty() && imported.controllers == points,
+            "CC and pitch bend ticks and values survive a clip MIDI round trip");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
@@ -425,6 +436,7 @@ int main() {
 
     pureHelpers();
     singleClipRoundTrip(root);
+    controllerClipRoundTrip(root);
     rackPatternExportAndRoundTrip(root);
     songArrangementAndSubRangeExport(root);
     uiMenuEnablementChecks();

@@ -931,6 +931,20 @@ int main() {
     projectScaleSerializationTests();
     projectTuningSerializationTests();
     noteExpressionSerializationTests();
+    {
+        alien::SessionProjectData source;
+        alien::PianoRollPattern points;
+        require(points.setControllerPoint({17, 64, 127}) && points.setControllerPoint({38, 128, 9001}),
+                "controller-only Session clip fixture");
+        source.clips[0][0].pattern = points;
+        alien::SessionProjectData restored;
+        juce::String error;
+        require(alien::parseSessionProject(alien::serializeSessionProject(source), restored, error),
+                "project containing controller points reopens");
+        const alien::PianoRollPattern& clip = restored.clips[0][0].pattern;
+        require(clip.notes.empty() && clip.controllers == points.controllers,
+                "controller-only clip preserves time, controller, and value");
+    }
     drumSliceProjectTests();
     capacityRefusalTests();
     songRowFormatTests();

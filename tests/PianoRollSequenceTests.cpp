@@ -731,7 +731,23 @@ static void expressionTests() {
     editing.stop(editRecord);
 }
 
+static void controllerPointTests() {
+    PianoRollPattern pattern;
+    require(pattern.setControllerPoint({480, 64, 127}), "insert sustain");
+    require(pattern.setControllerPoint({120, MidiControllerPoint::pitchBend, 8192}), "insert earlier pitch bend");
+    require(pattern.setControllerPoint({480, 64, 0}), "replace sustain at the same tick");
+    require(!pattern.setControllerPoint({480, 64, 0}), "an identical point makes no edit");
+    require(!pattern.setControllerPoint({480, 11, 128}), "reject values outside the CC range");
+    require(pattern.valid() && !pattern.empty() && pattern.controllers.size() == 2
+        && pattern.controllers.front().tick == 120, "controller-only patterns are valid and sorted");
+    pattern.setLoopSteps(2);
+    require(pattern.valid() && pattern.controllers.size() == 1, "shortening drops points outside the loop");
+    require(pattern.eraseControllerPoint({120, MidiControllerPoint::pitchBend, 0}) && pattern.empty(),
+        "erasing requires only a matching tick and controller");
+}
+
 int main() {
+    controllerPointTests();
     modelTests();
     expressionTests();
     fractionalModelTests();

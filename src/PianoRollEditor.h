@@ -551,16 +551,31 @@ public:
     // Adds `notes` (timed from their own start) at the amber cursor, keeping the notes already there, as one
     // undoable edit, and selects them. With `grow` the clip's loop first lengthens to hold them, in the same
     // edit, so one undo restores both; without it notes past the clip's end are left out (see insertNotes).
-    NoteInsertResult importNotes(std::span<const PianoRollNote> notes, const LoopGrowth* grow = nullptr) {
+    NoteInsertResult importNotes(std::span<const PianoRollNote> notes, const LoopGrowth* grow = nullptr,
+                                 std::span<const MidiControllerPoint> controllers = {}, int* controllerCount = nullptr) {
+        if (controllerCount) *controllerCount = 0;
         if (locked) return {};
         prepareClipboardAction();
         beginEdit();
-        const auto result = insertNotes(pattern, notes, insertionStep, grow);
+        if (!controllerLanesAvailable) controllers = {};
+        const int originalLoop = pattern.loopSteps;
+        auto result = insertNotes(pattern, notes, insertionStep, grow);
+        int addedControllers = 0;
+        const int offset = PianoRollPattern::toTicks(insertionStep);
+        if (grow && !controllers.empty() && pattern.controllers.size() < PianoRollPattern::maxControllerPoints)
+            pattern.loopSteps = grownLoopSteps(pattern, insertionStep, *grow);
+        for (auto point : controllers) {
+            point.tick += offset;
+            if (pattern.setControllerPoint(point)) ++addedControllers;
+        }
+        if (!result.changed() && addedControllers == 0) pattern.loopSteps = originalLoop;
+        if (pattern.loopSteps != originalLoop) { result.loopFrom = originalLoop; result.loopTo = pattern.loopSteps; }
+        if (controllerCount) *controllerCount = addedControllers;
         if (result.changed()) {
             selection = result.selection;
             activeId = selection.count != 0 ? selection.ids[0] : 0;
-            changed();
         }
+        if (result.changed() || addedControllers != 0 || !samePianoRollPattern(editBefore.pattern, pattern)) changed();
         endEdit();
         return result;
     }
@@ -688,26 +703,44 @@ public:
     enum class NoteLane { velocity, pressure, bend, slide };
     NoteLane getNoteLane() const noexcept { return noteLane; }
     void setNoteLane(NoteLane lane) {
-        if (static_cast<int>(lane) < 0 || static_cast<int>(lane) > 3 || lane == noteLane) return;
+        if (!controllerLanesAvailable && static_cast<int>(lane) >= controllerLaneFirst) return;
+        if (static_cast<int>(lane) < 0 || static_cast<int>(lane) > controllerLaneFirst + MidiControllerPoint::pitchBend || lane == noteLane) return;
         if (drag == Drag::expression) { drag = Drag::none; endEdit(); }
         noteLane = lane;
         statusMessage = juce::String("Lane: ") + noteLaneName(lane)
-            + (lane == NoteLane::velocity ? "" : ". Drag across notes to draw it; with notes selected, only those change.");
+            + (activeController() >= 0 ? ". Draw in the lane. Right-click a point to delete it."
+                : lane == NoteLane::velocity ? "" : ". Drag across notes to draw it; with notes selected, only those change.");
         repaint();
     }
-    static const char* noteLaneName(NoteLane lane) noexcept {
+    static constexpr int controllerLaneFirst = 4;
+    void setControllerLanesAvailable(bool available) {
+        controllerLanesAvailable = available;
+        if (!available && activeController() >= 0) setNoteLane(NoteLane::velocity);
+    }
+    int activeController() const noexcept { return static_cast<int>(noteLane) - controllerLaneFirst; }
+    static juce::String noteLaneName(NoteLane lane) {
+        const int controller = static_cast<int>(lane) - controllerLaneFirst;
+        switch (controller) {
+        case 1: return "CC 1 Modulation";
+        case 7: return "CC 7 Volume";
+        case 11: return "CC 11 Expression";
+        case 64: return "CC 64 Sustain";
+        case MidiControllerPoint::pitchBend: return "Pitch Bend";
+        default: if (controller >= 0) return "CC " + juce::String(controller); break;
+        }
         switch (lane) {
         case NoteLane::velocity: return "Velocity";
         case NoteLane::pressure: return "MPE pressure";
         case NoteLane::bend: return "MPE pitch bend";
         case NoteLane::slide: return "MPE slide";
+        default: return {};
         }
         return "";
     }
     // One drawn line, from (fromStep, fromValue) to (toStep, toValue), lane values 0 (bottom) to 1 (top), as one
     // undo step. The velocity lane draws nothing here.
     void drawExpression(double fromStep, double fromValue, double toStep, double toValue) {
-        if (locked || noteLane == NoteLane::velocity) return;
+        if (locked || noteLane == NoteLane::velocity || activeController() >= 0) return;
         prepareClipboardAction();
         beginEdit();
         const bool drew = drawExpressionLine(fromStep, fromValue, toStep, toValue);
@@ -1037,21 +1070,26 @@ public:
         g.fillRect(a.velocity);
         g.setFont(juce::FontOptions(10.5f));
         g.setColour(juce::Colour(0xff686d75));
-        g.drawText(noteLane == NoteLane::velocity ? "VELOCITY" : noteLane == NoteLane::pressure ? "PRESSURE"
-                   : noteLane == NoteLane::bend ? "BEND +/-12" : "SLIDE", a.piano.getX(), a.velocity.getY() + 3, a.piano.getWidth(), 16,
+        g.drawText(noteLaneName(noteLane), a.piano.getX(), a.velocity.getY() + 3, a.piano.getWidth(), 16,
                    juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xff4a4e55));
-        g.drawText("click to switch", a.piano.getX(), a.velocity.getY() + 17, a.piano.getWidth(), 14, juce::Justification::centredLeft);
+        g.drawText("Choose lane", a.piano.getX(), a.velocity.getY() + 17, a.piano.getWidth(), 14, juce::Justification::centredLeft);
         for (int level = 0; level <= 2; ++level) {
             g.setColour(juce::Colour(0xff24262b));
             const auto y = velocityY(level / 2.0f, a);
             g.drawHorizontalLine(juce::roundToInt(y), static_cast<float>(a.velocity.getX()),
                                  static_cast<float>(a.velocity.getRight()));
         }
-        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
-            if (!selection.contains(pattern.notes[i].id)) paintLaneNote(g, pattern.notes[i], a, false);
-        for (std::size_t i = 0; i < pattern.notes.size(); ++i)
-            if (selection.contains(pattern.notes[i].id)) paintLaneNote(g, pattern.notes[i], a, true);
+        if (activeController() >= 0) {
+            juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(a.velocity);
+            paintControllerLane(g, a);
+        } else {
+            for (const auto& note : pattern.notes)
+                if (!selection.contains(note.id)) paintLaneNote(g, note, a, false);
+            for (const auto& note : pattern.notes)
+                if (selection.contains(note.id)) paintLaneNote(g, note, a, true);
+        }
 
         const auto cursorX = juce::jlimit(static_cast<float>(a.grid.getX()) + 1.0f,
                                         static_cast<float>(a.grid.getRight()) - 1.0f, stepX(insertionStep, a));
@@ -1126,15 +1164,23 @@ public:
         }
         if (e.position.x < a.velocity.getX() && e.position.y >= a.velocity.getY() && e.position.y < a.velocity.getBottom()
             && !e.mods.isPopupMenu()) {   // MIDI-08 part 5: the lane's name switches what it shows
-            setNoteLane(static_cast<NoteLane>((static_cast<int>(noteLane) + 1) % 4));
+            juce::Component::SafePointer<PianoRollEditor> safe(this);
+            buildLaneMenu().showMenuAsync(juce::PopupMenu::Options{}, [safe](int action) {
+                if (safe) safe->chooseLane(action);
+            });
             return;
         }
         if (a.velocity.contains(e.getPosition()) && noteLane != NoteLane::velocity) {
-            if (e.mods.isPopupMenu()) return;
+            if (locked) return;
+            if (e.mods.isPopupMenu()) {
+                if (activeController() >= 0) eraseControllerAt(e.position, a);
+                return;
+            }
             beginEdit();
             drag = Drag::expression;
             expressionFrom = { laneStep(e.position.x, a), laneValue(e.position.y, a) };
-            drawExpressionLine(expressionFrom.first, expressionFrom.second, expressionFrom.first, expressionFrom.second);
+            if (activeController() >= 0) drawControllerLine(expressionFrom, expressionFrom);
+            else drawExpressionLine(expressionFrom.first, expressionFrom.second, expressionFrom.first, expressionFrom.second);
             repaint();
             return;
         }
@@ -1227,7 +1273,8 @@ public:
         if (drag == Drag::velocity) { changeVelocity(e.position.y, a); return; }
         if (drag == Drag::expression) {   // MIDI-08 part 5: a line from the last position, so a fast drag leaves no gaps
             const std::pair<double, double> to { laneStep(e.position.x, a), laneValue(e.position.y, a) };
-            drawExpressionLine(expressionFrom.first, expressionFrom.second, to.first, to.second);
+            if (activeController() >= 0) drawControllerLine(expressionFrom, to);
+            else drawExpressionLine(expressionFrom.first, expressionFrom.second, to.first, to.second);
             expressionFrom = to;
             repaint();
             return;
@@ -1533,6 +1580,64 @@ private:
         g.setColour(note.expression.present ? colour : colour.withAlpha(0.3f));
         g.strokePath(line, juce::PathStrokeType(isSelected ? 2.0f : 1.3f));
     }
+    juce::Point<float> controllerPosition(MidiControllerPoint point, const Areas& a) const {
+        return {stepX(PianoRollPattern::fromTicks(point.tick), a),
+                velocityY(static_cast<float>(point.value) / MidiControllerPoint::maxValue(point.controller), a)};
+    }
+    void paintControllerLane(juce::Graphics& g, const Areas& a) const {
+        juce::Path line;
+        g.setColour(juce::Colour(0xff4fe0b6));
+        for (auto point : pattern.controllers) {
+            if (point.controller != activeController()) continue;
+            const auto pos = controllerPosition(point, a);
+            if (line.isEmpty()) line.startNewSubPath(pos);
+            else line.lineTo(pos);
+            g.fillEllipse(pos.x - 2.0f, pos.y - 2.0f, 4.0f, 4.0f);
+        }
+        g.strokePath(line, juce::PathStrokeType(1.4f));
+    }
+    void eraseControllerAt(juce::Point<float> position, const Areas& a) {
+        const MidiControllerPoint* nearest = nullptr;
+        float distance = 6.0f;
+        for (const auto& point : pattern.controllers) {
+            if (point.controller != activeController()) continue;
+            const auto candidate = position.getDistanceFrom(controllerPosition(point, a));
+            if (candidate < distance) { nearest = &point; distance = candidate; }
+        }
+        if (!nearest) return;
+        beginEdit();
+        pattern.eraseControllerPoint(*nearest);
+        changed();
+        endEdit();
+    }
+    void drawControllerLine(std::pair<double, double> from, std::pair<double, double> to) {
+        const auto tickAt = [this](double step) {
+            return std::min(PianoRollPattern::toTicks(step), pattern.loopSteps * PianoRollPattern::ticksPerStep - 1);
+        };
+        const int first = tickAt(from.first), last = tickAt(to.first);
+        const int controller = activeController();
+        const int steps = (std::abs(last - first) + 14) / 15;
+        bool edited = false;
+        if (last != first) {
+            const auto begin = std::lower_bound(pattern.controllers.begin(), pattern.controllers.end(),
+                std::min(first, last), [](const auto& point, int tick) { return point.tick < tick; });
+            for (auto it = begin; it != pattern.controllers.end() && it->tick <= std::max(first, last); ++it) {
+                if (it->controller != controller) continue;
+                const double fraction = static_cast<double>(it->tick - first) / (last - first);
+                const int value = juce::roundToInt(std::lerp(from.second, to.second, fraction)
+                    * MidiControllerPoint::maxValue(controller));
+                edited |= it->value != value;
+                it->value = value;
+            }
+        }
+        for (int i = 0; i <= steps; ++i) {
+            const double fraction = steps == 0 ? 1.0 : static_cast<double>(i) / steps;
+            const int tick = juce::roundToInt(std::lerp(static_cast<double>(first), static_cast<double>(last), fraction));
+            const double value = std::lerp(from.second, to.second, fraction);
+            edited |= pattern.setControllerPoint({tick, controller, juce::roundToInt(value * MidiControllerPoint::maxValue(controller))});
+        }
+        if (edited) changed();
+    }
     ExpressionLane expressionLane() const noexcept {
         return noteLane == NoteLane::pressure ? ExpressionLane::pressure : noteLane == NoteLane::bend ? ExpressionLane::bend : ExpressionLane::slide;
     }
@@ -1749,6 +1854,37 @@ private:
         changed();
     }
 
+    static constexpr int controllerMenuBase = 20000;
+    juce::PopupMenu buildLaneMenu() const {
+        juce::PopupMenu lanes;
+        for (int i = 0; i < controllerLaneFirst; ++i)
+            lanes.addItem(noteLaneBase + i, noteLaneName(static_cast<NoteLane>(i)), true, static_cast<int>(noteLane) == i);
+        if (!controllerLanesAvailable) return lanes;
+        const auto addController = [this](juce::PopupMenu& target, int cc) {
+            target.addItem(controllerMenuBase + cc, noteLaneName(static_cast<NoteLane>(cc + controllerLaneFirst)),
+                           true, activeController() == cc);
+        };
+        lanes.addSeparator();
+        for (int controller : {1, 7, 11, 64, MidiControllerPoint::pitchBend}) addController(lanes, controller);
+        for (int first = 0; first < MidiControllerPoint::pitchBend; first += 16) {
+            juce::PopupMenu group;
+            for (int controller = first; controller < first + 16; ++controller) addController(group, controller);
+            lanes.addSubMenu("CC " + juce::String(first) + "-" + juce::String(first + 15), group);
+        }
+        return lanes;
+    }
+    bool chooseLane(int action) {
+        if (action >= controllerMenuBase && action <= controllerMenuBase + MidiControllerPoint::pitchBend) {
+            setNoteLane(static_cast<NoteLane>(action - controllerMenuBase + controllerLaneFirst));
+            return true;
+        }
+        if (action >= noteLaneBase && action < noteLaneBase + controllerLaneFirst) {
+            setNoteLane(static_cast<NoteLane>(action - noteLaneBase));
+            return true;
+        }
+        return false;
+    }
+
 public:
     juce::PopupMenu buildEditMenu() {
         juce::PopupMenu menu;
@@ -1781,19 +1917,14 @@ public:
             shapes.addItem(12, "Clear MPE expression", canClearExpression());
             menu.addSubMenu("MPE expression", shapes, selection.count != 0);
         }
-        {   // MIDI-08 part 5
-            juce::PopupMenu lanes;
-            for (int i = 0; i < 4; ++i)
-                lanes.addItem(noteLaneBase + i, noteLaneName(static_cast<NoteLane>(i)), true, static_cast<int>(noteLane) == i);
-            menu.addSubMenu("Lane below the notes", lanes);
-        }
+        menu.addSubMenu("Lane below the notes", buildLaneMenu());
         menu.addSeparator();
         if (onCaptureMidi) add(51, "Capture MIDI (what you just played)", "", !locked);
         if (onImportMidiFile) {
             add(50, "Import MIDI clip...", "", !locked);
             menu.addSubMenu("Import from Starter Pack", starterClipMenu(), !locked);
         }
-        if (onExportMidiFile) add(exportMidiActionId, "Export MIDI clip...", "", !pattern.notes.empty());
+        if (onExportMidiFile) add(exportMidiActionId, "Export MIDI clip...", "", !pattern.empty());
         if (onImportMidiFile || onExportMidiFile) menu.addSeparator();
         juce::PopupMenu labels;
         labels.addItem(30, "C notes only", true, keyLabels == KeyLabels::cNotes);
@@ -1840,7 +1971,7 @@ private:
                 else if (action == 9) safe->splitSelectedNotes();
                 else if (action == 10 || action == 11) safe->transposeSelectedNotesInScale(action == 10 ? 1 : -1);
                 else if (action == 12) safe->clearSelectedExpression();
-                else if (action >= noteLaneBase && action < noteLaneBase + 4) safe->setNoteLane(static_cast<NoteLane>(action - noteLaneBase));
+                else if (safe->chooseLane(action)) return;
                 else if (action >= expressionShapeBase && action < expressionShapeBase + expressionShapeCount)
                     safe->applyExpressionShape(static_cast<ExpressionShape>(action - expressionShapeBase));
                 else if (action >= 20 && action <= 22)
@@ -1899,7 +2030,7 @@ private:
             });
     }
     void chooseMidiExportFile() {
-        if (pattern.notes.empty() || !onExportMidiFile) return;
+        if (pattern.empty() || !onExportMidiFile) return;
         const auto rawName = queryExportName ? queryExportName() : juce::String("Clip");
         auto stem = juce::File::createLegalFileName(rawName.trim()).trimCharactersAtStart(". ").trimCharactersAtEnd(". ");
         if (stem.isEmpty()) stem = "Clip";
@@ -2654,6 +2785,7 @@ private:
     juce::Point<float> dragOrigin;
     juce::Rectangle<float> marquee;
     Drag drag { Drag::none };
+    bool controllerLanesAvailable{true};
     NoteLane noteLane { NoteLane::velocity };            // MIDI-08 part 5
     std::pair<double, double> expressionFrom {};          // where an expression drag last drew (step, lane value)
     std::vector<HistoryEntry> history;
