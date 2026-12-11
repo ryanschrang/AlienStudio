@@ -4,6 +4,7 @@
 #include "PianoRollClipboard.h"
 #include <algorithm>
 #include <array>
+#include <set>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -546,6 +547,158 @@ static void hardwareMidiOutputTests() {
     song.playing.store(false);
     sequenced.render(256);
     require(song.midiOutputs[0].epoch() > epoch, "transport stop requests an output panic to prevent stuck hardware notes");
+}
+
+// PARITY-09: a track's MIDI FX chain changes what its clips play, track by track, and never strands a note. The notes
+// are read where the track sends them on (its MIDI output), which is after the chain.
+struct FxNote { int pitch; bool on; };
+static std::vector<FxNote> drainTrackNotes(ToneEngine& engine, std::size_t track) {
+    std::vector<FxNote> notes;
+    alien::MidiOutputPipe::Event event;
+    while (engine.midiOutputs[track].popCompleted(event)) {
+        const int kind = event.bytes[0] & 0xf0;
+        if (kind == 0x90 && event.bytes[2] > 0) notes.push_back({event.bytes[1], true});
+        else if (kind == 0x80 || kind == 0x90) notes.push_back({event.bytes[1], false});
+    }
+    return notes;
+}
+
+static alien::midifx::ChainSettings fxChain(std::initializer_list<alien::midifx::Device> devices) {
+    alien::midifx::ChainSettings chain;
+    for (const auto& d : devices) require(chain.add(d), "a MIDI FX device is accepted");
+    return chain;
+}
+
+static alien::midifx::Device fxDevice(alien::midifx::Kind kind, std::initializer_list<float> values = {}) {
+    auto d = alien::midifx::Device::make(kind);
+    int i = 0;
+    for (const float v : values) d.param[static_cast<std::size_t>(i++)] = v;
+    return d;
+}
+
+static std::set<int> fxSounding(const std::vector<FxNote>& notes) {
+    std::set<int> held;
+    for (const auto& n : notes) { if (n.on) held.insert(n.pitch); else held.erase(n.pitch); }
+    return held;
+}
+
+static void midiFxEngineTests() {
+    using alien::midifx::Kind;
+    const auto routeTrack = [](ToneEngine& engine, std::size_t track) {
+        engine.tracks[track].setMidiOutput({"fx-device", "FX Synth", 2});
+        engine.midiOutputs[track].setEnabled(true);
+    };
+    // Chord: one clip note becomes a triad, and the whole triad ends with it.
+    {
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        routeTrack(engine, 0);
+        engine.midiFxChains[0].publish(fxChain({fxDevice(Kind::chord)}));
+        engine.pianoRollNotes[0].publish(heldPattern(60));
+        engine.patternMode.store(1); engine.playing.store(true);
+        offline.render(1024);
+        require(engine.midiFxActive(0), "the track's chain is adopted at the next block");
+        auto notes = drainTrackNotes(engine, 0);
+        require((fxSounding(notes) == std::set<int>{60, 64, 67}) && engine.midiFxSounding(0) == 3, "a Chord device turns a clip note into a triad");
+        // A stop resets the track's MIDI output (a panic to the hardware), so what shows the notes ended is the chain itself.
+        const auto epoch = engine.midiOutputs[0].epoch();
+        engine.playing.store(false);
+        offline.render(512);
+        require(engine.midiFxSounding(0) == 0 && engine.midiOutputs[0].epoch() > epoch, "stopping the transport ends every chord note and panics the output");
+    }
+    // Each track has its own chain.
+    {
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        routeTrack(engine, 0); routeTrack(engine, 1);
+        engine.midiFxChains[0].publish(fxChain({fxDevice(Kind::pitch, {12})}));
+        engine.pianoRollNotes[0].publish(heldPattern(60));
+        engine.pianoRollNotes[1].publish(heldPattern(60));
+        engine.patternMode.store(1); engine.playing.store(true);
+        offline.render(1024);
+        require(fxSounding(drainTrackNotes(engine, 0)) == std::set<int>{72}, "track 1's Pitch device moves its note up an octave");
+        require(fxSounding(drainTrackNotes(engine, 1)) == std::set<int>{60}, "track 2, with no chain, plays the clip as written");
+    }
+    // Arpeggiator: a held clip chord is played one note at a time on the grid; bypassing it ends its note.
+    {
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        routeTrack(engine, 0);
+        alien::PianoRollPattern chord;
+        for (const int pitch : {60, 64, 67}) require(chord.add(pitch, 0, chord.loopSteps, 0.8f) != 0, "chord notes");
+        engine.midiFxChains[0].publish(fxChain({fxDevice(Kind::arpeggiator, {4, 0, 1})}));   // 1/16, up, one octave
+        engine.pianoRollNotes[0].publish(chord);
+        engine.patternMode.store(1); engine.playing.store(true);
+        offline.render(48000 * 2);   // two seconds: 16 sixteenths at 120 BPM
+        auto notes = drainTrackNotes(engine, 0);
+        std::vector<int> struck;
+        for (const auto& n : notes) if (n.on) struck.push_back(n.pitch);
+        require(struck.size() >= 12, "the arpeggiator strikes on its grid");
+        bool inOrder = true;
+        for (std::size_t i = 0; i < struck.size(); ++i) inOrder &= struck[i] == (i % 3 == 0 ? 60 : i % 3 == 1 ? 64 : 67);
+        require(inOrder, "up through the held notes, over and over");
+        require(fxSounding(notes).size() <= 1, "only one arpeggio note sounds at a time");
+        engine.midiFxChains[0].publish(alien::midifx::ChainSettings{});   // bypassed mid-note
+        offline.render(512);
+        notes = drainTrackNotes(engine, 0);
+        require(!engine.midiFxActive(0) && engine.midiFxSounding(0) == 0, "removing the chain empties it");
+        engine.playing.store(false);
+        offline.render(512);
+        const auto after = drainTrackNotes(engine, 0);
+        std::vector<FxNote> everything = notes; everything.insert(everything.end(), after.begin(), after.end());
+        require(fxSounding(everything).empty(), "bypass and stop leave no note hanging");
+    }
+    // Note Length and a transport stop part-way through a timed note.
+    {
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        routeTrack(engine, 0);
+        engine.midiFxChains[0].publish(fxChain({fxDevice(Kind::noteLength, {5, 0})}));   // a bar long, fixed
+        engine.pianoRollNotes[0].publish(heldPattern(60));
+        engine.patternMode.store(1); engine.playing.store(true);
+        offline.render(2048);
+        auto notes = drainTrackNotes(engine, 0);
+        require(fxSounding(notes) == std::set<int>{60} && engine.midiFxSounding(0) == 1, "the note sounds");
+        engine.playing.store(false);
+        offline.render(512);
+        require(engine.midiFxSounding(0) == 0, "a transport stop ends a note Note Length was still timing");
+        engine.playing.store(true);
+        offline.render(1024);
+        require(engine.midiFxSounding(0) == 1, "and the next play starts it cleanly");
+    }
+    // Switching a chain on while a note sounds does not strand the note.
+    {
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        routeTrack(engine, 0);
+        engine.pianoRollNotes[0].publish(heldPattern(60));
+        engine.patternMode.store(1); engine.playing.store(true);
+        offline.render(1024);
+        auto notes = drainTrackNotes(engine, 0);
+        engine.midiFxChains[0].publish(fxChain({fxDevice(Kind::pitch, {5})}));
+        offline.render(512);
+        engine.playing.store(false);
+        offline.render(512);
+        require(engine.midiFxSounding(0) == 0 && !fxSounding(notes).empty(),
+                "a chain switched on mid-note and then stopped leaves nothing in the chain, and the track's output is panicked");
+    }
+    // Real time: a busy chain allocates nothing in the callback.
+    {
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        routeTrack(engine, 0);
+        engine.midiFxChains[0].publish(fxChain({fxDevice(Kind::chord), fxDevice(Kind::arpeggiator), fxDevice(Kind::scale),
+                                                fxDevice(Kind::noteLength, {1, 1}), fxDevice(Kind::random, {100, 7, 10})}));
+        alien::PianoRollPattern chord;
+        for (const int pitch : {60, 64, 67}) chord.add(pitch, 0, chord.loopSteps, 0.8f);
+        engine.pianoRollNotes[0].publish(chord);
+        engine.patternMode.store(1); engine.playing.store(true);
+        offline.render(512);
+        allocationCount = 0;
+        offline.render(48000);
+        require(allocationCount == 0, "a running MIDI FX chain allocates nothing in the audio callback");
+        require(!drainTrackNotes(engine, 0).empty(), "and it is playing");
+    }
 }
 
 // INST-05 / INST-06: a track's synth plays its preset with the track's string settings, without allocating.
@@ -1178,6 +1331,7 @@ static void externalSyncTransportTests() {
 }
 
 int main() {
+    midiFxEngineTests();
     externalSyncTransportTests();
     mpeLiveTests();
     mpeClipPlaybackTests();

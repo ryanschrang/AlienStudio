@@ -1,6 +1,7 @@
 #pragma once
 #include "NoteRepeat.h"
 #include "Arpeggiator.h"
+#include "MidiFx.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "SynthEngine.h"
@@ -263,6 +264,12 @@ public:
     alien::MidiControllerEventQueue controllerEvents;
     MailboxSlots<alien::PianoRollMailbox, sessionTracks> pianoRollNotes;      // created as slots are used (T1-04 D3)
     MailboxSlots<alien::SessionClipMailbox, sessionTracks> pianoRollLaunches;
+    // PARITY-09 MIDI FX: each track's chain, published by the message thread and adopted at the start of a block. The
+    // chain sits between the track's clip playback and its instrument (see sendPattern).
+    MailboxSlots<alien::midifx::ChainMailbox, sessionTracks> midiFxChains;
+    // Audio thread, or a test between callbacks: whether a track's chain changes its notes, and how many notes it sounds.
+    bool midiFxActive(std::size_t track) const noexcept { return track < sessionTracks && midiFx.reserved(track) && midiFx[track].active(); }
+    int midiFxSounding(std::size_t track) const noexcept { return track < sessionTracks && midiFx.reserved(track) ? midiFx[track].sounding() : 0; }
     std::array<std::atomic<int>, sessionTracks> sessionTrackPositions;
     std::atomic<int> patternMode{0}, pianoRollPosition{-1};
     std::array<std::atomic<int>, sessionTracks> requestedPianoRollClip;
@@ -659,6 +666,10 @@ private:
     // Once a block: each note playing with its expression takes its value at the playhead.
     void updatePatternExpression(std::size_t track) noexcept;
     void sendPattern(std::size_t track, int note, float velocity, bool on) noexcept;
+    // PARITY-09: a clip note after the track's MIDI FX chain (sendPattern is what the clip plays into the chain).
+    void sendPatternDirect(std::size_t track, int note, float velocity, bool on) noexcept;
+    // Ends every note a track's chain is sounding and starts its devices fresh (a stop, a hard cut, a slot leaving use).
+    void flushMidiFx(std::size_t track) noexcept;
     void allSoundOff(bool stopRack = true) noexcept;
     void discardPendingNotes() noexcept;
     void resetTransport() noexcept;
@@ -730,6 +741,10 @@ private:
     alien::rack::RackPlayer rackPlayer{rackMailbox.current()->channelCount};   // the default project's channels
     const alien::rack::Snapshot* rackSnapshot = rackMailbox.current();
     alien::DiskAudioStreamService diskStreams;
+    SlotStore<alien::midifx::Chain, sessionTracks> midiFx;   // reserved with a slot, like rolls
+    // Whether an expressive clip note's voice began without the chain, so its end goes the same way. (A chain that is
+    // switched on or off while the note sounds then cannot leave it hanging.)
+    std::array<std::array<bool, alien::PianoRollScheduler::expressionVoices>, sessionTracks> expressiveDirect{};
     SlotStore<alien::PianoRollScheduler, sessionTracks> rolls;   // reserved with a slot; the callback reads slots below boundSlots
     FixedHeapArray<alien::SessionAudioPlayer, sessionTracks> audioPlayers;
     FixedHeapArray<alien::SessionAudioPlayer, sessionTracks> tailPlayers;   // a crossfade's outgoing clip

@@ -924,7 +924,58 @@ static void exportSettingsFormatTests() {
     std::cout << "PASS: export settings are saved" << std::endl;
 }
 
+// PARITY-09 (format 78): a track's MIDI FX chain is saved with the track and restored exactly.
+static void midiFxFormatTests() {
+    using namespace alien::midifx;
+    alien::SessionProjectData source;
+    ChainSettings chain;
+    auto arp = Device::make(Kind::arpeggiator); arp.param[0] = 5; arp.param[1] = 2; arp.param[2] = 3;
+    auto scale = Device::make(Kind::scale); scale.param[0] = 7; scale.param[1] = 4; scale.enabled = false;
+    require(chain.add(Device::make(Kind::chord)) && chain.add(arp) && chain.add(scale) && chain.add(Device::make(Kind::noteLength)),
+            "test chain");
+    source.trackSettings[1].midiFx = chain;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    alien::SessionProjectData restored;
+    require(alien::parseSessionProject(json, restored, error) && restored.trackSettings[1].midiFx == chain,
+            "format 78 restores a track's MIDI FX chain: its devices, order, on/off and numbers");
+    require(restored.trackSettings[0].midiFx.empty() && restored.trackSettings[0].midiFx == ChainSettings{},
+            "a track with no chain saves none");
+    require(json.contains("\"midiFx\"") && juce::JSON::parse(json).getProperty("version", 0) == juce::var(78),
+            "the chain is written, and the project is format 78");
+    // An older project has no chain, and a chain in a project from before the format is not read.
+    auto older = juce::JSON::parse(json);
+    older.getDynamicObject()->setProperty("version", 77);
+    alien::SessionProjectData olderRestored;
+    require(alien::parseSessionProject(juce::JSON::toString(older), olderRestored, error) && olderRestored.trackSettings[1].midiFx.empty(),
+            "format 77 projects open with no MIDI FX");
+    // Bad chains are refused whole.
+    const auto refuses = [&](const std::function<void(juce::DynamicObject&)>& corrupt, const char* why) {
+        auto bad = juce::JSON::parse(json);
+        auto* tracks = bad.getDynamicObject()->getProperty("trackSettings").getArray();
+        auto* devices = (*tracks)[1].getDynamicObject()->getProperty("midiFx").getArray();
+        corrupt(*(*devices)[0].getDynamicObject());
+        alien::SessionProjectData target;
+        require(!alien::parseSessionProject(juce::JSON::toString(bad), target, error), why);
+    };
+    refuses([](juce::DynamicObject& d) { d.setProperty("kind", "flanger"); }, "an unknown MIDI FX device is refused");
+    refuses([](juce::DynamicObject& d) { d.setProperty("params", juce::Array<juce::var>{0.0}); }, "the wrong number of numbers is refused");
+    refuses([](juce::DynamicObject& d) { d.setProperty("params", juce::Array<juce::var>{99.0, 0.0}); }, "a number out of range is refused");
+    refuses([](juce::DynamicObject& d) { d.setProperty("params", juce::Array<juce::var>{0.5, 0.0}); }, "a fraction for a whole-number parameter is refused");
+    refuses([](juce::DynamicObject& d) { d.setProperty("on", 1); }, "an on/off that is not a boolean is refused");
+    {
+        auto bad = juce::JSON::parse(json);
+        auto* tracks = bad.getDynamicObject()->getProperty("trackSettings").getArray();
+        juce::Array<juce::var> tooMany;
+        for (int i = 0; i < maxDevices + 1; ++i) tooMany.add(alien::midiFxToVar(chain)[0]);
+        (*tracks)[1].getDynamicObject()->setProperty("midiFx", tooMany);
+        alien::SessionProjectData target;
+        require(!alien::parseSessionProject(juce::JSON::toString(bad), target, error), "more devices than a chain holds is refused");
+    }
+}
+
 int main() {
+    midiFxFormatTests();
     exportSettingsFormatTests();
     chordFormatTests();
     sectionFormatTests();

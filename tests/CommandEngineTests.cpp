@@ -93,6 +93,38 @@ static void midiOutputTargetCommandTests() {
         "an invalid channel is refused even when output is off");
 }
 
+// PARITY-09: SetTrackMidiFx replaces a track's MIDI FX chain as one undoable edit and hands it to the engine.
+static void midiFxCommandTests() {
+    using namespace alien::midifx;
+    ToneEngine engine;
+    alien::ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    controller.pushDocumentToEngine();
+    controller.markAsNewBaseline();
+    ChainSettings chain;
+    auto pitch = Device::make(Kind::pitch); pitch.param[0] = 7;
+    require(chain.add(Device::make(Kind::chord)) && chain.add(pitch), "test chain");
+    const cmd::SetTrackMidiFx set{1, chain};
+    require(cmd::name(cmd::Command{set}) == "SetTrackMidiFx" && cmd::label(cmd::Command{set}) == "Edit track MIDI effects",
+            "the command has a stable name and an undo label");
+    const auto preview = commands.preview(set);
+    require(preview.ok && preview.changed && preview.after.tracks[1].settings.midiFx == chain && controller.document().tracks[1].settings.midiFx.empty(),
+            "preview shows the chain without applying it");
+    require(commands.execute(set).changed && alien::sameContent(preview.after, controller.document()), "execution matches the preview");
+    require(!commands.execute(set).changed, "setting the same chain again changes nothing");
+    juce::String error;
+    const auto parsed = cmd::parse("SetTrackMidiFx", juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    require(parsed && std::get<cmd::SetTrackMidiFx>(*parsed).chain == chain && std::get<cmd::SetTrackMidiFx>(*parsed).track == 1,
+            "arguments round-trip through the command script");
+    require(!cmd::parse("SetTrackMidiFx", juce::JSON::parse("{\"track\":1,\"devices\":[{\"kind\":\"nope\",\"on\":true,\"params\":[]}]}"), error),
+            "a script naming an unknown device is refused");
+    ChainSettings broken = chain; broken.devices[0].param[0] = 99;
+    require(!commands.execute(cmd::SetTrackMidiFx{1, broken}).ok && !commands.execute(cmd::SetTrackMidiFx{9, chain}).ok,
+            "an invalid chain and a missing track are refused");
+    require(controller.undo() && controller.document().tracks[1].settings.midiFx.empty(), "undo takes the chain off");
+    require(controller.redo() && controller.document().tracks[1].settings.midiFx == chain, "redo puts it back");
+}
+
 static void singleCommandTests() {
     ToneEngine engine;
     alien::ProjectController c(engine);
@@ -857,6 +889,7 @@ int main() {
     continuousCommandTests();
     nameTests();
     midiOutputTargetCommandTests();
+    midiFxCommandTests();
     singleCommandTests();
     batchTests();
     crossFamilyBatchTests();

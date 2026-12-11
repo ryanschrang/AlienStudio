@@ -9,6 +9,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetTrackOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("bus", c->bus); return result; }
     if (const auto* c = std::get_if<SetTrackMidiOutput>(&command)) { object->setProperty("track", c->track); object->setProperty("device", c->device); object->setProperty("deviceName", c->deviceName); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<SetTrackMidiOutputOptions>(&command)) { object->setProperty("track", c->track); object->setProperty("clock", c->clock); object->setProperty("programChange", c->programChange); object->setProperty("offsetMs", c->offsetMs); return result; }
+    if (const auto* c = std::get_if<SetTrackMidiFx>(&command)) { object->setProperty("track", c->track); object->setProperty("devices", midiFxToVar(c->chain)); return result; }
     if (const auto* c = std::get_if<SetTrackMidiInput>(&command)) { object->setProperty("track", c->track); object->setProperty("source", c->source); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<MapController>(&command)) {   // P0 WS-3: "track" and "slot" only where the target takes them
         object->setProperty("target", juce::String(controller_map::kindName(c->target)));
@@ -545,6 +546,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[203] = juce::StringArray{"track", "source", "channel"};
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
     allowed[205] = juce::StringArray{"track"};
+    allowed[206] = juce::StringArray{"track", "devices"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -978,6 +980,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 203: { command = SetTrackMidiInput{integer("track"), integer("source"), integer("channel")}; break; }
         case 204: { auto ids = clips("clips"); command = SetSongClipPitch{std::move(ids), integer("semitones"), integer("cents")}; break; }
         case 205: command = FlattenTrack{integer("track")}; break;
+        case 206: {
+            midifx::ChainSettings chain;
+            if (object == nullptr || !object->hasProperty("devices") || !midiFxFromVar(object->getProperty("devices"), chain)) { error = commandName + " needs a valid list of MIDI effect devices."; ok = false; }
+            command = SetTrackMidiFx{integer("track"), chain};
+            break;
+        }
         case 173: {
             const int channel = integer("channel"); const bool on = boolean("on"); const double position = number("position");
             const double grain = number("grainMs"); const double density = number("density");

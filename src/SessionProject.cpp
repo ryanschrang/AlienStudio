@@ -7,6 +7,53 @@
 namespace alien {
 
 namespace {
+}   // namespace
+
+// PARITY-09 (format 78): a track's MIDI FX chain as a list of {kind, on, params}; each device saves only the numbers
+// its kind has.
+juce::var midiFxToVar(const midifx::ChainSettings& chain) {
+    juce::Array<juce::var> devices;
+    for (int i = 0; i < chain.count; ++i) {
+        const auto& d = chain.devices[static_cast<std::size_t>(i)];
+        auto* object = new juce::DynamicObject();
+        object->setProperty("kind", juce::String(midifx::info(d.kind).id));
+        object->setProperty("on", d.enabled);
+        juce::Array<juce::var> params;
+        for (int p = 0; p < midifx::info(d.kind).params; ++p) params.add(static_cast<double>(d.param[static_cast<std::size_t>(p)]));
+        object->setProperty("params", params);
+        devices.add(juce::var(object));
+    }
+    return juce::var(devices);
+}
+
+bool midiFxFromVar(const juce::var& value, midifx::ChainSettings& out) {
+    const auto* list = value.getArray();
+    if (list == nullptr || list->size() > midifx::maxDevices) return false;
+    midifx::ChainSettings chain;
+    for (const auto& item : *list) {
+        const auto* object = item.getDynamicObject();
+        if (object == nullptr) return false;
+        const auto kindName = object->getProperty("kind");
+        const auto on = object->getProperty("on");
+        const auto paramsValue = object->getProperty("params");
+        const auto* params = paramsValue.getArray();
+        midifx::Kind kind{};
+        if (!kindName.isString() || !on.isBool() || params == nullptr
+            || !midifx::kindFromId(kindName.toString().toRawUTF8(), kind) || params->size() != midifx::info(kind).params) return false;
+        auto device = midifx::Device::make(kind);
+        device.enabled = static_cast<bool>(on);
+        for (int p = 0; p < params->size(); ++p) {
+            const auto& number = (*params)[p];
+            if (!number.isInt() && !number.isDouble()) return false;
+            device.param[static_cast<std::size_t>(p)] = static_cast<float>(static_cast<double>(number));
+        }
+        if (!chain.add(device)) return false;   // add() checks every number is in range
+    }
+    out = chain;
+    return true;
+}
+
+namespace {
 // Format 65 (P0 WS-5): a bezier automation point's two handles, as "handles": [first, second]. Written only for a
 // bezier point; absent means the defaults, which is what every other point has (the lane checks refuse the rest).
 void writeHandles(juce::DynamicObject& object, const automation::Point& point) {
@@ -573,6 +620,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             midi->setProperty("offsetMs", track.midiOut.offsetMs);
             object->setProperty("midiOut", midiOut);
         }
+        if (track.midiFx.count > 0) object->setProperty("midiFx", midiFxToVar(track.midiFx));   // format 78
         juce::Array<juce::var> sends;   // [level, pre-fader] for each return
         for (std::size_t r = 0; r < track.send.size(); ++r) {
             juce::Array<juce::var> send;
@@ -1444,6 +1492,9 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 }
                 track.midiOut = {device.toString(), deviceName.toString(), static_cast<int>(channel),
                     static_cast<bool>(clock), static_cast<bool>(program), static_cast<double>(offset)};
+            }
+            if (formatVersion >= 78 && object->hasProperty("midiFx") && !midiFxFromVar(object->getProperty("midiFx"), track.midiFx)) {
+                error = "Invalid track MIDI FX chain."; return false;
             }
             // Sends are optional (absent before version 15: all off); when present there is one [level, pre] per
             // return slot (A-D before version 23, where any more must be off). A send to a slot not in use is
