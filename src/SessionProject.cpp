@@ -114,7 +114,7 @@ bool SessionProjectData::valid() const noexcept {
             const auto found = std::find_if(firsts.begin(), firsts.end(), [&](const auto& f) { return f.first == clip.link; });
             if (found == firsts.end()) { firsts.push_back({clip.link, &clip}); continue; }
             const PianoRollPattern& a = clip.pattern; const PianoRollPattern& b = found->second->pattern;
-            if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.notes.size() != b.notes.size()) return false;
+            if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.controllers != b.controllers || a.notes.size() != b.notes.size()) return false;
             for (std::size_t i = 0; i < a.notes.size(); ++i)
                 if (a.notes[i].pitch != b.notes[i].pitch || a.notes[i].startStep != b.notes[i].startStep || a.notes[i].lengthSteps != b.notes[i].lengthSteps
                     || a.notes[i].velocity != b.notes[i].velocity || a.notes[i].probability != b.notes[i].probability) return false;
@@ -189,7 +189,7 @@ bool SessionProjectData::valid() const noexcept {
             if (!clip.pattern->valid() || !clip.audioPitch.valid()
                 || (clip.audioPitch.active() && clip.audioFilePath.isEmpty())) return false;
             if (clip.rackClip != 0) {
-                if (rackIndex(clip.rackClip) < 0 || clip.pattern->notes.size() != 0 || clip.pattern->loopSteps != PianoRollPattern::defaultLoopSteps
+                if (rackIndex(clip.rackClip) < 0 || !clip.pattern->empty() || clip.pattern->loopSteps != PianoRollPattern::defaultLoopSteps
                     || clip.audioFilePath.isNotEmpty() || clip.link != 0) return false;
             }
         }
@@ -266,6 +266,14 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
     if (clip.rackClip != 0) clipObject->setProperty("rackClip", instanceIdString(clip.rackClip));
     const PianoRollPattern& pattern = clip.pattern;
     clipObject->setProperty("loopSteps", pattern.loopSteps);
+    if (!pattern.controllers.empty()) {
+        juce::Array<juce::var> points;
+        for (auto point : pattern.controllers) {
+            juce::Array<juce::var> data{point.tick, point.controller, point.value};
+            points.add(juce::var(data));
+        }
+        clipObject->setProperty("controllers", juce::var(points));
+    }
     clipObject->setProperty("audioFilePath", clip.audioFilePath);
     if (clip.audioLoop) clipObject->setProperty("audioLoop", true);   // format 49
     if (clip.audioPitch.active()) {
@@ -803,6 +811,21 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
     if (built->loopSteps < 1 || built->loopSteps > PianoRollPattern::maxLoopSteps) {
         error = "A project clip has an unsupported loop length."; return false;
     }
+    if (clipObject->hasProperty("controllers")) {
+        const auto value = clipObject->getProperty("controllers");
+        const auto* points = value.getArray();
+        if (points == nullptr || points->size() > static_cast<int>(PianoRollPattern::maxControllerPoints)) {
+            error = "A project clip has an invalid controller lane."; return false;
+        }
+        built->controllers.reserve(static_cast<std::size_t>(points->size()));
+        for (const auto& entry : *points) {
+            const auto* data = entry.getArray();
+            if (data == nullptr || data->size() != 3 || !(*data)[0].isInt() || !(*data)[1].isInt() || !(*data)[2].isInt()) {
+                error = "A project clip contains an invalid controller point."; return false;
+            }
+            built->controllers.push_back({static_cast<int>((*data)[0]), static_cast<int>((*data)[1]), static_cast<int>((*data)[2])});
+        }
+    }
     if (path.isString()) clip.audioFilePath = path.toString();
     if (clipObject->hasProperty("audioTranspose") || clipObject->hasProperty("audioDetune")) {
         const auto transpose = clipObject->getProperty("audioTranspose");
@@ -865,7 +888,7 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         }
     }
     if (!built->valid()) { error = "A project clip contains an invalid piano-roll pattern."; return false; }
-    if (built->notes.size() > 0 || built->loopSteps != PianoRollPattern::defaultLoopSteps)
+    if (!built->empty() || built->loopSteps != PianoRollPattern::defaultLoopSteps)
         clip.pattern = std::shared_ptr<const PianoRollPattern>(std::move(built));
     return true;
 }

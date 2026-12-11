@@ -84,7 +84,7 @@ struct SessionClip {
     bool audioOffline() const noexcept { return audio == nullptr && audioFilePath.isNotEmpty(); }
     // An audio clip, loaded or offline, as opposed to a MIDI clip.
     bool isAudioClip() const noexcept { return audio != nullptr || audioFilePath.isNotEmpty(); }
-    bool isEmpty() const noexcept { return rackClip == 0 && audio == nullptr && audioFilePath.isEmpty() && pattern->notes.size() == 0; }
+    bool isEmpty() const noexcept { return rackClip == 0 && audio == nullptr && audioFilePath.isEmpty() && pattern->empty(); }
 };
 
 // An audio file a clip plays: the decoded audio (null when the file is offline) and where it is.
@@ -366,7 +366,7 @@ struct ProjectDocument {
         if (clip(track, scene).rackClip != 0) cells[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)] = {};
         const auto& blank = *emptyPattern();
         const bool nothing = !content.isAudioClip() && (content.pattern == nullptr
-            || (content.pattern->notes.size() == 0 && content.pattern->loopSteps == blank.loopSteps));
+            || (content.pattern->empty() && content.pattern->loopSteps == blank.loopSteps));
         if (nothing && !keepEmpty) { clearClip(track, scene); return; }
         auto data = std::make_shared<library::PatternData>();
         const auto& notes = content.pattern != nullptr ? content.pattern : emptyPattern();

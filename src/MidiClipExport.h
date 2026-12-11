@@ -115,7 +115,7 @@ namespace detail {
 struct TimedEvent {
     std::int64_t tick{};
     // Lower priority sorts earlier at identical ticks:
-    // 0: TrackName, 1: TimeSig, 2: Tempo, 3: Marker, 4: NoteOff, 5: NoteOn, 6: EndOfTrack
+    // 0: TrackName, 1: TimeSig, 2: Tempo, 3: Marker, 4: NoteOff, 5: Controller, 6: NoteOn, 7: EndOfTrack
     int priority{};
     int tieBreak{};
     juce::MidiMessage message;
@@ -134,10 +134,10 @@ inline juce::MidiMessageSequence buildSequence(const juce::String& trackName,
         const int key = n.channel * 128 + n.pitch;
         maxEnd = std::max(maxEnd, offTick);
         events.push_back({offTick, 4, key, juce::MidiMessage::noteOff(n.channel, n.pitch)});
-        events.push_back({n.startTicks, 5, key,
+        events.push_back({n.startTicks, 6, key,
                           juce::MidiMessage::noteOn(n.channel, n.pitch, static_cast<juce::uint8>(n.velocity))});
     }
-    events.push_back({maxEnd, 6, 0, juce::MidiMessage::endOfTrack()});
+    events.push_back({maxEnd, 7, 0, juce::MidiMessage::endOfTrack()});
 
     std::stable_sort(events.begin(), events.end(), [](const TimedEvent& a, const TimedEvent& b) {
         if (a.tick != b.tick) return a.tick < b.tick;
@@ -409,6 +409,13 @@ inline juce::MidiFile buildClipMidiFile(const PianoRollPattern& pattern,
         {0, 2, 0, juce::MidiMessage::tempoMetaEvent(tempoMicroseconds(options.bpm))},
     };
     const int format = options.midiFileType == 1 ? 1 : 0;
+    for (const auto point : pattern.controllers) {
+        if (!pattern.validControllerPoint(point)) continue;
+        const auto message = point.controller == MidiControllerPoint::pitchBend
+            ? juce::MidiMessage::pitchWheel(ch, point.value)
+            : juce::MidiMessage::controllerEvent(ch, point.controller, point.value);
+        meta.push_back({point.tick, 5, point.controller, message});
+    }
     midi.addTrack(detail::buildSequence(options.trackName, notes, std::move(meta), clipEnd));
 
     if (result != nullptr) {
@@ -675,11 +682,11 @@ inline bool songHasExportableMidi(const ProjectDocument& doc,
 inline ExportResult exportClipToFile(const juce::File& target,
                                      const PianoRollPattern& pattern,
                                      const ClipExportOptions& options = {}) {
-    if (pattern.notes.empty())
-        return {false, 0, 0, 0, 0, "This clip has no notes to export."};
+    if (pattern.empty())
+        return {false, 0, 0, 0, 0, "This clip has no notes or controller points to export."};
     ExportResult built;
     const auto midi = buildClipMidiFile(pattern, options, &built);
-    if (built.noteCount == 0)
+    if (built.noteCount == 0 && pattern.controllers.empty())
         return {false, 0, 0, 0, 0, "This clip has no notes to export."};
     return detail::writeMidiFile(ensureMidiExtension(target), midi, built.format, built.noteCount, built.lengthTicks);
 }

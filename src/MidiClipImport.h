@@ -40,6 +40,7 @@ struct ImportedNote {
 };
 
 struct ImportedClip {
+    std::vector<MidiControllerPoint> controllers; // collapsed to the destination clip channel
     std::vector<ImportedNote> notes;   // sorted by start, then pitch
     int lengthTicks{};                 // the clip rounded up to whole bars of its time signature
     int filePpq{};
@@ -75,6 +76,7 @@ inline ImportedClip fromMidiFile(const juce::MidiFile& file) {
     if (ppq <= 0) { clip.error = "This MIDI file is timed in SMPTE frames, not beats, so it cannot be placed on the grid."; return clip; }
     clip.filePpq = ppq;
     struct Open { int start; float velocity; };
+    std::map<std::pair<int, int>, int> controllers;
     int lastTick = 0;
     bool signed_ = false;   // the first time signature, in file order, is the clip's
     for (int t = 0; t < file.getNumTracks(); ++t) {
@@ -96,6 +98,10 @@ inline ImportedClip fromMidiFile(const juce::MidiFile& file) {
                     clip.beatsPerBar = beats; clip.beatUnit = unit; clip.barTicks = bar;
                     signed_ = true;
                 }
+            }
+            if (m.isController() || m.isPitchWheel()) {
+                const int controller = m.isController() ? m.getControllerNumber() : MidiControllerPoint::pitchBend;
+                controllers[{tick, controller}] = m.isController() ? m.getControllerValue() : m.getPitchWheelValue();
             }
             if (!m.isNoteOnOrOff()) continue;
             const int key = m.getChannel() * 128 + m.getNoteNumber();
@@ -157,8 +163,13 @@ inline ImportedClip fromMidiFile(const juce::MidiFile& file) {
     for (const auto& note : clip.notes)
         bars = std::max({bars, note.startTicks / bar + 1,
                          (note.startTicks + note.lengthTicks - PianoRollPattern::ticksPerStep + bar - 1) / bar});
+    for (const auto& [key, value] : controllers) {
+        const auto [tick, controller] = key;
+        clip.controllers.push_back({tick, controller, value});
+        bars = std::max(bars, tick / bar + 1);
+    }
     clip.lengthTicks = bars * bar;
-    if (clip.notes.empty()) clip.error = "This MIDI file has no notes.";
+    if (clip.notes.empty() && clip.controllers.empty()) clip.error = "This MIDI file has no notes.";
     return clip;
 }
 
@@ -190,10 +201,13 @@ inline LoopGrowth loopGrowth(const ImportedClip& clip) noexcept {
 }
 
 // One line for the editor's status bar: what was added, what was left out, and the tempo note.
-inline juce::String describe(const ImportedClip& clip, const NoteInsertResult& result, const juce::String& name) {
+inline juce::String describe(const ImportedClip& clip, const NoteInsertResult& result, const juce::String& name,
+                             int controllerCount = 0) {
     if (!clip.ok()) return "No changes: " + clip.error;
-    if (!result.changed()) return "No changes: none of " + name + "'s notes fit after the cursor. Move the cursor earlier.";
-    juce::String text = "Imported " + juce::String(result.added) + " notes from " + name;
+    if (!result.changed() && controllerCount == 0) return "No changes from " + name + ". Check the cursor and clip length.";
+    juce::String text = "Imported " + juce::String(result.added) + " notes";
+    if (controllerCount != 0) text << " and " << controllerCount << " controller points";
+    text << " from " << name;
     if (result.grewLoop()) {
         // In bars of the clip's signature when the new loop is whole bars of it, otherwise in sixteenths.
         const auto length = [&](int steps) {
