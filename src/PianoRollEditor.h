@@ -4,6 +4,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PianoRollSequence.h"
 #include "PianoRollProcessing.h"
+#include "PianoRollGroove.h"
 #include "PianoRollClipboard.h"
 #include "PianoRollGhostNotes.h"
 #include "PianoRollChordStamp.h"
@@ -385,6 +386,7 @@ public:
     std::function<bool(int, ScaleType, std::uint32_t)> onProjectScaleRequested;
     void setProjectScaleContext(ProjectMusicalScale value, std::uint32_t scope) {
         if (!value.valid()) return;
+        if (projectScaleScope != scope) grooves.clear();
         projectMusicalScale = value; projectScaleScope = scope; applyScaleContext();
     }
     bool followsProjectScale() const noexcept { return followProjectScale.getToggleState(); }
@@ -760,6 +762,7 @@ public:
     void setPattern(const PianoRollPattern& replacement) {
         if (!replacement.valid()) return;
         releaseAudition();
+        ++grooveTargetRevision;
         pattern = replacement;
         selection.clear();
         activeId = 0;
@@ -1773,6 +1776,18 @@ public:
         add(11, "Transpose down a scale step (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
         menu.addSeparator();
         add(9, "Split selected notes at cursor", "", selection.count != 0);
+        {
+            juce::PopupMenu pool;
+            const bool singleClip = editingClips == 1 && !pattern.notes.empty();
+            pool.addItem(extractGrooveAction, "Extract groove from clip", singleClip && grooves.size() < maxGrooves);
+            for (std::size_t i = 0; i < grooves.size(); ++i)
+                pool.addItem(grooveActionBase + static_cast<int>(i), "Commit " + grooves[i].name + "...", singleClip && !locked);
+            if (!grooves.empty()) {
+                pool.addSeparator();
+                pool.addItem(clearGroovesAction, "Clear groove pool");
+            }
+            menu.addSubMenu("Groove Pool", pool);
+        }
         {   // MIDI-08 part 4
             juce::PopupMenu shapes;
             for (int i = 0; i < expressionShapeCount; ++i)
@@ -1852,10 +1867,62 @@ private:
                 else if (action == 50) safe->chooseMidiFile();
                 else if (action == 51) safe->captureMidi();
                 else if (action == exportMidiActionId) safe->chooseMidiExportFile();
+                else if (action == extractGrooveAction) safe->extractClipGroove();
+                else if (action == clearGroovesAction) { safe->grooves.clear(); safe->showStatus("Groove Pool cleared."); }
+                else if (action >= grooveActionBase && action < grooveActionBase + static_cast<int>(maxGrooves))
+                    safe->askCommitGroove(static_cast<std::size_t>(action - grooveActionBase));
                 else if (action >= starterClipBase) safe->importStarterClip(static_cast<std::size_t>(action - starterClipBase));
                 if (action != 0) safe->grabKeyboardFocus();
             });
     }
+    static constexpr int extractGrooveAction = 80, clearGroovesAction = 81, grooveActionBase = 100;
+    static constexpr std::size_t maxGrooves = 32;
+    struct NamedGroove { juce::String name; groove::Template value; };
+    std::vector<NamedGroove> grooves;
+    std::uint64_t grooveTargetRevision{};
+
+    void extractClipGroove() {
+        if (editingClips != 1 || grooves.size() >= maxGrooves) return;
+        if (const auto extracted = groove::extract(pattern)) {
+            auto name = queryExportName ? queryExportName() : juce::String{};
+            if (name.isEmpty()) name = "Groove";
+            const auto label = juce::String(static_cast<int>(grooves.size() + 1)) + ". " + name;
+            grooves.push_back({label, *extracted});
+            showStatus("Added " + label + " to the Groove Pool.");
+        }
+    }
+
+    void askCommitGroove(std::size_t index) {
+        if (locked || editingClips != 1 || index >= grooves.size() || pattern.notes.empty()) return;
+        const auto selectedGroove = grooves[index].value;
+        const auto revision = grooveTargetRevision;
+        auto* dialog = new juce::AlertWindow("Commit Groove", grooves[index].name, juce::MessageBoxIconType::NoIcon, this);
+        dialog->addTextEditor("timing", "100", "Timing %");
+        dialog->addTextEditor("velocity", "100", "Velocity %");
+        dialog->addTextEditor("random", "0", "Humanize %");
+        dialog->addTextEditor("amount", "100", "Groove Amount %");
+        for (const auto* field : {"timing", "velocity", "random", "amount"})
+            dialog->getTextEditor(field)->setInputRestrictions(3, "0123456789");
+        dialog->addButton("Commit", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<PianoRollEditor> safe(this);
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, selectedGroove, revision](int action) {
+            if (!safe || action != 1 || safe->locked || safe->editingClips != 1 || revision != safe->grooveTargetRevision) return;
+            const auto percent = [dialog](const char* field) {
+                const auto value = dialog->getTextEditorContents(field);
+                return value.isNotEmpty() && value.containsOnly("0123456789") ? value.getIntValue() : -1;
+            };
+            const auto adjusted = groove::apply(safe->pattern, selectedGroove,
+                {percent("timing"), percent("velocity"), percent("random"), percent("amount")});
+            if (!adjusted) { safe->showStatus("Enter percentages from 0 to 100."); return; }
+            if (samePianoRollPattern(safe->pattern, *adjusted)) { safe->showStatus("Groove made no changes."); return; }
+            safe->beginEdit();
+            safe->pattern = *adjusted;
+            safe->changed();
+            safe->endEdit();
+        }), true);
+    }
+
     static constexpr int starterClipBase = 1000;
     static constexpr int expressionShapeBase = 60;   // MIDI-08 part 4: Edit menu > MPE expression items
     static constexpr int noteLaneBase = 70;          // MIDI-08 part 5: Edit menu > Lane below the notes
