@@ -560,7 +560,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("pan", bus.settings.pan);
         object->setProperty("mute", bus.settings.mute);
         object->setProperty("solo", bus.settings.solo);
-        object->setProperty("output", bus.settings.output);   // format 85: the master (-1) or another bus slot
+        object->setProperty("output", bus.settings.output);   // format 86: the master (-1) or another bus slot
         object->setProperty("plugins", rackToVar(project.busPlugins[b]));
         buses.add(value);
     }
@@ -1851,7 +1851,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             bus.settings = {static_cast<float>(static_cast<double>(g)), static_cast<float>(static_cast<double>(pan)),
                             static_cast<bool>(mute), static_cast<bool>(solo)};
             if (!bus.settings.valid()) { error = "A group bus's level or pan is out of range."; return false; }
-            if (formatVersion >= 85) {
+            if (formatVersion >= 86) {
                 const auto output = object->getProperty("output");
                 if (!output.isInt() || static_cast<int>(output) < -1 || static_cast<int>(output) >= maxBuses) { error = "A group bus goes to an output that is not the master or a bus slot."; return false; }
                 bus.settings.output = static_cast<int>(output);
