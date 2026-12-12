@@ -678,6 +678,11 @@ private:
     void sendPatternDirect(std::size_t track, int note, float velocity, bool on) noexcept;
     // Ends every note a track's chain is sounding and starts its devices fresh (a stop, a hard cut, a slot leaving use).
     void flushMidiFx(std::size_t track) noexcept;
+    // A note played live into a track: through the track's MIDI FX chain when it has one running, else straight to
+    // the instrument. A note-off follows the way its note-on went, so switching a chain on or off with a key held
+    // never strands the note. Notes that come out of a chain play as the track's own (like its clip notes).
+    void liveTrackNote(std::size_t track, int note, float velocity, bool on, int source, int pluginChannel) noexcept;
+    std::array<std::array<bool, 128>, sessionTracks> liveDirect{};
     void allSoundOff(bool stopRack = true) noexcept;
     void discardPendingNotes() noexcept;
     void resetTransport() noexcept;

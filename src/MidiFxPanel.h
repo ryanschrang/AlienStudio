@@ -4,6 +4,7 @@
 // the SetTrackMidiFx command (so it is undoable and scriptable). The document is the source of truth: setChains()
 // brings the panel back in step after any change, including undo.
 #include "MidiFx.h"
+#include "MidiFxPresets.h"
 #include "SessionCapacity.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
@@ -36,6 +37,9 @@ public:
         addAndMakeVisible(addDevice); addDevice.setName("Add MIDI effect"); addDevice.setButtonText("Add effect...");
         addDevice.setTooltip("Add a MIDI effect to the end of this track's chain. Effects run in order, before the instrument.");
         addDevice.onClick = [this] { showAddMenu(); };
+        addAndMakeVisible(presets); presets.setName("MIDI FX presets"); presets.setButtonText("Presets...");
+        presets.setTooltip("Load a built-in or saved chain onto this track, or save this track's chain as a preset.");
+        presets.onClick = [this] { showPresetMenu(); };
         addAndMakeVisible(status); status.setName("MIDI FX status");
         addAndMakeVisible(viewport);
         viewport.setViewedComponent(&content, false);
@@ -104,6 +108,34 @@ public:
     }
     int rowCount() const noexcept { return static_cast<int>(rows.size()); }
 
+    // Presets (PARITY-09): whole chains kept in a folder of the person's own, plus a few built in.
+    void setPresetFolder(const juce::File& folder) { presetFolder = folder; }
+    const juce::File& presetsFolder() const noexcept { return presetFolder; }
+    // Puts the preset on the shown track, replacing its chain. The devices get fresh ids (see withFreshIds).
+    bool applyPreset(const midifx_presets::Preset& preset) {
+        midifx::ChainSettings chain;
+        juce::String error;
+        if (preset.isFactory()) {
+            const auto& factory = midifx_presets::factoryPresets();
+            if (preset.factory >= static_cast<int>(factory.size())) return say("That preset is not there.");
+            chain = factory[static_cast<std::size_t>(preset.factory)].chain;
+        } else if (!midifx_presets::load(preset.file, chain, error)) return say(error);
+        chain = midifx_presets::withFreshIds(chain, current());
+        if (!publish(chain)) return say("That preset's effects are not valid.");
+        return true;
+    }
+    bool savePreset(const juce::String& name) {
+        juce::String error;
+        if (!midifx_presets::save(presetFolder, name, current(), error)) return say(error);
+        say("Saved the preset \"" + name.trim() + "\".");
+        return true;
+    }
+    bool deletePreset(const midifx_presets::Preset& preset) {
+        if (preset.isFactory() || !midifx_presets::remove(preset.file)) return say("That preset could not be deleted.");
+        say("Moved the preset \"" + preset.name + "\" to the Recycle Bin.");
+        return true;
+    }
+
     static constexpr int rowHeight = 30;
     int idealHeight() const { return headerHeight + juce::jmax(1, static_cast<int>(current().count)) * rowHeight + 4; }
 
@@ -114,6 +146,8 @@ public:
         track.setBounds(head.removeFromLeft(88).reduced(0, 2));
         head.removeFromLeft(6);
         addDevice.setBounds(head.removeFromLeft(110).reduced(0, 2));
+        head.removeFromLeft(6);
+        presets.setBounds(head.removeFromLeft(90).reduced(0, 2));
         head.removeFromLeft(8);
         status.setBounds(head);
         r.removeFromTop(4);
@@ -165,6 +199,43 @@ private:
         if (!next.valid()) return false;
         if (onChainChanged) onChainChanged(currentTrack, next);
         return true;
+    }
+
+    // Shows a message in place of the chain summary until the next change.
+    bool say(const juce::String& text) { status.setText(text, juce::dontSendNotification); return false; }
+
+    void showPresetMenu() {
+        juce::PopupMenu menu;
+        menu.addItem(1, "Save this chain as...", !current().empty());
+        menu.addSeparator();
+        menu.addSectionHeader("Built in");
+        const auto& factory = midifx_presets::factoryPresets();
+        for (std::size_t i = 0; i < factory.size(); ++i) menu.addItem(100 + static_cast<int>(i), factory[i].name);
+        const auto saved = midifx_presets::list(presetFolder);
+        if (!saved.empty()) {
+            menu.addSeparator();
+            menu.addSectionHeader("Yours");
+            for (std::size_t i = 0; i < saved.size(); ++i) menu.addItem(1000 + static_cast<int>(i), saved[i].name);
+            juce::PopupMenu remove;
+            for (std::size_t i = 0; i < saved.size(); ++i) remove.addItem(5000 + static_cast<int>(i), saved[i].name);
+            menu.addSubMenu("Delete", remove);
+        }
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(presets), [this, saved](int result) {
+            if (result == 1) askPresetName();
+            else if (result >= 100 && result < 1000) applyPreset({midifx_presets::factoryPresets()[static_cast<std::size_t>(result - 100)].name, {}, result - 100});
+            else if (result >= 1000 && result < 5000 && result - 1000 < static_cast<int>(saved.size())) applyPreset(saved[static_cast<std::size_t>(result - 1000)]);
+            else if (result >= 5000 && result - 5000 < static_cast<int>(saved.size())) deletePreset(saved[static_cast<std::size_t>(result - 5000)]);
+        });
+    }
+    void askPresetName() {
+        auto* window = new juce::AlertWindow("Save MIDI effects preset", "Name for this chain:", juce::MessageBoxIconType::NoIcon, this);
+        window->addTextEditor("name", "", {});
+        window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        window->enterModalState(true, juce::ModalCallbackFunction::create([this, safe = juce::Component::SafePointer<MidiFxPanel>(this), window](int result) {
+            if (safe == nullptr || result != 1) return;
+            savePreset(window->getTextEditorContents("name"));
+        }), true);
     }
 
     void showAddMenu() {
@@ -241,7 +312,8 @@ private:
     bool rebuildQueued{};
     juce::Label label, status;
     juce::ComboBox track;
-    juce::TextButton addDevice;
+    juce::TextButton addDevice, presets;
+    juce::File presetFolder{midifx_presets::defaultFolder()};
     juce::Viewport viewport;
     juce::Component content;
     std::vector<std::unique_ptr<Row>> rows;

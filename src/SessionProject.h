@@ -15,6 +15,7 @@
 #include "RackProject.h"
 #include "ExportSettings.h"
 #include "ControllerMapping.h"
+#include "MidiFxJson.h"
 #include <juce_core/juce_core.h>
 #include <map>
 #include <algorithm>
@@ -149,8 +150,7 @@ bool parseNoteExpression(const juce::var& value, NoteExpression& out);
 
 // PARITY-09 (format 78): a track's MIDI FX chain as saved, a list of {kind, on, params}. midiFxFromVar refuses an
 // unknown kind, the wrong number of params, a number out of range or too many devices, and leaves `out` alone then.
-juce::var midiFxToVar(const midifx::ChainSettings& chain);
-bool midiFxFromVar(const juce::var& value, midifx::ChainSettings& out);
+// (MidiFxJson.h: midiFxToVar and midiFxFromVar.)
 
 // One clip as saved: its loop, audio path, link and notes.
 juce::var projectClipToVar(const SessionProjectClip& clip);

@@ -285,6 +285,58 @@ int main() {
         r.run(9.0, 40.0);
         require(r.held.empty(), "past its capacity, the earliest notes end early rather than hang");
     }
+    // ---- note echo ------------------------------------------------------------------------------------------
+    {
+        Rig r; r.set(one(Kind::noteEcho, {3, 2, 50, 0}));   // three echoes, 1/8 apart (0.5 beat), half the velocity each
+        r.note(60, 0.8f, true);
+        r.note(60, 0, false);
+        require(r.out.size() == 2 && r.out[0].on && !r.out[1].on, "the played note goes through as it was");
+        r.run(0.0, 0.4);
+        require(r.out.size() == 2, "nothing echoes before its time");
+        r.run(0.4, 0.5);
+        require(r.out.size() == 3 && r.out[2] == Ev{60, 0.4f, true}, "the first echo strikes at the gap, at the decayed velocity");
+        r.run(0.5, 0.8);
+        require(r.held.empty() && r.out.size() == 4, "it ends after half the gap, with its own end");
+        r.run(0.8, 3.0);
+        require(r.out.size() == 8 && r.held.empty() && r.strayOff == 0 && r.doubleOn == 0, "three echoes in all, each ended");
+        require(std::abs(r.out[4].velocity - 0.2f) < 1e-4f && std::abs(r.out[6].velocity - 0.1f) < 1e-4f, "each echo is quieter than the last");
+        r.run(3.0, 20.0);
+        require(r.out.size() == 8, "and no more come after");
+    }
+    {
+        Rig r; r.set(one(Kind::noteEcho, {2, 0, 0, 7}));   // a fifth higher each time
+        r.note(60, 0.8f, true);
+        r.note(60, 0, false);
+        r.run(0.0, 4.0);
+        require(r.ons() == std::vector<int>({60, 67, 74}), "Pitch step raises each echo");
+        Rig out; out.set(one(Kind::noteEcho, {4, 0, 0, 12}));
+        out.note(110, 0.8f, true);
+        out.note(110, 0, false);
+        out.run(0.0, 4.0);
+        require(out.ons() == std::vector<int>({110, 122}), "an echo past the top note is not played, nor the ones after it");
+    }
+    {
+        Rig r; r.set(one(Kind::noteEcho, {8, 3, 0, 1}));   // eight echoes, a beat apart
+        r.note(60, 0.8f, true);
+        r.run(0.0, 0.7);
+        r.note(60, 0, false);
+        r.run(0.7, 1.2);
+        require(r.held.size() == 1, "an echo can sound after the note that made it has ended");
+        r.flush();
+        require(r.held.empty(), "flush ends a sounding echo");
+        r.run(1.2, 30.0);
+        require(r.held.empty() && r.strayOff == 0 && r.out.size() == 4, "and drops the echoes still waiting");
+        r.note(60, 0.8f, true);
+        r.set(one(Kind::pitch, {1}));   // a device change mid-echo
+        r.run(30.0, 40.0);
+        require(r.held.empty() && r.strayOff == 0, "removing the device leaves nothing behind");
+    }
+    {
+        Rig r; r.set(one(Kind::noteEcho, {8, 0, 0, 1}));
+        for (int i = 0; i < 20; ++i) { r.note(30 + i, 0.5f, true); r.note(30 + i, 0, false); }   // 160 echoes asked, 32 fit
+        r.run(0.0, 10.0);
+        require(r.held.empty() && r.strayOff == 0 && r.doubleOn == 0, "past its capacity echoes are dropped, never left sounding");
+    }
     // ---- configuration changes ------------------------------------------------------------------------------
     {
         Rig r; r.set(one(Kind::pitch, {5}));
@@ -338,7 +390,7 @@ int main() {
         ChainSettings s;
         s.add(Device::make(Kind::chord)); s.add(Device::make(Kind::arpeggiator)); s.add(Device::make(Kind::scale));
         s.add(Device::make(Kind::pitch)); s.add(Device::make(Kind::velocity)); s.add(Device::make(Kind::noteLength));
-        s.add(Device::make(Kind::random));
+        s.add(Device::make(Kind::random)); s.add(Device::make(Kind::noteEcho));
         auto chain = std::make_unique<Chain>();
         int events = 0;
         const auto emit = [&events](int, float, bool) noexcept { ++events; };

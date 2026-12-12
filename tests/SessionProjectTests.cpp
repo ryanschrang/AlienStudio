@@ -931,8 +931,9 @@ static void midiFxFormatTests() {
     ChainSettings chain;
     auto arp = Device::make(Kind::arpeggiator); arp.param[0] = 5; arp.param[1] = 2; arp.param[2] = 3;
     auto scale = Device::make(Kind::scale); scale.param[0] = 7; scale.param[1] = 4; scale.enabled = false;
-    require(chain.add(Device::make(Kind::chord)) && chain.add(arp) && chain.add(scale) && chain.add(Device::make(Kind::noteLength)),
-            "test chain");
+    auto echo = Device::make(Kind::noteEcho); echo.param[0] = 5; echo.param[1] = 1; echo.param[2] = 65; echo.param[3] = -5;
+    require(chain.add(Device::make(Kind::chord)) && chain.add(arp) && chain.add(scale) && chain.add(Device::make(Kind::noteLength))
+            && chain.add(echo), "test chain");
     source.trackSettings[1].midiFx = chain;
     juce::String error;
     const auto json = alien::serializeSessionProject(source);
