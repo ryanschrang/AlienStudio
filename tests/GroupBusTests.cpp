@@ -377,6 +377,118 @@ static void busToBusController() {
     require(!cmd::parse("SetBusOutput", juce::JSON::parse(R"({"bus":0})"), error), "and needs its output");
 }
 
+static void vcaAudio() {
+    Rig rig;   // track 0 plays 0.2, track 1 plays 0.1
+    rig.track(0).vca.store(0);
+    require(approx(rig.settled().first, 0.3f), "a VCA at unity changes nothing");
+    rig.engine->vcas[0].set({0.5f, false});
+    require(approx(rig.settled().first, 0.2f), "a VCA scales the fader of its member only");
+    rig.track(1).vca.store(0);
+    require(approx(rig.settled().first, 0.15f), "and every member, keeping their balance");
+    rig.track(0).gain.store(0.5f);
+    require(approx(rig.settled().first, 0.1f), "the member's own fader still applies, times the VCA's");
+    rig.track(0).gain.store(1.0f);
+    rig.engine->vcas[0].set({0.5f, true});
+    require(approx(rig.settled().first, 0.0f), "a muted VCA silences its members");
+    rig.engine->vcas[0].set({1.5f, false});
+    require(approx(rig.settled().first, 0.45f), "a VCA can raise its members up to 2x");
+    rig.track(0).vca.store(-1); rig.track(1).vca.store(-1);
+    require(approx(rig.settled().first, 0.3f), "leaving the VCA restores the faders");
+    // A bus follows a VCA too, and it scales what the bus carries.
+    rig.route(0, 0); rig.bus(0).vca.store(1); rig.engine->vcas[1].set({0.25f, false});
+    require(approx(rig.settled().first, 0.15f), "a bus follows its VCA");
+    rig.engine->vcas[1].set({0.25f, true});
+    require(approx(rig.settled().first, 0.1f), "a muted VCA silences the bus");
+    rig.engine->vcas[1].set({1.0f, false});
+    // Sends: a pre-fader send ignores the fader but follows a VCA mute through the member's mute.
+    rig.bus(0).vca.store(-1);
+    rig.track(1).vca.store(2); rig.engine->vcas[2].set({0.0f, false});
+    require(approx(rig.settled().first, 0.2f), "a VCA at zero silences its members");
+    // Real time: moving VCAs and re-assigning members allocates nothing.
+    rig.render(4);
+    const auto before = allocations;
+    for (int i = 0; i < 8; ++i) {
+        rig.engine->vcas[static_cast<std::size_t>(i)].set({0.25f * static_cast<float>(i % 4), i % 2 == 0});
+        rig.track(0).vca.store(i % 4 - 1); rig.bus(0).vca.store(i % 3 - 1);
+        rig.render(2);
+    }
+    require(allocations == before, "VCAs allocate nothing while mixing");
+}
+
+static void vcaProject() {
+    alien::SessionProjectData project;
+    project.buses[0] = {true, "Drums", {}};
+    project.buses[0].settings.vca = 2;
+    project.trackSettings[0].vca = 0; project.trackSettings[3].vca = 7;
+    project.vcas[0] = {0.5f, false}; project.vcas[7] = {1.25f, true};
+    require(project.valid(), "a project with VCA faders is valid");
+    const auto json = alien::serializeSessionProject(project);
+    require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 87, "written in format 87 or later");
+    alien::SessionProjectData back; juce::String error;
+    require(alien::parseSessionProject(json, back, error), error.toRawUTF8());
+    require(back.trackSettings[0].vca == 0 && back.trackSettings[3].vca == 7 && back.trackSettings[1].vca == -1 && back.buses[0].settings.vca == 2
+            && back.vcas == project.vcas, "members and levels round-trip");
+    auto dd = alien::toProjectData(alien::fromProjectData(back));
+    require(dd.vcas == project.vcas, "and the document keeps them");
+    {   // Before format 87 there were none.
+        auto old = juce::JSON::parse(json);
+        old.getDynamicObject()->setProperty("version", 86);
+        old.getDynamicObject()->removeProperty("vcas");
+        alien::SessionProjectData out;
+        require(!alien::parseSessionProject(juce::JSON::toString(old), out, error), "format 86 cannot name a VCA for a member");
+    }
+    auto damage = [&](const char* what, auto&& mutate) {
+        auto copy = juce::JSON::parse(json);
+        mutate(copy.getDynamicObject());
+        alien::SessionProjectData out; juce::String why;
+        if (alien::parseSessionProject(juce::JSON::toString(copy), out, why)) { std::cerr << "accepted: " << what << '\n'; require(false, "damaged VCA data must be refused"); }
+        require(why.isNotEmpty(), "and a reason is given");
+    };
+    damage("no vcas", [](auto* o) { o->removeProperty("vcas"); });
+    damage("seven vcas", [](auto* o) { auto v = o->getProperty("vcas"); v.getArray()->removeLast(); o->setProperty("vcas", v); });
+    damage("a level past 2", [](auto* o) { o->getProperty("vcas").getArray()->getReference(0).getDynamicObject()->setProperty("gain", 3.0); });
+    damage("a text mute", [](auto* o) { o->getProperty("vcas").getArray()->getReference(0).getDynamicObject()->setProperty("mute", "yes"); });
+    damage("a track on vca 8", [](auto* o) { o->getProperty("trackSettings").getArray()->getReference(0).getDynamicObject()->setProperty("vca", 8); });
+    damage("a bus on vca -2", [](auto* o) { o->getProperty("buses").getArray()->getReference(0).getDynamicObject()->setProperty("vca", -2); });
+    auto bad = project; bad.vcas[3].gain = 2.5f;
+    require(!bad.valid() && alien::serializeSessionProject(bad).isEmpty(), "a level out of range is never written");
+    bad = project; bad.trackSettings[0].vca = 8;
+    require(!bad.valid(), "a VCA number out of range is not valid");
+}
+
+static void vcaController() {
+    ToneEngine engine;
+    alien::ProjectController c(engine);
+    c.pushDocumentToEngine();
+    alien::command::CommandEngine commands(c);
+    namespace cmd = alien::command;
+    c.addBus("Drums"); c.commit("Add bus");
+    require(commands.execute(cmd::SetVca{0, 0.5, false}).changed && c.document().vcas[0].gain == 0.5f && engine.vcas[0].gain.load() == 0.5f, "a VCA level goes to the document and the engine");
+    require(c.undoLabel() == "Set VCA fader" && cmd::describe(c.document(), cmd::SetVca{0, 0.5, true}).contains("VCA 1"), "the command is labelled and described");
+    require(commands.execute(cmd::SetMemberVca{false, 1, 0}).changed && c.document().tracks[1].settings.vca == 0 && engine.tracks[1].vca.load() == 0, "a track joins a VCA");
+    require(commands.execute(cmd::SetMemberVca{true, 0, 0}).changed && c.document().buses[0].settings.vca == 0 && engine.buses[0].vca.load() == 0, "so does a bus");
+    require(cmd::describe(c.document(), cmd::SetMemberVca{true, 0, 0}).contains("VCA 1"), "and is described");
+    const auto same = commands.execute(cmd::SetMemberVca{false, 1, 0});
+    require(same.ok && !same.changed, "the same VCA again is a no-op, not a failure");
+    require(!commands.execute(cmd::SetVca{8, 1.0, false}).ok && !commands.execute(cmd::SetVca{-1, 1.0, false}).ok && !commands.execute(cmd::SetVca{0, 2.5, false}).ok
+            && !commands.execute(cmd::SetVca{0, -0.1, false}).ok && !commands.execute(cmd::SetVca{0, std::nan(""), false}).ok, "a bad VCA or level is refused");
+    require(!commands.execute(cmd::SetMemberVca{false, 1, 8}).ok && !commands.execute(cmd::SetMemberVca{false, 99, 0}).ok && !commands.execute(cmd::SetMemberVca{true, 5, 0}).ok
+            && !commands.execute(cmd::SetMemberVca{true, 0, -2}).ok, "a bad VCA, track or unused bus is refused");
+    require(alien::toProjectData(c.document()).valid(), "the document stays valid");
+    require(commands.execute(cmd::SetMemberVca{false, 1, -1}).changed && engine.tracks[1].vca.load() == -1, "a track can leave");
+    require(c.undo() && c.document().tracks[1].settings.vca == 0 && engine.tracks[1].vca.load() == 0, "undo puts it back");
+    require(c.redo() && c.document().tracks[1].settings.vca == -1, "redo takes it out again");
+    require(commands.execute(cmd::SetVca{0, 1.0, true}).changed && engine.vcas[0].mute.load(), "a VCA can be muted");
+    require(c.deleteBus(0) && c.document().buses[0].settings.vca == -1, "deleting a bus drops its VCA membership");
+    c.commit("Delete bus");
+    juce::String error;
+    const auto parsed = cmd::parse("SetVca", juce::JSON::parse(R"({"vca":2,"gain":0.5,"muted":true})"), error);
+    require(parsed && std::holds_alternative<cmd::SetVca>(*parsed) && std::get<cmd::SetVca>(*parsed).vca == 2 && std::get<cmd::SetVca>(*parsed).muted, "SetVca parses from a script");
+    const auto member = cmd::parse("SetMemberVca", juce::JSON::parse(R"({"bus":true,"index":1,"vca":3})"), error);
+    require(member && std::holds_alternative<cmd::SetMemberVca>(*member) && std::get<cmd::SetMemberVca>(*member).bus, "SetMemberVca parses from a script");
+    require(!cmd::parse("SetMemberVca", juce::JSON::parse(R"({"index":1})"), error), "and needs its VCA");
+}
+
 static void busToBusPanel() {
     ToneEngine engine;
     alien::ProjectController c(engine);
@@ -393,6 +505,28 @@ static void busToBusPanel() {
     require(panel.busStrip(0)->outputBox().getSelectedId() == 3, "and the menu shows it");
     require(!panel.busStrip(1)->outputBox().isItemEnabled(2) && panel.busStrip(1)->outputBox().isItemEnabled(4), "a bus that would loop back is greyed out");
     require(!panel.chooseBusOutput(1, 0) && c.document().buses[1].settings.output == -1, "a refused choice changes nothing");
+}
+
+static void vcaPanel() {
+    ToneEngine engine;
+    alien::ProjectController c(engine);
+    c.pushDocumentToEngine();
+    alien::TrackMixerPanel panel(c, engine.tracks, engine.returns, engine.masterControls, engine.buses);
+    panel.setSize(1600, 720);
+    panel.addBusControl().triggerClick(); juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    panel.refreshSettings();
+    require(panel.vcaStripCount() == 0 && panel.trackStrip(0) != nullptr && panel.busStrip(0) != nullptr, "no VCA strip until something follows one");
+    require(panel.trackStrip(0)->vcaChoice().getNumItems() == 1 + alien::maxVcas && panel.trackStrip(0)->vcaChoice().getSelectedId() == 1, "a track's menu lists no VCA and each VCA");
+    require(panel.chooseVca(false, 0, 2) && c.document().tracks[0].settings.vca == 2, "choosing a VCA puts the track on it");
+    require(panel.vcaStripCount() == 1 && panel.vcaStrip(2) != nullptr && panel.trackStrip(0)->vcaChoice().getSelectedId() == 4, "its strip appears and the menu shows it");
+    require(panel.chooseVca(true, 0, 2) && panel.busStrip(0)->vcaChoice().getSelectedId() == 4 && panel.vcaStripCount() == 1, "a bus joins the same strip");
+    panel.vcaStrip(2)->level().setValue(50.0, juce::sendNotificationSync);
+    require(c.document().vcas[2].gain == 0.5f && engine.vcas[2].gain.load() == 0.5f, "the VCA fader sets its level");
+    panel.vcaStrip(2)->muteButton().setToggleState(true, juce::sendNotificationSync);
+    require(c.document().vcas[2].mute && engine.vcas[2].mute.load(), "and its mute");
+    require(!panel.chooseVca(false, 0, 2), "choosing the same VCA again changes nothing");
+    require(panel.chooseVca(false, 0, -1) && panel.chooseVca(true, 0, -1) && panel.vcaStripCount() == 0, "its strip goes when nothing follows it");
+    require(c.document().vcas[2].gain == 0.5f, "and the VCA keeps its level");
 }
 
 static void realTimeSafety() {
@@ -776,6 +910,10 @@ int main(int argc, char** argv) {
     busToBusProject();
     busToBusController();
     busToBusPanel();
+    vcaAudio();
+    vcaProject();
+    vcaController();
+    vcaPanel();
     realTimeSafety();
     projectFormat();
     controllerAndUndo();

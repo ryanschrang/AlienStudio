@@ -37,6 +37,15 @@ inline juce::String returnLetter(int r) { return juce::String::charToString(stat
 // One console channel strip: instrument, pan knob, mute/solo, fader with dB
 // scale, peak meter and coloured name plate. Track mix commands own their
 // history.
+// The VCA fader menu on a track or bus strip: item 1 is none, then VCA 1 to maxVcas (ROADMAP 7.2).
+inline void fillVcaBox(juce::ComboBox& box, int current) {
+    box.clear(juce::dontSendNotification);
+    box.addItem("No VCA", 1);
+    for (int v = 0; v < maxVcas; ++v) box.addItem("VCA " + juce::String(v + 1), v + 2);
+    box.setSelectedId(current >= 0 && current < maxVcas ? current + 2 : 1, juce::dontSendNotification);
+    box.setTooltip("A VCA fader scales (and can mute) the faders of every track and bus assigned to it, keeping their balance");
+}
+
 class MixerChannelStrip final : public juce::Component {
 public:
     MixerChannelStrip(ProjectController& projectController, int trackIndex, TrackControls& trackControls)
@@ -143,6 +152,9 @@ public:
         outputLabel.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(outputLabel);
         addAndMakeVisible(output);
+        addAndMakeVisible(vcaBox);
+        fillVcaBox(vcaBox, -1);
+        vcaBox.onChange = [this] { if (onVcaChosen && vcaBox.getSelectedId() > 0) onVcaChosen(vcaBox.getSelectedId() - 2); };
         output.setTooltip("Where this track goes after its fader: Master, a group bus, or an enabled hardware output pair");
         output.onChange = [this] {
             if (onOutputChosen && output.getSelectedId() > 0) onOutputChosen(trackOutputFromMenuId(output.getSelectedId()));
@@ -153,6 +165,9 @@ public:
 
     // Called with the project destination when the user picks an output.
     std::function<void(int)> onOutputChosen;
+    std::function<void(int)> onVcaChosen;   // a VCA fader number, or -1 for none (ROADMAP 7.2)
+    void setVca(int vca) { fillVcaBox(vcaBox, vca); }
+    juce::ComboBox& vcaChoice() { return vcaBox; }
     // busNames: one per bus slot, empty for a slot not in use.
     void setOutputs(const std::array<juce::String, maxBuses>& busNames, int current,
                     std::uint64_t activeOutputs = 0) {
@@ -232,6 +247,8 @@ public:
         r.removeFromTop(4);
         outputLabel.setBounds(r.removeFromTop(12));
         output.setBounds(r.removeFromTop(24));
+        r.removeFromTop(2);
+        vcaBox.setBounds(r.removeFromTop(22));
         r.removeFromTop(6);
         sendsLabel.setBounds(r.removeFromTop(12));
 
@@ -341,7 +358,7 @@ private:
 
     TrackControls& controls;
     juce::Label title, gainLabel, panLabel, sendsLabel, outputLabel;
-    juce::ComboBox preset, output, crossfade;
+    juce::ComboBox preset, output, crossfade, vcaBox;
 
     juce::Slider gain, pan;
     static constexpr int sendsPerRow = 4;
@@ -511,7 +528,9 @@ class BusChannelStrip final : public juce::Component {
 public:
     BusChannelStrip(ProjectController& projectController, int busIndex, BusControls& busControls, std::function<void()> commandExecuted)
         : index(busIndex), controls(busControls), editor(projectController, TrackRole::bus, busIndex, [this] { refreshSettings(); }, std::move(commandExecuted)) {
-        for (auto* c : std::array<juce::Component*, 9>{&title, &panLabel, &pan, &mute, &solo, &gainLabel, &gain, &meter, &output}) addAndMakeVisible(c);
+        for (auto* c : std::array<juce::Component*, 10>{&title, &panLabel, &pan, &mute, &solo, &gainLabel, &gain, &meter, &output, &vcaBox}) addAndMakeVisible(c);
+        fillVcaBox(vcaBox, -1);
+        vcaBox.onChange = [this] { if (onVcaChosen && vcaBox.getSelectedId() > 0) onVcaChosen(vcaBox.getSelectedId() - 2); };
         title.setColour(juce::TextButton::buttonColourId, ui::colours::accent.withAlpha(0.45f));
         title.setColour(juce::TextButton::textColourOffId, ui::colours::accentInk);
         title.onClick = [this] { if (onMenu) onMenu(); };
@@ -555,6 +574,9 @@ public:
 
     std::function<void()> onMenu;   // the name button: rename or delete
     std::function<void(int)> onOutputChosen;   // the master (-1) or another bus slot (ROADMAP 7.2)
+    std::function<void(int)> onVcaChosen;      // a VCA fader number, or -1 for none
+    void setVca(int vca) { fillVcaBox(vcaBox, vca); }
+    juce::ComboBox& vcaChoice() { return vcaBox; }
 
     // Lists the master and every other bus; one that would loop back into this bus is shown but cannot be picked.
     void setRouting(const std::array<juce::String, maxBuses>& names, const bus_routing::Outputs& outputs) {
@@ -593,6 +615,8 @@ public:
         title.setBounds(r.removeFromBottom(26));
         r.removeFromBottom(4);
         output.setBounds(r.removeFromBottom(24));
+        r.removeFromBottom(2);
+        vcaBox.setBounds(r.removeFromBottom(22));
         r.removeFromBottom(8);
         panLabel.setBounds(r.removeFromTop(12));
         pan.setBounds(r.removeFromTop(44).withSizeKeepingCentre(44, 44));
@@ -627,8 +651,79 @@ private:
     juce::TextButton title, mute, solo;
     juce::Label panLabel, gainLabel;
     juce::ComboBox output;   // where the bus goes: the master or another bus
+    juce::ComboBox vcaBox;   // the VCA fader the bus follows
     juce::Slider pan, gain;
     ui::LevelMeter meter;
+};
+
+// A VCA fader's strip (ROADMAP 7.2): a level (0 to +6 dB) and a mute for every track and bus assigned to it. It makes
+// no sound of its own, so it has no meter and no pan. It is shown once something follows it.
+class VcaChannelStrip final : public juce::Component {
+public:
+    VcaChannelStrip(ProjectController& projectController, int vcaIndex, std::function<void()> commandExecuted)
+        : controller(projectController), index(vcaIndex),
+          editor(projectController, TrackRole::master, 0, [this] { refreshSettings(); }, std::move(commandExecuted)) {
+        for (auto* c : std::array<juce::Component*, 4>{&title, &mute, &gain, &gainLabel}) addAndMakeVisible(c);
+        title.setText("VCA " + juce::String(index + 1), juce::dontSendNotification);
+        title.setFont(ui::font(13.0f, true));
+        title.setJustificationType(juce::Justification::centred);
+        title.setColour(juce::Label::textColourId, ui::colours::accentInk);
+        gainLabel.setText("VCA", juce::dontSendNotification);
+        gainLabel.setFont(ui::font(10.0f, true));
+        gainLabel.setColour(juce::Label::textColourId, ui::colours::textFaint);
+        gainLabel.setJustificationType(juce::Justification::centred);
+        mute.setButtonText("M");
+        mute.setClickingTogglesState(true);
+        mute.setColour(juce::TextButton::buttonOnColourId, ui::colours::mute);
+        mute.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
+        mute.setTooltip("Mute everything assigned to VCA " + juce::String(index + 1));
+        mute.onClick = [this] { send(); };
+        gain.setSliderStyle(juce::Slider::LinearVertical);
+        gain.setRange(0, 200, 1);
+        gain.setSkewFactorFromMidPoint(50.0);
+        gain.setDoubleClickReturnValue(true, 100.0);
+        gain.textFromValueFunction = [](double v) { return mixer_text::gainToText(v); };
+        gain.valueFromTextFunction = [](const juce::String& t) { return mixer_text::textToGain(t, 200.0); };
+        gain.setName("VCA " + juce::String(index + 1) + " level");
+        gain.setTooltip("VCA " + juce::String(index + 1) + " level: scales the faders of its members without moving them. Double-click to reset to 0 dB.");
+        gain.onDragStart = [this] { editor.beginDrag(); };
+        gain.onValueChange = [this] { if (!refreshing) send(); };
+        gain.onDragEnd = [this] { editor.endDrag(); };
+        gain.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
+        gain.setColour(juce::Slider::trackColourId, ui::colours::accent);
+    }
+    void refreshSettings() {
+        const auto& v = controller.document().vcas[static_cast<std::size_t>(index)];
+        refreshing = true;
+        gain.setValue(v.gain * 100, juce::dontSendNotification);
+        mute.setToggleState(v.mute, juce::dontSendNotification);
+        gain.updateText();
+        refreshing = false;
+    }
+    void resized() override {
+        auto r = getLocalBounds().reduced(6, 8);
+        title.setBounds(r.removeFromBottom(26));
+        r.removeFromBottom(4);
+        mute.setBounds(r.removeFromTop(24));
+        r.removeFromTop(10);
+        gainLabel.setBounds(r.removeFromTop(12));
+        r.removeFromTop(4);
+        gain.setBounds(r.withSizeKeepingCentre(60, r.getHeight()));
+    }
+    void paint(juce::Graphics& g) override { ui::drawCard(g, getLocalBounds().toFloat(), ui::colours::raised, 6.0f); }
+    // For the tests.
+    juce::Slider& level() { return gain; }
+    juce::TextButton& muteButton() { return mute; }
+
+private:
+    void send() { editor.edit(command::SetVca{index, gain.getValue() / 100.0, mute.getToggleState()}, "vca-" + juce::String(index)); }
+    ProjectController& controller;
+    int index;
+    SlotStripEditor editor;
+    juce::Label title, gainLabel;
+    juce::TextButton mute;
+    juce::Slider gain;
+    bool refreshing{};
 };
 
 // The master channel: one fader for the whole mix (-inf to +12 dB) and an output
@@ -874,6 +969,7 @@ public:
             auto strip = std::make_unique<MixerChannelStrip>(controller, t, controls[static_cast<std::size_t>(t)]);
             strip->onMixCommandExecuted = [this, t] { if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(t); };
             strip->onOutputChosen = [this, t](int output) { chooseOutput(t, output); };
+            strip->onVcaChosen = [this, t](int vca) { chooseVca(false, t, vca); };
             if (crossfadePosition) {
                 const auto id = d.tracks[static_cast<std::size_t>(t)].id;
                 const auto scope = d.identityScope;
@@ -926,13 +1022,28 @@ public:
         for (std::size_t t = 0; t < strips.size() && t < d.tracks.size(); ++t) {
             strips[t]->setTrack(d.tracks[t].name, ui::trackColour(d.tracks[t].colour));
             strips[t]->setOutputs(busNames, d.tracks[t].settings.output, activeHardwareOutputs);
+            strips[t]->setVca(d.tracks[t].settings.vca);
             strips[t]->setReturns(returnNames);
             strips[t]->refreshSettings();
         }
         for (auto& [slot, strip] : busStrips) {
             strip->setBusName(d.buses[static_cast<std::size_t>(slot)].name);
             strip->setRouting(busNames, bus_edit::outputs(d));
+            strip->setVca(d.buses[static_cast<std::size_t>(slot)].settings.vca);
             strip->refreshSettings();
+        }
+        {   // A VCA fader's strip is there while a track or a bus follows it.
+            std::vector<int> usedVcas;
+            for (int v = 0; v < maxVcas; ++v) {
+                bool followed = false;
+                for (const auto& track : d.tracks) followed = followed || track.settings.vca == v;
+                for (const auto& bus : d.buses) followed = followed || (bus.used && bus.settings.vca == v);
+                if (followed) usedVcas.push_back(v);
+            }
+            std::vector<int> shownVcas;
+            for (const auto& [v, strip] : vcaStrips) shownVcas.push_back(v);
+            if (usedVcas != shownVcas) { rebuildVcas(usedVcas); resized(); }
+            for (auto& [v, strip] : vcaStrips) strip->refreshSettings();
         }
         addBusButton.setEnabled(busStrips.size() < static_cast<std::size_t>(maxBuses));
         addReturnButton.setEnabled(returnStrips.size() < static_cast<std::size_t>(maxReturns));
@@ -982,6 +1093,14 @@ public:
     bool chooseBusOutput(int bus, int output) {
         const auto result = command::CommandEngine(controller).execute(command::SetBusOutput{bus, output});
         refreshSettings();   // a refused choice (a loop) puts the menu back on the output the bus still has
+        if (!result.ok || !result.changed) return false;
+        if (onStripCommandExecuted) onStripCommandExecuted();
+        return true;
+    }
+    // Puts a track or a bus on a VCA fader (-1: off one), as one undo step; a refused choice puts the menu back.
+    bool chooseVca(bool bus, int index, int vca) {
+        const auto result = command::CommandEngine(controller).execute(command::SetMemberVca{bus, index, vca});
+        refreshSettings();
         if (!result.ok || !result.changed) return false;
         if (onStripCommandExecuted) onStripCommandExecuted();
         return true;
@@ -1063,6 +1182,7 @@ public:
         area.removeFromTop(10);
         viewport.setVisible(!routingShown); masterStrip.setVisible(!routingShown);
         for (auto& [slot, strip] : busStrips) strip->setVisible(!routingShown);
+        for (auto& [slot, strip] : vcaStrips) strip->setVisible(!routingShown);
         for (auto& [slot, strip] : returnStrips) strip->setVisible(!routingShown);
         routingViewport.setVisible(routingShown && !sidechainsShown);
         routingGraph.setVisible(routingShown && !sidechainsShown);
@@ -1092,7 +1212,8 @@ public:
         }
         viewport.setBounds(area);
         // The group buses scroll with the tracks, after them.
-        const int busWidth = busStrips.empty() ? 0 : gap * 2 + static_cast<int>(busStrips.size()) * (returnStripWidth + 4) - 4;
+        const int busWidth = (busStrips.empty() ? 0 : gap * 2 + static_cast<int>(busStrips.size()) * (returnStripWidth + 4) - 4)
+            + (vcaStrips.empty() ? 0 : gap * 2 + static_cast<int>(vcaStrips.size()) * (returnStripWidth + 4) - 4);
         const int count = juce::jmax(1, static_cast<int>(strips.size()));
         const int stripWidth = juce::jlimit(minStripWidth, 168, (area.getWidth() - busWidth - (count - 1) * gap) / count);
         const int tracksWidth = count * stripWidth + (count - 1) * gap;
@@ -1103,6 +1224,8 @@ public:
             strips[i]->setBounds(static_cast<int>(i) * (stripWidth + gap), 0, stripWidth, height);
         int x = tracksWidth + gap * 2;
         for (auto& [slot, strip] : busStrips) { strip->setBounds(x, 0, returnStripWidth, height); x += returnStripWidth + 4; }
+        if (!vcaStrips.empty()) x += gap * 2 - 4;
+        for (auto& [slot, strip] : vcaStrips) { strip->setBounds(x, 0, returnStripWidth, height); x += returnStripWidth + 4; }
     }
 
 
@@ -1121,6 +1244,8 @@ public:
         return nullptr;
     }
     int busStripCount() const noexcept { return static_cast<int>(busStrips.size()); }
+    int vcaStripCount() const noexcept { return static_cast<int>(vcaStrips.size()); }
+    VcaChannelStrip* vcaStrip(int v) { for (auto& [n, strip] : vcaStrips) if (n == v) return strip.get(); return nullptr; }
     juce::TextButton& addBusControl() { return addBusButton; }
 
 private:
@@ -1175,6 +1300,14 @@ private:
             }), true);
     }
 
+    void rebuildVcas(const std::vector<int>& used) {
+        vcaStrips.clear();
+        for (const int v : used) {
+            auto strip = std::make_unique<VcaChannelStrip>(controller, v, [this] { if (onStripCommandExecuted) onStripCommandExecuted(); });
+            content.addAndMakeVisible(*strip);
+            vcaStrips.emplace_back(v, std::move(strip));
+        }
+    }
     void rebuildBuses() {
         busStrips.clear();
         const auto& d = controller.document();
@@ -1184,6 +1317,7 @@ private:
                 [this] { if (onStripCommandExecuted) onStripCommandExecuted(); });
             strip->onMenu = [this, b] { showBusMenu(b); };
             strip->onOutputChosen = [this, b](int output) { chooseBusOutput(b, output); };
+            strip->onVcaChosen = [this, b](int vca) { chooseVca(true, b, vca); };
             content.addAndMakeVisible(*strip);
             busStrips.emplace_back(b, std::move(strip));
         }
@@ -1240,6 +1374,7 @@ private:
     juce::Component content;
     std::vector<std::unique_ptr<MixerChannelStrip>> strips;
     std::vector<std::pair<int, std::unique_ptr<BusChannelStrip>>> busStrips;   // (slot, strip), in slot order
+    std::vector<std::pair<int, std::unique_ptr<VcaChannelStrip>>> vcaStrips;   // (VCA number, strip) for each VCA something follows
 };
 
 

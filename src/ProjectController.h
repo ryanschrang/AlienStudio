@@ -296,6 +296,8 @@ public:
     bool setBusVolume(int b, double gain);
     bool setBusPan(int b, double pan);
     bool setBusMute(int b, bool muted);
+    bool setVca(int vca, double gain, bool muted);   // a VCA fader's level (0..2) and mute (ROADMAP 7.2)
+    bool setMemberVca(bool bus, int index, int vca); // which VCA fader a track or bus follows (-1: none)
     bool setBusSolo(int b, bool soloed);
     bool setBusOutput(int b, int output);   // the master (-1) or another bus; false for a loop (ROADMAP 7.2)
     bool setReturnVolume(int r, double gain);

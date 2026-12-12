@@ -323,6 +323,8 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetBusVolume>(&command)) { object->setProperty("bus", c->bus); object->setProperty("gain", c->gain); return result; }
     if (const auto* c = std::get_if<SetBusPan>(&command)) { object->setProperty("bus", c->bus); object->setProperty("pan", c->pan); return result; }
     if (const auto* c = std::get_if<SetBusMute>(&command)) { object->setProperty("bus", c->bus); object->setProperty("muted", c->muted); return result; }
+    if (const auto* c = std::get_if<SetVca>(&command)) { object->setProperty("vca", c->vca); object->setProperty("gain", c->gain); object->setProperty("muted", c->muted); return result; }
+    if (const auto* c = std::get_if<SetMemberVca>(&command)) { object->setProperty("bus", c->bus); object->setProperty("index", c->index); object->setProperty("vca", c->vca); return result; }
     if (const auto* c = std::get_if<SetBusSolo>(&command)) { object->setProperty("bus", c->bus); object->setProperty("soloed", c->soloed); return result; }
     if (const auto* c = std::get_if<DeleteReturn>(&command)) { object->setProperty("return", c->returnSlot); return result; }
     if (const auto* c = std::get_if<SetMasterVolume>(&command)) { object->setProperty("gain",c->gain); return result; }
@@ -582,6 +584,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[210] = juce::StringArray{"stage", "rack", "chain", "gain", "pan", "mute"};
     allowed[211] = juce::StringArray{"stage", "rack", "slot", "chain"};
     allowed[213] = juce::StringArray{"bus", "output"};
+    allowed[214] = juce::StringArray{"vca", "gain", "muted"};
+    allowed[215] = juce::StringArray{"bus", "index", "vca"};
     allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
@@ -1035,6 +1039,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 208: command = SplitRackPatternByChannel{integer("pattern")}; break;
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
+        case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
+        case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
         case 212: {
             SetDrumPadSound sound;
             sound.track = integer("track"); sound.pad = integer("pad"); sound.volume = number("volume"); sound.pan = number("pan"); sound.tune = number("tune");

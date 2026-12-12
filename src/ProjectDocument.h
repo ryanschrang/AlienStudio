@@ -177,6 +177,7 @@ struct ProjectDocument {
     PluginRackState masterPlugins;
     std::array<ReturnTrack, maxReturns> returns = defaultReturnTracks();   // return tracks, by slot
     std::array<GroupBus, maxBuses> buses{};          // group buses, by slot
+    std::array<VcaSettings, maxVcas> vcas{};         // VCA faders (format 87)
 
     // The Channel Rack: its channels, and its pattern bank as the library holds it. Each pattern slot names a clip
     // (channelRack.clips) whose lanes are the channels' rows (T1-03 increment C). The patterns here are that
@@ -582,11 +583,11 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor
             && x.midiInputSource == y.midiInputSource && x.midiInputChannel == y.midiInputChannel
             && x.send == y.send && x.sendPre == y.sendPre && x.freezeScene == y.freezeScene && x.output == y.output
-            && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx;
+            && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.vca == y.vca;
     };
     if (!a.trackRegistry.sameOwners(b.trackRegistry)) return false;
     if (a.masterPlugins != b.masterPlugins || a.masterGain != b.masterGain || !(a.recording == b.recording) || a.returns != b.returns
-        || a.buses != b.buses) return false;
+        || a.buses != b.buses || a.vcas != b.vcas) return false;
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
@@ -642,6 +643,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
         data.buses[b] = {bus.used, bus.used ? bus.name : juce::String{}, bus.settings};
         data.busPlugins[b] = bus.used ? bus.plugins : PluginRackState{};
     }
+    data.vcas = doc.vcas;
 
     data.channelRack = doc.rackFromLibrary();
     data.legacyRackSceneLaunch = doc.legacyRackSceneLaunch;
@@ -709,6 +711,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
         doc.returns[r] = {data.returns[r].used, data.returns[r].name, data.returns[r].settings, data.returnPlugins[r]};
     for (std::size_t b = 0; b < doc.buses.size(); ++b)
         doc.buses[b] = {data.buses[b].used, data.buses[b].name, data.buses[b].settings, data.busPlugins[b]};
+    doc.vcas = data.vcas;
 
     // Each saved pattern becomes a clip of its own (copies made with addPattern stay independent).
     if (!doc.setRack(data.channelRack)) doc.channelRack = data.channelRack;   // only for data that failed validation
