@@ -285,6 +285,11 @@ struct SampleShape {
     float attackMs{0.0f}, holdMs{0.0f}, decayMs{200.0f}, sustain{1.0f}, releaseMs{30.0f};
     std::uint8_t filter{filterOff};
     float cutoff{maxCutoff};
+    // Loop points (format 82): while the note is held the sample repeats between loopStart and loopEnd (fractions of its length), forward or
+    // back and forth, and ends with the note's release. A forward loop can crossfade its seam. Not with reverse.
+    static constexpr float minLoopSpan = 0.002f, maxCrossfadeMs = 500.0f;
+    bool loop{false}, pingPong{false};
+    float loopStart{0.0f}, loopEnd{1.0f}, crossfadeMs{0.0f};
     bool operator==(const SampleShape&) const = default;
     bool isDefault() const noexcept { return *this == SampleShape{}; }
     static bool stageOk(float ms) noexcept { return std::isfinite(ms) && ms >= 0.0f && ms <= maxStageMs; }
@@ -292,7 +297,9 @@ struct SampleShape {
         return std::isfinite(start) && start >= 0.0f && start <= maxStart && std::isfinite(fineCents) && fineCents >= -maxFineCents
             && fineCents <= maxFineCents && stageOk(attackMs) && stageOk(holdMs) && stageOk(decayMs) && stageOk(releaseMs)
             && std::isfinite(sustain) && sustain >= 0.0f && sustain <= 1.0f && filter <= filterHighPass
-            && std::isfinite(cutoff) && cutoff >= minCutoff && cutoff <= maxCutoff;
+            && std::isfinite(cutoff) && cutoff >= minCutoff && cutoff <= maxCutoff
+            && std::isfinite(loopStart) && std::isfinite(loopEnd) && loopStart >= 0.0f && loopEnd <= 1.0f && loopEnd - loopStart >= minLoopSpan
+            && std::isfinite(crossfadeMs) && crossfadeMs >= 0.0f && crossfadeMs <= maxCrossfadeMs && !(loop && reverse) && (loop || (!pingPong && crossfadeMs == 0.0f));
     }
 };
 

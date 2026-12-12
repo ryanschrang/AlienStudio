@@ -74,7 +74,7 @@ struct FlattenTrack { int track{-1}; };
 struct SetTrackMidiFx { int track{-1}; midifx::ChainSettings chain; };
 // PARITY-28: a sample channel's shape. `start` 0-0.95 of the sample skipped, fine tune in cents (+-100), an AHDSR volume envelope
 // (stages in ms, sustain 0-1), and a one-pole filter (0 off, 1 low-pass, 2 high-pass) at `cutoff` Hz. The defaults change nothing.
-struct SetRackChannelSampleShape { int channel{-1}; double start{0}; bool reverse{}; double fineCents{0}; bool envelope{}; double attackMs{0}, holdMs{0}, decayMs{200}, sustain{1}, releaseMs{30}; int filter{0}; double cutoff{20000}; };
+struct SetRackChannelSampleShape { int channel{-1}; double start{0}; bool reverse{}; double fineCents{0}; bool envelope{}; double attackMs{0}, holdMs{0}, decayMs{200}, sustain{1}, releaseMs{30}; int filter{0}; double cutoff{20000}; bool loop{}, pingPong{}; double loopStart{0}, loopEnd{1}, crossfadeMs{0}; };
 using FreezeTrack = freeze_edit::Install;
 using SetPluginPreset = preset_edit::Prepared;
 struct RecordAudioTakes { std::shared_ptr<const recorded_take::Prepared> prepared; };

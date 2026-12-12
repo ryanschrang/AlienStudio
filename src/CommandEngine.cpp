@@ -1331,6 +1331,7 @@ std::optional<rack_channel::Edit> rackChannelEdit(const Command& command) {
         s.attackMs = static_cast<float>(c->attackMs); s.holdMs = static_cast<float>(c->holdMs); s.decayMs = static_cast<float>(c->decayMs);
         s.sustain = static_cast<float>(c->sustain); s.releaseMs = static_cast<float>(c->releaseMs);
         s.filter = static_cast<std::uint8_t>(std::clamp(c->filter, 0, 255)); s.cutoff = static_cast<float>(c->cutoff);
+        s.loop = c->loop; s.pingPong = c->pingPong; s.loopStart = static_cast<float>(c->loopStart); s.loopEnd = static_cast<float>(c->loopEnd); s.crossfadeMs = static_cast<float>(c->crossfadeMs);
         return e;
     }
     if (const auto* c = std::get_if<SetRackChannelResynthesis>(&command)) {

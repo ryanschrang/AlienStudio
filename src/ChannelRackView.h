@@ -334,6 +334,10 @@ public:
                          cmdShapeFilterOff = shapeBase + 3, cmdShapeFilterLow = shapeBase + 4, cmdShapeFilterHigh = shapeBase + 5,
                          shapeStart = shapeBase + 100, shapeFine = shapeBase + 200, shapeAttack = shapeBase + 300, shapeHold = shapeBase + 400,
                          shapeDecay = shapeBase + 500, shapeSustain = shapeBase + 600, shapeRelease = shapeBase + 700, shapeCutoff = shapeBase + 800;
+    // Loop points (format 82): ids shapeBase + 6 and 7 toggle looping and ping-pong; the lists pick the loop's start, end and seam crossfade.
+    static constexpr int cmdShapeLoop = shapeBase + 6, cmdShapePingPong = shapeBase + 7, shapeLoopStart = shapeBase + 20, shapeLoopEnd = shapeBase + 30, shapeCrossfade = shapeBase + 40;
+    static constexpr std::array<float, 5> shapeLoopStarts{0.0f, 0.1f, 0.25f, 0.5f, 0.75f}, shapeLoopEnds{0.25f, 0.5f, 0.75f, 0.9f, 1.0f};
+    static constexpr std::array<float, 5> shapeCrossfades{0.0f, 5.0f, 20.0f, 50.0f, 100.0f};
     static constexpr std::array<float, 6> shapeStarts{0.0f, 0.05f, 0.1f, 0.25f, 0.5f, 0.75f};
     static constexpr std::array<float, 9> shapeFines{-100.0f, -50.0f, -25.0f, -10.0f, 0.0f, 10.0f, 25.0f, 50.0f, 100.0f};
     static constexpr std::array<float, 7> shapeAttacks{0.0f, 1.0f, 5.0f, 20.0f, 100.0f, 500.0f, 2000.0f};
@@ -513,6 +517,17 @@ public:
             filter.addSeparator();
             filter.addSubMenu("Cutoff", cutoff, canShape);
             shape.addItem(cmdShapeReverse, "Reverse", canShape, sh.reverse);
+            {
+                juce::PopupMenu loop, loopFrom, loopTo, seam;
+                for (std::size_t i = 0; i < shapeLoopStarts.size(); ++i) loopFrom.addItem(shapeLoopStart + static_cast<int>(i), percent(shapeLoopStarts[i]) + " in", canShape, sh.loopStart == shapeLoopStarts[i]);
+                for (std::size_t i = 0; i < shapeLoopEnds.size(); ++i) loopTo.addItem(shapeLoopEnd + static_cast<int>(i), percent(shapeLoopEnds[i]) + " in", canShape, sh.loopEnd == shapeLoopEnds[i]);
+                for (std::size_t i = 0; i < shapeCrossfades.size(); ++i)
+                    seam.addItem(shapeCrossfade + static_cast<int>(i), shapeCrossfades[i] == 0.0f ? juce::String("None") : juce::String(shapeCrossfades[i], 0) + " ms", canShape, sh.crossfadeMs == shapeCrossfades[i]);
+                loop.addItem(cmdShapeLoop, "Loop while held", canShape, sh.loop);
+                loop.addItem(cmdShapePingPong, "Back and forth", canShape, sh.loop && sh.pingPong);
+                loop.addSubMenu("Loop start", loopFrom, canShape); loop.addSubMenu("Loop end", loopTo, canShape); loop.addSubMenu("Seam crossfade", seam, canShape && !sh.pingPong);
+                shape.addSubMenu("Loop points", loop, canShape, nullptr, sh.loop);
+            }
             shape.addSubMenu("Sample start", start, canShape);
             shape.addSubMenu("Fine tune", fine, canShape);
             shape.addSubMenu("Volume envelope", envelope, canShape, nullptr, sh.envelope);
@@ -757,7 +772,22 @@ public:
             if (!project().info[static_cast<std::size_t>(row)].isFile() || channel.isInstrument()) return;
             auto sh = channel.shape;
             if (id == cmdShapeReset) sh = rack::SampleShape{};
-            if (id == cmdShapeReverse) sh.reverse = !sh.reverse;
+            if (id == cmdShapeReverse) { sh.reverse = !sh.reverse; if (sh.reverse) { sh.loop = false; sh.pingPong = false; sh.crossfadeMs = 0.0f; } }
+            if (id == cmdShapeLoop) { sh.loop = !sh.loop; if (sh.loop) sh.reverse = false; else { sh.pingPong = false; sh.crossfadeMs = 0.0f; } }
+            if (id == cmdShapePingPong) { sh.pingPong = !(sh.loop && sh.pingPong); sh.loop = true; sh.reverse = false; if (sh.pingPong) sh.crossfadeMs = 0.0f; }
+            const auto turnsLoopOn = [&] { sh.loop = true; sh.reverse = false; };
+            if (id >= shapeLoopStart && id < shapeLoopStart + static_cast<int>(shapeLoopStarts.size())) {
+                sh.loopStart = shapeLoopStarts[static_cast<std::size_t>(id - shapeLoopStart)]; turnsLoopOn();
+                if (sh.loopEnd - sh.loopStart < rack::SampleShape::minLoopSpan) sh.loopEnd = 1.0f;
+            }
+            if (id >= shapeLoopEnd && id < shapeLoopEnd + static_cast<int>(shapeLoopEnds.size())) {
+                sh.loopEnd = shapeLoopEnds[static_cast<std::size_t>(id - shapeLoopEnd)]; turnsLoopOn();
+                if (sh.loopEnd - sh.loopStart < rack::SampleShape::minLoopSpan) sh.loopStart = 0.0f;
+            }
+            if (id >= shapeCrossfade && id < shapeCrossfade + static_cast<int>(shapeCrossfades.size())) {
+                sh.crossfadeMs = shapeCrossfades[static_cast<std::size_t>(id - shapeCrossfade)];
+                if (sh.crossfadeMs > 0.0f) { turnsLoopOn(); sh.pingPong = false; }
+            }
             if (id == cmdShapeEnvelope) sh.envelope = !sh.envelope;
             if (id == cmdShapeFilterOff) sh.filter = rack::SampleShape::filterOff;
             if (id == cmdShapeFilterLow) sh.filter = rack::SampleShape::filterLowPass;
@@ -778,7 +808,7 @@ public:
                 if (sh.filter == rack::SampleShape::filterOff) sh.filter = rack::SampleShape::filterLowPass;
             }
             if (runCommands({command::SetRackChannelSampleShape{row, sh.start, sh.reverse, sh.fineCents, sh.envelope, sh.attackMs, sh.holdMs, sh.decayMs,
-                                                                 sh.sustain, sh.releaseMs, static_cast<int>(sh.filter), sh.cutoff}},
+                                                                 sh.sustain, sh.releaseMs, static_cast<int>(sh.filter), sh.cutoff, sh.loop, sh.pingPong, sh.loopStart, sh.loopEnd, sh.crossfadeMs}},
                             id == cmdShapeReset ? "Reset sample shape" : "Change sample shape")) changed();
             return;
         }

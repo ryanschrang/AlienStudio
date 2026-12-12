@@ -859,6 +859,29 @@ static void sampleShapeTests() {
         const auto rig = play(ramp, shape, 600);
         near(rig->master()[100], 0.1059463 * kCenter, 2e-4, "100 cents up reads one semitone faster");
     }
+    {   // Loop points: held, the sample repeats between 25% and 75% of its length (frames 250 to 750 of the ramp).
+        SampleShape shape; shape.loop = true; shape.loopStart = 0.25f; shape.loopEnd = 0.75f;
+        const auto rig = play(ramp, shape, 12000);
+        near(rig->master()[100], 0.100 * kCenter, 1e-4, "a loop plays the sample from the start");
+        near(rig->master()[800], 0.300 * kCenter, 1e-4, "... wraps to the loop start at the loop end");
+        near(rig->master()[1250], 0.250 * kCenter, 1e-4, "... and again each time round");
+        near(rig->master()[4000], 0.500 * kCenter, 1e-4, "... for as long as the note is held");
+        near(peakOf(rig->master(), 9000, 12000), 0.0, 1e-3, "... and ends with the note's release");
+        shape.pingPong = true;
+        const auto bounce = play(ramp, shape, 4000);
+        near(bounce->master()[800], 0.700 * kCenter, 1e-4, "back and forth: past the loop end the sample plays backwards");
+        near(bounce->master()[1300], 0.300 * kCenter, 1e-4, "... and forwards again at the loop start");
+        shape.pingPong = false; shape.crossfadeMs = 10.0f;
+        const auto seam = play(ramp, shape, 1000);
+        near(seam->master()[749], 0.250 * kCenter, 3e-3, "a seam crossfade blends the loop's start into its end");
+        shape.crossfadeMs = 0.0f;
+        const auto hard = play(ramp, shape, 1000);
+        near(hard->master()[749], 0.749 * kCenter, 1e-4, "without it the seam is hard");
+        SampleShape backwards; backwards.loop = true; backwards.reverse = true;
+        check(!backwards.valid(), "a reversed loop is not a valid shape");
+        SampleShape inverted; inverted.loop = true; inverted.loopStart = 0.6f; inverted.loopEnd = 0.5f;
+        check(!inverted.valid(), "a loop ends after it starts");
+    }
     {   // Envelope: a 10 ms attack ramps the level up over 480 samples.
         SampleShape shape; shape.envelope = true; shape.attackMs = 10.0f;
         const auto rig = play(flat, shape, 4000);

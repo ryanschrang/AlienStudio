@@ -401,7 +401,8 @@ void RackPlayer::play(const Snapshot& snap, const SampleTable& clips, int c, flo
     Voice* started = start(snap.channels[static_cast<std::size_t>(c)], c, clip, velocity, stepPan, pitch, false, instance, root, expression, length, performance.channel);
     if (started == nullptr) return;
     Voice& v = *started;
-    v.gateLeft = (v.synthPreset >= 0 || v.plugin || v.granular || v.resynth) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate; v.pattern = pattern; v.sequence = sequence; v.instance = instance;
+    v.gateLeft = (v.synthPreset >= 0 || v.plugin || v.granular || v.resynth) && gate < 0 ? static_cast<std::int64_t>(stepSamples) + 1 : gate;
+    if (v.looping && v.gateLeft <= 0) v.gateLeft = static_cast<std::int64_t>(stepSamples) + 1; v.pattern = pattern; v.sequence = sequence; v.instance = instance;   // a loop with no length of its own lasts a step
     v.patternClip = pattern >= 0 && pattern < maxPatterns ? snap.clips[static_cast<std::size_t>(pattern)] : 0;
 }
 
@@ -505,6 +506,13 @@ auto RackPlayer::start(const Channel& channel, int index, const SessionAudioClip
             chosen->playFrames = sh.reverse ? std::max(1.0, frames - skipped) : frames;   // where the position stops
             chosen->reversed = sh.reverse;
             chosen->position = sh.reverse ? 0.0 : skipped;
+            if (sh.loop && !preview) {   // loop points: only while held, never on a preview click
+                chosen->looping = true; chosen->loopPing = sh.pingPong;
+                chosen->loopStart = std::floor(static_cast<double>(sh.loopStart) * frames);
+                chosen->loopEnd = std::max(chosen->loopStart + 2.0, std::floor(static_cast<double>(sh.loopEnd) * frames));
+                const double span = chosen->loopEnd - chosen->loopStart;
+                chosen->loopFade = sh.pingPong ? 0.0 : std::min({std::floor(sampleRate * static_cast<double>(sh.crossfadeMs) / 1000.0 * chosen->rate), chosen->loopStart, span * 0.5});
+            }
             if (sh.envelope) {
                 const auto samplesFor = [&](float ms) { return std::max(0.0, sampleRate * static_cast<double>(ms) / 1000.0); };
                 chosen->shapeEnvelope = true;
@@ -669,17 +677,31 @@ void RackPlayer::renderSample(int index, float* const* left, float* const* right
             const SessionAudioClip& pcm = clip.sliceSource ? *clip.sliceSource : clip;
             const std::size_t offset = clip.sliceSource ? clip.sliceOffset : 0;
             // PARITY-28: a reversed note reads from the end back; both ways stop at the shaped length.
-            if (v.shaped && v.position >= v.playFrames) { v.active = false; continue; }
+            if (v.looping) {   // loop points: wrap, or bounce, when the position leaves [loopStart, loopEnd)
+                if (v.loopPing) {
+                    if (!v.loopBack && v.position >= v.loopEnd) { v.position = 2.0 * v.loopEnd - v.position; v.loopBack = true; }
+                    else if (v.loopBack && v.position <= v.loopStart) { v.position = 2.0 * v.loopStart - v.position; v.loopBack = false; }
+                } else while (v.position >= v.loopEnd) v.position -= v.loopEnd - v.loopStart;
+            }
+            if (v.shaped && !v.looping && v.position >= v.playFrames) { v.active = false; continue; }
             const double at = v.reversed ? static_cast<double>(clip.frames - 1) - v.position : v.position;
             const auto i = static_cast<std::size_t>(std::max(0.0, at));
             if (i >= clip.frames) { v.active = false; continue; }
-            const float f = static_cast<float>(std::max(0.0, at) - static_cast<double>(i));
             const float* leftPcm = pcm.left.data() + offset;
-            l = f == 0.0f ? leftPcm[i] : hermite(leftPcm, clip.frames, i, f);
-            if (clip.channels == 2) {
-                const float* rightPcm = pcm.right.data() + offset;
-                r = f == 0.0f ? rightPcm[i] : hermite(rightPcm, clip.frames, i, f);
-            } else r = l;
+            const float* rightPcm = clip.channels == 2 ? pcm.right.data() + offset : leftPcm;
+            const auto readAt = [&](double where, float& outL, float& outR) {
+                const auto k = std::min(static_cast<std::size_t>(std::max(0.0, where)), static_cast<std::size_t>(clip.frames - 1));
+                const float fraction = static_cast<float>(std::max(0.0, where) - static_cast<double>(k));
+                outL = fraction == 0.0f ? leftPcm[k] : hermite(leftPcm, clip.frames, k, fraction);
+                outR = clip.channels == 2 ? (fraction == 0.0f ? rightPcm[k] : hermite(rightPcm, clip.frames, k, fraction)) : outL;
+            };
+            readAt(at, l, r);
+            if (v.looping && v.loopFade > 0.0 && v.position >= v.loopEnd - v.loopFade) {   // the seam: blend in the sample one loop earlier
+                float earlierL = 0.0f, earlierR = 0.0f;
+                readAt(v.position - (v.loopEnd - v.loopStart), earlierL, earlierR);
+                const float w = static_cast<float>((v.position - (v.loopEnd - v.loopFade)) / v.loopFade);
+                l += (earlierL - l) * w; r += (earlierR - r) * w;
+            }
         }
         if (v.synthPreset < 0) {   // MIDI-08 part 8: the slide low-pass, its state following the sound while open
             if (v.slideCoefficient < 1.0f) { v.slideL += (l - v.slideL) * v.slideCoefficient; v.slideR += (r - v.slideR) * v.slideCoefficient; l = v.slideL; r = v.slideR; }
@@ -713,7 +735,7 @@ void RackPlayer::renderSample(int index, float* const* left, float* const* right
         left[v.bus][index] += l * v.gl * fade;
         right[v.bus][index] += r * v.gr * fade;
         v.gl += v.dl; v.gr += v.dr;
-        v.position += v.rate;
+        v.position += v.loopBack ? -v.rate : v.rate;
     }
 }
 

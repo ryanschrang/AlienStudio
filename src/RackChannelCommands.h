@@ -326,7 +326,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     }
     case Kind::shape: {
         const auto& sh = e.shape;
-        if (!sh.valid()) return "A sample's start is 0 to 95% of it, its fine tune within 100 cents, its envelope stages 0 to 10 s, its sustain 0 to 1 and its filter cutoff 20 Hz to 20 kHz.";
+        if (!sh.valid()) return "A sample's start is 0 to 95% of it, its fine tune within 100 cents, its envelope stages 0 to 10 s, its sustain 0 to 1 and its filter cutoff 20 Hz to 20 kHz; a loop runs from before its end, never with reverse, and its crossfade is up to 500 ms.";
         if (!sh.isDefault() && p.channels[static_cast<std::size_t>(e.channel)].isInstrument()) return "Sample shaping changes a sample: this channel plays an instrument.";
         break;
     }
