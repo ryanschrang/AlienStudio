@@ -28,8 +28,8 @@
 
 namespace alien::midifx {
 
-enum class Kind : std::uint8_t { chord, arpeggiator, scale, pitch, velocity, noteLength, random };
-inline constexpr int kindCount = 7;
+enum class Kind : std::uint8_t { chord, arpeggiator, scale, pitch, velocity, noteLength, random, noteEcho };
+inline constexpr int kindCount = 8;
 inline constexpr int maxDevices = 8;
 inline constexpr int paramCount = 4;
 
@@ -57,6 +57,8 @@ inline constexpr std::array<const char*, 2> offOnNames{"Off", "On"};
 // How long Note Length lets a note sound (beats), and what each is called.
 inline constexpr std::array<double, 6> lengthBeats{0.125, 0.25, 0.5, 1.0, 2.0, 4.0};
 inline constexpr std::array<const char*, 6> lengthNames{"1/32", "1/16", "1/8", "1/4", "1/2", "1 bar"};
+// Note Echo: the gap between one echo and the next (beats; the first five of lengthBeats).
+inline constexpr std::array<const char*, 5> echoTimeNames{"1/32", "1/16", "1/8", "1/4", "1/2"};
 
 inline constexpr std::array<KindInfo, kindCount> kinds{{
     {"chord", "Chord", 2, {{{"Chord", 0, 10, 0, true, chordNames.data()}, {"Inversion", 0, 3, 0, true, nullptr}, {}, {}}}},
@@ -71,6 +73,8 @@ inline constexpr std::array<KindInfo, kindCount> kinds{{
                                        {"Mode", 0, 1, 0, true, lengthModeNames.data()}, {}, {}}}},
     {"random", "Random", 3, {{{"Chance", 0, 100, 50, true, nullptr}, {"Range", 1, 24, 12, true, nullptr},
                               {"Velocity", 0, 64, 0, true, nullptr}, {}}}},
+    {"noteEcho", "Note Echo", 4, {{{"Echoes", 1, 8, 3, true, nullptr}, {"Time", 0, 4, 2, true, echoTimeNames.data()},
+                                   {"Decay", 0, 100, 30, true, nullptr}, {"Pitch step", -12, 12, 0, true, nullptr}}}},
 }};
 
 inline const KindInfo& info(Kind kind) noexcept { return kinds[static_cast<std::size_t>(kind)]; }
@@ -303,6 +307,19 @@ public:
             if (st.kind == Kind::arpeggiator) {
                 st.arp.advance(from, to, static_cast<int>(st.param[0]), static_cast<int>(st.param[1]), static_cast<int>(st.param[2]),
                                [&](int n, float v, int) noexcept { feed(s + 1, n, v > 0.0f ? v : 0.0f, v > 0.0f, emit); }, 0);
+            } else if (st.kind == Kind::noteEcho) {
+                const double gate = 0.5 * lengthBeats[static_cast<std::size_t>(std::clamp(static_cast<int>(st.param[1]), 0, 4))];
+                for (auto& e : st.echoes) {
+                    if (!e.used) continue;
+                    if (!e.sounding && e.due <= st.clock + 1e-9) {
+                        e.sounding = true; e.due += gate;   // from now `due` is when it ends
+                        feed(s + 1, e.pitch, e.velocity, true, emit);
+                    }
+                    if (e.sounding && e.due <= st.clock + 1e-9) {
+                        e.used = false;
+                        feed(s + 1, e.pitch, 0.0f, false, emit);
+                    }
+                }
             } else if (st.kind == Kind::noteLength) {
                 for (auto& p : st.pending) {
                     if (!p.used || p.fired || p.due > st.clock + 1e-9) continue;
@@ -334,12 +351,14 @@ public:
 private:
     struct Remap { std::array<std::int8_t, 4> out{}; std::uint8_t count{}; bool held{}; };   // held with count 0: the note was dropped
     struct Pending { bool used{}, fired{}, inputOff{}; std::int8_t pitch{}; double due{}; };
+    struct Echo { bool used{}, sounding{}; std::int8_t pitch{}; float velocity{}; double due{}; };
     struct Stage {
         Kind kind{};
         std::array<float, paramCount> param{};
         std::array<Remap, 128> remap{};       // the stateless devices: what each held input pitch became
         Arpeggiator arp;                       // Arpeggiator
         std::array<Pending, 32> pending{};     // Note Length: notes it is timing
+        std::array<Echo, 32> echoes{};         // Note Echo: repeats waiting to strike or sounding
         double clock{};
         std::uint32_t rng{};
     };
@@ -373,6 +392,7 @@ private:
             else if (!st.arp.release(pitch, 0)) feed(s + 1, pitch, 0.0f, false, emit);   // not held by it: pass the end on
             return;
         case Kind::noteLength: noteLength(s, st, pitch, velocity, on, emit); return;
+        case Kind::noteEcho: noteEcho(s, st, pitch, velocity, on, emit); return;
         default: break;
         }
         auto& memo = st.remap[static_cast<std::size_t>(pitch)];
@@ -462,6 +482,29 @@ private:
         mine->inputOff = true;
         if (shorten && !mine->fired) { mine->fired = true; feed(s + 1, pitch, 0.0f, false, emit); }
         if (mine->fired) mine->used = false;
+    }
+
+    // The note goes on as played; its echoes follow at the set gap, each quieter and (optionally) a step higher or
+    // lower. An echo outlives the note that made it, and only the 32 a stage can hold at once are made (the rest are
+    // dropped, never left half-started). A same-pitch echo starts a new note only once the pitch has been released.
+    template <class Emit>
+    void noteEcho(int s, Stage& st, int pitch, float velocity, bool on, Emit& emit) noexcept {
+        feed(s + 1, pitch, on ? velocity : 0.0f, on, emit);
+        if (!on) return;
+        const int count = static_cast<int>(st.param[0]);
+        const double gap = lengthBeats[static_cast<std::size_t>(std::clamp(static_cast<int>(st.param[1]), 0, 4))];
+        const float keep = 1.0f - st.param[2] / 100.0f;
+        const int step = static_cast<int>(st.param[3]);
+        float v = velocity;
+        for (int k = 1; k <= count; ++k) {
+            v *= keep;
+            const int p = pitch + k * step;
+            if (p < 0 || p > 127) break;
+            Echo* slot = nullptr;
+            for (auto& e : st.echoes) if (!e.used) { slot = &e; break; }
+            if (slot == nullptr) return;
+            *slot = {true, false, static_cast<std::int8_t>(p), std::max(v, 1.0f / 127.0f), st.clock + gap * k};
+        }
     }
 
     ChainSettings baseSettings{};

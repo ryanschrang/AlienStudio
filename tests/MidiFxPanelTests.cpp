@@ -46,6 +46,9 @@ int main() {
     check(panel.rowCount() == 0 && panel.shownTrack() == 3, "another track has its own chain");
     panel.addEffect(midifx::Kind::pitch);
     check(lastTrack == 3 && doc[0].count == 2 && doc[3].count == 1, "edits go to the shown track only");
+    check(panel.addEffect(midifx::Kind::noteEcho) && panel.setParam(1, 3, -7.0f) && last.devices[1].param[3] == -7.0f
+          && last.devices[1].param[0] == 3.0f && last.valid(), "Note Echo shows and edits all four of its numbers");
+    check(panel.removeEffect(1) && doc[3].count == 1, "and goes again");
 
     // The document changes under the panel (undo): rows follow.
     panel.showTrack(0);
