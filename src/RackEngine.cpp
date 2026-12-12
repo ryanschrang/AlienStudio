@@ -496,6 +496,31 @@ auto RackPlayer::start(const Channel& channel, int index, const SessionAudioClip
                 chosen->phaseX[n] = 1.0f; chosen->phaseY[n] = 0.0f;
             }
             turnPartials(*chosen, 1.0);
+        } else if (const auto& sh = channel.shape; !sh.isDefault() && clip->frames > 0) {
+            // PARITY-28: the sample's shaping, set up once here so the render loop only follows it.
+            chosen->shaped = true;
+            if (sh.fineCents != 0.0f) chosen->rate *= std::exp2(static_cast<double>(sh.fineCents) / 1200.0);
+            const auto frames = static_cast<double>(clip->frames);
+            const double skipped = std::floor(static_cast<double>(sh.start) * frames);
+            chosen->playFrames = sh.reverse ? std::max(1.0, frames - skipped) : frames;   // where the position stops
+            chosen->reversed = sh.reverse;
+            chosen->position = sh.reverse ? 0.0 : skipped;
+            if (sh.envelope) {
+                const auto samplesFor = [&](float ms) { return std::max(0.0, sampleRate * static_cast<double>(ms) / 1000.0); };
+                chosen->shapeEnvelope = true;
+                chosen->envSustain = sh.sustain;
+                const double attack = samplesFor(sh.attackMs), decay = samplesFor(sh.decayMs);
+                chosen->envAttackStep = attack >= 1.0 ? static_cast<float>(1.0 / attack) : 1.0f;
+                chosen->envDecayStep = decay >= 1.0 ? static_cast<float>((1.0 - sh.sustain) / decay) : 1.0f;
+                chosen->envHoldLeft = static_cast<int>(samplesFor(sh.holdMs));
+                chosen->envLevel = attack >= 1.0 ? 0.0f : 1.0f;
+                chosen->envStage = attack >= 1.0 ? 0 : 1;
+                chosen->envReleaseCoefficient = static_cast<float>(std::exp(-1.0 / std::max(1.0, samplesFor(sh.releaseMs) / 6.9)));   // -60 dB in releaseMs
+            }
+            if (sh.filter != SampleShape::filterOff) {
+                chosen->filterKind = sh.filter;
+                chosen->filterCoefficient = static_cast<float>(std::min(1.0, 1.0 - std::exp(-6.283185307179586 * static_cast<double>(sh.cutoff) / sampleRate)));
+            }
         }
         if (expression != nullptr && expression->present) {
             // MIDI-08 part 8: a sampled note follows its curve too; renderSample moves along it over its length.
@@ -643,9 +668,12 @@ void RackPlayer::renderSample(int index, float* const* left, float* const* right
             const SessionAudioClip& clip = *v.clip;
             const SessionAudioClip& pcm = clip.sliceSource ? *clip.sliceSource : clip;
             const std::size_t offset = clip.sliceSource ? clip.sliceOffset : 0;
-            const auto i = static_cast<std::size_t>(v.position);
+            // PARITY-28: a reversed note reads from the end back; both ways stop at the shaped length.
+            if (v.shaped && v.position >= v.playFrames) { v.active = false; continue; }
+            const double at = v.reversed ? static_cast<double>(clip.frames - 1) - v.position : v.position;
+            const auto i = static_cast<std::size_t>(std::max(0.0, at));
             if (i >= clip.frames) { v.active = false; continue; }
-            const float f = static_cast<float>(v.position - static_cast<double>(i));
+            const float f = static_cast<float>(std::max(0.0, at) - static_cast<double>(i));
             const float* leftPcm = pcm.left.data() + offset;
             l = f == 0.0f ? leftPcm[i] : hermite(leftPcm, clip.frames, i, f);
             if (clip.channels == 2) {
@@ -657,8 +685,24 @@ void RackPlayer::renderSample(int index, float* const* left, float* const* right
             if (v.slideCoefficient < 1.0f) { v.slideL += (l - v.slideL) * v.slideCoefficient; v.slideR += (r - v.slideR) * v.slideCoefficient; l = v.slideL; r = v.slideR; }
             else { v.slideL = l; v.slideR = r; }
         }
+        if (v.filterKind != 0) {   // PARITY-28: the channel's one-pole filter
+            v.filterL += (l - v.filterL) * v.filterCoefficient; v.filterR += (r - v.filterR) * v.filterCoefficient;
+            if (v.filterKind == SampleShape::filterLowPass) { l = v.filterL; r = v.filterR; }
+            else { l -= v.filterL; r -= v.filterR; }
+        }
         float fade = 1.0f;
-        if (v.releasing) {
+        if (v.shapeEnvelope) {   // PARITY-28: attack, hold, decay to the sustain level, then the release after the gate
+            if (v.releasing) v.envStage = 4;
+            switch (v.envStage) {
+            case 0: v.envLevel += v.envAttackStep; if (v.envLevel >= 1.0f) { v.envLevel = 1.0f; v.envStage = 1; } break;
+            case 1: if (--v.envHoldLeft <= 0) v.envStage = 2; break;
+            case 2: v.envLevel -= v.envDecayStep; if (v.envLevel <= v.envSustain) { v.envLevel = v.envSustain; v.envStage = 3; } break;
+            case 3: break;
+            default: v.envLevel *= v.envReleaseCoefficient; break;
+            }
+            fade = v.envLevel;
+            if (v.envStage == 4 && v.envLevel < 0.001f) { v.active = false; continue; }
+        } else if (v.releasing) {
             v.release *= releaseCoefficient;
             fade = v.release;
             if (fade < 0.001f) { v.active = false; if (v.synthPreset >= 0) synthFor(v).allSoundOff(); continue; }

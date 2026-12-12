@@ -44,6 +44,31 @@ inline bool drumFromVar(const juce::var& value, DrumSettings& d) {
         && floatIn(o->getProperty("decay"), D::minDecay, D::maxDecay, d.decay) && floatIn(o->getProperty("punch"), 0.0f, D::maxPunch, d.punch)
         && floatIn(o->getProperty("noise"), 0.0f, D::maxNoise, d.noise) && floatIn(o->getProperty("tone"), -D::maxTone, D::maxTone, d.tone);
 }
+// A sample channel's shape (format 80), as a JSON object and back.
+inline juce::var shapeToVar(const SampleShape& s) {
+    auto shape = juce::var(new juce::DynamicObject()); auto* o = shape.getDynamicObject();
+    o->setProperty("start", static_cast<double>(s.start)); o->setProperty("reverse", s.reverse);
+    o->setProperty("fineCents", static_cast<double>(s.fineCents)); o->setProperty("envelope", s.envelope);
+    o->setProperty("attackMs", static_cast<double>(s.attackMs)); o->setProperty("holdMs", static_cast<double>(s.holdMs));
+    o->setProperty("decayMs", static_cast<double>(s.decayMs)); o->setProperty("sustain", static_cast<double>(s.sustain));
+    o->setProperty("releaseMs", static_cast<double>(s.releaseMs)); o->setProperty("filter", static_cast<int>(s.filter));
+    o->setProperty("cutoff", static_cast<double>(s.cutoff));
+    return shape;
+}
+inline bool shapeFromVar(const juce::var& value, SampleShape& s) {
+    using S = SampleShape;
+    const auto* o = value.getDynamicObject();
+    int filter = 0;
+    if (o == nullptr || !o->getProperty("reverse").isBool() || !o->getProperty("envelope").isBool()
+        || !floatIn(o->getProperty("start"), 0.0f, S::maxStart, s.start) || !floatIn(o->getProperty("fineCents"), -S::maxFineCents, S::maxFineCents, s.fineCents)
+        || !floatIn(o->getProperty("attackMs"), 0.0f, S::maxStageMs, s.attackMs) || !floatIn(o->getProperty("holdMs"), 0.0f, S::maxStageMs, s.holdMs)
+        || !floatIn(o->getProperty("decayMs"), 0.0f, S::maxStageMs, s.decayMs) || !floatIn(o->getProperty("sustain"), 0.0f, 1.0f, s.sustain)
+        || !floatIn(o->getProperty("releaseMs"), 0.0f, S::maxStageMs, s.releaseMs) || !integerIn(o->getProperty("filter"), 0, S::filterHighPass, filter)
+        || !floatIn(o->getProperty("cutoff"), S::minCutoff, S::maxCutoff, s.cutoff)) return false;
+    s.reverse = static_cast<bool>(o->getProperty("reverse")); s.envelope = static_cast<bool>(o->getProperty("envelope"));
+    s.filter = static_cast<std::uint8_t>(filter);
+    return true;
+}
 inline juce::var stringsToVar(const StringSettings& s) {
     auto strings = juce::var(new juce::DynamicObject()); auto* o = strings.getDynamicObject();
     o->setProperty("position", static_cast<double>(s.position)); o->setProperty("brightness", static_cast<double>(s.brightness));
@@ -124,6 +149,8 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
         if (const auto& d = project.channels[i].drum; !d.isDefault()) channel->setProperty("drum", detail::drumToVar(d));
         // String settings (format 58), written only when they differ from the default.
         if (const auto& s = project.channels[i].strings; !s.isDefault()) channel->setProperty("strings", detail::stringsToVar(s));
+        // Sample shape (format 80), written only when it differs from the default.
+        if (const auto& sh = project.channels[i].shape; !sh.isDefault()) channel->setProperty("shape", detail::shapeToVar(sh));
         // Resynthesis (format 46), written only when it differs from the default.
         if (const auto& r = project.channels[i].resynthesis; !r.isDefault()) {
             auto resynthesis = juce::var(new juce::DynamicObject()); auto* ro = resynthesis.getDynamicObject();
@@ -268,6 +295,8 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
             return fail("A Channel Rack channel's drum settings are invalid.");
         if (channel->hasProperty("strings") && !detail::stringsFromVar(channel->getProperty("strings"), settings.strings))   // format 58
             return fail("A Channel Rack channel's string settings are invalid.");
+        if (channel->hasProperty("shape") && !detail::shapeFromVar(channel->getProperty("shape"), settings.shape))   // format 80
+            return fail("A Channel Rack channel's sample shape is invalid.");
         if (channel->hasProperty("resynthesis")) {   // format 46
             const auto* ro = channel->getProperty("resynthesis").getDynamicObject();
             auto& r = settings.resynthesis;

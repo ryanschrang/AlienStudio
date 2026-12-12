@@ -850,6 +850,21 @@ static void patternBankAndToolbar() {
     require(rig.onCount(2) == 0 && rig.totalOn() == 0, "clear empties the pattern");
     rig.controller.undo();
     require(rig.onCount(2) == 1, "and clearing can be undone");
+    {   // PARITY-28: Split by channel adds one pattern for each channel that plays, and is offered only when two or more do.
+        const int patterns = rig.rack().patternCount;
+        rig.click(rig.cellCentre(0, 0)); rig.click(rig.cellCentre(2, 1));
+        v.patternCommand(ChannelRackView::splitPattern);
+        require(rig.rack().patternCount == patterns + 2 && rig.rack().selectedPattern == 2 && rig.rack().pattern(patterns).steps[0][0].on
+                    && !rig.rack().pattern(patterns).steps[2][1].on && rig.rack().pattern(patterns + 1).steps[2][1].on,
+                "Split by channel makes a pattern for the kick and one for the hat");
+        require(rig.controller.undo() && rig.rack().patternCount == patterns, "and is one Undo");
+        v.patternCommand(ChannelRackView::clearPattern);
+        rig.click(rig.cellCentre(0, 0));
+        v.patternCommand(ChannelRackView::splitPattern);
+        require(rig.rack().patternCount == patterns && v.hintText().contains("Only one channel"), "one playing channel has nothing to split, and says so");
+        for (int undone = 0; undone < 4; ++undone) rig.controller.undo();   // the clear, the click and the first two clicks
+        require(rig.onCount(2) == 1 && rig.onCount(0) == 0 && rig.rack().patternCount == patterns, "the pattern is as it was");
+    }
     rig.controller.selectRackPattern(0);
     v.refresh();
     require(rig.step(0, 0).on && !rig.step(0, 1).on, "selecting a pattern shows its steps");
@@ -1989,6 +2004,36 @@ static void zoneEditorChecks() {
     clip->buildWaveform();
     require(command::loadDecodedRackSample(c, juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("rack zone editor.wav"), 1, clip).changed,
             "a decoded sample on channel 2");
+    // Sample shape (PARITY-28): the channel menu reverses, trims, tunes, shapes and filters the sample, each choice one Undo step.
+    {
+        const auto shape = [&] { return rig.rack().channels[1].shape; };
+        auto shown = entries(grid.channelMenu(1));
+        require(entry(shown, ChannelRackGrid::cmdShapeReverse)->enabled && !entry(shown, ChannelRackGrid::cmdShapeReverse)->ticked
+                && entry(shown, ChannelRackGrid::shapeStart + 0)->ticked && entry(shown, ChannelRackGrid::shapeFine + 4)->ticked
+                && !entry(shown, ChannelRackGrid::cmdShapeReset)->enabled, "a sample channel offers its shape, at the default");
+        require(!entry(entries(grid.channelMenu(0)), ChannelRackGrid::cmdShapeReverse)->enabled, "a channel without a sample file has no shape");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdShapeReverse);
+        require(shape().reverse && c.undoLabel() == "Change sample shape", "Reverse turns it on");
+        grid.runChannelCommand(1, ChannelRackGrid::shapeStart + 4);    // 50%
+        grid.runChannelCommand(1, ChannelRackGrid::shapeFine + 6);     // +25 cents
+        grid.runChannelCommand(1, ChannelRackGrid::shapeAttack + 3);   // 20 ms: also turns the envelope on
+        grid.runChannelCommand(1, ChannelRackGrid::shapeSustain + 2);  // 50%
+        grid.runChannelCommand(1, ChannelRackGrid::cmdShapeFilterHigh);
+        grid.runChannelCommand(1, ChannelRackGrid::shapeCutoff + 3);   // 1 kHz
+        require(shape().start == 0.5f && shape().fineCents == 25.0f && shape().envelope && shape().attackMs == 20.0f && shape().sustain == 0.5f
+                && shape().filter == rack::SampleShape::filterHighPass && shape().cutoff == 1000.0f, "the submenus set each part of the shape");
+        shown = entries(grid.channelMenu(1));
+        require(entry(shown, ChannelRackGrid::shapeStart + 4)->ticked && entry(shown, ChannelRackGrid::cmdShapeFilterHigh)->ticked
+                && entry(shown, ChannelRackGrid::cmdShapeEnvelope)->ticked && entry(shown, ChannelRackGrid::cmdShapeReset)->enabled, "the menu ticks the chosen values");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdShapeReset);
+        require(shape().isDefault() && c.undoLabel() == "Reset sample shape", "Reset puts the sample back as it was");
+        require(c.undo() && shape().cutoff == 1000.0f, "and Undo brings the shape back");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdGranular);   // granular and resynthesis read the sample their own way
+        require(!entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdShapeReverse)->enabled, "a granular channel offers no sample shape");
+        require(c.undo(), "granular turned off again");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdShapeReset);   // leave the channel as it was
+        require(shape().isDefault(), "the shape is back at the default");
+    }
     // Granular (T2-01): the channel menu turns it on and picks its settings, each one Undo step.
     {
         const auto granular = [&] { return rig.rack().channels[1].granular; };

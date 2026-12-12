@@ -127,6 +127,13 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             for (const int row : edit->members) rows.add(juce::String(row + 1));
             return "Make " + channel + " a layer of channels " + rows.joinIntoString(", ");
         }
+        case Kind::shape: {
+            const auto& sh = edit->shape;
+            if (sh.isDefault()) return "Play " + channel + "'s sample unshaped";
+            return "Shape " + channel + "'s sample: start " + juce::String(juce::roundToInt(sh.start * 100.0f)) + "%" + (sh.reverse ? ", reversed" : "")
+                + ", fine tune " + juce::String(sh.fineCents, 1) + " cents" + (sh.envelope ? ", with an envelope" : "")
+                + (sh.filter == rack::SampleShape::filterOff ? juce::String() : juce::String(sh.filter == rack::SampleShape::filterLowPass ? ", low-pass at " : ", high-pass at ") + juce::String(sh.cutoff, 0) + " Hz");
+        }
         case Kind::granular: {
             const auto& g = edit->granular;
             if (!g.on) return "Play " + channel + "'s sample normally (granular off)";
@@ -318,6 +325,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::rowRate: return "Play " + channel + " at "
                                    + juce::String(rack::rowRateNames[static_cast<std::size_t>(std::clamp(edit->value, 0, rack::rowRateCount - 1))]) + " speed";
         case Kind::clone: return "Clone " + pattern;
+        case Kind::split: return "Split " + pattern + " into one pattern for each channel that plays";
         case Kind::clear: return "Clear " + pattern;
         case Kind::rename: return "Rename " + pattern + " to \"" + edit->text + "\"";
         case Kind::remove: return "Delete " + pattern;
@@ -1301,6 +1309,15 @@ std::optional<rack_channel::Edit> rackChannelEdit(const Command& command) {
         e.granular = {c->on, static_cast<float>(c->position), static_cast<float>(c->grainMs), static_cast<float>(c->density), static_cast<float>(c->spray)};
         return e;
     }
+    if (const auto* c = std::get_if<SetRackChannelSampleShape>(&command)) {
+        e.kind = Kind::shape; e.channel = c->channel;
+        auto& s = e.shape;
+        s.start = static_cast<float>(c->start); s.reverse = c->reverse; s.fineCents = static_cast<float>(c->fineCents); s.envelope = c->envelope;
+        s.attackMs = static_cast<float>(c->attackMs); s.holdMs = static_cast<float>(c->holdMs); s.decayMs = static_cast<float>(c->decayMs);
+        s.sustain = static_cast<float>(c->sustain); s.releaseMs = static_cast<float>(c->releaseMs);
+        s.filter = static_cast<std::uint8_t>(std::clamp(c->filter, 0, 255)); s.cutoff = static_cast<float>(c->cutoff);
+        return e;
+    }
     if (const auto* c = std::get_if<SetRackChannelResynthesis>(&command)) {
         e.kind = Kind::resynthesis; e.channel = c->channel;
         rack::Resynthesis::Measurement m;
@@ -1416,6 +1433,7 @@ std::optional<rack_pattern::Edit> rackPatternEdit(const Command& command) {
     if (const auto* c = std::get_if<SetRackRowRate>(&command)) { e.kind = Kind::rowRate; e.pattern = c->pattern; e.channel = c->channel; e.value = c->rate; return e; }
     if (const auto* c = std::get_if<SetRackSwing>(&command)) { e.kind = Kind::swing; e.amount = c->amount; return e; }
     if (const auto* c = std::get_if<CloneRackPattern>(&command)) { e.kind = Kind::clone; e.pattern = c->pattern; return e; }
+    if (const auto* c = std::get_if<SplitRackPatternByChannel>(&command)) { e.kind = Kind::split; e.pattern = c->pattern; return e; }
     if (const auto* c = std::get_if<ClearRackPattern>(&command)) { e.kind = Kind::clear; e.pattern = c->pattern; return e; }
     if (const auto* c = std::get_if<RenameRackPattern>(&command)) { e.kind = Kind::rename; e.pattern = c->pattern; e.text = c->name; return e; }
     if (const auto* c = std::get_if<DeleteRackPattern>(&command)) { e.kind = Kind::remove; e.pattern = c->pattern; return e; }

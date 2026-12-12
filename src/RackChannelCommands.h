@@ -12,7 +12,7 @@
 // mixing them. The controller and command Preview share them, so what Preview predicts is
 // what the live edit does. They never touch a plugin; the host rebuilds after the commit.
 namespace alien::rack_channel {
-enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular, layers, resynthesis, drum, strings };
+enum class Kind { add, addSynth, remove, move, duplicate, rename, volume, pan, mute, solo, output, choke, sound, silence, synth, plugin, sample, slice, keys, multisample, zone, removeZone, granular, layers, resynthesis, drum, strings, shape };
 struct Edit {
     Kind kind{Kind::remove};
     int channel{-1};
@@ -31,6 +31,7 @@ struct Edit {
     rack::Resynthesis resynthesis;      // resynthesis (T2-01): the channel's new resynthesis
     rack::Drum drum;                    // drum (INST-06): the channel's new drum settings
     rack::Strings strings;              // strings (INST-05 part 6): the channel's new string settings
+    rack::SampleShape shape;            // shape (PARITY-28): the sample channel's new start, reverse, fine tune, envelope and filter
     bool partialsFit{true};             // resynthesis: false when more partials were given than a channel holds
     std::vector<int> members;           // layers (T2-02): the rows the layer channel plays; none makes it ordinary again
 };
@@ -196,6 +197,7 @@ inline bool editRack(rack::Project& p, const Edit& e) {
     case Kind::resynthesis: return with([&](rack::Channel& c) { c.resynthesis = e.resynthesis; if (e.resynthesis.on) c.granular.on = false; });
     case Kind::drum: return with([&](rack::Channel& c) { c.drum = e.drum; });
     case Kind::strings: return with([&](rack::Channel& c) { c.strings = e.strings; });
+    case Kind::shape: return with([&](rack::Channel& c) { c.shape = e.shape; });
     case Kind::layers: return p.setLayers(e.channel, e.members);
     case Kind::sound: {
         const auto id = e.text.toStdString();
@@ -320,6 +322,12 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         const auto& c = p.channels[static_cast<std::size_t>(e.channel)];
         if (!s.isDefault() && (!c.isSynth() || alien::presets[static_cast<std::size_t>(c.instrumentPreset)].waveform != alien::Waveform::string))
             return "String settings change a string synth: this channel does not play one.";
+        break;
+    }
+    case Kind::shape: {
+        const auto& sh = e.shape;
+        if (!sh.valid()) return "A sample's start is 0 to 95% of it, its fine tune within 100 cents, its envelope stages 0 to 10 s, its sustain 0 to 1 and its filter cutoff 20 Hz to 20 kHz.";
+        if (!sh.isDefault() && p.channels[static_cast<std::size_t>(e.channel)].isInstrument()) return "Sample shaping changes a sample: this channel plays an instrument.";
         break;
     }
     case Kind::resynthesis: {

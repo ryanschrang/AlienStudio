@@ -80,6 +80,13 @@ juce::var arguments(const Command& command) {
         object->setProperty("grainMs", c->grainMs); object->setProperty("density", c->density); object->setProperty("spray", c->spray);
         return result;
     }
+    if (const auto* c = std::get_if<SetRackChannelSampleShape>(&command)) {
+        object->setProperty("channel", c->channel); object->setProperty("start", c->start); object->setProperty("reverse", c->reverse);
+        object->setProperty("fineCents", c->fineCents); object->setProperty("envelope", c->envelope); object->setProperty("attackMs", c->attackMs);
+        object->setProperty("holdMs", c->holdMs); object->setProperty("decayMs", c->decayMs); object->setProperty("sustain", c->sustain);
+        object->setProperty("releaseMs", c->releaseMs); object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff);
+        return result;
+    }
     if (const auto* c = std::get_if<SetRackChannelResynthesis>(&command)) {
         object->setProperty("channel", c->channel); object->setProperty("on", c->on); object->setProperty("position", c->position);
         object->setProperty("fundamental", c->fundamental);
@@ -99,6 +106,7 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetRackRowRate>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("channel", c->channel); object->setProperty("rate", c->rate); return result; }
     if (const auto* c = std::get_if<SetRackSwing>(&command)) { object->setProperty("amount", c->amount); return result; }
     if (const auto* c = std::get_if<CloneRackPattern>(&command)) { object->setProperty("pattern", c->pattern); return result; }
+    if (const auto* c = std::get_if<SplitRackPatternByChannel>(&command)) { object->setProperty("pattern", c->pattern); return result; }
     if (const auto* c = std::get_if<ClearRackPattern>(&command)) { object->setProperty("pattern", c->pattern); return result; }
     if (const auto* c = std::get_if<RenameRackPattern>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("name", c->name); return result; }
     if (const auto* c = std::get_if<DeleteRackPattern>(&command)) { object->setProperty("pattern", c->pattern); return result; }
@@ -549,6 +557,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
     allowed[205] = juce::StringArray{"track"};
     allowed[206] = juce::StringArray{"track", "devices"};
+    allowed[208] = juce::StringArray{"pattern"};
+    allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -996,6 +1006,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             midifx::ChainSettings chain;
             if (object == nullptr || !object->hasProperty("devices") || !midiFxFromVar(object->getProperty("devices"), chain)) { error = commandName + " needs a valid list of MIDI effect devices."; ok = false; }
             command = SetTrackMidiFx{integer("track"), chain};
+            break;
+        }
+        case 208: command = SplitRackPatternByChannel{integer("pattern")}; break;
+        case 207: {
+            command = SetRackChannelSampleShape{integer("channel"), number("start"), boolean("reverse"), number("fineCents"), boolean("envelope"), number("attackMs"),
+                                                number("holdMs"), number("decayMs"), number("sustain"), number("releaseMs"), integer("filter"), number("cutoff")};
             break;
         }
         case 173: {

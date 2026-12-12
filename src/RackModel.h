@@ -270,6 +270,32 @@ struct Resynthesis {
     }
 };
 
+// Sampler shaping of a sample channel (PARITY-28, format 80): where in the sample it starts (`start`, the fraction of
+// the sample, or of its slice or zone, skipped at the front), whether it plays backwards, a fine tune in cents, an
+// AHDSR volume envelope (attack, hold, decay to `sustain`, release on note-off) and a one-pole low- or high-pass
+// filter. The default changes nothing: the sample plays as it always did. Granular, resynthesized and instrument
+// channels ignore it. Message thread to set; the audio thread only reads it.
+struct SampleShape {
+    static constexpr float maxStart = 0.95f, maxFineCents = 100.0f, maxStageMs = 10000.0f, minCutoff = 20.0f, maxCutoff = 20000.0f;
+    static constexpr std::uint8_t filterOff = 0, filterLowPass = 1, filterHighPass = 2;
+    float start{0.0f};
+    bool reverse{false};
+    float fineCents{0.0f};
+    bool envelope{false};
+    float attackMs{0.0f}, holdMs{0.0f}, decayMs{200.0f}, sustain{1.0f}, releaseMs{30.0f};
+    std::uint8_t filter{filterOff};
+    float cutoff{maxCutoff};
+    bool operator==(const SampleShape&) const = default;
+    bool isDefault() const noexcept { return *this == SampleShape{}; }
+    static bool stageOk(float ms) noexcept { return std::isfinite(ms) && ms >= 0.0f && ms <= maxStageMs; }
+    bool valid() const noexcept {
+        return std::isfinite(start) && start >= 0.0f && start <= maxStart && std::isfinite(fineCents) && fineCents >= -maxFineCents
+            && fineCents <= maxFineCents && stageOk(attackMs) && stageOk(holdMs) && stageOk(decayMs) && stageOk(releaseMs)
+            && std::isfinite(sustain) && sustain >= 0.0f && sustain <= 1.0f && filter <= filterHighPass
+            && std::isfinite(cutoff) && cutoff >= minCutoff && cutoff <= maxCutoff;
+    }
+};
+
 struct Channel {
     float volume{defaultChannelVolume};  // 0..1
     float pan{0.0f};                     // -1..1
@@ -280,6 +306,7 @@ struct Channel {
     bool plugin{false};       // a VST3 instrument (T1-09) plays this channel; ChannelInfo says which
     Granular granular;        // a sample channel's granular playback (T2-01); off by default
     Resynthesis resynthesis;  // a sample channel's resynthesis (T2-01); off by default, and never with granular
+    SampleShape shape;        // a sample channel's start, reverse, fine tune, envelope and filter (PARITY-28); the default changes nothing
     Drum drum;                // a drum-synth channel's settings (INST-06); kept, and ignored, on other presets
     Strings strings;          // a string channel's settings (INST-05 part 6); kept, and ignored, on other presets
     bool isSynth() const noexcept { return instrumentPreset >= 0; }
@@ -292,7 +319,7 @@ struct Channel {
             && output >= masterOutput && output <= maxOutputTrack && chokeGroup <= maxChokeGroup
             && instrumentPreset >= -1 && instrumentPreset < alien::presetCount && !(plugin && instrumentPreset >= 0)
             && granular.valid() && !(granular.on && isInstrument())
-            && resynthesis.valid() && !(resynthesis.on && (isInstrument() || granular.on)) && drum.valid() && strings.valid();
+            && shape.valid() && resynthesis.valid() && !(resynthesis.on && (isInstrument() || granular.on)) && drum.valid() && strings.valid();
     }
 };
 
@@ -486,6 +513,47 @@ struct Project {
         patternNames[static_cast<std::size_t>(slot)] = freshPatternName();
         clips[static_cast<std::size_t>(slot)] = 0;   // a copy is a new, independent pattern
         selectedPattern = slot;
+        return true;
+    }
+    // PARITY-28 "Split by channel": the channels that play something in pattern `index` (a step on, or a piano-roll
+    // row with notes), in rack order.
+    std::vector<int> playingChannels(int index) const {
+        std::vector<int> rows;
+        if (!validPattern(index)) return rows;
+        const auto& p = pattern(index);
+        for (int c = 0; c < channelCount; ++c) {
+            const auto row = static_cast<std::size_t>(c);
+            const bool plays = p.notes[row] ? !p.notes[row]->notes.empty()
+                                            : std::any_of(p.steps[row].begin(), p.steps[row].end(), [](const Step& s) { return s.on; });
+            if (plays) rows.push_back(c);
+        }
+        return rows;
+    }
+    // Adds one pattern for each channel that plays in pattern `index`: a copy of it in which every other channel is
+    // silent (steps, notes, row length and rate cleared), named "<pattern> - <channel>". The pattern itself is
+    // kept, and the selection stays where it was. Refuses (changing nothing) when fewer than two channels play, or
+    // the new patterns do not fit.
+    bool splitPatternByChannel(int index) {
+        const auto rows = playingChannels(index);
+        if (rows.size() < 2 || patternCount + static_cast<int>(rows.size()) > maxPatterns) return false;
+        const auto base = patternNames[static_cast<std::size_t>(index)];
+        const auto source = patterns[static_cast<std::size_t>(index)];
+        for (const int keep : rows) {
+            const int slot = patternCount++;
+            auto copy = std::make_shared<Pattern>(*source);
+            for (int c = 0; c < maxChannels; ++c) {
+                if (c == keep) continue;
+                const auto row = static_cast<std::size_t>(c);
+                copy->notes[row].reset(); copy->noteRevisions[row] = 0; copy->rowLengths[row] = 0; copy->rowRates[row] = 0;
+                for (auto& s : copy->steps[row]) s = Step{};
+            }
+            patterns[static_cast<std::size_t>(slot)] = std::move(copy);
+            auto name = clean(base + " - " + info[static_cast<std::size_t>(keep)].name);
+            for (int n = 2; std::find(patternNames.begin(), patternNames.begin() + slot, name) != patternNames.begin() + slot; ++n)
+                name = clean(base + " - " + info[static_cast<std::size_t>(keep)].name) + " " + std::to_string(n);
+            patternNames[static_cast<std::size_t>(slot)] = std::move(name);
+            clips[static_cast<std::size_t>(slot)] = 0;   // each is a new, independent pattern
+        }
         return true;
     }
     bool deletePattern(int index) {
