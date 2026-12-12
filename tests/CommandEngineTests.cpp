@@ -863,6 +863,7 @@ int main() {
     rackGranularCommandChecks();
     rackSampleShapeCommandChecks();
     rackSplitByChannelChecks();
+    rackSplitPlaceChecks();
     rackDrumCommandChecks();
     rackStringCommandChecks();
     rackResynthesisCommandChecks();
