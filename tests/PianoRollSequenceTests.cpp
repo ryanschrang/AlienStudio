@@ -746,7 +746,44 @@ static void controllerPointTests() {
         "erasing requires only a matching tick and controller");
 }
 
+static void performanceNoteTests() {
+    PianoRollPattern pattern;
+    pattern.setLoopSteps(4);
+    const auto glide = pattern.add(72, 0, 0.5);
+    const auto first = pattern.add(60, 0, 1);
+    const auto second = pattern.add(60, 0, 2);
+    pattern.find(glide)->performance = {1, 0, true};
+    pattern.find(first)->performance = {1, 12, false};
+    pattern.find(second)->performance = {2, 0, false};
+    require(pattern.valid(), "valid colour groups and slide notes");
+    struct Capture {
+        std::array<int, 8> events{};
+        std::size_t count{};
+        int slideSamples{};
+        void operator()(int, float, bool) noexcept {}
+        void group(const alien::PianoRollNote& note, float velocity, bool on) noexcept {
+            events[count++] = on ? note.performance.channel : -note.performance.channel;
+            require(!on || velocity > 0.0f, "velocity deviation keeps a sounding note above zero");
+        }
+        void slide(const alien::PianoRollNote&, float, int samples) noexcept { events[count++] = 72; slideSamples = samples; }
+    } capture;
+    PianoRollScheduler scheduler;
+    scheduler.setTiming(800, 120);
+    require(scheduler.startAt(pattern, 0, 0, capture), "a performance pattern launches");
+    for (int sample = 0; sample <= 200; ++sample) scheduler.nextSample(capture);
+    require(capture.count == 5 && capture.events[0] == 1 && capture.events[1] == 2 && capture.events[2] == 72
+        && capture.events[3] == -1 && capture.events[4] == -2 && capture.slideSamples == 50,
+        "group gates release independently and a slide follows note-ons without adding a gate");
+    const auto* note = pattern.find(first);
+    for (std::uint32_t pass = 0; pass < 64; ++pass) {
+        const auto velocity = note->playbackVelocity(pass);
+        require(velocity == note->playbackVelocity(pass)
+            && std::abs(velocity - note->velocity) <= 12.001f / 127.0f, "velocity deviation is repeatable and bounded");
+    }
+}
+
 int main() {
+    performanceNoteTests();
     controllerPointTests();
     modelTests();
     expressionTests();

@@ -710,10 +710,11 @@ static void melodicPersistence() {
     alien::SessionProjectData data;
     alien::PianoRollPattern notes; notes.loopSteps = 16;
     notes.add(0, 0.25, 12.5, 0.6f, 0.25f); notes.add(127, 0.25, 4.75);
+    notes.notes.front().performance = {11, 23, true};
     data.channelRack.setChannelNotes(0, 0, notes);
     alien::SessionProjectData loaded; juce::String error;
     require(alien::parseSessionProject(alien::serializeSessionProject(data), loaded, error), "melodic project parses");
-    require(loaded.channelRack == data.channelRack, "note IDs, chords, timing, full pitch range and expression round-trip");
+    require(loaded.channelRack == data.channelRack, "note IDs, chords, timing, full pitch range and note performance round-trip");
     auto damaged = rackToVar(data.channelRack);
     auto* rows = damaged.getDynamicObject()->getProperty("patterns").getArray()->getReference(0).getDynamicObject()->getProperty("noteRows").getArray();
     auto* events = rows->getReference(0).getDynamicObject()->getProperty("notes").getArray();

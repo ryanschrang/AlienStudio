@@ -528,6 +528,19 @@ public:
         }
         chosen->envelope.start(patch, sampleRate);
     }
+    void slideTo(int note, int channel, float velocity, int samples) noexcept {
+        const double hz = tuning != nullptr ? tuning->frequency(note) : 440.0 * std::exp2((note - 69) / 12.0);
+        if (!(hz > 0.0) || samples < 1) return;
+        const double target = std::min(0.45, hz / sampleRate);
+        for (auto& v : voices) {
+            if (!v.active() || v.channel != channel || v.envelope.state() == Envelope::Stage::release) continue;
+            v.portamentoSamples = samples;
+            v.portamentoTarget = target;
+            v.portamentoMultiplier = std::pow(target / v.increment, 1.0 / samples);
+            v.portamentoVelocity = std::clamp(velocity, 0.0f, 1.0f);
+            v.portamentoVelocityStep = (v.portamentoVelocity - v.velocity) / samples;
+        }
+    }
     void noteOff(int note, int channel = 0) noexcept {
         for (auto& v : voices) if (v.note == note && v.channel == channel) v.envelope.stop();
     }
@@ -598,6 +611,15 @@ public:
                 static_cast<int>(pitchSemitones.size())-1));
             // T1-04 D25: with the wheel centred and no modulation the factor below is exactly 1, so the
             // voice keeps its own increment (already at most 0.45) without an exp2 and a sin per sample.
+            if (v.portamentoSamples > 0) {
+                if (--v.portamentoSamples == 0) {
+                    v.increment = v.portamentoTarget;
+                    v.velocity = v.portamentoVelocity;
+                } else {
+                    v.increment *= v.portamentoMultiplier;
+                    v.velocity += v.portamentoVelocityStep;
+                }
+            }
             double increment = v.increment;
             const bool voiceMpe = mpe || expressive(v.channel);   // MIDI-08 part 2: recorded expression always applies
             if (pitchSemitones[index] != 0.0 || modulation[index] != 0.0) {
@@ -852,6 +874,9 @@ private:
     struct Voice {
         int note{-1}, channel{}; std::uint64_t age{};
         double phase{}, increment{}, filtered{}, filterCoefficient{};
+        double portamentoTarget{}, portamentoMultiplier{1};
+        int portamentoSamples{};
+        float portamentoVelocity{}, portamentoVelocityStep{};
         double modulatorPhase{}, fmRatio{1.0}, fmDepth{}, fmFade{1.0};   // INST-04
         double wtPosition{}, wtTarget{}, wtGlide{};                        // INST-03
         // INST-05: one damped resonator per mode (floats keep the voice small), the strike's push, and the pitch the

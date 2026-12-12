@@ -71,6 +71,24 @@ struct NoteExpression {
     bool operator==(const NoteExpression&) const = default;
 };
 
+struct NotePerformance {
+    int channel{}; // 0: existing track route; 1..16: explicit MIDI channel / colour
+    int velocityDeviation{}; // +/- MIDI velocity units
+    bool portamento{};
+
+    bool valid() const noexcept {
+        return channel >= 0 && channel <= 16 && velocityDeviation >= 0 && velocityDeviation <= 127;
+    }
+    bool operator==(const NotePerformance&) const = default;
+};
+
+inline std::uint32_t noteRandom(std::uint32_t id, std::uint32_t cycle, std::uint32_t salt) noexcept {
+    std::uint32_t value = id ^ (cycle * 0x9e3779b9u + salt);
+    value ^= value >> 16; value *= 0x7feb352du;
+    value ^= value >> 15; value *= 0x846ca68bu;
+    return value ^ (value >> 16);
+}
+
 struct PianoRollNote {
     std::uint32_t id{};
     int pitch{60};
@@ -78,6 +96,14 @@ struct PianoRollNote {
     float velocity{0.8f};
     float probability{1.0f};
     NoteExpression expression{};   // MIDI-08 part 2
+    NotePerformance performance{};
+
+    float playbackVelocity(std::uint32_t cycle) const noexcept {
+        const int range = performance.velocityDeviation;
+        if (range == 0) return velocity;
+        const int offset = static_cast<int>(noteRandom(id, cycle, 0x2127599bu) % (2 * range + 1)) - range;
+        return std::clamp(velocity + offset / 127.0f, 1.0f / 127.0f, 1.0f);
+    }
 };
 
 // Message-thread model. One time unit is a sixteenth note, divided into 240
@@ -162,7 +188,7 @@ struct PianoRollPattern {
             || n.lengthSteps < minLength || n.lengthSteps > loopSteps
             || !std::isfinite(n.velocity) || n.velocity <= 0 || n.velocity > 1
             || !std::isfinite(n.probability) || n.probability < 0 || n.probability > 1
-            || !n.expression.valid()) return false;
+            || !n.expression.valid() || !n.performance.valid()) return false;
         const int start = toTicks(n.startStep), length = toTicks(n.lengthSteps);
         return std::abs(n.startStep * ticksPerStep - start) <= 1e-7
             && std::abs(n.lengthSteps * ticksPerStep - length) <= 1e-7
@@ -470,13 +496,6 @@ public:
         }
         const double position = samplePosition();
         dispatch(position, send);
-        if (reconcile) {
-            // Snapshot replacement seeks events at the actual fractional
-            // playhead. Only notes covering this sample start immediately.
-            for (std::size_t i = 0; i < pattern.count; ++i)
-                if (!active[i] && covers(pattern.notes[i], position) && shouldPlay(pattern.notes[i])) press(i, send);
-            reconcile = false;
-        }
         untilStep -= 1.0;
         return tick;
     }
@@ -528,9 +547,7 @@ private:
     bool shouldPlay(const PianoRollNote& note) const noexcept {
         if (note.probability >= 1.0f) return true;
         if (note.probability <= 0.0f) return false;
-        std::uint32_t value = note.id ^ (cycle * 0x9e3779b9u + 0x85ebca6bu);
-        value ^= value >> 16; value *= 0x7feb352du;
-        value ^= value >> 15; value *= 0x846ca68bu; value ^= value >> 16;
+        const auto value = noteRandom(note.id, cycle, 0x85ebca6bu);
         return static_cast<double>(value) / 4294967296.0 < note.probability;
     }
     double samplePosition() const noexcept {
@@ -562,23 +579,33 @@ private:
     void press(std::size_t index, Send&& send) noexcept {
         const auto& n = pattern.notes[index];
         active[index] = true;
+        const auto velocity = n.playbackVelocity(cycle);
+        if (n.performance.portamento) {
+            if constexpr (requires { send.slide(n, velocity, 1); }) {
+                const double remaining = n.startStep + n.lengthSteps - std::max(n.startStep, samplePosition());
+                const double samples = std::clamp(remaining * intervalSamples, 1.0, 2147483647.0);
+                send.slide(n, velocity, static_cast<int>(std::llround(samples)));
+            }
+            return;
+        }
         if constexpr (sendsExpression<Send>) {
-            if (n.expression.present) {
+            if (n.expression.present && n.performance.channel == 0) {
                 for (int voice = 0; voice < expressionVoices; ++voice) {
                     auto& owner = voiceNote[static_cast<std::size_t>(voice)];
                     if (owner >= 0) continue;
                     owner = static_cast<int>(index); ++voicesInUse;
-                    send(n.pitch, n.velocity, true, voice, n.expression.at(0.0));
+                    send(n.pitch, velocity, true, voice, n.expression.at(0.0));
                     return;
                 }
             }
         }
-        if (held[static_cast<std::size_t>(n.pitch)]++ == 0) send(n.pitch, n.velocity, true);
+        if (held[heldIndex<Send>(n)]++ == 0) sendPlain(send, n, velocity, true);
     }
     template<class Send>
     void release(std::size_t index, Send&& send) noexcept {
         const auto& n = pattern.notes[index];
         active[index] = false;
+        if (n.performance.portamento) return;
         if constexpr (sendsExpression<Send>) {
             for (int voice = 0; voice < expressionVoices; ++voice) {
                 auto& owner = voiceNote[static_cast<std::size_t>(voice)];
@@ -588,7 +615,20 @@ private:
                 return;
             }
         }
-        if (--held[static_cast<std::size_t>(n.pitch)] == 0) send(n.pitch, 0.0f, false);
+        if (--held[heldIndex<Send>(n)] == 0) sendPlain(send, n, 0.0f, false);
+    }
+    template<class Send>
+    static std::size_t heldIndex(const PianoRollNote& note) noexcept {
+        int channel = 0;
+        if constexpr (requires (Send& send) { send.group(note, 0.0f, false); }) channel = note.performance.channel;
+        return static_cast<std::size_t>(channel * 128 + note.pitch);
+    }
+    template<class Send>
+    static void sendPlain(Send& send, const PianoRollNote& note, float velocity, bool on) noexcept {
+        if constexpr (requires { send.group(note, velocity, on); }) {
+            if (note.performance.channel != 0) { send.group(note, velocity, on); return; }
+        }
+        send(note.pitch, velocity, on);
     }
     void clearVoices() noexcept { voiceNote.fill(-1); voicesInUse = 0; }
     template<class Send>
@@ -600,10 +640,21 @@ private:
         // to the same sample. Never start a note whose end is already due.
         for (std::size_t i = nextEvent; i < end; ++i)
             if (!events[i].on && active[events[i].note]) release(events[i].note, send);
-        for (std::size_t i = nextEvent; i < end; ++i)
-            if (events[i].on && !active[events[i].note] && covers(pattern.notes[events[i].note], position)
-                && shouldPlay(pattern.notes[events[i].note]))
-                press(events[i].note, send);
+        const auto start = [&](std::size_t index, bool slide) {
+            const auto& note = pattern.notes[index];
+            if (note.performance.portamento == slide && !active[index] && covers(note, position) && shouldPlay(note))
+                press(index, send);
+        };
+        // Note-ons precede slide targets within the same rendered sample.
+        if (reconcile) {
+            for (bool slide : {false, true})
+                for (std::size_t i = 0; i < pattern.count; ++i) start(i, slide);
+            reconcile = false;
+        } else {
+            for (bool slide : {false, true})
+                for (std::size_t i = nextEvent; i < end; ++i)
+                    if (events[i].on) start(events[i].note, slide);
+        }
         nextEvent = end;
     }
     void rebuildEvents() noexcept {
@@ -640,7 +691,8 @@ private:
                 for (std::size_t j = 0; j < replacement.notes.size(); ++j) {
                     const auto& n = replacement.notes[j];
                     if (n.id == old.id && n.pitch == old.pitch && n.startStep == old.startStep
-                        && n.lengthSteps == old.lengthSteps && covers(n, samplePosition())) {
+                        && n.lengthSteps == old.lengthSteps && n.performance == old.performance
+                        && covers(n, samplePosition())) {
                         retained[j] = true; keep = true;
                         for (auto& owner : voiceNote) if (owner == static_cast<int>(i)) moved[static_cast<std::size_t>(&owner - voiceNote.data())] = static_cast<int>(j);
                         break;
@@ -663,7 +715,7 @@ private:
     Loaded pattern;
     Loaded pendingPattern;
     std::array<bool, PianoRollPattern::maxNotes> active{};
-    std::array<unsigned, 128> held{};
+    std::array<std::uint16_t, 17 * 128> held{};
     std::array<int, expressionVoices> voiceNote{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // MIDI-08 part 2
     int voicesInUse{};
     std::array<Event, PianoRollPattern::maxNotes * 2> events{};

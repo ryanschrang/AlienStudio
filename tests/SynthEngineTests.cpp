@@ -1051,6 +1051,31 @@ int main() {
     }
     synth.allSoundOff();
     require(allocations == before, "DSP allocated memory");
+    for (const int rate : {24000, 48000}) {
+        SynthEngine gliding, reference;
+        const Patch sine{Waveform::sine, 0, 0, 1, 0.001, 10000};
+        for (auto* engine : {&gliding, &reference}) { engine->prepare(rate); engine->setPatch(sine); }
+        gliding.noteOn(57, 1, -1);
+        reference.noteOn(69, 1, -1);
+        gliding.slideTo(69, -2, 1, rate / 20);
+        gliding.slideTo(69, -1, 1, rate / 20);
+        for (int sample = 0; sample < rate / 20; ++sample) gliding.nextSample();
+        auto crossings = [rate](SynthEngine& engine) {
+            int rising = 0;
+            float previous = engine.nextSample();
+            for (int i = 0; i < rate / 10; ++i) {
+                const auto sample = engine.nextSample();
+                if (previous <= 0 && sample > 0) ++rising;
+                previous = sample;
+            }
+            return rising;
+        };
+        require(std::abs(crossings(gliding) - crossings(reference)) <= 1,
+                "portamento reaches the target frequency after the sample-counted ramp");
+        gliding.noteOff(57, -1);
+        (void)energy(gliding, 256);
+        require(gliding.activeVoices() == 0, "slide retains the original key for note-off");
+    }
     {
         FactoryPresetPreview preview, reference;
         preview.prepare(48000); reference.prepare(48000);

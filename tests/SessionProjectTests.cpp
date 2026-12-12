@@ -941,8 +941,8 @@ static void midiFxFormatTests() {
             "format 78 restores a track's MIDI FX chain: its devices, order, on/off and numbers");
     require(restored.trackSettings[0].midiFx.empty() && restored.trackSettings[0].midiFx == ChainSettings{},
             "a track with no chain saves none");
-    require(json.contains("\"midiFx\"") && juce::JSON::parse(json).getProperty("version", 0) == juce::var(78),
-            "the chain is written, and the project is format 78");
+    require(json.contains("\"midiFx\"") && juce::JSON::parse(json).getProperty("version", 0) == juce::var(alien::sessionProjectFormatVersion),
+            "the chain is written in the current project format");
     // An older project has no chain, and a chain in a project from before the format is not read.
     auto older = juce::JSON::parse(json);
     older.getDynamicObject()->setProperty("version", 77);
@@ -1068,6 +1068,7 @@ int main() {
     midiNotes.loopSteps = 128;
     require(midiNotes.add(67, 7.25, 2.5, 0.63f, 0.42f) != 0,
         "test pattern contains a valid note");
+    midiNotes.notes.front().performance = {9, 18, true};
     midi.pattern = midiNotes;
     auto& audio = source.clips[3][1];
     alien::PianoRollPattern audioNotes;
@@ -1115,6 +1116,11 @@ int main() {
     alien::SessionProjectData restored;
     require(alien::parseSessionProject(json, restored, error), "serialized project parses");
     require(error.isEmpty() && restored.valid(), "loaded project passes model validation");
+    const alien::PianoRollPattern& restoredPerformance = restored.clips[1][2].pattern;
+    require(!restoredPerformance.notes.empty()
+        && restoredPerformance.notes.front().performance == alien::NotePerformance{9, 18, true},
+        "project format saves slide, MIDI colour channel and velocity deviation");
+
     const auto& restoredEdit = restored.timeline.regions.front();
     require(restoredEdit.audioOffset == 0.25 && restoredEdit.gain == 1.5 && restoredEdit.fadeIn == 120
         && restoredEdit.fadeOut == 240 && restoredEdit.loopSource && restoredEdit.reversed && restoredEdit.crossfade == 360,

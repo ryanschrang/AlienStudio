@@ -206,6 +206,8 @@ private:
         bool expressive{false};
         NoteExpression expression{};
         std::int64_t expressionAge{}, expressionLength{1};
+        int colourChannel{}, glideSamples{};
+        float glideGain{1}, glideTarget{1}, glideStep{};
         int midiChannel{1};          // MIDI-08 part 7: a plug-in note's MIDI channel, and the expression it last sent
         MidiExpression sent{};
         // MIDI-08 part 8: a sampled note's expression: its unbent rate, the level its pressure gives it, and the
@@ -259,9 +261,12 @@ private:
         std::uint64_t patternClip{};
         int instance{-1};
         std::uint64_t order{};
+        bool slide{};
     };
     static bool later(const Pending& a, const Pending& b) noexcept {
-        return a.due == b.due ? a.order > b.order : a.due > b.due;
+        if (a.due != b.due) return a.due > b.due;
+        if (a.slide != b.slide) return a.slide;
+        return a.order > b.order;
     }
 
     void triggerStep(const Snapshot& snap, const SampleTable& clips, const Pattern& pattern, int step, int patternIndex,
@@ -284,7 +289,7 @@ private:
         return std::max<std::int64_t>(1, std::llround(note.lengthSteps * stepSamples));
     }
     void play(const Snapshot& snap, const SampleTable& clips, int c, float velocity, float stepPan, int pitch, std::int64_t gate, int pattern = -1, std::uint64_t sequence = 0, int instance = -1,
-              const NoteExpression* expression = nullptr, std::int64_t length = 0) noexcept;
+              const NoteExpression* expression = nullptr, std::int64_t length = 0, NotePerformance performance = {}) noexcept;
 
     // A key-mapped sample (T2-01) plays the zone holding the note, pitched from the zone's root. A note on no zone is
     // silent. `semitones` comes back as the offset from that root.
@@ -293,7 +298,7 @@ private:
     // Null when a plugin note has no room in this block's list (see maxMidiNotes); nothing changes then.
     Voice* start(const Channel& channel, int index, const SessionAudioClip* clip, float velocity, float stepPan, int semitones,
                  bool preview = false, int instance = -1, int root = stepPitchBaseNote,
-                 const NoteExpression* expression = nullptr, std::int64_t length = 0) noexcept;
+                 const NoteExpression* expression = nullptr, std::int64_t length = 0, int colourChannel = 0) noexcept;
 
     // MIDI-08 part 8: how a sampled note (plain, sliced, zoned, granular or resynthesized) answers its expression.
     // Bend moves its pitch over 48 semitones either way; pressure its level from samplePressureFloor at none to full
