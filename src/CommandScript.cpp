@@ -163,7 +163,9 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetSongLength>(&command)) { object->setProperty("bars", c->bars); return result; }
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
-        if (r.isMacro()) {
+        if (r.isMidiFx()) {
+            object->setProperty("track", r.track); object->setProperty("device", r.fxDevice); object->setProperty("param", r.fxParam);
+        } else if (r.isMacro()) {
             object->setProperty("stage", detail::stageName(r.stage)); object->setProperty("rack", r.rack); object->setProperty("macro", r.macro);
         } else if (r.isPlugin()) {
             object->setProperty("instance", juce::String(static_cast<juce::uint64>(r.plugin.instance)));
@@ -509,8 +511,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         {"clips", "tick"}, {"clips"}, {"clips", "ticks", "lanes"},
         {"start", "end", "name", "colour"}, {"section", "start", "end", "name", "colour"}, {"section"}, {"start", "end", "root", "quality"}, {"chord", "start", "end", "root", "quality"}, {"chord"}, {"bars"}, {"take", "start", "end"}, {"take"},
         {"clip", "markers"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
-        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick", "value", "curve", "handles"},
-        {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "from", "tick", "value", "curve", "handles"}, {"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "tick"},
+        {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick", "value", "curve", "handles"},
+        {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "from", "tick", "value", "curve", "handles"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick"},
         {"row", "source", "start", "length"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{"channel", "bounds"}, juce::StringArray{"preset"}, juce::StringArray{"steps"}, juce::StringArray{"channel", "bounds", "firstKey"},
         juce::StringArray{"step", "on"}, juce::StringArray{"step", "pitch"}, juce::StringArray{"step", "velocity"},
         juce::StringArray{"track", "preset", "drumKit"}, juce::StringArray{},
@@ -540,7 +542,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"format", "bitDepth", "dither", "sampleRate", "normalize"},
         juce::StringArray{"track", "device", "deviceName", "channel"},
         juce::StringArray{"track", "clock", "programChange", "offsetMs"},
-        juce::StringArray{"track", "parameter", "instance", "parameterId", "stage", "rack", "macro", "mode"},
+        juce::StringArray{"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "mode"},
         juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId", "source", "options"}, juce::StringArray{"channel", "controller", "source"}, juce::StringArray{}
     };
     allowed[203] = juce::StringArray{"track", "source", "channel"};
@@ -617,6 +619,16 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     // string, as arguments() writes it) and "parameterId", or a rack macro's "stage", "rack" and "macro" (0 to 7).
     auto automationLane = [&] {
         automation_edit::LaneRef lane;
+        if (object != nullptr && (object->hasProperty("device") || object->hasProperty("param"))) {
+            if (ok && (object->hasProperty("stage") || object->hasProperty("macro") || object->hasProperty("instance") || object->hasProperty("parameter"))) {
+                error = commandName + " takes a MIDI effect's track, device and param, not a macro, plugin or mixer lane as well."; ok = false; return lane;
+            }
+            lane.track = integer("track"); lane.fxDevice = integer("device"); lane.fxParam = integer("param");
+            if (ok && (lane.fxDevice < 1 || lane.fxDevice > 65535 || lane.fxParam < 0 || lane.fxParam >= midifx::paramCount)) {
+                error = commandName + " needs \"device\" to be an effect id from 1 and \"param\" to be 0 to " + juce::String(midifx::paramCount - 1) + "."; ok = false;
+            }
+            return lane;
+        }
         if (object != nullptr && (object->hasProperty("stage") || object->hasProperty("rack") || object->hasProperty("macro"))) {
             if (ok && (object->hasProperty("track") || object->hasProperty("parameter") || object->hasProperty("instance") || object->hasProperty("parameterId"))) {
                 error = commandName + " takes a macro's stage, rack and macro, not a track or plugin lane as well."; ok = false; return lane;

@@ -4,3 +4,6 @@ checklist: Per-track MIDI FX chain (PARITY-09 slice 1, project format 78): each 
 
 ## Rack panel
 The Devices page has a "MIDI EFFECTS (CLIP PLAYBACK)" card (`MidiFxPanel`): pick a track, add up to eight effects, bypass, reorder (Up/Dn), remove, and set each effect's numbers. Every edit runs `SetTrackMidiFx`, so it is undoable and the panel follows the document. Verified only by `MidiFxPanelTests` (edits, reorder, per-track chains, undo); the look of the panel has not been checked by eye.
+
+## Automation
+A Song lane can now move any MIDI effect's number (0 to 1 across the parameter's range) while the Song plays. Each effect has an id in its chain (saved with the chain), so a lane keeps following its effect when the chain is reordered, and is dropped with it when the effect is removed (undo brings both back). Lanes are saved in the timeline as `midiFxAutomation` (format 78) and edited with the existing automation commands, using `track`, `device` (the effect's id) and `param`. A lane is read at the start of each audio block, like plugin lanes; it only changes numbers, so nothing sounding is cut, and the chain returns to the numbers the person set when the Song stops. Not done: lane picker and drawing in the Song view, recording lanes by moving the panel's sliders.

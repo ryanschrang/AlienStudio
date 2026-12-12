@@ -22,8 +22,12 @@ struct LaneRef {
     automation::ParameterTarget plugin;
     RackStage stage{RackStage::track};
     int rack{-1}, macro{-1};
+    // A MIDI FX device's parameter (PARITY-09) when `fxDevice` is not 0: parameter `fxParam` of the device that id
+    // names in track `track`'s chain. Its value is 0 to 1 across the parameter's range.
+    int fxDevice{0}, fxParam{-1};
     bool isPlugin() const noexcept { return plugin.instance != 0; }
     bool isMacro() const noexcept { return macro >= 0; }
+    bool isMidiFx() const noexcept { return fxDevice != 0; }
     bool operator==(const LaneRef&) const = default;
 };
 inline LaneRef macroLaneRef(RackStage stage, int rack, int macro) { LaneRef r; r.stage = stage; r.rack = rack; r.macro = macro; return r; }
@@ -71,6 +75,11 @@ inline const automation::ParameterLane* pluginLane(const timeline::Timeline& son
     for (const auto& lane : song.parameterLanes) if (lane.target == r.plugin) return &lane;
     return nullptr;
 }
+inline const automation::MidiFxLane* midiFxLane(const timeline::Timeline& song, const LaneRef& r) {
+    for (const auto& lane : song.midiFxLanes)
+        if (lane.track == r.track && lane.device == r.fxDevice && lane.param == r.fxParam) return &lane;
+    return nullptr;
+}
 inline const automation::MacroLane* macroLane(const ProjectDocument& d, const LaneRef& r) {
     const auto track = macroTrack(d, r);
     if (track == 0) return nullptr;
@@ -78,22 +87,26 @@ inline const automation::MacroLane* macroLane(const ProjectDocument& d, const La
     return nullptr;
 }
 inline bool laneExists(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMidiFx()) return midiFxLane(d.timeline, r) != nullptr;
     return r.isMacro() ? macroLane(d, r) != nullptr : r.isPlugin() ? pluginLane(d.timeline, r) != nullptr : trackLane(d.timeline, r) != nullptr;
 }
 // The points of the lane, or none when it does not exist yet.
 inline const std::vector<automation::Point>* pointsOf(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMidiFx()) { const auto* lane = midiFxLane(d.timeline, r); return lane != nullptr ? &lane->points : nullptr; }
     if (r.isMacro()) { const auto* lane = macroLane(d, r); return lane != nullptr ? &lane->points : nullptr; }
     if (r.isPlugin()) { const auto* lane = pluginLane(d.timeline, r); return lane != nullptr ? &lane->points : nullptr; }
     const auto* lane = trackLane(d.timeline, r); return lane != nullptr ? &lane->points : nullptr;
 }
 // Whether the lane plays (its read switch), or nullopt when it does not exist yet.
 inline std::optional<bool> laneEnabled(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMidiFx()) { const auto* lane = midiFxLane(d.timeline, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt; }
     if (r.isMacro()) { const auto* lane = macroLane(d, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt; }
     if (r.isPlugin()) { const auto* lane = pluginLane(d.timeline, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt; }
     const auto* lane = trackLane(d.timeline, r); return lane != nullptr ? std::optional<bool>(lane->enabled) : std::nullopt;
 }
 // The lane's write mode; a lane that does not exist yet reads.
 inline automation::WriteMode laneMode(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMidiFx()) { const auto* lane = midiFxLane(d.timeline, r); return lane != nullptr ? lane->mode : automation::WriteMode::read; }
     if (r.isMacro()) { const auto* lane = macroLane(d, r); return lane != nullptr ? lane->mode : automation::WriteMode::read; }
     if (r.isPlugin()) { const auto* lane = pluginLane(d.timeline, r); return lane != nullptr ? lane->mode : automation::WriteMode::read; }
     const auto* lane = trackLane(d.timeline, r); return lane != nullptr ? lane->mode : automation::WriteMode::read;
@@ -124,6 +137,17 @@ inline bool changesNothing(const ProjectDocument& d, const Edit& e) {
 }
 
 inline juce::String laneRefusal(const ProjectDocument& d, const LaneRef& r) {
+    if (r.isMidiFx()) {
+        if (r.isMacro() || r.isPlugin()) return "A lane is a MIDI effect's, a macro's or a plugin parameter's, not more than one.";
+        if (r.track < 0 || r.track >= d.trackCount()) return "There is no track " + juce::String(r.track) + ".";
+        const auto& chain = d.tracks[static_cast<std::size_t>(r.track)].settings.midiFx;
+        const int index = r.fxDevice > 0 && r.fxDevice <= 65535 ? chain.indexOfId(static_cast<std::uint16_t>(r.fxDevice)) : -1;
+        if (index < 0) return "Track " + juce::String(r.track + 1) + "'s MIDI effects have no effect with id " + juce::String(r.fxDevice) + ".";
+        const auto& kind = midifx::info(chain.devices[static_cast<std::size_t>(index)].kind);
+        if (r.fxParam < 0 || r.fxParam >= kind.params)
+            return juce::String(kind.title) + " has parameters 0 to " + juce::String(kind.params - 1) + ".";
+        return {};
+    }
     if (r.isMacro()) {
         if (r.isPlugin()) return "A lane is a macro's or a plugin parameter's, not both.";
         if (r.macro >= automation::macrosPerRack) return "Macros are numbered 0 to " + juce::String(automation::macrosPerRack - 1) + ".";
@@ -149,14 +173,17 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         if (!automation::validMode(e.mode)) return "An automation mode is read, write, latch or touch.";
         if (!exists && e.mode != automation::WriteMode::read && e.lane.isPlugin() && song.parameterLanes.size() >= timeline::Timeline::maxParameterLanes)
             return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxParameterLanes)) + " plugin automation lanes, the most it can hold.";
+        if (!exists && e.mode != automation::WriteMode::read && e.lane.isMidiFx() && song.midiFxLanes.size() >= timeline::Timeline::maxMidiFxLanes)
+            return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxMidiFxLanes)) + " MIDI effect automation lanes, the most it can hold.";
         if (!exists && e.mode != automation::WriteMode::read && e.lane.isMacro() && song.macroLanes.size() >= timeline::Timeline::maxMacroLanes)
             return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxMacroLanes)) + " macro automation lanes, the most it can hold.";
         return {};
     }
-    const bool normalized = e.lane.isPlugin() || e.lane.isMacro();
+    const bool normalized = e.lane.isPlugin() || e.lane.isMacro() || e.lane.isMidiFx();
     const auto valueRefusal = [&](float value) -> juce::String {
         if (normalized ? std::isfinite(value) && value >= 0.0f && value <= 1.0f : automation::validValue(e.lane.parameter, value)) return {};
         if (e.lane.isMacro()) return "A macro automation value must be from 0 to 1.";
+        if (e.lane.isMidiFx()) return "A MIDI effect automation value must be from 0 to 1.";
         if (e.lane.isPlugin()) return "A plugin automation value must be from 0 to 1.";
         return "A " + juce::String(parameterName(e.lane.parameter)) + " automation value must be from "
             + juce::String(automation::minimum(e.lane.parameter), 1) + " to " + juce::String(automation::maximum(e.lane.parameter), 1) + ".";
@@ -172,6 +199,8 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxParameterLanes)) + " plugin automation lanes, the most it can hold.";
         if (!exists && e.lane.isMacro() && song.macroLanes.size() >= timeline::Timeline::maxMacroLanes)
             return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxMacroLanes)) + " macro automation lanes, the most it can hold.";
+        if (!exists && e.lane.isMidiFx() && song.midiFxLanes.size() >= timeline::Timeline::maxMidiFxLanes)
+            return "The song already has " + juce::String(static_cast<int>(timeline::Timeline::maxMidiFxLanes)) + " MIDI effect automation lanes, the most it can hold.";
         return {};
     };
     if (e.kind == Kind::writeRange) {
@@ -229,6 +258,13 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
             break;
         }
     };
+    if (e.lane.isMidiFx()) {
+        for (auto& lane : song.midiFxLanes)
+            if (lane.track == e.lane.track && lane.device == e.lane.fxDevice && lane.param == e.lane.fxParam) { edit(lane); return {}; }
+        song.midiFxLanes.push_back({e.lane.track, static_cast<std::uint16_t>(e.lane.fxDevice), e.lane.fxParam, true, {}});
+        edit(song.midiFxLanes.back());
+        return {};
+    }
     if (e.lane.isMacro()) {
         const auto track = macroTrack(d, e.lane);
         for (auto& lane : song.macroLanes) if (lane.track == track && lane.macro == e.lane.macro) { edit(lane); return {}; }
@@ -275,5 +311,16 @@ inline std::vector<automation::MacroPlayback> macroPlayback(const ProjectDocumen
         result.push_back(std::move(playback));
     }
     return result;
+}
+// A track's chain changed: lanes of devices it no longer has go with them. Shared by the controller and the command
+// preview, so the preview predicts what the edit does.
+inline void pruneMidiFxLanes(ProjectDocument& d, int track) {
+    if (track < 0 || track >= d.trackCount()) return;
+    const auto& chain = d.tracks[static_cast<std::size_t>(track)].settings.midiFx;
+    std::erase_if(d.timeline.midiFxLanes, [&](const automation::MidiFxLane& lane) {
+        if (lane.track != track) return false;
+        const int index = chain.indexOfId(lane.device);
+        return index < 0 || lane.param >= midifx::info(chain.devices[static_cast<std::size_t>(index)].kind).params;
+    });
 }
 } // namespace alien::automation_edit

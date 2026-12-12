@@ -805,6 +805,9 @@ bool ProjectController::setTrackMidiFx(int track, const midifx::ChainSettings& c
     if (settings.midiFx == chain) return false;
     settings.midiFx = chain;
     engine.midiFxChains[static_cast<std::size_t>(track)].publish(chain);
+    const auto lanes = doc.timeline.midiFxLanes.size();
+    automation_edit::pruneMidiFxLanes(doc, track);   // lanes of an effect that is gone go with it
+    if (doc.timeline.midiFxLanes.size() != lanes) publishArrangement();
     return true;
 }
 

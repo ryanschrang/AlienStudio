@@ -90,6 +90,26 @@ struct MacroLane {
     bool put(Point point) { return normalized::put(points, point); }
     float valueAt(double tick, float manual) const noexcept { return normalized::valueAt(points, enabled, tick, manual); }
 };
+// A MIDI FX device's parameter over the Song (PARITY-09): the value 0 to 1 spans the parameter's range. The device is
+// named by the id its chain gave it, so the lane follows it when the chain is reordered; a lane whose device is
+// removed is dropped with it. `track` is the Session track's index, kept right when tracks are deleted or swapped.
+// midifx::paramCount (MidiFx.h), which SessionProject.cpp checks stays equal.
+inline constexpr int midiFxParamsPerDevice = 4;
+struct MidiFxLane {
+    int track{-1};
+    std::uint16_t device{};
+    int param{-1};
+    bool enabled{true};
+    std::vector<Point> points;
+    WriteMode mode{WriteMode::read};
+    bool operator==(const MidiFxLane&) const = default;
+    bool valid(int tracks, std::int64_t length) const noexcept {
+        return track >= 0 && track < tracks && device != 0 && param >= 0 && param < midiFxParamsPerDevice && validMode(mode)
+            && normalized::validPoints(points, length);
+    }
+    bool put(Point point) { return normalized::put(points, point); }
+    float valueAt(double tick, float manual) const noexcept { return normalized::valueAt(points, enabled, tick, manual); }
+};
 // What the audio thread plays for one macro lane: its points, and the parameters the macro moves with their ranges,
 // copied from the rack when the Song is published, so a changed mapping is published like a changed lane.
 struct MacroPlayback {

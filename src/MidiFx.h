@@ -84,6 +84,9 @@ inline bool kindFromId(const char* id, Kind& out) noexcept {
 
 // One device in a chain: what it is, whether it is on, and its numbers (parameters past the kind's own stay 0).
 struct Device {
+    // Names this device inside its chain for good: reordering or editing never changes it, and no two devices of one
+    // chain share one, so an automation lane keeps following its device. 0 until ChainSettings::add gives it one.
+    std::uint16_t id{};
     Kind kind{Kind::chord};
     bool enabled{true};
     std::array<float, paramCount> param{};
@@ -141,13 +144,28 @@ struct ChainSettings {
         for (int i = 0; i < maxDevices; ++i) {
             const auto& d = devices[static_cast<std::size_t>(i)];
             if (i < count ? !d.valid() : !(d == Device{})) return false;   // slots past the count hold nothing
+            if (i < count && (d.id == 0 || indexOfId(d.id) != i)) return false;   // every device has its own id
         }
         return true;
     }
+    // Adds a device at the end; it takes the lowest id no device here has (never 0), whatever id it came with.
     bool add(const Device& device) noexcept {
         if (count >= maxDevices || !device.valid()) return false;
-        devices[count++] = device;
+        devices[count] = device;
+        devices[count].id = freeId();
+        ++count;
         return true;
+    }
+    std::uint16_t freeId() const noexcept {
+        for (std::uint16_t candidate = 1;; ++candidate) {
+            bool used = false;
+            for (int i = 0; i < count && !used; ++i) used = devices[static_cast<std::size_t>(i)].id == candidate;
+            if (!used) return candidate;
+        }
+    }
+    int indexOfId(std::uint16_t id) const noexcept {
+        for (int i = 0; i < count; ++i) if (devices[static_cast<std::size_t>(i)].id == id) return i;
+        return -1;
     }
     bool remove(int index) noexcept {
         if (index < 0 || index >= count) return false;
@@ -195,6 +213,17 @@ private:
     unsigned front{}, back{2};
 };
 
+// What a lane's 0..1 value means for one parameter: the nearest allowed number across its range.
+inline float paramFromNormalized(const ParamInfo& p, float normalized) noexcept {
+    const float v = std::isfinite(normalized) ? std::clamp(normalized, 0.0f, 1.0f) : 0.0f;
+    float out = p.min + v * (p.max - p.min);
+    if (p.whole) out = std::round(out);
+    return std::clamp(out, p.min, p.max);
+}
+inline float paramToNormalized(const ParamInfo& p, float value) noexcept {
+    return p.max > p.min ? std::clamp((value - p.min) / (p.max - p.min), 0.0f, 1.0f) : 0.0f;
+}
+
 // The notes of a chord type (semitones above the played note, lowest first) after `inversion` lowest notes are raised
 // an octave. Returns how many.
 inline int chordIntervals(int type, int inversion, std::array<int, 4>& out) noexcept {
@@ -212,6 +241,16 @@ inline int chordIntervals(int type, int inversion, std::array<int, 4>& out) noex
 
 class Chain {
 public:
+    // The chain as the person set it, which lane values are laid over each block (audio thread).
+    const ChainSettings& base() const noexcept { return baseSettings; }
+    template <class Emit>
+    void adopt(const ChainSettings& settings, Emit&& emit) noexcept {
+        baseSettings = settings;
+        automated = false;
+        configure(settings, emit);
+    }
+    // True while lane values (not the base numbers) are what the chain runs.
+    bool automated{};
     // True when at least one device is running; notes then go through note(), otherwise they go straight on.
     bool active() const noexcept { return stageCount > 0; }
     int stages() const noexcept { return stageCount; }
@@ -425,6 +464,7 @@ private:
         if (mine->fired) mine->used = false;
     }
 
+    ChainSettings baseSettings{};
     std::array<Stage, maxDevices> stage{};
     int stageCount{};
     std::array<std::uint8_t, 128> soundingCount{};

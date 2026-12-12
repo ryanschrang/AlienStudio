@@ -177,7 +177,9 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     }
     if (const auto edit = automationEdit(command)) {
         const auto& r = edit->lane;
-        const auto lane = r.isMacro()
+        const auto lane = r.isMidiFx()
+            ? "the automation of MIDI effect " + juce::String(r.fxDevice) + " parameter " + juce::String(r.fxParam + 1) + " of " + detail::trackTitle(d, r.track)
+            : r.isMacro()
             ? "the automation of macro " + juce::String(r.macro + 1) + " of " + detail::rackTitle(d, r.stage, r.rack)
             : r.isPlugin()
             ? "the automation of plugin " + juce::String(static_cast<juce::uint64>(r.plugin.instance)) + "'s parameter \"" + juce::String::fromUTF8(r.plugin.parameterId.c_str()) + "\""
@@ -592,7 +594,11 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
         target.sendClock = c->clock; target.sendProgramChange = c->programChange; target.offsetMs = c->offsetMs;
         return {};
     }
-    if (const auto* c = std::get_if<SetTrackMidiFx>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.midiFx = c->chain; return {}; }
+    if (const auto* c = std::get_if<SetTrackMidiFx>(&command)) {
+        d.tracks[static_cast<std::size_t>(c->track)].settings.midiFx = c->chain;
+        automation_edit::pruneMidiFxLanes(d, c->track);
+        return {};
+    }
     if (const auto* c = std::get_if<SetTrackMidiInput>(&command)) {
         auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
         settings.midiInputSource = c->source; settings.midiInputChannel = c->channel; return {};
