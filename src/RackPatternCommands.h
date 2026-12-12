@@ -11,7 +11,7 @@
 // command Preview share them, so what Preview predicts is what the live edit does. Each edit names
 // its pattern, so it does not depend on which pattern happens to be shown when it runs.
 namespace alien::rack_pattern {
-enum class Kind { setStep, setStepValue, fill, rotate, reverse, repeat, clearSteps, paste, notes, groove, length, swing, clone, clear, rename, remove, rowLength, rowRate };
+enum class Kind { setStep, setStepValue, fill, rotate, reverse, repeat, clearSteps, paste, notes, groove, length, swing, clone, clear, rename, remove, rowLength, rowRate, split };
 struct Edit {
     Kind kind{Kind::clear};
     int pattern{-1}, channel{-1}, step{-1};
@@ -54,6 +54,7 @@ inline bool editRack(rack::Project& p, const Edit& e) {
     case Kind::length: return p.setPatternLength(e.pattern, e.value);
     case Kind::swing: return p.setSwing(static_cast<float>(e.amount));
     case Kind::clone: return p.addPattern(e.pattern);
+    case Kind::split: return p.splitPatternByChannel(e.pattern);
     case Kind::clear: return p.clearPattern(e.pattern);
     case Kind::rename: return p.renamePattern(e.pattern, e.text.toStdString());
     case Kind::remove: return p.deletePattern(e.pattern);
@@ -109,6 +110,12 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     case Kind::clone:
         if (p.patternCount >= rack::maxPatterns) return "The Channel Rack holds " + juce::String(rack::maxPatterns) + " patterns.";
         break;
+    case Kind::split: {
+        const auto playing = static_cast<int>(p.playingChannels(e.pattern).size());
+        if (playing < 2) return playing == 0 ? "This pattern is empty: there is nothing to split." : "Only one channel plays in this pattern: there is nothing to split.";
+        if (p.patternCount + playing > rack::maxPatterns) return "Splitting makes " + juce::String(playing) + " patterns, and the Channel Rack holds " + juce::String(rack::maxPatterns) + ".";
+        break;
+    }
     case Kind::rename:
         if (e.text.trim().isEmpty()) return "A pattern name cannot be blank.";
         break;

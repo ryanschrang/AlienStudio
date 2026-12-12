@@ -214,6 +214,15 @@ private:
         // low-pass its slide closes (coefficient 1: open; the filter's state follows the sound while open).
         double baseRate{};
         float pressureGain{1.0f}, slideCoefficient{1.0f}, slideL{}, slideR{};
+        // PARITY-28: a plain sample note's shaping. `shaped` is false for the default shape, which costs nothing.
+        // Reverse reads the sample from its end back to `playFrames` frames in; the volume envelope is a level moved
+        // by stage (0 attack, 1 hold, 2 decay, 3 sustain, 4 release); the filter is one pole per side.
+        bool shaped{false}, reversed{false}, shapeEnvelope{false};
+        double playFrames{};
+        int envStage{}, envHoldLeft{};
+        float envLevel{1.0f}, envAttackStep{}, envDecayStep{}, envSustain{1.0f}, envReleaseCoefficient{0.99f};
+        std::uint8_t filterKind{};
+        float filterCoefficient{1.0f}, filterL{}, filterR{};
         // Granular playback (T2-01): grains in flight, read from around `grainCentre` (source frames).
         struct Grain { double position{}; int age{}, length{}; bool on{}; };
         static constexpr int maxGrains = 12;

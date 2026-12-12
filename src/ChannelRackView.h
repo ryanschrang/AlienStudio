@@ -314,7 +314,7 @@ public:
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
                   synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
-                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, stringBase = 45000, starterBase = 50000 };
+                  cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, stringBase = 45000, shapeBase = 46000, starterBase = 50000 };
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
     static constexpr int cmdResynth = resynthBase, cmdClearResynth = resynthBase + 1,
                          cmdMeasureAtGrain = resynthBase + 2, cmdMeasureCustom = resynthBase + 3, resynthMeasure = resynthBase + 100;
@@ -328,6 +328,20 @@ public:
     static constexpr std::array<float, 7> granularLengths{rack::Granular::minGrainMs, 20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 500.0f};
     static constexpr std::array<float, 7> granularDensities{rack::Granular::minDensity, 5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 100.0f};
     static constexpr std::array<float, 7> granularSprays{0.0f, 0.02f, 0.05f, 0.1f, 0.25f, 0.5f, 1.0f};
+
+    // Sample shape (PARITY-28): toggles and the filter kind, then one block of ids per setting, each choosing an entry of its list.
+    static constexpr int cmdShapeReverse = shapeBase, cmdShapeEnvelope = shapeBase + 1, cmdShapeReset = shapeBase + 2,
+                         cmdShapeFilterOff = shapeBase + 3, cmdShapeFilterLow = shapeBase + 4, cmdShapeFilterHigh = shapeBase + 5,
+                         shapeStart = shapeBase + 100, shapeFine = shapeBase + 200, shapeAttack = shapeBase + 300, shapeHold = shapeBase + 400,
+                         shapeDecay = shapeBase + 500, shapeSustain = shapeBase + 600, shapeRelease = shapeBase + 700, shapeCutoff = shapeBase + 800;
+    static constexpr std::array<float, 6> shapeStarts{0.0f, 0.05f, 0.1f, 0.25f, 0.5f, 0.75f};
+    static constexpr std::array<float, 9> shapeFines{-100.0f, -50.0f, -25.0f, -10.0f, 0.0f, 10.0f, 25.0f, 50.0f, 100.0f};
+    static constexpr std::array<float, 7> shapeAttacks{0.0f, 1.0f, 5.0f, 20.0f, 100.0f, 500.0f, 2000.0f};
+    static constexpr std::array<float, 6> shapeHolds{0.0f, 10.0f, 50.0f, 200.0f, 1000.0f, 3000.0f};
+    static constexpr std::array<float, 7> shapeDecays{5.0f, 20.0f, 100.0f, 200.0f, 500.0f, 2000.0f, 5000.0f};
+    static constexpr std::array<float, 6> shapeSustains{0.0f, 0.25f, 0.5f, 0.75f, 0.9f, 1.0f};
+    static constexpr std::array<float, 7> shapeReleases{5.0f, 15.0f, 30.0f, 100.0f, 300.0f, 1000.0f, 3000.0f};
+    static constexpr std::array<float, 8> shapeCutoffs{100.0f, 250.0f, 500.0f, 1000.0f, 2500.0f, 5000.0f, 10000.0f, 20000.0f};
 
     // Drum settings (INST-06): Reset, then one block of ids per setting, each choosing an entry of its list.
     static constexpr int cmdResetDrum = drumBase, drumTune = drumBase + 100, drumDecay = drumBase + 200, drumPunch = drumBase + 300,
@@ -472,6 +486,40 @@ public:
                             "Measure at grain position (" + juce::String(g.position * 100.0f, 1) + "%)", canGrain);
             resynth.addItem(cmdClearResynth, "Clear measurement", canGrain && rs.measured());
             menu.addSubMenu("Resynthesis", resynth, canGrain, nullptr, rs.on);
+        }
+        // Sample shape (PARITY-28): where the sample starts, reverse, fine tune, an AHDSR volume envelope and a filter.
+        {
+            const auto& sh = channel.shape;
+            const bool canShape = info.isFile() && !channel.isInstrument() && !channel.granular.on && !channel.resynthesis.on;
+            juce::PopupMenu shape, start, fine, envelope, attack, hold, decay, sustain, release, filter, cutoff;
+            const auto ms = [](float x) { return x >= 1000.0f ? juce::String(x / 1000.0f, x == std::round(x / 1000.0f) * 1000.0f ? 0 : 1) + " s" : juce::String(x, 0) + " ms"; };
+            const auto percent = [](float x) { return juce::String(juce::roundToInt(x * 100.0f)) + "%"; };
+            for (std::size_t i = 0; i < shapeStarts.size(); ++i) start.addItem(shapeStart + static_cast<int>(i), shapeStarts[i] == 0.0f ? juce::String("0% (whole sample)") : percent(shapeStarts[i]) + " in", canShape, sh.start == shapeStarts[i]);
+            for (std::size_t i = 0; i < shapeFines.size(); ++i)
+                fine.addItem(shapeFine + static_cast<int>(i), shapeFines[i] == 0.0f ? juce::String("0 (in tune)") : (shapeFines[i] > 0 ? "+" : "") + juce::String(shapeFines[i], 0) + " cents", canShape, sh.fineCents == shapeFines[i]);
+            for (std::size_t i = 0; i < shapeAttacks.size(); ++i) attack.addItem(shapeAttack + static_cast<int>(i), ms(shapeAttacks[i]), canShape, sh.attackMs == shapeAttacks[i]);
+            for (std::size_t i = 0; i < shapeHolds.size(); ++i) hold.addItem(shapeHold + static_cast<int>(i), ms(shapeHolds[i]), canShape, sh.holdMs == shapeHolds[i]);
+            for (std::size_t i = 0; i < shapeDecays.size(); ++i) decay.addItem(shapeDecay + static_cast<int>(i), ms(shapeDecays[i]), canShape, sh.decayMs == shapeDecays[i]);
+            for (std::size_t i = 0; i < shapeSustains.size(); ++i) sustain.addItem(shapeSustain + static_cast<int>(i), percent(shapeSustains[i]), canShape, sh.sustain == shapeSustains[i]);
+            for (std::size_t i = 0; i < shapeReleases.size(); ++i) release.addItem(shapeRelease + static_cast<int>(i), ms(shapeReleases[i]), canShape, sh.releaseMs == shapeReleases[i]);
+            for (std::size_t i = 0; i < shapeCutoffs.size(); ++i)
+                cutoff.addItem(shapeCutoff + static_cast<int>(i), shapeCutoffs[i] >= 1000.0f ? juce::String(shapeCutoffs[i] / 1000.0f, shapeCutoffs[i] == std::round(shapeCutoffs[i] / 1000.0f) * 1000.0f ? 0 : 1) + " kHz" : juce::String(shapeCutoffs[i], 0) + " Hz", canShape, sh.cutoff == shapeCutoffs[i]);
+            envelope.addItem(cmdShapeEnvelope, "Use the envelope", canShape, sh.envelope);
+            envelope.addSubMenu("Attack", attack, canShape); envelope.addSubMenu("Hold", hold, canShape); envelope.addSubMenu("Decay", decay, canShape);
+            envelope.addSubMenu("Sustain", sustain, canShape); envelope.addSubMenu("Release", release, canShape);
+            filter.addItem(cmdShapeFilterOff, "Off", canShape, sh.filter == rack::SampleShape::filterOff);
+            filter.addItem(cmdShapeFilterLow, "Low-pass", canShape, sh.filter == rack::SampleShape::filterLowPass);
+            filter.addItem(cmdShapeFilterHigh, "High-pass", canShape, sh.filter == rack::SampleShape::filterHighPass);
+            filter.addSeparator();
+            filter.addSubMenu("Cutoff", cutoff, canShape);
+            shape.addItem(cmdShapeReverse, "Reverse", canShape, sh.reverse);
+            shape.addSubMenu("Sample start", start, canShape);
+            shape.addSubMenu("Fine tune", fine, canShape);
+            shape.addSubMenu("Volume envelope", envelope, canShape, nullptr, sh.envelope);
+            shape.addSubMenu("Filter", filter, canShape, nullptr, sh.filter != rack::SampleShape::filterOff);
+            shape.addSeparator();
+            shape.addItem(cmdShapeReset, "Reset sample shape", canShape && !sh.isDefault());
+            menu.addSubMenu("Sample shape", shape, canShape, nullptr, !sh.isDefault());
         }
         // Drum settings (INST-06): a drum-synth channel's tune, decay, punch, noise and tone, relative to its preset.
         {
@@ -703,6 +751,36 @@ public:
             runForRows(rows, steps == 0 ? "Row follows the pattern" : "Set row length", [steps, pattern = project().selectedPattern](int r) -> command::Command {
                 return command::SetRackRowLength{pattern, r, steps}; });
             changed(); return;
+        }
+        if (id >= shapeBase && id < shapeBase + 900) {   // PARITY-28
+            const auto& channel = project().channels[static_cast<std::size_t>(row)];
+            if (!project().info[static_cast<std::size_t>(row)].isFile() || channel.isInstrument()) return;
+            auto sh = channel.shape;
+            if (id == cmdShapeReset) sh = rack::SampleShape{};
+            if (id == cmdShapeReverse) sh.reverse = !sh.reverse;
+            if (id == cmdShapeEnvelope) sh.envelope = !sh.envelope;
+            if (id == cmdShapeFilterOff) sh.filter = rack::SampleShape::filterOff;
+            if (id == cmdShapeFilterLow) sh.filter = rack::SampleShape::filterLowPass;
+            if (id == cmdShapeFilterHigh) sh.filter = rack::SampleShape::filterHighPass;
+            const auto pick = [&](int base, const auto& list, float& field, bool turnsEnvelopeOn = false) {
+                const auto i = static_cast<std::size_t>(id - base);
+                if (id >= base && i < list.size()) { field = list[i]; if (turnsEnvelopeOn) sh.envelope = true; }
+            };
+            pick(shapeStart, shapeStarts, sh.start);
+            pick(shapeFine, shapeFines, sh.fineCents);
+            pick(shapeAttack, shapeAttacks, sh.attackMs, true);
+            pick(shapeHold, shapeHolds, sh.holdMs, true);
+            pick(shapeDecay, shapeDecays, sh.decayMs, true);
+            pick(shapeSustain, shapeSustains, sh.sustain, true);
+            pick(shapeRelease, shapeReleases, sh.releaseMs, true);
+            if (id >= shapeCutoff && id < shapeCutoff + static_cast<int>(shapeCutoffs.size())) {
+                sh.cutoff = shapeCutoffs[static_cast<std::size_t>(id - shapeCutoff)];
+                if (sh.filter == rack::SampleShape::filterOff) sh.filter = rack::SampleShape::filterLowPass;
+            }
+            if (runCommands({command::SetRackChannelSampleShape{row, sh.start, sh.reverse, sh.fineCents, sh.envelope, sh.attackMs, sh.holdMs, sh.decayMs,
+                                                                 sh.sustain, sh.releaseMs, static_cast<int>(sh.filter), sh.cutoff}},
+                            id == cmdShapeReset ? "Reset sample shape" : "Change sample shape")) changed();
+            return;
         }
         if (id >= drumBase && id < drumBase + 600) {   // INST-06
             const auto& channel = project().channels[static_cast<std::size_t>(row)];
@@ -1864,6 +1942,8 @@ public:
         juce::PopupMenu menu;
         menu.addItem(newPattern, "New pattern", controller.canEditMidiClips() && command::refusal(controller.document(), command::CreateRackPattern{}).isEmpty());
         menu.addItem(clonePattern, "Clone pattern");
+        menu.addItem(splitPattern, "Split by channel",
+                     controller.canEditMidiClips() && command::refusal(controller.document(), command::SplitRackPatternByChannel{controller.channelRack().selectedPattern}).isEmpty());
         menu.addItem(renamePattern, "Rename pattern...");
         menu.addSeparator();
         menu.addItem(importGroovePattern, "Import drum groove...");
@@ -1935,7 +2015,7 @@ public:
 
     // Pattern commands, shared by the buttons, the menu and the tests.
     enum PatternCommand { newPattern = 1, clonePattern, renamePattern, clearPattern, deletePattern, importGroovePattern,
-                          exportMidiPattern, starterGrooveBase = 1000 };
+                          exportMidiPattern, splitPattern, starterGrooveBase = 1000 };
     void patternCommand(int id) {
         const int current = controller.channelRack().selectedPattern;
         const auto run = [this](const command::Command& edit) {
@@ -1943,6 +2023,7 @@ public:
         };
         if (id == newPattern) command::CommandEngine(controller).execute(command::CreateRackPattern{});
         else if (id == clonePattern) run(command::CloneRackPattern{current});
+        else if (id == splitPattern) run(command::SplitRackPatternByChannel{current});
         else if (id == clearPattern) run(command::ClearRackPattern{current});
         else if (id == deletePattern) run(command::DeleteRackPattern{current});
         else if (id == importGroovePattern) { chooseGroove(); return; }

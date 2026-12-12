@@ -816,6 +816,105 @@ static void granularTests() {
     }
 }
 
+// Sample shape (PARITY-28): the sample's start, reverse, fine tune, AHDSR envelope and one-pole filter, all set up when the
+// note starts and followed by the render loop, with no allocation. The default shape plays the sample exactly as before.
+static void sampleShapeTests() {
+    const auto ramp = makeClip(1000, 48000.0, [](std::size_t i) { return static_cast<float>(i) / 1000.0f; });
+    const auto flat = makeClip(48000, 48000.0, [](std::size_t) { return 1.0f; });
+    const auto play = [&](const std::shared_ptr<SessionAudioClip>& clip, const SampleShape& shape, int samples) {
+        auto rig = std::make_unique<Rig>();
+        rig->setClip(0, clip);
+        auto channel = rig->project.channels[0]; channel.shape = shape;
+        check(rig->project.setChannel(0, channel) || shape.isDefault(), "the channel takes the sample shape");
+        rig->on(0, 0);
+        rig->run(samples, true);
+        return rig;
+    };
+    {
+        const auto plain = play(ramp, SampleShape{}, 1200);
+        near(plain->master()[100], 0.100 * kCenter, 1e-4, "the default shape plays the sample as it always did");
+        near(plain->master()[999], 0.999 * kCenter, 1e-4, "... to its last frame");
+        near(peakOf(plain->master(), 1010, 1200), 0.0, 1e-6, "... and stops");
+    }
+    {   // Start: half the sample is skipped.
+        SampleShape shape; shape.start = 0.5f;
+        const auto rig = play(ramp, shape, 1200);
+        near(rig->master()[0], 0.500 * kCenter, 1e-4, "a start of 50% begins halfway into the sample");
+        near(rig->master()[100], 0.600 * kCenter, 1e-4, "... and plays on from there");
+        near(peakOf(rig->master(), 510, 1200), 0.0, 1e-6, "... to the sample's end");
+    }
+    {   // Reverse: from the last frame back to the first.
+        SampleShape shape; shape.reverse = true;
+        const auto rig = play(ramp, shape, 1200);
+        near(rig->master()[0], 0.999 * kCenter, 1e-4, "reverse begins at the sample's last frame");
+        near(rig->master()[100], 0.899 * kCenter, 1e-4, "... and plays backwards");
+        near(peakOf(rig->master(), 1010, 1200), 0.0, 1e-6, "... until the first frame");
+        shape.start = 0.5f;
+        const auto trimmed = play(ramp, shape, 1200);
+        near(trimmed->master()[0], 0.999 * kCenter, 1e-4, "reverse with a start still begins at the end");
+        near(peakOf(trimmed->master(), 505, 1200), 0.0, 1e-6, "... and stops where the start is");
+    }
+    {   // Fine tune: 100 cents up plays one semitone faster.
+        SampleShape shape; shape.fineCents = 100.0f;
+        const auto rig = play(ramp, shape, 600);
+        near(rig->master()[100], 0.1059463 * kCenter, 2e-4, "100 cents up reads one semitone faster");
+    }
+    {   // Envelope: a 10 ms attack ramps the level up over 480 samples.
+        SampleShape shape; shape.envelope = true; shape.attackMs = 10.0f;
+        const auto rig = play(flat, shape, 4000);
+        near(rig->master()[239], 0.5 * kCenter, 4e-3, "an attack of 10 ms is half way after 5 ms");
+        near(rig->master()[2000], 1.0 * kCenter, 1e-3, "... and full after it");
+    }
+    {   // Decay to a sustain level, held while the note plays.
+        SampleShape shape; shape.envelope = true; shape.decayMs = 10.0f; shape.sustain = 0.5f;
+        const auto rig = play(flat, shape, 4000);
+        near(rig->master()[240], 0.75 * kCenter, 4e-3, "a decay to 50% is three quarters of the way down after half its time");
+        near(rig->master()[3000], 0.5 * kCenter, 1e-3, "... and holds the sustain level");
+    }
+    {   // Release: after the gate the level falls over the release time instead of the default fade.
+        SampleShape shape; shape.envelope = true; shape.releaseMs = 100.0f;
+        Rig rig; rig.setClip(0, flat);
+        auto channel = rig.project.channels[0]; channel.shape = shape; rig.project.setChannel(0, channel);
+        rig.on(0, 0);
+        rig.project.setStepField(rig.project.selectedPattern, 0, 0, StepField::gate, 50);
+        rig.run(24000, true);
+        const auto gateEnd = 3000;   // half of a sixteenth (6000 samples at 120 bpm)
+        near(rig.master()[100], 1.0 * kCenter, 1e-3, "the envelope holds full level while the gate is open");
+        check(rig.master()[gateEnd + 1000] < 0.9 * kCenter && rig.master()[gateEnd + 1000] > 0.1 * kCenter, "a 100 ms release is still falling a few ms after the gate");
+        near(rig.master()[23000], 0.0, 2e-3, "... and gone after the release time");
+    }
+    {   // Filter: a low-pass at 100 Hz removes the top of a Nyquist-rate wave; a high-pass removes a constant level.
+        const auto alternating = makeClip(48000, 48000.0, [](std::size_t i) { return i % 2 == 0 ? 1.0f : -1.0f; });
+        SampleShape low; low.filter = SampleShape::filterLowPass; low.cutoff = 100.0f;
+        check(peakOf(play(alternating, low, 4000)->master(), 100, 4000) < 0.02, "a 100 Hz low-pass removes a wave at half the sample rate");
+        SampleShape high; high.filter = SampleShape::filterHighPass; high.cutoff = 1000.0f;
+        check(peakOf(play(flat, high, 12000)->master(), 6000, 12000) < 0.001, "a high-pass removes a constant level once it settles");
+        SampleShape open; open.filter = SampleShape::filterLowPass; open.cutoff = 20000.0f;
+        near(play(flat, open, 4000)->master()[3000], 1.0 * kCenter, 1e-3, "a low-pass at 20 kHz passes a constant level");
+    }
+    {   // A shaped note, with the envelope and filter running through many blocks, allocates nothing.
+        SampleShape shape; shape.reverse = true; shape.start = 0.1f; shape.fineCents = 30.0f; shape.envelope = true; shape.attackMs = 5.0f;
+        shape.decayMs = 50.0f; shape.sustain = 0.6f; shape.filter = SampleShape::filterLowPass; shape.cutoff = 2000.0f;
+        Rig rig; rig.setClip(0, flat);
+        auto channel = rig.project.channels[0]; channel.shape = shape; rig.project.setChannel(0, channel);
+        for (int s = 0; s < 16; ++s) rig.on(0, s);
+        rig.publish();
+        std::array<std::vector<float>, RackPlayer::busCount> bl, br; std::array<float*, RackPlayer::busCount> pl{}, pr{};
+        for (std::size_t b = 0; b < bl.size(); ++b) { bl[b].assign(512, 0.0f); br[b].assign(512, 0.0f); pl[b] = bl[b].data(); pr[b] = br[b].data(); }
+        const auto before = allocations;
+        double peak = 0;
+        for (int block = 0; block < 200; ++block) {
+            for (auto& bus : bl) std::fill(bus.begin(), bus.end(), 0.0f);
+            for (auto& bus : br) std::fill(bus.begin(), bus.end(), 0.0f);
+            rig.player.process(*rig.snap, rig.clips, true, 120.0, 4, 512, pl.data(), pr.data());
+            for (int i = 0; i < 512; ++i) peak = std::max(peak, static_cast<double>(std::abs(bl[RackPlayer::masterBus][static_cast<std::size_t>(i)])));
+        }
+        const auto made = allocations - before;
+        check(made == 0, "shaped playback makes no heap allocations");
+        check(std::isfinite(peak) && peak > 0.05 && peak < 4.0, "shaped notes stay near the sample's level");
+    }
+}
+
 // Resynthesis (T2-01): the analysis finds a sample's pitch and harmonic levels; the player sums sines at the note's
 // pitch while it is held, from any key, without allocating.
 static void resynthesisTests() {
@@ -1569,6 +1668,7 @@ int main() {
     sliceTests();
     keyZoneTests();
     granularTests();
+    sampleShapeTests();
     resynthesisTests();
     layerTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }

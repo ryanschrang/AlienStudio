@@ -699,6 +699,7 @@ static void relinkAudioCommandChecks() {
 #include "RackMultisampleCommandTests.h"
 #include "RackKeyZoneCommandTests.h"
 #include "RackGranularCommandTests.h"
+#include "RackSampleShapeCommandTests.h"
 #include "RackDrumCommandTests.h"
 #include "RackStringCommandTests.h"
 #include "RackResynthesisCommandTests.h"
@@ -860,6 +861,8 @@ int main() {
     rackMultisampleCommandChecks();
     rackKeyZoneCommandChecks();
     rackGranularCommandChecks();
+    rackSampleShapeCommandChecks();
+    rackSplitByChannelChecks();
     rackDrumCommandChecks();
     rackStringCommandChecks();
     rackResynthesisCommandChecks();
