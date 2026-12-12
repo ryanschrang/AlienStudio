@@ -977,6 +977,7 @@ private:
         std::vector<std::pair<int, std::shared_ptr<DiskRecording>>> recordings; // track, its take
         double sampleRate{44100.0};
         int bpm{120}, offsetMs{};
+        std::array<double, maxSessionTracks> internalLatency = [] { std::array<double, maxSessionTracks> a{}; a.fill(-1.0); return a; }();   // samples an internal source is late by; -1: a hardware input
         std::vector<timeline::TempoChange> tempoChanges;   // the song's tempo map when the take began
         bool punch{};
         std::int64_t punchIn{}, punchOut{};

@@ -283,6 +283,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     for (std::size_t b = 0; b < busActive.size(); ++b) busActive[b] = buses[b].active.load();
     busPlan = plugins->busPlan(busActive);
     soloState.resolveNesting(busPlan.output);
+    prepareTaps(samples);
     const bool anySolo = soloState.any;
     std::array<float, sessionTracks> peaks{};
     // T1-04 D23: each track's controls are read once per block, here, and the mix below uses this
@@ -721,7 +722,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     addTrackInputs(samples, outputOffset);
     if (modeNow == 2) captureSongTake(samples, outputOffset);
     renderRack(samples, playNow && (modeNow == 3 || modeNow == 1), rackTimelineBlock, modeNow == 3);
+    for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPreTapBase + static_cast<int>(t), plugins->tracks[t], samples);
     plugins->effectsAndAlign(samples);
+    for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPostTapBase + static_cast<int>(t), plugins->tracks[t], samples);
     for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r)
         returnMixers[r].setTarget(returns[r].snapshot().asTrack(), false);
     // Skip idle manual sends, but keep tracks with send automation active even
@@ -851,6 +854,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         const float afterLeft = plugins->master.getSample(0,i), afterRight = plugins->master.getSample(1,i);
         // While comparing, the mix before Master FX at matched loudness is heard (MasterCompare).
         const auto compared = masterCompare.heard(i, afterLeft, afterRight, masterRamp);
+        tapStore(alien::resamplingTap, i, compared[0] * masterRamp, compared[1] * masterRamp);   // Resampling hears the mix, not the reference
         const float mixLeft = hearReference ? reference[0] : compared[0];
         const float mixRight = hearReference ? reference[1] : compared[1];
         const float extraLeft = preview + sampleAudition[0] * masterRamp, extraRight = preview + sampleAudition[1] * masterRamp;
@@ -908,6 +912,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             : audioClipMode[track] && !audioPlayers[track].isPlaying() ? -1 : rolls[track].activeClipIndex());
     }
     for (auto& output : midiOutputs) output.endBlock();
+    tapPosition += static_cast<std::uint64_t>(samples);
 }
 
 void ToneEngine::mixBuses(int samples) noexcept {
@@ -928,6 +933,7 @@ void ToneEngine::mixBuses(int samples) noexcept {
         // finished gliding, would only add zeros to its destination and meter nothing. Its key is still silence.
         if (!stemCapture && busMixers[index].settled() && silentBlock(buffer, samples)) {
             plugins->silentBusKey(index, samples);
+            for (int i = 0; i < samples; ++i) tapStore(alien::busTapBase + b, i, 0.0f, 0.0f);
             buses[index].peak.store(0.0f, std::memory_order_relaxed);
             continue;
         }
@@ -940,6 +946,7 @@ void ToneEngine::mixBuses(int samples) noexcept {
                 stemCapture->buses[static_cast<std::size_t>(alien::StemCapture::busBase + b)].setSample(1, i, r);
             }
             peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
+            tapStore(alien::busTapBase + b, i, l, r);
             into.addSample(0, i, l); into.addSample(1, i, r);
         }
         buses[index].peak.store(peak, std::memory_order_relaxed);
@@ -1045,18 +1052,49 @@ void ToneEngine::addTrackInputs(int samples, int offset) noexcept {
             || (monitor == static_cast<int>(alien::InputMonitor::automatic) && armed);
         if (!armed && !monitoring) continue;
         const int first = controls.input.load(std::memory_order_relaxed);
-        const float* left = inputChannel(first);
-        const float* right = controls.stereoInput.load(std::memory_order_relaxed) ? inputChannel(first + 1) : left;
+        const float* left = inputChannel(first, offset);
+        const float* right = controls.stereoInput.load(std::memory_order_relaxed) ? inputChannel(first + 1, offset) : left;
         if (left == nullptr && right == nullptr) continue;
+        // Internal audio is already in the mix, and heard again it would feed back: it is metered and recorded, never monitored.
+        const bool heard = monitoring && !alien::isInternalInput(first);
         float peak = 0.0f;
         for (int i = 0; i < samples; ++i) {
-            float l = left != nullptr ? left[offset + i] : 0.0f, r = right != nullptr ? right[offset + i] : 0.0f;
+            float l = left != nullptr ? left[i] : 0.0f, r = right != nullptr ? right[i] : 0.0f;
             if (!std::isfinite(l)) l = 0.0f;
             if (!std::isfinite(r)) r = 0.0f;
             peak = std::max({peak, std::abs(l), std::abs(r)});
-            if (monitoring) { plugins->tracks[t].addSample(0, i, l); plugins->tracks[t].addSample(1, i, r); }
+            if (heard) { plugins->tracks[t].addSample(0, i, l); plugins->tracks[t].addSample(1, i, r); }
         }
         if (peak > controls.inputPeak.load(std::memory_order_relaxed)) controls.inputPeak.store(peak, std::memory_order_relaxed);
+    }
+}
+
+// Which internal taps something is recording from this block, and what each one's recording reads: the
+// ring, tapDelay samples back. A tap that was not wanted last block starts from silence, never from
+// what it held the last time it was used.
+void ToneEngine::prepareTaps(int samples) noexcept {
+    tapWanted.fill(false);
+    const auto want = [this](int input) { if (const int tap = alien::internalTapOf(input); tap >= 0) tapWanted[static_cast<std::size_t>(tap)] = true; };
+    for (std::size_t t = 0; t < blockTracks; ++t)
+        if (tracks[t].armed.load(std::memory_order_relaxed) && !plugins->racks[t].frozen) want(tracks[t].input.load(std::memory_order_relaxed));
+    if (loopTake != nullptr) want(loopTake->input);
+    if (recording.audioTake.load(std::memory_order_relaxed))
+        for (std::size_t t = 0; t < blockTracks; ++t)
+            if (songTake->sinks[t].load(std::memory_order_acquire) != nullptr) want(tracks[t].input.load(std::memory_order_relaxed));
+    const int count = std::min(samples, tapViewLength);
+    for (int tap = 0; tap < alien::internalTapCount; ++tap) {
+        const auto index = static_cast<std::size_t>(tap);
+        if (!tapWanted[index]) { tapWasWanted[index] = false; continue; }
+        if (!tapWasWanted[index]) {
+            std::fill_n(&tapRings[index * 2 * tapRing], 2 * tapRing, 0.0f);
+            tapWasWanted[index] = true;
+        }
+        for (int side = 0; side < 2; ++side) {
+            const float* ring = &tapRings[(index * 2 + static_cast<std::size_t>(side)) * tapRing];
+            float* view = &tapViews[(index * 2 + static_cast<std::size_t>(side)) * tapViewLength];
+            for (int i = 0; i < count; ++i)
+                view[i] = ring[static_cast<std::size_t>((tapPosition + static_cast<std::uint64_t>(i) + tapRing - tapDelay) & (tapRing - 1))];
+        }
     }
 }
 
@@ -1098,10 +1136,10 @@ void ToneEngine::captureSongTake(int samples, int offset) noexcept {
             auto* sink = take.sinks[t].load(std::memory_order_acquire);
             if (sink == nullptr) continue;
             const int input = tracks[t].input.load(std::memory_order_relaxed);
-            const float* left = inputChannel(input);
-            const float* right = sink->channels == 2 ? inputChannel(input + 1) : nullptr;
-            const float* from[2]{left != nullptr ? left + offset + first : nullptr,
-                                 right != nullptr ? right + offset + first : nullptr};
+            const float* left = inputChannel(input, offset);
+            const float* right = sink->channels == 2 ? inputChannel(input + 1, offset) : nullptr;
+            const float* from[2]{left != nullptr ? left + first : nullptr,
+                                 right != nullptr ? right + first : nullptr};
             // A missing channel (the device lost it) records silence instead of shifting the take.
             sink->append(from, sink->channels, count);
         }
@@ -1248,11 +1286,11 @@ void ToneEngine::recordSessionLoop(int i, int offset) noexcept {
         take.state.store(alien::SessionLoopCapture::recording, std::memory_order_relaxed);
     }
     if (take.sinceStart >= take.latency && take.written < clip.frames) {
-        const float* left = inputChannel(take.input);
-        const float* right = take.stereo ? inputChannel(take.input + 1) : nullptr;
-        const float l = left != nullptr ? left[offset + i] : 0.0f;
+        const float* left = inputChannel(take.input, offset);
+        const float* right = take.stereo ? inputChannel(take.input + 1, offset) : nullptr;
+        const float l = left != nullptr ? left[i] : 0.0f;
         clip.left[take.written] = std::isfinite(l) ? l : 0.0f;
-        if (take.stereo) { const float r = right != nullptr ? right[offset + i] : l; clip.right[take.written] = std::isfinite(r) ? r : 0.0f; }
+        if (take.stereo) { const float r = right != nullptr ? right[i] : l; clip.right[take.written] = std::isfinite(r) ? r : 0.0f; }
         ++take.written;
     }
     ++take.sinceStart;
@@ -1298,10 +1336,10 @@ void ToneEngine::overdubSessionLoop(int i, int offset) noexcept {
         take.finishAt = take.sinceStart + take.latency;
     if (take.finishAt >= 0 && take.sinceStart >= take.finishAt) { endSessionOverdub(take.written > 0); return; }
     if (take.sinceStart >= take.latency && (take.continuous || take.written < clip.frames)) {
-        const float* left = inputChannel(take.input);
-        const float* right = take.stereo ? inputChannel(take.input + 1) : nullptr;
-        float l = left != nullptr ? left[offset + i] : 0.0f;
-        float r = right != nullptr ? right[offset + i] : l;
+        const float* left = inputChannel(take.input, offset);
+        const float* right = take.stereo ? inputChannel(take.input + 1, offset) : nullptr;
+        float l = left != nullptr ? left[i] : 0.0f;
+        float r = right != nullptr ? right[i] : l;
         l = std::isfinite(l) ? l : 0.0f; r = std::isfinite(r) ? r : 0.0f;
         const auto frame = (take.startFrame + take.written) % clip.frames;
         if (clip.channels == 2) { clip.left[frame] += l; clip.right[frame] += r; }
