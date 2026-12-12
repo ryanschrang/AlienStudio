@@ -15,6 +15,20 @@ static void check(bool ok, const std::string& message) {
 
 static constexpr std::int64_t bar = ticksPerBar;
 
+static Timeline denseTimeline(std::size_t count) {
+    Timeline result;
+    result.lengthBars = static_cast<int>(((count + 15) / 16) * 2);
+    for (std::size_t i = 0; i < count; ++i) {
+        Region region;
+        region.id = newId();
+        region.row = static_cast<int>(i % 16);
+        region.start = static_cast<std::int64_t>(i / 16) * 2 * bar;
+        region.length = 2 * bar;
+        result.regions.push_back(region);
+    }
+    return result;
+}
+
 static std::uint32_t put(Timeline& t, int row, int source, std::int64_t start, std::int64_t length) {
     Region r; r.row = row; r.source = source; r.start = start; r.length = length;
     std::uint32_t id = 0;
@@ -115,11 +129,11 @@ static void placementTests() {
     check(!twice.placeBars(0, 0, 0, 0) && !twice.placeBars(0, 0, -1, 1), "whole-bar placement refuses bad bars");
 
     // The region limit.
-    Timeline many;
-    bool all = true;
-    for (std::size_t i = 0; i < maxRegions; ++i) all = all && many.placeBars(static_cast<int>(i % 16), 0, static_cast<int>(i / 16) * 2, 1);
-    check(all && many.regions.size() == maxRegions && many.valid(), "1024 regions fit");
-    check(!many.placeBars(0, 0, 500, 1) && many.regions.size() == maxRegions, "the 1025th region is refused");
+    auto many = denseTimeline(maxRegions - 1);
+    check(many.placeBars(0, 0, many.lengthBars, 1) && many.regions.size() == maxRegions && many.valid(),
+          "an edit can reach the larger Song region limit");
+    const auto prior = many;
+    check(!many.placeBars(0, 0, many.lengthBars, 1) && many == prior, "adding beyond the region limit changes nothing");
 }
 
 static void validityTests() {
@@ -317,10 +331,9 @@ static void splitTests() {
           "and leaves the other whole");
 
     // Splitting near the region limit is refused cleanly.
-    Timeline full;
-    for (std::size_t i = 0; i < maxRegions; ++i) full.placeBars(static_cast<int>(i % 16), 0, static_cast<int>(i / 16) * 2, 2);
+    auto full = denseTimeline(maxRegions);
     const Timeline copy = full;
-    check(!full.split({full.regions[0].id}, bar) && full == copy, "a split that would exceed 1024 regions changes nothing");
+    check(!full.split({full.regions[0].id}, bar) && full == copy, "a split that would exceed the region limit changes nothing");
 }
 
 static void clipboardTests() {

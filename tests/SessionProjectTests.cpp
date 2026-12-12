@@ -5,6 +5,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <utility>
 
 static void require(bool condition, const char* message) {
@@ -696,6 +697,28 @@ static void capacityRefusalTests() {
     std::cout << "PASS: projects past the compiled track/scene capacity (" << tracks << "/" << scenes << ") are refused\n";
 }
 
+static void denseSongFormatTests() {
+    using namespace alien::timeline;
+    auto source = std::make_unique<alien::SessionProjectData>();
+    auto& song = source->timeline;
+    constexpr auto usedTicks = static_cast<std::int64_t>(maxRegions) * ticksPerStep;
+    song.lengthBars = static_cast<int>((usedTicks + ticksPerBar - 1) / ticksPerBar);
+    for (std::size_t i = 0; i < maxRegions; ++i) {
+        Region region;
+        region.id = static_cast<std::uint32_t>(i + 1);
+        region.start = static_cast<std::int64_t>(i) * ticksPerStep;
+        region.length = ticksPerStep;
+        song.regions.push_back(region);
+    }
+    auto restored = std::make_unique<alien::SessionProjectData>();
+    juce::String error;
+    const auto json = alien::serializeSessionProject(*source);
+    require(json.isNotEmpty(), "a Song at the larger region limit saves");
+    if (!alien::parseSessionProject(json, *restored, error))
+        require(false, error.toRawUTF8());
+    require(restored->timeline.playbackEquals(song), "all of the Song regions reopen at their saved positions");
+}
+
 static void songRowFormatTests() {
     using namespace alien::timeline;
     const int tracks = alien::maxSessionTracks, scenes = alien::maxSessionScenes;
@@ -1032,6 +1055,7 @@ int main() {
     drumSliceProjectTests();
     capacityRefusalTests();
     songRowFormatTests();
+    denseSongFormatTests();
     clipPitchFormatChecks();
     warpFormatChecks();
     freezeFormatTests();
