@@ -26,6 +26,7 @@ public:
 
     void setGlyph(Glyph g) { if (glyph != g) { glyph = g; repaint(); } }
     void setIconOnly(bool b) { iconOnly = b; repaint(); }
+    void setGlyphAboveText(bool b) { glyphAboveText = b; repaint(); }
     void setGlyphColour(juce::Colour c) { glyphColour = c; hasGlyphColour = true; repaint(); }
 
     void paintButton(juce::Graphics& g, bool over, bool down) override {
@@ -37,9 +38,21 @@ public:
         textColour = textColour.withMultipliedAlpha(isEnabled() ? 1.0f : 0.45f);
         auto area = getLocalBounds().toFloat();
         const float glyphSize = juce::jmin(16.0f, area.getHeight() * 0.5f);
+        const auto iconColour = hasGlyphColour && !getToggleState()
+            ? glyphColour.withMultipliedAlpha(isEnabled() ? 1.0f : 0.45f) : textColour;
+        if (glyphAboveText && !iconOnly && getButtonText().isNotEmpty()) {
+            auto content = area.reduced(2.0f, 2.0f);
+            const auto slot = content.removeFromTop(content.getHeight() * 0.54f);
+            const float side = juce::jmin(14.0f, slot.getHeight());
+            drawGlyph(g, glyph, slot.withSizeKeepingCentre(side, side),
+                      getToggleState() && isEnabled() ? colours::accent : iconColour);
+            g.setColour(textColour);
+            g.setFont(font(11.0f, getToggleState()));
+            g.drawText(getButtonText(), content, juce::Justification::centred, true);
+            return;
+        }
         if (iconOnly || getButtonText().isEmpty()) {
-            drawGlyph(g, glyph, area.withSizeKeepingCentre(glyphSize, glyphSize),
-                      hasGlyphColour && !getToggleState() ? glyphColour : textColour);
+            drawGlyph(g, glyph, area.withSizeKeepingCentre(glyphSize, glyphSize), iconColour);
             return;
         }
         const auto f = font(juce::jmin(13.5f, area.getHeight() * 0.48f), style == "accent");
@@ -48,8 +61,7 @@ public:
         const float total = (glyph == Glyph::none ? 0.0f : glyphSize) + gap + textWidth;
         float left = juce::jmax(area.getX() + 8.0f, area.getCentreX() - total * 0.5f);
         if (glyph != Glyph::none) {
-            drawGlyph(g, glyph, juce::Rectangle<float>(left, area.getCentreY() - glyphSize * 0.5f, glyphSize, glyphSize),
-                      hasGlyphColour && !getToggleState() ? glyphColour : textColour);
+            drawGlyph(g, glyph, juce::Rectangle<float>(left, area.getCentreY() - glyphSize * 0.5f, glyphSize, glyphSize), iconColour);
             left += glyphSize + gap;
         }
         g.setColour(textColour);
@@ -68,7 +80,7 @@ private:
     Glyph glyph{Glyph::none};
     bool iconOnly{};
     juce::Colour glyphColour;
-    bool hasGlyphColour{};
+    bool hasGlyphColour{}, glyphAboveText{};
 };
 
 // Small original brand mark drawn as vectors: a rounded tile with an
@@ -173,11 +185,9 @@ public:
     void paint(juce::Graphics& g) override {
         const auto bounds = getLocalBounds().toFloat();
         g.setColour(colours::lcd);
-        g.fillRoundedRectangle(bounds, 6.0f);
-        g.setColour(juce::Colours::black.withAlpha(0.6f));
-        g.drawRoundedRectangle(bounds.reduced(0.5f), 6.0f, 1.0f);
-        g.setColour(colours::accent.withAlpha(0.08f));
-        g.drawRoundedRectangle(bounds.reduced(1.5f), 5.0f, 1.0f);
+        g.fillRoundedRectangle(bounds, 9.0f);
+        g.setColour(playing ? colours::accent.withAlpha(0.55f) : colours::lineStrong);
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 9.0f, 1.0f);
 
         auto r = getLocalBounds().reduced(6, 4);
         auto pos = r.removeFromLeft(positionWidth());
