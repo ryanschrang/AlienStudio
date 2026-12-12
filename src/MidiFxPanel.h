@@ -40,6 +40,9 @@ public:
         addAndMakeVisible(presets); presets.setName("MIDI FX presets"); presets.setButtonText("Presets...");
         presets.setTooltip("Load a built-in or saved chain onto this track, or save this track's chain as a preset.");
         presets.onClick = [this] { showPresetMenu(); };
+        addAndMakeVisible(commit); commit.setName("MIDI FX commit"); commit.setButtonText("Commit to clip");
+        commit.setTooltip("Write what this track's effects make of the selected clip into the clip as plain notes, then turn the effects off. Undo puts both back.");
+        commit.onClick = [this] { commitShown(); };
         addAndMakeVisible(status); status.setName("MIDI FX status");
         addAndMakeVisible(viewport);
         viewport.setViewedComponent(&content, false);
@@ -49,6 +52,8 @@ public:
 
     // The track's new chain after an edit. The panel does not keep it: the document answers with setChains().
     std::function<void(int, const midifx::ChainSettings&)> onChainChanged;
+    // The person asked to commit the shown track's chain into its selected clip (PARITY-09); the owner does it.
+    std::function<void(int)> onCommitToClip;
 
     void setChains(const std::array<midifx::ChainSettings, midiFxTracks>& next) {
         if (next == chains) return;
@@ -107,6 +112,8 @@ public:
         return publish(next);
     }
     int rowCount() const noexcept { return static_cast<int>(rows.size()); }
+    // What the Commit button does: asks the owner to commit the shown track. False when nobody is listening.
+    bool commitShown() { if (!onCommitToClip) return false; onCommitToClip(currentTrack); return true; }
 
     // Presets (PARITY-09): whole chains kept in a folder of the person's own, plus a few built in.
     void setPresetFolder(const juce::File& folder) { presetFolder = folder; }
@@ -148,6 +155,8 @@ public:
         addDevice.setBounds(head.removeFromLeft(110).reduced(0, 2));
         head.removeFromLeft(6);
         presets.setBounds(head.removeFromLeft(90).reduced(0, 2));
+        head.removeFromLeft(6);
+        commit.setBounds(head.removeFromLeft(120).reduced(0, 2));
         head.removeFromLeft(8);
         status.setBounds(head);
         r.removeFromTop(4);
@@ -312,7 +321,7 @@ private:
     bool rebuildQueued{};
     juce::Label label, status;
     juce::ComboBox track;
-    juce::TextButton addDevice, presets;
+    juce::TextButton addDevice, presets, commit;
     juce::File presetFolder{midifx_presets::defaultFolder()};
     juce::Viewport viewport;
     juce::Component content;

@@ -22,6 +22,7 @@
 #include "ApplicationToolbar.h"
 #include "AppearancePanel.h"
 #include "CommandPalette.h"
+#include "MidiFxCommit.h"
 #include "PaletteCatalog.h"
 #include "HintBar.h"
 #include "DetachableView.h"
@@ -93,6 +94,7 @@ public:
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
             syncMidiFx();
         };
+        devicesView.midiEffects().onCommitToClip = [this](int track) { commitMidiFxToClip(track); };
         syncMidiOutputTargets();
         syncMidiFx();
         auto& surface = devicesView.controlSurface();
@@ -603,6 +605,29 @@ private:
             if (engine.requestedPianoRollClip[index].load() == scene) return State::queued;
         }
         return State::ready;
+    }
+
+    // PARITY-09: writes what the track's MIDI effects make of the selected Session clip into the clip, then turns the
+    // effects off so they do not change it twice. One Undo step puts both back.
+    void commitMidiFxToClip(int track) {
+        const auto& d = controller.document();
+        if (track < 0 || track >= d.trackCount() || !d.isValidCell(track, d.selectedScene)) return;
+        const auto scene = d.selectedScene;
+        const auto& clip = d.clip(track, scene);
+        auto chain = d.tracks[static_cast<std::size_t>(track)].settings.midiFx;
+        if (clip.pattern == nullptr || clip.isAudioClip()) { statusBar.setProjectStatus("Select a MIDI clip on track " + juce::String(track + 1) + " first.", {}); return; }
+        if (!chain.active()) { statusBar.setProjectStatus("Track " + juce::String(track + 1) + " has no MIDI effect turned on.", {}); return; }
+        const auto made = alien::midifx::commitPattern(chain, *clip.pattern);
+        if (!made.ok || !made.changed) { statusBar.setProjectStatus("That clip could not be committed.", {}); return; }
+        for (int i = 0; i < chain.count; ++i) chain.devices[static_cast<std::size_t>(i)].enabled = false;
+        const auto result = alien::command::CommandEngine(controller).batch(
+            {alien::command::SetClipNotes{track, scene, std::make_shared<const alien::PianoRollPattern>(made.pattern)},
+             alien::command::SetTrackMidiFx{track, chain}}, "Commit MIDI FX");
+        if (!result.ok) { statusBar.setProjectStatus(result.error, result.error); return; }
+        statusBar.setProjectStatus(made.truncated ? "Committed, but the clip holds no more notes, so the rest were left out."
+                                                  : "Committed track " + juce::String(track + 1) + "'s MIDI effects into the clip.", {});
+        syncMidiFx();
+        loadSelectedClip();
     }
 
     void syncMidiFx() {

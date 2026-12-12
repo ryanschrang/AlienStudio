@@ -100,6 +100,16 @@ int main() {
     check(panel.deletePreset(saved[0]) && midifx_presets::list(folder).size() == 1, "a saved preset can be deleted");
     folder.deleteRecursively();
 
+    // Commit to clip: the button asks the owner to commit the shown track, once.
+    {
+        int asked = -1, times = 0;
+        check(!panel.commitShown(), "with nobody listening the commit button does nothing");
+        panel.onCommitToClip = [&](int t) { asked = t; ++times; };
+        panel.showTrack(3);
+        check(panel.commitShown() && asked == 3 && times == 1, "the commit button names the shown track");
+        panel.onCommitToClip = {};
+    }
+
     if (failures == 0) std::cout << "MidiFxPanelTests passed\n";
     return failures == 0 ? 0 : 1;
 }
