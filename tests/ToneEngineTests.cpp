@@ -582,6 +582,48 @@ static std::set<int> fxSounding(const std::vector<FxNote>& notes) {
     return held;
 }
 
+// A Song lane moves a MIDI effect's number while the Song plays, and the number goes back when it stops.
+static void midiFxLaneEngineTests() {
+    using alien::midifx::Kind;
+    const auto chain = fxChain({fxDevice(Kind::pitch, {0})});
+    const auto playSong = [&](bool withLane, std::set<int>& heard, bool& restored) {
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        engine.tracks[0].setMidiOutput({"fx-device", "FX Synth", 2});
+        engine.midiOutputs[0].setEnabled(true);
+        engine.midiFxChains[0].publish(chain);
+        auto song = std::make_shared<alien::ArrangementPlayback>();
+        song->timeline.setLengthBars(2);
+        require(song->timeline.placeBars(0, 0, 0, 1), "lane test region");
+        song->clips[0][0].pattern = heldPattern(60);
+        if (withLane) {
+            alien::automation::MidiFxLane lane;
+            lane.track = 0; lane.device = chain.devices[0].id; lane.param = 0;
+            lane.points = {{0, 0.625f, alien::automation::Curve::linear}};   // 12 semitones up, across -48 to 48
+            song->timeline.midiFxLanes.push_back(lane);
+        }
+        engine.arrangementMailbox.publish(std::shared_ptr<const alien::ArrangementPlayback>(song));
+        engine.patternMode.store(2); engine.playing.store(true);
+        offline.render(2048);
+        heard.clear();
+        for (const auto& n : drainTrackNotes(engine, 0)) if (n.on) heard.insert(n.pitch);
+        // Stopped, and played from a clip instead: the chain runs the numbers the person set again.
+        engine.playing.store(false); offline.render(512); drainTrackNotes(engine, 0);
+        engine.pianoRollNotes[0].publish(heldPattern(60));
+        engine.patternMode.store(1); engine.playing.store(true);
+        offline.render(2048);
+        std::set<int> clipHeard;
+        for (const auto& n : drainTrackNotes(engine, 0)) if (n.on) clipHeard.insert(n.pitch);
+        restored = clipHeard.count(60) == 1 && clipHeard.size() == 1;
+    };
+    std::set<int> heard; bool restored = false;
+    playSong(false, heard, restored);
+    require(heard == std::set<int>{60} && restored, "with no lane the Song's note passes through the chain as set");
+    playSong(true, heard, restored);
+    require(heard == std::set<int>{72}, "a lane moves the Pitch effect twelve semitones while the Song plays");
+    require(restored, "after the Song, the chain plays the numbers the person set");
+}
+
 static void midiFxEngineTests() {
     using alien::midifx::Kind;
     const auto routeTrack = [](ToneEngine& engine, std::size_t track) {
@@ -1332,6 +1374,7 @@ static void externalSyncTransportTests() {
 
 int main() {
     midiFxEngineTests();
+    midiFxLaneEngineTests();
     externalSyncTransportTests();
     mpeLiveTests();
     mpeClipPlaybackTests();

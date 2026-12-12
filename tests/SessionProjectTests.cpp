@@ -974,7 +974,39 @@ static void midiFxFormatTests() {
     }
 }
 
+static void midiFxLaneFormatTests() {
+    using namespace alien::midifx;
+    alien::SessionProjectData source;
+    ChainSettings chain;
+    require(chain.add(Device::make(Kind::chord)) && chain.add(Device::make(Kind::pitch)), "lane test chain");
+    source.trackSettings[1].midiFx = chain;
+    alien::automation::MidiFxLane lane;
+    lane.track = 1; lane.device = chain.devices[1].id; lane.param = 0;
+    lane.points = {{0, 0.25f, alien::automation::Curve::linear}, {480, 0.75f, alien::automation::Curve::hold}};
+    source.timeline.midiFxLanes.push_back(lane);
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    alien::SessionProjectData restored;
+    require(alien::parseSessionProject(json, restored, error) && restored.timeline.midiFxLanes == source.timeline.midiFxLanes,
+            "a MIDI FX lane round-trips with its device id, parameter and points");
+    require(restored.trackSettings[1].midiFx.devices[1].id == chain.devices[1].id, "a device keeps its id through save and load");
+    require(json.contains("midiFxAutomation"), "the lane is written");
+    require(!alien::serializeSessionProject(alien::SessionProjectData{}).contains("midiFxAutomation"), "a Song with no MIDI FX lane writes none");
+    const auto refuses = [&](const std::function<void(juce::DynamicObject&)>& corrupt, const char* why) {
+        auto bad = juce::JSON::parse(json);
+        auto* lanes = bad.getDynamicObject()->getProperty("timeline").getDynamicObject()->getProperty("midiFxAutomation").getArray();
+        corrupt(*(*lanes)[0].getDynamicObject());
+        alien::SessionProjectData target;
+        require(!alien::parseSessionProject(juce::JSON::toString(bad), target, error), why);
+    };
+    refuses([](juce::DynamicObject& o) { o.setProperty("device", 9); }, "a lane naming a device the chain lacks is refused");
+    refuses([](juce::DynamicObject& o) { o.setProperty("param", 7); }, "a lane naming a parameter no device has is refused");
+    refuses([](juce::DynamicObject& o) { o.setProperty("track", 99); }, "a lane on a track that does not exist is refused");
+    refuses([](juce::DynamicObject& o) { o.setProperty("device", 0); }, "device 0 is refused");
+}
+
 int main() {
+    midiFxLaneFormatTests();
     midiFxFormatTests();
     exportSettingsFormatTests();
     chordFormatTests();

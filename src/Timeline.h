@@ -398,6 +398,9 @@ struct Timeline {
     // Rack macro lanes (RACK-01 part 2, format 41), one per rack and macro. A rack that is deleted keeps its lanes.
     static constexpr std::size_t maxMacroLanes = 1024;
     std::vector<automation::MacroLane> macroLanes;
+    // MIDI FX parameter lanes (PARITY-09, format 78), one per track, device and parameter.
+    static constexpr std::size_t maxMidiFxLanes = 1024;
+    std::vector<automation::MidiFxLane> midiFxLanes;
     // The tempo before the first tempo change. The owner keeps it equal to the
     // project tempo; it is not part of the timeline's content.
     double tempo{120.0};
@@ -464,6 +467,7 @@ struct Timeline {
         for (const auto& lane : automationLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
         for (const auto& lane : parameterLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
         for (const auto& lane : macroLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
+        for (const auto& lane : midiFxLanes) if (!lane.points.empty()) end = std::max(end, lane.points.back().tick);
         return end;
     }
     int minLengthBars() const noexcept {
@@ -523,6 +527,13 @@ struct Timeline {
             for (std::size_t j = 0; j < i; ++j)
                 if (macroLanes[i].track == macroLanes[j].track && macroLanes[i].macro == macroLanes[j].macro) return false;
         }
+        if (midiFxLanes.size() > maxMidiFxLanes) return false;
+        for (std::size_t i = 0; i < midiFxLanes.size(); ++i) {
+            if (!midiFxLanes[i].valid(tracks, length())) return false;
+            for (std::size_t j = 0; j < i; ++j)
+                if (midiFxLanes[i].track == midiFxLanes[j].track && midiFxLanes[i].device == midiFxLanes[j].device
+                    && midiFxLanes[i].param == midiFxLanes[j].param) return false;
+        }
         std::vector<const Region*> order;
         order.reserve(regions.size());
         for (const auto& r : regions) {
@@ -573,14 +584,14 @@ struct Timeline {
     // Same song, whatever the tempo bookkeeping.
     bool operator==(const Timeline& o) const noexcept {
         return lengthBars == o.lengthBars && loopEnabled == o.loopEnabled && loopStart == o.loopStart
-            && loopEnd == o.loopEnd && regions == o.regions && frozenOriginals == o.frozenOriginals && freezeBaseLengthBars == o.freezeBaseLengthBars && takes == o.takes && markers == o.markers && automationLanes == o.automationLanes && parameterLanes == o.parameterLanes && macroLanes == o.macroLanes
+            && loopEnd == o.loopEnd && regions == o.regions && frozenOriginals == o.frozenOriginals && freezeBaseLengthBars == o.freezeBaseLengthBars && takes == o.takes && markers == o.markers && automationLanes == o.automationLanes && parameterLanes == o.parameterLanes && macroLanes == o.macroLanes && midiFxLanes == o.midiFxLanes
             && tempoChanges == o.tempoChanges && meterChanges == o.meterChanges && sections == o.sections && chords == o.chords;
     }
     // Would the audio engine play these two identically? Names, colours, ids and
     // groups do not change the sound, so editing them must not republish the song.
     bool playbackEquals(const Timeline& o) const noexcept {
         if (lengthBars != o.lengthBars || loopEnabled != o.loopEnabled || loopStart != o.loopStart
-            || loopEnd != o.loopEnd || regions.size() != o.regions.size() || automationLanes != o.automationLanes || parameterLanes != o.parameterLanes || macroLanes != o.macroLanes
+            || loopEnd != o.loopEnd || regions.size() != o.regions.size() || automationLanes != o.automationLanes || parameterLanes != o.parameterLanes || macroLanes != o.macroLanes || midiFxLanes != o.midiFxLanes
             || tempoChanges != o.tempoChanges || meterChanges != o.meterChanges) return false;
         for (std::size_t i = 0; i < regions.size(); ++i) {
             const auto& a = regions[i]; const auto& b = o.regions[i];
@@ -1229,6 +1240,8 @@ struct Timeline {
         for (auto& r : takes) if (r.row > track) --r.row;
         std::erase_if(automationLanes, [=](const automation::Lane& lane) { return lane.track == track; });
         for (auto& lane : automationLanes) if (lane.track > track) --lane.track;
+        std::erase_if(midiFxLanes, [=](const automation::MidiFxLane& lane) { return lane.track == track; });
+        for (auto& lane : midiFxLanes) if (lane.track > track) --lane.track;
         std::erase_if(regions, [&](const Region& r) { return !r.isPattern() && r.row == track; });
         for (auto& r : regions) if (!r.isPattern() && r.row > track) --r.row;
         tidyGroups();
@@ -1237,6 +1250,7 @@ struct Timeline {
         for(auto& r:frozenOriginals){if(r.row==a)r.row=b;else if(r.row==b)r.row=a;}
         for (auto& r : takes) { if (r.row == a) r.row = b; else if (r.row == b) r.row = a; }
         for (auto& lane : automationLanes) { if (lane.track == a) lane.track = b; else if (lane.track == b) lane.track = a; }
+        for (auto& lane : midiFxLanes) { if (lane.track == a) lane.track = b; else if (lane.track == b) lane.track = a; }
         for (auto& r : regions) if (!r.isPattern()) { if (r.row == a) r.row = b; else if (r.row == b) r.row = a; }
     }
     // Scene changes leave placement clips alone: their source is -1, which matches no scene.
@@ -1268,6 +1282,7 @@ struct Timeline {
     void prune(int tracks, int scenes, int patterns) {
         std::erase_if(takes, [=](const Region& r) { return r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes; });
         std::erase_if(automationLanes, [=](const automation::Lane& lane) { return lane.track < 0 || lane.track >= tracks; });
+        std::erase_if(midiFxLanes, [=](const automation::MidiFxLane& lane) { return lane.track < 0 || lane.track >= tracks; });
         std::erase_if(regions, [&](const Region& r) {
             if (r.isPattern()) return r.source < 0 || r.source >= patterns;
             if (r.ownsClip()) return r.row < 0 || r.row >= tracks;   // a placement clip belongs to no scene

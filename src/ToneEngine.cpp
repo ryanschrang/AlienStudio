@@ -474,7 +474,28 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     for (std::size_t track = 0; track < blockTracks; ++track) {
         auto& fx = midiFx[track];
         const auto emit = [this, track](int n, float v, bool on) noexcept { sendPatternDirect(track, n, v, on); };
-        if (const auto* chain = midiFxChains.ready(track).consume()) fx.configure(*chain, emit);
+        if (const auto* chain = midiFxChains.ready(track).consume()) fx.adopt(*chain, emit);
+        // The Song's lanes for this track's effects, read where the song is at the start of the block (like plugin
+        // parameter lanes). Only the numbers change, so nothing sounding is cut; with no lane playing the chain
+        // goes back to the numbers the person set.
+        bool laneNumbers = false;
+        if (modeNow == 2 && playNow && !song->timeline.midiFxLanes.empty()) {
+            auto effective = fx.base();
+            for (const auto& lane : song->timeline.midiFxLanes) {
+                if (lane.track != static_cast<int>(track) || !lane.enabled || lane.points.empty()) continue;
+                const int index = effective.indexOfId(lane.device);
+                if (index < 0) continue;
+                auto& device = effective.devices[static_cast<std::size_t>(index)];
+                const auto& kind = alien::midifx::info(device.kind);
+                if (lane.param >= kind.params) continue;
+                const auto& parameter = kind.param[static_cast<std::size_t>(lane.param)];
+                float& number = device.param[static_cast<std::size_t>(lane.param)];
+                number = alien::midifx::paramFromNormalized(parameter, lane.valueAt(timelineTick, alien::midifx::paramToNormalized(parameter, number)));
+                laneNumbers = true;
+            }
+            if (laneNumbers) { fx.configure(effective, emit); fx.automated = true; }
+        }
+        if (!laneNumbers && fx.automated) { fx.configure(fx.base(), emit); fx.automated = false; }
         if (fx.active()) fx.advance(repeatBlockBeat, fxBeatEnd, emit);
     }
     for (std::size_t track = 0; track < blockTracks; ++track) {

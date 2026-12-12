@@ -13,6 +13,7 @@
 #include "CommandEngine.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
+#include "MidiFxPanel.h"
 #include "ProjectController.h"
 #include "StudioWidgets.h"
 #include "Timeline.h"
@@ -3198,6 +3199,9 @@ public:
     static constexpr int targetBase = 10000;  // target chooser ids of pluginTargets' entries (plus the rack number)
     static constexpr int noParameter = 999;   // the greyed-out item shown where a target has no plugin parameters
     static constexpr int macroBase = 900;     // parameter chooser ids of the rack's macros
+    static constexpr int fxBase = 5000;       // parameter chooser ids of the track's MIDI effect numbers (PARITY-09)
+    // One MIDI effect number of the chosen track: its effect's id in the chain, and which of the effect's numbers.
+    struct FxChoice { int device{}, param{}; juce::String label; };
 
     explicit TrackAutomationEditor(ProjectController& owner) : controller(owner) {
         setName("Track automation");
@@ -3329,6 +3333,16 @@ public:
             g.strokePath(path, juce::PathStrokeType(1.5f));
             for (const auto& p : lane.points) g.fillEllipse(xFor(p.tick) - 4.0f, yFor(p.value) - 4.0f, 8.0f, 8.0f);
         });
+        if (const auto* info = selectedFxInfo()) {   // a MIDI effect number reads in its own units
+            g.setFont(ui::font(10.5f)); g.setColour(ui::colours::textDim);
+            g.drawText(midiFxParamText(*info, info->max), area.toNearestInt().withHeight(14).translated(4, 0), juce::Justification::topLeft, false);
+            g.drawText(midiFxParamText(*info, info->min), area.toNearestInt().removeFromBottom(14).translated(4, 0), juce::Justification::bottomLeft, false);
+            withLane(t, [&](const auto& lane) {
+                for (const auto& p : lane.points)
+                    g.drawText(midiFxParamText(*info, midifx::paramFromNormalized(*info, p.value)),
+                               juce::Rectangle<float>(xFor(p.tick) + 6.0f, yFor(p.value) - 16.0f, 110.0f, 14.0f).toNearestInt(), juce::Justification::centredLeft, false);
+            });
+        }
     }
     void mouseDown(const juce::MouseEvent& e) override {
         if (controller.isBusy() || !plot().contains(e.position)) return;
@@ -3367,13 +3381,15 @@ private:
         }
         if (const auto* plugin = selectedPlugin()) { lane.plugin = plugin->target; return lane; }
         if (!trackChosen()) return std::nullopt;
+        if (const auto* fx = selectedFx()) { lane.track = selectedTrack(); lane.fxDevice = fx->device; lane.fxParam = fx->param; return lane; }
         lane.track = selectedTrack(); lane.parameter = selectedParameter();
         return lane;
     }
     bool trackChosen() const { return trackBox.getSelectedId() < targetBase; }
     // A track's volume, pan and send lanes record from the mixer, a rack's macro lanes from its macro knobs, and a
     // plugin parameter's lane from the plugin's own window.
-    bool armable() const { return trackChosen() || normalized(); }
+    // A MIDI effect's lane is drawn, not recorded.
+    bool armable() const { return selectedFx() == nullptr && (trackChosen() || normalized()); }
     int selectedTrack() const { return std::max(0, trackBox.getSelectedId() - 1); }
     // What pluginParameters is asked about: the track, or the chosen entry's rack number.
     int selectedRack() const { return trackChosen() ? selectedTrack() : trackBox.getSelectedId() - targetBase; }
@@ -3393,7 +3409,19 @@ private:
         return index >= 0 && index < rackMacroCount && macroRack().has_value() ? index : -1;
     }
     // Plugin parameters and macros run from 0 to 1.
-    bool normalized() const { return selectedPlugin() != nullptr || selectedMacro() >= 0; }
+    bool normalized() const { return selectedPlugin() != nullptr || selectedMacro() >= 0 || selectedFx() != nullptr; }
+    const FxChoice* selectedFx() const {
+        const int index = parameterBox.getSelectedId() - fxBase;
+        return trackChosen() && index >= 0 && index < static_cast<int>(fxChoices.size()) ? &fxChoices[static_cast<std::size_t>(index)] : nullptr;
+    }
+    // The chosen MIDI effect number's description (its range and steps), or null.
+    const midifx::ParamInfo* selectedFxInfo() const {
+        const auto* fx = selectedFx();
+        if (fx == nullptr || selectedTrack() >= controller.document().trackCount()) return nullptr;
+        const auto& chain = controller.document().tracks[static_cast<std::size_t>(selectedTrack())].settings.midiFx;
+        const int index = chain.indexOfId(static_cast<std::uint16_t>(fx->device));
+        return index >= 0 ? &midifx::info(chain.devices[static_cast<std::size_t>(index)].kind).param[static_cast<std::size_t>(fx->param)] : nullptr;
+    }
     // Volume, pan, one "Send" item per return that exists (its slot's lane; a removed return's choice falls back
     // to Volume), then the track's plugins' parameters, one submenu per plugin.
     void refreshParameters() {
@@ -3413,12 +3441,29 @@ private:
         if (const auto rack = macroRack())
             if (const auto* state = sidechain_edit::rackOf(controller.document(), rack->first, rack->second))
                 for (int m = 0; m < rackMacroCount; ++m) macros.add(macroDisplayName(state->macros[static_cast<std::size_t>(m)], m));
+        std::vector<FxChoice> fx;
+        if (trackChosen() && selectedTrack() < controller.document().trackCount()) {
+            const auto& chain = controller.document().tracks[static_cast<std::size_t>(selectedTrack())].settings.midiFx;
+            for (int i = 0; i < chain.count; ++i) {
+                const auto& device = chain.devices[static_cast<std::size_t>(i)];
+                const auto& kind = midifx::info(device.kind);
+                for (int p = 0; p < kind.params; ++p)
+                    fx.push_back({device.id, p, juce::String(i + 1) + ". " + kind.title + ": " + kind.param[static_cast<std::size_t>(p)].name});
+            }
+        }
         juce::String signature = juce::String(trackBox.getSelectedId()) + "|" + items.joinIntoString("|") + "|" + macros.joinIntoString("|");
+        for (const auto& f : fx) signature << "|fx" << f.device << ":" << f.param << ":" << f.label;
         for (const auto& p : plugins) signature << "|" << p.plugin << ":" << p.parameter << ":" << juce::String(p.target.instance) << ":" << p.target.parameterId;
         if (signature == shownSignature) return;
         shownSignature = signature;
         const int selected = parameterBox.getSelectedId();
         pluginChoices = std::move(plugins);
+        // A MIDI effect number stays chosen while its effect (by id) and number are still there.
+        int fxRestored = 0;
+        if (const auto* before = selectedFx())
+            for (std::size_t i = 0; i < fx.size(); ++i)
+                if (fx[i].device == before->device && fx[i].param == before->param) fxRestored = fxBase + static_cast<int>(i);
+        fxChoices = std::move(fx);
         parameterBox.clear(juce::dontSendNotification);
         for (int i = 0; i < items.size(); ++i) parameterBox.addItem(items[i], ids[i]);
         int restored = 0;
@@ -3427,6 +3472,12 @@ private:
             for (int m = 0; m < macros.size(); ++m) macroMenu.addItem(macroBase + m, macros[m]);
             parameterBox.getRootMenu()->addSubMenu("Macros", macroMenu);
             if (selected >= macroBase && selected < macroBase + macros.size()) restored = selected;   // a macro stays chosen
+        }
+        if (!fxChoices.empty()) {
+            juce::PopupMenu fxMenu;
+            for (std::size_t i = 0; i < fxChoices.size(); ++i) fxMenu.addItem(fxBase + static_cast<int>(i), fxChoices[i].label);
+            parameterBox.getRootMenu()->addSubMenu("MIDI effects", fxMenu);
+            if (fxRestored != 0) restored = fxRestored;
         }
         juce::String group; juce::PopupMenu sub;
         const auto flush = [&] { if (group.isNotEmpty()) parameterBox.getRootMenu()->addSubMenu(group, sub); sub = {}; };
@@ -3474,6 +3525,11 @@ private:
             return;
         }
         if (!trackChosen()) return;
+        if (const auto* fx = selectedFx()) {
+            for (const auto& lane : t.midiFxLanes)
+                if (lane.track == selectedTrack() && lane.device == fx->device && lane.param == fx->param) { f(lane); return; }
+            return;
+        }
         for (const auto& lane : t.automationLanes) if (lane.track == selectedTrack() && lane.parameter == selectedParameter()) { f(lane); return; }
     }
     // Calls f with the chosen lane, adding it first if it does not exist yet.
@@ -3491,6 +3547,12 @@ private:
             f(t.parameterLanes.back()); return;
         }
         if (!trackChosen()) return;   // nothing to draw where there is no plugin parameter
+        if (const auto* fx = selectedFx()) {
+            for (auto& lane : t.midiFxLanes)
+                if (lane.track == selectedTrack() && lane.device == fx->device && lane.param == fx->param) { f(lane); return; }
+            t.midiFxLanes.push_back({selectedTrack(), static_cast<std::uint16_t>(fx->device), fx->param, true, {}});
+            f(t.midiFxLanes.back()); return;
+        }
         for (auto& lane : t.automationLanes) if (lane.track == selectedTrack() && lane.parameter == selectedParameter()) { f(lane); return; }
         t.automationLanes.push_back({selectedTrack(), selectedParameter(), true, {}});
         f(t.automationLanes.back());
@@ -3507,7 +3569,9 @@ private:
         const double fraction = std::clamp(static_cast<double>((position.x - a.getX()) / a.getWidth()), 0.0, 1.0);
         const auto length = base->length();
         const auto tick = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(fraction * length / timeline::ticksPerStep)) * timeline::ticksPerStep, 0, length);
-        const float value = low() + (high() - low()) * std::clamp((a.getBottom() - position.y) / a.getHeight(), 0.0f, 1.0f);
+        float value = low() + (high() - low()) * std::clamp((a.getBottom() - position.y) / a.getHeight(), 0.0f, 1.0f);
+        // A MIDI effect number moves in whole steps: the point lands on the value the engine will play.
+        if (const auto* info = selectedFxInfo()) value = midifx::paramToNormalized(*info, midifx::paramFromNormalized(*info, value));
         placed = {tick, value, curveBox.getSelectedId() == 2 ? automation::Curve::hold
                              : curveBox.getSelectedId() == 3 ? automation::Curve::exponential
                              : curveBox.getSelectedId() == 4 ? automation::Curve::bezier : automation::Curve::linear};
@@ -3544,6 +3608,7 @@ private:
     std::optional<automation::Point> origin;   // the point a drag moves, or none when it adds one
     automation::Point placed;                  // where the gesture puts its point
     std::vector<PluginParameter> pluginChoices;
+    std::vector<FxChoice> fxChoices;
     std::optional<automation::ParameterTarget> chosenPlugin;
     juce::String shownSignature;
 };

@@ -392,6 +392,27 @@ public:
         p.stringBowLive = std::clamp(p.stringBowLive, 0, 1);
         patch = p;
     }
+    // Only the audition engine calls this, on its audio thread. Existing
+    // voices retain envelope timing and update the controls that shape live audio.
+    void updateAuditionPatch(Patch p) noexcept {
+        const auto previous = patch;
+        setPatch(p);
+        for (std::size_t slot = 0; slot < span; ++slot) {
+            auto& voice = voices[slot];
+            if (!voice.active()) continue;
+            voice.cutoff = patch.cutoff;
+            voice.filterCoefficient = 1.0 - std::exp(-6.283185307179586 * voice.cutoff / sampleRate);
+            if (voice.waveform == Waveform::fm) {
+                voice.fmRatio = patch.fmRatio;
+                if (previous.fmIndex > 0.0) voice.fmDepth = (voice.fmDepth / previous.fmIndex) * patch.fmIndex;
+                else voice.fmDepth = patch.fmIndex * (0.4 + 0.6 * voice.velocity);
+            }
+            if (voice.waveform == Waveform::wavetable) {
+                voice.wtPosition = std::clamp(voice.wtPosition + patch.wtPosition - previous.wtPosition, 0.0, 1.0);
+                voice.wtTarget = std::clamp(patch.wtPosition + patch.wtSweep, 0.0, 1.0);
+            }
+        }
+    }
     // MIDI-09: the table new notes take their pitch from; null plays the standard 12-tone equal tuning. The table
     // must outlive this engine (the ToneEngine owns both).
     void setTuning(const TuningTable* table) noexcept { tuning = table; }

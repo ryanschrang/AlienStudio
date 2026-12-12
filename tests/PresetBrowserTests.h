@@ -94,6 +94,25 @@ static void presetBrowserChecks() {
         browser.setApplyEnabled(true);
         browser.menuLauncher = {}; browser.onDrumSettings = {}; browser.onStringSettings = {};
     }
+    const auto patchFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("alien-synth-preset-test", ".json", false);
+    alien::user_synth::Preset custom{"Saved test saw", 0, alien::presets[0]};
+    custom.patch.cutoff = 725;
+    custom.patch.attack = 0.234;
+    require(alien::user_synth::save(patchFile, {custom}), "writes a named patch");
+    const auto reopened = alien::user_synth::load(patchFile);
+    require(reopened && reopened->size() == 1 && reopened->front().patch.attack == custom.patch.attack,
+            "loads exact editable values with the original factory waveform");
+    browser.setUserPatchFile(patchFile);
+    query("saved test");
+    require(browser.resultCount() == 1 && !apply->isEnabled(), "user patches appear in search and can be auditioned");
+    double auditionCutoff = 0.0;
+    browser.onPatchAudition = [&](alien::Patch patch, bool retrigger) { if (retrigger) auditionCutoff = patch.cutoff; };
+    clickButton(*audition);
+    require(auditionCutoff == custom.patch.cutoff, "browser auditions the stored user patch");
+    require(patchFile.deleteFile(), "removes preset fixture");
+    browser.onPatchAudition = {};
+
     // Clear callbacks before referenced local counters leave scope.
     browser.onStop = {}; browser.onAudition = {}; browser.onApply = {};
     std::cout << "PASS: factory preset search, stable filtered IDs, explicit apply, empty states and audition controls\n";

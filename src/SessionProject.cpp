@@ -11,11 +11,14 @@ namespace {
 
 // PARITY-09 (format 78): a track's MIDI FX chain as a list of {kind, on, params}; each device saves only the numbers
 // its kind has.
+static_assert(automation::midiFxParamsPerDevice == midifx::paramCount, "a MIDI FX lane must reach every device parameter");
+
 juce::var midiFxToVar(const midifx::ChainSettings& chain) {
     juce::Array<juce::var> devices;
     for (int i = 0; i < chain.count; ++i) {
         const auto& d = chain.devices[static_cast<std::size_t>(i)];
         auto* object = new juce::DynamicObject();
+        object->setProperty("id", static_cast<int>(d.id));
         object->setProperty("kind", juce::String(midifx::info(d.kind).id));
         object->setProperty("on", d.enabled);
         juce::Array<juce::var> params;
@@ -47,8 +50,14 @@ bool midiFxFromVar(const juce::var& value, midifx::ChainSettings& out) {
             if (!number.isInt() && !number.isDouble()) return false;
             device.param[static_cast<std::size_t>(p)] = static_cast<float>(static_cast<double>(number));
         }
-        if (!chain.add(device)) return false;   // add() checks every number is in range
+        if (!chain.add(device)) return false;   // add() checks every number is in range, and numbers the device
+        if (object->hasProperty("id")) {        // automation lanes name a device by this id
+            const auto& id = object->getProperty("id");
+            if (!id.isInt() || static_cast<int>(id) < 1 || static_cast<int>(id) > 65535) return false;
+            chain.devices[static_cast<std::size_t>(chain.count - 1)].id = static_cast<std::uint16_t>(static_cast<int>(id));
+        }
     }
+    if (!chain.valid()) return false;   // two devices with one id, say
     out = chain;
     return true;
 }
@@ -774,6 +783,25 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             }
             timelineObject->setProperty("macroAutomation", juce::var(macroLanes));
         }
+        // Format 78: written only when the Song has a MIDI FX lane. The track is its Session index.
+        if (!project.timeline.midiFxLanes.empty()) {
+            juce::Array<juce::var> fxLanes;
+            for (const auto& lane : project.timeline.midiFxLanes) {
+                auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
+                o->setProperty("track", lane.track);
+                o->setProperty("device", static_cast<int>(lane.device));
+                o->setProperty("param", lane.param);
+                o->setProperty("enabled", lane.enabled); writeMode(*o, lane.mode);
+                juce::Array<juce::var> points;
+                for (const auto& point : lane.points) {
+                    auto p = juce::var(new juce::DynamicObject()); auto* object = p.getDynamicObject();
+                    object->setProperty("tick", static_cast<int>(point.tick)); object->setProperty("value", point.value);
+                    object->setProperty("curve", static_cast<int>(point.curve)); writeHandles(*object, point); points.add(p);
+                }
+                o->setProperty("points", juce::var(points)); fxLanes.add(value);
+            }
+            timelineObject->setProperty("midiFxAutomation", juce::var(fxLanes));
+        }
 
         juce::Array<juce::var> markers;
         for (const auto& m : project.timeline.markers) {
@@ -1221,6 +1249,38 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
                 if (!readHandles(*point, lane.points.back())) { error = "Invalid automation point handles."; return false; }
             }
             parsed.macroLanes.push_back(std::move(lane));
+        }
+    }
+    const auto fxValue = object->getProperty("midiFxAutomation");   // format 78
+    if (!fxValue.isVoid()) {
+        const auto* lanes = fxValue.getArray();
+        if (!lanes || lanes->size() > static_cast<int>(timeline::Timeline::maxMidiFxLanes)) { error = "Invalid MIDI FX automation lanes."; return false; }
+        for (const auto& value : *lanes) {
+            const auto* o = value.getDynamicObject();
+            automation::MidiFxLane lane;
+            if (o == nullptr || !o->getProperty("track").isInt() || !o->getProperty("device").isInt() || !o->getProperty("param").isInt()
+                || !o->getProperty("enabled").isBool()) { error = "Invalid MIDI FX automation target."; return false; }
+            lane.track = static_cast<int>(o->getProperty("track"));
+            const int device = static_cast<int>(o->getProperty("device"));
+            if (device < 1 || device > 65535) { error = "Invalid MIDI FX automation target."; return false; }
+            lane.device = static_cast<std::uint16_t>(device);
+            lane.param = static_cast<int>(o->getProperty("param"));
+            lane.enabled = static_cast<bool>(o->getProperty("enabled"));
+            if (!readMode(*o, lane.mode)) { error = "Invalid automation lane mode."; return false; }
+            const auto pointsValue = o->getProperty("points"); const auto* points = pointsValue.getArray();
+            if (!points || points->size() > static_cast<int>(automation::maxPoints)) { error = "Invalid MIDI FX automation points."; return false; }
+            for (const auto& p : *points) {
+                const auto* point = p.getDynamicObject();
+                if (!point || !point->getProperty("tick").isInt() || !point->getProperty("curve").isInt()
+                    || !(point->getProperty("value").isInt() || point->getProperty("value").isDouble())) {
+                    error = "Invalid MIDI FX automation point."; return false;
+                }
+                lane.points.push_back({static_cast<int>(point->getProperty("tick")),
+                    static_cast<float>(static_cast<double>(point->getProperty("value"))),
+                    static_cast<automation::Curve>(static_cast<int>(point->getProperty("curve")))});
+                if (!readHandles(*point, lane.points.back())) { error = "Invalid automation point handles."; return false; }
+            }
+            parsed.midiFxLanes.push_back(std::move(lane));
         }
     }
     // The file's own scene and pattern counts are checked with the rest of the project.
@@ -1752,6 +1812,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             if (const int send = automation::sendIndex(lane.parameter); send >= 0 && !parsed.returns[static_cast<std::size_t>(send)].used) {
                 error = "Send automation goes to a return that does not exist."; return false;
             }
+    }
+    for (const auto& lane : parsed.timeline.midiFxLanes) {   // a lane follows a device the track's chain really has
+        if (lane.track < 0 || lane.track >= static_cast<int>(parsed.trackSettings.size())
+            || parsed.trackSettings[static_cast<std::size_t>(lane.track)].midiFx.indexOfId(lane.device) < 0) {
+            error = "MIDI FX automation names a device that does not exist."; return false;
+        }
     }
     if (formatVersion >= 19) {
         const auto busesValue = rootObject->getProperty("buses");

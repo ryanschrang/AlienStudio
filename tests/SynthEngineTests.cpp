@@ -1,4 +1,5 @@
 #include "SynthEngine.h"
+#include "FactoryPresetPreview.h"
 #include "NoteQueue.h"
 #include "StepClock.h"
 #include <algorithm>
@@ -1074,6 +1075,29 @@ int main() {
         gliding.noteOff(57, -1);
         (void)energy(gliding, 256);
         require(gliding.activeVoices() == 0, "slide retains the original key for note-off");
+    }
+    {
+        FactoryPresetPreview preview, reference;
+        preview.prepare(48000); reference.prepare(48000);
+        preview.request(0); reference.request(0);
+        preview.beginBlock(); reference.beginBlock();
+        for (int n = 0; n < 4000; ++n)
+            require(preview.nextSample() == reference.nextSample(), "factory audition remains deterministic");
+        auto edited = presets[0];
+        edited.cutoff = 25.0;
+        const auto beforeEdit = allocations;
+        preview.requestPatch(edited, false);
+        preview.beginBlock();
+        double adjustedEnergy = 0, factoryEnergy = 0;
+        for (int n = 0; n < 2048; ++n) {
+            adjustedEnergy += std::abs(preview.nextSample());
+            factoryEnergy += std::abs(reference.nextSample());
+        }
+        require(adjustedEnergy > 0 && adjustedEnergy < factoryEnergy * 0.4,
+                "editing cutoff affects the already-held audition note");
+        preview.stop(); preview.beginBlock();
+        require(preview.nextSample() == 0 && allocations == beforeEdit,
+                "custom audition stop and patch delivery remain allocation-free");
     }
     std::cout << "Synth lifecycle, ADSR, allocation, presets and rendered DSP passed\n";
 }
