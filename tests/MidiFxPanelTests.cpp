@@ -61,6 +61,42 @@ int main() {
     check(midiFxParamText(midifx::info(midifx::Kind::chord).param[0], 1) == "Minor", "labelled choice reads as its name");
     check(midiFxParamText(midifx::info(midifx::Kind::pitch).param[0], -7) == "-7", "plain number reads as a number");
 
+    // Presets: built in, saved in a folder, loaded onto any track with fresh ids, and bad ones refused.
+    for (const auto& factory : midifx_presets::factoryPresets())
+        check(!factory.chain.empty() && factory.chain.valid(), "every built-in preset is a valid chain");
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-fx-presets", "", false);
+    panel.setPresetFolder(folder);
+    panel.showTrack(5);
+    panel.addEffect(midifx::Kind::chord);
+    panel.addEffect(midifx::Kind::pitch);
+    const auto original = panel.chain(5);
+    check(!panel.savePreset(""), "a preset needs a name");
+    check(!panel.savePreset("NUL"), "a reserved device name is refused");
+    check(panel.savePreset("My: chain"), "a chain is saved as a preset");
+    const auto saved = midifx_presets::list(folder);
+    check(saved.size() == 1 && saved[0].name == "My_ chain" && saved[0].file.existsAsFile(), "the preset is a file in the folder, named safely");
+    panel.showTrack(6);
+    check(!panel.savePreset("Empty"), "an empty chain is not saved");
+    check(panel.applyPreset(saved[0]) && panel.chain(6).count == 2 && panel.chain(6).devices[0].kind == midifx::Kind::chord
+          && panel.chain(6).devices[1].kind == midifx::Kind::pitch && panel.chain(6).devices[1].param == original.devices[1].param,
+          "loading puts the saved chain on another track");
+    check(panel.chain(5) == original, "the track it came from is unchanged");
+    // Loading onto a track that has a chain: the new devices share no id with the old ones.
+    const auto oldChain = panel.chain(6);
+    check(panel.applyPreset({"Major triad", {}, 0}) && panel.chain(6).count == 1
+          && panel.chain(6).indexOfId(oldChain.devices[0].id) < 0 && panel.chain(6).indexOfId(oldChain.devices[1].id) < 0,
+          "a loaded preset's devices get ids the old chain's lanes cannot follow");
+    check(panel.chain(6).valid(), "the loaded chain is valid");
+    // A bad file leaves the chain alone.
+    const auto junk = folder.getChildFile("junk.midifxpreset");
+    check(junk.replaceWithText("{\"format\":\"alien-midi-fx-preset\",\"version\":1,\"devices\":[{\"kind\":\"nope\"}]}"), "write a bad preset");
+    const auto keep = panel.chain(6);
+    check(!panel.applyPreset({"junk", junk, -1}) && panel.chain(6) == keep, "an invalid preset is refused and changes nothing");
+    check(junk.replaceWithText("not json") && !panel.applyPreset({"junk", junk, -1}) && panel.chain(6) == keep, "a file that is not a preset is refused");
+    check(!panel.applyPreset({"gone", folder.getChildFile("gone.midifxpreset"), -1}) && panel.chain(6) == keep, "a missing preset is refused");
+    check(panel.deletePreset(saved[0]) && midifx_presets::list(folder).size() == 1, "a saved preset can be deleted");
+    folder.deleteRecursively();
+
     if (failures == 0) std::cout << "MidiFxPanelTests passed\n";
     return failures == 0 ? 0 : 1;
 }
