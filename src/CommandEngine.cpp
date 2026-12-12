@@ -430,6 +430,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetReturnPan>(&command)) return "Set pan of return " + returnName(c->returnSlot) + " to " + juce::String(c->pan, 6);
     if (const auto* c = std::get_if<SetReturnMute>(&command)) return juce::String(c->muted ? "Mute return " : "Unmute return ") + returnName(c->returnSlot);
     if (std::holds_alternative<CreateBus>(command)) return "Add \"" + bus_edit::nextName(d) + "\" in bus slot " + juce::String(bus_edit::firstFreeSlot(d));
+    if (const auto* c = std::get_if<SetBusOutput>(&command)) return "Send bus " + busName(c->bus) + " to " + (c->output < 0 || c->output >= maxBuses ? juce::String("the master") : "bus " + busName(c->output));
     if (const auto* c = std::get_if<RenameBus>(&command)) return "Rename bus " + busName(c->bus) + " to \"" + bus_edit::storedName(c->name) + "\"";
     if (const auto* c = std::get_if<DeleteBus>(&command)) return "Delete bus " + busName(c->bus) + ", sending its tracks to the master and dropping its FX";
     if (const auto* c = std::get_if<SetBusVolume>(&command)) return "Set volume of bus " + busName(c->bus) + " to linear gain " + juce::String(c->gain, 6);
@@ -1113,6 +1114,8 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (std::holds_alternative<CreateBus>(command)) return controller.addBus() >= 0;
     if (const auto* c = std::get_if<RenameBus>(&command)) return controller.renameBus(c->bus, c->name);
     if (const auto* c = std::get_if<DeleteBus>(&command)) return controller.deleteBus(c->bus);
+    if (const auto* c = std::get_if<SetBusOutput>(&command)) // An unchanged output is a no-op, not a failure: the rest of a batch still runs.
+        return controller.document().buses[static_cast<std::size_t>(c->bus)].settings.output == c->output || controller.setBusOutput(c->bus, c->output);
     if (const auto* c = std::get_if<SetBusVolume>(&command)) return controller.setBusVolume(c->bus, c->gain);
     if (const auto* c = std::get_if<SetBusPan>(&command)) return controller.setBusPan(c->bus, c->pan);
     if (const auto* c = std::get_if<SetBusMute>(&command)) return controller.setBusMute(c->bus, c->muted);
@@ -1220,6 +1223,7 @@ std::optional<bus_edit::Edit> busEdit(const Command& command) {
     if (std::holds_alternative<CreateBus>(command)) return bus_edit::Edit{Kind::create};
     if (const auto* c = std::get_if<RenameBus>(&command)) return bus_edit::Edit{Kind::rename, c->bus, c->name};
     if (const auto* c = std::get_if<DeleteBus>(&command)) return bus_edit::Edit{Kind::remove, c->bus};
+    if (const auto* c = std::get_if<SetBusOutput>(&command)) return bus_edit::Edit{Kind::output, c->bus, {}, c->output};
     return {};
 }
 

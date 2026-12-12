@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include "BusRouting.h"
 #include "SessionCapacity.h"
 #include "SoundSettings.h"
 #include "SynthEngine.h"
@@ -199,8 +200,10 @@ struct ReturnControls {
 struct BusSettings {
     float gain{1.0f}, pan{};
     bool mute{}, solo{};
+    int output{-1};   // where the bus goes: the master (-1) or another bus slot (ROADMAP 7.2); BusRouting.h guards loops
     bool operator==(const BusSettings&) const = default;
-    bool valid() const noexcept { return std::isfinite(gain) && gain >= 0 && gain <= 2 && std::isfinite(pan) && pan >= -1 && pan <= 1; }
+    bool valid() const noexcept { return std::isfinite(gain) && gain >= 0 && gain <= 2 && std::isfinite(pan) && pan >= -1 && pan <= 1
+                                      && output >= -1 && output < maxBuses; }
     TrackSettings asTrack() const noexcept { TrackSettings t; t.gain = gain; t.pan = pan; t.mute = mute; t.solo = solo; return t; }
 };
 
@@ -208,7 +211,8 @@ struct BusControls {
     std::atomic<float> gain{1.0f}, pan{0.0f}, peak{0.0f};
     std::atomic<bool> mute{false}, solo{false};
     std::atomic<bool> active{false};   // the bus exists; a track routed to a missing bus plays through the master
-    BusSettings snapshot() const noexcept { return {gain.load(), pan.load(), mute.load(), solo.load()}; }
+    // The bus's destination lives in PluginRuntime (setBusOutput), where the alignment that depends on it is.
+    BusSettings snapshot() const noexcept { return {gain.load(), pan.load(), mute.load(), solo.load(), -1}; }
     void set(const BusSettings& s) noexcept { gain.store(s.gain); pan.store(s.pan); mute.store(s.mute); solo.store(s.solo); }
 };
 
@@ -231,7 +235,16 @@ struct SoloState {
         return !any || solo || (output >= 0 && output < maxBuses && busSoloed[static_cast<std::size_t>(output)]);
     }
     bool busHeard(int bus, bool solo) const noexcept {
-        return !any || solo || (bus >= 0 && bus < maxBuses && fedBySoloedTrack[static_cast<std::size_t>(bus)]);
+        return !any || solo || (bus >= 0 && bus < maxBuses && (fedBySoloedTrack[static_cast<std::size_t>(bus)] || busSoloed[static_cast<std::size_t>(bus)]));
+    }
+    // Once buses can feed buses (ROADMAP 7.2): soloing a track or bus keeps every bus downstream of it
+    // audible, and soloing a bus keeps every bus that feeds it, and their tracks, audible. Call after
+    // every addTrack and addBus.
+    void resolveNesting(const std::array<int, maxBuses>& busOutputs) noexcept {
+        if (!any) return;
+        for (std::size_t b = 0; b < busSoloed.size(); ++b) if (busSoloed[b]) fedBySoloedTrack[b] = true;
+        bus_routing::markDownstream(busOutputs, fedBySoloedTrack);
+        bus_routing::markUpstream(busOutputs, busSoloed);
     }
 };
 

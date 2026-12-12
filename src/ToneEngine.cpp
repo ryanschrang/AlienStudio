@@ -277,6 +277,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     for (int b = 0; b < alien::maxBuses; ++b)
         soloState.addBus(b, buses[static_cast<std::size_t>(b)].active.load() && buses[static_cast<std::size_t>(b)].solo.load());
+    // ROADMAP 7.2: the order the buses run in (sources before the bus they feed), where each one goes and how
+    // long each waits, and what solo keeps audible once buses feed buses.
+    alien::bus_routing::Flags busActive{};
+    for (std::size_t b = 0; b < busActive.size(); ++b) busActive[b] = buses[b].active.load();
+    busPlan = plugins->busPlan(busActive);
+    soloState.resolveNesting(busPlan.output);
     const bool anySolo = soloState.any;
     std::array<float, sessionTracks> peaks{};
     // T1-04 D23: each track's controls are read once per block, here, and the mix below uses this
@@ -905,16 +911,21 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
 }
 
 void ToneEngine::mixBuses(int samples) noexcept {
-    plugins->processBuses(samples);
-    for (int b = 0; b < alien::maxBuses; ++b) {
+    plugins->alignBypassingBuses(samples, busPlan);
+    // Sources first: a bus feeding another has been mixed into that one's feed before the other runs.
+    for (int k = 0; k < alien::maxBuses; ++k) {
+        const int b = busPlan.order[static_cast<std::size_t>(k)];
         const auto index = static_cast<std::size_t>(b);
+        plugins->processBus(b, samples, busPlan);
         auto strip = buses[index].snapshot().asTrack();
         strip.solo = soloState.busHeard(b, buses[index].active.load() && strip.solo);
         busMixers[index].setTarget(strip, soloState.any);
         float peak = 0.0f;
         auto& buffer = plugins->buses[index];
+        const int destination = busPlan.output[index];
+        auto& into = destination >= 0 ? plugins->busFeed[static_cast<std::size_t>(destination)] : plugins->master;
         // T1-04 D27: a bus with nothing in it this block, after its FX and alignment, whose fader has
-        // finished gliding, would only add zeros to the master and meter nothing. Its key is still silence.
+        // finished gliding, would only add zeros to its destination and meter nothing. Its key is still silence.
         if (!stemCapture && busMixers[index].settled() && silentBlock(buffer, samples)) {
             plugins->silentBusKey(index, samples);
             buses[index].peak.store(0.0f, std::memory_order_relaxed);
@@ -929,7 +940,7 @@ void ToneEngine::mixBuses(int samples) noexcept {
                 stemCapture->buses[static_cast<std::size_t>(alien::StemCapture::busBase + b)].setSample(1, i, r);
             }
             peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
-            plugins->master.addSample(0, i, l); plugins->master.addSample(1, i, r);
+            into.addSample(0, i, l); into.addSample(1, i, r);
         }
         buses[index].peak.store(peak, std::memory_order_relaxed);
     }

@@ -145,7 +145,19 @@ bool SessionProjectData::valid() const noexcept {
     if (!keysExist(masterPlugins, RackStage::master)) return false;
     for (const auto& rack : returnPlugins) if (!keysExist(rack, RackStage::returnTrack)) return false;
     for (const auto& rack : busPlugins) if (!keysExist(rack, RackStage::bus)) return false;
-    // A track can only go to a bus that exists. Buses feed only the master, so there is no cycle to check.
+    // Buses go to the master or to another bus that exists, and never loop; an unused slot goes nowhere (ROADMAP 7.2).
+    {
+        bus_routing::Outputs wanted = bus_routing::allToMaster();
+        bus_routing::Flags used{};
+        for (std::size_t b = 0; b < buses.size(); ++b) {
+            used[b] = buses[b].used;
+            if (!buses[b].used && buses[b].settings.output != -1) return false;
+            if (buses[b].used) wanted[b] = buses[b].settings.output;
+        }
+        const auto routed = bus_routing::plan(wanted, used, {});
+        for (std::size_t b = 0; b < wanted.size(); ++b) if (used[b] && routed.output[b] != wanted[b]) return false;
+    }
+    // A track can only go to a bus that exists.
     for (const auto& track : trackSettings)
         if (track.output >= 0 && (track.output >= maxBuses || !buses[static_cast<std::size_t>(track.output)].used)) return false;
     // Identities are global across tracks, master, returns and buses. Ambiguous IDs
@@ -548,6 +560,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("pan", bus.settings.pan);
         object->setProperty("mute", bus.settings.mute);
         object->setProperty("solo", bus.settings.solo);
+        object->setProperty("output", bus.settings.output);   // format 85: the master (-1) or another bus slot
         object->setProperty("plugins", rackToVar(project.busPlugins[b]));
         buses.add(value);
     }
@@ -1838,6 +1851,19 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             bus.settings = {static_cast<float>(static_cast<double>(g)), static_cast<float>(static_cast<double>(pan)),
                             static_cast<bool>(mute), static_cast<bool>(solo)};
             if (!bus.settings.valid()) { error = "A group bus's level or pan is out of range."; return false; }
+            if (formatVersion >= 85) {
+                const auto output = object->getProperty("output");
+                if (!output.isInt() || static_cast<int>(output) < -1 || static_cast<int>(output) >= maxBuses) { error = "A group bus goes to an output that is not the master or a bus slot."; return false; }
+                bus.settings.output = static_cast<int>(output);
+            }
+        }
+        {   // Buses feed the master or another bus that exists, and never loop (checked once every bus is in).
+            bus_routing::Outputs wanted = bus_routing::allToMaster();
+            bus_routing::Flags used{};
+            for (std::size_t b = 0; b < parsed.buses.size(); ++b) { used[b] = parsed.buses[b].used; if (used[b]) wanted[b] = parsed.buses[b].settings.output; }
+            const auto routed = bus_routing::plan(wanted, used, {});
+            for (std::size_t b = 0; b < wanted.size(); ++b)
+                if (used[b] && routed.output[b] != wanted[b]) { error = "A group bus goes to a bus that does not exist, or the buses loop."; return false; }
         }
         for (std::size_t t = 0; t < parsed.trackSettings.size(); ++t) {
             const int output = parsed.trackSettings[t].output;
