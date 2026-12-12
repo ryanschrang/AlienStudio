@@ -2041,6 +2041,27 @@ static void zoneEditorChecks() {
         grid.runChannelCommand(1, ChannelRackGrid::cmdShapeReset);   // leave the channel as it was
         require(shape().isDefault(), "the shape is back at the default");
     }
+    // Loop points (format 82): the Sample shape menu loops the sample between points, each choice one Undo step.
+    {
+        const auto shape = [&] { return rig.rack().channels[1].shape; };
+        grid.runChannelCommand(1, ChannelRackGrid::cmdShapeLoop);
+        require(shape().loop && !shape().pingPong && shape().loopStart == 0.0f && shape().loopEnd == 1.0f && c.undoLabel() == "Change sample shape", "Loop while held turns the loop on");
+        grid.runChannelCommand(1, ChannelRackGrid::shapeLoopStart + 2);    // 25%
+        grid.runChannelCommand(1, ChannelRackGrid::shapeLoopEnd + 2);      // 75%
+        grid.runChannelCommand(1, ChannelRackGrid::shapeCrossfade + 2);    // 20 ms
+        require(shape().loopStart == 0.25f && shape().loopEnd == 0.75f && shape().crossfadeMs == 20.0f, "the submenus set the loop's points and seam");
+        const auto shown = entries(grid.channelMenu(1));
+        require(entry(shown, ChannelRackGrid::cmdShapeLoop)->ticked && entry(shown, ChannelRackGrid::shapeLoopStart + 2)->ticked && entry(shown, ChannelRackGrid::shapeCrossfade + 2)->ticked,
+                "the menu ticks the loop");
+        grid.runChannelCommand(1, ChannelRackGrid::shapeLoopStart + 4);    // 75%: not before the end, so the end moves to 100%
+        require(shape().loopStart == 0.75f && shape().loopEnd == 1.0f, "a start past the end moves the end out");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdShapePingPong);
+        require(shape().pingPong && shape().crossfadeMs == 0.0f, "back and forth drops the seam crossfade");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdShapeReverse);
+        require(shape().reverse && !shape().loop && !shape().pingPong, "Reverse turns the loop off");
+        grid.runChannelCommand(1, ChannelRackGrid::cmdShapeReset);
+        require(shape().isDefault(), "Reset clears the loop too");
+    }
     // Granular (T2-01): the channel menu turns it on and picks its settings, each one Undo step.
     {
         const auto granular = [&] { return rig.rack().channels[1].granular; };

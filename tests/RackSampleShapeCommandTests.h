@@ -64,6 +64,35 @@ static void rackSampleShapeCommandChecks() {
                 && std::get<cmd::SetRackChannelSampleShape>(*parsed).filter == 1 && std::get<cmd::SetRackChannelSampleShape>(*parsed).cutoff == 1500.0,
             "SetRackChannelSampleShape round-trips through its script form");
     require(cmd::describe(c.document(), cmd::Command{edit}).contains("reversed"), "it describes itself");
+    // Loop points (format 82): a loop with its points, ping-pong and seam crossfade; refused when it cannot play; saved and loaded.
+    {
+        cmd::SetRackChannelSampleShape looped{channel};
+        looped.loop = true; looped.loopStart = 0.25; looped.loopEnd = 0.75; looped.crossfadeMs = 20.0;
+        require(commands.execute(looped).changed && shape().loop && shape().loopStart == 0.25f && shape().loopEnd == 0.75f && shape().crossfadeMs == 20.0f && !shape().reverse,
+                "a loop sets its points and crossfade");
+        const auto savedChannel = c.document().channelRack.channels[static_cast<std::size_t>(channel)];
+        const auto json = alien::rack::detail::shapeToVar(savedChannel.shape);
+        alien::rack::SampleShape loaded;
+        require(alien::rack::detail::shapeFromVar(json, loaded) && loaded == savedChannel.shape, "a loop saves and loads");
+        alien::rack::SampleShape plain;
+        require(!alien::rack::detail::shapeToVar(plain).getDynamicObject()->hasProperty("loop"), "a shape without a loop writes no loop fields");
+        auto older = alien::rack::detail::shapeToVar(plain);
+        alien::rack::SampleShape fresh;
+        require(alien::rack::detail::shapeFromVar(older, fresh) && fresh.isDefault(), "a shape saved before format 82 loads without a loop");
+        const auto before2 = c.document();
+        const auto backwards = commands.execute(cmd::SetRackChannelSampleShape{channel, 0, true, 0, false, 0, 0, 200, 1, 30, 0, 20000, true, false, 0, 1, 0});
+        require(!backwards.ok && alien::sameContent(before2, c.document()), "a reversed loop is refused");
+        const auto inverted = commands.execute(cmd::SetRackChannelSampleShape{channel, 0, false, 0, false, 0, 0, 200, 1, 30, 0, 20000, true, false, 0.6, 0.5, 0});
+        require(!inverted.ok && alien::sameContent(before2, c.document()), "a loop that ends before it starts is refused");
+        const auto stray = commands.execute(cmd::SetRackChannelSampleShape{channel, 0, false, 0, false, 0, 0, 200, 1, 30, 0, 20000, false, true, 0, 1, 0});
+        require(!stray.ok, "ping-pong without a loop is refused");
+        juce::String error;
+        const auto parsed = cmd::parse("SetRackChannelSampleShape", cmd::arguments(cmd::Command{looped}), error);
+        const auto* back = parsed ? std::get_if<cmd::SetRackChannelSampleShape>(&*parsed) : nullptr;
+        require(back && back->loop && back->loopStart == 0.25 && back->loopEnd == 0.75 && back->crossfadeMs == 20.0, "the loop arguments round-trip");
+        const auto oldScript = cmd::parse("SetRackChannelSampleShape", juce::JSON::parse("{\"channel\":0,\"start\":0,\"reverse\":false,\"fineCents\":0,\"envelope\":false,\"attackMs\":0,\"holdMs\":0,\"decayMs\":200,\"sustain\":1,\"releaseMs\":30,\"filter\":0,\"cutoff\":20000}"), error);
+        require(oldScript && !std::get_if<cmd::SetRackChannelSampleShape>(&*oldScript)->loop, "a script from before loops still works");
+    }
     std::cout << "PASS: Channel Rack sample shape" << std::endl;
 }
 

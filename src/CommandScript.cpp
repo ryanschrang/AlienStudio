@@ -85,6 +85,8 @@ juce::var arguments(const Command& command) {
         object->setProperty("fineCents", c->fineCents); object->setProperty("envelope", c->envelope); object->setProperty("attackMs", c->attackMs);
         object->setProperty("holdMs", c->holdMs); object->setProperty("decayMs", c->decayMs); object->setProperty("sustain", c->sustain);
         object->setProperty("releaseMs", c->releaseMs); object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff);
+        object->setProperty("loop", c->loop); object->setProperty("pingPong", c->pingPong); object->setProperty("loopStart", c->loopStart);
+        object->setProperty("loopEnd", c->loopEnd); object->setProperty("crossfadeMs", c->crossfadeMs);
         return result;
     }
     if (const auto* c = std::get_if<SetRackChannelResynthesis>(&command)) {
@@ -572,7 +574,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[209] = juce::StringArray{"stage", "rack", "chains", "selectorOn", "selector"};
     allowed[210] = juce::StringArray{"stage", "rack", "chain", "gain", "pan", "mute"};
     allowed[211] = juce::StringArray{"stage", "rack", "slot", "chain"};
-    allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff"};
+    allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1034,8 +1036,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             break;
         }
         case 207: {
-            command = SetRackChannelSampleShape{integer("channel"), number("start"), boolean("reverse"), number("fineCents"), boolean("envelope"), number("attackMs"),
-                                                number("holdMs"), number("decayMs"), number("sustain"), number("releaseMs"), integer("filter"), number("cutoff")};
+            SetRackChannelSampleShape shape{integer("channel"), number("start"), boolean("reverse"), number("fineCents"), boolean("envelope"), number("attackMs"),
+                                            number("holdMs"), number("decayMs"), number("sustain"), number("releaseMs"), integer("filter"), number("cutoff")};
+            if (ok && object != nullptr && object->hasProperty("loop")) {   // loop points (format 82); scripts without them keep working
+                shape.loop = boolean("loop"); shape.pingPong = boolean("pingPong");
+                shape.loopStart = number("loopStart"); shape.loopEnd = number("loopEnd"); shape.crossfadeMs = number("crossfadeMs");
+            }
+            command = shape;
             break;
         }
         case 173: {

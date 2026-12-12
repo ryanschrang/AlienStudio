@@ -53,6 +53,10 @@ inline juce::var shapeToVar(const SampleShape& s) {
     o->setProperty("decayMs", static_cast<double>(s.decayMs)); o->setProperty("sustain", static_cast<double>(s.sustain));
     o->setProperty("releaseMs", static_cast<double>(s.releaseMs)); o->setProperty("filter", static_cast<int>(s.filter));
     o->setProperty("cutoff", static_cast<double>(s.cutoff));
+    if (s.loop || s.loopStart != 0.0f || s.loopEnd != 1.0f) {   // format 82
+        o->setProperty("loop", s.loop); o->setProperty("pingPong", s.pingPong); o->setProperty("loopStart", static_cast<double>(s.loopStart));
+        o->setProperty("loopEnd", static_cast<double>(s.loopEnd)); o->setProperty("crossfadeMs", static_cast<double>(s.crossfadeMs));
+    }
     return shape;
 }
 inline bool shapeFromVar(const juce::var& value, SampleShape& s) {
@@ -67,7 +71,12 @@ inline bool shapeFromVar(const juce::var& value, SampleShape& s) {
         || !floatIn(o->getProperty("cutoff"), S::minCutoff, S::maxCutoff, s.cutoff)) return false;
     s.reverse = static_cast<bool>(o->getProperty("reverse")); s.envelope = static_cast<bool>(o->getProperty("envelope"));
     s.filter = static_cast<std::uint8_t>(filter);
-    return true;
+    if (o->hasProperty("loop")) {   // absent before format 82
+        if (!o->getProperty("loop").isBool() || !o->getProperty("pingPong").isBool() || !floatIn(o->getProperty("loopStart"), 0.0f, 1.0f, s.loopStart)
+            || !floatIn(o->getProperty("loopEnd"), 0.0f, 1.0f, s.loopEnd) || !floatIn(o->getProperty("crossfadeMs"), 0.0f, S::maxCrossfadeMs, s.crossfadeMs)) return false;
+        s.loop = static_cast<bool>(o->getProperty("loop")); s.pingPong = static_cast<bool>(o->getProperty("pingPong"));
+    }
+    return s.valid();
 }
 inline juce::var stringsToVar(const StringSettings& s) {
     auto strings = juce::var(new juce::DynamicObject()); auto* o = strings.getDynamicObject();

@@ -218,6 +218,10 @@ private:
         // Reverse reads the sample from its end back to `playFrames` frames in; the volume envelope is a level moved
         // by stage (0 attack, 1 hold, 2 decay, 3 sustain, 4 release); the filter is one pole per side.
         bool shaped{false}, reversed{false}, shapeEnvelope{false};
+        // Loop points: `looping` repeats [loopStart, loopEnd) (frames) while held; `loopBack` is a ping-pong note heading backwards;
+        // `loopFade` frames before loopEnd blend in the sample one loop earlier, so the seam is smooth.
+        bool looping{false}, loopPing{false}, loopBack{false};
+        double loopStart{}, loopEnd{}, loopFade{};
         double playFrames{};
         int envStage{}, envHoldLeft{};
         float envLevel{1.0f}, envAttackStep{}, envDecayStep{}, envSustain{1.0f}, envReleaseCoefficient{0.99f};
