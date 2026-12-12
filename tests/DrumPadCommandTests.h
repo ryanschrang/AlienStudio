@@ -162,6 +162,32 @@ static void drumPadCommandChecks() {
 }
 
 // SetDrumPadSound: one pad's level, balance, pitch, envelope, filter and choke group (ROADMAP 6.2), in a bank of 16 pads.
+static void drumPadLayerChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto layer = [](int pad, int of, int lo, int hi) { cmd::SetDrumPadSound s{0, pad}; s.layerOf = of; s.velMin = lo; s.velMax = hi; return s; };
+    const auto result = commands.execute(layer(4, 1, 64, 127));
+    require(result.ok && result.changed && c.document().tracks[0].drumPads[4].layerOf == 1 && c.document().tracks[0].drumPads[4].velMin == 64, "a pad becomes a velocity layer of pad 1");
+    require(engine->drumKits[0].pads[4].load().layerOf == 1 && engine->drumKits[0].pads[4].load().velMax == 127, "the engine has it");
+    require(cmd::describe(c.document(), layer(4, 1, 64, 127)).isNotEmpty(), "it has a description");
+    for (const auto& bad : {layer(5, 6, 1, 127), layer(5, 5, 1, 127), layer(0, 2, 1, 127), layer(5, 1, 90, 40), layer(5, 17, 1, 127), layer(5, 0, 0, 127), layer(5, 0, 1, 128)}) {
+        const auto refused = commands.execute(bad);
+        require(!refused.ok && !refused.changed && refused.error.isNotEmpty(), "a layer of itself, of a layer, a pad that has layers made a layer, a backwards or out-of-range velocity is refused");
+    }
+    require(c.document().tracks[0].drumPads[5] == alien::DrumPadSettings::initial(5), "a refused edit leaves the pad alone");
+    const auto saved = alien::toProjectData(c.document());
+    alien::SessionProjectData parsed; juce::String error;
+    require(alien::serializeSessionProject(saved).contains("layerOf") && alien::parseSessionProject(alien::serializeSessionProject(saved), parsed, error) && parsed.drumPads[0][4].layerOf == 1 && parsed.drumPads[0][4].velMin == 64,
+            "a layer is saved and loads back");
+    juce::String scriptError;
+    const auto round = cmd::parse("SetDrumPadSound", juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{layer(4, 1, 64, 127)}))), scriptError);
+    const auto* back = round ? std::get_if<cmd::SetDrumPadSound>(&*round) : nullptr;
+    require(back != nullptr && back->layerOf == 1 && back->velMin == 64 && back->velMax == 127, "the layer arguments round-trip through a script");
+    require(c.undo() && c.document().tracks[0].drumPads[4] == alien::DrumPadSettings::initial(4), "Undo takes the layer away");
+}
 static void drumPadSoundChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine);
