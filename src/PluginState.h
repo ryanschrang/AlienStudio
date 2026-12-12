@@ -44,6 +44,10 @@ inline const char* keySourceName(KeySource from) noexcept {
     return "track";
 }
 
+// Parallel effect chains (ROADMAP 6.3, format 81): a rack's FX slots are split into up to four chains that all hear the
+// rack's input and are mixed back together. Each FX slot belongs to one chain (PluginState::chain); inside a chain the
+// slots run in slot order. A chain with no FX is the dry path. The chains wait for the slowest one, so they sum in time.
+inline constexpr int maxParallelChains = 4;
 struct PluginState {
     juce::String descriptionXml, stateBase64;
     bool bypass{};
@@ -52,6 +56,7 @@ struct PluginState {
     // (the effect hears only its own input).
     int sidechain{-1};
     KeySource sidechainFrom{KeySource::track};   // a track before its FX unless saved otherwise (format 25)
+    int chain{0};   // an FX slot's parallel chain (format 81): 0 on everything but an effect of a rack with parallel chains
     PluginState() = default;
     PluginState(juce::String description, juce::String state, bool bypassed = false)
         : descriptionXml(std::move(description)), stateBase64(std::move(state)), bypass(bypassed) {
@@ -61,7 +66,7 @@ struct PluginState {
     bool operator==(const PluginState&) const = default;
     bool valid() const {
         return (descriptionXml.isEmpty() ? instanceId == 0 && sidechain == -1 : instanceId != 0) && sidechain >= -1 && sidechain < keySlots(sidechainFrom)
-            && (sidechain >= 0 || sidechainFrom == KeySource::track)
+            && (sidechain >= 0 || sidechainFrom == KeySource::track) && chain >= 0 && chain < maxParallelChains
             && descriptionXml.length() <= 65536 && stateBase64.length() <= maxPluginStateChars
             && (descriptionXml.isEmpty() ? stateBase64.isEmpty() : juce::parseXML(descriptionXml) != nullptr);
     }
@@ -170,10 +175,57 @@ struct InstrumentLayer {
     }
     bool valid() const {
         if (effects.size() > static_cast<std::size_t>(maxLayerEffects)) return false;
-        for (const auto& e : effects) if (!e.valid() || e.descriptionXml.isEmpty() || e.sidechain != -1) return false;
-        return instrument.valid() && !instrument.descriptionXml.isEmpty() && instrument.sidechain == -1
+        for (const auto& e : effects) if (!e.valid() || e.descriptionXml.isEmpty() || e.sidechain != -1 || e.chain != 0) return false;
+        return instrument.valid() && !instrument.descriptionXml.isEmpty() && instrument.sidechain == -1 && instrument.chain == 0
             && lowKey >= 0 && highKey <= 127 && lowKey <= highKey && std::isfinite(gain) && gain >= 0.0f && gain <= maxGain
             && lowVelocity >= 1 && highVelocity <= 127 && lowVelocity <= highVelocity && transpose >= -maxTranspose && transpose <= maxTranspose;
+    }
+};
+
+// One chain's place in the mix: level (0 to +12 dB), pan (-1 left to +1 right, equal-power) and mute.
+struct ChainMix {
+    float gain{1.0f}, pan{0.0f};
+    bool mute{false};
+    static constexpr float maxGain = 4.0f;
+    bool operator==(const ChainMix&) const = default;
+    bool isDefault() const { return *this == ChainMix{}; }
+    bool valid() const { return std::isfinite(gain) && gain >= 0.0f && gain <= maxGain && std::isfinite(pan) && pan >= -1.0f && pan <= 1.0f; }
+};
+// A rack's parallel section. `chains` is 0 for an ordinary serial rack, else 2 to 4. With the selector on, the chains
+// are crossfaded by `selector` (0 = chain 1 alone ... 1 = the last chain alone, a triangular window between), on top of
+// each chain's own level, so one knob moves between sounds the way an Ableton chain selector does.
+struct ParallelRack {
+    int chains{0};
+    std::array<ChainMix, maxParallelChains> mix{};
+    bool selectorOn{false};
+    float selector{0.0f};
+    bool operator==(const ParallelRack&) const = default;
+    bool active() const noexcept { return chains >= 2; }
+    bool isDefault() const { return *this == ParallelRack{}; }
+    bool valid() const {
+        if (chains != 0 && (chains < 2 || chains > maxParallelChains)) return false;
+        if (!std::isfinite(selector) || selector < 0.0f || selector > 1.0f) return false;
+        for (int c = 0; c < maxParallelChains; ++c) {
+            const auto& m = mix[static_cast<std::size_t>(c)];
+            if (!m.valid() || (c >= chains && !m.isDefault())) return false;
+        }
+        return chains >= 2 || (!selectorOn && selector == 0.0f);
+    }
+    // How loud chain `c` is from the selector alone: 1 on the chain, falling to 0 a whole chain away.
+    float selectorWeight(int c) const noexcept {
+        if (!selectorOn || chains < 2) return 1.0f;
+        const float position = selector * static_cast<float>(chains - 1);
+        return std::max(0.0f, 1.0f - std::abs(position - static_cast<float>(c)));
+    }
+    // What chain `c` is multiplied by before it is panned: its level and selector weight, 0 when muted.
+    float level(int c) const noexcept {
+        const auto& m = mix[static_cast<std::size_t>(c)];
+        return m.mute ? 0.0f : m.gain * selectorWeight(c);
+    }
+    // Balance pan: the side being panned away from is turned down, so the centre keeps unity gain.
+    static void panGains(float pan, float& left, float& right) noexcept {
+        pan = std::clamp(pan, -1.0f, 1.0f);
+        left = pan > 0.0f ? 1.0f - pan : 1.0f; right = pan < 0.0f ? 1.0f + pan : 1.0f;
     }
 };
 
@@ -183,6 +235,7 @@ struct PluginRackState {
     RackMacroSet macros;
     std::vector<InstrumentLayer> layers;   // a track's extra instruments; empty on the master, returns and buses
     std::vector<MacroVariation> macroVariations;   // stored macro values (format 48), oldest first
+    ParallelRack parallel;   // the FX slots' parallel chains (format 81); chains == 0 is the ordinary serial rack
     bool operator==(const PluginRackState&) const = default;
     bool hasDevice(std::uint64_t instance) const {
         if (instance == 0) return false;
@@ -205,7 +258,9 @@ struct PluginRackState {
     PluginRackState devicesOnly() const { auto copy = *this; copy.macros = {}; return copy; }
     bool valid() const {
         if (!instrument.valid() || effects.size() > 8 || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
-        for (const auto& effect : effects) if (!effect.valid() || effect.descriptionXml.isEmpty()) return false;
+        if (!parallel.valid() || instrument.chain != 0) return false;
+        for (const auto& effect : effects)
+            if (!effect.valid() || effect.descriptionXml.isEmpty() || effect.chain >= std::max(1, parallel.chains)) return false;
         for (const auto& layer : layers) if (!layer.valid()) return false;
         for (int m = 0; m < rackMacroCount; ++m) {
             const auto& macro = macros[static_cast<std::size_t>(m)];
@@ -248,6 +303,7 @@ inline juce::var pluginToVar(const PluginState& p) {
     o->setProperty("instance", instanceIdString(p.instanceId));
     if (p.sidechain >= 0) o->setProperty("sidechain", p.sidechain);
     if (p.sidechain >= 0 && p.sidechainFrom != KeySource::track) o->setProperty("sidechainFrom", keySourceName(p.sidechainFrom));
+    if (p.chain != 0) o->setProperty("chain", p.chain);   // format 81
     return value;
 }
 inline juce::var rackToVar(const PluginRackState& rack) {
@@ -272,6 +328,21 @@ inline juce::var rackToVar(const PluginRackState& rack) {
             layers.add(layer);
         }
         o->setProperty("layers", layers);
+    }
+    // Format 81: written only when the rack has parallel chains.
+    if (!rack.parallel.isDefault()) {
+        auto par = juce::var(new juce::DynamicObject()); auto* po = par.getDynamicObject();
+        po->setProperty("chains", rack.parallel.chains);
+        juce::Array<juce::var> mix;
+        for (int c = 0; c < rack.parallel.chains; ++c) {
+            const auto& m = rack.parallel.mix[static_cast<std::size_t>(c)];
+            auto entry = juce::var(new juce::DynamicObject()); auto* eo = entry.getDynamicObject();
+            eo->setProperty("gain", static_cast<double>(m.gain)); eo->setProperty("pan", static_cast<double>(m.pan)); eo->setProperty("mute", m.mute);
+            mix.add(entry);
+        }
+        po->setProperty("mix", mix);
+        if (rack.parallel.selectorOn) { po->setProperty("selector", static_cast<double>(rack.parallel.selector)); }
+        o->setProperty("parallel", par);
     }
     // Format 40: written only when a macro is named, moved or mapped.
     if (rack.macros.touched()) {
@@ -328,6 +399,10 @@ inline bool pluginFromVar(const juce::var& value, PluginState& p) {
         else if (from == "return") parsed.sidechainFrom = KeySource::returnTrack;
         else if (from != "track") return false;
     }
+    if (o->hasProperty("chain")) {   // format 81: absent on a serial effect
+        if (!o->getProperty("chain").isInt()) return false;
+        parsed.chain = static_cast<int>(o->getProperty("chain"));
+    }
     if (!parsed.valid()) return false;
     p = std::move(parsed); return true;
 }
@@ -363,6 +438,27 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
             }
             if (!layer.valid()) return false;
             rack.layers.push_back(std::move(layer));
+        }
+    }
+    if (o->hasProperty("parallel")) {   // absent before format 81, and on a serial rack
+        const auto* po = o->getProperty("parallel").getDynamicObject();
+        if (!po || !po->getProperty("chains").isInt()) return false;
+        const auto* mix = po->getProperty("mix").getArray();
+        rack.parallel.chains = static_cast<int>(po->getProperty("chains"));
+        if (!mix || rack.parallel.chains < 2 || rack.parallel.chains > maxParallelChains || mix->size() != rack.parallel.chains) return false;
+        const auto number = [](const juce::var& v, float& out) {
+            if (!(v.isDouble() || v.isInt() || v.isInt64())) return false;
+            out = static_cast<float>(static_cast<double>(v)); return true;
+        };
+        for (int c = 0; c < rack.parallel.chains; ++c) {
+            const auto* eo = (*mix)[c].getDynamicObject();
+            auto& m = rack.parallel.mix[static_cast<std::size_t>(c)];
+            if (!eo || !number(eo->getProperty("gain"), m.gain) || !number(eo->getProperty("pan"), m.pan) || !eo->getProperty("mute").isBool()) return false;
+            m.mute = static_cast<bool>(eo->getProperty("mute"));
+        }
+        if (po->hasProperty("selector")) {
+            if (!number(po->getProperty("selector"), rack.parallel.selector)) return false;
+            rack.parallel.selectorOn = true;
         }
     }
     if (o->hasProperty("macros")) {   // absent before format 40, and when every macro is untouched

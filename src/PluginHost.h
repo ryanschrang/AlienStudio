@@ -235,7 +235,15 @@ public:
                     if (const auto& fx=rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)]; fx.processor) path+=fx.processor->getLatencySamples();
                 latency=std::max(latency,path);
             }
-            for (int i=0;i<rack.effectCount;++i) if (rack.effects[static_cast<std::size_t>(i)].processor) latency += rack.effects[static_cast<std::size_t>(i)].processor->getLatencySamples();
+            // Parallel chains (ROADMAP 6.3): the slots keep their places, each tagged with its chain; the chains wait for the slowest.
+            rack.parallel=state.parallel;
+            for (int i=0;i<rack.effectCount;++i) rack.effectChain[static_cast<std::size_t>(i)]=static_cast<std::uint8_t>(state.effects[static_cast<std::size_t>(i)].chain);
+            {
+                std::array<int,maxParallelChains> path{};
+                for (int i=0;i<rack.effectCount;++i)
+                    if (rack.effects[static_cast<std::size_t>(i)].processor) path[rack.parallel.active()?rack.effectChain[static_cast<std::size_t>(i)]:0] += rack.effects[static_cast<std::size_t>(i)].processor->getLatencySamples();
+                latency += *std::max_element(path.begin(),path.end());
+            }
             if (latency > PluginRuntime::maxDelay) {
                 errors += "Rack latency exceeds 96,000 samples; processors left unloaded\n";
                 if (rack.instrument.processor) rack.instrument.processor->removeListener(this);

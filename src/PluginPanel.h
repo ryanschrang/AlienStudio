@@ -44,6 +44,10 @@ public:
         addAndMakeVisible(macroVariations); macroVariations.setButtonText("Variations..."); macroVariations.setName("Macro variations");
         macroVariations.setTooltip("Keep the eight macros' values as a named variation, recall one, or randomize the macros that move something. Each is one Undo step.");
         macroVariations.onClick=[this]{if(onMacroVariations)onMacroVariations();};
+        // Parallel effect chains (ROADMAP 6.3): split the FX slots into chains that all hear the rack's input and sum.
+        addAndMakeVisible(parallel); parallel.setButtonText("Chains..."); parallel.setName("Parallel effect chains");
+        parallel.setTooltip("Split this rack's FX into up to four parallel chains (for example a dry path beside a saturated one). Set each chain's level, pan and mute, move the selected FX between chains, or crossfade the chains with a selector. Each change is one Undo step.");
+        parallel.onClick=[this]{showParallelMenu();};
         // T2-03: offered only while Master FX is the destination.
         addChildComponent(mastering); mastering.setButtonText("Add mastering chain"); mastering.setName("Add mastering chain");
         mastering.setTooltip("Choose an editable EQ, compressor and limiter preset to append to Master FX. One Undo removes the chain.");
@@ -201,6 +205,81 @@ public:
     juce::ComboBox& slotList() noexcept { return slot; }
     // A layer's row: its number, keys, level and plugin.
     static juce::String layerKeyName(int key) { return juce::MidiMessage::getMidiNoteName(key,true,true,3)+" ("+juce::String(key)+")"; }
+    // Parallel effect chains: the rack's chain count, selector and each chain's level, pan and mute, and the chain an FX slot is in.
+    std::function<void(int,bool,double)> onParallelRack;     // chains (0 = serial), selector on, selector 0 to 1
+    std::function<void(int,double,double,bool)> onParallelChain;   // chain, level 0 to 4, pan -1 to 1, mute
+    std::function<void(int,int)> onEffectChain;              // FX slot, chain
+    juce::Button& parallelButton() noexcept { return parallel; }
+    static juce::String chainName(int chain) { return juce::String::charToString(static_cast<juce::juce_wchar>('A' + chain)); }
+    static constexpr std::array<double,7> chainLevelsDb{-12.0, -6.0, -3.0, 0.0, 3.0, 6.0, 12.0};
+    static constexpr std::array<double,5> chainPans{-1.0, -0.5, 0.0, 0.5, 1.0};
+    // Menu choice ids: 1 to 4 set 1 (serial) to 4 chains; 10 switches the selector, 11 to 15 put it at 0 to 100%; 20 + c moves the
+    // selected FX to chain c; 100 * (c + 1) + 0 to 6 sets chain c's level in dB (above), + 10 to 14 its pan, + 20 mutes it.
+    juce::PopupMenu parallelMenu() const {
+        juce::PopupMenu menu;
+        const auto& p=parallelRack;
+        menu.addItem(1,"No parallel chains (series)",true,!p.active());
+        for(int n=2;n<=maxParallelChains;++n)menu.addItem(n,juce::String(n)+" parallel chains",true,p.chains==n);
+        if(!p.active())return menu;
+        menu.addSeparator();
+        menu.addItem(10,"Chain selector",true,p.selectorOn);
+        if(p.selectorOn){
+            juce::PopupMenu position;
+            for(int k=0;k<5;++k)position.addItem(11+k,juce::String(k*25)+"%",true,std::abs(p.selector-static_cast<float>(k)*0.25f)<0.01f);
+            menu.addSubMenu("Selector position",position);
+        }
+        const int fx=selectedEffect();
+        juce::PopupMenu move;
+        for(int c=0;c<p.chains;++c)move.addItem(20+c,"Chain "+chainName(c),fx>=0,fx>=0&&fx<static_cast<int>(effectChains.size())&&effectChains[static_cast<std::size_t>(fx)]==c);
+        menu.addSubMenu(fx>=0?"Move FX "+juce::String(fx+1)+" to chain":juce::String("Move the selected FX to chain"),move,fx>=0);
+        menu.addSeparator();
+        for(int c=0;c<p.chains;++c){
+            const auto& m=p.mix[static_cast<std::size_t>(c)];
+            juce::PopupMenu chain;
+            juce::PopupMenu level;
+            for(int k=0;k<7;++k)level.addItem(100*(c+1)+k,(chainLevelsDb[static_cast<std::size_t>(k)]>0?"+":"")+juce::String(chainLevelsDb[static_cast<std::size_t>(k)],0)+" dB",true,
+                                              std::abs(m.gain-static_cast<float>(std::pow(10.0,chainLevelsDb[static_cast<std::size_t>(k)]/20.0)))<0.01f);
+            chain.addSubMenu("Level",level);
+            juce::PopupMenu pan;
+            static const char* const panNames[]{"Left","Half left","Centre","Half right","Right"};
+            for(int k=0;k<5;++k)pan.addItem(100*(c+1)+10+k,panNames[k],true,std::abs(m.pan-static_cast<float>(chainPans[static_cast<std::size_t>(k)]))<0.01f);
+            chain.addSubMenu("Pan",pan);
+            chain.addItem(100*(c+1)+20,"Mute",true,m.mute);
+            menu.addSubMenu("Chain "+chainName(c)+(m.mute?" (muted)":"")+" - "+juce::String(chainEffectCount(c))+" FX",chain);
+        }
+        return menu;
+    }
+    void showParallelMenu() {
+        juce::Component::SafePointer<PluginPanel> safe(this);
+        parallelMenu().showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&parallel),[safe](int choice){ if(safe&&choice)safe->chooseParallel(choice); });
+    }
+    // What a choice in parallelMenu() does (also called directly by tests).
+    void chooseParallel(int id) {
+        const auto& p=parallelRack;
+        if(id>=1&&id<=maxParallelChains){
+            if(onParallelRack)onParallelRack(id==1?0:id,id>=2&&p.selectorOn,id>=2&&p.selectorOn?p.selector:0.0);
+        } else if(id==10){
+            if(onParallelRack&&p.active())onParallelRack(p.chains,!p.selectorOn,p.selectorOn?0.0:static_cast<double>(p.selector));
+        } else if(id>=11&&id<=15){
+            if(onParallelRack&&p.active())onParallelRack(p.chains,true,(id-11)*0.25);
+        } else if(id>=20&&id<20+maxParallelChains){
+            const int fx=selectedEffect();
+            if(onEffectChain&&fx>=0)onEffectChain(fx,id-20);
+        } else if(id>=100){
+            const int chain=id/100-1, what=id%100;
+            if(chain<0||chain>=p.chains||!onParallelChain)return;
+            auto m=p.mix[static_cast<std::size_t>(chain)];
+            double gain=m.gain, pan=m.pan; bool mute=m.mute;
+            if(what<7)gain=std::pow(10.0,chainLevelsDb[static_cast<std::size_t>(what)]/20.0);
+            else if(what>=10&&what<15)pan=chainPans[static_cast<std::size_t>(what-10)];
+            else if(what==20)mute=!mute;
+            else return;
+            onParallelChain(chain,gain,pan,mute);
+        }
+    }
+    // The FX slot the slot list has selected (an index into the rack's effects), or -1 for the instrument, a layer or nothing.
+    int selectedEffect() const { const int id=slot.getSelectedId()-2; return id>=0&&id<static_cast<int>(effectChains.size())&&selectedLayerGroup()<0?id:-1; }
+    int chainEffectCount(int chain) const { return static_cast<int>(std::count(effectChains.begin(),effectChains.end(),chain)); }
     std::function<void()> onMasteringChain;   // T2-03: add the gentle mastering chain to Master FX
     std::function<void()> onMasteringAssistant;   // FINISH-02: analyse the mix and add a chain set from it
     // T2-03: the Master output's loudness, shown on Master FX, and what Reset asks for.
@@ -343,7 +422,9 @@ public:
                              +problem(where,layerEffectSlot+index),layerEffectIdBase+index);
             }
         }
-        for(std::size_t i=0;i<rack.effects.size();++i)slot.addItem("FX "+juce::String(static_cast<int>(i+1))+": "+name(rack.effects[i])+problem(where,static_cast<int>(i)),static_cast<int>(i+2));
+        parallelRack=rack.parallel; effectChains.clear();
+        for(const auto& effect:rack.effects)effectChains.push_back(effect.chain);
+        for(std::size_t i=0;i<rack.effects.size();++i)slot.addItem("FX "+juce::String(static_cast<int>(i+1))+(rack.parallel.active()?" ["+chainName(rack.effects[i].chain)+"]":juce::String())+": "+name(rack.effects[i])+problem(where,static_cast<int>(i)),static_cast<int>(i+2));
         // A bus has no instrument row, so its first effect is id 2; a kept id of 1 would match no item.
         const bool keptLayer=(s>=layerIdBase && s<layerIdBase+static_cast<int>(layers.size()))
             || (s>=layerEffectIdBase && slot.indexOfItemId(s)>=0);
@@ -507,8 +588,10 @@ public:
         r.removeFromTop(14);row=r.removeFromTop(macroRowHeight);
         {
             auto side=row.removeFromRight(112);
-            rackPreset.setBounds(side.removeFromTop(side.getHeight()/2).withSizeKeepingCentre(112,28));
-            macroVariations.setBounds(side.withSizeKeepingCentre(112,28));
+            const int third=side.getHeight()/3;
+            rackPreset.setBounds(side.removeFromTop(third).withSizeKeepingCentre(112,28));
+            macroVariations.setBounds(side.removeFromTop(third).withSizeKeepingCentre(112,28));
+            parallel.setBounds(side.withSizeKeepingCentre(112,28));
             row.removeFromRight(6);
         }
         const int macroWidth=juce::jmin(92,row.getWidth()/rackMacroCount);
@@ -698,8 +781,10 @@ private:
     spectrum::SpectrumView spectrumDisplay;
     juce::TextButton addLayer,layerKeys,reference,hearReference,compareMaster;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
+    ParallelRack parallelRack;             // the shown rack's parallel chains
+    std::vector<int> effectChains;         // the chain of each of the shown rack's FX
     PluginBrowser browser;
-    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset,macroVariations;
+    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset,macroVariations,parallel;
     std::vector<std::uint64_t> convolutionSlots;
     std::array<juce::Slider,rackMacroCount> macroKnobs;
     std::array<juce::TextButton,rackMacroCount> macroNames;

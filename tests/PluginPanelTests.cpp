@@ -370,6 +370,57 @@ int main() {
               "other effects show the ordinary sidechain control");
     }
     {
+        // Parallel effect chains (ROADMAP 6.3): the Chains... button's menu, and the FX rows that show their chain.
+        PluginPanel chainPanel; chainPanel.setSize(900, 700);
+        juce::KnownPluginList known;
+        PluginRackState rack;
+        rack.effects = {vst3("Dry"), vst3("Saturator"), vst3("High pass")};
+        chainPanel.refresh({"Track 1"}, rack, known);
+        auto* chains = button(chainPanel, "Chains...");
+        check(chains && chains->isVisible() && chains->getWidth() > 0, "the rack has a Chains... button");
+        check(slotTexts(*combos(chainPanel)[1])[1] == "FX 1: Dry", "a serial rack's rows show no chain");
+        int rackCalls = 0, chainCalls = 0, moves = 0, lastChains = -1, lastChain = -1, lastSlot = -1, lastTo = -1; bool lastOn = false, lastMute = false; double lastGain = 0, lastPan = 0, lastSel = -1;
+        chainPanel.onParallelRack = [&](int n, bool on, double sel) { ++rackCalls; lastChains = n; lastOn = on; lastSel = sel; };
+        chainPanel.onParallelChain = [&](int c, double g, double p, bool m) { ++chainCalls; lastChain = c; lastGain = g; lastPan = p; lastMute = m; };
+        chainPanel.onEffectChain = [&](int slot, int to) { ++moves; lastSlot = slot; lastTo = to; };
+        check(chainPanel.parallelMenu().getNumItems() == 4, "a serial rack's menu offers series and 2 to 4 chains only");
+        chainPanel.chooseParallel(2);
+        check(rackCalls == 1 && lastChains == 2 && !lastOn, "choosing two chains asks for two chains, no selector");
+        chainPanel.chooseParallel(10); chainPanel.chooseParallel(101); chainPanel.chooseParallel(20);
+        check(rackCalls == 1 && chainCalls == 0 && moves == 0, "chain choices do nothing while the rack is serial");
+
+        rack.parallel.chains = 2; rack.effects[1].chain = 1; rack.effects[2].chain = 1;
+        chainPanel.refresh({"Track 1"}, rack, known);
+        const auto rows = slotTexts(*combos(chainPanel)[1]);
+        check(rows[1] == "FX 1 [A]: Dry" && rows[2] == "FX 2 [B]: Saturator" && rows[3] == "FX 3 [B]: High pass", "each FX row shows its chain: " + rows.joinIntoString("|"));
+        check(chainPanel.parallelMenu().getNumItems() > 4, "a parallel rack's menu adds the selector, moves and each chain");
+        chainPanel.chooseParallel(1);
+        check(rackCalls == 2 && lastChains == 0, "choosing series turns the chains off");
+        chainPanel.chooseParallel(3);
+        check(lastChains == 3, "choosing three chains asks for three");
+        chainPanel.chooseParallel(10);
+        check(lastChains == 2 && lastOn && lastSel == 0.0, "the selector switches on at 0%");
+        chainPanel.chooseParallel(13);
+        check(lastChains == 2 && lastOn && lastSel == 0.5, "a selector position is 0.25 steps");
+        auto* list = combos(chainPanel)[1];
+        list->setSelectedId(3, juce::dontSendNotification); list->onChange();   // FX 2
+        chainPanel.chooseParallel(20);
+        check(moves == 1 && lastSlot == 1 && lastTo == 0, "moving the selected FX to chain A names its slot and chain");
+        list->setSelectedId(1, juce::dontSendNotification); list->onChange();   // the instrument
+        chainPanel.chooseParallel(21);
+        check(moves == 1, "an instrument row cannot be moved to a chain");
+        chainPanel.chooseParallel(100 + 3);   // chain A level 0 dB
+        check(chainCalls == 1 && lastChain == 0 && std::abs(lastGain - 1.0) < 1e-9 && lastPan == 0.0 && !lastMute, "a level choice keeps the pan and mute");
+        chainPanel.chooseParallel(200 + 6);   // chain B +12 dB
+        check(lastChain == 1 && std::abs(lastGain - std::pow(10.0, 12.0 / 20.0)) < 1e-9, "chain B's level is +12 dB");
+        chainPanel.chooseParallel(200 + 14);  // chain B right
+        check(lastChain == 1 && lastPan == 1.0 && !lastMute, "chain B's pan is right");
+        chainPanel.chooseParallel(200 + 20);
+        check(lastChain == 1 && lastMute, "a mute choice mutes the chain");
+        chainPanel.chooseParallel(300 + 3);
+        check(chainCalls == 4, "a chain the rack does not have is ignored");
+    }
+    {
         // T2-03: the mastering chain is offered on Master FX only, and its button asks the host for it.
         PluginPanel masterPanel; masterPanel.setSize(900, 500);
         juce::KnownPluginList known; int asked = 0;

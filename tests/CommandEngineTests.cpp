@@ -681,6 +681,7 @@ static void relinkAudioCommandChecks() {
 #include "MasteringChainTests.h"
 #include "CrossFamilyPluginTests.h"
 #include "InstrumentLayerCommandTests.h"
+#include "ParallelChainCommandTests.h"
 #include "MasterVolumeCommandTests.h"
 #include "TempoCommandTests.h"
 #include "RackChannelCommandTests.h"
@@ -937,6 +938,7 @@ int main() {
     crossFamilyBatchTests();
     crossFamilyPluginTransactionChecks();
     instrumentLayerCommandChecks();
+    parallelChainCommandChecks();
     previewTests();
     invalidArgumentTests();
     parseTests();

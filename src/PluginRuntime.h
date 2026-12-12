@@ -91,6 +91,13 @@ public:
         int layerCount{};
         std::array<std::array<Slot,maxLayerEffects>,maxInstrumentLayers> layerEffects;   // each layer's own FX
         std::array<int,maxInstrumentLayers> layerEffectCount{};
+        // Parallel chains (ROADMAP 6.3): which chain each FX slot belongs to and how the chains mix. `parallel.chains` of 0
+        // is the ordinary serial rack. The mix is set by the host while detached; the audio thread keeps the levels it
+        // last used, to ramp from them.
+        std::array<std::uint8_t,8> effectChain{};
+        ParallelRack parallel;
+        std::array<float,maxParallelChains> chainLevel{};
+        bool chainLevelKnown{};
         Slot& slotAt(int index) noexcept {   // the instrument, an FX slot, a layer or a layer's effect
             if (index < 0) return instrument;
             if (isLayerSlot(index)) return layers[static_cast<std::size_t>(index - layerSlotBase)];
@@ -189,6 +196,7 @@ public:
         for (auto& m : midi) m.ensureSize(trackMidiBytes);
         layerMidi.ensureSize(trackMidiBytes);
         layerScratch.setSize(2, blockSize);
+        chainScratch.setSize(2, blockSize); chainMix.setSize(2, blockSize);
         for (auto& m : channelMidi) m.ensureSize(rackChannelMidiBytes);
         channelScratch.setSize(2, blockSize);
         emptyMidi.ensureSize(65536);
@@ -214,7 +222,8 @@ public:
     // plugins holds no alignment audio at all. There are four stages, each sized on its own, so a stage
     // that grows does not disturb the others.
     // layerAlignment lines a track's instrument and its layers up with each other (instrument racks part 2).
-    enum AlignmentStage { trackAlignment, sourceAlignment, busAlignment, returnAlignment, layerAlignment, alignmentStageCount };
+    enum AlignmentStage { trackAlignment, sourceAlignment, busAlignment, returnAlignment, layerAlignment, parallelAlignment, alignmentStageCount };
+    // parallelAlignment lines a rack's parallel FX chains up with each other (ROADMAP 6.3).
     // A stage's line length is the latency it needs, rounded up to this many samples (0 stays 0), so a
     // plugin whose latency moves a little does not reallocate every time.
     static constexpr int alignmentGranule = 1024;
@@ -225,13 +234,14 @@ public:
     // The latency each stage must hold for the plugins as they report themselves now, on every track
     // slot (not only those in use, so a track coming into use never needs more).
     std::array<int, alignmentStageCount> alignmentNeeded() const noexcept {
-        int track = 0, layered = 0;
+        int track = 0, layered = 0, parallel = 0;
+        for (int r = 0; r < rackCount; ++r) parallel = std::max(parallel, chainsLatency(racks[static_cast<std::size_t>(r)]));
         for (int t = 0; t < maxSessionTracks; ++t) {
             const auto& rack = racks[static_cast<std::size_t>(t)];
             track = std::max(track, rackLatency(rack));
             if (rack.layerCount > 0 && !rack.frozen) layered = std::max(layered, instrumentLatency(rack));
         }
-        return {track, rackChannelLatency(), busLatency(), returnLatency(), layered};
+        return {track, rackChannelLatency(), busLatency(), returnLatency(), layered, parallel};
     }
     // Message thread (or the owner of an idle engine). Allocates new storage for each stage that needs
     // more than it has, or, with `shrink`, a different amount; the audio thread adopts it at its next
@@ -314,8 +324,17 @@ public:
             for (int e = 0; e < chain.layerEffectCount[static_cast<std::size_t>(l)]; ++e) path += raw(chain.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)]);
             latency = std::max(latency, path);
         }
-        for (int i = 0; i < chain.effectCount; ++i) latency += raw(chain.effects[static_cast<std::size_t>(i)]);
-        return latency;
+        if (!chain.parallel.active()) {
+            for (int i = 0; i < chain.effectCount; ++i) latency += raw(chain.effects[static_cast<std::size_t>(i)]);
+            return latency;
+        }
+        std::int64_t slowest = 0;   // parallel chains: the slowest one
+        for (int c = 0; c < chain.parallel.chains; ++c) {
+            std::int64_t path = 0;
+            for (int i = 0; i < chain.effectCount; ++i) if (chain.effectChain[static_cast<std::size_t>(i)] == c) path += raw(chain.effects[static_cast<std::size_t>(i)]);
+            slowest = std::max(slowest, path);
+        }
+        return latency + slowest;
     }
     void silence(std::size_t track, int onlyChannel = 0) noexcept {
         for (int channel=1;channel<=16;++channel) {
@@ -355,7 +374,7 @@ public:
     // its instrument to end every note. Slots out of use cost nothing in instruments(), effectsAndAlign() or alignment.
     void useTracks(std::size_t n) noexcept {
         n = std::clamp<std::size_t>(n, 1, tracks.size());
-        for (auto t = n; t < inUse; ++t) { keys[t] = {}; postKeys[t] = {}; delays[t].forget(); sourceDelays[t].forget(); for (auto& d : layerDelays[t]) d.forget(); }
+        for (auto t = n; t < inUse; ++t) { keys[t] = {}; postKeys[t] = {}; delays[t].forget(); sourceDelays[t].forget(); for (auto& d : layerDelays[t]) d.forget(); for (auto& d : parallelDelays[t]) d.forget(); }
         for (auto t = inUse; t < n; ++t) silence(t);
         inUse = n;
     }
@@ -439,11 +458,59 @@ public:
             latency += slotLatency(rack.layerEffects[static_cast<std::size_t>(layer)][static_cast<std::size_t>(e)]);
         return std::clamp(latency, 0, maxDelay);
     }
+    // One parallel chain's FX, one after the other (in slot order).
+    static int chainLatency(const Rack& rack, int chain) noexcept {
+        int latency = 0;
+        for (int i = 0; i < rack.effectCount; ++i) if (rack.effectChain[static_cast<std::size_t>(i)] == chain) latency += slotLatency(rack.effects[static_cast<std::size_t>(i)]);
+        return std::clamp(latency, 0, maxDelay);
+    }
+    // The slowest parallel chain: how long the faster ones wait for it. 0 for a serial rack.
+    static int chainsLatency(const Rack& rack) noexcept {
+        if (rack.frozen || !rack.parallel.active()) return 0;
+        int slowest = 0;
+        for (int c = 0; c < rack.parallel.chains; ++c) slowest = std::max(slowest, chainLatency(rack, c));
+        return slowest;
+    }
+    // The FX stage of a rack: its slots one after the other, or its parallel chains side by side (the slowest).
+    static int effectsLatency(const Rack& rack) noexcept {
+        if (rack.parallel.active()) return chainsLatency(rack);
+        int latency = 0;
+        for (int i = 0; i < rack.effectCount; ++i) latency += slotLatency(rack.effects[i]);
+        return std::clamp(latency, 0, maxDelay);
+    }
     int rackLatency(const Rack& rack) const noexcept {
         if(rack.frozen)return 0;
-        int latency = instrumentLatency(rack);
-        for (int i = 0; i < rack.effectCount; ++i) latency += slotLatency(rack.effects[i]);
-        return std::clamp(latency,0,maxDelay);
+        return std::clamp(instrumentLatency(rack) + effectsLatency(rack),0,maxDelay);
+    }
+    // Runs a rack's FX on `buffer`: one after the other, or (parallel chains) each chain on its own copy of the input,
+    // lined up behind the slowest chain, then mixed by level and pan. A muted or faded-out chain still runs, so its
+    // tail is there when it comes back. Level changes ramp across the block. No allocation, no lock.
+    void runEffects(Rack& rack, int rackIndex, juce::AudioBuffer<float>& buffer, int samples) {
+        if (rack.frozen) return;
+        if (!rack.parallel.active()) {
+            for (int i = 0; i < rack.effectCount; ++i) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, i, buffer, emptyMidi, samples); }
+            return;
+        }
+        samples = std::min(samples, blockSize);
+        const int slowest = chainsLatency(rack);
+        auto& lines = parallelDelays[static_cast<std::size_t>(rackIndex)];
+        chainMix.clear(0, samples);
+        for (int c = 0; c < rack.parallel.chains; ++c) {
+            for (int ch = 0; ch < 2; ++ch) chainScratch.copyFrom(ch, 0, buffer, ch, 0, samples);
+            for (int i = 0; i < rack.effectCount; ++i)
+                if (rack.effectChain[static_cast<std::size_t>(i)] == c) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, i, chainScratch, emptyMidi, samples); }
+            align(lines[static_cast<std::size_t>(c)], chainScratch, samples, slowest - chainLatency(rack, c));
+            const float target = rack.parallel.level(c);
+            const float from = rack.chainLevelKnown ? rack.chainLevel[static_cast<std::size_t>(c)] : target;
+            rack.chainLevel[static_cast<std::size_t>(c)] = target;
+            float left = 1.0f, right = 1.0f;
+            ParallelRack::panGains(rack.parallel.mix[static_cast<std::size_t>(c)].pan, left, right);
+            if (from == 0.0f && target == 0.0f) continue;
+            chainMix.addFromWithRamp(0, 0, chainScratch.getReadPointer(0), samples, from * left, target * left);
+            chainMix.addFromWithRamp(1, 0, chainScratch.getReadPointer(1), samples, from * right, target * right);
+        }
+        rack.chainLevelKnown = true;
+        for (int ch = 0; ch < 2; ++ch) buffer.copyFrom(ch, 0, chainMix, ch, 0, samples);
     }
     // Audio thread, before the block is processed: sets each automated plugin parameter to its lane's value at
     // `tick`, so automation is applied once per block (at most blockSize samples late). A lane whose plugin is
@@ -622,7 +689,7 @@ public:
         int maximum = 0;
         for (std::size_t t = 0; t < inUse; ++t) {
             auto& rack = racks[t];
-            if(!rack.frozen)for (int i = 0; i < rack.effectCount; ++i) { emptyMidi.clear(); process(rack.effects[i],static_cast<int>(t),i,tracks[t],emptyMidi,samples); }
+            runEffects(rack, static_cast<int>(t), tracks[t], samples);
             maximum = std::max(maximum,rackLatency(rack));
         }
         for (std::size_t t = 0; t < inUse; ++t) align(delays[t],tracks[t],samples,maximum-rackLatency(racks[t]));
@@ -637,7 +704,7 @@ public:
         for (int b = 0; b < maxBuses; ++b) {
             auto& rack = racks[static_cast<std::size_t>(busIndex(b))];
             auto& buffer = buses[static_cast<std::size_t>(b)];
-            if(!rack.frozen)for (int i = 0; i < rack.effectCount; ++i) { emptyMidi.clear(); process(rack.effects[i], busIndex(b), i, buffer, emptyMidi, samples); }
+            runEffects(rack, busIndex(b), buffer, samples);
             align(busDelays[static_cast<std::size_t>(b)],buffer, samples, slowest - rackLatency(rack));
         }
         for (int r = 0; r < maxReturns; ++r)
@@ -658,7 +725,7 @@ public:
         for (int r = 0; r < maxReturns; ++r) {
             if (!returnLive[static_cast<std::size_t>(r)]) continue;
             auto& rack = racks[static_cast<std::size_t>(returnIndex(r))];
-            if(!rack.frozen)for (int i = 0; i < rack.effectCount; ++i) { emptyMidi.clear(); process(rack.effects[i], returnIndex(r), i, returns[static_cast<std::size_t>(r)], emptyMidi, samples); }
+            runEffects(rack, returnIndex(r), returns[static_cast<std::size_t>(r)], samples);
             slowest = std::max(slowest, rackLatency(rack));
         }
         for (int r = 0; r < maxReturns; ++r)
@@ -682,7 +749,7 @@ public:
         return slowest;
     }
     void processMaster(int samples) {
-        for (int i = 0; i < racks[masterIndex].effectCount; ++i) { emptyMidi.clear(); process(racks[masterIndex].effects[i], masterIndex, i, master, emptyMidi, samples); }
+        runEffects(racks[masterIndex], masterIndex, master, samples);
         renderedSamples += samples;
     }
     void prepareSlot(Slot& slot,int rack=-1,int index=-2) {
@@ -752,7 +819,16 @@ public:
                     path += slotTail(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],rackIndex,layerEffectSlot(l,e));
                 tail = std::max(tail, path);
             }
-            for (int i=0;i<rack.effectCount;++i) tail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,i);
+            if (rack.parallel.active()) {   // chains ring side by side: the longest tail
+                double longestChain = 0;
+                for (int c=0;c<rack.parallel.chains;++c) {
+                    double chainTail = 0;
+                    for (int i=0;i<rack.effectCount;++i) if (rack.effectChain[static_cast<std::size_t>(i)]==c) chainTail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,i);
+                    longestChain = std::max(longestChain, chainTail);
+                }
+                tail += longestChain;
+            } else
+                for (int i=0;i<rack.effectCount;++i) tail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,i);
             return std::isfinite(tail) ? std::clamp(tail,0.0,30.0) : 30.0;
         };
         double longest=0, busTail=0, returnTail=0;
@@ -827,6 +903,7 @@ private:
         switch (stage) {
         case trackAlignment: case sourceAlignment: return maxSessionTracks + 1;    // the tracks and `live`
         case layerAlignment: return maxSessionTracks * (1 + maxInstrumentLayers); // each track's instrument and layers
+        case parallelAlignment: return rackCount * maxParallelChains;             // each rack's parallel chains
         case busAlignment: return maxBuses + maxReturns + 1;                       // bus chains, sends, direct mix
         case returnAlignment: return maxReturns + 1;                               // return chains, dry mix
         case alignmentStageCount: break;
@@ -840,6 +917,7 @@ private:
         case busAlignment: for (auto& d : busDelays) fn(d); for (auto& d : sendDelays) fn(d); fn(directDelay); break;
         case returnAlignment: for (auto& d : returnDelays) fn(d); fn(dryDelay); break;
         case layerAlignment: for (auto& track : layerDelays) for (auto& d : track) fn(d); break;
+        case parallelAlignment: for (auto& rack : parallelDelays) for (auto& d : rack) fn(d); break;
         case alignmentStageCount: break;
         }
     }
@@ -947,6 +1025,8 @@ private:
     std::array<std::array<float,blockSize>,maxPluginChannels-2> wideScratch{};   // an instrument's channels past two
     std::array<Delay,maxSessionTracks+1> delays;
     std::array<std::array<Delay,1+maxInstrumentLayers>,maxSessionTracks> layerDelays;   // each track's instrument, then its layers
+    std::array<std::array<Delay,maxParallelChains>,rackCount> parallelDelays;   // each rack's parallel chains, waiting for the slowest
+    juce::AudioBuffer<float> chainScratch, chainMix;   // one parallel chain's audio, and the chains mixed so far
     juce::MidiBuffer layerMidi;                 // this block's notes for one layer (its key range), preallocated
     juce::AudioBuffer<float> layerScratch;      // what one layer plays this block, before it is mixed in
     std::array<Delay,maxReturns> returnDelays;
