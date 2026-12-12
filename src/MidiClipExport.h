@@ -242,14 +242,14 @@ inline void collectPianoRollNotes(const PianoRollPattern& pattern,
     for (std::int64_t pass = firstPass; pass <= lastPass; ++pass) {
         const std::int64_t passOffset = pass * loopTicks;
         for (const auto& note : pattern.notes) {
-            if (note.probability <= 0.0f) continue;
+            if (note.performance.portamento || note.probability <= 0.0f) continue;
             const std::int64_t rawStart = passOffset + PianoRollPattern::toTicks(note.startStep);
             const std::int64_t rawEnd = rawStart + std::max<std::int64_t>(1, PianoRollPattern::toTicks(note.lengthSteps));
             if (rawEnd <= cStart || rawStart >= cEnd) continue;
             const std::int64_t start = std::max(rawStart, cStart);
             const std::int64_t end = std::min(rawEnd, cEnd);
             if (end <= start) continue;
-            out.push_back({channel, std::clamp(note.pitch, 0, 127), start - cStart + tickShift,
+            out.push_back({note.performance.channel != 0 ? note.performance.channel : channel, std::clamp(note.pitch, 0, 127), start - cStart + tickShift,
                            end - start, velocityToMidi(note.velocity)});
         }
     }
@@ -278,14 +278,14 @@ inline void collectRackPatternNotes(const rack::Project& rack, int patternIndex,
             for (std::int64_t pass = firstPass; pass <= lastPass; ++pass) {
                 const std::int64_t passOffset = pass * patTicks;
                 for (const auto& note : seq.notes) {
-                    if (note.probability <= 0.0f) continue;
+                    if (note.performance.portamento || note.probability <= 0.0f) continue;
                     const std::int64_t rawStart = passOffset + PianoRollPattern::toTicks(note.startStep);
                     const std::int64_t rawEnd = rawStart + std::max<std::int64_t>(1, PianoRollPattern::toTicks(note.lengthSteps));
                     if (rawEnd <= cStart || rawStart >= cEnd) continue;
                     const std::int64_t start = std::max(rawStart, cStart);
                     const std::int64_t end = std::min(rawEnd, cEnd);
                     if (end <= start) continue;
-                    dest.push_back({1, std::clamp(note.pitch, 0, 127), start - cStart + tickShift,
+                    dest.push_back({note.performance.channel, std::clamp(note.pitch, 0, 127), start - cStart + tickShift,
                                     end - start, velocityToMidi(note.velocity)});
                 }
             }
@@ -329,7 +329,7 @@ inline void collectRackPatternNotes(const rack::Project& rack, int patternIndex,
                     if (hStart < cStart || hStart >= cEnd) continue;
                     const std::int64_t hEnd = std::min(cEnd, hStart + gateTicks);
                     if (hEnd <= hStart) continue;
-                    const ExportNote note{isInstrument ? 1 : gmDrumChannel, pitch, hStart - cStart + tickShift, hEnd - hStart, vel};
+                    const ExportNote note{isInstrument ? 0 : gmDrumChannel, pitch, hStart - cStart + tickShift, hEnd - hStart, vel};
                     if (isInstrument) melodicNotes[c].push_back(note);
                     else drumNotes.push_back(note);
                 }
@@ -391,8 +391,8 @@ inline juce::MidiFile buildClipMidiFile(const PianoRollPattern& pattern,
     std::vector<ExportNote> notes;
     notes.reserve(pattern.notes.size());
     for (const auto& n : pattern.notes) {
-        if (n.probability <= 0.0f) continue;
-        notes.push_back({ch, n.pitch,
+        if (n.performance.portamento || n.probability <= 0.0f) continue;
+        notes.push_back({n.performance.channel != 0 ? n.performance.channel : ch, n.pitch,
                          std::max<std::int64_t>(0, PianoRollPattern::toTicks(n.startStep)),
                          std::max<std::int64_t>(1, PianoRollPattern::toTicks(n.lengthSteps)),
                          velocityToMidi(n.velocity)});
@@ -448,7 +448,6 @@ inline juce::MidiFile buildRackPatternMidiFile(const rack::Project& rack,
     std::map<int, std::vector<ExportNote>> melodicNotes;
     detail::collectRackPatternNotes(rack, patternIndex, 0, patTicks, 0, false, drumNotes, melodicNotes);
     sanitizeNotes(drumNotes);
-    for (auto& [chIdx, list] : melodicNotes) sanitizeNotes(list);
     std::erase_if(melodicNotes, [](const auto& kv) { return kv.second.empty(); });
 
     const auto& rawName = rack.patternNames[static_cast<std::size_t>(patternIndex)];
@@ -483,7 +482,7 @@ inline juce::MidiFile buildRackPatternMidiFile(const rack::Project& rack,
         int nextCh = 0;
         for (auto& [chIdx, list] : melodicNotes) {
             const int midiCh = detail::nextMelodicChannel(nextCh);
-            for (auto& n : list) n.channel = midiCh;
+            for (auto& n : list) if (n.channel == 0) n.channel = midiCh;
             sanitizeNotes(list);
             const auto& chName = rack.info[static_cast<std::size_t>(chIdx)].name;
             const juce::String label = chName.empty()
@@ -596,12 +595,12 @@ inline juce::MidiFile buildSongMidiFile(const ProjectDocument& doc,
                 continue;
             }
             if (clip.pattern != nullptr && !clip.pattern->notes.empty())
-                detail::collectPianoRollNotes(*clip.pattern, cStart, cEnd, tickShift, 1, trackNotes);
+                detail::collectPianoRollNotes(*clip.pattern, cStart, cEnd, tickShift, 0, trackNotes);
         }
 
         if (!trackNotes.empty()) {
             const int trackChannel = trackDrums ? gmDrumChannel : detail::nextMelodicChannel(nextCh);
-            for (auto& n : trackNotes) n.channel = trackChannel;
+            for (auto& n : trackNotes) if (n.channel == 0) n.channel = trackChannel;
             sanitizeNotes(trackNotes);
         }
         if (!trackNotes.empty()) {
@@ -636,10 +635,9 @@ inline juce::MidiFile buildSongMidiFile(const ProjectDocument& doc,
         exportedTracks.push_back({"Channel Rack Drums", std::move(rackDrumNotes)});
     }
     for (auto& [chIdx, notes] : rackMelodicNotes) {
-        sanitizeNotes(notes);
         if (notes.empty()) continue;
         const int midiCh = detail::nextMelodicChannel(nextCh);
-        for (auto& n : notes) n.channel = midiCh;
+        for (auto& n : notes) if (n.channel == 0) n.channel = midiCh;
         sanitizeNotes(notes);
         totalNotes += static_cast<int>(notes.size());
         for (const auto& n : notes) songMaxEnd = std::max(songMaxEnd, n.startTicks + n.lengthTicks);

@@ -529,6 +529,30 @@ static void synthCallback() {
     rig.render(6000); require(rig.render(1000).peak < 0.001f, "Song region sends note-offs with the synth's release envelope");
 }
 
+static void rackPortamentoCallback() {
+    const auto crossings = [](int slideChannel) {
+        auto rig = std::make_unique<Rig>();
+        rig->project.setInstrumentPreset(0, 9);
+        alien::PianoRollPattern notes; notes.loopSteps = 16;
+        notes.add(57, 0, 2, 0.6f); notes.add(69, 0.25, 0.5, 0.6f);
+        notes.notes[0].performance.channel = 5;
+        notes.notes[1].performance = {slideChannel, 0, true};
+        require(rig->project.setChannelNotes(0, 0, notes), "assign grouped rack slide notes");
+        rig->publish();
+        rig->engine.patternMode.store(alien::rackMode);
+        rig->engine.playing.store(true);
+        rig->render(5000);
+        const auto samples = rig->capture(4800);
+        int rising = 0;
+        for (std::size_t i = 1; i < samples.size(); ++i)
+            if (samples[i - 1] <= 0 && samples[i] > 0) ++rising;
+        return rising;
+    };
+    const auto matching = crossings(5), unmatched = crossings(6);
+    require(matching >= 43 && matching <= 45 && unmatched >= 21 && unmatched <= 23,
+            "a fractional rack slide glides held voices of the matching colour only");
+}
+
 static void performLaunches() {
     for (int tab : {1, 2, alien::rackTabIndex}) {
         require(alien::patternModeForTab(tab, alien::sessionMode, false, true) == alien::sessionMode,
@@ -1204,6 +1228,7 @@ int main(int argc, char** argv) {
     timelineOverlapLifecycle();
     stableSongBindingAcrossBankReorder();
     synthCallback();
+    rackPortamentoCallback();
     melodicCallback();
     songTriggerConditions();
     silentInEveryOtherMode();

@@ -642,7 +642,7 @@ private:
     void resetMidiControllers() noexcept;
     void resetMidiInput() noexcept;   // the pipe's reset, and every mapped pad and button released
     void liveRackNote(int note, float velocity, int channel) noexcept;
-    void sendExternalTrackNote(std::size_t track, int note, float velocity, bool on, int sampleOffset) noexcept;
+    void sendExternalTrackNote(std::size_t track, int note, float velocity, bool on, int sampleOffset, int channelOverride = 0) noexcept;
     // What an External Instrument sees of a track's MIDI output (HardwareIO::midi).
     static alien::HardwareIO::MidiPort::State hardwareMidiState(void* context, int track) noexcept;
     static void hardwareMidiNote(void* context, int track, int note, float velocity, bool on, int sampleOffset) noexcept;
@@ -653,6 +653,12 @@ private:
     struct PatternSend {
         ToneEngine* engine; std::size_t track;
         void operator()(int n, float v, bool on) const noexcept { engine->sendPattern(track, n, v, on); }
+        void group(const alien::PianoRollNote& note, float velocity, bool on) const noexcept {
+            engine->sendGroupedPattern(track, note, velocity, on);
+        }
+        void slide(const alien::PianoRollNote& note, float velocity, int samples) const noexcept {
+            engine->slidePattern(track, note, velocity, samples);
+        }
         void operator()(int n, float v, bool on, int voice, alien::NoteExpression::Value x) const noexcept {
             engine->sendExpressivePattern(track, n, v, on, voice, x);
         }
@@ -666,6 +672,8 @@ private:
     // Once a block: each note playing with its expression takes its value at the playhead.
     void updatePatternExpression(std::size_t track) noexcept;
     void sendPattern(std::size_t track, int note, float velocity, bool on) noexcept;
+    void sendGroupedPattern(std::size_t track, const alien::PianoRollNote& note, float velocity, bool on) noexcept;
+    void slidePattern(std::size_t track, const alien::PianoRollNote& note, float velocity, int samples) noexcept;
     // PARITY-09: a clip note after the track's MIDI FX chain (sendPattern is what the clip plays into the chain).
     void sendPatternDirect(std::size_t track, int note, float velocity, bool on) noexcept;
     // Ends every note a track's chain is sounding and starts its devices fresh (a stop, a hard cut, a slot leaving use).

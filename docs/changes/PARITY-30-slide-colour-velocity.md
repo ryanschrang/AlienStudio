@@ -1,0 +1,2 @@
+checklist-id: MIDI-05
+checklist: Piano Roll notes support 16 MIDI colour channels and deterministic velocity deviation (Alt-drag in the velocity lane). Built-in synths in Song, Session, and the Channel Rack glide held notes in the matching colour group. Project format 79 persists the settings, and MIDI file import and export carry channel assignments. Manual listening and plug-in portamento remain pending.

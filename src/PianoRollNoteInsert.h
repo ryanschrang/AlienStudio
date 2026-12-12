@@ -59,6 +59,7 @@ inline NoteInsertResult insertNotes(PianoRollPattern& pattern, std::span<const P
         if (id == 0) { ++result.skipped; continue; }
         // Inserting a source block preserves valid expression, including values
         // below add()'s minimum for newly drawn notes. Keep its invalid-value sanitization.
+        if (note.performance.valid()) pattern.find(id)->performance = note.performance;
         if (note.velocity > 0 && note.velocity <= 1) pattern.find(id)->velocity = note.velocity;
         result.selection.add(id);
         ++result.added;

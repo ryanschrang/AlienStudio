@@ -1193,8 +1193,13 @@ public:
             activeId = hit;
             if (hit != 0 && !e.mods.isPopupMenu()) {
                 beginEdit();
-                drag = Drag::velocity;
-                changeVelocity(e.position.y, a);
+                if (e.mods.isAltDown()) {
+                    drag = Drag::velocityDeviation;
+                    deviationDragStart = pattern.find(hit)->performance.velocityDeviation;
+                } else {
+                    drag = Drag::velocity;
+                    changeVelocity(e.position.y, a);
+                }
             }
             updateSelection();
             return;
@@ -1274,6 +1279,12 @@ public:
             return;
         }
         if (drag == Drag::velocity) { changeVelocity(e.position.y, a); return; }
+        if (drag == Drag::velocityDeviation) {
+            const int deviation = std::clamp(deviationDragStart - juce::roundToInt(
+                127.0f * e.getDistanceFromDragStartY() / std::max(1, a.velocity.getHeight() - 18)), 0, 127);
+            setSelectedPerformance([deviation](auto& value) { value.velocityDeviation = deviation; });
+            return;
+        }
         if (drag == Drag::expression) {   // MIDI-08 part 5: a line from the last position, so a fast drag leaves no gaps
             const std::pair<double, double> to { laneStep(e.position.x, a), laneValue(e.position.y, a) };
             if (activeController() >= 0) drawControllerLine(expressionFrom, to);
@@ -1410,7 +1421,8 @@ public:
 
 private:
     struct Areas { juce::Rectangle<int> ruler, piano, grid, velocity; };
-    enum class Drag { none, move, resize, velocity, audition, marquee, expression };
+    enum class Drag { none, move, resize, velocity, velocityDeviation, audition, marquee, expression };
+    int deviationDragStart{};
     static constexpr int lowestPitch = 0, highestPitch = 127, defaultVisiblePitches = 24;
     int visiblePitches { defaultVisiblePitches };
     bool compactPanel() const { return panelOpen && getHeight() < 378; }
@@ -1526,12 +1538,18 @@ private:
         const auto bounds = noteBounds(note, a);
         const auto opacity = 0.25f + 0.75f * note.probability;
         const auto tint = noteTint ? noteTint(note.id) : std::nullopt;   // a note of another clip being edited
-        g.setColour((isSelected ? juce::Colour(0xffb8f7e4) : tint.value_or(juce::Colour(0xff3fc9a2))).withMultipliedAlpha(opacity));
+        const auto soundColour = note.performance.channel == 0 ? juce::Colour(0xff3fc9a2)
+            : juce::Colour::fromHSV((note.performance.channel - 1) / 16.0f, 0.62f, 0.84f, 1.0f);
+        g.setColour((isSelected ? soundColour.brighter(0.55f) : tint.value_or(soundColour)).withMultipliedAlpha(opacity));
         g.fillRoundedRectangle(bounds, 2.0f);
         g.setColour(isSelected ? juce::Colour(0xffffffff) : juce::Colour(0xff7af0cf));
         g.drawRoundedRectangle(bounds.reduced(0.5f), 1.5f, 1.0f);
         g.setColour(juce::Colour(0xff073b2c));
         g.drawVerticalLine(juce::roundToInt(bounds.getRight() - 3.0f), bounds.getY() + 2.0f, bounds.getBottom() - 2.0f);
+        if (note.performance.portamento && bounds.getWidth() > 7.0f) {
+            g.drawLine(bounds.getX() + 3.0f, bounds.getBottom() - 3.0f,
+                       bounds.getRight() - 3.0f, bounds.getY() + 3.0f, 1.4f);
+        }
         if (note.expression.present && bounds.getWidth() > 6.0f && bounds.getHeight() > 4.0f) {
             // MIDI-08 part 2: the recorded pressure, low to high inside the note.
             juce::Path pressure;
@@ -1663,6 +1681,27 @@ private:
         g.setColour(isSelected ? juce::Colour(0xffb8f7e4) : juce::Colour(0xff3fc9a2));
         g.drawLine(x, velocityY(0.0f, a), x, y, isSelected ? 2.4f : 1.4f);
         g.fillEllipse(x - 2.5f, y - 2.5f, 5.0f, 5.0f);
+        if (note.performance.velocityDeviation > 0) {
+            const float amount = note.performance.velocityDeviation / 127.0f;
+            const auto top = velocityY(std::min(1.0f, note.velocity + amount), a);
+            const auto bottom = velocityY(std::max(1.0f / 127.0f, note.velocity - amount), a);
+            g.setColour(juce::Colour(0xffe9b05a));
+            g.drawLine(x, top, x, bottom);
+            g.drawLine(x - 3, top, x + 3, top);
+            g.drawLine(x - 3, bottom, x + 3, bottom);
+        }
+    }
+    template<class Edit>
+    void setSelectedPerformance(Edit edit) {
+        if (locked) return;
+        bool didChange = false;
+        for (auto& note : pattern.notes) {
+            if (!selection.contains(note.id)) continue;
+            const auto previous = note.performance;
+            edit(note.performance);
+            didChange |= note.performance != previous;
+        }
+        if (didChange) changed();
     }
     void changeVelocity(float y, const Areas& a) {
         const auto value = juce::jlimit(1.0f / 127.0f, 1.0f,
@@ -1912,6 +1951,14 @@ public:
         add(11, "Transpose down a scale step (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
         menu.addSeparator();
         add(9, "Split selected notes at cursor", "", selection.count != 0);
+        const bool canEditPerformance = selection.count != 0 && !locked;
+        add(slideAction, "Toggle slide notes", "", canEditPerformance);
+        juce::PopupMenu channels;
+        channels.addItem(colourAction, "Track default");
+        for (int channel = 1; channel <= 16; ++channel)
+            channels.addItem(colourAction + channel, "MIDI Channel " + juce::String(channel));
+        menu.addSubMenu("Note colour and MIDI channel", channels, canEditPerformance);
+        add(resetDeviationAction, "Reset velocity deviation", "", canEditPerformance);
         {
             juce::PopupMenu pool;
             const bool singleClip = editingClips == 1 && !pattern.notes.empty();
@@ -1998,6 +2045,18 @@ private:
                 else if (action == 50) safe->chooseMidiFile();
                 else if (action == 51) safe->captureMidi();
                 else if (action == exportMidiActionId) safe->chooseMidiExportFile();
+                else if (action == slideAction || action == resetDeviationAction
+                        || (action >= colourAction && action <= colourAction + 16)) {
+                    safe->beginEdit();
+                    const auto* active = safe->pattern.find(safe->activeId);
+                    const bool slide = active == nullptr || !active->performance.portamento;
+                    safe->setSelectedPerformance([=](auto& value) {
+                        if (action == slideAction) value.portamento = slide;
+                        else if (action == resetDeviationAction) value.velocityDeviation = 0;
+                        else value.channel = action - colourAction;
+                    });
+                    safe->endEdit();
+                }
                 else if (action == extractGrooveAction) safe->extractClipGroove();
                 else if (action == clearGroovesAction) { safe->grooves.clear(); safe->showStatus("Groove Pool cleared."); }
                 else if (action >= grooveActionBase && action < grooveActionBase + static_cast<int>(maxGrooves))
@@ -2006,6 +2065,7 @@ private:
                 if (action != 0) safe->grabKeyboardFocus();
             });
     }
+    static constexpr int slideAction = 170, resetDeviationAction = 171, colourAction = 180;
     static constexpr int extractGrooveAction = 80, clearGroovesAction = 81, grooveActionBase = 100;
     static constexpr std::size_t maxGrooves = 32;
     struct NamedGroove { juce::String name; groove::Template value; };

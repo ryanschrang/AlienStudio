@@ -72,7 +72,7 @@ inline bool samePianoRollPattern(const PianoRollPattern& a, const PianoRollPatte
         const auto& y = b.notes[i];
         if (x.id != y.id || x.pitch != y.pitch || x.startStep != y.startStep
             || x.lengthSteps != y.lengthSteps || x.velocity != y.velocity
-            || x.probability != y.probability || !(x.expression == y.expression)) return false;
+            || x.probability != y.probability || x.performance != y.performance || !(x.expression == y.expression)) return false;
     }
     return true;
 }
@@ -513,6 +513,7 @@ inline ProcessingResult processSplit(PianoRollPattern& pattern, const PianoRollS
         // Splitting changes time, not expression. add() applies the editor's
         // creation minimum, but valid saved/external velocities may be lower.
         edited.find(id)->velocity = note.velocity;
+        edited.find(id)->performance = note.performance;
     }
     return commit(pattern, edited, selected);
 }
@@ -589,6 +590,7 @@ inline ProcessingResult processChop(PianoRollPattern& pattern, const PianoRollSe
                 // Chop changes timing/gate, not the source note's expression.
                 // Preserve valid velocities below add()'s creation minimum.
                 edited.find(id)->velocity = original.velocity;
+                edited.find(id)->performance = original.performance;
             }
         }
     }
@@ -1039,6 +1041,7 @@ inline ProcessingResult processDouble(PianoRollPattern& pattern, const PianoRoll
         const auto id = edited.add(pitch, note.startStep, note.lengthSteps, note.velocity, note.probability);
         if (id == 0) return result(ProcessingStatus::capacityExceeded, pattern, selection);
         edited.find(id)->velocity = velocity(static_cast<float>(note.velocity * settings.velocity), 0);
+        edited.find(id)->performance = note.performance;
     }
     return commit(pattern, edited, selection);
 }

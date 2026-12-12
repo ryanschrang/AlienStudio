@@ -191,7 +191,7 @@ inline std::vector<PianoRollNote> pianoRollNotes(const ImportedClip& clip) {
     std::vector<PianoRollNote> notes;
     notes.reserve(clip.notes.size());
     for (const auto& n : clip.notes)
-        notes.push_back({0, n.pitch, PianoRollPattern::fromTicks(n.startTicks), PianoRollPattern::fromTicks(n.lengthTicks), n.velocity, 1.0f});
+        notes.push_back({0, n.pitch, PianoRollPattern::fromTicks(n.startTicks), PianoRollPattern::fromTicks(n.lengthTicks), n.velocity, 1.0f, {}, {n.channel}});
     return notes;
 }
 

@@ -196,6 +196,11 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
                 event.add(static_cast<juce::int64>(note.id)); event.add(note.pitch);
                 event.add(PianoRollPattern::toTicks(note.startStep)); event.add(PianoRollPattern::toTicks(note.lengthSteps));
                 event.add(static_cast<double>(note.velocity)); event.add(static_cast<double>(note.probability));
+                if (note.performance != NotePerformance{}) {
+                    event.add(note.performance.channel);
+                    event.add(note.performance.velocityDeviation);
+                    event.add(note.performance.portamento);
+                }
                 events.add(juce::var(event));
             }
             rowValue.getDynamicObject()->setProperty("notes", juce::var(events));
@@ -408,7 +413,7 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
                 for (const auto& eventValue : *events) {
                     const auto* event = eventValue.getArray();
                     int pitch = 0, start = 0, duration = 0; float velocity = 0, probability = 0;
-                    if (!event || event->size() != 6 || !((*event)[0].isInt() || (*event)[0].isInt64())
+                    if (!event || (event->size() != 6 && event->size() != 9) || !((*event)[0].isInt() || (*event)[0].isInt64())
                         || static_cast<juce::int64>((*event)[0]) <= 0 || static_cast<juce::int64>((*event)[0]) > 0xffffffffLL
                         || !detail::integerIn((*event)[1], 0, 127, pitch)
                         || !detail::integerIn((*event)[2], 0, length * PianoRollPattern::ticksPerStep - 1, start)
@@ -420,6 +425,12 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
                     auto& note = sequence->notes[sequence->notes.size() - 1];
                     note.id = static_cast<std::uint32_t>(static_cast<juce::int64>((*event)[0]));
                     note.velocity = velocity; note.probability = probability;
+                    if (event->size() == 9) {
+                        if (!detail::integerIn((*event)[6], 0, 16, note.performance.channel)
+                            || !detail::integerIn((*event)[7], 0, 127, note.performance.velocityDeviation)
+                            || !(*event)[8].isBool()) return fail("Invalid rack note performance settings.");
+                        note.performance.portamento = static_cast<bool>((*event)[8]);
+                    }
                 }
                 if (!sequence->valid()) return fail("Duplicate or invalid rack note IDs.");
                 built->notes[static_cast<std::size_t>(c)] = std::move(sequence);

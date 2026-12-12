@@ -164,7 +164,7 @@ bool SessionProjectData::valid() const noexcept {
             if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.controllers != b.controllers || a.notes.size() != b.notes.size()) return false;
             for (std::size_t i = 0; i < a.notes.size(); ++i)
                 if (a.notes[i].pitch != b.notes[i].pitch || a.notes[i].startStep != b.notes[i].startStep || a.notes[i].lengthSteps != b.notes[i].lengthSteps
-                    || a.notes[i].velocity != b.notes[i].velocity || a.notes[i].probability != b.notes[i].probability) return false;
+                    || a.notes[i].velocity != b.notes[i].velocity || a.notes[i].probability != b.notes[i].probability || a.notes[i].performance != b.notes[i].performance) return false;
         }
     }
     // A sidechain listens to a track, bus or return that exists, and that is ready before the effect runs.
@@ -345,6 +345,9 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         noteObject->setProperty("lengthTicks", PianoRollPattern::toTicks(note.lengthSteps));
         noteObject->setProperty("velocity", static_cast<double>(note.velocity));
         noteObject->setProperty("probability", static_cast<double>(note.probability));
+        if (note.performance.channel != 0) noteObject->setProperty("colourChannel", note.performance.channel);
+        if (note.performance.velocityDeviation != 0) noteObject->setProperty("velocityDeviation", note.performance.velocityDeviation);
+        if (note.performance.portamento) noteObject->setProperty("portamento", true);
         if (note.expression.present) {   // format 56 (MIDI-08 part 2)
             auto expression = juce::var(new juce::DynamicObject());
             juce::Array<juce::var> bend, pressure, slide;
@@ -928,6 +931,14 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
             PianoRollPattern::fromTicks(length), static_cast<float>(noteVelocity),
             static_cast<float>(noteProbability));
         if (id == 0) { error = "A piano-roll note is outside the supported range."; return false; }
+        const auto channel = note->hasProperty("colourChannel") ? note->getProperty("colourChannel") : juce::var(0);
+        const auto deviation = note->hasProperty("velocityDeviation") ? note->getProperty("velocityDeviation") : juce::var(0);
+        const auto slide = note->hasProperty("portamento") ? note->getProperty("portamento") : juce::var(false);
+        const NotePerformance performance{static_cast<int>(channel), static_cast<int>(deviation), static_cast<bool>(slide)};
+        if (!channel.isInt() || !deviation.isInt() || !slide.isBool() || !performance.valid()) {
+            error = "A MIDI note has invalid performance settings."; return false;
+        }
+        built->find(id)->performance = performance;
         if (note->hasProperty("expression")) {   // format 56 (MIDI-08 part 2)
             NoteExpression expression;
             if (!parseNoteExpression(note->getProperty("expression"), expression) || !built->setExpression(id, expression)) {

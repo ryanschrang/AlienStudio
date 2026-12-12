@@ -176,7 +176,7 @@ struct Pattern {
         for (std::size_t i = 0; i < a.notes.size(); ++i) {
             const auto& x = a.notes[i]; const auto& y = b.notes[i];
             if (x.id != y.id || x.pitch != y.pitch || x.startStep != y.startStep
-                || x.lengthSteps != y.lengthSteps || x.velocity != y.velocity || x.probability != y.probability) return false;
+                || x.lengthSteps != y.lengthSteps || x.velocity != y.velocity || x.probability != y.probability || x.performance != y.performance) return false;
         }
         return true;
     }

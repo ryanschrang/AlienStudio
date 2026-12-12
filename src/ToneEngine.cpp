@@ -2075,11 +2075,11 @@ void ToneEngine::liveRackNote(int note, float velocity, int channel) noexcept {
     plugins->liveRack(currentLiveRackChannel, velocity > 0.0f ? juce::MidiMessage::noteOn(channel, note, velocity) : juce::MidiMessage::noteOff(channel, note));
 }
 
-void ToneEngine::sendExternalTrackNote(std::size_t track, int note, float velocity, bool on, int sampleOffset) noexcept {
+void ToneEngine::sendExternalTrackNote(std::size_t track, int note, float velocity, bool on, int sampleOffset, int channelOverride) noexcept {
     if (track >= sessionTracks) return;
     auto& pipe = midiOutputs[track];
     if (!tracks[track].midiOutputActive.load(std::memory_order_acquire)) return;
-    const int channel = tracks[track].midiChannel.load(std::memory_order_relaxed);
+    const int channel = channelOverride != 0 ? channelOverride : tracks[track].midiChannel.load(std::memory_order_relaxed);
     if (note < 0) { pipe.reset(); return; }
     if (note > 127 || channel < 1 || channel > 16 || !pipe.enabled()) return;
     const auto status = static_cast<std::uint8_t>((on ? 0x90 : 0x80) | (channel - 1));
@@ -2180,6 +2180,23 @@ void ToneEngine::sendPattern(std::size_t track, int note, float velocity, bool o
     auto& fx = midiFx[track];
     if (!fx.active()) { sendPatternDirect(track, note, velocity, on); return; }
     fx.note(note, velocity, on, [this, track](int n, float v, bool o) noexcept { sendPatternDirect(track, n, v, o); });
+}
+
+void ToneEngine::sendGroupedPattern(std::size_t track, const alien::PianoRollNote& note, float velocity, bool on) noexcept {
+    if (plugins->racks[track].frozen && on) return;
+    const int channel = note.performance.channel;
+    sendExternalTrackNote(track, note.pitch, velocity, on, plugins->sampleOffset, channel);
+    if (plugins->hasInstrument(track)) { plugins->note(track, note.pitch, velocity, on, channel); return; }
+    if (instrumentModes[track] == 1) { if (on) drumSamplers[track].noteOn(note.pitch, velocity, 0); return; }
+    // Clip groups use negative source IDs, away from live input and MPE voice IDs.
+    if (on) trackSynths[track].noteOn(note.pitch, velocity, -channel);
+    else trackSynths[track].noteOff(note.pitch, -channel);
+}
+
+void ToneEngine::slidePattern(std::size_t track, const alien::PianoRollNote& note, float velocity, int samples) noexcept {
+    if (plugins->racks[track].frozen || plugins->hasInstrument(track) || instrumentModes[track] != 0) return;
+    const int source = note.performance.channel == 0 ? static_cast<int>(track) + 2 : -note.performance.channel;
+    trackSynths[track].slideTo(note.pitch, source, velocity, samples);
 }
 
 void ToneEngine::sendPatternDirect(std::size_t track, int note, float velocity, bool on) noexcept {
