@@ -3,9 +3,40 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
+#include <memory>
 
 namespace alien {
-inline constexpr int drumPadCount = 8, drumBaseNote = 36;
+inline constexpr int drumPadCount = 16, drumBaseNote = 36;
+// Pads the old eight-pad kits and the slicing commands fill (a kit saved before format 83 has these eight).
+inline constexpr int drumSlicePadCount = 8;
+// A pad's own sound (ROADMAP 6.2): level, balance, pitch, reverse, an attack/decay envelope, a one-pole filter and a
+// choke group (0 = none; pads of one group cut each other off within a source). Pads 3 and 4 start in group 1, the
+// closed/open hat pair the sampler always had. A pad with the defaults plays the sample as it always did.
+struct DrumPadSettings {
+    static constexpr float maxVolume = 2.0f, maxTune = 24.0f, maxStageMs = 5000.0f, minCutoff = 20.0f, maxCutoff = 20000.0f;
+    static constexpr int maxChokeGroup = 8, filterOff = 0, filterLowPass = 1, filterHighPass = 2;
+    float volume{1.0f}, pan{0.0f}, tune{0.0f};
+    bool reverse{false};
+    float attackMs{0.0f}, decayMs{200.0f}, sustain{1.0f}, releaseMs{0.0f};
+    int filter{filterOff};
+    float cutoff{maxCutoff};
+    int choke{0};
+    bool operator==(const DrumPadSettings&) const = default;
+    bool valid() const noexcept {
+        const auto in = [](float x, float lo, float hi) { return std::isfinite(x) && x >= lo && x <= hi; };
+        return in(volume, 0.0f, maxVolume) && in(pan, -1.0f, 1.0f) && in(tune, -maxTune, maxTune) && in(attackMs, 0.0f, maxStageMs)
+            && in(decayMs, 0.0f, maxStageMs) && in(sustain, 0.0f, 1.0f) && in(releaseMs, 0.0f, maxStageMs) && filter >= filterOff
+            && filter <= filterHighPass && in(cutoff, minCutoff, maxCutoff) && choke >= 0 && choke <= maxChokeGroup;
+    }
+    bool envelope() const noexcept { return attackMs > 0.0f || sustain < 1.0f; }
+    // True when nothing but the choke group differs from the plain sample: such a pad uses the original player.
+    bool plain() const noexcept { return volume == 1.0f && pan == 0.0f && tune == 0.0f && !reverse && !envelope() && filter == filterOff; }
+    // The settings a pad starts with: the hat pair of pads 3 and 4 chokes in group 1.
+    static DrumPadSettings initial(int pad) noexcept { DrumPadSettings s; if (pad == 2 || pad == 3) s.choke = 1; return s; }
+};
+using DrumPadBank = std::array<DrumPadSettings, drumPadCount>;
+inline DrumPadBank initialDrumPads() noexcept { DrumPadBank bank; for (int p = 0; p < drumPadCount; ++p) bank[static_cast<std::size_t>(p)] = DrumPadSettings::initial(p); return bank; }
 struct DrumSlice {
     int start{}, end{}; // source frames, end exclusive; {0,0} means whole sample
     bool whole() const noexcept { return start == 0 && end == 0; }
@@ -34,8 +65,28 @@ struct DrumSliceTarget {
     bool operator==(const DrumSliceTarget&) const = default;
 };
 
+// One pad's settings as separate atomics: the message thread writes validated values, the audio thread reads each one
+// when a note starts. A note that meets an edit half-way hears a mix of old and new values, each one valid.
+struct DrumPadControls {
+    std::atomic<float> volume{1.0f}, pan{0.0f}, tune{0.0f}, attackMs{0.0f}, decayMs{200.0f}, sustain{1.0f}, releaseMs{0.0f}, cutoff{DrumPadSettings::maxCutoff};
+    std::atomic<int> reverse{0}, filter{0}, choke{0};
+    void store(const DrumPadSettings& s) noexcept {
+        volume.store(s.volume); pan.store(s.pan); tune.store(s.tune); attackMs.store(s.attackMs); decayMs.store(s.decayMs);
+        sustain.store(s.sustain); releaseMs.store(s.releaseMs); cutoff.store(s.cutoff);
+        reverse.store(s.reverse ? 1 : 0); filter.store(s.filter); choke.store(s.choke);
+    }
+    DrumPadSettings load() const noexcept {
+        DrumPadSettings s;
+        s.volume = volume.load(); s.pan = pan.load(); s.tune = tune.load(); s.attackMs = attackMs.load(); s.decayMs = decayMs.load();
+        s.sustain = sustain.load(); s.releaseMs = releaseMs.load(); s.cutoff = cutoff.load();
+        s.reverse = reverse.load() != 0; s.filter = filter.load(); s.choke = choke.load();
+        return s;
+    }
+};
 struct DrumKitControls {
     std::array<std::atomic<const SessionAudioClip*>, drumPadCount> samples{};
+    std::array<DrumPadControls, drumPadCount> pads;
+    DrumKitControls() { for (int p = 0; p < drumPadCount; ++p) pads[static_cast<std::size_t>(p)].store(DrumPadSettings::initial(p)); }
 };
 
 // Audio-thread owned. Immutable samples are retained by the session owner.
@@ -45,29 +96,35 @@ public:
     void prepare(double rate) noexcept { sampleRate = rate; stop(); }
     void setSample(int pad, const SessionAudioClip* clip) noexcept {
         if (pad < 0 || pad >= drumPadCount || samples[static_cast<std::size_t>(pad)] == clip) return;
-        for (auto& voice : voices) if (voice.pad == pad) voice.player.stop();
+        for (auto& voice : voices) if (voice.pad == pad) voice.stop();
         samples[static_cast<std::size_t>(pad)] = clip;
+    }
+    void setPad(int pad, const DrumPadSettings& settings) noexcept {
+        if (pad >= 0 && pad < drumPadCount && settings.valid()) pads[static_cast<std::size_t>(pad)] = settings;
     }
     void noteOn(int note, float velocity, int source = 0) noexcept {
         const int pad = note - drumBaseNote;
         if (pad < 0 || pad >= drumPadCount || !std::isfinite(velocity) || velocity <= 0) return;
         const auto* sample = samples[static_cast<std::size_t>(pad)];
         if (sample == nullptr) return;
-        // Pads 3 and 4 form a closed/open hat choke pair, within the same source.
-        if (pad == 2 || pad == 3)
+        const auto& settings = pads[static_cast<std::size_t>(pad)];
+        // Pads of one choke group (the hat pair 3 and 4 until the user changes it) cut each other off within a source.
+        if (settings.choke > 0)
             for (auto& voice : voices)
-                if (voice.source == source && (voice.pad == 2 || voice.pad == 3)) voice.player.stop();
+                if (voice.source == source && voice.choke == settings.choke && voice.playing()) voice.choked(sampleRate);
         Voice* chosen = nullptr;
-        for (auto& voice : voices) if (!voice.player.isPlaying()) { chosen = &voice; break; }
+        for (auto& voice : voices) if (!voice.playing()) { chosen = &voice; break; }
         if (chosen == nullptr) {
             chosen = &voices[0];
             for (auto& voice : voices) if (voice.age < chosen->age) chosen = &voice;
         }
-        chosen->player.stop();
+        chosen->stop();
         span = std::max(span, static_cast<std::size_t>(chosen - voices.data()) + 1);
-        chosen->pad = pad; chosen->source = source; chosen->age = ++age;
+        chosen->pad = pad; chosen->source = source; chosen->age = ++age; chosen->choke = settings.choke;
         chosen->velocity = std::clamp(velocity, 0.0f, 1.0f);
-        chosen->player.queue(sample, 1); chosen->player.launchPendingNow(sampleRate);
+        if (settings.plain() || sample->frames == 0 || sample->streamed() || sample->sampleRate <= 0.0) {
+            chosen->player.queue(sample, 1); chosen->player.launchPendingNow(sampleRate);
+        } else chosen->start(sample, settings, sampleRate);
     }
     std::array<float, 2> nextSample() noexcept {
         std::array<float, 2> result{};
@@ -76,29 +133,93 @@ public:
         for (std::size_t slot = 0; slot < span; ++slot) {
             // T1-04 D23: an idle voice adds nothing (its player returns silence at once), so it is not asked.
             auto& voice = voices[slot];
+            if (voice.shaped) {
+                const auto sample = voice.nextShaped();
+                result[0] += sample[0]; result[1] += sample[1];
+                continue;
+            }
             if (!voice.player.isPlaying()) continue;
             const auto sample = voice.player.nextSample();
             result[0] += sample[0] * voice.velocity * 0.25f;
             result[1] += sample[1] * voice.velocity * 0.25f;
         }
-        while (span > 0 && !voices[span - 1].player.isPlaying()) --span;
+        while (span > 0 && !voices[span - 1].playing()) --span;
         return result;
     }
     void stop(int source = -1) noexcept {
-        for (auto& voice : voices) if (source < 0 || source == voice.source) voice.player.stop();
+        for (auto& voice : voices) if (source < 0 || source == voice.source) voice.stop();
     }
     // How many voice slots the next sample visits: every voice from this index on is idle.
     std::size_t voicesInUse() const noexcept { return span; }
 private:
     struct Voice {
         SessionAudioPlayer player;
-        int pad{-1}, source{};
+        int pad{-1}, source{}, choke{};
         std::uint64_t age{};
         float velocity{};
+        // A pad with its own sound is read here instead of by `player`: position in source frames, a rate that holds
+        // the sample-rate ratio and the pad's pitch, an attack/decay level, a release for a choke, and a one-pole filter.
+        bool shaped{}, reversed{}, releasing{};
+        const SessionAudioClip* clip{};
+        double position{}, rate{1.0};
+        float gainL{}, gainR{}, level{1.0f}, attackStep{}, decayStep{}, sustain{1.0f}, releaseCoefficient{};
+        int stage{};   // 0 attack, 1 decay, 2 sustain
+        int filterKind{};
+        float filterCoefficient{1.0f}, filterL{}, filterR{};
+        bool playing() const noexcept { return shaped || player.isPlaying(); }
+        void stop() noexcept { player.stop(); shaped = false; releasing = false; }
+        void choked(double outputRate) noexcept {
+            if (!shaped || releaseCoefficient <= 0.0f) { stop(); return; }
+            releasing = true; (void) outputRate;
+        }
+        void start(const SessionAudioClip* source, const DrumPadSettings& s, double outputRate) noexcept {
+            shaped = true; releasing = false; clip = source; position = 0.0; reversed = s.reverse;
+            rate = source->sampleRate / outputRate * std::exp2(static_cast<double>(s.tune) / 12.0);
+            const float vol = velocity * 0.25f * s.volume;
+            gainL = vol * (s.pan > 0.0f ? 1.0f - s.pan : 1.0f); gainR = vol * (s.pan < 0.0f ? 1.0f + s.pan : 1.0f);
+            const auto samplesFor = [&](float ms) { return std::max(0.0, outputRate * static_cast<double>(ms) / 1000.0); };
+            sustain = s.sustain;
+            const double attack = samplesFor(s.attackMs), decay = samplesFor(s.decayMs);
+            attackStep = attack >= 1.0 ? static_cast<float>(1.0 / attack) : 1.0f;
+            decayStep = decay >= 1.0 ? static_cast<float>((1.0 - s.sustain) / decay) : 1.0f;
+            level = attack >= 1.0 ? 0.0f : 1.0f; stage = attack >= 1.0 ? 0 : 1;
+            releaseCoefficient = s.releaseMs > 0.0f ? static_cast<float>(std::exp(-1.0 / std::max(1.0, samplesFor(s.releaseMs) / 6.9))) : 0.0f;
+            filterKind = s.filter; filterL = filterR = 0.0f;
+            filterCoefficient = static_cast<float>(std::min(1.0, 1.0 - std::exp(-6.283185307179586 * static_cast<double>(s.cutoff) / outputRate)));
+        }
+        std::array<float, 2> nextShaped() noexcept {
+            const auto& c = *clip;
+            const auto& pcm = c.sliceSource ? *c.sliceSource : c;
+            const std::size_t offset = c.sliceSource ? c.sliceOffset : 0;
+            if (position >= static_cast<double>(c.frames)) { stop(); return {}; }
+            const double at = reversed ? static_cast<double>(c.frames) - 1.0 - position : position;
+            const auto i = static_cast<std::size_t>(std::max(0.0, at));
+            const float f = static_cast<float>(std::max(0.0, at) - static_cast<double>(i));
+            const float* l = pcm.left.data() + offset;
+            const float* r = c.channels == 2 ? pcm.right.data() + offset : l;
+            const auto read = [&](const float* x) {
+                const float y1 = x[i], y0 = i > 0 ? x[i - 1] : y1, y2 = i + 1 < c.frames ? x[i + 1] : y1, y3 = i + 2 < c.frames ? x[i + 2] : y2;
+                const float a = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3, b = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3, d = -0.5f * y0 + 0.5f * y2;
+                return ((a * f + b) * f + d) * f + y1;
+            };
+            float left = read(l), right = c.channels == 2 ? read(r) : left;
+            if (filterKind != 0) {
+                filterL += (left - filterL) * filterCoefficient; filterR += (right - filterR) * filterCoefficient;
+                if (filterKind == DrumPadSettings::filterLowPass) { left = filterL; right = filterR; }
+                else { left -= filterL; right -= filterR; }
+            }
+            if (releasing) level *= releaseCoefficient;
+            else if (stage == 0) { level += attackStep; if (level >= 1.0f) { level = 1.0f; stage = 1; } }
+            else if (stage == 1) { level -= decayStep; if (level <= sustain) { level = sustain; stage = 2; } }
+            if (releasing && level < 0.001f) { stop(); return {}; }
+            position += rate;
+            return {left * gainL * level, right * gainR * level};
+        }
     };
     std::array<Voice, 16> voices{};
     std::size_t span{};   // every voice from this index on is idle (T1-04 D28)
     std::array<const SessionAudioClip*, drumPadCount> samples{};
+    DrumPadBank pads{initialDrumPads()};
     std::uint64_t age{};
     double sampleRate{44100};
 };

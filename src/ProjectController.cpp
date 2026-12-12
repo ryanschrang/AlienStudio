@@ -573,7 +573,10 @@ void ProjectController::pushDocumentToEngine() {
 
     for (std::size_t t = 0; t < engine.tracks.size(); ++t)
         for (int pad = 0; pad < drumPadCount; ++pad)
+        {
             engine.drumKits[t].samples[pad].store(t < doc.tracks.size() ? doc.tracks[t].drumAssets[pad].get() : nullptr);
+            engine.drumKits[t].pads[pad].store(t < doc.tracks.size() ? doc.tracks[t].drumPads[pad] : DrumPadSettings::initial(pad));
+        }
     pushRackToEngine();
     publishArrangement();
 }
@@ -2356,7 +2359,7 @@ bool ProjectController::sliceDrum(int track, int pad) {
     // Eight equal parts of the range the pad plays.
     const auto offset = selected->sliceSource ? selected->sliceOffset : std::size_t{};
     drum_pad::Edit e; e.kind = drum_pad::Kind::slice; e.track = track; e.pad = pad;
-    for (int p = 0; p <= drumPadCount; ++p) e.bounds.push_back(static_cast<std::int64_t>(offset + selected->frames * static_cast<std::size_t>(p) / drumPadCount));
+    for (int p = 0; p <= drumSlicePadCount; ++p) e.bounds.push_back(static_cast<std::int64_t>(offset + selected->frames * static_cast<std::size_t>(p) / drumSlicePadCount));
     if (const auto why = commitDrumPad(e, "Slice sample to 8 pads"); why.isNotEmpty()) { importStatus(why, {}); return false; }
     if (onDocumentRestored) onDocumentRestored();
     importStatus("Sample split into eight pads. Undo restores the previous kit.", {});
@@ -2383,7 +2386,7 @@ bool ProjectController::sliceSessionAudio(int track, int scene) {
 }
 
 bool ProjectController::canSliceDrumSource(const std::shared_ptr<const SessionAudioClip>& audio, const juce::String& path) {
-    return audio && !audio->streamed() && audio->frames >= drumPadCount && path.isNotEmpty();
+    return audio && !audio->streamed() && audio->frames >= drumSlicePadCount && path.isNotEmpty();
 }
 
 void ProjectController::loadDrum(const juce::File& file, int track, int pad) {

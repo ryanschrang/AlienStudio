@@ -356,6 +356,12 @@ juce::var arguments(const Command& command) {
         return result;
     }
     if (const auto* c = std::get_if<SetTrackSound>(&command)) { object->setProperty("track", c->track); object->setProperty("preset", c->preset); object->setProperty("drumKit", c->drumKit); return result; }
+    if (const auto* c = std::get_if<SetDrumPadSound>(&command)) {
+        object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("volume", c->volume); object->setProperty("pan", c->pan);
+        object->setProperty("tune", c->tune); object->setProperty("reverse", c->reverse); object->setProperty("attackMs", c->attackMs);
+        object->setProperty("decayMs", c->decayMs); object->setProperty("sustain", c->sustain); object->setProperty("releaseMs", c->releaseMs);
+        object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff); object->setProperty("choke", c->choke); return result;
+    }
     if (const auto* c = std::get_if<ClearDrumPad>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); return result; }
     if (const auto* c = std::get_if<SetDrumPadSlice>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("start", c->start); object->setProperty("end", c->end); return result; }
     if (const auto* c = std::get_if<LoadDrumSample>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("path", c->path); return result; }
@@ -574,6 +580,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[209] = juce::StringArray{"stage", "rack", "chains", "selectorOn", "selector"};
     allowed[210] = juce::StringArray{"stage", "rack", "chain", "gain", "pan", "mute"};
     allowed[211] = juce::StringArray{"stage", "rack", "slot", "chain"};
+    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -1025,6 +1032,14 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             break;
         }
         case 208: command = SplitRackPatternByChannel{integer("pattern")}; break;
+        case 212: {
+            SetDrumPadSound sound;
+            sound.track = integer("track"); sound.pad = integer("pad"); sound.volume = number("volume"); sound.pan = number("pan"); sound.tune = number("tune");
+            sound.reverse = boolean("reverse"); sound.attackMs = number("attackMs"); sound.decayMs = number("decayMs"); sound.sustain = number("sustain");
+            sound.releaseMs = number("releaseMs"); sound.filter = integer("filter"); sound.cutoff = number("cutoff"); sound.choke = integer("choke");
+            if (ok) command = sound;
+            break;
+        }
         case 209: case 210: case 211: {
             const auto stageText = text("stage"); const int rack = integer("rack");
             const auto stage = ok ? detail::stageNamed(stageText) : std::nullopt;

@@ -177,6 +177,11 @@ public:
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
             refreshExtraViews();
         };
+        drumPanel.onPadSound = [this](int t, int p, const alien::DrumPadSettings& s) {
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetDrumPadSound{t, p, s.volume, s.pan, s.tune, s.reverse, s.attackMs, s.decayMs, s.sustain, s.releaseMs, s.filter, s.cutoff, s.choke});
+            if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
+            refreshExtraViews();
+        };
         drumPanel.onHit = [this](int t, int p) { engine.drumAuditions[t].push(alien::drumBaseNote + p, 0.8f); };
         drumPanel.onRoute = [this](int t) { releaseNotes(); liveRackInstance = 0; engine.liveRackChannel.store(-1); engine.liveDrumTrack.store(t); refreshPlugins(); };
         wireTimeline();
@@ -2149,6 +2154,9 @@ private:
         for (int t = 0; t < d.trackCount(); ++t) { names.add(d.tracks[t].name); paths[t] = d.tracks[t].drumPaths; slices[t] = d.tracks[t].drumSlices; }
         std::array<std::array<alien::DrumSliceTarget, alien::drumPadCount>, alien::maxSessionTracks> targets{};
         for (int t = 0; t < d.trackCount(); ++t) for (int p = 0; p < alien::drumPadCount; ++p) targets[t][p] = controller.drumSliceTarget(t, p);
+        std::array<alien::DrumPadBank, alien::maxSessionTracks> sounds{};
+        for (int t = 0; t < d.trackCount(); ++t) sounds[t] = d.tracks[t].drumPads;
+        drumPanel.setPadSounds(sounds);
         drumPanel.setTrackNames(names); drumPanel.setPaths(paths, slices); drumPanel.setSliceTargets(targets);
         refreshPlugins();
         timelineView.refresh();

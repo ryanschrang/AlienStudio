@@ -76,7 +76,7 @@ inline std::vector<std::int64_t> detectAttackBounds(const SessionAudioClip& clip
 // The same for the eight drum pads: the first attack's slice and the seven strongest later boundaries.
 inline DrumTransientSlices detectDrumTransientSlices(const SessionAudioClip& clip) {
     DrumTransientSlices result;
-    const auto bounds = detectAttackBounds(clip, drumPadCount);
+    const auto bounds = detectAttackBounds(clip, drumSlicePadCount);
     for (std::size_t i = 0; i + 1 < bounds.size(); ++i)
         result.ranges[static_cast<std::size_t>(result.count++)] = {static_cast<int>(bounds[i]), static_cast<int>(bounds[i + 1])};
     return result;

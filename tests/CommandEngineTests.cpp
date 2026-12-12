@@ -883,6 +883,7 @@ int main() {
     freezeCommandChecks();
     projectSettingsCommandChecks();
     drumPadCommandChecks();
+    drumPadSoundChecks();
     songSectionMoveCommandChecks();
     songSectionCopyCommandChecks();
     songSectionSwapCommandChecks();
