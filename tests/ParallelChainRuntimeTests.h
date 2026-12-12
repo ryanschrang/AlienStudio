@@ -1,0 +1,110 @@
+#pragma once
+// Parallel effect chains (ROADMAP 6.3) in the plugin runtime: each chain hears the rack's input, the chains are lined
+// up behind the slowest and mixed by level, pan and selector. Uses TestProcessor (PluginRuntimeTests.cpp): an effect
+// multiplies its input by its gain and, with a latency, delays it by that many samples.
+static void parallelChainRuntimeChecks() {
+    using R = alien::PluginRuntime;
+    constexpr int n = 32;
+    // A track rack: effects[i] has gain gains[i], is in chains[i]; `chains` chains (0 = serial); returns the runtime ready.
+    const auto make = [](std::initializer_list<float> gains, std::initializer_list<int> chainOf, int chains, std::initializer_list<int> latencies = {}) {
+        auto rt = std::make_unique<R>();
+        auto& rack = rt->racks[0];
+        int i = 0;
+        auto g = gains.begin(); auto c = chainOf.begin(); auto l = latencies.begin();
+        for (; g != gains.end(); ++g, ++c, ++i) {
+            const int latency = latencies.size() ? *(l++) : 0;
+            rack.effects[static_cast<std::size_t>(i)].processor = std::make_unique<TestProcessor>(false, *g, latency);
+            rack.effectChain[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(*c);
+        }
+        rack.effectCount = i;
+        rack.parallel.chains = chains;
+        return rt;
+    };
+    const auto run = [](R& rt, float input, bool impulse = false) {
+        rt.begin(n, 120, true, 0);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) rt.tracks[0].setSample(c, i, impulse ? (i == 0 ? input : 0.0f) : input);
+        const auto before = allocations;
+        rt.effectsAndAlign(n);
+        require(allocations == before, "parallel chains allocate nothing in the callback");
+    };
+    const auto at = [](R& rt, int i, int ch = 0) { return rt.tracks[0].getSample(ch, i); };
+
+    // Serial rack: unchanged. One effect at 0.5 on 0.5 gives 0.25.
+    {
+        auto rt = make({0.5f}, {0}, 0); rt->prepare(48000);
+        run(*rt, 0.5f);
+        require(std::abs(at(*rt, 5) - 0.25f) < 1e-6f, "a serial rack plays as before");
+    }
+    // Dry chain plus a 0.5 chain: 0.5 + 0.25.
+    {
+        auto rt = make({0.5f}, {1}, 2); rt->prepare(48000);
+        run(*rt, 0.5f);
+        require(std::abs(at(*rt, 5) - 0.75f) < 1e-6f && std::abs(at(*rt, 5, 1) - 0.75f) < 1e-6f, "a dry chain and an effect chain sum");
+        // Chain 1 holds two effects in series (0.5 then 0.5).
+        auto two = make({0.5f, 0.5f}, {1, 1}, 2); two->prepare(48000);
+        run(*two, 0.5f);
+        require(std::abs(at(*two, 5) - 0.625f) < 1e-6f, "the effects of one chain run one after the other");
+        // Effects of two chains do not feed each other: 0.5 * 0.5 (chain 0) + 0.5 * 0.5 (chain 1).
+        auto split = make({0.5f, 0.5f}, {0, 1}, 2); split->prepare(48000);
+        run(*split, 0.5f);
+        require(std::abs(at(*split, 5) - 0.5f) < 1e-6f, "each chain hears the rack's input, not the other chain's output");
+    }
+    // Level, mute and pan.
+    {
+        auto rt = make({0.5f}, {1}, 2); rt->prepare(48000);
+        rt->racks[0].parallel.mix[0].gain = 2.0f;
+        run(*rt, 0.5f);
+        require(std::abs(at(*rt, 5) - 1.25f) < 1e-6f, "a chain's level scales it");
+        auto muted = make({0.5f}, {1}, 2); muted->prepare(48000);
+        muted->racks[0].parallel.mix[0].mute = true;
+        run(*muted, 0.5f);
+        require(std::abs(at(*muted, 5) - 0.25f) < 1e-6f, "a muted chain is silent");
+        auto panned = make({0.5f}, {1}, 2); panned->prepare(48000);
+        panned->racks[0].parallel.mix[1].pan = 1.0f;   // the effect chain hard right
+        run(*panned, 0.5f);
+        require(std::abs(at(*panned, 5, 0) - 0.5f) < 1e-6f && std::abs(at(*panned, 5, 1) - 0.75f) < 1e-6f, "pan sends a chain to one side, with unity in the centre");
+    }
+    // Selector: 0 = chain 1 alone, 1 = chain 2 alone, 0.5 = both at half.
+    {
+        const auto selected = [&](float position) {
+            auto rt = make({0.5f}, {1}, 2); rt->prepare(48000);
+            rt->racks[0].parallel.selectorOn = true; rt->racks[0].parallel.selector = position;
+            run(*rt, 0.5f);
+            return at(*rt, 5);
+        };
+        require(std::abs(selected(0.0f) - 0.5f) < 1e-6f && std::abs(selected(1.0f) - 0.25f) < 1e-6f && std::abs(selected(0.5f) - 0.375f) < 1e-6f,
+                "the selector crossfades between the chains");
+    }
+    // A level change ramps across the block rather than jumping.
+    {
+        auto rt = make({0.5f}, {1}, 2); rt->prepare(48000);
+        run(*rt, 0.5f);
+        rt->racks[0].parallel.mix[0].mute = true;
+        run(*rt, 0.5f);
+        require(std::abs(at(*rt, 0) - 0.75f) < 1e-6f && at(*rt, n - 1) > 0.25f && at(*rt, n - 1) < 0.28f && at(*rt, 10) > at(*rt, 20), "muting a chain fades it out over the block");
+    }
+    // Latency: the dry chain waits for the 4-sample effect chain, so an impulse arrives once, at sample 4, from both.
+    {
+        auto rt = make({0.5f}, {1}, 2, {4}); rt->prepare(48000);
+        require(rt->reportedLatency(0) == 4 && rt->rackLatency(rt->racks[0]) == 4, "the rack's latency is the slowest chain's");
+        require(rt->alignmentCapacity(R::parallelAlignment) >= 4, "the chains' alignment lines are sized to it");
+        run(*rt, 1.0f, true);
+        require(std::abs(at(*rt, 4) - 1.5f) < 1e-6f && std::abs(at(*rt, 0)) < 1e-6f && std::abs(at(*rt, 3)) < 1e-6f && std::abs(at(*rt, 5)) < 1e-6f,
+                "the dry chain is delayed to meet the effect chain");
+        // Two chains with different delays (4 and 9 samples) meet at 9.
+        auto both = make({0.5f, 1.0f}, {0, 1}, 2, {4, 9}); both->prepare(48000);
+        require(both->reportedLatency(0) == 9, "the slower of two latent chains sets the latency");
+        run(*both, 1.0f, true);
+        require(std::abs(at(*both, 9) - 1.5f) < 1e-6f && std::abs(at(*both, 4)) < 1e-6f, "two latent chains meet at the slower one");
+        // A serial rack with the same two effects adds their latencies.
+        auto serial = make({0.5f, 1.0f}, {0, 0}, 0, {4, 9}); serial->prepare(48000);
+        require(serial->reportedLatency(0) == 13, "a serial rack still adds its effects' latencies");
+    }
+    // A chain whose effect is bypassed adds no delay and no change.
+    {
+        auto rt = make({0.5f}, {1}, 2, {4}); rt->racks[0].effects[0].bypass = true; rt->prepare(48000);
+        run(*rt, 1.0f, true);
+        require(rt->reportedLatency(0) == 0 && std::abs(at(*rt, 0) - 2.0f) < 1e-6f, "a bypassed effect leaves its chain as dry");
+    }
+    std::puts("PASS: parallel effect chains in the runtime");
+}

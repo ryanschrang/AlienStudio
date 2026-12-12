@@ -107,6 +107,17 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetRackSwing>(&command)) { object->setProperty("amount", c->amount); return result; }
     if (const auto* c = std::get_if<CloneRackPattern>(&command)) { object->setProperty("pattern", c->pattern); return result; }
     if (const auto* c = std::get_if<SplitRackPatternByChannel>(&command)) { object->setProperty("pattern", c->pattern); return result; }
+    if (const auto* c = std::get_if<SetParallelRack>(&command)) {
+        object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("chains", c->chains);
+        object->setProperty("selectorOn", c->selectorOn); object->setProperty("selector", c->selector); return result;
+    }
+    if (const auto* c = std::get_if<SetParallelChain>(&command)) {
+        object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("chain", c->chain);
+        object->setProperty("gain", c->gain); object->setProperty("pan", c->pan); object->setProperty("mute", c->mute); return result;
+    }
+    if (const auto* c = std::get_if<SetEffectChain>(&command)) {
+        object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("chain", c->chain); return result;
+    }
     if (const auto* c = std::get_if<ClearRackPattern>(&command)) { object->setProperty("pattern", c->pattern); return result; }
     if (const auto* c = std::get_if<RenameRackPattern>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("name", c->name); return result; }
     if (const auto* c = std::get_if<DeleteRackPattern>(&command)) { object->setProperty("pattern", c->pattern); return result; }
@@ -558,6 +569,9 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[205] = juce::StringArray{"track"};
     allowed[206] = juce::StringArray{"track", "devices"};
     allowed[208] = juce::StringArray{"pattern"};
+    allowed[209] = juce::StringArray{"stage", "rack", "chains", "selectorOn", "selector"};
+    allowed[210] = juce::StringArray{"stage", "rack", "chain", "gain", "pan", "mute"};
+    allowed[211] = juce::StringArray{"stage", "rack", "slot", "chain"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -1009,6 +1023,16 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             break;
         }
         case 208: command = SplitRackPatternByChannel{integer("pattern")}; break;
+        case 209: case 210: case 211: {
+            const auto stageText = text("stage"); const int rack = integer("rack");
+            const auto stage = ok ? detail::stageNamed(stageText) : std::nullopt;
+            if (ok && !stage) { error = commandName + " needs a \"stage\" of track, bus, return or master."; ok = false; }
+            if (!ok) break;
+            if (index == 209) { const int chains = integer("chains"); const bool on = boolean("selectorOn"); const double selector = number("selector"); if (ok) command = SetParallelRack{*stage, rack, chains, on, selector}; }
+            else if (index == 210) { const int chain = integer("chain"); const double gain = number("gain"), pan = number("pan"); const bool mute = boolean("mute"); if (ok) command = SetParallelChain{*stage, rack, chain, gain, pan, mute}; }
+            else { const int slot = integer("slot"), chain = integer("chain"); if (ok) command = SetEffectChain{*stage, rack, slot, chain}; }
+            break;
+        }
         case 207: {
             command = SetRackChannelSampleShape{integer("channel"), number("start"), boolean("reverse"), number("fineCents"), boolean("envelope"), number("attackMs"),
                                                 number("holdMs"), number("decayMs"), number("sustain"), number("releaseMs"), integer("filter"), number("cutoff")};

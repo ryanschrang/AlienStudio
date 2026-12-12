@@ -11,7 +11,9 @@ inline constexpr int maxEffects = 8;
 
 // addLayer, removeLayer and setLayer edit a track's instrument layers (instrument racks part 2): `slot` is the layer.
 // addLayerEffect and removeLayerEffect edit a layer's own FX (part 3): `slot` is the layer, `to` the effect removed.
-enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer, addLayerEffect, removeLayerEffect };
+// setChains, setChainMix and setChain edit the rack's parallel chains (ROADMAP 6.3): setChains turns the chains on (2 to 4) or off
+// (0) and sets the selector; setChainMix sets one chain's level, pan and mute; setChain moves an FX slot to a chain.
+enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer, addLayerEffect, removeLayerEffect, setChains, setChainMix, setChain };
 struct Edit {
     Kind kind{Kind::remove};
     RackStage stage{RackStage::track};
@@ -24,7 +26,14 @@ struct Edit {
     float gain{1.0f};             // addLayer, setLayer
     int lowVelocity{1}, highVelocity{127};   // addLayer, setLayer
     int transpose{0};                        // addLayer, setLayer
+    int chains{0};                           // setChains: 0 for a serial rack, else 2 to 4
+    int chain{0};                            // setChainMix, setChain
+    float pan{0.0f};                         // setChainMix (the level is `gain`)
+    bool mute{false};                        // setChainMix
+    bool selectorOn{false};                  // setChains
+    float selector{0.0f};                    // setChains
 };
+inline bool chainKind(Kind k) noexcept { return k == Kind::setChains || k == Kind::setChainMix || k == Kind::setChain; }
 inline bool layerKind(Kind k) noexcept {
     return k == Kind::addLayer || k == Kind::removeLayer || k == Kind::setLayer || k == Kind::addLayerEffect || k == Kind::removeLayerEffect;
 }
@@ -54,6 +63,20 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     const auto* rack = sidechain_edit::rackOf(d, e.stage, e.rack);
     if (rack == nullptr) return "There is no plugin rack " + juce::String(e.rack) + " of that kind.";
     if (e.stage == RackStage::track && d.tracks[static_cast<std::size_t>(e.rack)].settings.frozen()) return "Unfreeze the track before editing its instrument or effects.";
+    if (chainKind(e.kind)) {
+        if (e.kind == Kind::setChains) {
+            if (e.chains != 0 && (e.chains < 2 || e.chains > maxParallelChains)) return "A rack has 0 (no parallel chains) or 2 to " + juce::String(maxParallelChains) + " chains.";
+            if (!std::isfinite(e.selector) || e.selector < 0.0f || e.selector > 1.0f) return "The chain selector goes from 0 to 1.";
+            if (e.selectorOn && e.chains == 0) return "The chain selector needs parallel chains.";
+            return {};
+        }
+        if (!rack->parallel.active()) return "Turn on parallel chains first.";
+        if (e.chain < 0 || e.chain >= rack->parallel.chains) return "There is no chain " + juce::String(e.chain + 1) + " (this rack has " + juce::String(rack->parallel.chains) + ").";
+        if (e.kind == Kind::setChain) return e.slot >= 0 && e.slot < static_cast<int>(rack->effects.size()) ? juce::String{} : "There is no effect in FX slot " + juce::String(e.slot + 1) + ".";
+        if (!std::isfinite(e.gain) || e.gain < 0.0f || e.gain > ChainMix::maxGain) return "A chain's level goes from 0 to +12 dB (0 to 4).";
+        if (!std::isfinite(e.pan) || e.pan < -1.0f || e.pan > 1.0f) return "A chain's pan goes from -1 (left) to +1 (right).";
+        return {};
+    }
     if (layerKind(e.kind)) {
         if (e.stage != RackStage::track) return "Only a track has instrument layers.";
         const int layers = static_cast<int>(rack->layers.size());
@@ -135,6 +158,19 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         fx.erase(fx.begin() + e.to);
         break;
     }
+    case Kind::setChains: {
+        // Slots in a chain that no longer exists fold into the last one; with no chains every slot is in the one serial chain.
+        auto& par = rack.parallel;
+        const int before = par.chains;
+        par.chains = e.chains;
+        for (int c = e.chains; c < maxParallelChains; ++c) par.mix[static_cast<std::size_t>(c)] = {};
+        par.selectorOn = e.chains >= 2 && e.selectorOn; par.selector = par.selectorOn ? e.selector : 0.0f;
+        for (auto& fx : rack.effects) fx.chain = e.chains == 0 ? 0 : std::min(fx.chain, e.chains - 1);
+        (void) before;
+        break;
+    }
+    case Kind::setChainMix: rack.parallel.mix[static_cast<std::size_t>(e.chain)] = {e.gain, e.pan, e.mute}; break;
+    case Kind::setChain: rack.effects[static_cast<std::size_t>(e.slot)].chain = e.chain; break;
     case Kind::removeLayer: rack.layers.erase(rack.layers.begin() + e.slot); break;
     case Kind::setLayer: {
         auto& layer = rack.layers[static_cast<std::size_t>(e.slot)];

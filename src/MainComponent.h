@@ -274,6 +274,18 @@ public:
         pluginPanel.onRemoveLayerEffect = [this](int layer, int effect) {
             runPluginCommand(alien::command::RemoveLayerEffect{pluginTarget(), layer, effect});
         };
+        pluginPanel.onParallelRack = [this](int chains, bool selectorOn, double selector) {
+            const auto [stage, rack] = pluginRackAddress();
+            runPluginCommand(alien::command::SetParallelRack{stage, rack, chains, selectorOn, selector});
+        };
+        pluginPanel.onParallelChain = [this](int chain, double gain, double pan, bool mute) {
+            const auto [stage, rack] = pluginRackAddress();
+            runPluginCommand(alien::command::SetParallelChain{stage, rack, chain, gain, pan, mute});
+        };
+        pluginPanel.onEffectChain = [this](int slot, int chain) {
+            const auto [stage, rack] = pluginRackAddress();
+            runPluginCommand(alien::command::SetEffectChain{stage, rack, slot, chain});
+        };
         pluginPanel.onMasteringChain = [this] { addMasteringChain(); };
         pluginPanel.onMasteringAssistant = [this] { analyseAndMaster(); };
         pluginPanel.onResetLoudness = [this] { engine.masterLoudness.requestReset(); mixSpectrumAverage.clear(); };

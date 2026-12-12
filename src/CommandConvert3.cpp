@@ -57,5 +57,8 @@ ALIEN_COMMAND_CONVERSION(FlattenTrack)
 ALIEN_COMMAND_CONVERSION(SetTrackMidiFx)
 ALIEN_COMMAND_CONVERSION(SetRackChannelSampleShape)
 ALIEN_COMMAND_CONVERSION(SplitRackPatternByChannel)
-static_assert(std::variant_size_v<CommandVariant> == 209, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(SetParallelRack)
+ALIEN_COMMAND_CONVERSION(SetParallelChain)
+ALIEN_COMMAND_CONVERSION(SetEffectChain)
+static_assert(std::variant_size_v<CommandVariant> == 212, "list a new command type above");
 } // namespace alien::command

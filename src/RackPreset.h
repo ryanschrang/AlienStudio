@@ -21,7 +21,7 @@ inline constexpr juce::int64 maxFileBytes = 8LL * maxPluginStateChars + 4 * 1024
 inline PluginRackState capture(const PluginRackState& rack) {
     PluginRackState preset;
     preset.effects = rack.effects;
-    for (auto& e : preset.effects) { e.sidechain = -1; e.sidechainFrom = KeySource::track; }
+    for (auto& e : preset.effects) { e.sidechain = -1; e.sidechainFrom = KeySource::track; e.chain = 0; }   // a preset keeps its effects in series (parallel chains stay with the rack)
     for (int m = 0; m < rackMacroCount; ++m) {
         const auto& from = rack.macros[static_cast<std::size_t>(m)];
         if (from.isDefault()) continue;
@@ -140,7 +140,8 @@ inline bool isInstrumentPreset(const juce::String& json) {
 inline PluginRackState capture(const PluginRackState& rack) {
     PluginRackState preset = rack;
     preset.instrument.sidechain = -1; preset.instrument.sidechainFrom = KeySource::track;
-    for (auto& e : preset.effects) { e.sidechain = -1; e.sidechainFrom = KeySource::track; }
+    preset.parallel = {};
+    for (auto& e : preset.effects) { e.sidechain = -1; e.sidechainFrom = KeySource::track; e.chain = 0; }   // a preset keeps its effects in series (parallel chains stay with the rack)
     return preset;
 }
 
