@@ -581,7 +581,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor
             && x.midiInputSource == y.midiInputSource && x.midiInputChannel == y.midiInputChannel
             && x.send == y.send && x.sendPre == y.sendPre && x.freezeScene == y.freezeScene && x.output == y.output
-            && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings;
+            && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx;
     };
     if (!a.trackRegistry.sameOwners(b.trackRegistry)) return false;
     if (a.masterPlugins != b.masterPlugins || a.masterGain != b.masterGain || !(a.recording == b.recording) || a.returns != b.returns

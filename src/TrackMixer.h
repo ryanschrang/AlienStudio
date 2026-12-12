@@ -7,6 +7,7 @@
 #include "SoundSettings.h"
 #include "SynthEngine.h"
 #include "MidiOutputTarget.h"
+#include "MidiFx.h"
 #include "CueOutput.h"
 
 namespace alien {
@@ -55,6 +56,8 @@ struct TrackSettings {
     // Drum and string settings (format 59): how the track's synth preset plays when it is a drum or a string sound.
     DrumSettings drum;
     StringSettings strings;
+    // PARITY-09 (format 78): the chain of MIDI effects between the track's clips and its instrument; empty by default.
+    midifx::ChainSettings midiFx;
     bool frozen() const noexcept { return freezeScene >= 0; }
     bool valid() const noexcept {
         for (const float level : send) if (!std::isfinite(level) || level < 0 || level > 1) return false;
@@ -64,7 +67,8 @@ struct TrackSettings {
             && drum.valid() && strings.valid() && midiOut.channel >= 1 && midiOut.channel <= 16
             && std::isfinite(midiOut.offsetMs) && midiOut.offsetMs >= -5000.0 && midiOut.offsetMs <= 5000.0
             && midiOut.deviceName.length() <= 255 && (midiOut.deviceIdentifier.isEmpty() || midiOut.valid())
-            && midiInputSource >= -1 && midiInputSource < 16 && midiInputChannel >= 0 && midiInputChannel <= 16;
+            && midiInputSource >= -1 && midiInputSource < 16 && midiInputChannel >= 0 && midiInputChannel <= 16
+            && midiFx.valid();
     }
     // Whether the track plays its input now.
     bool monitoring() const noexcept {

@@ -11,6 +11,7 @@ bool ToneEngine::prepareTracks(int tracks) noexcept {
             diskStreams.reserve(t * 2); diskStreams.reserve(t * 2 + 1);
             diskStreams.reserve(sessionTracks * 2 + t * 2); diskStreams.reserve(sessionTracks * 2 + t * 2 + 1);
             pianoRollNotes.reserve(t); pianoRollLaunches.reserve(t); rolls.reserve(t);
+            midiFxChains.reserve(t); midiFx.reserve(t);
             reservedSlots.store(t + 1, std::memory_order_release);
         }
     } catch (const std::exception&) {
@@ -466,6 +467,15 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             if (source == keyboardRepeatSource) playKeyboardNote(n, v); else playMidiNote(n, v, source);
         }, liveKeyMask());
         repeatFreeBeat = playNow ? 0.0 : to;
+    }
+    // PARITY-09: adopt each track's MIDI FX chain, then let its time-based devices act on this block's beats, before
+    // the clip notes of the block are played into it.
+    const double fxBeatEnd = repeatBlockBeat + (sampleRate > 0.0 ? samples * clockTempo(modeNow) / (sampleRate * 60.0) : 0.0);
+    for (std::size_t track = 0; track < blockTracks; ++track) {
+        auto& fx = midiFx[track];
+        const auto emit = [this, track](int n, float v, bool on) noexcept { sendPatternDirect(track, n, v, on); };
+        if (const auto* chain = midiFxChains.ready(track).consume()) fx.configure(*chain, emit);
+        if (fx.active()) fx.advance(repeatBlockBeat, fxBeatEnd, emit);
     }
     for (std::size_t track = 0; track < blockTracks; ++track) {
         const alien::SessionClipLaunch* launch = modeNow != 2 ? pianoRollLaunches.ready(track).consume() : nullptr;
@@ -1276,7 +1286,7 @@ void ToneEngine::clearTrack(std::size_t track, bool hard) noexcept {
     auto send = PatternSend{this, track};
     rolls[track].stop(send);
     endTail(track, hard);
-    if (hard) { audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); }
+    if (hard) { flushMidiFx(track); audioPlayers[track].stop(); trackSynths[track].allSoundOff(); drumSamplers[track].stop(0); }
     else {
         audioPlayers[track].release(timelineFadeSamples);
         if (trackLanes[track].audioWaiting) audioPlayers[track].cancelPending();   // its audio never started
@@ -1289,6 +1299,7 @@ void ToneEngine::clearTrack(std::size_t track, bool hard) noexcept {
 
 void ToneEngine::releaseTrackSlot(std::size_t track) noexcept {
     rolls[track].unload(PatternSend{this, track});
+    flushMidiFx(track);
     endTail(track, true); audioPlayers[track].stop(); audioClipMode[track] = false; trackLanes[track] = {};
     trackSynths[track].allSoundOff(); drumSamplers[track].stop();
     if (plugins->hasInstrument(track)) plugins->silence(track);
@@ -2122,6 +2133,13 @@ void ToneEngine::sendPluginExpression(std::size_t track, int voice, alien::NoteE
 }
 
 void ToneEngine::sendExpressivePattern(std::size_t track, int note, float velocity, bool on, int voice, alien::NoteExpression::Value value) noexcept {
+    // PARITY-09: with MIDI FX running the note goes through the chain as a plain note (its expression is not kept). A
+    // voice's end follows how its start went, so switching a chain on or off mid-note never strands the note.
+    if (voice >= 0 && voice < alien::PianoRollScheduler::expressionVoices) {
+        auto& direct = expressiveDirect[track][static_cast<std::size_t>(voice)];
+        if (on) direct = !midiFx[track].active();
+        if (!direct) { sendPattern(track, note, velocity, on); return; }
+    }
     if (!plugins->racks[track].frozen && plugins->hasInstrument(track) && voice >= 0 && voice < pluginExpressionVoices) {
         const int channel = pluginExpressionChannel + voice;
         sendExternalTrackNote(track, note, velocity, on, plugins->sampleOffset);
@@ -2159,12 +2177,24 @@ void ToneEngine::updatePatternExpression(std::size_t track) noexcept {
 }
 
 void ToneEngine::sendPattern(std::size_t track, int note, float velocity, bool on) noexcept {
+    auto& fx = midiFx[track];
+    if (!fx.active()) { sendPatternDirect(track, note, velocity, on); return; }
+    fx.note(note, velocity, on, [this, track](int n, float v, bool o) noexcept { sendPatternDirect(track, n, v, o); });
+}
+
+void ToneEngine::sendPatternDirect(std::size_t track, int note, float velocity, bool on) noexcept {
     if (plugins->racks[track].frozen && on) return;
     const int source = static_cast<int>(track) + 2;
     dispatchTrackNote(track, note, velocity, on, source, 2);
 }
 
+void ToneEngine::flushMidiFx(std::size_t track) noexcept {
+    if (track >= sessionTracks || !midiFx.reserved(track)) return;
+    midiFx[track].flush([this, track](int n, float v, bool on) noexcept { sendPatternDirect(track, n, v, on); });
+}
+
 void ToneEngine::allSoundOff(bool stopRack) noexcept {
+    for (std::size_t t = 0; t < boundSlots; ++t) flushMidiFx(t);   // PARITY-09: the chains' own notes and devices
     for (auto& output : midiOutputs) output.reset();
     factoryPresetPreview.reset(); samplePreview.stop();
     synth.allSoundOff();

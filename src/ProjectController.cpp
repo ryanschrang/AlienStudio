@@ -556,6 +556,10 @@ void ProjectController::pushDocumentToEngine() {
     for (std::size_t t = 0; t < engine.tracks.size(); ++t)
         engine.tracks[t].set(t < doc.tracks.size() ? doc.tracks[t].settings : TrackSettings{});
     engine.setActiveTracks(doc.trackCount());
+    for (std::size_t t = 0; t < engine.tracks.size(); ++t) {   // PARITY-09: each track's MIDI FX chain (none for a slot not in use)
+        if (t < doc.tracks.size()) engine.midiFxChains[t].publish(doc.tracks[t].settings.midiFx);
+        else if (engine.midiFxChains.reserved(t)) engine.midiFxChains[t].publish(midifx::ChainSettings{});
+    }
     engine.masterControls.gain.store(doc.masterGain);
     for (std::size_t r = 0; r < engine.returns.size(); ++r) {
         engine.returns[r].set(doc.returns[r].settings);
@@ -795,6 +799,15 @@ bool ProjectController::setTrackMidiOutput(int track, MidiOutputTarget target) {
     return true;
 }
 
+bool ProjectController::setTrackMidiFx(int track, const midifx::ChainSettings& chain) {
+    if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size()) || !chain.valid()) return false;
+    auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    if (settings.midiFx == chain) return false;
+    settings.midiFx = chain;
+    engine.midiFxChains[static_cast<std::size_t>(track)].publish(chain);
+    return true;
+}
+
 bool ProjectController::setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs) {
     if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())
         || !std::isfinite(offsetMs) || offsetMs < -5000.0 || offsetMs > 5000.0) return false;
@@ -898,6 +911,7 @@ void ProjectController::trackSettingsEdited(int track) {
     // persistent MIDI port identity when unrelated engine controls are copied
     // back to the document.
     next.midiOut = previous.midiOut;
+    next.midiFx = previous.midiFx;   // PARITY-09: the engine's snapshot carries no MIDI FX chain
     if(previous.frozen()) {
         next.preset=previous.preset;next.instrument=previous.instrument;next.freezeScene=previous.freezeScene;
         engine.tracks[static_cast<std::size_t>(track)].preset.store(previous.preset);
