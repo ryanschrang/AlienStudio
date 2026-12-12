@@ -195,7 +195,42 @@ static void busLayoutChecks() {
 }
 #include "InstrumentLayerRuntimeTests.h"
 #include "ParallelChainRuntimeTests.h"
+static void slotMixChecks() {
+    auto runtime = std::make_unique<alien::PluginRuntime>();
+    auto& rack = runtime->racks[alien::PluginRuntime::masterIndex];
+    rack.effectCount = 1;
+    auto& effect = rack.effects[0];
+    effect.processor = std::make_unique<TestProcessor>(false, 2.0f, 4);
+    effect.wet.set(0.35f);
+    runtime->prepare(48000);
+    runtime->begin(16, 120, true, 0);
+    runtime->master.setSample(0, 0, 1.0f);
+    runtime->master.setSample(1, 0, 1.0f);
+    auto before = allocations;
+    runtime->processMaster(16);
+    require(allocations == before, "latency-compensated slot mix allocates nothing");
+    require(runtime->master.getSample(0, 0) == 0.0f && runtime->master.getSample(1, 0) == 0.0f,
+            "the dry impulse waits for the processor latency");
+    require(std::abs(runtime->master.getSample(0, 4) - 1.35f) < 1e-6f
+            && std::abs(runtime->master.getSample(1, 4) - 1.35f) < 1e-6f,
+            "35 percent wet blends the coincident impulses at both outputs");
+
+    effect.processor = std::make_unique<TestProcessor>(false, 2.0f);
+    effect.wet.set(1.0f);
+    runtime->prepare(48000);
+    constexpr int frames = 512;
+    runtime->begin(frames, 120, true, 0);
+    for (int channel = 0; channel < 2; ++channel)
+        for (int i = 0; i < frames; ++i) runtime->master.setSample(channel, i, 1.0f);
+    effect.wet.set(0.0f);
+    before = allocations;
+    runtime->processMaster(frames);
+    require(allocations == before && runtime->master.getSample(0, 0) > 1.9f
+            && runtime->master.getSample(0, frames - 1) == 1.0f,
+            "the slot ramps from wet to dry across samples without allocating");
+}
 int main(){
+    slotMixChecks();
     presetPreparationChecks();
     busLayoutChecks();
     instrumentLayerRuntimeChecks();
