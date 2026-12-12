@@ -101,8 +101,8 @@ static void mergeAndSplit() {
     require(!refused.begin({{0, 0, bass}}) && !refused.active(), "one clip is not a multi-clip edit");
     require(!refused.begin({{0, 0, bass}, {1, 0, notes(32, {{60, 0}})}}), "clips of another length are not merged");
     auto full = std::make_shared<PianoRollPattern>(); full->loopSteps = 16;
-    for (int i = 0; i < 1024; ++i) full->add(i % 128, (i / 128) * 2.0, 1);
-    require(full->notes.size() == 1024 && !refused.begin({{0, 0, full}, {1, 0, bass}}), "more notes than one pattern holds is refused");
+    for (int i = 0; i < static_cast<int>(PianoRollPattern::maxNotes); ++i) full->add(i % 128, (i / 128) * 2.0, 1);
+    require(full->notes.size() == PianoRollPattern::maxNotes && !refused.begin({{0, 0, full}, {1, 0, bass}}), "more notes than one pattern holds is refused");
     edit.end();
     require(!edit.active() && edit.combined().notes.size() == 0, "ending leaves nothing behind");
     std::puts("PASS: merging clips and splitting edits back");

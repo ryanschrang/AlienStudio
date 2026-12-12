@@ -16,14 +16,14 @@ using Bytes = std::uint64_t;
 constexpr Bytes noteMailbox = sizeof(alien::PianoRollMailbox);
 constexpr Bytes launchMailbox = sizeof(alien::SessionClipMailbox);
 constexpr Bytes scheduler = sizeof(alien::PianoRollScheduler);
-// ToneEngine preallocates one of each type per configured Session track.
+// ToneEngine prepares one of each type per track slot as projects need them.
 constexpr Bytes noteStatePerTrack = noteMailbox + launchMailbox + scheduler;
 constexpr Bytes clipReference = sizeof(alien::ArrangementClip);
 constexpr Bytes inFlightSongSlots = 3; // ArrangementMailbox owns three snapshots.
 struct Profile { const char* label; Bytes tracks, scenes; };
 constexpr std::array profiles{
     Profile{"current configured limits", alien::maxSessionTracks, alien::maxSessionScenes},
-    Profile{"hypothetical", 32, 64},
+    Profile{"smaller profile", 16, 32},
     Profile{"hypothetical", 64, 128},
     Profile{"hypothetical; not a supported target", 500, 128}
 };
@@ -69,7 +69,7 @@ int main() {
         << "Hypothetical rows keep the compiled note limit and current object layout. They do not raise any limits.\n"
         << "Excluded from the track projections: plugin instances/state, delay-line sample allocations, decoded audio, stream buffers, synth/drum voices,\n"
         << "rack note pointees, document/history metadata, UI, allocator overhead and live/export performance.\n"
-        << "The engine preallocates these note objects by configured capacity, even for inactive tracks.\n"
+        << "The engine prepares note storage as track slots are needed. The table shows all slots prepared.\n"
         << "The separately listed RackPlayer pool is fixed at construction; it includes rack voices, per-voice synths and plugin notes. The pending-hit queue is reserved per rack channel in use (T1-04 D8).\n"
         << "Do not add its shallow object twice or multiply its shared pools by the occurrence count.\n"
         << "No engine or hypothetical large project was constructed by this report.\n";

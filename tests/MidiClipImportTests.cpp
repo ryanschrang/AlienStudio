@@ -150,6 +150,25 @@ static void tempoIsReportedNotApplied() {
     std::puts("PASS: tempo is reported, never applied; SMPTE and broken files are refused");
 }
 
+static void denseClipImport() {
+    std::vector<Event> events;
+    constexpr auto count = PianoRollPattern::maxNotes;
+    events.reserve(2 * count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto tick = static_cast<double>(i * 8);
+        const int pitch = 48 + static_cast<int>(i % 48);
+        events.push_back({0, tick, on(pitch)});
+        events.push_back({0, tick + 4, off(pitch)});
+    }
+    const auto source = roundTrip(480, events);
+    require(source.ok() && source.notes.size() == count, "a dense MIDI file parses without dropping notes");
+    PianoRollPattern clip;
+    clip.loopSteps = PianoRollPattern::maxLoopSteps;
+    const auto inserted = insertNotes(clip, midi_import::pianoRollNotes(source), 0.0);
+    require(inserted.added == count && inserted.skipped == 0 && clip.valid(),
+            "MIDI import keeps all notes up to the larger clip limit");
+}
+
 static void insertAtCursor() {
     auto pattern = std::make_unique<PianoRollPattern>();
     pattern->loopSteps = 16;
@@ -557,6 +576,7 @@ int main() {
     noStuckNotes();
     tempoIsReportedNotApplied();
     insertAtCursor();
+    denseClipImport();
     insertedExpressionChecks();
     editorInsertedExpressionChecks();
     insertGrowsTheLoop();

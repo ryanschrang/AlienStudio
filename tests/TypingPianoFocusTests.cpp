@@ -476,7 +476,7 @@ static void checkPianoRollProcessing() {
     roll.redo(); require(alien::samePianoRollPattern(roll.getPattern(),quietChopped) && roll.getSelectedIds().size()==3,"one Chop Redo preserves fragment IDs and expression");
 
     alien::PianoRollPattern full;
-    // Fill the clip to capacity (128 pitches x 8 bars of 4-step notes at 1,024 notes).
+    // Fill the clip to capacity with four-step notes across the pitch range.
     for (std::size_t i = 0; i < alien::PianoRollPattern::maxNotes; ++i)
         full.add(static_cast<int>(i % 128), static_cast<double>((i / 128) * 4 % 64), 4);
     roll.setPattern(full);
