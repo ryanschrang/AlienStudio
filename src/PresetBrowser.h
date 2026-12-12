@@ -2,6 +2,7 @@
 #include "StudioWidgets.h"
 #include "SoundSettingsMenu.h"
 #include "SynthEngine.h"
+#include "SynthPatchEditor.h"
 #include <functional>
 #include <vector>
 
@@ -20,7 +21,9 @@ public:
         list.setColour(juce::ListBox::backgroundColourId, ui::colours::inset);
         addAndMakeVisible(empty); empty.setText("No matching presets", juce::dontSendNotification); empty.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(current); current.setFont(ui::font(11));
-        for (auto* button : {&preview, &stopButton, &use, &soundButton}) addAndMakeVisible(*button);
+        for (auto* button : {&preview, &stopButton, &use, &soundButton, &editPatch}) addAndMakeVisible(*button);
+        editPatch.setButtonText("Edit synth...");
+        editPatch.onClick = [this] { showPatchEditor(); };
         soundButton.setButtonText("Settings..."); soundButton.setName("Live synth sound settings");
         soundButton.setTooltip("Drum or string settings for the live/step synth's current sound");
         soundButton.onClick = [this] { showSoundMenu(); };
@@ -33,6 +36,14 @@ public:
     }
     ~PresetBrowser() override { stop(); list.setModel(nullptr); }
     std::function<void(int)> onAudition, onApply;
+    SynthPatchEditor::Audition onPatchAudition;
+    void setUserPatchFile(const juce::File& file) {
+        patchFile = file;
+        const auto stored = user_synth::load(file);
+        if (stored) userPresets = *stored;
+        patchFileReadable = stored.has_value();
+        rebuild();
+    }
     std::function<void()> onStop;
     // INST-06 / INST-05: the live synth's drum or string settings, chosen from Settings... when the current sound is a
     // drum or a string. `menuLauncher` replaces the pop-up (tests use it).
@@ -51,6 +62,9 @@ public:
     int resultCount() const noexcept { return static_cast<int>(matches.size()); }
     void resized() override {
         auto r = getLocalBounds(); current.setBounds(r.removeFromBottom(18)); r.removeFromBottom(4);
+        auto editRow = r.removeFromBottom(28);
+        editPatch.setBounds(editRow.removeFromLeft(96));
+        r.removeFromBottom(4);
         auto buttons = r.removeFromBottom(28); preview.setBounds(buttons.removeFromLeft(96)); buttons.removeFromLeft(6);
         stopButton.setBounds(buttons.removeFromLeft(60)); buttons.removeFromLeft(6); use.setBounds(buttons.removeFromLeft(96));
         buttons.removeFromLeft(6); soundButton.setBounds(buttons.removeFromLeft(80));
@@ -59,8 +73,43 @@ public:
     void visibilityChanged() override { if (!isShowing()) stop(); }
 private:
     inline static constexpr std::array<const char*, presetCount> tags{"lead saw", "bass square", "pluck sine", "bass sub sine", "bass acid saw", "pad soft saw", "pad strings saw", "brass saw", "lead square", "keys organ square", "keys electric sine", "bell sine", "keys electric piano fm rhodes", "bell fm metallic", "bass fm", "pad wavetable wt sweep", "lead wavetable wt digital", "bass wavetable wt growl", "mallet modal physical wood marimba", "mallet modal physical metal vibes vibraphone", "mallet modal physical glass bell", "drum modal physical membrane percussion", "drum synth kick bass drum 808", "drum synth snare", "drum synth hat hihat closed cymbal", "drum synth hat hihat open cymbal", "drum synth clap", "drum synth tom", "keys organ additive drawbar", "pad additive glass", "keys additive bright electric", "lead additive hollow odd", "pluck string physical guitar nylon acoustic", "pluck string physical harp", "bass pluck string physical upright", "string bowed physical cello violin", "mpe pad wavetable expressive pressure", "mpe fm voice expressive pressure", "mpe string bowed swell expressive pressure", "mpe lead saw expressive pressure", "mpe pad wavetable morph expressive slide", "mpe keys additive slide expressive", "mpe lead saw square layer dual expressive pressure", "lead saw layer detuned wide", "keys piano string physical stiff acoustic hammer", "pluck string physical stiff wire metallic bell", "drum synth rim rimshot sidestick", "drum synth cowbell bell metal percussion", "keys piano concert grand string physical stiff acoustic hammer", "strings violin bow bowed mpe expressive pressure physical"};
-    bool canUse() const { return applyEnabled && selectedPreset() >= 0 && selectedPreset() != currentPreset; }
+    bool canUse() const {
+        const int selected = selectedPreset();
+        return applyEnabled && selected >= 0 && selected < presetCount && selected != currentPreset;
+    }
+    void showPatchEditor() {
+        const int selected = selectedPreset();
+        if (selected < 0) return;
+        const auto initial = selected < presetCount
+            ? user_synth::Preset{{}, selected, presets[static_cast<std::size_t>(selected)]}
+            : userPresets[static_cast<std::size_t>(selected - presetCount)];
+        juce::Component::SafePointer<PresetBrowser> safe(this);
+        juce::DialogWindow::LaunchOptions dialog;
+        dialog.dialogTitle = "Edit synth";
+        dialog.dialogBackgroundColour = ui::colours::inset;
+        dialog.componentToCentreAround = this;
+        dialog.useNativeTitleBar = true;
+        dialog.resizable = false;
+        dialog.content.setOwned(new SynthPatchEditor(initial,
+            [safe](Patch patch, bool retrigger) { if (safe && safe->onPatchAudition) safe->onPatchAudition(patch, retrigger); },
+            [safe](user_synth::Preset preset) { return safe && safe->saveUserPatch(std::move(preset)); },
+            [safe] { if (safe) safe->stop(); }));
+        dialog.launchAsync();
+    }
+    bool saveUserPatch(user_synth::Preset preset) {
+        if (patchFile == juce::File{} || !patchFileReadable) return false;
+        auto updated = userPresets;
+        const auto found = std::find_if(updated.begin(), updated.end(),
+            [&](const auto& saved) { return saved.name.equalsIgnoreCase(preset.name); });
+        if (found == updated.end()) updated.push_back(std::move(preset));
+        else *found = std::move(preset);
+        if (!user_synth::save(patchFile, updated)) return false;
+        userPresets = std::move(updated);
+        rebuild();
+        return true;
+    }
     void updateButtons() {
+        editPatch.setEnabled(selectedPreset() >= 0);
         preview.setEnabled(selectedPreset() >= 0); use.setEnabled(canUse()); empty.setVisible(matches.empty());
         soundButton.setEnabled(applyEnabled && (currentKind() == Waveform::drum || currentKind() == Waveform::string));
     }
@@ -86,20 +135,32 @@ private:
             bool match = true; for (const auto& term : terms) if (term.isNotEmpty() && !text.contains(term)) match = false;
             if (match) matches.push_back(i);
         }
+        for (std::size_t i = 0; i < userPresets.size(); ++i) {
+            const auto text = (userPresets[i].name + " user " + tags[static_cast<std::size_t>(userPresets[i].base)]).toLowerCase();
+            if (std::all_of(terms.begin(), terms.end(), [&](const auto& term) { return term.isEmpty() || text.contains(term); }))
+                matches.push_back(presetCount + static_cast<int>(i));
+        }
         list.updateContent();
         const auto found = std::find(matches.begin(), matches.end(), previous);
         if (matches.empty()) list.deselectAllRows();
         else list.selectRow(found != matches.end() ? static_cast<int>(found - matches.begin()) : 0);
         updateButtons(); repaint();
     }
-    void audition() { if (selectedPreset() >= 0 && onAudition) onAudition(selectedPreset()); }
+    void audition() {
+        const int selected = selectedPreset();
+        if (selected >= presetCount && onPatchAudition)
+            onPatchAudition(userPresets[static_cast<std::size_t>(selected - presetCount)].patch, true);
+        else if (selected >= 0 && selected < presetCount && onAudition) onAudition(selected);
+    }
     int getNumRows() override { return resultCount(); }
     void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override {
         if (row < 0 || row >= resultCount()) return;
         if (selected) g.fillAll(ui::colours::accent.withAlpha(.2f));
         g.setColour(ui::colours::text); g.setFont(ui::font(12));
         const int preset = matches[static_cast<std::size_t>(row)];
-        g.drawText(presetNames[static_cast<std::size_t>(preset)], 8, 0, width - 16, height, juce::Justification::centredLeft);
+        const auto label = preset < presetCount ? juce::String(presetNames[static_cast<std::size_t>(preset)])
+            : userPresets[static_cast<std::size_t>(preset - presetCount)].name + " (User)";
+        g.drawText(label, 8, 0, width - 16, height, juce::Justification::centredLeft);
     }
     void selectedRowsChanged(int) override { stop(); updateButtons(); }
     void listBoxItemDoubleClicked(int, const juce::MouseEvent&) override { audition(); }
@@ -108,7 +169,10 @@ private:
     juce::TextEditor search;
     juce::ListBox list;
     juce::Label empty, current;
-    juce::TextButton preview, stopButton, use, soundButton;
+    juce::TextButton preview, stopButton, use, soundButton, editPatch;
+    juce::File patchFile;
+    std::vector<user_synth::Preset> userPresets;
+    bool patchFileReadable{};
     DrumSettings liveDrum;
     StringSettings liveStrings;
     std::vector<int> matches;

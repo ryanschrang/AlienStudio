@@ -1,4 +1,5 @@
 #include "PianoRollProcessing.h"
+#include "PianoRollGroove.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -600,7 +601,45 @@ static void drawExpressionTests() {
     require(withExpressionLaneValue({}, ExpressionLane::pressure, 99, 5.0).pressure.back() == 127, "points and values are clamped");
 }
 
+static void grooveTests() {
+    PianoRollPattern source;
+    require(!groove::extract(source), "an empty clip has no groove");
+    source.add(60, 0, 0.5, 0.4f);
+    source.add(64, 1.125, 0.5, 0.8f);
+    source.add(67, 1.25, 0.5, 0.8f);
+    const auto extracted = groove::extract(source);
+    require(extracted && extracted->grid[1].timingTicks == 45, "extraction averages timing within a cell");
+    PianoRollPattern target;
+    target.add(48, 17, 0.5, 0.5f);
+    target.add(49, 18, 0.5, 0.5f);
+    const auto original = target;
+    const auto adjusted = groove::apply(target, *extracted, {});
+    require(adjusted && adjusted->valid() && samePianoRollPattern(target, original),
+            "groove application returns a valid copy and leaves the clip untouched");
+    require(PianoRollPattern::toTicks(adjusted->notes[0].startStep) == 17 * 240 + 45
+            && adjusted->notes[0].velocity > 0.6f && adjusted->notes[1].velocity == 0.5f,
+            "the template repeats across bars and leaves unoccupied cells alone");
+    const auto bypass = groove::apply(target, *extracted, {100, 100, 100, 0});
+    require(bypass && samePianoRollPattern(*bypass, target), "zero global amount bypasses all offsets");
+    const groove::Settings random{0, 0, 100, 100, 99};
+    const auto first = groove::apply(target, *extracted, random);
+    const auto again = groove::apply(target, *extracted, random);
+    require(first && again && samePianoRollPattern(*first, *again) && !samePianoRollPattern(*first, target),
+            "seeded humanization is repeatable and independent of extraction strengths");
+    const auto half = groove::apply(target, *extracted, {100, 0, 0, 50});
+    require(half && PianoRollPattern::toTicks(half->notes[0].startStep) == 17 * 240 + 23
+            && half->notes[0].velocity == target.notes[0].velocity, "global strength scales timing and velocities can be bypassed");
+    require(!groove::apply(target, *extracted, {101, 100, 0, 100}), "invalid strengths are rejected");
+    PianoRollPattern atEnd;
+    atEnd.setLoopSteps(2);
+    atEnd.add(48, 1, 1);
+    const auto bounded = groove::apply(atEnd, *extracted, {});
+    require(bounded && bounded->valid() && bounded->notes[0].startStep == 1 && bounded->notes[0].lengthSteps == 1,
+            "late groove offsets preserve duration inside the loop");
+}
+
 int main() {
+    grooveTests();
     drawExpressionTests();
     expressionShapeTests();
     clearExpressionTests();
