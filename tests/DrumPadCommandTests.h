@@ -1,5 +1,5 @@
 #pragma once
-// ClearDrumPad, SetDrumPadSlice, LoadDrumSample, SliceDrumPad and SliceClipToDrumPads: a track's eight drum pads. The Drums page reaches
+// ClearDrumPad, SetDrumPadSlice, LoadDrumSample, SliceDrumPad and SliceClipToDrumPads: a track's 16 drum pads. The Drums page reaches
 // clear directly; asynchronous/range methods use routeDrumPadEdits for command submission.
 static void drumPadCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
@@ -25,7 +25,7 @@ static void drumPadCommandChecks() {
     require(loaded.ok && loaded.changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Load drum sample", "LoadDrumSample does what Preview said");
     require(kit().drumAssets[0] == audio && kit().drumPaths[0] == path && kit().drumSlices[0].whole() && kit().settings.instrument == 1
             && engine->drumKits[0].samples[0].load() == audio.get() && c.availableAudioBytes() == bytes - audio->decodedBytes(), "the pad, the engine and the storage count have the sample");
-    require(!commands.execute(cmd::LoadDrumSample{0, 1, path, nullptr}).ok && !commands.execute(cmd::LoadDrumSample{0, 8, path, audio}).ok && !commands.execute(cmd::LoadDrumSample{99, 0, path, audio}).ok,
+    require(!commands.execute(cmd::LoadDrumSample{0, 1, path, nullptr}).ok && !commands.execute(cmd::LoadDrumSample{0, 16, path, audio}).ok && !commands.execute(cmd::LoadDrumSample{99, 0, path, audio}).ok,
             "no audio, no such pad and no such track are refused");
     const auto withSample = c.document();
 
@@ -43,7 +43,7 @@ static void drumPadCommandChecks() {
     require(commands.execute(cmd::SetDrumPadSlice{0, 0, 0, 83}).changed && kit().drumSlices[0].whole() && kit().drumAssets[0] == audio, "the whole sample is one state, however it is written");
     require(c.undo() && kit().drumSlices[0] == alien::DrumSlice{10, 40} && c.undo() && alien::sameContent(withSample, c.document()), "each range is one Undo step");
     for (const cmd::Command bad : {cmd::Command{cmd::SetDrumPadSlice{0, 0, 40, 10}}, cmd::Command{cmd::SetDrumPadSlice{0, 0, 0, 84}}, cmd::Command{cmd::SetDrumPadSlice{0, 0, -1, 5}},
-                                   cmd::Command{cmd::SetDrumPadSlice{0, 1, 0, 10}}, cmd::Command{cmd::SetDrumPadSlice{0, 8, 0, 10}}, cmd::Command{cmd::SetDrumPadSlice{99, 0, 0, 10}}}) {
+                                   cmd::Command{cmd::SetDrumPadSlice{0, 1, 0, 10}}, cmd::Command{cmd::SetDrumPadSlice{0, 16, 0, 10}}, cmd::Command{cmd::SetDrumPadSlice{99, 0, 0, 10}}}) {
         const auto refused = commands.execute(bad);
         require(!refused.ok && !refused.changed && refused.error.isNotEmpty() && !commands.preview(bad).ok && alien::sameContent(withSample, c.document()), "a range outside the sample, an empty pad and a pad that is not there are refused");
     }
@@ -159,4 +159,50 @@ static void drumPadCommandChecks() {
     require(!cmd::parse("LoadDrumSample", juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{loadSample}))), error) && error.contains("decoded audio"), "LoadDrumSample has no script form");
     require(cmd::describe(c.document(), cmd::ClearDrumPad{0, 1}).contains("pad 2") && cmd::describe(c.document(), loadSample).contains("source.wav")
             && cmd::describe(c.document(), cut).contains("3 pads") && cmd::describe(c.document(), toPads).contains("scene 1") && cmd::describe(c.document(), part).contains("10 to 40"), "the descriptions name the pad, the file and the slices");
+}
+
+// SetDrumPadSound: one pad's level, balance, pitch, envelope, filter and choke group (ROADMAP 6.2), in a bank of 16 pads.
+static void drumPadSoundChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& d = c.document();
+    const auto before = c.document();
+    require(alien::drumPadCount == 16 && d.tracks[0].drumPads == alien::initialDrumPads() && d.tracks[0].drumPads[2].choke == 1 && d.tracks[0].drumPads[3].choke == 1,
+            "a track has 16 pads, the hat pair in choke group 1");
+    const cmd::SetDrumPadSound sound{0, 9, 0.5, -0.25, 7.0, true, 5.0, 100.0, 0.5, 20.0, 1, 2500.0, 4};
+    const auto preview = commands.preview(cmd::Command{sound});
+    require(preview.ok && preview.changed && alien::sameContent(before, c.document()), "SetDrumPadSound Preview changes nothing");
+    const auto result = commands.execute(sound);
+    require(result.ok && result.changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Change pad sound", "SetDrumPadSound does what Preview said, as one Undo step");
+    const auto pad = d.tracks[0].drumPads[9];
+    require(pad.volume == 0.5f && pad.pan == -0.25f && pad.tune == 7.0f && pad.reverse && pad.attackMs == 5.0f && pad.decayMs == 100.0f && pad.sustain == 0.5f
+            && pad.releaseMs == 20.0f && pad.filter == 1 && pad.cutoff == 2500.0f && pad.choke == 4, "the pad holds its sound");
+    const auto live = engine->drumKits[0].pads[9].load();
+    require(live == pad && engine->drumKits[0].pads[8].load() == alien::DrumPadSettings::initial(8), "the engine has it, and only that pad's");
+    require(!commands.execute(sound).changed, "the same sound again changes nothing");
+    require(cmd::describe(c.document(), sound).contains("pad 10"), "the description names the pad");
+    for (const cmd::Command bad : {cmd::Command{cmd::SetDrumPadSound{0, 16}}, cmd::Command{cmd::SetDrumPadSound{0, -1}}, cmd::Command{cmd::SetDrumPadSound{99, 0}},
+                                   cmd::Command{cmd::SetDrumPadSound{0, 0, 3.0}}, cmd::Command{cmd::SetDrumPadSound{0, 0, 1, 2.0}}, cmd::Command{cmd::SetDrumPadSound{0, 0, 1, 0, 30.0}},
+                                   cmd::Command{cmd::SetDrumPadSound{0, 0, 1, 0, 0, false, 0, 200, 1, 0, 3}}, cmd::Command{cmd::SetDrumPadSound{0, 0, 1, 0, 0, false, 0, 200, 1, 0, 0, 20000, 9}}}) {
+        const auto refused = commands.execute(bad);
+        require(!refused.ok && !refused.changed && refused.error.isNotEmpty() && !commands.preview(bad).ok && d.tracks[0].drumPads[0] == alien::DrumPadSettings::initial(0),
+                "a pad that is not there, or a level, balance, pitch, filter or choke group out of range, is refused");
+    }
+    require(c.undo() && alien::sameContent(before, c.document()) && engine->drumKits[0].pads[9].load() == alien::DrumPadSettings::initial(9), "Undo puts the pad and the engine back");
+    // Saved with the project, and absent while every pad is as it started.
+    require(commands.execute(sound).ok, "the pad sound is set again");
+    const auto saved = alien::toProjectData(c.document());
+    require(alien::serializeSessionProject(saved).contains("drumPads"), "a changed pad is saved");
+    alien::SessionProjectData parsed; juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(saved), parsed, error) && parsed.drumPads[0][9] == pad && parsed.drumPads[0][2].choke == 1, "it loads back");
+    require(c.undo() && !alien::serializeSessionProject(alien::toProjectData(c.document())).contains("drumPads"), "a project with every pad as it started writes none");
+    // Scripts and the command list.
+    juce::String scriptError;
+    const auto args = cmd::arguments(cmd::Command{sound});
+    const auto round = cmd::parse("SetDrumPadSound", juce::JSON::parse(juce::JSON::toString(args)), scriptError);
+    const auto* back = round ? std::get_if<cmd::SetDrumPadSound>(&*round) : nullptr;
+    require(back != nullptr && back->pad == 9 && back->tune == 7.0 && back->choke == 4 && back->reverse, "the arguments round-trip through a script");
 }

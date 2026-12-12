@@ -1,6 +1,7 @@
 #include "DrumSampler.h"
 #include "DrumTransientSlices.h"
 #include <iostream>
+#include <limits>
 #include <cstdlib>
 #include <new>
 static std::size_t allocations{};
@@ -87,8 +88,98 @@ static void transientTests() {
     source->frames = 480001; source->left.resize(source->frames); source->buildWaveform();
     check(alien::detectDrumTransientSlices(*source).count == 0, "over-minute source refuses without truncation");
 }
+static void padSoundTests() {
+    using alien::DrumPadSettings;
+    alien::SessionAudioClip ramp; ramp.sampleRate = 48000; ramp.channels = 1; ramp.frames = 200;
+    for (int i = 0; i < 200; ++i) ramp.left.push_back(static_cast<float>(i) / 200.0f);
+    ramp.buildWaveform();
+    alien::SessionAudioClip flat; flat.sampleRate = 48000; flat.channels = 1; flat.frames = 4800; flat.left.assign(4800, 1.0f); flat.buildWaveform();
+    const auto near = [](float a, float b, float tolerance) { return std::abs(a - b) <= tolerance; };
+    check(DrumPadSettings{}.plain() && DrumPadSettings{}.valid() && alien::drumPadCount == 16, "the default pad sound is plain and valid, in a 16-pad bank");
+    check(DrumPadSettings::initial(2).choke == 1 && DrumPadSettings::initial(3).choke == 1 && DrumPadSettings::initial(0).choke == 0, "pads 3 and 4 start in choke group 1");
+    DrumPadSettings bad; bad.volume = 3.0f; check(!bad.valid(), "a level over 2 is not valid");
+    bad = {}; bad.choke = 9; check(!bad.valid(), "choke group 9 is not valid");
+    bad = {}; bad.cutoff = std::numeric_limits<float>::quiet_NaN(); check(!bad.valid(), "a NaN cutoff is not valid");
+    {   // pads 9 to 16 play the same as the first eight: MIDI 44 to 51
+        alien::DrumSampler d; d.prepare(48000);
+        for (int p = 8; p < 16; ++p) d.setSample(p, &flat);
+        d.noteOn(44, 1); check(near(d.nextSample()[0], 0.25f, 1e-6f), "pad 9 plays on MIDI 44");
+        d.stop(); d.noteOn(51, 1); check(near(d.nextSample()[0], 0.25f, 1e-6f), "pad 16 plays on MIDI 51");
+        d.stop(); d.noteOn(52, 1); check(d.nextSample()[0] == 0.0f, "MIDI 52 is past the bank");
+    }
+    {   // level, balance
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &flat);
+        DrumPadSettings s; s.volume = 0.5f; s.pan = 1.0f; d.setPad(0, s);
+        d.noteOn(36, 1); const auto f = d.nextSample();
+        check(near(f[0], 0.0f, 1e-6f) && near(f[1], 0.125f, 1e-6f), "level 50% and balance full right");
+        s.pan = -0.5f; s.volume = 1.0f; d.setPad(0, s); d.stop(); d.noteOn(36, 1);
+        const auto g = d.nextSample(); check(near(g[0], 0.25f, 1e-6f) && near(g[1], 0.125f, 1e-6f), "balance half left");
+    }
+    {   // pitch: an octave up reads twice as fast; reverse reads from the end
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &ramp);
+        DrumPadSettings s; s.tune = 12.0f; d.setPad(0, s); d.noteOn(36, 1);
+        d.nextSample(); d.nextSample();
+        check(near(d.nextSample()[0], 0.25f * 4.0f / 200.0f * 2.0f / 2.0f, 2e-4f), "an octave up reads two frames per sample");
+        int sounded = 0; for (int i = 0; i < 300; ++i) if (d.nextSample()[0] != 0.0f) ++sounded;
+        check(sounded > 90 && sounded < 105, "... and ends in half the time");
+        s = {}; s.reverse = true; d.setPad(0, s); d.stop(); d.noteOn(36, 1);
+        check(near(d.nextSample()[0], 0.25f * 199.0f / 200.0f, 2e-3f), "reverse starts at the last frame");
+        check(near(d.nextSample()[0], 0.25f * 198.0f / 200.0f, 2e-3f), "... and reads backwards");
+    }
+    {   // attack, decay to a sustain level
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &flat);
+        DrumPadSettings s; s.attackMs = 10.0f; s.sustain = 0.5f; s.decayMs = 10.0f; d.setPad(0, s); d.noteOn(36, 1);
+        float last = 0.0f; for (int i = 0; i < 240; ++i) last = d.nextSample()[0];
+        check(near(last, 0.25f * 0.5f, 0.01f), "an attack of 10 ms is half way after 5 ms");
+        for (int i = 0; i < 2000; ++i) last = d.nextSample()[0];
+        check(near(last, 0.25f * 0.5f, 1e-3f), "... and settles at the sustain level");
+    }
+    {   // low-pass at a low cutoff dulls a step; high-pass removes a steady level
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &flat);
+        DrumPadSettings s; s.filter = DrumPadSettings::filterLowPass; s.cutoff = 100.0f; d.setPad(0, s); d.noteOn(36, 1);
+        check(d.nextSample()[0] < 0.01f, "a low-pass at 100 Hz lets a step in slowly");
+        s.filter = DrumPadSettings::filterHighPass; d.setPad(0, s); d.stop(); d.noteOn(36, 1);
+        float last = 1.0f; for (int i = 0; i < 4000; ++i) last = d.nextSample()[0];
+        check(std::abs(last) < 0.02f, "a high-pass at 100 Hz removes a steady level");
+    }
+    {   // choke groups: the user's, not only the hat pair
+        alien::DrumSampler d; d.prepare(48000);
+        for (int p = 0; p < 4; ++p) d.setSample(p, &flat);
+        DrumPadSettings g; g.choke = 2; d.setPad(0, g); d.setPad(1, g);
+        d.noteOn(36, 1); d.noteOn(37, 1);
+        check(near(d.nextSample()[0], 0.25f, 1e-6f), "pads 1 and 2 in group 2 cut each other off");
+        d.stop(); d.setPad(1, {}); d.noteOn(36, 1); d.noteOn(37, 1);
+        check(near(d.nextSample()[0], 0.5f, 1e-6f), "a pad taken out of the group no longer chokes");
+        d.stop(); d.setPad(2, {}); d.setPad(3, {}); d.noteOn(38, 1); d.noteOn(39, 1);
+        check(near(d.nextSample()[0], 0.5f, 1e-6f), "the hat pair stops choking when its group is cleared");
+        d.stop(); d.setPad(2, DrumPadSettings::initial(2)); d.setPad(3, DrumPadSettings::initial(3)); d.noteOn(38, 1); d.noteOn(39, 1);
+        check(near(d.nextSample()[0], 0.25f, 1e-6f), "... and chokes again when it is back");
+        d.stop(); d.noteOn(38, 1, 0); d.noteOn(39, 1, 9);
+        check(near(d.nextSample()[0], 0.5f, 1e-6f), "a choke group acts within a source");
+        // a pad with its own sound is choked too, with a fade-out when it has one
+        d.stop(); DrumPadSettings loud; loud.choke = 3; loud.volume = 2.0f; loud.releaseMs = 10.0f; d.setPad(0, loud); d.setPad(1, loud);
+        d.noteOn(36, 1); d.nextSample(); d.noteOn(37, 1);
+        float level = d.nextSample()[0];
+        check(level > 0.5f && level <= 1.0f, "a choked pad with a release fades instead of cutting");
+        for (int i = 0; i < 2400; ++i) d.nextSample();
+        check(near(d.nextSample()[0], 0.5f, 1e-4f), "... and is gone once it has faded");
+    }
+    {   // no allocation, panic, and a replaced sample stops a shaped pad
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &flat);
+        DrumPadSettings s; s.tune = -5.0f; s.pan = 0.3f; s.attackMs = 3.0f; s.filter = DrumPadSettings::filterLowPass; s.cutoff = 2000.0f; d.setPad(0, s);
+        const auto before = allocations;
+        for (int n = 0; n < 40; ++n) d.noteOn(36, 1);
+        for (int i = 0; i < 2000; ++i) d.nextSample();
+        d.stop(); check(d.nextSample()[0] == 0.0f && d.voicesInUse() == 0, "panic stops shaped pads");
+        d.noteOn(36, 1); d.setSample(0, nullptr); check(d.nextSample()[0] == 0.0f && d.voicesInUse() == 0, "removing the sample stops a shaped pad");
+        check(allocations == before, "shaped pad playback is allocation free");
+        alien::DrumPadControls controls; controls.store(s);
+        check(controls.load() == s, "the controls hold the settings the engine reads");
+    }
+}
 int main() {
     transientTests();
+    padSoundTests();
     sliceTests();
     alien::SessionAudioClip clip;
     clip.sampleRate=24000; clip.frames=4; clip.channels=1; clip.left={1,0.5f,0.25f,0}; clip.buildWaveform();

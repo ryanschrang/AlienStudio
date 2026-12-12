@@ -12,7 +12,7 @@ public:
     DrumSamplerPanel() : filter(audio_import::wildcard, "*", "Audio samples"),
         browser(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             juce::File{}, &filter, nullptr) {
-        for (auto* c : std::array<juce::Component*, 18>{&track, &pad, &load, &clear, &audition, &slice, &autoSlice, &waveform,
+        for (auto* c : std::array<juce::Component*, 19>{&track, &pad, &load, &clear, &audition, &slice, &autoSlice, &waveform, &sound,
             &route, &status, &browser, &startLabel, &endLabel, &startFrame, &endFrame, &applySlice, &wholeSample, &sourceLength}) addAndMakeVisible(c);
         for (int i = 0; i < 4; ++i) track.addItem("Track " + juce::String(i + 1), i + 1);
         for (int i = 0; i < drumPadCount; ++i) pad.addItem("Pad " + juce::String(i + 1)
@@ -22,8 +22,11 @@ public:
         track.onChange = [this] { refresh(); }; pad.onChange = [this] { refresh(); };
         load.setButtonText("Load selected file"); clear.setButtonText("Clear pad");
         audition.setButtonText("Play pad");
+        sound.setButtonText("Pad sound..."); sound.setName("Drum pad sound");
+        sound.setTooltip("This pad's level, balance, pitch, reverse, envelope, filter and choke group. Pads in one choke group cut each other off.");
+        sound.onClick = [this] { showSoundMenu(); };
         slice.setButtonText("Slice to 8 pads"); slice.setName("Slice sample to 8 pads");
-        slice.setTooltip("Replace all eight pads with equal slices of the selected pad sample. Undo restores the kit. Pads 3 and 4 retain their hat choke behavior.");
+        slice.setTooltip("Replace all eight pads with equal slices of the selected pad sample. Undo restores the kit. Pad choke groups keep their settings.");
         slice.onClick = [this] { if (onSlice) onSlice(track.getSelectedId() - 1, pad.getSelectedId() - 1); };
         autoSlice.setButtonText("Auto slice"); autoSlice.setName("Auto slice sample at attacks");
         autoSlice.setTooltip("Find up to eight slices at attacks in this sample range (one minute maximum). Replaces all pads; unused pads are cleared. Undo restores the kit. No useful attacks leaves it unchanged. Pads 3/4 keep their hat choke.");
@@ -67,11 +70,45 @@ public:
     std::function<void(int,int,const juce::File&)> onLoad;
     std::function<void(int,int)> onClear, onHit, onSlice;
     std::function<void(int)> onRoute;
+    std::function<void(int, int, const DrumPadSettings&)> onPadSound;
     std::function<bool(const DrumSliceTarget&, DrumSlice)> onApplySlice;
     std::function<void(const DrumSliceTarget&)> onAutoSlice;
     void setSliceTargets(const std::array<std::array<DrumSliceTarget, drumPadCount>, maxSessionTracks>& value) { targets = value; refreshSliceEditor(); }
     void setPaths(const std::array<std::array<juce::String, drumPadCount>, maxSessionTracks>& paths,
                   const std::array<std::array<DrumSlice, drumPadCount>, maxSessionTracks>& ranges = {}) { names = paths; slices = ranges; refresh(); }
+    void setPadSounds(const std::array<DrumPadBank, maxSessionTracks>& value) { sounds = value; }
+    // The menu's choices, as the settings they would make from `current`; also used by tests.
+    static DrumPadSettings choose(DrumPadSettings s, int pad, int id) {
+        const auto pick = [&](int base, const auto& list, auto& field) { const auto i = id - base; if (i >= 0 && i < static_cast<int>(list.size())) field = static_cast<std::remove_reference_t<decltype(field)>>(list[static_cast<std::size_t>(i)]); };
+        if (id == cmdReset) return DrumPadSettings::initial(pad);
+        if (id == cmdReverse) s.reverse = !s.reverse;
+        if (id >= cmdFilter && id <= cmdFilter + 2) s.filter = id - cmdFilter;
+        pick(volumeBase, volumes, s.volume); pick(panBase, pans, s.pan); pick(tuneBase, tunes, s.tune); pick(attackBase, attacks, s.attackMs);
+        pick(decayBase, decays, s.decayMs); pick(sustainBase, sustains, s.sustain); pick(releaseBase, releases, s.releaseMs);
+        if (id >= cutoffBase && id < cutoffBase + static_cast<int>(cutoffs.size())) { s.cutoff = cutoffs[static_cast<std::size_t>(id - cutoffBase)]; if (s.filter == DrumPadSettings::filterOff) s.filter = DrumPadSettings::filterLowPass; }
+        if (id >= chokeBase && id <= chokeBase + DrumPadSettings::maxChokeGroup) s.choke = id - chokeBase;
+        return s;
+    }
+    juce::PopupMenu soundMenu(const DrumPadSettings& s) const {
+        juce::PopupMenu menu, volume, panMenu, tune, attack, decay, sustain, release, filterMenu, cutoff, choke;
+        const auto fill = [](juce::PopupMenu& m, int base, const auto& list, float now, const juce::String& unit, float scale = 1.0f) {
+            for (std::size_t i = 0; i < list.size(); ++i) m.addItem(base + static_cast<int>(i), juce::String(static_cast<float>(list[i]) * scale, 0) + unit, true, static_cast<float>(list[i]) == now);
+        };
+        fill(volume, volumeBase, volumes, s.volume, "%", 100.0f); fill(tune, tuneBase, tunes, s.tune, " semitones");
+        for (std::size_t i = 0; i < pans.size(); ++i) panMenu.addItem(panBase + static_cast<int>(i), pans[i] == 0.0f ? juce::String("Centre") : juce::String(std::abs(pans[i]) * 100.0f, 0) + (pans[i] < 0 ? "% left" : "% right"), true, s.pan == pans[i]);
+        fill(attack, attackBase, attacks, s.attackMs, " ms"); fill(decay, decayBase, decays, s.decayMs, " ms"); fill(sustain, sustainBase, sustains, s.sustain, "%", 100.0f);
+        fill(release, releaseBase, releases, s.releaseMs, " ms"); fill(cutoff, cutoffBase, cutoffs, s.cutoff, " Hz");
+        filterMenu.addItem(cmdFilter, "Off", true, s.filter == 0); filterMenu.addItem(cmdFilter + 1, "Low-pass", true, s.filter == 1); filterMenu.addItem(cmdFilter + 2, "High-pass", true, s.filter == 2);
+        filterMenu.addSeparator(); filterMenu.addSubMenu("Cutoff", cutoff);
+        choke.addItem(chokeBase, "None", true, s.choke == 0);
+        for (int g = 1; g <= DrumPadSettings::maxChokeGroup; ++g) choke.addItem(chokeBase + g, "Group " + juce::String(g), true, s.choke == g);
+        menu.addSubMenu("Level", volume); menu.addSubMenu("Balance", panMenu); menu.addSubMenu("Pitch", tune);
+        menu.addItem(cmdReverse, "Reverse", true, s.reverse);
+        menu.addSubMenu("Attack", attack); menu.addSubMenu("Decay", decay); menu.addSubMenu("Sustain", sustain); menu.addSubMenu("Choke fade-out", release);
+        menu.addSubMenu("Filter", filterMenu); menu.addSubMenu("Choke group", choke);
+        menu.addSeparator(); menu.addItem(cmdReset, "Reset pad sound");
+        return menu;
+    }
     void setTrackNames(const juce::StringArray& labels) {
         const int selection = track.getSelectedId();
         const int inputRoute = route.getSelectedId();
@@ -88,9 +125,10 @@ public:
     void resized() override {
         const int w = getWidth();
         track.setBounds(12, 8, 110, 28); pad.setBounds(130, 8, 170, 28);
+        sound.setBounds(278, 40, 100, 26);
         load.setBounds(308, 8, 145, 28); clear.setBounds(461, 8, 95, 28);
         audition.setBounds(564, 8, 95, 28); route.setBounds(667, 8, w - 679, 28);
-        slice.setBounds(12, 40, 140, 26); autoSlice.setBounds(160, 40, 110, 26); status.setBounds(278, 40, w - 290, 26);
+        slice.setBounds(12, 40, 140, 26); autoSlice.setBounds(160, 40, 110, 26); status.setBounds(386, 40, std::max(0, w - 398), 26);
         startLabel.setBounds(12, 72, 82, 26); startFrame.setBounds(96, 72, 96, 26);
         endLabel.setBounds(202, 72, 120, 26); endFrame.setBounds(324, 72, 96, 26);
         applySlice.setBounds(432, 72, 110, 26); wholeSample.setBounds(550, 72, 125, 26);
@@ -100,12 +138,32 @@ public:
         waveform.setBounds(padArea.removeFromTop(std::min(96, padArea.getHeight() / 3)));
         padArea.removeFromTop(std::min(10, padArea.getHeight()));
         const int padWidth = padArea.getWidth() / 4;
-        const int padRowHeight = std::min(85, padArea.getHeight() / 2);
+        const int padRowHeight = std::min(85, padArea.getHeight() / 4);
         for (int i = 0; i < drumPadCount; ++i)
             pads[static_cast<std::size_t>(i)].setBounds(padArea.getX() + (i % 4) * padWidth,
                 padArea.getY() + (i / 4) * padRowHeight, std::max(0, padWidth - 6), std::max(0, padRowHeight - 10));
     }
 private:
+    static constexpr int cmdReverse = 10, cmdReset = 11, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
+                         sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900;
+    static constexpr std::array<float, 8> volumes{0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+    static constexpr std::array<float, 5> pans{-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
+    static constexpr std::array<float, 9> tunes{-12.0f, -7.0f, -5.0f, -2.0f, 0.0f, 2.0f, 5.0f, 7.0f, 12.0f};
+    static constexpr std::array<float, 7> attacks{0.0f, 2.0f, 5.0f, 10.0f, 50.0f, 200.0f, 500.0f};
+    static constexpr std::array<float, 6> decays{50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f};
+    static constexpr std::array<float, 5> sustains{0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+    static constexpr std::array<float, 5> releases{0.0f, 5.0f, 20.0f, 50.0f, 200.0f};
+    static constexpr std::array<float, 8> cutoffs{100.0f, 250.0f, 500.0f, 1000.0f, 2500.0f, 5000.0f, 10000.0f, 20000.0f};
+    void showSoundMenu() {
+        const int t = std::max(0, track.getSelectedId() - 1), p = std::max(0, pad.getSelectedId() - 1);
+        if (editingBusy) return;
+        soundMenu(sounds[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)]).showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sound),
+            [this, t, p](int id) {
+                if (id == 0) return;
+                const auto next = choose(sounds[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)], p, id);
+                if (onPadSound) onPadSound(t, p, next);
+            });
+    }
     void updateSliceEnabled() {
         const bool enabled = !editingBusy && editingTarget.asset && !editingTarget.frozen && !editingTarget.asset->streamed();
         for (auto* c : std::array<juce::Component*, 4>{&startFrame, &endFrame, &applySlice, &wholeSample}) c->setEnabled(enabled);
@@ -142,13 +200,13 @@ private:
                 + (path.isEmpty() ? "Empty" : juce::File(path).getFileName())
                 + (slices[t][i].whole() ? juce::String{} : "\nFrames " + juce::String(slices[t][i].start) + "-" + juce::String(slices[t][i].end)));
         }
-        setStatus("Load a sample to enable this track's kit. Sequence MIDI 36–43 in its piano roll. Pads 3/4 choke each other.");
+        setStatus("Load a sample to enable this track's kit. Sequence MIDI 36–51 in its piano roll. Pads 3/4 start as a choke pair.");
         refreshSliceEditor();
     }
     juce::WildcardFileFilter filter;
     juce::FileBrowserComponent browser;
     juce::ComboBox track, pad, route;
-    juce::TextButton load, clear, audition, slice, autoSlice;
+    juce::TextButton load, clear, audition, slice, autoSlice, sound;
     juce::Label status, startLabel, endLabel, sourceLength;
     juce::TextEditor startFrame, endFrame;
     juce::TextButton applySlice, wholeSample;
@@ -160,5 +218,6 @@ private:
     std::array<juce::TextButton, drumPadCount> pads;
     std::array<std::array<juce::String, drumPadCount>, maxSessionTracks> names{};
     std::array<std::array<DrumSlice, drumPadCount>, maxSessionTracks> slices{};
+    std::array<DrumPadBank, maxSessionTracks> sounds{};
 };
 } // namespace alien

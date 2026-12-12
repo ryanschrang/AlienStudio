@@ -784,6 +784,33 @@ static void songRowFormatTests() {
     require(damaged([](auto& r) { r.removeProperty("lane"); }), "row -1 without a lane is refused");
 }
 
+static void drumPadSoundProjectTests() {
+    alien::SessionProjectData source; source.resize(2, 1);
+    source.drumPaths[0][12] = "C:/kit/ride.wav";
+    alien::SessionProjectData parsed; juce::String error;
+    auto json = alien::serializeSessionProject(source);
+    require(!json.contains("drumPads") && alien::parseSessionProject(json, parsed, error) && parsed.drumPads[0] == alien::initialDrumPads() && parsed.drumPaths[0][12] == "C:/kit/ride.wav",
+            "a kit with every pad as it started writes no pad sounds, and its sixteen pads load");
+    source.drumPads[1][14] = alien::DrumPadSettings{}; source.drumPads[1][14].choke = 5; source.drumPads[1][14].tune = -7.0f; source.drumPads[1][14].reverse = true;
+    source.drumPads[0][2].choke = 0;
+    json = alien::serializeSessionProject(source);
+    require(json.contains("drumPads") && alien::parseSessionProject(json, parsed, error) && parsed.drumPads == source.drumPads, "pad sounds, and a hat pair set free, roundtrip");
+    source.drumPads[1][14].volume = 5.0f;
+    require(alien::serializeSessionProject(source).isEmpty(), "an invalid pad sound cannot be saved");
+    // A kit saved before format 83 has eight pads: it loads, with the other eight empty.
+    alien::SessionProjectData plain; plain.resize(2, 1);
+    auto root = juce::JSON::parse(alien::serializeSessionProject(plain));
+    auto* object = root.getDynamicObject();
+    object->setProperty("version", 82);
+    for (const auto* name : {"drumPaths", "drumSlices"}) {
+        auto* kits = object->getProperty(name).getArray();
+        for (auto& kit : *kits) kit.getArray()->removeLast(8);
+    }
+    require(alien::parseSessionProject(juce::JSON::toString(root), parsed, error) && parsed.drumPads[0] == alien::initialDrumPads() && parsed.drumPaths[1][7].isEmpty() && parsed.drumPaths[1][15].isEmpty(),
+            "a kit saved before format 83 loads its eight pads, the other eight empty");
+    object->setProperty("version", 83);
+    require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error), "format 83 needs all sixteen pads");
+}
 static void drumSliceProjectTests() {
     alien::SessionProjectData source;
     source.drumPaths[0][0] = "C:/sample.wav"; source.drumSlices[0][0] = {5, 19};
@@ -1053,6 +1080,7 @@ int main() {
                 "controller-only clip preserves time, controller, and value");
     }
     drumSliceProjectTests();
+    drumPadSoundProjectTests();
     capacityRefusalTests();
     songRowFormatTests();
     denseSongFormatTests();

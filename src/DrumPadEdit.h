@@ -9,7 +9,7 @@
 // Pure: the controller and Preview both run them, and a refusal leaves the document as it was. A slice is a view of
 // the pad's decoded source, which holds no audio of its own.
 namespace alien::drum_pad {
-enum class Kind { clear, range, load, slice, clip };
+enum class Kind { clear, range, load, slice, clip, sound };
 struct Edit {
     Kind kind{Kind::clear};
     int track{-1}, pad{-1};
@@ -17,6 +17,7 @@ struct Edit {
     DrumSlice range;                          // range: source frames, {0, 0} = the whole sample
     juce::String path;                        // load
     std::shared_ptr<SessionAudioClip> clip;   // load
+    DrumPadSettings sound;                    // sound: the pad's level, pitch, envelope, filter and choke group
     std::vector<std::int64_t> bounds;         // slice: source frames; N + 1 ascending bounds make N pads (2 to 8)
 };
 
@@ -28,25 +29,31 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         if (kit.settings.frozen()) return "Unfreeze the track before changing its samples.";
         const auto clip = d.clip(e.track, e.scene);
         const auto selected = clip.audio;
-        if (selected == nullptr || selected->streamed() || selected->frames < static_cast<std::size_t>(drumPadCount) || clip.audioFilePath.isEmpty())
+        if (selected == nullptr || selected->streamed() || selected->frames < static_cast<std::size_t>(drumSlicePadCount) || clip.audioFilePath.isEmpty())
             return "Slicing needs a Session clip with decoded audio of at least eight frames.";
         const auto source = selected->sliceSource ? selected->sliceSource : selected;
         const auto offset = selected->sliceSource ? selected->sliceOffset : std::size_t{};
         std::array<std::shared_ptr<const SessionAudioClip>, drumPadCount> views{};
         std::array<DrumSlice, drumPadCount> ranges{};
-        for (std::size_t p = 0; p < views.size(); ++p) {
-            ranges[p] = {static_cast<int>(offset + selected->frames * p / drumPadCount), static_cast<int>(offset + selected->frames * (p + 1) / drumPadCount)};
+        for (std::size_t p = 0; p < static_cast<std::size_t>(drumSlicePadCount); ++p) {
+            ranges[p] = {static_cast<int>(offset + selected->frames * p / drumSlicePadCount), static_cast<int>(offset + selected->frames * (p + 1) / drumSlicePadCount)};
             views[p] = drumSliceView(source, ranges[p]);
             if (views[p] == nullptr) return "Those slices could not be made.";
         }
-        kit.drumAssets = std::move(views); kit.drumSlices = ranges; kit.drumPaths.fill(clip.audioFilePath);
+        kit.drumAssets = std::move(views); kit.drumSlices = ranges;
+        for (std::size_t p = 0; p < kit.drumPaths.size(); ++p) kit.drumPaths[p] = p < static_cast<std::size_t>(drumSlicePadCount) ? clip.audioFilePath : juce::String{};
         kit.settings.instrument = 1;
         return {};
     }
-    if (e.track < 0 || e.track >= d.trackCount() || e.pad < 0 || e.pad >= drumPadCount) return "Choose one of a track's eight drum pads.";
+    if (e.track < 0 || e.track >= d.trackCount() || e.pad < 0 || e.pad >= drumPadCount) return "Choose one of a track's 16 drum pads.";
     auto& kit = d.tracks[static_cast<std::size_t>(e.track)];
     if (kit.settings.frozen()) return "Unfreeze the track before changing its samples.";
     const auto pad = static_cast<std::size_t>(e.pad);
+    if (e.kind == Kind::sound) {
+        if (!e.sound.valid()) return "A pad's level is 0 to 2, its balance -1 to 1, its pitch within 24 semitones, its envelope stages 0 to 5 s, its sustain 0 to 1, its filter cutoff 20 Hz to 20 kHz and its choke group 0 to 8.";
+        kit.drumPads[pad] = e.sound;
+        return {};
+    }
     if (e.kind == Kind::clear) {
         kit.drumPaths[pad].clear(); kit.drumAssets[pad].reset(); kit.drumSlices[pad] = {};
         return {};
@@ -77,7 +84,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     // slice: the pad's sample is cut at the bounds, one slice to a pad from the first pad on; the other pads are cleared.
     if (kit.drumPaths[pad].isEmpty()) return "Load a sample with at least eight frames before slicing.";
     const auto count = e.bounds.size();
-    if (count < 3 || count > static_cast<std::size_t>(drumPadCount) + 1) return "Slicing takes 3 to 9 bounds, which make 2 to 8 pads.";
+    if (count < 3 || count > static_cast<std::size_t>(drumSlicePadCount) + 1) return "Slicing takes 3 to 9 bounds, which make 2 to 8 pads.";
     for (std::size_t i = 0; i < count; ++i)
         if (e.bounds[i] < 0 || e.bounds[i] > std::numeric_limits<int>::max() || static_cast<std::size_t>(e.bounds[i]) > source->frames || (i > 0 && e.bounds[i] <= e.bounds[i - 1]))
             return "Slice bounds are ascending frames inside the sample.";

@@ -60,5 +60,6 @@ ALIEN_COMMAND_CONVERSION(SplitRackPatternByChannel)
 ALIEN_COMMAND_CONVERSION(SetParallelRack)
 ALIEN_COMMAND_CONVERSION(SetParallelChain)
 ALIEN_COMMAND_CONVERSION(SetEffectChain)
-static_assert(std::variant_size_v<CommandVariant> == 212, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(SetDrumPadSound)
+static_assert(std::variant_size_v<CommandVariant> == 213, "list a new command type above");
 } // namespace alien::command
