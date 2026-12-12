@@ -29,6 +29,7 @@
 #include "ShellPanels.h"
 #include "StudioWidgets.h"
 #include "DrumSamplerPanel.h"
+#include "MidiPadBankPanel.h"
 #include "AudioToolsPanel.h"
 #include "AudioFileWrite.h"
 #include "DiskRecording.h"
@@ -184,6 +185,8 @@ public:
         };
         drumPanel.onHit = [this](int t, int p) { engine.drumAuditions[t].push(alien::drumBaseNote + p, 0.8f); };
         drumPanel.onRoute = [this](int t) { releaseNotes(); liveRackInstance = 0; engine.liveRackChannel.store(-1); engine.liveDrumTrack.store(t); refreshPlugins(); };
+        loadPadBankSettings();
+        devicesView.midi().onOpenPadBank = [this] { showPadBank(); };
         wireTimeline();
         audioTools.onRecord = [this] { chooseRecording(); };
         audioTools.onSettings = [this] { showAudioSettings(); };
@@ -398,6 +401,8 @@ public:
         audioWorkPool.removeAllJobs(true, -1);
         audio.removeAudioCallback(&engine);
         engine.capture.store(nullptr);
+        padBankWindow.reset();
+        padBankChooser.reset();
         audioSettingsWindow = nullptr;
         audio.closeAudioDevice();
         juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
@@ -1909,6 +1914,7 @@ private:
         topBar.setPosition(displayStep, isPlaying || displayStep >= 0, songShown ? "Song" : rackMode ? "Rack" : stepMode ? "Steps" : "Session",
                            songPosition, songMeter);
         devicesView.midi().tick();
+        updatePadBank();
         devicesView.midiOut().tick();
         devicesView.controlSurface().tick(d.trackCount(), d.sceneCount());
         syncMidiOutputTargets();
@@ -1974,6 +1980,172 @@ private:
         for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
             if (auto* component = juce::Desktop::getInstance().getComponent(i)) component->sendLookAndFeelChange();
         applicationToolbar.setKeymap(keymap);
+    }
+
+    static juce::File padBankSettingsFile() {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("Alien Studio/PadBank.xml");
+    }
+
+    void loadPadBankSettings() {
+        auto& bank = devicesView.midi().pads();
+        const auto file = padBankSettingsFile();
+        const auto data = file.getSize() <= 8192 ? juce::parseXML(file) : nullptr;
+        if (data == nullptr || !data->hasTagName("PadBank")) return;
+        for (const auto* pad : data->getChildIterator()) {
+            const int index = pad->getIntAttribute("index", -1);
+            if (!pad->hasTagName("Pad") || index < 0 || index >= alien::MidiPadBank::size) continue;
+            bank.setBinding(index, pad->getIntAttribute("note", -1));
+            padBankColours[index] = juce::jlimit(0, 7, pad->getIntAttribute("colour", index));
+        }
+    }
+
+    void savePadBankSettings() {
+        const auto& bank = devicesView.midi().pads();
+        juce::XmlElement data("PadBank");
+        for (int pad = 0; pad < alien::MidiPadBank::size; ++pad) {
+            auto* entry = data.createNewChildElement("Pad");
+            entry->setAttribute("index", pad);
+            entry->setAttribute("note", bank.binding(pad));
+            entry->setAttribute("colour", padBankColours[pad]);
+        }
+        const auto file = padBankSettingsFile();
+        if (file.getParentDirectory().createDirectory().wasOk()) {
+            juce::TemporaryFile temporary(file);
+            if (data.writeTo(temporary.getFile()) && temporary.overwriteTargetFileWithTemporary()) return;
+        }
+        statusBar.setProjectStatus("Could not save Pad Bank colors and MIDI assignments.", {});
+    }
+
+    void showPadBank() {
+        if (padBankWindow == nullptr) {
+            auto panel = std::make_unique<alien::MidiPadBankPanel>(devicesView.midi().pads(), padBankColours);
+            panel->onMode = [this](alien::MidiPadBank::Mode mode) {
+                auto& bank = devicesView.midi().pads();
+                if (bank.getMode() == alien::MidiPadBank::Mode::drums && mode != alien::MidiPadBank::Mode::drums
+                    && engine.liveDrumTrack.load() == padBankDrumTrack) drumPanel.onRoute(-1);
+                if (mode == alien::MidiPadBank::Mode::drums) {
+                    padBankDrumTrack = controller.document().selectedTrack;
+                    drumPanel.onRoute(padBankDrumTrack);
+                } else if (mode == alien::MidiPadBank::Mode::clips) {
+                    showView(2);
+                }
+                bank.setMode(mode);
+                updatePadBank();
+            };
+            panel->onFirstScene = [this](int offset) { padBankSceneOffset = offset; };
+            panel->onBrowse = [this](int pad) { browsePadSample(pad); };
+            panel->onPlay = [this](int pad) {
+                const auto mode = devicesView.midi().pads().getMode();
+                if (mode == alien::MidiPadBank::Mode::clips) launchPadClip(pad);
+                else if (mode == alien::MidiPadBank::Mode::drums && controller.isRecording()) recordMousePad(pad);
+                else drumPanel.onHit(controller.document().selectedTrack, pad);
+            };
+            panel->onSave = [this] { savePadBankSettings(); };
+            juce::DialogWindow::LaunchOptions options;
+            options.dialogTitle = "MIDI Pad Bank";
+            options.dialogBackgroundColour = alien::ui::colours::surface;
+            options.componentToCentreAround = this;
+            options.useNativeTitleBar = true;
+            options.escapeKeyTriggersCloseButton = true;
+            options.resizable = false;
+            options.content.setOwned(panel.release());
+            padBankWindow.reset(options.create());
+        }
+        padBankWindow->setVisible(true);
+        padBankWindow->toFront(true);
+        updatePadBank();
+    }
+
+    void browsePadSample(int pad) {
+        if (projectBusy || controller.isBusy() || controller.isRecording()) return;
+        const auto& doc = controller.document();
+        const auto scope = doc.identityScope;
+        const auto track = doc.trackId(alien::TrackRole::session, doc.selectedTrack);
+        const bool clipMode = devicesView.midi().pads().getMode() == alien::MidiPadBank::Mode::clips;
+        const int row = doc.selectedTrack, scene = padBankSceneOffset + pad;
+        if (clipMode && (!doc.isValidCell(row, scene) || doc.cellClip(row, scene))) {
+            statusBar.setProjectStatus("Choose a pad assigned to an empty Session slot.", {});
+            return;
+        }
+        const auto sceneId = clipMode ? doc.scenes[scene].id : 0;
+        padBankChooser = std::make_unique<juce::FileChooser>("Load audio into pad " + juce::String(pad + 1),
+            juce::File{}, alien::audio_import::wildcard);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        padBankChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe, scope, track, pad, clipMode, sceneId](const juce::FileChooser& chooser) {
+                if (!safe || !chooser.getResult().existsAsFile()) return;
+                const auto& current = safe->controller.document();
+                const int row = current.trackSlot(track, alien::TrackRole::session);
+                if (current.identityScope != scope || row < 0) return;
+                if (!clipMode) { safe->controller.loadDrum(chooser.getResult(), row, pad); return; }
+                const auto target = std::find_if(current.scenes.begin(), current.scenes.end(),
+                    [sceneId](const auto& item) { return item.id == sceneId; });
+                if (target != current.scenes.end())
+                    alien::command::importSampleToCell(safe->controller, chooser.getResult(), row,
+                        static_cast<int>(target - current.scenes.begin()));
+            });
+    }
+
+    void recordMousePad(int pad) {
+        const int note = alien::drumBaseNote + pad;
+        auto& generation = padBankMouseNotes[pad];
+        if (generation != 0) engine.notes.push(note, 0.0f);
+        generation = ++padBankMouseGeneration;
+        engine.notes.push(note, 0.8f);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::Timer::callAfterDelay(65, [safe, pad, note, pressed = generation] {
+            if (safe && safe->padBankMouseNotes[pad] == pressed) {
+                safe->padBankMouseNotes[pad] = 0;
+                safe->engine.notes.push(note, 0.0f);
+            }
+        });
+    }
+
+    void launchPadClip(int pad) {
+        if (projectBusy || controller.isBusy()) return;
+        const int track = controller.document().selectedTrack;
+        const int scene = padBankSceneOffset + pad;
+        using State = alien::launchpad_x::ClipState;
+        const auto state = surfaceClipState(track, scene);
+        if (state != State::empty && state != State::offline) sessionView.handleControllerClip(track, scene);
+    }
+
+    void updatePadBank() {
+        using Mode = alien::MidiPadBank::Mode;
+        auto& bank = devicesView.midi().pads();
+        auto* panel = padBankWindow == nullptr ? nullptr
+            : static_cast<alien::MidiPadBankPanel*>(padBankWindow->getContentComponent());
+        if (bank.takeLearned()) {
+            savePadBankSettings();
+            if (panel != nullptr) panel->learned();
+        }
+        const auto& doc = controller.document();
+        const int track = doc.selectedTrack;
+        if (bank.getMode() == Mode::drums && track != padBankDrumTrack) {
+            padBankDrumTrack = track;
+            drumPanel.onRoute(track);
+        }
+        const int pending = bank.takeClip();
+        if (pending >= 0 && bank.getMode() == Mode::clips) launchPadClip(pending);
+        const auto hits = bank.takeHits();
+        if (panel == nullptr || !padBankWindow->isVisible()) return;
+        std::array<juce::String, alien::MidiPadBank::size> labels;
+        for (int pad = 0; pad < alien::MidiPadBank::size; ++pad) {
+            const int scene = padBankSceneOffset + pad;
+            if (bank.getMode() == Mode::clips) {
+                if (scene < doc.sceneCount()) {
+                    const auto& clip = doc.clip(track, scene);
+                    labels[pad] = clip.audioFileName.isNotEmpty() ? clip.audioFileName : doc.scenes[scene].name;
+                }
+            } else {
+                const auto& path = doc.tracks[track].drumPaths[pad];
+                if (path.isNotEmpty()) labels[pad] = juce::File(path).getFileNameWithoutExtension();
+            }
+        }
+        panel->update(doc.tracks[track].name, labels, doc.sceneCount(),
+                      !projectBusy && !controller.isBusy() && !controller.isRecording()
+                          && !controller.isTrackFrozen(track), hits);
     }
 
     void showAppearance() {
@@ -3550,6 +3722,12 @@ private:
     bool rollEditRefused{};             // the roll shows an edit the project refused; put it back when the gesture ends
     int statusTicks{};
     alien::DrumSamplerPanel drumPanel;
+    std::array<int, alien::MidiPadBank::size> padBankColours{0, 1, 2, 3, 4, 5, 6, 7};
+    int padBankDrumTrack{-1}, padBankSceneOffset{};
+    std::uint64_t padBankMouseGeneration{};
+    std::array<std::uint64_t, alien::MidiPadBank::size> padBankMouseNotes{};
+    std::unique_ptr<juce::DialogWindow> padBankWindow;
+    std::unique_ptr<juce::FileChooser> padBankChooser;
     alien::TimelineView timelineView{controller};
     alien::AudioToolsPanel audioTools;
     alien::ChannelRackView rackView{controller};

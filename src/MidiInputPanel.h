@@ -1,15 +1,18 @@
 #pragma once
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <functional>
 #include "MidiInputDeviceManager.h"
 #include "MidiControllerProfile.h"
+#include "MidiPadBank.h"
+#include "DrumSampler.h"
 
 namespace alien {
 class JuceMidiInputBackend final : public MidiInputBackend {
     class Connection final : public MidiInputConnection, private juce::MidiInputCallback {
     public:
-        Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured)
-            : pipe(p), token(t), profile(configured) {}
+        Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank)
+            : pipe(p), token(t), profile(configured), pads(bank) {}
         bool open(const std::string& id) { input = juce::MidiInput::openDevice(juce::String(id), this); return input != nullptr; }
         ~Connection() override { stop(); }
         void start() override { if (input && !started) { started = true; input->start(); } }
@@ -29,17 +32,30 @@ class JuceMidiInputBackend final : public MidiInputBackend {
                 return;
             }
             if (rawSize != 3) return;
+            if (type == 0x80 || type == 0x90) {
+                const bool on = type == 0x90 && bytes[2] != 0;
+                const int channel = bytes[0] & 0x0f;
+                const auto route = heldPads.route(pads, channel, bytes[1], on);
+                if (route.releasePrevious >= 0)
+                    pipe.push(token, 0x80 | channel, drumBaseNote + route.releasePrevious, 0);
+                else if (route.releasePrevious == MidiPadBank::forward)
+                    pipe.push(token, 0x80 | channel, profile.translate(0x80 | channel, bytes[1], 0), 0);
+                if (route.current >= 0) { pipe.push(token, bytes[0], drumBaseNote + route.current, bytes[2]); return; }
+                if (route.current == MidiPadBank::consume) return;
+            }
             const int mapped=profile.translate(bytes[0],bytes[1],bytes[2]);
             pipe.push(token,bytes[0],mapped,bytes[2]);
         }
         MidiInputPipe& pipe;
         MidiControllerProfile& profile;
+        MidiPadBank& pads;
+        MidiPadBank::HeldNotes heldPads;
         MidiInputPipe::Token token;
         std::unique_ptr<juce::MidiInput> input;
         bool started{};
     };
 public:
-    explicit JuceMidiInputBackend(MidiControllerProfile& configured) : profile(configured) {}
+    JuceMidiInputBackend(MidiControllerProfile& configured, MidiPadBank& bank) : profile(configured), pads(bank) {}
     std::vector<MidiInputDevice> available() override {
         std::vector<MidiInputDevice> result;
         for (const auto& d : juce::MidiInput::getAvailableDevices())
@@ -50,12 +66,13 @@ public:
         std::string name=id;
         for(const auto& device:available()) if(device.identifier==id) {name=device.name;break;}
         profile.select(profile.requested(),name);
-        auto connection = std::make_unique<Connection>(pipe,token,profile);
+        auto connection = std::make_unique<Connection>(pipe,token,profile,pads);
         if (!connection->open(id)) return {};
         return connection;
     }
 private:
     MidiControllerProfile& profile;
+    MidiPadBank& pads;
 };
 
 // Entire component and manager run on the message thread. MIDI callbacks only
@@ -63,7 +80,7 @@ private:
 class MidiInputPanel final : public juce::Component {
 public:
     explicit MidiInputPanel(MidiInputPipe& p, MidiInputBackend* fakeBackend = nullptr)
-        : pipe(p), backend(profile), manager(fakeBackend ? *fakeBackend : backend, pipe) {
+        : pipe(p), backend(profile, padBank), manager(fakeBackend ? *fakeBackend : backend, pipe) {
         setName("MIDI input and device management");
         addAndMakeVisible(label); label.setText("MIDI", juce::dontSendNotification);
         addAndMakeVisible(inputs); inputs.setName("MIDI input device");
@@ -140,8 +157,12 @@ public:
         };
         addAndMakeVisible(resetMappings); resetMappings.setButtonText("Reset map");
         resetMappings.onClick=[this]{profile.resetMappings();syncAssignment();};
+        addAndMakeVisible(openPads);
+        openPads.onClick = [this] { if (onOpenPadBank) onOpenPadBank(); };
         rebuild(); syncAssignment(); updateStatus();
     }
+    std::function<void()> onOpenPadBank;
+    MidiPadBank& pads() noexcept { return padBank; }
     void resetTestButtons() {
         if (testDown) manager.sendTest(0x80, 60, 0);
         if (sustain.getToggleState()) manager.sendTest(0xb0, 64, 0);
@@ -166,10 +187,15 @@ public:
         label.setBounds(0,2,36,28); inputs.setBounds(38,2,160,28);
         ports.setBounds(202,2,66,28); refresh.setBounds(272,2,65,28); testNote.setBounds(344,2,64,28);
         sustain.setBounds(414,2,78,28);
+        openPads.setBounds(std::max(0, getWidth() - 96), 38, 96, 28);
         const int start=manager.getState()==MidiInputDeviceManager::State::test?498:344;
         status.setBounds(start,2,juce::jmax(1,getWidth()-start),28);
-        profileBox.setBounds(38,38,184,28); assignment.setBounds(228,38,112,28);
-        mappingValue.setBounds(346,38,126,28); resetMappings.setBounds(478,38,82,28);
+        auto mapping = juce::Rectangle<int>(38, 38, std::max(0, getWidth() - 140), 28);
+        const int width = mapping.getWidth();
+        profileBox.setBounds(mapping.removeFromLeft(width * 34 / 100).withTrimmedRight(4));
+        assignment.setBounds(mapping.removeFromLeft(width * 23 / 100).withTrimmedRight(4));
+        mappingValue.setBounds(mapping.removeFromLeft(width * 24 / 100).withTrimmedRight(4));
+        resetMappings.setBounds(mapping);
     }
 private:
     void syncAssignment() {
@@ -249,13 +275,14 @@ private:
     }
     MidiInputPipe& pipe;
     MidiControllerProfile profile;
+    MidiPadBank padBank;
     JuceMidiInputBackend backend;
     MidiInputDeviceManager manager;
     std::vector<MidiInputDevice> listed;
     juce::Label label, status;
     juce::ComboBox inputs,profileBox,assignment;
     juce::Slider mappingValue;
-    juce::TextButton ports{"Ports…"},refresh,testNote,resetMappings;
+    juce::TextButton ports{"Ports…"},refresh,testNote,resetMappings,openPads{"Pad Bank..."};
     juce::ToggleButton sustain;
     bool testDown{}, testBlocked{};
     unsigned ticks{};
