@@ -1667,7 +1667,43 @@ static void warpedPlaybackChecks() {
     require(!live.engine.playing.load(),"transport cannot start against an unfinished warp cache");
 }
 
+static void denseSongPlaybackTests() {
+    const auto end = static_cast<std::int64_t>(maxRegions) * 2 * ticksPerStep;
+    auto song = newSong(static_cast<int>((end + ticksPerBar - 1) / ticksPerBar));
+    auto audio = makeSine();
+    song->clips[0][0].audio = &audio;
+    // Publish in reverse order to exercise indexing separately from document order.
+    for (std::size_t i = maxRegions; i > 0; --i) {
+        auto region = regionOf(0, 0, static_cast<std::int64_t>(i - 1) * 2 * ticksPerStep, ticksPerStep);
+        region.id = static_cast<std::uint32_t>(i);
+        song->timeline.regions.push_back(region);
+    }
+
+    Rig rig;
+    rig.publish(song);
+    const auto start = end - 2 * ticksPerStep;
+    rig.seek(start);
+    rig.play();
+    std::array<float, 256> left{}, right{};
+    float* outputs[]{left.data(), right.data()};
+    const auto allocations = allocationCount;
+    rig.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 256, {});
+    require(allocationCount == allocations, "adopting and seeking a dense Song allocates nothing on the callback");
+    require(std::any_of(left.begin(), left.end(), [](float value) { return std::abs(value) > 0.01f; }),
+            "seeking above the previous Song region limit plays the selected region");
+
+    const auto& mailbox = rig.engine.arrangementMailbox;
+    const auto gap = mailbox.regionsAt(0, static_cast<double>(start - 1));
+    require(gap.current == nullptr && gap.upcoming != nullptr && gap.upcoming->id == maxRegions,
+            "a gap points to the upcoming region on the same row");
+    const auto finish = mailbox.regionsAt(0, static_cast<double>(start + ticksPerStep));
+    require(finish.current == nullptr && finish.upcoming == nullptr, "the end tick is exclusive");
+    const auto emptyRow = mailbox.regionsAt(1, static_cast<double>(start));
+    require(emptyRow.current == nullptr && emptyRow.upcoming == nullptr, "lookups stay on the requested row");
+}
+
 int main() {
+    timed("dense Song", denseSongPlaybackTests);
     timed("live Re-Pitch", liveRepitchChecks);
     timed("warped audio", warpedPlaybackChecks);
     timed("streamed Session rack scene", streamedSessionRackScene);

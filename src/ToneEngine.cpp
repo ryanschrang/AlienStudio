@@ -1148,9 +1148,10 @@ void ToneEngine::endTail(std::size_t track, bool hard) noexcept {
 }
 
 const alien::timeline::Region* ToneEngine::crossfadePartner(std::size_t track, const alien::timeline::Region& region) const noexcept {
-    for (const auto& r : song->timeline.regions)
-        if (r.row == region.row && r.end() == region.start && !r.muted && r.fadeOut == 0
-            && song->clipFor(r, track).audio != nullptr) return &r;
+    // Timeline boundaries are on integer ticks. One tick before this region finds an adjacent predecessor.
+    const auto* left = arrangementMailbox.regionsAt(region.row, static_cast<double>(region.start) - 1.0).current;
+    if (left != nullptr && left->end() == region.start && !left->muted && left->fadeOut == 0
+        && song->clipFor(*left, track).audio != nullptr) return left;
     return nullptr;
 }
 
@@ -1197,21 +1198,12 @@ void ToneEngine::advanceTail(std::size_t track, double at) noexcept {
 }
 
 const alien::timeline::Region* ToneEngine::regionNow(int row, double& boundary, const alien::timeline::Region** upcoming) const noexcept {
-    const alien::timeline::Region* found = nullptr;
-    const alien::timeline::Region* next = nullptr;
-    const double at = timelineTick + tickEpsilon;
+    const auto regions = arrangementMailbox.regionsAt(row, timelineTick + tickEpsilon);
     boundary = std::numeric_limits<double>::infinity();
-    for (const auto& r : song->timeline.regions) {
-        if (r.row != row) continue;
-        if (at >= static_cast<double>(r.start) && at < static_cast<double>(r.end())) {
-            found = &r; boundary = std::min(boundary, static_cast<double>(r.end()));
-        } else if (static_cast<double>(r.start) > at) {
-            boundary = std::min(boundary, static_cast<double>(r.start));
-            if (next == nullptr || r.start < next->start) next = &r;
-        }
-    }
-    if (upcoming != nullptr) *upcoming = next;
-    return found;
+    if (regions.current != nullptr) boundary = static_cast<double>(regions.current->end());
+    else if (regions.upcoming != nullptr) boundary = static_cast<double>(regions.upcoming->start);
+    if (upcoming != nullptr) *upcoming = regions.upcoming;
+    return regions.current;
 }
 
 void ToneEngine::adoptSessionLoop() noexcept {

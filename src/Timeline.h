@@ -52,7 +52,7 @@ inline constexpr int rowFromSaved(int row, int lane, bool legacyRows) noexcept {
         return row < legacySavedRackRowBase + rackLanes ? rackRowBase + row - legacySavedRackRowBase : -1;
     return row < rackRowBase ? row : -1;
 }
-inline constexpr std::size_t maxRegions = 1024, maxMarkers = 128, maxTakes = 256, maxSections = 64, maxChords = 256;
+inline constexpr std::size_t maxRegions = 4096, maxMarkers = 128, maxTakes = 256, maxSections = 64, maxChords = 256;
 inline constexpr int maxMarkerNameBytes = 32;
 
 inline constexpr bool isTrackRow(int row) noexcept { return row >= 0 && row < rackRowBase; }

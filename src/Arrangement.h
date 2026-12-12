@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace alien {
@@ -63,7 +64,12 @@ struct ArrangementPlayback {
 // message thread once the audio thread has begun a block after leaving it.
 class ArrangementMailbox {
 public:
-    ArrangementMailbox() : box(std::make_shared<const ArrangementPlayback>()) {}
+    ArrangementMailbox() : box(std::make_shared<const Snapshot>(std::make_shared<const ArrangementPlayback>())) {}
+
+    struct RegionsAtTick {
+        const timeline::Region* current{};
+        const timeline::Region* upcoming{};
+    };
     static bool validSnapshot(const ArrangementPlayback& value) {
         if (!value.timeline.valid()) return false;
         for (const auto& r : value.timeline.regions) if (r.needsWarpCache()) return false; // pitch-preserving warps and transposed clips need their worker caches
@@ -96,22 +102,55 @@ public:
     // Audio thread. Returns the newest snapshot if one arrived since the last
     // call, otherwise nullptr. The pointer stays valid until a later consume()
     // returns non-null and one more has begun. Wait-free, no allocation, no copy.
-    const ArrangementPlayback* consume() noexcept { return box.consume(); }
+    const ArrangementPlayback* consume() noexcept {
+        const auto* snapshot = box.consume();
+        return snapshot != nullptr ? snapshot->song.get() : nullptr;
+    }
     // Audio thread (or any thread while no consume() runs concurrently): the
     // snapshot most recently returned by consume(), or the initial empty one.
-    const ArrangementPlayback* current() const noexcept { return box.current(); }
+    const ArrangementPlayback* current() const noexcept { return box.current()->song.get(); }
+
+    // Uses the same retired snapshot as current(). Regions on a row cannot overlap.
+    RegionsAtTick regionsAt(int row, double tick) const noexcept {
+        const auto& ordered = box.current()->orderedRegions;
+        const auto next = std::upper_bound(ordered.begin(), ordered.end(), std::pair{row, tick},
+            [](const auto& position, const auto* region) {
+                return position.first != region->row ? position.first < region->row
+                                                     : position.second < static_cast<double>(region->start);
+            });
+        RegionsAtTick result;
+        if (next != ordered.end() && (*next)->row == row) result.upcoming = *next;
+        if (next != ordered.begin()) {
+            const auto* previous = *(next - 1);
+            if (previous->row == row && tick < static_cast<double>(previous->end())) result.current = previous;
+        }
+        return result;
+    }
     // Message thread: releases snapshots the audio thread has finished with (T1-04 D6).
     // Returns how many old snapshots are still held.
     std::size_t collect() { return box.collect(); }
     // Number of snapshots accepted so far (diagnostics and tests).
     unsigned publishedCount() const noexcept { return published.load(std::memory_order_relaxed); }
 private:
+    struct Snapshot {
+        explicit Snapshot(std::shared_ptr<const ArrangementPlayback> value) : song(std::move(value)) {
+            orderedRegions.reserve(song->timeline.regions.size());
+            for (const auto& region : song->timeline.regions) orderedRegions.push_back(&region);
+            std::sort(orderedRegions.begin(), orderedRegions.end(), [](const auto* left, const auto* right) {
+                return left->row != right->row ? left->row < right->row : left->start < right->start;
+            });
+        }
+
+        std::shared_ptr<const ArrangementPlayback> song;
+        std::vector<const timeline::Region*> orderedRegions;
+    };
+
     bool publishValidated(std::shared_ptr<const ArrangementPlayback> value) {
-        if (!box.publish(std::move(value))) return false;
+        if (!box.publish(std::make_shared<const Snapshot>(std::move(value)))) return false;
         published.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
-    RetiringMailbox<ArrangementPlayback> box;
+    RetiringMailbox<Snapshot> box;
     std::atomic<unsigned> published{0};
 };
 } // namespace alien
