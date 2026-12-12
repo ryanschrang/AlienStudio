@@ -1285,6 +1285,14 @@ private:
             else alien::command::importSampleToCell(controller, file, d.selectedTrack, d.selectedScene);
         };
         devicesView.presets().onAudition = [this](int preset) { if (workspace.isDeviceView()) { devicesView.samples().stop(); engine.factoryPresetPreview.request(preset); } };
+        devicesView.presets().setUserPatchFile(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("Alien Studio").getChildFile("SynthPresets.json"));
+        devicesView.presets().onPatchAudition = [this](alien::Patch patch, bool retrigger) {
+            if (workspace.isDeviceView()) {
+                devicesView.samples().stop();
+                engine.factoryPresetPreview.requestPatch(patch, retrigger);
+            }
+        };
         devicesView.presets().onStop = [this] { engine.factoryPresetPreview.stop(); };
         // INST-06 / INST-05: the live synth's drum or string settings, each one Undo step.
         const auto liveSound = [this](const alien::command::Command& edit) {
