@@ -1,6 +1,7 @@
 #pragma once
 #include "StudioWidgets.h"
 #include "MidiInputPanel.h"
+#include "MidiFxPanel.h"
 #include "MidiOutputPanel.h"
 #include "ControlSurfacePanel.h"
 #include "SynthEngine.h"
@@ -160,6 +161,11 @@ public:
         presetLabel.setText("LIVE / STEP SYNTH", juce::dontSendNotification);
         addAndMakeVisible(midiInput);
         addAndMakeVisible(midiOutput);
+        addAndMakeVisible(midiFxLabel);
+        midiFxLabel.setText("MIDI EFFECTS (CLIP PLAYBACK)", juce::dontSendNotification);
+        midiFxLabel.setFont(ui::font(10.5f, true));
+        midiFxLabel.setColour(juce::Label::textColourId, col::textFaint);
+        addAndMakeVisible(midiFx);
         addAndMakeVisible(surface);
         addAndMakeVisible(browser);
         addAndMakeVisible(sampleBrowser);
@@ -174,6 +180,7 @@ public:
     PresetBrowser& presets() noexcept { return browser; }
     MidiInputPanel& midi() noexcept { return midiInput; }
     MidiOutputPanel& midiOut() noexcept { return midiOutput; }
+    MidiFxPanel& midiEffects() noexcept { return midiFx; }
     ControlSurfacePanel& controlSurface() noexcept { return surface; }
 
     void resized() override {
@@ -186,6 +193,8 @@ public:
         synthCard = r.removeFromTop(juce::jlimit(200, 320, r.getHeight() - 220)).withWidth(cardWidth);
         r.removeFromTop(14);
         midiCard = r.removeFromTop(juce::jmin(206, r.getHeight())).withWidth(cardWidth);
+        r.removeFromTop(14);
+        fxCard = r.withWidth(cardWidth);
         auto synth = synthCard.reduced(18, 14).withTrimmedLeft(4);
         presetLabel.setBounds(synth.removeFromTop(16));
         synth.removeFromTop(10);
@@ -198,15 +207,20 @@ public:
         midiOutput.setBounds(midi.removeFromTop(32));
         midi.removeFromTop(6);
         surface.setBounds(midi.removeFromTop(32));
+        auto fx = fxCard.reduced(18, 14).withTrimmedLeft(4);
+        midiFxLabel.setBounds(fx.removeFromTop(16));
+        fx.removeFromTop(6);
+        midiFx.setBounds(fx);
     }
 
     void paint(juce::Graphics& g) override {
         namespace col = ui::colours;
         g.fillAll(col::surface);
-        for (auto bounds : {synthCard, midiCard}) {
+        for (auto bounds : {synthCard, midiCard, fxCard}) {
+            if (bounds.isEmpty()) continue;
             auto card = bounds.toFloat();
             ui::drawCard(g, card, col::raised);
-            g.setColour(bounds == synthCard ? col::accent : col::solo);
+            g.setColour(bounds == synthCard ? col::accent : bounds == midiCard ? col::solo : col::accent);
             g.fillRoundedRectangle(card.removeFromLeft(4.0f).reduced(0.0f, 1.0f), 2.0f);
         }
     }
@@ -214,11 +228,13 @@ public:
 private:
     MidiInputPanel midiInput;
     MidiOutputPanel midiOutput;
+    MidiFxPanel midiFx;
+    juce::Label midiFxLabel;
     ControlSurfacePanel surface;
     juce::Label deviceHelp, presetLabel, midiLabel;
     PresetBrowser browser;
     SampleBrowser sampleBrowser;
-    juce::Rectangle<int> synthCard, midiCard;
+    juce::Rectangle<int> synthCard, midiCard, fxCard;
 };
 
 } // namespace alien

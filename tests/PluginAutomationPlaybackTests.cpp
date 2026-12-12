@@ -597,8 +597,52 @@ static void pluginRecording() {
     std::puts("PASS: a plugin parameter's lane records the plugin's own window by its gestures");
 }
 
+// PARITY-09: a track's MIDI effect numbers are offered as lanes, drawn in whole steps, and follow their effect.
+static void midiFxEditor() {
+    ToneEngine engine;
+    ProjectController c(engine);
+    c.pushDocumentToEngine();
+    midifx::ChainSettings chain;
+    require(chain.add(midifx::Device::make(midifx::Kind::chord)) && chain.add(midifx::Device::make(midifx::Kind::pitch)), "editor test chain");
+    require(c.setTrackMidiFx(0, chain), "the track has a chain");
+    TrackAutomationEditor editor(c);
+    editor.setSize(900, 180);
+    editor.refresh();
+    juce::ComboBox* parameter = nullptr; juce::ComboBox* mode = nullptr;
+    for (auto* child : editor.getChildren()) {
+        if (child->getName() == "Automation parameter") parameter = dynamic_cast<juce::ComboBox*>(child);
+        if (child->getName() == "Automation mode") mode = dynamic_cast<juce::ComboBox*>(child);
+    }
+    require(parameter != nullptr && mode != nullptr, "the editor's controls");
+    juce::StringArray menus;
+    for (juce::PopupMenu::MenuItemIterator it(*parameter->getRootMenu()); it.next();) if (it.getItem().subMenu) menus.add(it.getItem().text);
+    require(menus.contains("MIDI effects"), "the track offers its MIDI effects");
+    require(parameter->indexOfItemId(TrackAutomationEditor::fxBase + 2) >= 0
+            && parameter->getItemText(parameter->indexOfItemId(TrackAutomationEditor::fxBase + 2)) == "2. Pitch: Semitones"
+            && parameter->indexOfItemId(TrackAutomationEditor::fxBase + 3) < 0, "a chord has two numbers and Pitch one, named by their place in the chain");
+    parameter->setSelectedId(TrackAutomationEditor::fxBase + 2, juce::sendNotificationSync);
+    require(!mode->isEnabled(), "a MIDI effect lane is drawn, not recorded");
+    editor.mouseDown(mouse(editor, {450, 42}));
+    editor.mouseUp(mouse(editor, {450, 42}));
+    const auto& lanes = c.timeline().midiFxLanes;
+    require(lanes.size() == 1 && lanes[0].track == 0 && lanes[0].device == chain.devices[1].id && lanes[0].param == 0
+            && lanes[0].points.size() == 1 && lanes[0].points[0].value == 1.0f && c.timeline().automationLanes.empty(),
+            "drawing at the top makes a MIDI effect lane at the number's maximum");
+    editor.mouseDown(mouse(editor, {450, 107}));
+    editor.mouseUp(mouse(editor, {450, 107}));
+    require(lanes[0].points.size() == 1 && lanes[0].points[0].value == 0.5f, "a point lands on a whole step: halfway is zero semitones");
+    editor.refresh();
+    require(parameter->getSelectedId() == TrackAutomationEditor::fxBase + 2, "the number stays chosen across a refresh");
+    // The effect is taken out: its lane goes, and the chooser falls back to a track lane.
+    auto without = chain;
+    require(without.remove(1) && c.setTrackMidiFx(0, without) && c.timeline().midiFxLanes.empty(), "removing the effect drops its lane");
+    editor.refresh();
+    require(parameter->getSelectedId() == 1, "the chooser falls back to Volume");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    midiFxEditor();
     lookups();
     runtime();
     macros();

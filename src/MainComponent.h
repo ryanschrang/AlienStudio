@@ -88,7 +88,13 @@ public:
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
             syncMidiOutputTargets();
         };
+        devicesView.midiEffects().onChainChanged = [this](int track, const alien::midifx::ChainSettings& chain) {
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetTrackMidiFx{track, chain});
+            if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
+            syncMidiFx();
+        };
         syncMidiOutputTargets();
+        syncMidiFx();
         auto& surface = devicesView.controlSurface();
         surface.readClip = [this](int track, int scene) { return surfaceClipState(track, scene); };
         surface.launchClip = [this](int track, int scene) {
@@ -597,6 +603,14 @@ private:
             if (engine.requestedPianoRollClip[index].load() == scene) return State::queued;
         }
         return State::ready;
+    }
+
+    void syncMidiFx() {
+        std::array<alien::midifx::ChainSettings, alien::midiFxTracks> chains{};
+        const auto& document = controller.document();
+        for (int i = 0; i < std::min(document.trackCount(), static_cast<int>(chains.size())); ++i)
+            chains[static_cast<std::size_t>(i)] = document.tracks[static_cast<std::size_t>(i)].settings.midiFx;
+        devicesView.midiEffects().setChains(chains);
     }
 
     void syncMidiOutputTargets() {
@@ -1881,6 +1895,7 @@ private:
         devicesView.midiOut().tick();
         devicesView.controlSurface().tick(d.trackCount(), d.sceneCount());
         syncMidiOutputTargets();
+        syncMidiFx();
         mixerPanel.tick();
         controllerDispatcher.sync(controller.document(), engine.controllerMappings);   // P0 WS-3
         controllerDispatcher.drain(engine.controllerEvents, controller);

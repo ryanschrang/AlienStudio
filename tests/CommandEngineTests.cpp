@@ -125,6 +125,43 @@ static void midiFxCommandTests() {
     require(controller.redo() && controller.document().tracks[1].settings.midiFx == chain, "redo puts it back");
 }
 
+static void midiFxLaneTests() {
+    using namespace alien::midifx;
+    ToneEngine engine;
+    alien::ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    controller.pushDocumentToEngine();
+    controller.markAsNewBaseline();
+    ChainSettings chain;
+    require(chain.add(Device::make(Kind::chord)) && chain.add(Device::make(Kind::pitch)), "lane test chain");
+    require(commands.execute(cmd::SetTrackMidiFx{0, chain}).ok, "the chain is set");
+    alien::automation_edit::LaneRef lane;
+    lane.track = 0; lane.fxDevice = chain.devices[1].id; lane.fxParam = 0;
+    const auto& song = controller.document().timeline;
+    const auto added = commands.execute(cmd::AddAutomationPoint{lane, 0, 0.75f, alien::automation::Curve::linear});
+    require(added.ok && added.changed && song.midiFxLanes.size() == 1 && song.midiFxLanes[0].device == lane.fxDevice
+            && song.midiFxLanes[0].points.size() == 1 && song.midiFxLanes[0].points[0].value == 0.75f, "a point on a MIDI effect's number makes its lane");
+    auto other = lane; other.fxDevice = 9;
+    require(!commands.execute(cmd::AddAutomationPoint{other, 0, 0.5f, alien::automation::Curve::linear}).ok, "an effect the chain lacks is refused");
+    other = lane; other.fxParam = 3;
+    require(!commands.execute(cmd::AddAutomationPoint{other, 0, 0.5f, alien::automation::Curve::linear}).ok, "a parameter the effect lacks is refused");
+    require(!commands.execute(cmd::AddAutomationPoint{lane, 480, 1.5f, alien::automation::Curve::linear}).ok, "a value outside 0 to 1 is refused");
+    const cmd::Command point{cmd::AddAutomationPoint{lane, 480, 0.25f, alien::automation::Curve::hold}};
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(point), juce::JSON::parse(juce::JSON::toString(cmd::arguments(point))), error);
+    require(parsed && std::get<cmd::AddAutomationPoint>(*parsed).lane == lane, "a MIDI effect lane round-trips through the command script");
+    require(cmd::describe(controller.document(), point).contains("MIDI effect"), "the preview names a MIDI effect lane");
+    // Taking the effect out of the chain takes its lane with it, and undo brings both back.
+    auto without = chain;
+    require(without.remove(1), "remove the pitch device");
+    require(commands.execute(cmd::SetTrackMidiFx{0, without}).ok && song.midiFxLanes.empty(), "removing an effect drops its lane");
+    require(controller.undo() && song.midiFxLanes.size() == 1 && controller.document().tracks[0].settings.midiFx == chain, "undo restores the effect and its lane");
+    // A reorder keeps the lane on its effect.
+    auto moved = chain;
+    require(moved.move(1, 0), "move the pitch device first");
+    require(commands.execute(cmd::SetTrackMidiFx{0, moved}).ok && song.midiFxLanes.size() == 1, "reordering keeps the lane");
+}
+
 static void singleCommandTests() {
     ToneEngine engine;
     alien::ProjectController c(engine);
@@ -890,6 +927,7 @@ int main() {
     nameTests();
     midiOutputTargetCommandTests();
     midiFxCommandTests();
+    midiFxLaneTests();
     singleCommandTests();
     batchTests();
     crossFamilyBatchTests();
