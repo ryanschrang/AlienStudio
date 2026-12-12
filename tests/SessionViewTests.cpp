@@ -348,7 +348,9 @@ static void engineStopsOneTrack() {
     rig.view.refreshClips();
     const auto image = rig.snapshot();
     const auto at = [&](juce::Point<int> p) { return image.getPixelAt(rig.strip().getX() + p.x, rig.strip().getY() + p.y); };
-    require(at(centre(rig.strip().stopRect(1))).getGreen() > 180 && at(centre(rig.strip().stopRect(0))).getBrightness() < 0.5f, "the headers show which track plays and which stopped");
+    require(at(centre(rig.strip().stopRect(1))) == ui::colours::accent
+            && at(centre(rig.strip().stopRect(0))) == ui::colours::textFaint,
+            "the headers show which track plays and which stopped");
 }
 
 // ---- the track header's controls ----------------------------------------------------------
@@ -834,7 +836,7 @@ static void headerLook() {
         require(solo(2).getBlue() > 200 && solo(2).getRed() < 120 && solo(0).getBlue() < 120, "a soloed track's S button is lit blue and the others are not");
         auto stop = [&](int t) { return at(centre(strip.stopRect(t))); };
         require(stop(0).getGreen() > 180 && stop(0).getRed() < 120 && stop(2).getGreen() > 180, "the stop button of a playing track shows a lit square");
-        require(std::abs(stop(1).getRed() - stop(1).getGreen()) < 20 && stop(1).getBrightness() < 0.5f, "and a track that is not playing shows a grey one");
+        require(stop(1) == ui::colours::textFaint, "a stopped track shows the inactive square");
         // The selected track's row has a bar in the track's colour at its left edge.
         const auto bar = at({1, strip.rowBounds(2).getCentreY()});
         require(bar.getRed() > 200 && bar.getBlue() < 140, "the selected track has a bar in its colour at the left edge");
