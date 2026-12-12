@@ -138,6 +138,19 @@ public:
         impulse.setButtonText("Impulse response…");
         impulse.onClick=[this]{showImpulseMenu();};
         slot.onChange=[this]{updateSidechainButton();updateAddButtons();};
+        addAndMakeVisible(wetMix); addAndMakeVisible(wetLabel);
+        status.setName("Plugin status");
+        wetLabel.setText("Dry/Wet", juce::dontSendNotification);
+        wetMix.setName("Host dry wet mix");
+        wetMix.setTooltip("Blend the dry input with the effect output. The host delays the dry signal to keep them aligned.");
+        wetMix.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        wetMix.setTextBoxStyle(juce::Slider::TextBoxRight, false, 52, 24);
+        wetMix.setRange(0.0, 100.0, 1.0);
+        wetMix.setTextValueSuffix("%");
+        wetMix.setDoubleClickReturnValue(true, 100.0);
+        wetMix.onDragStart = [this] { mixDragging = true; };
+        wetMix.onDragEnd = [this] { mixDragging = false; sendWetMix(true); };
+        wetMix.onValueChange = [this] { sendWetMix(!mixDragging); };
         // RACK-01: the rack's eight macros. A knob moves the parameters mapped to it; its name opens its menu.
         for(int m=0;m<rackMacroCount;++m){
             auto& knob=macroKnobs[static_cast<std::size_t>(m)]; auto& label=macroNames[static_cast<std::size_t>(m)];
@@ -208,6 +221,7 @@ public:
     // Parallel effect chains: the rack's chain count, selector and each chain's level, pan and mute, and the chain an FX slot is in.
     std::function<void(int,bool,double)> onParallelRack;     // chains (0 = serial), selector on, selector 0 to 1
     std::function<void(int,double,double,bool)> onParallelChain;   // chain, level 0 to 4, pan -1 to 1, mute
+    std::function<void(int,int,std::uint64_t,float,bool)> onEffectMix;
     std::function<void(int,int)> onEffectChain;              // FX slot, chain
     juce::Button& parallelButton() noexcept { return parallel; }
     static juce::String chainName(int chain) { return juce::String::charToString(static_cast<juce::juce_wchar>('A' + chain)); }
@@ -423,6 +437,7 @@ public:
             }
         }
         parallelRack=rack.parallel; effectChains.clear();
+        mixEffects = rack.effects;
         for(const auto& effect:rack.effects)effectChains.push_back(effect.chain);
         for(std::size_t i=0;i<rack.effects.size();++i)slot.addItem("FX "+juce::String(static_cast<int>(i+1))+(rack.parallel.active()?" ["+chainName(rack.effects[i].chain)+"]":juce::String())+": "+name(rack.effects[i])+problem(where,static_cast<int>(i)),static_cast<int>(i+2));
         // A bus has no instrument row, so its first effect is id 2; a kept id of 1 would match no item.
@@ -585,7 +600,9 @@ public:
         for(auto* b:{&open,&bypass,&sidechain,&up,&down,&remove}){b->setBounds(row.removeFromLeft(118));row.removeFromLeft(8);}
         impulse.setBounds(sidechain.getBounds());
         layerKeys.setBounds(up.getBounds());
-        r.removeFromTop(14);row=r.removeFromTop(macroRowHeight);
+        r.removeFromTop(4); row = r.removeFromTop(34);
+        wetLabel.setBounds(row.removeFromLeft(72)); wetMix.setBounds(row.removeFromLeft(104));
+        r.removeFromTop(10);row=r.removeFromTop(macroRowHeight);
         {
             auto side=row.removeFromRight(112);
             const int third=side.getHeight()/3;
@@ -660,6 +677,18 @@ private:
         if(p.sidechain>=0) text+=" [keyed by "+keyName(p.sidechainFrom,p.sidechain)+"]";
         return text;
     }
+    void sendWetMix(bool commit) {
+        const auto [layer, layerEffect] = selectedLayerEffect();
+        const int effect = layer >= 0 ? layerEffect : selectedEffect();
+        if (const auto* state = selectedMixEffect(); state != nullptr && onEffectMix)
+            onEffectMix(layer, effect, state->instanceId, static_cast<float>(wetMix.getValue() / 100.0), commit);
+    }
+    const PluginState* selectedMixEffect() const {
+        const auto [layer, effect] = selectedLayerEffect();
+        if (layer >= 0) return &layers[static_cast<std::size_t>(layer)].effects[static_cast<std::size_t>(effect)];
+        const int index = selectedEffect();
+        return index >= 0 && index < static_cast<int>(mixEffects.size()) ? &mixEffects[static_cast<std::size_t>(index)] : nullptr;
+    }
     void updateSidechainButton(){
         // A layer is opened, given keys and a level, or removed; it is not bypassed, moved or keyed.
         const bool layerRow=selectedLayer()>=0, layer=selectedLayerGroup()>=0;
@@ -674,6 +703,10 @@ private:
         impulse.setVisible(convolution);
         sidechain.setVisible(!convolution);
         sidechain.setEnabled(index>=0 && hasSidechainInput && hasSidechainInput(destination(),index));
+        const auto* effect = selectedMixEffect();
+        wetMix.setEnabled(effect != nullptr);
+        wetLabel.setEnabled(effect != nullptr);
+        if (!mixDragging) wetMix.setValue(effect != nullptr ? 100.0 * effect->wet : 100.0, juce::dontSendNotification);
     }
     void showImpulseMenu() {
         const int index = slot.getSelectedId() - 2, where = destination();
@@ -774,13 +807,17 @@ private:
     // Under a stacked browser: the add row (12+32), slot (20+30), slot buttons (12+32), and a gap (16)
     // with three lines of status (72). The browser grows into everything else.
     static constexpr int macroRowHeight=86;
-    static constexpr int belowStackedBrowser=12+32+20+30+12+32+14+macroRowHeight+16+72;
+    static constexpr int belowStackedBrowser=12+32+20+30+12+32+48+macroRowHeight+16+72;
     juce::ComboBox target,slot,liveInput,masteringTarget;
     juce::Label loudness, stereo;
     juce::TextButton resetLoudness;
     spectrum::SpectrumView spectrumDisplay;
     juce::TextButton addLayer,layerKeys,reference,hearReference,compareMaster;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
+    std::vector<PluginState> mixEffects;
+    juce::Slider wetMix;
+    juce::Label wetLabel;
+    bool mixDragging{};
     ParallelRack parallelRack;             // the shown rack's parallel chains
     std::vector<int> effectChains;         // the chain of each of the shown rack's FX
     PluginBrowser browser;
