@@ -582,6 +582,55 @@ static std::set<int> fxSounding(const std::vector<FxNote>& notes) {
     return held;
 }
 
+// A note played live into an armed track goes through that track's chain, and its release ends what the chain made.
+static void midiFxLiveInputTests() {
+    using alien::midifx::Kind;
+    const auto armedEngine = [](OfflineEngine& offline) {
+        auto& engine = offline.engine;
+        engine.tracks[0].setMidiOutput({"fx-device", "FX Synth", 2});
+        engine.midiOutputs[0].setEnabled(true);
+        engine.tracks[0].armed.store(true);
+        offline.render(256);   // let the routing settle
+        return engine.midi.beginSession();
+    };
+    {   // A chord chain: one key becomes a triad, the release ends all three.
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        const auto device = armedEngine(offline);
+        engine.midiFxChains[0].publish(fxChain({fxDevice(Kind::chord)}));
+        offline.render(256);
+        drainTrackNotes(engine, 0);
+        engine.midi.push(device, 0x90, 60, 100); offline.render(512);
+        auto notes = drainTrackNotes(engine, 0);
+        require(fxSounding(notes) == std::set<int>({60, 64, 67}), "a live key plays the chain's chord");
+        engine.midi.push(device, 0x80, 60, 0); offline.render(512);
+        notes = drainTrackNotes(engine, 0);
+        require(fxSounding(notes).empty() && engine.midiFxSounding(0) == 0, "releasing the key ends every note the chain made");
+    }
+    {   // The chain is switched on while a key is down: the release still ends the note that started without it.
+        OfflineEngine offline;
+        auto& engine = offline.engine;
+        const auto device = armedEngine(offline);
+        engine.midi.push(device, 0x90, 62, 100); offline.render(512);
+        auto notes = drainTrackNotes(engine, 0);
+        require(fxSounding(notes) == std::set<int>({62}), "without a chain the live note plays as played");
+        engine.midiFxChains[0].publish(fxChain({fxDevice(Kind::pitch, {12})}));
+        offline.render(256);
+        engine.midi.push(device, 0x80, 62, 0); offline.render(512);
+        notes = drainTrackNotes(engine, 0);
+        require(fxSounding(notes).empty(), "a key pressed before the chain was added ends normally");
+        engine.midi.push(device, 0x90, 62, 100); offline.render(512);
+        notes = drainTrackNotes(engine, 0);
+        require(fxSounding(notes) == std::set<int>({74}), "the next press goes through the chain");
+        engine.midiFxChains[0].publish(alien::midifx::ChainSettings{});
+        offline.render(256);
+        drainTrackNotes(engine, 0);
+        engine.midi.push(device, 0x80, 62, 0); offline.render(512);
+        notes = drainTrackNotes(engine, 0);
+        require(fxSounding(notes).empty() && engine.midiFxSounding(0) == 0, "removing the chain with a key down leaves no note sounding");
+    }
+}
+
 // A Song lane moves a MIDI effect's number while the Song plays, and the number goes back when it stops.
 static void midiFxLaneEngineTests() {
     using alien::midifx::Kind;
@@ -1375,6 +1424,7 @@ static void externalSyncTransportTests() {
 int main() {
     midiFxEngineTests();
     midiFxLaneEngineTests();
+    midiFxLiveInputTests();
     externalSyncTransportTests();
     mpeLiveTests();
     mpeClipPlaybackTests();

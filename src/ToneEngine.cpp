@@ -1849,6 +1849,8 @@ void ToneEngine::updateMonitorRoute() noexcept {
 }
 
 void ToneEngine::releaseMonitor(std::size_t track) noexcept {
+    flushMidiFx(track);   // PARITY-09: what the chain is sounding for live notes ends too
+    liveDirect[track].fill(false);
     midiOutputs[track].reset();
     if (plugins->hasInstrument(track)) { plugins->silence(track, 1); return; }
     if (instrumentModes[track] == 1) { for (int c = 8; c <= 24; ++c) drumSamplers[track].stop(c); return; }
@@ -1863,7 +1865,17 @@ void ToneEngine::releaseAuditions(std::size_t track) noexcept {
 
 void ToneEngine::routeToTrack(std::size_t track, int note, float velocity, int source) noexcept {
     const int pluginChannel = source == 64 || source == auditionSource ? 1 : source - 64;
-    dispatchTrackNote(track, note, velocity, velocity > 0, source, pluginChannel);
+    if (source == auditionSource) dispatchTrackNote(track, note, velocity, velocity > 0, source, pluginChannel);   // a preview is not played through the chain
+    else liveTrackNote(track, note, velocity, velocity > 0, source, pluginChannel);
+}
+
+void ToneEngine::liveTrackNote(std::size_t track, int note, float velocity, bool on, int source, int pluginChannel) noexcept {
+    if (track >= sessionTracks || note < 0 || note > 127 || !midiFx.reserved(track)) { dispatchTrackNote(track, note, velocity, on, source, pluginChannel); return; }
+    auto& fx = midiFx[track];
+    auto& direct = liveDirect[track][static_cast<std::size_t>(note)];
+    if (on) direct = !fx.active();
+    if (direct) { dispatchTrackNote(track, note, velocity, on, source, pluginChannel); return; }
+    fx.note(note, on ? velocity : 0.0f, on, [this, track](int n, float v, bool o) noexcept { sendPatternDirect(track, n, v, o); });
 }
 
 void ToneEngine::dispatchTrackNote(std::size_t track, int note, float velocity, bool on, int source, int pluginChannel) noexcept {
@@ -1943,7 +1955,7 @@ void ToneEngine::playMidiNote(int note, float velocity, int channel) noexcept {
     if (currentLiveDrumTrack >= 0 && plugins->hasInstrument(static_cast<std::size_t>(currentLiveDrumTrack))) {
         const auto track = static_cast<std::size_t>(currentLiveDrumTrack);
         if (note < 0) plugins->silence(track,channel);
-        else dispatchTrackNote(track, note, velocity, velocity > 0, 64 + channel, channel);
+        else liveTrackNote(track, note, velocity, velocity > 0, 64 + channel, channel);
         return;
     }
     if (currentLiveDrumTrack >= 0) {
@@ -1983,6 +1995,8 @@ void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::u
         const int noteSource = 64 + static_cast<int>(source) * 16 + channel;
         if (note < 0) {
             if (!monitoring) continue;
+            flushMidiFx(track);   // PARITY-09: the chain's notes end with the hard silence
+            liveDirect[track].fill(false);
             if (plugins->hasInstrument(track)) {
                 plugins->silence(track, channel + 1);
             } else if (instrumentModes[track] == 1) drumSamplers[track].stop(noteSource - 56);
@@ -1994,8 +2008,8 @@ void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::u
         if (armed && target == static_cast<int>(track)) captureNote(note, velocity, channel);
         if (monitoring) {
             captureLive(note, velocity, channel);
-            if (velocity > 0.0f) dispatchTrackNote(track, note, velocity, true, noteSource, channel + 1);
-            else dispatchTrackNote(track, note, 0.0f, false, noteSource, channel + 1);
+            if (velocity > 0.0f) liveTrackNote(track, note, velocity, true, noteSource, channel + 1);
+            else liveTrackNote(track, note, 0.0f, false, noteSource, channel + 1);
         }
     }
     if (!routed && !hasListeners) {
