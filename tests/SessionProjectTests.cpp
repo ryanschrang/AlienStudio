@@ -1064,7 +1064,24 @@ static void midiFxLaneFormatTests() {
     refuses([](juce::DynamicObject& o) { o.setProperty("device", 0); }, "device 0 is refused");
 }
 
+static void slotMixFormatChecks() {
+    auto source = std::make_unique<alien::SessionProjectData>();
+    source->masterPlugins.effects.emplace_back(R"(<PLUGIN name="Slot mix test" format="VST3"/>)", juce::String{});
+    source->masterPlugins.effects[0].wet = 0.35f;
+    auto restored = std::make_unique<alien::SessionProjectData>();
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(*source), *restored, error)
+            && restored->masterPlugins.effects.size() == 1 && restored->masterPlugins.effects[0].wet == 0.35f,
+            "host mix round-trips through a project file");
+    auto object = alien::pluginToVar(source->masterPlugins.effects[0]);
+    object.getDynamicObject()->removeProperty("hostWet");
+    alien::PluginState legacy;
+    require(alien::pluginFromVar(object, legacy) && legacy.wet == 1.0f, "old effects default to fully wet");
+    object.getDynamicObject()->setProperty("hostWet", 1.25);
+    require(!alien::pluginFromVar(object, legacy), "the reader rejects an invalid wet amount");
+}
 int main() {
+    slotMixFormatChecks();
     midiFxLaneFormatTests();
     midiFxFormatTests();
     exportSettingsFormatTests();

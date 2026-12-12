@@ -282,6 +282,24 @@ public:
         pluginPanel.onRemoveLayerEffect = [this](int layer, int effect) {
             runPluginCommand(alien::command::RemoveLayerEffect{pluginTarget(), layer, effect});
         };
+        pluginPanel.onEffectMix = [this](int layer, int effect, std::uint64_t instance, float wet, bool commit) {
+            if (projectBusy || controller.isBusy()) return;
+            const auto [stage, rack] = pluginRackAddress();
+            const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
+            if (state == nullptr || (stage == alien::RackStage::track && controller.isTrackFrozen(rack))) return;
+            const auto* selected = alien::device_edit::mixEffect(*state, layer, effect);
+            if (selected == nullptr || selected->instanceId != instance) return;
+            if (commit && selected->wet != wet) {
+                if (const auto error = controller.setEffectSlotMix({stage, rack, layer, effect, instance}, wet); error.isNotEmpty()) {
+                    pluginPanel.setStatus(error);
+                    return;
+                }
+            }
+            const int index = layer < 0 ? effect : alien::PluginRuntime::layerEffectSlot(layer, effect);
+            auto& live = engine.plugins->racks[static_cast<std::size_t>(pluginTarget())].slotAt(index);
+            if (live.instanceId == instance) live.wet.set(wet);
+            if (commit) refreshPlugins();
+        };
         pluginPanel.onParallelRack = [this](int chains, bool selectorOn, double selector) {
             const auto [stage, rack] = pluginRackAddress();
             runPluginCommand(alien::command::SetParallelRack{stage, rack, chains, selectorOn, selector});
@@ -2813,16 +2831,16 @@ private:
     // its saved state or bypass flag differs. Tracks past the end count as empty.
     static bool sameRacks(const std::vector<alien::PluginRackState>& a, const alien::PluginRackState& masterA,
                           const std::vector<alien::PluginRackState>& b, const alien::PluginRackState& masterB) {
-        if (masterA.devicesOnly() != masterB.devicesOnly()) return false;
+        if (masterA.devicesForReload() != masterB.devicesForReload()) return false;
         const alien::PluginRackState empty;
         for (std::size_t i = 0; i < std::max(a.size(), b.size()); ++i)
-            if ((i < a.size() ? a[i] : empty).devicesOnly() != (i < b.size() ? b[i] : empty).devicesOnly()) return false;
+            if ((i < a.size() ? a[i] : empty).devicesForReload() != (i < b.size() ? b[i] : empty).devicesForReload()) return false;
         return true;
     }
     // Macros (RACK-01) are not plugins to load: a change to one sets the mapped parameters instead of reloading.
     template <std::size_t N>
     static bool sameDevices(const std::array<alien::PluginRackState, N>& a, const std::array<alien::PluginRackState, N>& b) {
-        for (std::size_t i = 0; i < N; ++i) if (a[i].devicesOnly() != b[i].devicesOnly()) return false;
+        for (std::size_t i = 0; i < N; ++i) if (a[i].devicesForReload() != b[i].devicesForReload()) return false;
         return true;
     }
     // Every rack the plugin host runs, by its rack number, from the document.
@@ -2862,7 +2880,17 @@ private:
         for(const auto& track:controller.document().tracks)frozen.push_back(track.settings.freezeScene);
         const auto rackIds = rackPluginIdentities();
         if (!force && frozen==loadedFrozen && sameDevices(returns, loadedReturns) && sameDevices(buses, loadedBuses) && rackIds == loadedRackPlugins
-            && sameRacks(states, master, loadedRacks, loadedMaster)) { applyMacros(false); refreshPlugins(); return; }
+            && sameRacks(states, master, loadedRacks, loadedMaster)) {
+            for (const auto& [index, state] : documentRacks()) {
+                auto& rack = engine.plugins->racks[static_cast<std::size_t>(index)];
+                for (std::size_t i = 0; i < state.effects.size(); ++i)
+                    rack.effects[i].wet.set(state.effects[i].wet);
+                for (std::size_t layer = 0; layer < state.layers.size(); ++layer)
+                    for (std::size_t i = 0; i < state.layers[layer].effects.size(); ++i)
+                        rack.layerEffects[layer][i].wet.set(state.layers[layer].effects[i].wet);
+            }
+            applyMacros(false); refreshPlugins(); return;
+        }
 
         const bool freezeChanged=frozen!=loadedFrozen;
         const auto position=engine.timelinePosition.load();const bool playing=engine.playing.load();
