@@ -20,12 +20,12 @@ struct Palette {
 
 inline Palette graphitePalette() {
     return {
-        juce::Colour(0xff0f1013), juce::Colour(0xff16171b), juce::Colour(0xff1d1f24), juce::Colour(0xff272a30),
-        juce::Colour(0xff31343b), juce::Colour(0xff0b0c0e), juce::Colour(0xff26282d), juce::Colour(0xff363940),
-        juce::Colour(0xffe8eaed), juce::Colour(0xff9ea3ab), juce::Colour(0xff686d75),
+        juce::Colour(0xff11141a), juce::Colour(0xff191d25), juce::Colour(0xff202530), juce::Colour(0xff29313d),
+        juce::Colour(0xff343e4d), juce::Colour(0xff10141b), juce::Colour(0xff2b3340), juce::Colour(0xff495565),
+        juce::Colour(0xffeef2f7), juce::Colour(0xffb0bac9), juce::Colour(0xff8994a5),
         juce::Colour(0xff4fe0b6), juce::Colour(0xff06231a), juce::Colour(0xffffb547), juce::Colour(0xffff5d5d),
         juce::Colour(0xffffc94a), juce::Colour(0xff5aa9ff), juce::Colour(0xff0a1411), juce::Colour(0xff8ff5d6),
-        juce::Colour(0xff0310a8), juce::Colour(0xffffffff), juce::Colour(0xfff2f4f6)
+        juce::Colour(0xff191d25), juce::Colour(0xffeef2f7), juce::Colour(0xfff2f4f6)
     };
 }
 
@@ -35,7 +35,7 @@ inline Palette lightPalette() {
         juce::Colour(0xffd9d3c6), juce::Colour(0xffece7dc), juce::Colour(0xffd0c9bb), juce::Colour(0xffb7af9f),
         juce::Colour(0xff1c1b19), juce::Colour(0xff5c574e), juce::Colour(0xff8a8478),
         juce::Colour(0xff0c7a5c), juce::Colour(0xfff3fffb), juce::Colour(0xff8a5a00), juce::Colour(0xffb42318),
-        juce::Colour(0xff8a6a00), juce::Colour(0xff1d4f91), juce::Colour(0xff10241c), juce::Colour(0xff0c7a5c),
+        juce::Colour(0xff8a6a00), juce::Colour(0xff1d4f91), juce::Colour(0xff10241c), juce::Colour(0xff9cf0d4),
         juce::Colour(0xff0310a8), juce::Colour(0xffffffff), juce::Colour(0xff2a2824)
     };
 }
@@ -151,18 +151,80 @@ inline void drawCard(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour f
 }
 
 enum class Glyph { none, play, stop, plus, minus, open, save, collect, devices, edit,
-                   waveform, learn, close, chevronDown, undo, redo, newDocument, record, metronome, piano, detach };
+                   waveform, learn, close, chevronDown, undo, redo, newDocument, record, metronome, piano, detach,
+                   steps, pianoRoll, session, song, mixer, rack };
 
 inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> r, juce::Colour colour) {
     const float s = juce::jmin(r.getWidth(), r.getHeight());
     r = r.withSizeKeepingCentre(s, s);
     const float x = r.getX(), y = r.getY();
-    const float stroke = juce::jmax(1.4f, s * 0.11f);
+    const float stroke = juce::jmax(1.25f, s * 0.10f);
     const juce::PathStrokeType pen(stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
     g.setColour(colour);
     juce::Path p;
     switch (glyph) {
     case Glyph::none: return;
+    case Glyph::steps:
+    case Glyph::pianoRoll:
+    case Glyph::session:
+    case Glyph::song:
+    case Glyph::mixer:
+    case Glyph::rack: {
+        const auto box = [&](float left, float top, float width, float height) {
+            return juce::Rectangle<float>(x + left * s, y + top * s, width * s, height * s);
+        };
+        const auto point = [&](float left, float top) { return juce::Point<float>(x + left * s, y + top * s); };
+        switch (glyph) {
+        case Glyph::steps:
+            for (int row = 0; row < 2; ++row)
+                for (int column = 0; column < 3; ++column) {
+                    const auto pad = box(.11f + .29f * column, .24f + .32f * row, .20f, .20f);
+                    if ((column + row) % 3 == 0) g.fillRoundedRectangle(pad, .04f * s);
+                    else g.drawRoundedRectangle(pad, .04f * s, stroke * .68f);
+                }
+            break;
+        case Glyph::pianoRoll:
+            for (int row = 0; row < 3; ++row) {
+                g.fillRoundedRectangle(box(.12f, .17f + .27f * row, .11f, .12f), .03f * s);
+                g.fillRoundedRectangle(box(.34f + .11f * row, .17f + .27f * row, .43f - .08f * row, .12f), .04f * s);
+            }
+            break;
+        case Glyph::session:
+            for (int row = 0; row < 2; ++row)
+                for (int column = 0; column < 2; ++column)
+                    g.drawRoundedRectangle(box(.15f + .41f * column, .17f + .40f * row, .27f, .26f), .04f * s, stroke * .72f);
+            break;
+        case Glyph::song:
+            for (int row = 0; row < 3; ++row) {
+                const float top = .20f + .26f * row;
+                g.fillRoundedRectangle(box(row == 1 ? .42f : .11f, top, row == 2 ? .34f : .47f, .11f), .04f * s);
+                if (row != 1)
+                    g.fillRoundedRectangle(box(row == 0 ? .69f : .56f, top, row == 0 ? .19f : .32f, .11f), .04f * s);
+            }
+            break;
+        case Glyph::mixer: {
+            constexpr float handles[]{.62f, .35f, .52f};
+            for (int i = 0; i < 3; ++i) {
+                const float cx = .22f + .28f * i;
+                p.startNewSubPath(point(cx, .13f)); p.lineTo(point(cx, handles[i] - .13f));
+                p.startNewSubPath(point(cx, handles[i] + .13f)); p.lineTo(point(cx, .87f));
+                g.fillRoundedRectangle(box(cx - .115f, handles[i] - .07f, .23f, .14f), .045f * s);
+            }
+            g.strokePath(p, pen);
+            break;
+        }
+        case Glyph::rack:
+            for (int row = 0; row < 2; ++row) {
+                const float top = .19f + .37f * row;
+                g.drawRoundedRectangle(box(.11f, top, .78f, .26f), .055f * s, stroke * .72f);
+                g.fillEllipse(box(.24f, top + .078f, .104f, .104f));
+                g.fillRoundedRectangle(box(.46f, top + .09f, .30f, .08f), .03f * s);
+            }
+            break;
+        default: break;
+        }
+        return;
+    }
     case Glyph::detach:
         p.startNewSubPath(x+s*.8f,y+s*.6f);p.lineTo(x+s*.8f,y+s*.88f);p.lineTo(x+s*.12f,y+s*.88f);
         p.lineTo(x+s*.12f,y+s*.2f);p.lineTo(x+s*.4f,y+s*.2f);
@@ -396,19 +458,19 @@ public:
         const auto style = styleOf(button);
         const bool on = button.getToggleState();
         auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
-        const float radius = 5.0f;
+        const float radius = 7.0f;
         const float alpha = button.isEnabled() ? 1.0f : 0.4f;
 
         if (style == "tab" || style == "ghost") {
             if (on) {
-                g.setColour(style == "tab" ? control.withAlpha(alpha) : hover.withAlpha(alpha));
+                g.setColour((style == "tab" ? control.interpolatedWith(accent, 0.14f) : hover).withAlpha(alpha));
                 g.fillRoundedRectangle(bounds, radius);
                 if (style == "tab") {
                     g.setColour(accent.withAlpha(alpha));
-                    g.fillRoundedRectangle(bounds.removeFromBottom(2.0f).reduced(bounds.getWidth() * 0.22f, 0.0f), 1.0f);
+                    g.drawRoundedRectangle(bounds.reduced(0.5f), radius, 1.0f);
                 }
             } else if (over || down) {
-                g.setColour(juce::Colours::white.withAlpha(down ? 0.09f : 0.05f));
+                g.setColour((down ? control : hover).withMultipliedAlpha(alpha));
                 g.fillRoundedRectangle(bounds, radius);
             }
         } else {
@@ -417,14 +479,10 @@ public:
             if (down) base = base.brighter(0.14f);
             else if (over) base = base.brighter(0.07f);
             base = base.withMultipliedAlpha(alpha);
-            g.setGradientFill(juce::ColourGradient(base.brighter(0.05f), 0.0f, bounds.getY(),
-                                                   base.darker(0.06f), 0.0f, bounds.getBottom(), false));
+            g.setColour(base);
             g.fillRoundedRectangle(bounds, radius);
-            g.setColour(juce::Colours::black.withAlpha(0.45f * alpha));
+            g.setColour((on ? base.darker(0.2f) : lineStrong).withMultipliedAlpha(alpha));
             g.drawRoundedRectangle(bounds, radius, 1.0f);
-            g.setColour(juce::Colours::white.withAlpha(0.06f * alpha));
-            g.drawHorizontalLine(static_cast<int>(bounds.getY() + 1.0f), bounds.getX() + radius,
-                                 bounds.getRight() - radius);
         }
         if (button.hasKeyboardFocus(false) && button.isEnabled()) {
             g.setColour(accent.withAlpha(0.75f));
@@ -475,9 +533,9 @@ public:
         if (isButtonDown) fill = fill.brighter(0.08f);
         else if (box.isMouseOver(true)) fill = fill.brighter(0.04f);
         g.setColour(fill.withMultipliedAlpha(box.isEnabled() ? 1.0f : 0.5f));
-        g.fillRoundedRectangle(bounds, 5.0f);
-        g.setColour(box.hasKeyboardFocus(true) ? accent.withAlpha(0.45f) : juce::Colours::black.withAlpha(0.45f));
-        g.drawRoundedRectangle(bounds, 5.0f, 1.0f);
+        g.fillRoundedRectangle(bounds, 7.0f);
+        g.setColour(box.hasKeyboardFocus(true) ? accent : box.findColour(juce::ComboBox::outlineColourId));
+        g.drawRoundedRectangle(bounds, 7.0f, 1.0f);
         drawGlyph(g, Glyph::chevronDown,
                   juce::Rectangle<float>(static_cast<float>(buttonX), static_cast<float>(buttonY),
                                          static_cast<float>(buttonW), static_cast<float>(buttonH))

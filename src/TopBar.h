@@ -35,11 +35,15 @@ public:
         brandSubtitle.setInterceptsMouseClicks(false, false);
 
         const std::array<const char*, viewCount> viewNames{"Steps", "Piano Roll", "Session", "Song", "Mixer", "Rack"};
+        constexpr std::array viewGlyphs{ui::Glyph::steps, ui::Glyph::pianoRoll, ui::Glyph::session,
+                                       ui::Glyph::song, ui::Glyph::mixer, ui::Glyph::rack};
         for (int i = 0; i < viewCount; ++i) {
             auto& b = viewButtons[static_cast<std::size_t>(i)];
             const juce::String name(viewNames[static_cast<std::size_t>(i)]);
             addAndMakeVisible(b);
             b.setButtonText(name);
+            b.setGlyph(viewGlyphs[static_cast<std::size_t>(i)]);
+            b.setGlyphAboveText(true);
             b.setName("Show " + name + " view");
             b.getProperties().set("style", "tab");
             b.setRadioGroupId(1001);
@@ -289,7 +293,7 @@ public:
         if (getWidth() < 1180) widths = {52, 70, 58, 50, 50, 50};
         int total = 20;
         for (const int w : widths) total += w;
-        auto views = top.removeFromLeft(total).withSizeKeepingCentre(total, 32);
+        auto views = top.removeFromLeft(total).withSizeKeepingCentre(total, 38);
         viewSwitchBounds = views.expanded(4, 4);
         for (std::size_t i = 0; i < viewButtons.size(); ++i) {
             viewButtons[i].setBounds(views.removeFromLeft(widths[i]));
@@ -328,15 +332,11 @@ public:
 
     void paint(juce::Graphics& g) override {
         const auto r = getLocalBounds();
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1e2025), 0.0f, 0.0f,
-                                               juce::Colour(0xff17181c), 0.0f, static_cast<float>(r.getBottom()), false));
-        g.fillRect(r);
-        g.setColour(juce::Colours::black);
+        g.fillAll(ui::colours::surface);
+        g.setColour(ui::colours::line);
         g.fillRect(r.getX(), r.getBottom() - 1, r.getWidth(), 1);
-        g.setColour(ui::colours::inset.withAlpha(0.8f));
-        g.fillRoundedRectangle(viewSwitchBounds.toFloat(), 7.0f);
-        // The Song mode switch gets the same pill, so it reads as a button and not as a label.
-        g.fillRoundedRectangle(songMode.getBounds().toFloat(), 7.0f);
+        ui::drawCard(g, viewSwitchBounds.toFloat(), ui::colours::inset, 10.0f);
+        ui::drawCard(g, songMode.getBounds().toFloat(), ui::colours::inset, 7.0f);
     }
 
 private:
