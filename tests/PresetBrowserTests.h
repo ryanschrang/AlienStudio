@@ -103,6 +103,21 @@ static void presetBrowserChecks() {
     const auto reopened = alien::user_synth::load(patchFile);
     require(reopened && reopened->size() == 1 && reopened->front().patch.attack == custom.patch.attack,
             "loads exact editable values with the original factory waveform");
+    alien::user_synth::Preset wavetable{"User sweep", 15, alien::presets[15]};
+    wavetable.patch.wtSweep = -0.375;
+    wavetable.patch.wtTime = 1.725;
+    require(alien::user_synth::save(patchFile, {custom, wavetable}), "writes engine-specific controls");
+    const auto withSweep = alien::user_synth::load(patchFile);
+    require(withSweep && withSweep->size() == 2 && withSweep->back().patch.wtSweep == wavetable.patch.wtSweep
+            && withSweep->back().patch.wtTime == wavetable.patch.wtTime, "round trips the wavetable sweep");
+    auto legacy = juce::JSON::parse(patchFile);
+    auto* legacyFields = legacy.getArray()->getReference(1).getDynamicObject();
+    for (std::size_t i = alien::user_synth::requiredControlCount; i < alien::user_synth::controls.size(); ++i)
+        legacyFields->removeProperty(alien::user_synth::controls[i].key);
+    require(patchFile.replaceWithText(juce::JSON::toString(legacy)), "writes legacy preset fixture");
+    const auto oldPresets = alien::user_synth::load(patchFile);
+    require(oldPresets && oldPresets->size() == 2 && oldPresets->back().patch.wtSweep == alien::presets[15].wtSweep
+            && oldPresets->back().patch.wtTime == alien::presets[15].wtTime, "older patches inherit missing controls");
     browser.setUserPatchFile(patchFile);
     query("saved test");
     require(browser.resultCount() == 1 && !apply->isEnabled(), "user patches appear in search and can be auditioned");
