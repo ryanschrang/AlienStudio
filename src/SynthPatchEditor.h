@@ -9,9 +9,11 @@ public:
     using Save = std::function<bool(user_synth::Preset)>;
     SynthPatchEditor(user_synth::Preset initial, Audition audition, Save save, std::function<void()> stop)
         : preset(std::move(initial)), onAudition(std::move(audition)), onSave(std::move(save)), onStop(std::move(stop)) {
-        setSize(460, 372);
+        int visibleRows = 0;
         for (std::size_t i = 0; i < sliders.size(); ++i) {
             const auto& control = user_synth::controls[i];
+            if (!control.appliesTo(preset.patch)) continue;
+            ++visibleRows;
             auto& slider = sliders[i];
             labels[i].setText(control.label, juce::dontSendNotification);
             slider.setName(control.label);
@@ -20,17 +22,12 @@ public:
             slider.setRange(control.min, control.max, control.step);
             slider.setSkewFactorFromMidPoint(control.midpoint);
             slider.setValue(preset.patch.*control.field, juce::dontSendNotification);
-            const bool envelope = control.field == &Patch::attack || control.field == &Patch::decay
-                || control.field == &Patch::sustain || control.field == &Patch::release;
-            if (envelope) slider.setTooltip("Retriggers the audition note to hear the new envelope.");
-            slider.onValueChange = [this, i, envelope] {
-                preset.patch.*user_synth::controls[i].field = sliders[i].getValue();
-                if (onAudition) onAudition(preset.patch, envelope);
+            if (control.retrigger) slider.setTooltip("Retriggers the audition note to hear this change.");
+            slider.onValueChange = [this, i] {
+                const auto& edited = user_synth::controls[i];
+                preset.patch.*edited.field = sliders[i].getValue();
+                if (onAudition) onAudition(preset.patch, edited.retrigger);
             };
-            const bool wavetable = control.field == &Patch::wtPosition;
-            const bool fm = control.field == &Patch::fmRatio || control.field == &Patch::fmIndex;
-            slider.setEnabled((!wavetable || preset.patch.waveform == Waveform::wavetable)
-                              && (!fm || preset.patch.waveform == Waveform::fm));
             addAndMakeVisible(labels[i]);
             addAndMakeVisible(slider);
         }
@@ -47,12 +44,14 @@ public:
             if (!user_synth::valid(preset)) { showStatus("Enter a preset name."); return; }
             showStatus(onSave && onSave(preset) ? "Preset saved." : "Could not save this preset.");
         };
+        setSize(460, visibleRows * 34 + 82);
     }
     ~SynthPatchEditor() override { if (onStop) onStop(); }
 
     void resized() override {
         auto area = getLocalBounds().reduced(12);
         for (std::size_t i = 0; i < sliders.size(); ++i) {
+            if (!sliders[i].isVisible()) continue;
             auto row = area.removeFromTop(34);
             labels[i].setBounds(row.removeFromLeft(150));
             sliders[i].setBounds(row);
