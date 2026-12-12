@@ -3,7 +3,7 @@ title: Per-track real-time MIDI FX chains (engine slice)
 agent: claude
 branch: claude/midi-fx-rack
 status: in-progress
-pr: 
+pr: 738
 cloud-agent: 
 files: src/MidiFx.h, src/ToneEngine.h, src/ToneEngine.cpp, src/SessionProject.h, src/SessionProject.cpp, src/TrackMixer.h, src/ProjectController.cpp, src/CommandEngine.h, src/CommandEngine.cpp, src/CommandConvert3.cpp, src/CommandScript.cpp, tests/MidiFxTests.cpp
 format-bump: 78
