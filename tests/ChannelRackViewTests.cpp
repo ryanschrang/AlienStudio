@@ -862,6 +862,13 @@ static void patternBankAndToolbar() {
         rig.click(rig.cellCentre(0, 0));
         v.patternCommand(ChannelRackView::splitPattern);
         require(rig.rack().patternCount == patterns && v.hintText().contains("Only one channel"), "one playing channel has nothing to split, and says so");
+        rig.click(rig.cellCentre(2, 1));   // two channels play again
+        const auto regionsBefore = rig.controller.document().timeline.regions.size();
+        v.patternCommand(ChannelRackView::splitPatternToSongId);
+        require(rig.rack().patternCount == patterns + 2 && rig.controller.document().timeline.regions.size() == regionsBefore + 2,
+                "Split by channel and place on Song adds the patterns and puts each on a rack lane");
+        require(rig.controller.undo() && rig.rack().patternCount == patterns && rig.controller.document().timeline.regions.size() == regionsBefore, "in one Undo");
+        rig.controller.undo();   // the extra click
         for (int undone = 0; undone < 4; ++undone) rig.controller.undo();   // the clear, the click and the first two clicks
         require(rig.onCount(2) == 1 && rig.onCount(0) == 0 && rig.rack().patternCount == patterns, "the pattern is as it was");
     }

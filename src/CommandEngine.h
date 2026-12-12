@@ -672,6 +672,13 @@ Result recordPerformanceToSong(ProjectController& controller, const std::vector<
 
 Result quickSampleToRack(ProjectController& controller, const SessionClip& source, bool granular = false);
 
+// PARITY-28: "Split by channel and place on Song". The commands that split rack pattern `pattern` into one pattern for each
+// channel that plays and put each, together, on its own rack lane from the next whole bar after what the Song already holds.
+// The Song has rack::timeline::rackLanes lanes, so a pattern with more playing channels than that is not placed: `error` says
+// why, and the plain split is still open to the user. Run as one batch it is one Undo step.
+struct SplitPlacement { std::vector<Command> commands; juce::String error; };
+SplitPlacement splitPatternToSong(const ProjectDocument& d, int pattern);
+
 // Quick resynthesis (T2-01): a new sampler channel sharing the clip's decoded audio, its pitch and harmonics measured
 // here and resynthesis turned on, as one Undo step. The pitch is looked for 30% into the audio, then in the middle,
 // then near the start; audio with no clear pitch changes nothing. Message thread: the measurement reads at most a

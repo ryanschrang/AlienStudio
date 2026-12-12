@@ -1942,6 +1942,8 @@ public:
         juce::PopupMenu menu;
         menu.addItem(newPattern, "New pattern", controller.canEditMidiClips() && command::refusal(controller.document(), command::CreateRackPattern{}).isEmpty());
         menu.addItem(clonePattern, "Clone pattern");
+        menu.addItem(splitPatternToSongId, "Split by channel and place on Song",
+                     controller.canEditMidiClips() && command::splitPatternToSong(controller.document(), controller.channelRack().selectedPattern).error.isEmpty());
         menu.addItem(splitPattern, "Split by channel",
                      controller.canEditMidiClips() && command::refusal(controller.document(), command::SplitRackPatternByChannel{controller.channelRack().selectedPattern}).isEmpty());
         menu.addItem(renamePattern, "Rename pattern...");
@@ -2015,7 +2017,7 @@ public:
 
     // Pattern commands, shared by the buttons, the menu and the tests.
     enum PatternCommand { newPattern = 1, clonePattern, renamePattern, clearPattern, deletePattern, importGroovePattern,
-                          exportMidiPattern, splitPattern, starterGrooveBase = 1000 };
+                          exportMidiPattern, splitPattern, splitPatternToSongId, starterGrooveBase = 1000 };
     void patternCommand(int id) {
         const int current = controller.channelRack().selectedPattern;
         const auto run = [this](const command::Command& edit) {
@@ -2024,6 +2026,11 @@ public:
         if (id == newPattern) command::CommandEngine(controller).execute(command::CreateRackPattern{});
         else if (id == clonePattern) run(command::CloneRackPattern{current});
         else if (id == splitPattern) run(command::SplitRackPatternByChannel{current});
+        else if (id == splitPatternToSongId) {
+            const auto plan = command::splitPatternToSong(controller.document(), current);
+            if (plan.error.isNotEmpty()) hint.setText(plan.error, juce::dontSendNotification);
+            else if (const auto result = command::CommandEngine(controller).batch(plan.commands, "Split pattern onto the Song"); !result.ok) hint.setText(result.error, juce::dontSendNotification);
+        }
         else if (id == clearPattern) run(command::ClearRackPattern{current});
         else if (id == deletePattern) run(command::DeleteRackPattern{current});
         else if (id == importGroovePattern) { chooseGroove(); return; }

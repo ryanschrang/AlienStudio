@@ -122,3 +122,41 @@ static void rackSplitByChannelChecks() {
     require(cmd::describe(c.document(), cmd::Command{edit}).contains("one pattern for each channel"), "it describes itself");
     std::cout << "PASS: Channel Rack split by channel" << std::endl;
 }
+
+// "Split by channel and place on Song" (PARITY-28): the split and each new pattern on its own rack lane, as one Undo step.
+static void rackSplitPlaceChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    const auto& d = c.document();
+    const int pattern = d.channelRack.selectedPattern;
+    require(!cmd::splitPatternToSong(d, pattern).error.isEmpty(), "an empty pattern has nothing to split or place");
+    require(commands.execute(cmd::SetRackStep{pattern, 0, 0, true}).changed && commands.execute(cmd::SetRackStep{pattern, 2, 2, true}).changed
+                && commands.execute(cmd::SetRackStep{pattern, 3, 4, true}).changed, "a kick, a hat and a snare");
+    c.markAsNewBaseline();
+    const auto before = d;
+    const int count = d.channelRack.patternCount;
+    const auto plan = cmd::splitPatternToSong(d, pattern);
+    require(plan.error.isEmpty() && plan.commands.size() == 4, "three playing channels make a split and three placements");
+    const auto result = commands.batch(plan.commands, "Split pattern onto the Song");
+    require(result.ok && result.changed && c.undoLabel() == "Split pattern onto the Song", "the split and the placements run as one batch");
+    require(d.channelRack.patternCount == count + 3 && d.timeline.regions.size() == 3, "three patterns, three Song clips");
+    for (int k = 0; k < 3; ++k) {
+        const auto& r = d.timeline.regions[static_cast<std::size_t>(k)];
+        require(r.row == alien::timeline::rackRowBase + k && r.source == count + k && r.start == 0 && r.length == alien::timeline::ticksPerBar,
+                "each pattern plays from the start on a lane of its own, for its own length");
+    }
+    require(c.undo() && alien::sameContent(before, c.document()), "one Undo takes back the split and the clips");
+    require(c.redo(), "Redo");
+    // A second split goes after what the Song holds, and cannot be placed when more channels play than there are lanes.
+    const auto again = cmd::splitPatternToSong(d, count);   // the kick pattern alone: one channel
+    require(!again.error.isEmpty(), "a pattern with one channel has nothing to split");
+    for (int ch = 4; ch < 6; ++ch) {
+        require(commands.execute(cmd::AddRackChannel{"kick"}).changed, "more channels");
+    }
+    for (int ch = 0; ch < 6; ++ch) require(commands.execute(cmd::SetRackStep{pattern, ch, ch, true}).changed || d.channelRack.pattern(pattern).steps[static_cast<std::size_t>(ch)][static_cast<std::size_t>(ch)].on, "every channel plays");
+    const auto crowded = cmd::splitPatternToSong(d, pattern);
+    require(!crowded.error.isEmpty() && crowded.error.contains("rack lanes") && crowded.commands.empty(), "more playing channels than lanes is not placed");
+    std::cout << "PASS: Channel Rack split and place on the Song" << std::endl;
+}

@@ -1561,6 +1561,22 @@ Result recordPerformanceToSong(ProjectController& controller, const std::vector<
     return CommandEngine(controller).batch(list, "Record performance to Song");
 }
 
+SplitPlacement splitPatternToSong(const ProjectDocument& d, int pattern) {
+    SplitPlacement plan;
+    if (const auto why = refusal(d, SplitRackPatternByChannel{pattern}); why.isNotEmpty()) { plan.error = why; return plan; }
+    const auto playing = static_cast<int>(d.channelRack.playingChannels(pattern).size());
+    if (playing > timeline::rackLanes) {
+        plan.error = "This pattern has " + juce::String(playing) + " playing channels and the Song has " + juce::String(timeline::rackLanes)
+                   + " rack lanes: split it, then place the patterns you want.";
+        return plan;
+    }
+    const auto at = performanceStart(d);
+    plan.commands.emplace_back(SplitRackPatternByChannel{pattern});
+    // The split appends its patterns after the existing ones, in channel order.
+    for (int k = 0; k < playing; ++k) plan.commands.emplace_back(PlaceSongClip{timeline::rackRowBase + k, d.channelRack.patternCount + k, at, 0});
+    return plan;
+}
+
 Result quickSampleToRack(ProjectController& controller, const SessionClip& source, bool granular) {
     if (!controller.canEditMidiClips())
         return {false, "Finish the current operation before creating a sampler."};
