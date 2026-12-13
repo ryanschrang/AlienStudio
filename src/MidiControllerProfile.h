@@ -9,6 +9,15 @@
 namespace alien {
 
 enum class MidiControllerFamily { automatic, generic, mpkMini, mpkMiniPlus, mpkMiniIV };
+
+inline bool isMpkPerformancePort(std::string name) {
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (name.find("mpk mini") == std::string::npos && name.find("mpkmini") == std::string::npos) return false;
+    for (const auto* port : {"daw", "plugin", "plug-in", "software", "din port", "midiin2", "midiin3", "midiin4", "midiin5",
+                             "port 2", "port 3", "port 4", "port 5"})
+        if (name.find(port) != std::string::npos) return false;
+    return true;
+}
 enum class MidiActivityKind { none, key, pad, knob, modulation, sustain, pitchBend };
 
 inline MidiControllerFamily recognizeMidiController(const std::string& deviceName) {
@@ -17,7 +26,7 @@ inline MidiControllerFamily recognizeMidiController(const std::string& deviceNam
     if(name.find("mpk mini") == std::string::npos && name.find("mpkmini") == std::string::npos)
         return MidiControllerFamily::generic;
     if(name.find("plus") != std::string::npos) return MidiControllerFamily::mpkMiniPlus;
-    if(name.find("iv") != std::string::npos || name.find("mini 4") != std::string::npos)
+    if(name.find("iv") != std::string::npos || name.find("mini vi") != std::string::npos || name.find("mini 4") != std::string::npos)
         return MidiControllerFamily::mpkMiniIV;
     return MidiControllerFamily::mpkMini;
 }

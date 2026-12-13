@@ -180,17 +180,45 @@ static void checkMidiPadBank() {
     check(bank.binding(3) == 5 * 128 + 70 && bank.takeClip() == -1, "learn saves both channel and note without firing the pad");
     check(notes.route(bank, 5, 70, false).current == Bank::consume, "the learn note does not leak on release");
     bank.setBinding(4, bank.binding(3));
-    check(bank.binding(3) == -1 && bank.press(5, 70) == Bank::consume && bank.takeClip() == 4,
+    check(bank.binding(3) == Bank::unmapped && bank.press(5, 70) == Bank::consume && bank.takeClip() == 4,
         "a newly assigned pad takes over an existing mapping");
     check(bank.press(0, 128) == Bank::forward, "invalid MIDI data cannot index the pad bank");
+
+    Bank mpk;
+    mpk.setMode(Bank::Mode::clips);
+    check(mpk.press(9, 36, 100, true) == Bank::consume && mpk.takeClip() == 0, "MPK performance pad launches without manual setup");
+    check(mpk.press(0, 36, 100, true) == Bank::forward && mpk.press(9, 36, 100, false) == Bank::forward,
+        "MPK defaults leave its keybed and other ports alone");
+    check(mpk.press(9, 44, 100, true) == Bank::forward, "bank B is outside an eight-pad layout");
+    mpk.setCount(16);
+    check(mpk.press(9, 44, 100, true) == Bank::consume && mpk.takeClip() == 8, "16-pad layout uses MPK bank B");
+    mpk.setBinding(0, Bank::unmapped);
+    check(mpk.press(9, 36, 100, true) == Bank::forward, "explicit Unmap disables the automatic pad");
+    mpk.applyLayout(Bank::Layout::mpkMini);
+    check(mpk.press(9, 51, 88) == Bank::consume && mpk.takeClip() == 15, "the named preset maps the final bank B pad");
+    mpk.setMode(Bank::Mode::synth);
+    check(notes.route(mpk, 9, 36, true, 73).current == Bank::consume
+        && notes.route(mpk, 9, 36, false).current == Bank::consume
+        && mpk.takeSynth(0) == 73 && mpk.takeSynth(0) == 0, "a fast hardware tap preserves instrument audition velocity once");
+    check(mpk.press(9, 39, 80) == Bank::consume, "synth pad is queued");
+    mpk.setMode(Bank::Mode::clips);
+    check(mpk.takeSynth(3) == 0, "mode change clears a pending synth audition");
+    mpk.setCount(4);
+    check(mpk.press(9, 40) == Bank::forward && mpk.binding(4) >= 0, "smaller layouts hide pads without erasing bindings");
+    check(Bank::sceneBankStart(1, 16) == 16 && Bank::synthNote(15) == 75, "bank pages and instrument pitches");
 }
 
 int main(){
     checkLaunchpadX();
     checkMcuMixer();
+    checkMidiPadBank();
     check(recognizeMidiController("MPK mini 3")==MidiControllerFamily::mpkMini,"recognize MPK mini");
     check(recognizeMidiController("Akai MPK mini Plus")==MidiControllerFamily::mpkMiniPlus,"recognize Plus");
     check(recognizeMidiController("MPK mini IV")==MidiControllerFamily::mpkMiniIV,"recognize IV");
+    check(recognizeMidiController("MPK mini VI")==MidiControllerFamily::mpkMiniIV,"recognize the alternate matching name");
+    check(isMpkPerformancePort("MPK mini IV") && !isMpkPerformancePort("MIDIIN2 (MPK mini IV)")
+       && !isMpkPerformancePort("MPK mini IV DAW Port") && !isMpkPerformancePort("MPK mini IV Plugin Port"),
+       "prefer the performance port over the Windows auxiliary endpoints");
     check(recognizeMidiController("USB Keyboard")==MidiControllerFamily::generic,"preserve generic devices");
     MidiControllerProfile profile;
     profile.select(MidiControllerFamily::automatic,"Akai Professional MPK mini 3");

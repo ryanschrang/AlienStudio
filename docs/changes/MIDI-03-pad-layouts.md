@@ -1,0 +1,2 @@
+checklist-id: MIDI-03
+checklist: Pad Bank supports 4, 8, 12, or 16 pads, Session pages and a selected-clip shortcut, drum samples, and pitched instrument audition. Connect MPK targets the performance port and supplies a channel-10 starter map with MIDI Learn overrides. See docs/MIDI_PAD_BANK.md.
