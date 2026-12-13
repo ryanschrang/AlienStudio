@@ -84,7 +84,7 @@ bool SessionProjectData::valid() const noexcept {
         || std::any_of(sceneFollows.begin(), sceneFollows.end(), [](const SceneFollow& f) { return !f.valid(); }))
         return false;
     if (!timeline.valid(tracks, scenes, channelRack.patternCount) || drumPaths.size() != trackSettings.size() || drumSlices.size() != trackSettings.size() || drumPads.size() != trackSettings.size()) return false;
-    for (const auto& bank : drumPads) for (const auto& pad : bank) if (!pad.valid()) return false;
+    for (const auto& bank : drumPads) if (!drumBankValid(bank)) return false;
     for (std::size_t t = 0; t < drumSlices.size(); ++t)
         for (int p = 0; p < drumPadCount; ++p)
             if (!drumSlices[t][p].valid() || (!drumSlices[t][p].whole() && drumPaths[t][p].isEmpty())) return false;
@@ -108,6 +108,7 @@ bool SessionProjectData::valid() const noexcept {
             if (!returns[r].used && (track.send[r] != 0.0f || track.sendPre[r])) return false;
     for (const auto& lane : timeline.automationLanes)
         if (const int send = automation::sendIndex(lane.parameter); send >= 0 && !returns[static_cast<std::size_t>(send)].used) return false;
+    for (const auto& vca : vcas) if (!vca.valid()) return false;
     for (std::size_t b = 0; b < buses.size(); ++b) {
         const auto& pluginRack = busPlugins[b];
         if (!buses[b].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty()
@@ -145,7 +146,19 @@ bool SessionProjectData::valid() const noexcept {
     if (!keysExist(masterPlugins, RackStage::master)) return false;
     for (const auto& rack : returnPlugins) if (!keysExist(rack, RackStage::returnTrack)) return false;
     for (const auto& rack : busPlugins) if (!keysExist(rack, RackStage::bus)) return false;
-    // A track can only go to a bus that exists. Buses feed only the master, so there is no cycle to check.
+    // Buses go to the master or to another bus that exists, and never loop; an unused slot goes nowhere (ROADMAP 7.2).
+    {
+        bus_routing::Outputs wanted = bus_routing::allToMaster();
+        bus_routing::Flags used{};
+        for (std::size_t b = 0; b < buses.size(); ++b) {
+            used[b] = buses[b].used;
+            if (!buses[b].used && buses[b].settings.output != -1) return false;
+            if (buses[b].used) wanted[b] = buses[b].settings.output;
+        }
+        const auto routed = bus_routing::plan(wanted, used, {});
+        for (std::size_t b = 0; b < wanted.size(); ++b) if (used[b] && routed.output[b] != wanted[b]) return false;
+    }
+    // A track can only go to a bus that exists.
     for (const auto& track : trackSettings)
         if (track.output >= 0 && (track.output >= maxBuses || !buses[static_cast<std::size_t>(track.output)].used)) return false;
     // Identities are global across tracks, master, returns and buses. Ambiguous IDs
@@ -553,10 +566,22 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("pan", bus.settings.pan);
         object->setProperty("mute", bus.settings.mute);
         object->setProperty("solo", bus.settings.solo);
+        object->setProperty("output", bus.settings.output);   // format 86: the master (-1) or another bus slot
+        if (bus.settings.vca >= 0) object->setProperty("vca", bus.settings.vca);   // format 88
         object->setProperty("plugins", rackToVar(project.busPlugins[b]));
         buses.add(value);
     }
     rootObject->setProperty("buses", juce::var(buses));
+    {   // Format 88: the VCA faders, always all of them, by number.
+        juce::Array<juce::var> vcaValues;
+        for (const auto& vca : project.vcas) {
+            auto value = juce::var(new juce::DynamicObject());
+            value.getDynamicObject()->setProperty("gain", vca.gain);
+            value.getDynamicObject()->setProperty("mute", vca.mute);
+            vcaValues.add(value);
+        }
+        rootObject->setProperty("vcas", juce::var(vcaValues));
+    }
     juce::Array<juce::var> settings;
     for (std::size_t t = 0; t < project.trackSettings.size(); ++t) {
         const auto& track = project.trackSettings[t];
@@ -578,6 +603,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             object->setProperty("auxBus", track.auxInput.bus);
         }
         object->setProperty("output", track.output);
+        if (track.vca >= 0) object->setProperty("vca", track.vca);   // format 88
         // Drum and string settings (format 59), written only when they differ from the default.
         if (!track.drum.isDefault()) object->setProperty("drum", rack::detail::drumToVar(track.drum));
         if (!track.strings.isDefault()) object->setProperty("strings", rack::detail::stringsToVar(track.strings));
@@ -648,6 +674,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     o->setProperty("attackMs", static_cast<double>(s.attackMs)); o->setProperty("decayMs", static_cast<double>(s.decayMs));
                     o->setProperty("sustain", static_cast<double>(s.sustain)); o->setProperty("releaseMs", static_cast<double>(s.releaseMs));
                     o->setProperty("filter", s.filter); o->setProperty("cutoff", static_cast<double>(s.cutoff)); o->setProperty("choke", s.choke);
+                    if (s.layered()) { o->setProperty("layerOf", s.layerOf); o->setProperty("velMin", s.velMin); o->setProperty("velMax", s.velMax); }   // format 84
                     pads.add(pad);
                 }
                 banks.add(juce::var(pads));
@@ -1515,6 +1542,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             }
             if (armed.isBool()) track.armed = static_cast<bool>(armed);
             if (input.isInt()) track.input = static_cast<int>(input);
+            if (formatVersion < 87 && isInternalInput(track.input)) { error = "Invalid track recording settings."; return false; }   // internal audio inputs arrived in format 86
             if (stereoInput.isBool()) track.stereoInput = static_cast<bool>(stereoInput);
             if (monitor.isInt()) track.monitor = static_cast<int>(monitor);
             if (formatVersion >= 74) {
@@ -1528,12 +1556,17 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 const auto id = object->getProperty("auxSource");
                 const auto bus = object->getProperty("auxBus");
                 const auto source = id.isString() ? library::parseId<TrackKind>(id.toString().toStdString()) : std::nullopt;
-                if (formatVersion < 85 || !source || !bus.isInt()) {
+                if (formatVersion < 89 || !source || !bus.isInt()) {
                     error = "Invalid instrument auxiliary input."; return false;
                 }
                 track.auxInput = {TrackId{source->value}, static_cast<int>(bus)};
             }
             // Absent before version 19: the master. Checked against the buses with the rest of the project.
+            if (object->hasProperty("vca")) {   // format 88: the VCA fader this track follows
+                const auto vca = object->getProperty("vca");
+                if (formatVersion < 88 || !vca.isInt() || static_cast<int>(vca) < 0 || static_cast<int>(vca) >= maxVcas) { error = "Invalid track VCA fader."; return false; }
+                track.vca = static_cast<int>(vca);
+            }
             const auto output = object->getProperty("output");
             if ((formatVersion >= 19 && !output.isInt()) || (!output.isVoid() && !output.isInt())) { error = "Invalid track output."; return false; }
             if (output.isInt()) track.output = static_cast<int>(output);
@@ -1669,6 +1702,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     || !number(o->getProperty("attackMs"), s.attackMs) || !number(o->getProperty("decayMs"), s.decayMs) || !number(o->getProperty("sustain"), s.sustain)
                     || !number(o->getProperty("releaseMs"), s.releaseMs) || !number(o->getProperty("cutoff"), s.cutoff)) { error = "Invalid drum pad settings."; return false; }
                 s.reverse = static_cast<bool>(o->getProperty("reverse")); s.filter = static_cast<int>(o->getProperty("filter")); s.choke = static_cast<int>(o->getProperty("choke"));
+                if (o->hasProperty("layerOf")) {   // format 84
+                    if (!o->getProperty("layerOf").isInt() || !o->getProperty("velMin").isInt() || !o->getProperty("velMax").isInt()) { error = "Invalid drum pad settings."; return false; }
+                    s.layerOf = static_cast<int>(o->getProperty("layerOf")); s.velMin = static_cast<int>(o->getProperty("velMin")); s.velMax = static_cast<int>(o->getProperty("velMax"));
+                }
                 if (!s.valid()) { error = "Invalid drum pad settings."; return false; }
                 parsed.drumPads[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)] = s;
             }
@@ -1832,6 +1869,19 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             error = "MIDI FX automation names a device that does not exist."; return false;
         }
     }
+    if (formatVersion >= 88) {   // the VCA faders: all of them, each a level and a mute
+        const auto* values = rootObject->getProperty("vcas").getArray();
+        if (values == nullptr || values->size() != maxVcas) { error = "Invalid VCA faders."; return false; }
+        for (int v = 0; v < maxVcas; ++v) {
+            const auto* object = (*values)[v].getDynamicObject();
+            const auto gain = object != nullptr ? object->getProperty("gain") : juce::var{};
+            const auto mute = object != nullptr ? object->getProperty("mute") : juce::var{};
+            if (!(gain.isDouble() || gain.isInt()) || !mute.isBool()) { error = "Invalid VCA fader."; return false; }
+            auto& vca = parsed.vcas[static_cast<std::size_t>(v)];
+            vca = {static_cast<float>(static_cast<double>(gain)), static_cast<bool>(mute)};
+            if (!vca.valid()) { error = "A VCA fader's level is out of range."; return false; }
+        }
+    }
     if (formatVersion >= 19) {
         const auto busesValue = rootObject->getProperty("buses");
         const auto* buses = busesValue.getArray();
@@ -1856,6 +1906,24 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             bus.settings = {static_cast<float>(static_cast<double>(g)), static_cast<float>(static_cast<double>(pan)),
                             static_cast<bool>(mute), static_cast<bool>(solo)};
             if (!bus.settings.valid()) { error = "A group bus's level or pan is out of range."; return false; }
+            if (formatVersion >= 86) {
+                const auto output = object->getProperty("output");
+                if (!output.isInt() || static_cast<int>(output) < -1 || static_cast<int>(output) >= maxBuses) { error = "A group bus goes to an output that is not the master or a bus slot."; return false; }
+                bus.settings.output = static_cast<int>(output);
+            }
+            if (object->hasProperty("vca")) {
+                const auto vca = object->getProperty("vca");
+                if (formatVersion < 88 || !vca.isInt() || static_cast<int>(vca) < 0 || static_cast<int>(vca) >= maxVcas) { error = "Invalid group bus VCA fader."; return false; }
+                bus.settings.vca = static_cast<int>(vca);
+            }
+        }
+        {   // Buses feed the master or another bus that exists, and never loop (checked once every bus is in).
+            bus_routing::Outputs wanted = bus_routing::allToMaster();
+            bus_routing::Flags used{};
+            for (std::size_t b = 0; b < parsed.buses.size(); ++b) { used[b] = parsed.buses[b].used; if (used[b]) wanted[b] = parsed.buses[b].settings.output; }
+            const auto routed = bus_routing::plan(wanted, used, {});
+            for (std::size_t b = 0; b < wanted.size(); ++b)
+                if (used[b] && routed.output[b] != wanted[b]) { error = "A group bus goes to a bus that does not exist, or the buses loop."; return false; }
         }
         for (std::size_t t = 0; t < parsed.trackSettings.size(); ++t) {
             const int output = parsed.trackSettings[t].output;

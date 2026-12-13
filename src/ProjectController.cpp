@@ -568,7 +568,9 @@ void ProjectController::pushDocumentToEngine() {
     for (std::size_t b = 0; b < engine.buses.size(); ++b) {
         engine.buses[b].set(doc.buses[b].settings);
         engine.buses[b].active.store(doc.buses[b].used);
+        engine.plugins->setBusOutput(static_cast<int>(b), doc.buses[b].used ? doc.buses[b].settings.output : -1);
     }
+    for (std::size_t v = 0; v < engine.vcas.size(); ++v) engine.vcas[v].set(doc.vcas[v]);
     engine.recording.apply(doc.recording);
 
     for (std::size_t t = 0; t < engine.tracks.size(); ++t)
@@ -684,7 +686,8 @@ void ProjectController::returnSettingsEdited(int r) {
 
 void ProjectController::busSettingsEdited(int b) {
     if (b < 0 || b >= maxBuses || !doc.buses[static_cast<std::size_t>(b)].used) return;
-    const auto next = engine.buses[static_cast<std::size_t>(b)].snapshot();
+    auto next = engine.buses[static_cast<std::size_t>(b)].snapshot();
+    next.output = doc.buses[static_cast<std::size_t>(b)].settings.output;   // the controls do not carry the destination
     if (next.valid()) doc.buses[static_cast<std::size_t>(b)].settings = next;
 }
 
@@ -730,10 +733,38 @@ bool ProjectController::setBusMute(int b, bool muted) {
     return true;
 }
 
+bool ProjectController::setVca(int vca, double gain, bool muted) {
+    if (busy || vca < 0 || vca >= maxVcas || !std::isfinite(gain) || gain < 0 || gain > 2) return false;
+    const auto slot = static_cast<std::size_t>(vca);
+    doc.vcas[slot] = {static_cast<float>(gain), muted};
+    engine.vcas[slot].set(doc.vcas[slot]);
+    return true;
+}
+
+bool ProjectController::setMemberVca(bool bus, int index, int vca) {
+    if (busy || vca < -1 || vca >= maxVcas) return false;
+    if (bus) {
+        if (!bus_edit::slotInUse(doc, index)) return false;
+        doc.buses[static_cast<std::size_t>(index)].settings.vca = vca;
+        engine.buses[static_cast<std::size_t>(index)].vca.store(vca, std::memory_order_relaxed);
+    } else {
+        if (index < 0 || index >= doc.trackCount()) return false;
+        doc.tracks[static_cast<std::size_t>(index)].settings.vca = vca;
+        engine.tracks[static_cast<std::size_t>(index)].vca.store(vca, std::memory_order_relaxed);
+    }
+    return true;
+}
+
 bool ProjectController::setBusSolo(int b, bool soloed) {
     if (busy || !bus_edit::slotInUse(doc, b)) return false;
     doc.buses[static_cast<std::size_t>(b)].settings.solo = soloed;
     engine.buses[static_cast<std::size_t>(b)].solo.store(soloed);
+    return true;
+}
+
+bool ProjectController::setBusOutput(int b, int output) {
+    if (busy || bus_edit::apply(doc, {bus_edit::Kind::output, b, {}, output}).isNotEmpty()) return false;
+    engine.plugins->setBusOutput(b, output);
     return true;
 }
 
@@ -934,7 +965,7 @@ bool ProjectController::setTrackArmed(int track, bool armed) {
 }
 
 bool ProjectController::setTrackInput(int track, int input, bool stereo) {
-    if (!recordingSetupOpen(track) || input < 0 || input + (stereo ? 1 : 0) >= maxTrackInputs) return false;
+    if (!recordingSetupOpen(track) || !validTrackInput(input, stereo, maxTrackInputs)) return false;
     auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
     settings.input = input; settings.stereoInput = stereo;
     auto& controls = engine.tracks[static_cast<std::size_t>(track)];
@@ -1233,7 +1264,7 @@ ProjectController::RecordStart ProjectController::startAudioLoop(int track, int 
     if (std::find(audioLoopChoices.begin(), audioLoopChoices.end(), bars) == audioLoopChoices.end()) return {false, "A loop is 1, 2, 4, 8 or 16 bars long."};
     if (!(sampleRate > 0.0)) return {false, "No audio device is open. Choose one in Audio settings."};
     const auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
-    if (settings.input < 0 || settings.input + (settings.stereoInput ? 1 : 0) >= deviceInputs)
+    if (!inputUsable(settings.input, settings.stereoInput, deviceInputs))
         return {false, "This track's audio input is not enabled. Turn it on in Audio settings, or choose another input for the track."};
     if (!folder.createDirectory().wasOk()) return {false, "Cannot create the folder for recordings: " + folder.getFullPathName()};
     const double seconds = bars * 4.0 * 60.0 / std::max(1, doc.bpm);
@@ -1249,7 +1280,7 @@ ProjectController::RecordStart ProjectController::startAudioLoop(int track, int 
     capture->track = track; capture->scene = scene;
     capture->input = settings.input; capture->stereo = settings.stereoInput;
     capture->quantization = doc.launchQuantizationSteps;
-    capture->latency = engine.deviceInputLatencySamples.load() + engine.deviceLatencySamples.load();
+    capture->latency = engine.sourceLatencySamples(settings.input);   // hardware: the device round trip; internal audio: the tap and the chain before it
     loopCapture = std::move(capture);
     loopFolder = folder;
     publishStop(static_cast<std::size_t>(track));   // the track stops on the boundary the recording begins on
@@ -1283,7 +1314,7 @@ ProjectController::RecordStart ProjectController::startAudioOverdub(int track, i
         return {false, "The loop was made at " + juce::String(source->sampleRate, 0) + " Hz and the device runs at " + juce::String(sampleRate, 0)
                      + " Hz. Overdub needs them to match."};
     const auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
-    if (settings.input < 0 || settings.input + (settings.stereoInput ? 1 : 0) >= deviceInputs)
+    if (!inputUsable(settings.input, settings.stereoInput, deviceInputs))
         return {false, "This track's audio input is not enabled. Turn it on in Audio settings, or choose another input for the track."};
     if (!folder.createDirectory().wasOk()) return {false, "Cannot create the folder for recordings: " + folder.getFullPathName()};
     auto capture = std::make_unique<SessionLoopCapture>();
@@ -1294,7 +1325,7 @@ ProjectController::RecordStart ProjectController::startAudioOverdub(int track, i
     capture->track = track; capture->scene = scene;
     capture->input = settings.input; capture->stereo = settings.stereoInput;
     capture->quantization = doc.launchQuantizationSteps;
-    capture->latency = engine.deviceInputLatencySamples.load() + engine.deviceLatencySamples.load();
+    capture->latency = engine.sourceLatencySamples(settings.input);   // hardware: the device round trip; internal audio: the tap and the chain before it
     loopCapture = std::move(capture);
     loopFolder = folder;
     engine.sessionLoop.store(loopCapture.get(), std::memory_order_release);
@@ -1405,7 +1436,7 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
         const auto& s = doc.tracks[static_cast<std::size_t>(t)].settings;
         anyArmed = anyArmed || s.armed;
         frozenArmed=frozenArmed || (s.armed && s.frozen());
-        if (s.armed && !s.frozen() && s.input + (s.stereoInput ? 1 : 0) < deviceInputs) armed.push_back(t);
+        if (s.armed && !s.frozen() && inputUsable(s.input, s.stereoInput, deviceInputs)) armed.push_back(t);
     }
     if(armed.empty() && frozenArmed)return {false,"Unfreeze an armed track before recording."};
     if (armed.empty())
@@ -1444,6 +1475,9 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     next.bpm = doc.bpm;
     next.tempoChanges = doc.timeline.tempoChanges;
     next.offsetMs = doc.recording.audioLatencyOffsetMs;
+    next.internalLatency.fill(-1.0);
+    for (const int t : armed)   // an internal source is late by its own tap and chain, not by the device
+        if (const int input = doc.tracks[static_cast<std::size_t>(t)].settings.input; isInternalInput(input)) next.internalLatency[static_cast<std::size_t>(t)] = engine.sourceLatencySamples(input);
     next.punch = doc.recording.punch;
     next.punchIn = doc.timeline.loopStart;
     next.punchOut = doc.timeline.loopEnd;
@@ -3488,7 +3522,8 @@ void ProjectController::finishSongTake(bool refused) {
     engine.recording.audioTake.store(false);
     const double firstTick = capture.firstTick.load();
     const auto frames = refused ? 0 : capture.frames.load();
-    const double latency = capture.latencySamples.load() + songTake.offsetMs * songTake.sampleRate / 1000.0;
+    const double latency = capture.latencySamples.load() + songTake.offsetMs * songTake.sampleRate / 1000.0;   // hardware inputs; an internal source has its own, below
+    const auto trackLatency = songTake.internalLatency;
     const int ended = capture.ended.load();
     std::vector<alien::TakePass> passes;
     const int passCount = refused ? 0 : std::clamp(capture.passes.load(), 1, alien::SongTakeCapture::maxPasses);
@@ -3502,13 +3537,13 @@ void ProjectController::finishSongTake(bool refused) {
     auto loaded = std::make_shared<std::vector<Loaded>>();
     setBusy(true);
     std::weak_ptr<int> token = alive;
-    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, recordings, loaded, finished, firstTick, frames, latency, ended, refused, passes] {
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, recordings, loaded, finished, firstTick, frames, latency, trackLatency, ended, refused, passes] {
         for (const auto& [t, recording] : recordings) {
             Loaded item; item.track = t; item.result = recording->finish();
             if (item.result.file.existsAsFile() && !finished.abandoned) item.audio = importSessionAudioClip(item.result.file);
             loaded->push_back(std::move(item));
         }
-        juce::MessageManager::callAsync([this, token, loaded, finished, firstTick, frames, latency, ended, refused, passes] {
+        juce::MessageManager::callAsync([this, token, loaded, finished, firstTick, frames, latency, trackLatency, ended, refused, passes] {
             if (token.lock() == nullptr) return;
             setBusy(false);
             SongTakeOutcome outcome;
@@ -3526,11 +3561,13 @@ void ProjectController::finishSongTake(bool refused) {
                 }
                 recorded_take::Take recorded;
                 recorded.track = item.track; recorded.file = item.result.file; recorded.clip = item.audio.clip;
+                const double takeLatency = item.track >= 0 && item.track < maxSessionTracks && trackLatency[static_cast<std::size_t>(item.track)] >= 0.0
+                    ? trackLatency[static_cast<std::size_t>(item.track)] + finished.offsetMs * finished.sampleRate / 1000.0 : latency;
                 const timeline::TempoMap tempo{finished.tempoChanges, static_cast<double>(finished.bpm)};
                 const auto written = std::min<std::uint64_t>(frames, item.result.writtenFrames);
                 if (passes.size() > 1) {
                     // A loop recording: every pass with something in it becomes a take; the last full pass plays.
-                    for (const auto& pass : placePasses(tempo, passes, written, finished.sampleRate, latency,
+                    for (const auto& pass : placePasses(tempo, passes, written, finished.sampleRate, takeLatency,
                                                         finished.punch ? finished.punchIn : 0, finished.punch ? finished.punchOut : -1,
                                                         finished.loopStart, finished.loopEnd)) {
                         if (!pass.placement.valid) continue;
@@ -3540,7 +3577,7 @@ void ProjectController::finishSongTake(bool refused) {
                     outcome.passes = std::max(outcome.passes, static_cast<int>(recorded.passes.size()));
                     recorded.placement.valid = !recorded.passes.empty();
                 } else {
-                    recorded.placement = placeTake(tempo, firstTick, written, finished.sampleRate, latency,
+                    recorded.placement = placeTake(tempo, firstTick, written, finished.sampleRate, takeLatency,
                                                    finished.punch ? finished.punchIn : 0, finished.punch ? finished.punchOut : -1);
                 }
                 if (!recorded.placement.valid) { outcome.kept.push_back(item.result.file); continue; }

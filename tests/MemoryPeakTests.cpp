@@ -650,7 +650,9 @@ static void rackQueueTests() {
         // Each track's MIDI output queue (MidiOutputPipe, T1-02) is reserved at construction too, off the audio thread.
         constexpr auto midiOutputQueue = alien::MidiOutputPipe::capacity * sizeof(alien::MidiOutputPipe::Event);
         const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024
-            + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue;
+            + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue
+            // ROADMAP 7.2: the rings and views that let a track record the master, a track or a bus (two channels per tap)
+            + static_cast<std::size_t>(alien::internalTapCount) * 2 * (3 * static_cast<std::size_t>(alien::PluginRuntime::blockSize)) * sizeof(float);
         require(made < engineLimit, "the engine no longer holds every rack channel's hit queue");
         engine->prepare(48000);
         auto rack = alien::rack::Project::createDefault();
