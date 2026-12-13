@@ -45,7 +45,7 @@ struct Edit {
     std::shared_ptr<const Pasted> pasted;   // paste: what is pasted; `ticks` is where and `lanes` moves rack patterns
     std::uint32_t section{};        // moveSection, copySection: the section's id; `ticks` is where it goes (`clips` is empty)
     std::uint32_t other{};          // swapSections: the second section's id (`section` is the first)
-    bool followAutomation{};      // move, copy and duplicate: carry mixer points on the selected clip ranges
+    bool followAutomation{};      // move, copy, duplicate and trim: carry or trim track-owned automation
 };
 
 inline bool audioOnly(Kind k) noexcept {
@@ -96,42 +96,73 @@ inline std::uint32_t placedClip(const ProjectDocument& d, const timeline::Timeli
     return 0;
 }
 
-// The edited clips stay on their owner tracks. Read only from the original point ranges so overlapping
-// source and destination ranges cannot move a point twice. A point at a shared clip edge belongs to the right clip.
-inline bool carryMixerAutomation(const timeline::Timeline& before, timeline::Timeline& after,
-                                 const timeline::Ids& ids, std::int64_t delta, bool moving) {
-    if (delta == 0 || after.automationLanes.empty()) return true;
-    std::map<int, std::vector<const timeline::Region*>> selected;
-    for (const auto id : ids) {
-        const auto* region = before.find(id);
-        if (region != nullptr && !region->isPattern()) selected[region->row].push_back(region);
-    }
-    const auto byTick = [](const automation::Point& a, const automation::Point& b) { return a.tick < b.tick; };
-    for (auto& lane : after.automationLanes) {
-        const auto track = selected.find(lane.track);
-        if (track == selected.end()) continue;
-        const auto inside = [&](const automation::Point& point) {
-            return std::any_of(track->second.begin(), track->second.end(), [&](const auto* clip) {
-                return point.tick >= clip->start && point.tick < clip->end();
-            });
-        };
-        std::vector<automation::Point> shifted;
-        for (auto point : lane.points) {
-            if (!inside(point)) continue;
-            point.tick += delta;
-            shifted.push_back(point);
+// Song clips stay on their tracks. Only automation owned by a selected track follows its clips.
+// A point at the start is included, and a point at the end belongs to the following range.
+inline bool followClipAutomation(const ProjectDocument& d, timeline::Timeline& after, const Edit& edit, std::int64_t delta) {
+    const bool trimming = edit.kind == Kind::trimStart || edit.kind == Kind::trimEnd;
+    const bool moving = edit.kind == Kind::move;
+    if (!trimming && delta == 0) return true;
+
+    std::map<int, std::vector<std::pair<std::int64_t, std::int64_t>>> ranges;
+    for (const auto id : edit.clips) {
+        const auto* original = d.timeline.find(id);
+        if (original == nullptr || original->isPattern()) continue;
+        auto start = original->start;
+        auto end = original->end();
+        if (trimming) {
+            const auto* trimmed = after.find(id);
+            if (trimmed == nullptr) continue;
+            if (edit.kind == Kind::trimStart) end = trimmed->start;
+            else start = trimmed->end();
         }
-        if (shifted.empty()) continue;
-        if (moving) std::erase_if(lane.points, inside);
-        std::vector<automation::Point> merged;
-        merged.reserve(lane.points.size() + shifted.size());
-        // On a tick collision, the arriving point wins. Points elsewhere on the track keep their data.
-        std::set_union(shifted.begin(), shifted.end(), lane.points.begin(), lane.points.end(),
-                       std::back_inserter(merged), byTick);
-        if (merged.size() > automation::maxPoints) return false;
-        lane.points = std::move(merged);
+        if (start < end) ranges[original->row].emplace_back(start, end);
     }
-    return true;
+    if (ranges.empty()) return true;
+
+    const auto byTick = [](const automation::Point& a, const automation::Point& b) { return a.tick < b.tick; };
+    const auto editLanes = [&](auto& lanes, auto owner) {
+        for (auto& lane : lanes) {
+            const auto track = ranges.find(owner(lane));
+            if (track == ranges.end()) continue;
+            const auto inside = [&](const automation::Point& point) {
+                return std::any_of(track->second.begin(), track->second.end(), [&](const auto& range) {
+                    return point.tick >= range.first && point.tick < range.second;
+                });
+            };
+            if (trimming) {
+                std::erase_if(lane.points, inside);
+                continue;
+            }
+            // Collect from the original lane so intersecting source and destination ranges move a point once.
+            std::vector<automation::Point> shifted;
+            for (auto point : lane.points) {
+                if (!inside(point)) continue;
+                point.tick += delta;
+                shifted.push_back(point);
+            }
+            if (shifted.empty()) continue;
+            if (moving) std::erase_if(lane.points, inside);
+            std::vector<automation::Point> merged;
+            merged.reserve(lane.points.size() + shifted.size());
+            // The arriving point takes precedence at a destination tick already in use.
+            std::set_union(shifted.begin(), shifted.end(), lane.points.begin(), lane.points.end(),
+                           std::back_inserter(merged), byTick);
+            if (merged.size() > automation::maxPoints) return false;
+            lane.points = std::move(merged);
+        }
+        return true;
+    };
+
+    const auto trackIndex = [](const auto& lane) { return lane.track; };
+    const auto rackOwner = [&](const automation::MacroLane& lane) { return d.trackSlot(TrackId{lane.track}, TrackRole::session); };
+    const auto pluginOwner = [&](const automation::ParameterLane& lane) {
+        const auto found = std::find_if(ranges.begin(), ranges.end(), [&](const auto& track) {
+            return d.tracks[static_cast<std::size_t>(track.first)].plugins.hasDevice(lane.target.instance);
+        });
+        return found == ranges.end() ? -1 : found->first;
+    };
+    return editLanes(after.automationLanes, trackIndex) && editLanes(after.midiFxLanes, trackIndex)
+        && editLanes(after.macroLanes, rackOwner) && editLanes(after.parameterLanes, pluginOwner);
 }
 
 // Either why the edit is refused, or the Song it leaves (none when it changes nothing), and for a paste that brings
@@ -447,11 +478,12 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::removeWarp: done = next.removeWarpMarker(ids[0], static_cast<std::size_t>(e.index)); break;
     case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: case Kind::swapSections: break;   // handled above
     }
-    if (done && e.followAutomation && (e.kind == Kind::move || e.kind == Kind::copy || e.kind == Kind::duplicate)) {
+    if (done && e.followAutomation && (e.kind == Kind::move || e.kind == Kind::copy || e.kind == Kind::duplicate
+                                      || e.kind == Kind::trimStart || e.kind == Kind::trimEnd)) {
         auto delta = e.ticks;
         if (e.kind == Kind::duplicate) delta = last - first;
         if (e.kind == Kind::move) delta = next.find(ids.front())->start - song.find(ids.front())->start;
-        if (!carryMixerAutomation(song, next, ids, delta, e.kind == Kind::move))
+        if (!followClipAutomation(d, next, e, delta))
             return refuse("An automation lane has no room for the additional points.");
     }
     return settle(std::move(next), done);

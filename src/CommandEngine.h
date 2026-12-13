@@ -320,8 +320,8 @@ struct RemoveSongChord { std::uint32_t chord{}; };
 // distance in ticks; trims, fade handles and crossfades act on one clip (a crossfade on a touching left and right pair).
 // GroupSongClips carries its new group's id, so Preview and execute agree.
 struct MoveSongClips { timeline::Ids clips; std::int64_t ticks{}; int lanes{}; bool followAutomation{}; };
-struct TrimSongClipStart { std::uint32_t clip{}; std::int64_t tick{}; };
-struct TrimSongClipEnd { std::uint32_t clip{}; std::int64_t tick{}; };
+struct TrimSongClipStart { std::uint32_t clip{}; std::int64_t tick{}; bool followAutomation{}; };
+struct TrimSongClipEnd { std::uint32_t clip{}; std::int64_t tick{}; bool followAutomation{}; };
 struct SlipSongClips { timeline::Ids clips; std::int64_t ticks{}; };
 struct DeleteSongClips { timeline::Ids clips; };
 struct SetSongClipsMuted { timeline::Ids clips; bool muted{}; };

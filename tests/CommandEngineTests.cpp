@@ -1031,8 +1031,9 @@ static void advancedTrackMappingChecks() {
 }
 
 static void automationFollowScriptChecks() {
-    const std::array<cmd::Command, 3> moves{cmd::MoveSongClips{{9}, 240, 0, true},
-        cmd::CopySongClips{{9}, 240, 0, true}, cmd::DuplicateSongClips{{9}, true}};
+    const std::array<cmd::Command, 5> moves{cmd::MoveSongClips{{9}, 240, 0, true},
+        cmd::CopySongClips{{9}, 240, 0, true}, cmd::DuplicateSongClips{{9}, true},
+        cmd::TrimSongClipStart{9, 240, true}, cmd::TrimSongClipEnd{9, 480, true}};
     for (const auto& move : moves) {
         juce::String error;
         const auto arguments = juce::JSON::parse(juce::JSON::toString(cmd::arguments(move)));

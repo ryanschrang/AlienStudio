@@ -2848,6 +2848,87 @@ static void automationFollowsSongClips() {
         "the split boundary belongs to the right-hand clip");
 }
 
+static void deviceAutomationFollowsSongEdits() {
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    namespace cmd = alien::command;
+    cmd::CommandEngine commands(rig->controller);
+    std::vector<PluginRackState> racks(static_cast<std::size_t>(rig->controller.document().trackCount()));
+    PluginRackState master;
+    juce::PluginDescription plugin;
+    plugin.name = "Automation fixture";
+    plugin.pluginFormatName = "VST3";
+    const auto description = plugin.createXml()->toString();
+    racks[0].effects.emplace_back(description, juce::String{});
+    master.effects.emplace_back(description, juce::String{});
+    automation_edit::LaneRef parameter, masterParameter;
+    parameter.plugin = {racks[0].effects[0].instanceId, "fixture_parameter"};
+    masterParameter.plugin = {master.effects[0].instanceId, "fixture_parameter"};
+    rig->controller.setPluginRacks(racks, master);
+    midifx::ChainSettings chain;
+    require(chain.add(midifx::Device::make(midifx::Kind::pitch)) && commands.execute(cmd::SetTrackMidiFx{0, chain}).ok,
+        "install the track MIDI effect");
+    automation_edit::LaneRef midiFx;
+    midiFx.track = 0;
+    midiFx.fxDevice = chain.devices[0].id;
+    midiFx.fxParam = 0;
+    const auto macro = automation_edit::macroLaneRef(RackStage::track, 0, 0);
+    for (const auto& lane : {parameter, macro, midiFx, masterParameter}) {
+        require(commands.batch({
+            cmd::AddAutomationPoint{lane, 0, 0.1f, automation::Curve::hold},
+            cmd::AddAutomationPoint{lane, bar / 4, 0.25f, automation::Curve::bezier, 0.1f, 0.8f},
+            cmd::AddAutomationPoint{lane, bar / 2, 0.5f, automation::Curve::hold},
+            cmd::AddAutomationPoint{lane, bar, 0.75f, automation::Curve::linear}}, "Seed track automation").changed,
+            "add device points at both edges and inside the clip");
+    }
+    require(commands.execute(cmd::SetAutomationRead{macro, false}).changed, "include a bypassed lane");
+    const auto before = rig->t();
+    const auto pointsAre = [&](const std::vector<automation::Point>& expected) {
+        return rig->t().parameterLanes[0].points == expected && rig->t().macroLanes[0].points == expected
+            && rig->t().midiFxLanes[0].points == expected && rig->t().parameterLanes[1] == before.parameterLanes[1]
+            && !rig->t().macroLanes[0].enabled;
+    };
+    const auto points = before.parameterLanes[0].points;
+    auto shifted = points;
+    shifted.pop_back();
+    for (auto& p : shifted) p.tick += bar / 2;
+    const auto move = cmd::MoveSongClips{{rig->id.a}, bar / 2, 0, true};
+    require(commands.preview(move).changed && commands.execute(move).changed && pointsAre(shifted),
+        "move updates the track plugin, macro and MIDI FX but preserves master automation");
+    require(rig->oneUndoRestores(before), "device automation and its clip move undo together");
+
+    auto duplicates = points;
+    duplicates.pop_back();
+    for (std::size_t i = 0; i < 3; ++i) {
+        auto point = points[i];
+        point.tick += bar;
+        duplicates.push_back(point);
+    }
+    require(commands.execute(cmd::DuplicateSongClips{{rig->id.a}, true}).changed && pointsAre(duplicates),
+        "duplicate copies each lane with the source intact and replaces the point at the destination start");
+    require(rig->oneUndoRestores(before), "duplicated device points undo with the clip");
+
+    const auto trim = cmd::TrimSongClipEnd{rig->id.a, bar / 2};
+    require(commands.execute(trim).changed && pointsAre(points), "trimming with follow off leaves the lanes alone");
+    require(rig->oneUndoRestores(before), "undo the unlinked trim");
+
+    auto* follow = childNamed<juce::TextButton>(rig->view, "Automation follows clips");
+    require(follow != nullptr, "the Song toolbar exposes automation following");
+    clickButton(*follow);
+    const auto bounds = rig->c.regionBounds(rig->id.a);
+    const auto edge = juce::Point<int>{static_cast<int>(bounds.getX()) + 2, static_cast<int>(bounds.getCentreY())};
+    const int quarterWidth = rig->at(bar / 4, 0).x - rig->at(0, 0).x;
+    rig->drag(edge, {edge.translated(quarterWidth, 0)});
+    require(rig->reg(rig->id.a).start == bar / 4 && pointsAre({points[1], points[2], points[3]}),
+        "dragging the left Song edge removes only points before the new start");
+    require(rig->oneUndoRestores(before), "the toolbar-controlled trim undoes the clip and points together");
+    require(commands.execute(cmd::TrimSongClipEnd{rig->id.a, bar / 2, true}).changed
+        && pointsAre({points[0], points[1], points[3]}), "right trim includes the new end and leaves the original end alone");
+    require(rig->oneUndoRestores(before), "the right trim is one undo step");
+    require(commands.execute(cmd::TrimSongClipEnd{rig->id.a, 2 * bar, true}).changed && pointsAre(points),
+        "extending a clip keeps the automation already in place");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
@@ -2876,6 +2957,7 @@ int main() {
     songQuickSampleChecks();
     sendAutomationEditorChecks();
     automationFollowsSongClips();
+    deviceAutomationFollowsSongEdits();
     takeCompChecks();
     takeLaneChecks();
     loopPassLaneChecks();
