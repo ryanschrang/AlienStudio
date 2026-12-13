@@ -31,6 +31,19 @@ inline juce::String metadataText(const juce::String& title, const juce::String& 
         + (artist.isEmpty() ? juce::String{} : "artist=" + escaped(artist) + "\n");
 }
 
+inline bool canLaunchEncoder(const juce::File& file) {
+   #if JUCE_WINDOWS
+    // Reject damaged executables before CreateProcess can show a Windows loader dialog.
+    auto stream = file.createInputStream();
+    if (!stream || stream->readShort() != 0x5a4d || !stream->setPosition(0x3c)) return false;
+    const auto header = stream->readInt();
+    return header >= 64 && header <= stream->getTotalLength() - 4
+        && stream->setPosition(header) && stream->readInt() == 0x4550;
+   #else
+    return file.existsAsFile();
+   #endif
+}
+
 enum class Codec { mp3, aac };
 
 inline int mp3SampleRate(int renderRate) noexcept {
@@ -63,7 +76,7 @@ inline bool encode(const juce::File& ffmpeg, const juce::File& input, const juce
     args.add(output.getFullPathName());
 
     juce::ChildProcess process;
-    if (!process.start(args, 0)) {
+    if (!canLaunchEncoder(ffmpeg) || !process.start(args, 0)) {
         error = "Could not start FFmpeg. Choose a working FFmpeg executable.";
         return false;
     }
