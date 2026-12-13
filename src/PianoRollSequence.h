@@ -437,7 +437,7 @@ public:
         intervalSamples = sampleRate * 60.0 / (bpm * 4.0);
         running = true; step = -1; nextStep = whole;
         untilStep = -(wrapped - whole) * intervalSamples;   // the first sample lands part-way into the sixteenth
-        quantizationPhase = whole % 16;
+        quantizationPhase = whole % std::max(1, barSteps);
         rebuildEvents();
         const double ticks = wrapped * PianoRollPattern::ticksPerStep;
         nextEvent = 0;
@@ -504,7 +504,7 @@ public:
             // effect in the next interval, matching the existing step clock.
             intervalSamples = sampleRate * 60.0 / (bpm * 4.0);
             untilStep += intervalSamples;
-            quantizationPhase = (quantizationPhase + 1) % 16;
+            quantizationPhase = (quantizationPhase + 1) % std::max(1, barSteps);
             if (quantizationPhase == 0) ++quantizationBar;
         }
         const double position = samplePosition();
@@ -762,6 +762,9 @@ private:
     int step{-1}, nextStep{};
     std::uint32_t cycle{};
     int loadedClip{-1}, activeClip{-1}, pendingClip{-1}, pendingQuantizationSteps{launchAtLoopStart}, quantizationPhase{};
+public:
+    int barSteps{16};   // 7.4: sixteenths in one Session bar (a scene's time signature changes it); bar-long launch boundaries count these
+private:
     std::uint32_t quantizationBar{};   // whole bars of the transport since it started (counted at each sixteenth step)
     bool running{}, reconcile{}, pending{}, synchronizedPending{}, pendingLegato{};
 };

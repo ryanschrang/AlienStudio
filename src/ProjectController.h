@@ -1092,6 +1092,11 @@ private:
     // Scene follow actions: the scene launch waiting to start (by scene identity; 0 a stop), the scene being timed
     // from where the engine says it started, and the engine's count of scene starts last seen.
     bool followPending{};
+    // 7.4 part 3: a scene's tempo and time signature, live until the Session stops.
+    bool triggerApplied{};
+    double sessionBeatsPerBar{4.0};
+    void applySceneTrigger(const SceneTrigger& trigger);
+    void restoreSessionTrigger();
     std::uint32_t followPendingId{}, followSceneId{}, followRandom{0x2545F491u};
     double followStart{};
     bool followRequested{};
