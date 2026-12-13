@@ -68,6 +68,9 @@ void ToneEngine::prepare(double rate) {
     plugins->prepare(sampleRate);
     plugins->hardware.midi = {&ToneEngine::hardwareMidiState, &ToneEngine::hardwareMidiNote, this};
     for (auto& buffer : clipBuffers) buffer.setSize(2, alien::PluginRuntime::blockSize);
+    for (auto& buffer : padRouteBuffers) { buffer.setSize(2, alien::PluginRuntime::blockSize); buffer.clear(); }
+    for (auto& buffer : padSendBuffers) { buffer.setSize(2, alien::PluginRuntime::blockSize); buffer.clear(); }
+    padRouteUsed.fill(false); padSendUsed.fill(false);
     if (stemCapture) stemCapture->prepare(*plugins);
     for (std::size_t track = 0; track < boundSlots; ++track)   // only adopted slots have note state
         rolls[track].stop(PatternSend{this, track});
@@ -672,9 +675,28 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 if (voices.silent() && drums.voicesInUse() == 0) voices.skipSilentSample();
                 else {
                     const float voice = voices.nextSample();
-                    const auto drum = drums.nextSample();
+                    auto& extras = drumExtras; extras.clear();
+                    const auto drum = drums.nextSample(&extras);
                     plugins->tracks[track].setSample(0,i,voice + drum[0]);
                     plugins->tracks[track].setSample(1,i,voice + drum[1]);
+                    // Pads with an output of their own play on that track (this one if it is not there); pads with sends feed
+                    // the returns ahead of the fader, silenced by this track's mute and solo.
+                    for (int k = 0; k < extras.routedCount; ++k) {
+                        const auto at = static_cast<std::size_t>(k);
+                        const auto target = static_cast<std::size_t>(extras.routedTrack[at] - 1);
+                        if (target < blockTracks && target != track && !plugins->racks[target].frozen) {
+                            padRouteBuffers[target].addSample(0, i, extras.routedL[at]); padRouteBuffers[target].addSample(1, i, extras.routedR[at]);
+                            padRouteUsed[target] = true;
+                        } else {
+                            plugins->tracks[track].addSample(0, i, extras.routedL[at]); plugins->tracks[track].addSample(1, i, extras.routedR[at]);
+                        }
+                    }
+                    if (extras.anySend && !(blockSettings[track].mute || (anySolo && !blockSettings[track].solo)))
+                        for (std::size_t k = 0; k < padSendBuffers.size(); ++k)
+                            if (returnActive[k] && (extras.sendL[k] != 0.0f || extras.sendR[k] != 0.0f)) {
+                                padSendBuffers[k].addSample(0, i, extras.sendL[k]); padSendBuffers[k].addSample(1, i, extras.sendR[k]);
+                                padSendUsed[k] = true;
+                            }
                 }
             }
             // D23: a track with no clip and no crossfade tail playing has nothing to fade or mix.
@@ -722,6 +744,16 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     plugins->instruments(samples);
     for (std::size_t t = 0; t < blockTracks; ++t)
         for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c,0,clipBuffers[t],c,0,samples);
+    for (std::size_t t = 0; t < blockTracks; ++t)
+        if (padRouteUsed[t]) {
+            for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c, 0, padRouteBuffers[t], c, 0, samples);
+            padRouteBuffers[t].clear(); padRouteUsed[t] = false;
+        }
+    for (std::size_t k = 0; k < padSendBuffers.size(); ++k)
+        if (padSendUsed[k]) {
+            for (int c = 0; c < 2; ++c) plugins->returns[k].addFrom(c, 0, padSendBuffers[k], c, 0, samples);
+            padSendBuffers[k].clear(); padSendUsed[k] = false;
+        }
     addTrackInputs(samples, outputOffset);
     if (modeNow == 2) captureSongTake(samples, outputOffset);
     renderRack(samples, playNow && (modeNow == 3 || modeNow == 1), rackTimelineBlock, modeNow == 3);
