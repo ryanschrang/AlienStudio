@@ -152,13 +152,19 @@ public:
     }
 
     template <class ResolveTrack>
-    std::optional<Action> handle(Midi midi, ResolveTrack resolveTrack) {
+    std::optional<Action> handle(Midi midi, ResolveTrack resolveTrack, bool allowUntouchedFader = false) {
         const auto [status, number, value] = midi;
         if (number > 127 || value > 127) return std::nullopt;
         if (status >= 0xe0 && status <= 0xe0 + masterStrip) {
             const int strip = status - 0xe0;
             const auto& touch = held[strip];
-            if (!touch.gesture || (strip != masterStrip && !touch.track)) return std::nullopt;
+            if (!touch.gesture) {
+                if (!allowUntouchedFader || strip == masterStrip) return std::nullopt;
+                const auto track = trackAt(strip, resolveTrack);
+                if (!track) return std::nullopt;
+                return Action{Action::fader, track, number + value * 128, track | (std::uint64_t{1} << 63)};
+            }
+            if (strip != masterStrip && !touch.track) return std::nullopt;
             return Action{strip == masterStrip ? Action::master : Action::fader, touch.track, number + value * 128, touch.gesture};
         }
         if (status == 0xb0 && number >= panFirst && number < panFirst + stripCount) {
