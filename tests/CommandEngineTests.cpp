@@ -963,7 +963,7 @@ int main() {
     projectSettingsCommandChecks();
     drumPadCommandChecks();
     drumPadSoundChecks();
-    drumPadLayerChecks();
+    drumPadLayerChecks(); drumPadGateChecks();
     songSectionMoveCommandChecks();
     songSectionCopyCommandChecks();
     songSectionSwapCommandChecks();

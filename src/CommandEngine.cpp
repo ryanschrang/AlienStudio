@@ -1326,7 +1326,7 @@ std::optional<drum_pad::Edit> drumPadEdit(const Command& command) {
         s.volume = static_cast<float>(c->volume); s.pan = static_cast<float>(c->pan); s.tune = static_cast<float>(c->tune); s.reverse = c->reverse;
         s.attackMs = static_cast<float>(c->attackMs); s.decayMs = static_cast<float>(c->decayMs); s.sustain = static_cast<float>(c->sustain);
         s.releaseMs = static_cast<float>(c->releaseMs); s.filter = c->filter; s.cutoff = static_cast<float>(c->cutoff); s.choke = c->choke;
-        s.layerOf = c->layerOf; s.velMin = c->velMin; s.velMax = c->velMax;
+        s.layerOf = c->layerOf; s.velMin = c->velMin; s.velMax = c->velMax; s.gate = c->gate;
         return e;
     }
     return std::nullopt;
@@ -1590,7 +1590,7 @@ void routeDrumPadEdits(ProjectController& controller) {
             : e.kind == drum_pad::Kind::load ? Command{LoadDrumSample{e.track, e.pad, e.path, e.clip}}
             : e.kind == drum_pad::Kind::clip ? Command{SliceClipToDrumPads{e.track, e.scene}}
             : e.kind == drum_pad::Kind::sound ? Command{SetDrumPadSound{e.track, e.pad, e.sound.volume, e.sound.pan, e.sound.tune, e.sound.reverse, e.sound.attackMs,
-                                                                       e.sound.decayMs, e.sound.sustain, e.sound.releaseMs, e.sound.filter, e.sound.cutoff, e.sound.choke, e.sound.layerOf, e.sound.velMin, e.sound.velMax}}
+                                                                       e.sound.decayMs, e.sound.sustain, e.sound.releaseMs, e.sound.filter, e.sound.cutoff, e.sound.choke, e.sound.layerOf, e.sound.velMin, e.sound.velMax, e.sound.gate}}
                                              : Command{SliceDrumPad{e.track, e.pad, e.bounds}};
         return CommandEngine(controller).batch({command}, undoLabel).error;
     };

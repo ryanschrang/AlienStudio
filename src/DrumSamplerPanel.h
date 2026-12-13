@@ -82,6 +82,7 @@ public:
         const auto pick = [&](int base, const auto& list, auto& field) { const auto i = id - base; if (i >= 0 && i < static_cast<int>(list.size())) field = static_cast<std::remove_reference_t<decltype(field)>>(list[static_cast<std::size_t>(i)]); };
         if (id == cmdReset) return DrumPadSettings::initial(pad);
         if (id == cmdReverse) s.reverse = !s.reverse;
+        if (id == cmdGate) s.gate = !s.gate;
         if (id >= cmdFilter && id <= cmdFilter + 2) s.filter = id - cmdFilter;
         pick(volumeBase, volumes, s.volume); pick(panBase, pans, s.pan); pick(tuneBase, tunes, s.tune); pick(attackBase, attacks, s.attackMs);
         pick(decayBase, decays, s.decayMs); pick(sustainBase, sustains, s.sustain); pick(releaseBase, releases, s.releaseMs);
@@ -112,6 +113,7 @@ public:
         layer.addSubMenu("Layer of", layerPad); layer.addSubMenu("Plays from velocity", velLow); layer.addSubMenu("Plays up to velocity", velHigh);
         menu.addSubMenu("Level", volume); menu.addSubMenu("Balance", panMenu); menu.addSubMenu("Pitch", tune);
         menu.addItem(cmdReverse, "Reverse", true, s.reverse);
+        menu.addItem(cmdGate, "Gate (plays only while the key is held)", true, s.gate);
         menu.addSubMenu("Attack", attack); menu.addSubMenu("Decay", decay); menu.addSubMenu("Sustain", sustain); menu.addSubMenu("Choke fade-out", release);
         menu.addSubMenu("Filter", filterMenu); menu.addSubMenu("Choke group", choke);
         menu.addSubMenu("Velocity layers / round robin", layer);
@@ -153,7 +155,7 @@ public:
                 padArea.getY() + (i / 4) * padRowHeight, std::max(0, padWidth - 6), std::max(0, padRowHeight - 10));
     }
 private:
-    static constexpr int cmdReverse = 10, cmdReset = 11, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
+    static constexpr int cmdReverse = 10, cmdReset = 11, cmdGate = 12, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
                          sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900, layerBase = 1000, velMinBase = 1100, velMaxBase = 1200;
     static constexpr std::array<int, 8> velLows{1, 16, 32, 48, 64, 80, 96, 112}, velHighs{15, 31, 47, 63, 79, 95, 111, 127};
     static constexpr std::array<float, 8> volumes{0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};

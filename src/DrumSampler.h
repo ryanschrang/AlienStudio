@@ -25,6 +25,8 @@ struct DrumPadSettings {
     // Velocity layers and round robin: a pad with layerOf = k (1 to 16) is a layer of pad k and plays when pad k's key is
     // hit, if the velocity (1 to 127) is within its range. Pads that match one hit take turns, so equal ranges alternate.
     int layerOf{0}, velMin{1}, velMax{127};
+    // Gate: the pad plays only while its key is held. A note-off releases it over the release time (5 ms at least).
+    bool gate{false};
     bool operator==(const DrumPadSettings&) const = default;
     bool valid() const noexcept {
         const auto in = [](float x, float lo, float hi) { return std::isfinite(x) && x >= lo && x <= hi; };
@@ -36,7 +38,7 @@ struct DrumPadSettings {
     bool layered() const noexcept { return layerOf != 0 || velMin != 1 || velMax != 127; }
     bool envelope() const noexcept { return attackMs > 0.0f || sustain < 1.0f; }
     // True when nothing but the choke group differs from the plain sample: such a pad uses the original player.
-    bool plain() const noexcept { return volume == 1.0f && pan == 0.0f && tune == 0.0f && !reverse && !envelope() && filter == filterOff; }
+    bool plain() const noexcept { return volume == 1.0f && pan == 0.0f && tune == 0.0f && !reverse && !envelope() && filter == filterOff && !gate; }
     // The settings a pad starts with: the hat pair of pads 3 and 4 chokes in group 1.
     static DrumPadSettings initial(int pad) noexcept { DrumPadSettings s; if (pad == 2 || pad == 3) s.choke = 1; return s; }
 };
@@ -83,19 +85,19 @@ struct DrumSliceTarget {
 // when a note starts. A note that meets an edit half-way hears a mix of old and new values, each one valid.
 struct DrumPadControls {
     std::atomic<float> volume{1.0f}, pan{0.0f}, tune{0.0f}, attackMs{0.0f}, decayMs{200.0f}, sustain{1.0f}, releaseMs{0.0f}, cutoff{DrumPadSettings::maxCutoff};
-    std::atomic<int> reverse{0}, filter{0}, choke{0}, layerOf{0}, velMin{1}, velMax{127};
+    std::atomic<int> reverse{0}, filter{0}, choke{0}, layerOf{0}, velMin{1}, velMax{127}, gate{0};
     void store(const DrumPadSettings& s) noexcept {
         volume.store(s.volume); pan.store(s.pan); tune.store(s.tune); attackMs.store(s.attackMs); decayMs.store(s.decayMs);
         sustain.store(s.sustain); releaseMs.store(s.releaseMs); cutoff.store(s.cutoff);
         reverse.store(s.reverse ? 1 : 0); filter.store(s.filter); choke.store(s.choke);
-        layerOf.store(s.layerOf); velMin.store(s.velMin); velMax.store(s.velMax);
+        layerOf.store(s.layerOf); velMin.store(s.velMin); velMax.store(s.velMax); gate.store(s.gate ? 1 : 0);
     }
     DrumPadSettings load() const noexcept {
         DrumPadSettings s;
         s.volume = volume.load(); s.pan = pan.load(); s.tune = tune.load(); s.attackMs = attackMs.load(); s.decayMs = decayMs.load();
         s.sustain = sustain.load(); s.releaseMs = releaseMs.load(); s.cutoff = cutoff.load();
         s.reverse = reverse.load() != 0; s.filter = filter.load(); s.choke = choke.load();
-        s.layerOf = layerOf.load(); s.velMin = velMin.load(); s.velMax = velMax.load();
+        s.layerOf = layerOf.load(); s.velMin = velMin.load(); s.velMax = velMax.load(); s.gate = gate.load() != 0;
         return s;
     }
 };
@@ -137,7 +139,7 @@ public:
         }
         chosen->stop();
         span = std::max(span, static_cast<std::size_t>(chosen - voices.data()) + 1);
-        chosen->pad = pad; chosen->source = source; chosen->age = ++age; chosen->choke = settings.choke;
+        chosen->pad = pad; chosen->key = key; chosen->source = source; chosen->age = ++age; chosen->choke = settings.choke; chosen->gated = settings.gate;
         chosen->velocity = std::clamp(velocity, 0.0f, 1.0f);
         if (settings.plain() || sample->frames == 0 || sample->streamed() || sample->sampleRate <= 0.0) {
             chosen->player.queue(sample, 1); chosen->player.launchPendingNow(sampleRate);
@@ -160,6 +162,13 @@ public:
         const int chosen = matches[turn % count];
         ++turn;
         return chosen;
+    }
+    // A note-off ends the voices of a gate pad that were started by this key from this source. Other pads ignore it (a one-shot
+    // drum plays out), and a gate pad whose sound the player reads whole has no release, so it stops at once.
+    void noteOff(int note, int source = 0) noexcept {
+        const int key = note - drumBaseNote;
+        if (key < 0 || key >= drumPadCount) return;
+        for (auto& voice : voices) if (voice.gated && voice.key == key && voice.source == source && voice.playing()) voice.choked(sampleRate);
     }
     std::array<float, 2> nextSample() noexcept {
         std::array<float, 2> result{};
@@ -189,7 +198,8 @@ public:
 private:
     struct Voice {
         SessionAudioPlayer player;
-        int pad{-1}, source{}, choke{};
+        int pad{-1}, key{-1}, source{}, choke{};
+        bool gated{};
         std::uint64_t age{};
         float velocity{};
         // A pad with its own sound is read here instead of by `player`: position in source frames, a rate that holds
@@ -202,7 +212,7 @@ private:
         int filterKind{};
         float filterCoefficient{1.0f}, filterL{}, filterR{};
         bool playing() const noexcept { return shaped || player.isPlaying(); }
-        void stop() noexcept { player.stop(); shaped = false; releasing = false; }
+        void stop() noexcept { player.stop(); shaped = false; releasing = false; gated = false; }
         void choked(double outputRate) noexcept {
             if (!shaped || releaseCoefficient <= 0.0f) { stop(); return; }
             releasing = true; (void) outputRate;
@@ -218,7 +228,8 @@ private:
             attackStep = attack >= 1.0 ? static_cast<float>(1.0 / attack) : 1.0f;
             decayStep = decay >= 1.0 ? static_cast<float>((1.0 - s.sustain) / decay) : 1.0f;
             level = attack >= 1.0 ? 0.0f : 1.0f; stage = attack >= 1.0 ? 0 : 1;
-            releaseCoefficient = s.releaseMs > 0.0f ? static_cast<float>(std::exp(-1.0 / std::max(1.0, samplesFor(s.releaseMs) / 6.9))) : 0.0f;
+            const float releaseMs = s.gate ? std::max(s.releaseMs, 5.0f) : s.releaseMs;   // a gate pad always fades, so a note-off never clicks
+            releaseCoefficient = releaseMs > 0.0f ? static_cast<float>(std::exp(-1.0 / std::max(1.0, samplesFor(releaseMs) / 6.9))) : 0.0f;
             filterKind = s.filter; filterL = filterR = 0.0f;
             filterCoefficient = static_cast<float>(std::min(1.0, 1.0 - std::exp(-6.283185307179586 * static_cast<double>(s.cutoff) / outputRate)));
         }
