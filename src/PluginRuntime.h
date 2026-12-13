@@ -3,6 +3,7 @@
 #include "EffectSlotMix.h"
 #include "InternalInput.h"
 #include "HardwareIO.h"
+#include "InstrumentAuxInput.h"
 #include "ParameterAutomation.h"
 #include "PluginFault.h"
 #include "PluginState.h"
@@ -10,6 +11,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <span>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -248,6 +251,36 @@ public:
         samples = std::clamp(samples, 0, maxDelay);
         return samples == 0 ? 0 : std::min(maxDelay, (samples + alignmentGranule - 1) / alignmentGranule * alignmentGranule);
     }
+    // Control thread, with the callback detached. The buffers are allocated only
+    // for active destinations, and their bus offsets are computed once.
+    bool configureInstrumentOutputs(std::span<const InstrumentAuxRoute> routes) {
+        std::size_t installed = 0;
+        auxSource.fill({});
+        auxDestinations.fill(0);
+        for (const auto& route : routes) {
+            if (route.source < 0 || route.source >= maxSessionTracks || route.destination < 0
+                || route.destination >= maxSessionTracks || route.source == route.destination || route.bus < 1)
+                continue;
+            const auto& slot = racks[static_cast<std::size_t>(route.source)].instrument;
+            if (!slot.processor || slot.faulted.get() || route.bus >= slot.processor->getBusCount(false)) continue;
+            const auto* bus = slot.processor->getBus(false, route.bus);
+            const int channels = bus != nullptr ? bus->getNumberOfChannels() : 0;
+            if (channels < 1 || channels > 2) continue;
+            const int first = slot.processor->getChannelIndexInProcessBlockBuffer(false, route.bus, 0);
+            if (first < 2 || first + channels > maxPluginChannels) continue;
+            const auto dest = static_cast<std::size_t>(route.destination);
+            if (auxSource[dest].track >= 0 || slotLatency(slot) + effectsLatency(racks[dest]) > maxDelay) continue;
+            ++installed;
+            auxSource[dest] = {route.source, first, first + channels - 1};
+            auxDestinations[static_cast<std::size_t>(route.source)] |= std::uint64_t{1} << dest;
+            auxiliary[dest].setSize(2, blockSize);
+        }
+        for (std::size_t t = 0; t < auxSource.size(); ++t)
+            if (auxSource[t].track < 0) auxiliary[t].setSize(0, 0);
+        reserveAlignment(true);
+        return installed == routes.size();
+    }
+
     // The latency each stage must hold for the plugins as they report themselves now, on every track
     // slot (not only those in use, so a track coming into use never needs more).
     std::array<int, alignmentStageCount> alignmentNeeded() const noexcept {
@@ -255,7 +288,7 @@ public:
         for (int r = 0; r < rackCount; ++r) parallel = std::max(parallel, chainsLatency(racks[static_cast<std::size_t>(r)]));
         for (int t = 0; t < maxSessionTracks; ++t) {
             const auto& rack = racks[static_cast<std::size_t>(t)];
-            track = std::max(track, rackLatency(rack));
+            track = std::max(track, trackLatency(static_cast<std::size_t>(t)));
             if (rack.layerCount > 0 && !rack.frozen) layered = std::max(layered, instrumentLatency(rack));
         }
         return {track, rackChannelLatency(), busLatency(), returnLatency(), layered, parallel};
@@ -373,6 +406,8 @@ public:
         // so its key is cleared here rather than left over from when it did.
         for (auto& key : returnKeys) for (auto& channel : key) channel.fill(0.0f);
         sampleOffset = 0; currentSamples = samples; eventCounts.fill(0);
+        for (auto& buffer : auxiliary)
+            if (buffer.getNumChannels() != 0) buffer.clear(0, std::min(samples, blockSize));
         playHead.info.setBpm(bpm);
         const auto timelineSamples = static_cast<juce::int64>(std::llround(seconds >= 0.0 ? seconds * rate : ppq * rate * 60.0 / bpm));
         playHead.info.setTimeInSamples(timelineSamples);
@@ -623,7 +658,10 @@ public:
     void alignToRackChannels(int samples) noexcept {
         samples = std::min(samples, blockSize);
         channelStage = rackChannelLatency();
-        for (std::size_t t = 0; t < inUse; ++t) align(sourceDelays[t],tracks[t], samples, channelStage);
+        for (std::size_t t = 0; t < inUse; ++t) {
+            auto& source = auxSource[t].track >= 0 && !racks[t].frozen ? auxiliary[t] : tracks[t];
+            align(sourceDelays[t], source, samples, channelStage);
+        }
         align(sourceDelays[maxSessionTracks],live, samples, channelStage);
     }
     // After the rack channels have been played this block.
@@ -699,18 +737,33 @@ public:
             }
         }
     }
+    int trackLatency(std::size_t track) const noexcept {
+        const auto& rack = racks[track];
+        if (rack.frozen) return 0;
+        const int source = auxSource[track].track;
+        if (source < 0) return rackLatency(rack);
+        const auto& sender = racks[static_cast<std::size_t>(source)];
+        const int latency = sender.frozen ? 0 : slotLatency(sender.instrument);
+        return std::clamp(latency + effectsLatency(rack), 0, maxDelay);
+    }
     void effectsAndAlign(int samples) {
         // What each track plays before its own FX: the key any sidechain hears this block.
         samples = std::min(samples, blockSize);
-        for (std::size_t t = 0; t < inUse; ++t)
-            for (int c = 0; c < 2; ++c) std::memcpy(keys[t][static_cast<std::size_t>(c)].data(), tracks[t].getReadPointer(c), sizeof(float) * static_cast<std::size_t>(samples));
+        for (std::size_t t = 0; t < inUse; ++t) {
+            for (int c = 0; c < 2; ++c) {
+                if (auxSource[t].track >= 0 && !racks[t].frozen)
+                    tracks[t].copyFrom(c, 0, auxiliary[t], c, 0, samples);
+                std::memcpy(keys[t][static_cast<std::size_t>(c)].data(), tracks[t].getReadPointer(c),
+                            sizeof(float) * static_cast<std::size_t>(samples));
+            }
+        }
         int maximum = 0;
         for (std::size_t t = 0; t < inUse; ++t) {
             auto& rack = racks[t];
             runEffects(rack, static_cast<int>(t), tracks[t], samples);
-            maximum = std::max(maximum,rackLatency(rack));
+            maximum = std::max(maximum, trackLatency(t));
         }
-        for (std::size_t t = 0; t < inUse; ++t) align(delays[t],tracks[t],samples,maximum-rackLatency(racks[t]));
+        for (std::size_t t = 0; t < inUse; ++t) align(delays[t],tracks[t],samples,maximum-trackLatency(t));
         align(delays[maxSessionTracks],live,samples,maximum);
     }
     // ---- Group buses, which can feed each other (ROADMAP 7.2) ------------------------------------------
@@ -839,7 +892,7 @@ public:
     }
     int latencySamples() const noexcept {
         int maximum = 0;
-        for (int t = 0; t < maxSessionTracks; ++t) maximum = std::max(maximum,rackLatency(racks[t]));
+        for (int t = 0; t < maxSessionTracks; ++t) maximum = std::max(maximum, trackLatency(static_cast<std::size_t>(t)));
         return rackChannelLatency() + maximum + busLatency() + returnLatency() + rackLatency(racks[masterIndex]);
     }
     // Whether any loaded, working plugin is from outside Alien Studio (not a stock effect). Stock effects declare
@@ -1049,8 +1102,23 @@ private:
         fault::Fault fault;
         const bool completed=fault::guarded([&]{ slot.processor->processBlock(view,messages); },fault);
         if (completed && outputs==1) std::memcpy(pointers[1],pointers[0],sizeof(float)*static_cast<std::size_t>(samples));
-        const bool producedGarbage=completed && !(alien::allFinite(pointers[0],samples) && alien::allFinite(pointers[1],samples));
+        const auto aux = index == -1 && rack >= 0 && rack < maxSessionTracks
+            ? auxDestinations[static_cast<std::size_t>(rack)] : 0;
+        bool finite = completed && alien::allFinite(pointers[0], samples) && alien::allFinite(pointers[1], samples);
+        for (auto mask = aux; finite && mask != 0; mask &= mask - 1) {
+            const auto& from = auxSource[static_cast<std::size_t>(std::countr_zero(mask))];
+            if (from.right < outputs)
+                finite = alien::allFinite(pointers[from.left], samples) && alien::allFinite(pointers[from.right], samples);
+        }
+        const bool producedGarbage = completed && !finite;
         if (completed && !producedGarbage) {
+            for (auto mask = aux; mask != 0; mask &= mask - 1) {
+                const auto dest = static_cast<std::size_t>(std::countr_zero(mask));
+                const auto& from = auxSource[dest];
+                if (dest >= inUse || from.right >= outputs) continue;
+                auxiliary[dest].copyFrom(0, 0, pointers[from.left], samples);
+                auxiliary[dest].copyFrom(1, 0, pointers[from.right], samples);
+            }
             if (effect && !slot.mix.process(pointers[0], pointers[1], dry[0].data(), dry[1].data(), samples,
                                            slot.processor->getLatencySamples(), slot.wet.get()) && !shortBlock) {
                 shortBlock = true;
@@ -1087,6 +1155,11 @@ private:
         }
         return keys[i];
     }
+    struct AuxSource { int track{-1}, left{}, right{}; };
+    static_assert(maxSessionTracks <= 64);
+    std::array<AuxSource, maxSessionTracks> auxSource{};
+    std::array<std::uint64_t, maxSessionTracks> auxDestinations{};
+    std::array<juce::AudioBuffer<float>, maxSessionTracks> auxiliary;
     std::array<std::array<float,blockSize>,2> dry{};
     std::array<Key,maxSessionTracks> keys{};       // each track before its FX, this block
     std::array<Key,maxSessionTracks> postKeys{};   // each track after its fader and pan

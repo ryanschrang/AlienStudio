@@ -104,6 +104,12 @@ inline int freeCell(const ProjectDocument& doc, int track) {
 }
 
 inline juce::String freezeRefusal(const ProjectDocument& doc, int track) {
+    if (track >= 0 && track < doc.trackCount()) {
+        const auto id = doc.trackId(TrackRole::session, track);
+        if (doc.tracks[static_cast<std::size_t>(track)].settings.auxInput.source
+            || std::any_of(doc.tracks.begin(), doc.tracks.end(), [id](const auto& target) { return target.settings.auxInput.source == id; }))
+            return "Disconnect the instrument auxiliary outputs before freezing this track.";
+    }
     for (int s = 0; s < doc.sceneCount(); ++s)
         if (doc.isValidCell(track, s) && doc.clip(track, s).rackClip != 0)
             return "Clear rack launch assignments before freezing this Session track. Rack channels keep their own routing.";
