@@ -736,6 +736,8 @@ private:
                 case Menu::save:controller.save();break;
                 case Menu::saveAs:controller.chooseSavePath(false);break;
                 case Menu::savePortable:controller.chooseSavePath(true);break;
+                case Menu::publishSnapshot:chooseSharedSnapshot(true);break;
+                case Menu::openSharedSnapshot:chooseSharedSnapshot(false);break;
                 case Menu::keepVersionHistory: {
                     const bool keep=!alien::ProjectController::keepsVersionHistory();
                     if(!alien::ProjectController::setKeepVersionHistory(keep))
@@ -1665,6 +1667,31 @@ private:
     void newProject() { confirmDiscardChanges("start a new session", [this] { controller.newProjectFromDefault(); }); }
     void newEmptyProject() { confirmDiscardChanges("start an empty session", [this] { controller.newProject(); }); }
     void openProject() { confirmDiscardChanges("open another session", [this] { controller.chooseProjectToOpen(); }); }
+    void chooseSharedSnapshot(bool publish) {
+        if (projectBusy || activeCapture || !controller.canEditMidiClips()) return;
+        auto safe = juce::Component::SafePointer<MainComponent>(this);
+        const auto scope = controller.document().identityScope;
+        sharedSnapshotChooser = std::make_unique<juce::FileChooser>(
+            publish ? "Choose a shared or cloud-synced folder" : "Choose Session.alienstudio inside a shared snapshot",
+            lastSharedFolder, publish ? juce::String{} : juce::String("Session.alienstudio"));
+        sharedSnapshotChooser->launchAsync(juce::FileBrowserComponent::openMode
+            | (publish ? juce::FileBrowserComponent::canSelectDirectories : juce::FileBrowserComponent::canSelectFiles),
+            [safe, publish, scope](const juce::FileChooser& chooser) {
+                if (!safe || safe->projectBusy || safe->activeCapture || !safe->controller.canEditMidiClips()
+                    || safe->controller.document().identityScope != scope || chooser.getResult() == juce::File{}) return;
+                const auto file = chooser.getResult();
+                if (publish) {
+                    safe->lastSharedFolder = file;
+                    safe->controller.publishSharedSnapshot(file);
+                } else {
+                    safe->confirmDiscardChanges("open a shared snapshot", [safe, file, scope] {
+                        if (!safe || safe->projectBusy || safe->activeCapture || safe->controller.document().identityScope != scope) return;
+                        safe->controller.openSharedSnapshot(file);
+                    });
+                }
+            });
+    }
+
     void openRecentProject(int index) {
         if (projectBusy || controller.isBusy() || controller.isRecording()) return;
         const auto recent = alien::ProjectController::recentProjects();
@@ -3854,6 +3881,8 @@ private:
     std::shared_ptr<alien::DiskRecording> activeCapture;
     int takeTrack{}, takeScene{};
     std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
+    std::unique_ptr<juce::FileChooser> sharedSnapshotChooser;
+    juce::File lastSharedFolder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
     juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow;
     alien::prefs::Appearance appearance;

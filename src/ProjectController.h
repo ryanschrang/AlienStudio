@@ -227,6 +227,8 @@ public:
     static bool keepProjectVersion(const juce::File& project, const SessionProjectData& data, juce::String& error);
     // Open a kept version of the open project in its place, unsaved: saving writes it over the project.
     void openVersion(const juce::File& version);
+    void publishSharedSnapshot(const juce::File& folder);
+    void openSharedSnapshot(const juce::File& file);
 
     static void deleteRecoveryFiles();
 
@@ -931,9 +933,10 @@ private:
     static bool validStep(int step) noexcept { return step >= 0 && step < 16; }
 
     // Worker thread.
-    static LoadResult loadProjectFile(const juce::File& file);
+    static LoadResult loadProjectFile(const juce::File& file, bool shared);
 
-    void finishLoad(const juce::File& file, const LoadResult& result, bool recovered);
+    void beginProjectOpen(const juce::File& file, bool recovered, bool shared);
+    void finishLoad(const juce::File& file, const LoadResult& result, bool recovered, bool shared);
 
     // Apply an undo/redo state and bring the engine in line with it.
     void restore(const ProjectDocument& state, const DocumentHistory::Step& step);

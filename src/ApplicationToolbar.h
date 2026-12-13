@@ -24,7 +24,7 @@ public:
         separateAudioStems,
         newEmptyProject, saveTemplate, saveDefaultTemplate, clearDefaultTemplate, clearRecentProjects,
         commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
-        scriptConsole,
+        scriptConsole, publishSnapshot, openSharedSnapshot,
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
         viewBase = 2000, viewCount = 9,
@@ -88,7 +88,7 @@ public:
             case newProject:case openProject:case save:case saveAs:case savePortable:
             case newEmptyProject:case saveTemplate:case saveDefaultTemplate:case clearDefaultTemplate:case clearRecentProjects:
             case saveWindowLayout:case resetWindowLayout:return idle;
-            case separateAudioStems:case scriptConsole:return idle;
+            case separateAudioStems:case scriptConsole:case publishSnapshot:case openSharedSnapshot:return idle;
             case exportSong:return idle&&s.hasSong;
             case exportLoop:return idle&&s.hasSong&&s.hasLoop;
             case exportMidi:return idle&&s.hasSong;
@@ -171,6 +171,9 @@ public:
                 }
                 menu.addSeparator();item(save,"Save",keymap.shortcutFor(keys::Action::save));item(saveAs,"Save as...",keymap.shortcutFor(keys::Action::saveAs));
                 item(savePortable,"Save portable copy...");menu.addSeparator();
+                item(publishSnapshot,"Publish shared snapshot...");
+                item(openSharedSnapshot,"Open shared snapshot...");
+                menu.addSeparator();
                 {
                     const auto versions=queryVersions?queryVersions():Versions{};
                     item(keepVersionHistory,"Keep version history",{},versions.keep);
