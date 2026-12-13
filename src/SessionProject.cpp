@@ -54,6 +54,7 @@ void SessionProjectData::resize(int tracks, int scenes) {
     for (int t = 0; t < tracks; ++t) trackColours.push_back(t);
     sceneNames.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), juce::String{});
     sceneFollows.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), SceneFollow{});
+    sceneTriggers.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), SceneTrigger{});
 }
 
 std::vector<TrackBinding> SessionProjectData::trackOwners() const {
@@ -81,7 +82,9 @@ bool SessionProjectData::valid() const noexcept {
     if (tracks < 1 || tracks > maxSessionTracks || scenes < 1 || scenes > maxSessionScenes
         || static_cast<int>(trackNames.size()) != tracks || static_cast<int>(trackColours.size()) != tracks
         || static_cast<int>(sceneNames.size()) != scenes || static_cast<int>(sceneFollows.size()) != scenes
-        || std::any_of(sceneFollows.begin(), sceneFollows.end(), [](const SceneFollow& f) { return !f.valid(); }))
+        || std::any_of(sceneFollows.begin(), sceneFollows.end(), [](const SceneFollow& f) { return !f.valid(); })
+        || static_cast<int>(sceneTriggers.size()) != scenes
+        || std::any_of(sceneTriggers.begin(), sceneTriggers.end(), [](const SceneTrigger& t) { return !t.valid(); }))
         return false;
     if (!timeline.valid(tracks, scenes, channelRack.patternCount) || drumPaths.size() != trackSettings.size() || drumSlices.size() != trackSettings.size() || drumPads.size() != trackSettings.size()) return false;
     for (const auto& bank : drumPads) if (!drumBankValid(bank)) return false;
@@ -655,6 +658,18 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             follows.add(entry);
         }
         rootObject->setProperty("sceneFollows", juce::var(follows));
+    }
+    // Scene tempo and time-signature triggers (format 95), written only when a scene has one.
+    if (std::any_of(project.sceneTriggers.begin(), project.sceneTriggers.end(), [](const SceneTrigger& t) { return !t.isDefault(); })) {
+        juce::Array<juce::var> triggers;
+        for (const auto& t : project.sceneTriggers) {
+            auto entry = juce::var(new juce::DynamicObject());
+            entry.getDynamicObject()->setProperty("tempo", t.tempo);
+            entry.getDynamicObject()->setProperty("numerator", t.numerator);
+            entry.getDynamicObject()->setProperty("denominator", t.denominator);
+            triggers.add(entry);
+        }
+        rootObject->setProperty("sceneTriggers", juce::var(triggers));
     }
     juce::Array<juce::var> kits;
     for (const auto& kit : project.drumPaths) {
@@ -1661,6 +1676,20 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             SceneFollow f{*action, static_cast<int>(bars)};
             if (!f.valid()) { error = "Scene follow actions are invalid."; return false; }
             parsed.sceneFollows[static_cast<std::size_t>(i)] = f;
+        }
+    }
+    if (rootObject->hasProperty("sceneTriggers")) {   // format 95
+        const auto* triggers = rootObject->getProperty("sceneTriggers").getArray();
+        if (formatVersion < 95 || triggers == nullptr || triggers->size() != sceneCount) { error = "Scene tempo triggers are invalid."; return false; }
+        for (int i = 0; i < sceneCount; ++i) {
+            const auto* entry = (*triggers)[i].getDynamicObject();
+            const auto tempo = entry != nullptr ? entry->getProperty("tempo") : juce::var{};
+            const auto numerator = entry != nullptr ? entry->getProperty("numerator") : juce::var{};
+            const auto denominator = entry != nullptr ? entry->getProperty("denominator") : juce::var{};
+            if (!tempo.isInt() || !numerator.isInt() || !denominator.isInt()) { error = "Scene tempo triggers are invalid."; return false; }
+            SceneTrigger t{static_cast<int>(tempo), static_cast<int>(numerator), static_cast<int>(denominator)};
+            if (!t.valid()) { error = "Scene tempo triggers are invalid."; return false; }
+            parsed.sceneTriggers[static_cast<std::size_t>(i)] = t;
         }
     }
     for (int i = 0; i < 16; ++i) {

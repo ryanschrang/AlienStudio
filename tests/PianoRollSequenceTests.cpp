@@ -158,6 +158,22 @@ static void clipLaunchQuantizationTests() {
         Recorder record;
         require(run(c.steps, false, 250, 6000, record) == c.sample, "a clip waits for its own launch quantization");
     }
+    // 7.4 part 3: with a 12-step bar (3/4) a one-bar launch waits for step 12, and two bars for step 24.
+    for (const Case c : {Case{16, 1200}, Case{32, 2400}}) {
+        Recorder record;
+        PianoRollScheduler scheduler;
+        scheduler.barSteps = 12;
+        require(scheduler.queuePattern(a, 0), "the first clip queues");
+        scheduler.beginBlock(true, 800, 120, record);
+        for (record.sample = 0; record.sample < 250; ++record.sample) scheduler.nextSample(record);
+        require(scheduler.queuePattern(b, 1, false, c.steps, false), "the second clip queues");
+        int active = -1;
+        for (; record.sample < 6000; ++record.sample) {
+            scheduler.nextSample(record);
+            if (active < 0 && scheduler.activeClipIndex() == 1) active = record.sample;
+        }
+        require(active == c.sample, "a bar launch waits for the bar of the scene's time signature");
+    }
     const auto played = [](const Recorder& record, int pitch, int sample) {
         for (std::size_t i = 0; i < record.count; ++i)
             if (record.events[i].on && record.events[i].pitch == pitch && record.events[i].sample == sample) return true;

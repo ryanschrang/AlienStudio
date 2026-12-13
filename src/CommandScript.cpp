@@ -464,6 +464,7 @@ juce::var arguments(const Command& command) {
         if (edit->kind == scene_edit::Kind::move) object->setProperty("to", edit->to);
         if (edit->kind == scene_edit::Kind::rename) object->setProperty("name", edit->name);
         if (edit->kind == scene_edit::Kind::follow) { object->setProperty("action", followActionName(edit->follow.action)); object->setProperty("bars", edit->follow.bars); }
+        if (edit->kind == scene_edit::Kind::trigger) { object->setProperty("tempo", edit->trigger.tempo); object->setProperty("numerator", edit->trigger.numerator); object->setProperty("denominator", edit->trigger.denominator); }
         return result;
     }
     if(const auto edit=midiEdit(command)) {
@@ -594,6 +595,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[214] = juce::StringArray{"vca", "gain", "muted"};
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
     allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
+    allowed[217] = juce::StringArray{"scene", "tempo", "numerator", "denominator"};
     allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
@@ -1049,6 +1051,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 217: command = SetSceneTrigger{integer("scene"), integer("tempo"), integer("numerator"), integer("denominator")}; break;
         case 216: {
             const int t = integer("track"), s = integer("scene"); const auto name = text("mode");
             const auto mode = launchModeNamed(name.toStdString());

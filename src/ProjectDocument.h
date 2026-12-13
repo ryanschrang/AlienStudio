@@ -1,5 +1,6 @@
 #pragma once
 #include "SceneFollow.h"
+#include "SceneTrigger.h"
 #include "ClipLibrary.h"
 #include "PianoRollSequence.h"
 #include "RackLibrary.h"
@@ -137,6 +138,7 @@ struct SessionScene {
     juce::String name;
     std::uint32_t id = newObjectId();
     SceneFollow follow;   // T2-05: what plays after this scene (format 47)
+    SceneTrigger trigger; // 7.4: the tempo and time signature this scene starts at (format 95)
 };
 
 struct StepSequence {
@@ -615,7 +617,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             || a.tracks[t].plugins != b.tracks[t].plugins || a.tracks[t].drumAssets != b.tracks[t].drumAssets || a.tracks[t].drumSlices != b.tracks[t].drumSlices || a.tracks[t].drumPaths != b.tracks[t].drumPaths || a.tracks[t].drumPads != b.tracks[t].drumPads || a.tracks[t].colour != b.tracks[t].colour || !sameSettings(a.tracks[t].settings, b.tracks[t].settings))
             return false;
     for (std::size_t s = 0; s < a.scenes.size(); ++s)
-        if (a.scenes[s].id != b.scenes[s].id || a.scenes[s].name != b.scenes[s].name || a.scenes[s].follow != b.scenes[s].follow) return false;
+        if (a.scenes[s].id != b.scenes[s].id || a.scenes[s].name != b.scenes[s].name || a.scenes[s].follow != b.scenes[s].follow || a.scenes[s].trigger != b.scenes[s].trigger) return false;
     for (int s = 0; s < a.sceneCount(); ++s)
         for (int t = 0; t < a.trackCount(); ++t) {
             const auto x = a.clip(t, s);
@@ -686,6 +688,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     for (int s = 0; s < doc.sceneCount(); ++s) {
         data.sceneNames[static_cast<std::size_t>(s)] = doc.scenes[static_cast<std::size_t>(s)].name;
         data.sceneFollows[static_cast<std::size_t>(s)] = doc.scenes[static_cast<std::size_t>(s)].follow;
+        data.sceneTriggers[static_cast<std::size_t>(s)] = doc.scenes[static_cast<std::size_t>(s)].trigger;
     }
     data.stepPattern = doc.steps.on;
     data.stepPitches = doc.steps.pitch;
@@ -764,6 +767,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
         if (data.sceneNames[static_cast<std::size_t>(s)].isNotEmpty())
             doc.scenes[static_cast<std::size_t>(s)].name = data.sceneNames[static_cast<std::size_t>(s)];
         doc.scenes[static_cast<std::size_t>(s)].follow = data.sceneFollows[static_cast<std::size_t>(s)];
+        doc.scenes[static_cast<std::size_t>(s)].trigger = data.sceneTriggers[static_cast<std::size_t>(s)];
     }
     doc.steps.on = data.stepPattern;
     doc.steps.pitch = data.stepPitches;
