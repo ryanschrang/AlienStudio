@@ -774,6 +774,7 @@ private:
     alien::NoteRepeat noteRepeat;
     alien::Arpeggiator arpeggiator;   // INTEL-01
     double repeatBlockBeat{}, repeatFreeBeat{};
+    std::array<bool, sessionTracks> audioLegatoPending{};   // 7.4: the queued Session audio clip carries on in phase
     std::array<bool, sessionTracks> audioLoopPending{};   // T2-05: the queued Session audio clip loops
     std::array<int, sessionTracks> recordedLoopScene{};   // T2-05: the scene of a just-recorded loop playing on the track, or -1
     alien::SessionLoopCapture* loopTake{};               // T2-05: the audio loop being recorded (audio thread)

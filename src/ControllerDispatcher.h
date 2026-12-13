@@ -21,6 +21,7 @@ namespace alien {
 class ControllerDispatcher {
 public:
     std::function<void(int scene)> launchScene;
+    std::function<void(int track, int scene)> releaseClip;   // the pad of one Session clip let go (gate and repeat modes)
     std::function<void(int track, int scene)> launchClip;   // one Session clip, by its track's row and its scene
     std::function<void()> stopAll;
     std::function<bool()> isPlaying;
@@ -90,6 +91,12 @@ public:
             auto& held = down[static_cast<std::size_t>(event.code)];
             const bool now = controller_map::pressed(event.value);
             if (now && !held) fired += apply(*mapping, event.value, controller);
+            if (!now && held && mapping->target.kind == controller_map::Kind::clip && releaseClip) {
+                const auto& d = controller.document();
+                const int row = d.trackSlot(TrackId{mapping->target.track}, TrackRole::session);
+                if (row >= 0 && row < d.trackCount() && mapping->target.slot >= 0 && mapping->target.slot < d.sceneCount())
+                    releaseClip(row, mapping->target.slot);
+            }
             held = now;
         }
         for (std::size_t i = 0; i < latestCount; ++i)

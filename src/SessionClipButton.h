@@ -27,6 +27,13 @@ public:
     };
 
     std::function<void()> onRightClick;
+    // 7.4: the left button went down and came up on the slot. A gate or repeat clip acts on these, not on the click.
+    std::function<void()> onPress, onRelease;
+
+    void mouseDown(const juce::MouseEvent& event) override {
+        juce::TextButton::mouseDown(event);
+        if (!event.mods.isPopupMenu() && onPress) onPress();
+    }
 
     void setVisual(const Visual& v) {
         const bool blinking = v.queued;
@@ -41,6 +48,7 @@ public:
             return;
         }
         juce::TextButton::mouseUp(event);
+        if (onRelease) onRelease();
     }
 
     // Where the launch triangle sits: a small dark button at the left end of the tile, as in Ableton's clip slots.

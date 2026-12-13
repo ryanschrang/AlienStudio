@@ -872,6 +872,7 @@ private:
         };
         controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
         controllerDispatcher.launchClip = [this](int track, int scene) { sessionView.handleControllerClip(track, scene); };
+        controllerDispatcher.releaseClip = [this](int track, int scene) { sessionView.handleControllerClipRelease(track, scene); };
         controllerDispatcher.stopAll = [this] { sessionView.handleControllerAction(-1); };
         controllerDispatcher.isPlaying = [this] { return engine.playing.load(); };
         controllerDispatcher.togglePlay = [this] { togglePlay(); };
@@ -1889,7 +1890,7 @@ private:
             alien::MidiInputPipe::SystemEvent discarded{};
             for (int i = 0; i < 128 && engine.midi.popSystem(discarded); ++i) {}
         }
-        if (!projectBusy) { controller.runFollowActions(); controller.runClipFollowActions(); }   // T2-05: scene and clip follow actions
+        if (!projectBusy) { controller.runFollowActions(); controller.runClipFollowActions(); controller.runRepeatingClips(); }   // T2-05: scene and clip follow actions
         // T2-05: Record to Song notes what each track plays; a stop after playing ends the recording.
         if (controller.performanceRecording()) {
             if (controller.performanceHeard() && engine.sessionBeat.load() < 0.0) sessionView.finishRecordingToSong();

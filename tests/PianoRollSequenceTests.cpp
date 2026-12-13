@@ -132,6 +132,53 @@ static void quantizedClipLaunchTests() {
     require(scheduler.activeClipIndex() == -1, "transport stop clears the playing clip indicator");
 }
 
+// 7.4: a queued clip waits for its own launch quantization, and a legato launch carries on in the playing clip's phase.
+// At 800 Hz and 120 BPM one sixteenth is 100 samples, so the tick with index n lands on sample 100 n.
+static void clipLaunchQuantizationTests() {
+    PianoRollPattern a, b;
+    a.setLoopSteps(16); b.setLoopSteps(16);
+    a.add(60, 0, 1);
+    b.add(67, 0, 1); b.add(69, 8, 1); b.add(71, 4, 8);
+    // Plays `a`, queues `b` just before sample `queueAt`, runs on to `until`, and returns the sample `b` became active (-1: never).
+    const auto run = [&](int steps, bool legato, int queueAt, int until, Recorder& record) {
+        PianoRollScheduler scheduler;
+        require(scheduler.queuePattern(a, 0), "the first clip queues");
+        scheduler.beginBlock(true, 800, 120, record);
+        for (record.sample = 0; record.sample < queueAt; ++record.sample) scheduler.nextSample(record);
+        require(scheduler.queuePattern(b, 1, false, steps, legato), "the second clip queues");
+        int active = -1;
+        for (; record.sample < until; ++record.sample) {
+            scheduler.nextSample(record);
+            if (active < 0 && scheduler.activeClipIndex() == 1) active = record.sample;
+        }
+        return active;
+    };
+    struct Case { int steps, sample; };
+    for (const Case c : {Case{0, 300}, Case{1, 300}, Case{2, 400}, Case{4, 400}, Case{8, 800}, Case{16, 1600}, Case{32, 3200}, Case{48, 4800}}) {
+        Recorder record;
+        require(run(c.steps, false, 250, 6000, record) == c.sample, "a clip waits for its own launch quantization");
+    }
+    const auto played = [](const Recorder& record, int pitch, int sample) {
+        for (std::size_t i = 0; i < record.count; ++i)
+            if (record.events[i].on && record.events[i].pitch == pitch && record.events[i].sample == sample) return true;
+        return false;
+    };
+    // Queued before tick 6 (sample 600). Without legato the clip starts at its first step; with legato it carries on
+    // at step 6, where the old clip was: the note that covers step 6 sounds at once and the next one comes at step 8.
+    {
+        Recorder record;
+        require(run(1, false, 550, 900, record) == 600 && played(record, 67, 600) && !played(record, 71, 600),
+                "without legato the clip starts at its first step");
+    }
+    {
+        Recorder record;
+        require(run(1, true, 550, 900, record) == 600, "a legato launch is on the same boundary");
+        require(!played(record, 67, 600), "legato does not restart the clip");
+        require(played(record, 71, 600), "a note that covers the carried position sounds at once");
+        require(played(record, 69, 800), "and the clip goes on from there");
+    }
+}
+
 static void fractionalModelTests() {
     PianoRollPattern pattern;
     const auto id = pattern.add(60, 0.503, 0.127);
@@ -810,6 +857,7 @@ int main() {
     mailboxTests();
     probabilityTests();
     quantizedClipLaunchTests();
+    clipLaunchQuantizationTests();
     timingTests();
     fractionalTimingTests();
     fractionalSnapshotTests();
