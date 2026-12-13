@@ -251,6 +251,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     synth.setPatch(liveSound.applied(alien::presets[static_cast<std::size_t>(juce::jlimit(0, alien::presetCount - 1, preset.load()))]));
     // Offline renders have no device mask and include direct tracks in the stereo mix.
     const auto activeOutputs = cueOutput.activeChannels.load(std::memory_order_relaxed);
+    const int cueTarget = cueOutput.target.load(std::memory_order_relaxed);
+    const int cueChannel = alien::hardwareCallbackChannel(activeOutputs, cueTarget);
+    const bool cueAvailable = cueChannel >= 0 && cueChannel + 1 < channels
+        && outputs[cueChannel] != nullptr && outputs[cueChannel + 1] != nullptr;
+    const auto pflTracks = cueAvailable && !stemCapture ? cueOutput.pflTracks.load(std::memory_order_relaxed) : 0;
     constexpr int noDirectOutput = -1, unavailableDirectOutput = -2;
     std::array<int, sessionTracks> directOutputs{};
     std::uint64_t directChannels{};
@@ -731,6 +736,16 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     renderRack(samples, playNow && (modeNow == 3 || modeNow == 1), rackTimelineBlock, modeNow == 3);
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPreTapBase + static_cast<int>(t), plugins->tracks[t], samples);
     plugins->effectsAndAlign(samples);
+    for (auto cued = pflTracks; cued != 0; cued &= cued - 1) {
+        const auto track = static_cast<std::size_t>(std::countr_zero(cued));
+        if (track >= inUse) break;
+        for (int c = 0; c < 2; ++c) {
+            auto* destination = outputs[cueChannel + c] + outputOffset;
+            const auto* source = plugins->tracks[track].getReadPointer(c);
+            for (int i = 0; i < samples; ++i)
+                if (std::isfinite(source[i])) destination[i] += source[i];
+        }
+    }
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPostTapBase + static_cast<int>(t), plugins->tracks[t], samples);
     for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r)
         returnMixers[r].setTarget(returns[r].snapshot().asTrack(), false);
@@ -839,11 +854,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const float masterTarget = alien::sanitizedMasterGain(masterControls.gain.load(std::memory_order_relaxed));
     float masterPeak = 0.0f;
     const bool hearReference = referenceListening.load(std::memory_order_relaxed);
-    const int cueTarget = cueOutput.target.load(std::memory_order_relaxed);
     const bool cueOnMain = cueTarget == alien::cueOnMain;
-    const int cueChannel = alien::hardwareCallbackChannel(activeOutputs, cueTarget);
-    const bool cueAvailable = cueChannel >= 0 && cueChannel + 1 < channels
-        && outputs[cueChannel] != nullptr && outputs[cueChannel + 1] != nullptr;
+    const bool sharedCue = cueAvailable && (directChannels & (std::uint64_t{1} << cueChannel)) != 0;
     for (int i = 0; i < samples; ++i) {
         masterRamp += masterRampCoefficient * (masterTarget - masterRamp);
         if (std::abs(masterRamp - masterTarget) < 1.0e-6f) masterRamp = masterTarget;
@@ -882,10 +894,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             outputs[c][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
         }
         if (cueAvailable) {
-            const float cueLeft = extraLeft + clickSample, cueRight = extraRight + clickSample;
-            const bool shared = (directChannels & (std::uint64_t{1} << cueChannel)) != 0;
-            if (std::isfinite(cueLeft)) outputs[cueChannel][i + outputOffset] += shared ? cueLeft : alien::softLimit(cueLeft);
-            if (std::isfinite(cueRight)) outputs[cueChannel + 1][i + outputOffset] += shared ? cueRight : alien::softLimit(cueRight);
+            for (int c = 0; c < 2; ++c) {
+                auto& out = outputs[cueChannel + c][i + outputOffset];
+                const float previewAndClick = (c == 0 ? extraLeft : extraRight) + clickSample;
+                if (std::isfinite(previewAndClick)) out += previewAndClick;
+                if (!sharedCue) out = std::isfinite(out) ? alien::softLimit(out) : 0.0f;
+            }
         }
     }
     // Limit each direct output once, after all tracks and any shared Cue have been summed.
