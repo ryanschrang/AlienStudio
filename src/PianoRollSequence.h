@@ -110,7 +110,7 @@ struct PianoRollNote {
 // integer ticks (960 PPQ). Notes end at the clip boundary, never across it.
 // Public times remain doubles for editor geometry and processing operations.
 // The notes live on the heap, so an empty clip is a few bytes rather than a
-// 1024-note array; maxNotes is a limit that valid() and add() enforce. Copying a
+// fixed-size note array; maxNotes is a limit that valid() and add() enforce. Copying a
 // pattern allocates, so the audio thread never holds one by value: it reads a
 // snapshot through a pointer (PianoRollMailbox, SharedPianoRoll) and the
 // scheduler copies the notes into storage of its own.
@@ -125,7 +125,7 @@ struct MidiControllerPoint {
 };
 
 struct PianoRollPattern {
-    static constexpr std::size_t maxNotes = 1024;
+    static constexpr std::size_t maxNotes = 2048;
     static constexpr int defaultLoopSteps = 64, maxLoopSteps = 256, ticksPerStep = 240;
     static constexpr double timeQuantum = 1.0 / ticksPerStep, minLength = timeQuantum;
     static int toTicks(double steps) noexcept {
@@ -166,7 +166,7 @@ struct PianoRollPattern {
     int loopSteps{defaultLoopSteps};
 
     // The whole-pattern check: every note, and that IDs are unique. Allocation-free
-    // (the ID sort uses a 4 KiB stack array), so the audio thread may call it on a
+    // (the ID sort uses a bounded stack array), so the audio thread may call it on a
     // snapshot it reads. Edits do not run it; they check only what they change.
     bool valid() const noexcept {
         const std::size_t count = notes.size();
@@ -534,9 +534,15 @@ private:
             std::copy_n(source.notes.begin(), static_cast<std::ptrdiff_t>(count), notes.begin());
             loopSteps = source.loopSteps;
         }
+        void assign(const Loaded& source) noexcept {
+            count = source.count;
+            std::copy_n(source.notes.begin(), count, notes.begin());
+            loopSteps = source.loopSteps;
+        }
         void clear() noexcept { count = 0; }
     };
-    struct Event { int ticks{}; std::size_t note{}; bool on{}; };
+    static_assert(PianoRollPattern::maxNotes <= 65536);
+    struct Event { int ticks{}; std::uint16_t note{}; bool on{}; };
     static constexpr double tickTolerance = 1e-9;
     static bool covers(const PianoRollNote& n, double position) noexcept {
         const double ticks = position * PianoRollPattern::ticksPerStep;
@@ -556,7 +562,7 @@ private:
     template<class Send>
     void activatePending(Send&& send) noexcept {
         for (std::size_t i = 0; i < pattern.count; ++i) if (active[i]) release(i, send);
-        pattern = pendingPattern;
+        pattern.assign(pendingPattern);
         active.fill(false);
         held.fill(0); clearVoices();
         loadedClip = pendingClip;
@@ -662,8 +668,9 @@ private:
         for (std::size_t i = 0; i < pattern.count; ++i) {
             const auto& n = pattern.notes[i];
             const int start = PianoRollPattern::toTicks(n.startStep);
-            events[eventCount++] = {start, i, true};
-            events[eventCount++] = {start + PianoRollPattern::toTicks(n.lengthSteps), i, false};
+            const auto noteIndex = static_cast<std::uint16_t>(i);
+            events[eventCount++] = {start, noteIndex, true};
+            events[eventCount++] = {start + PianoRollPattern::toTicks(n.lengthSteps), noteIndex, false};
         }
         auto less = [](const Event& a, const Event& b) {
             if (a.ticks != b.ticks) return a.ticks < b.ticks;
@@ -685,20 +692,29 @@ private:
         std::array<bool, PianoRollPattern::maxNotes> retained{};
         std::array<int, expressionVoices> moved; moved.fill(-1);   // where each kept expression voice's note now is
         if (replacement.loopSteps == pattern.loopSteps) {
+            // Dense edits must not scan the replacement once for every held note.
+            std::array<std::uint16_t, PianoRollPattern::maxNotes> byId;
+            const auto count = std::min(replacement.notes.size(), PianoRollPattern::maxNotes);
+            for (std::size_t i = 0; i < count; ++i) byId[i] = static_cast<std::uint16_t>(i);
+            const auto end = byId.begin() + static_cast<std::ptrdiff_t>(count);
+            const auto id = [&replacement](auto i) { return replacement.notes[i].id; };
+            std::sort(byId.begin(), end, [&](auto a, auto b) { return id(a) < id(b); });
+            const double position = samplePosition();
             for (std::size_t i = 0; i < pattern.count; ++i) if (active[i]) {
                 const auto& old = pattern.notes[i];
-                bool keep = false;
-                for (std::size_t j = 0; j < replacement.notes.size(); ++j) {
-                    const auto& n = replacement.notes[j];
-                    if (n.id == old.id && n.pitch == old.pitch && n.startStep == old.startStep
-                        && n.lengthSteps == old.lengthSteps && n.performance == old.performance
-                        && covers(n, samplePosition())) {
-                        retained[j] = true; keep = true;
-                        for (auto& owner : voiceNote) if (owner == static_cast<int>(i)) moved[static_cast<std::size_t>(&owner - voiceNote.data())] = static_cast<int>(j);
-                        break;
+                const auto found = std::lower_bound(byId.begin(), end, old.id,
+                    [&](auto index, auto target) { return id(index) < target; });
+                if (found != end && id(*found) == old.id) {
+                    const auto& n = replacement.notes[*found];
+                    if (n.pitch == old.pitch && n.startStep == old.startStep && n.lengthSteps == old.lengthSteps
+                        && n.performance == old.performance && covers(n, position)) {
+                        retained[*found] = true;
+                        for (std::size_t voice = 0; voice < voiceNote.size(); ++voice)
+                            if (voiceNote[voice] == static_cast<int>(i)) moved[voice] = *found;
+                        continue;
                     }
                 }
-                if (!keep) release(i, send);
+                release(i, send);
             }
         } else {
             // Length changes restart at step zero to keep notes in range.

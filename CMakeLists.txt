@@ -3,10 +3,9 @@ project(AlienStudio VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Threads REQUIRED)
-# Session capacity profile (T1-04 C3, src/SessionCapacity.h). 16 tracks / 32 scenes is the
-# supported profile; larger values build a candidate profile for tests and measurement only.
-set(ALIEN_SESSION_TRACKS 16 CACHE STRING "Compiled Session track capacity (16-64; only 16 is supported)")
-set(ALIEN_SESSION_SCENES 32 CACHE STRING "Compiled Session scene capacity (32-256; only 32 is supported)")
+# Session capacity profile (T1-04, src/SessionCapacity.h). Release defaults are 32 tracks and 64 scenes.
+set(ALIEN_SESSION_TRACKS 32 CACHE STRING "Compiled Session track capacity (16-64; default 32)")
+set(ALIEN_SESSION_SCENES 64 CACHE STRING "Compiled Session scene capacity (32-256; default 64)")
 add_compile_definitions(ALIEN_MAX_SESSION_TRACKS=${ALIEN_SESSION_TRACKS} ALIEN_MAX_SESSION_SCENES=${ALIEN_SESSION_SCENES})
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
@@ -163,9 +162,12 @@ if(BUILD_TESTING)
     add_executable(PianoRollSequenceTests tests/PianoRollSequenceTests.cpp)
     target_include_directories(PianoRollSequenceTests PRIVATE src)
     target_link_libraries(PianoRollSequenceTests PRIVATE Threads::Threads)
+    # Some fixtures put two prepared schedulers on the stack.
+    target_link_options(PianoRollSequenceTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:4194304>")
     add_test(NAME PianoRollSequenceTests COMMAND PianoRollSequenceTests)
     add_executable(PianoRollProcessingTests tests/PianoRollProcessingTests.cpp)
     target_include_directories(PianoRollProcessingTests PRIVATE src)
+    target_link_options(PianoRollProcessingTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:4194304>")
     add_test(NAME PianoRollProcessingTests COMMAND PianoRollProcessingTests)
     add_executable(PianoRollTransposeTests tests/PianoRollTransposeTests.cpp)
     target_include_directories(PianoRollTransposeTests PRIVATE src)
@@ -272,7 +274,10 @@ if(BUILD_TESTING)
     target_link_libraries(MemoryPeakTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME MemoryPeakTests COMMAND MemoryPeakTests)
-    set_tests_properties(MemoryPeakTests PROPERTIES TIMEOUT 300)
+    # The full-grid peak test saves, exports and repeatedly reopens a populated 32-by-64 project.
+    # Debug takes about 5 minutes on a quiet dev machine (34 s when the grid was 16 by 32) and more on a CI runner,
+    # so the 600 s ctest default timed out; the per-test value overrides ctest --timeout. CI's test step allows 45 minutes.
+    set_tests_properties(MemoryPeakTests PROPERTIES TIMEOUT 1800)
     add_executable(CommandEngineTests tests/CommandEngineTests.cpp)
     target_include_directories(CommandEngineTests PRIVATE src)
     target_compile_definitions(CommandEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
@@ -308,6 +313,8 @@ if(BUILD_TESTING)
         ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
     target_link_libraries(SongFlowTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
+    # The detached-window checks hold whole controllers on the stack; a Debug build overflows Windows' default 1 MB stack.
+    target_link_options(SongFlowTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME SongFlowTests COMMAND SongFlowTests)
     set_tests_properties(SongFlowTests PROPERTIES TIMEOUT 120)
     add_executable(TimelineViewTests tests/TimelineViewTests.cpp)

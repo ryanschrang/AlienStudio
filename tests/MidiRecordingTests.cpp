@@ -207,8 +207,8 @@ void assemblerTests() {
     }
     {
         Assembler a; // a full clip
-        for (int i = 0; i < 1030; ++i) { a.consume(on(i % 100, 0, 10)); a.consume(off(i % 100, 0, 100)); }
-        require(a.notes().size() == PianoRollPattern::maxNotes && a.noteLimitReached(), "at most 1024 notes are kept and the limit is reported");
+        for (int i = 0; i < static_cast<int>(PianoRollPattern::maxNotes) + 6; ++i) { a.consume(on(i % 100, 0, 10)); a.consume(off(i % 100, 0, 100)); }
+        require(a.notes().size() == PianoRollPattern::maxNotes && a.noteLimitReached(), "the clip note limit is enforced and reported");
     }
     {
         PianoRollPattern base;
@@ -224,10 +224,10 @@ void assemblerTests() {
         require(replaced.notes.size() == 1 && replaced.valid() && replaced.notes[0].pitch == 64 && replaced.loopSteps == base.loopSteps,
             "replace keeps only the new notes and the clip's loop length");
         PianoRollPattern full;
-        for (int i = 0; i < 1024; ++i) full.add(60 + i % 12, i % 64, 0.5);
-        require(full.notes.size() == 1024, "fixture: a full clip");
+        for (int i = 0; i < static_cast<int>(PianoRollPattern::maxNotes); ++i) full.add(60 + i % 12, i % 64, 0.5);
+        require(full.notes.size() == PianoRollPattern::maxNotes, "fixture: a full clip");
         auto limited = a.mergeInto(full, false, truncated);
-        require(truncated && limited.notes.size() == 1024 && limited.valid(), "notes that do not fit are left out and the take says so");
+        require(truncated && limited.notes.size() == PianoRollPattern::maxNotes && limited.valid(), "notes that do not fit are left out and the take says so");
         PianoRollPattern shortLoop;
         shortLoop.setLoopSteps(8);
         Assembler longer(128);
@@ -1185,7 +1185,7 @@ void refusalAndGuardTests() {
         ControllerRig rig; // a clip that fills up
         auto& c = rig.controller;
         PianoRollPattern full;
-        for (int i = 0; i < 1024; ++i) full.add(60 + i % 12, i % 64, 0.5);
+        for (int i = 0; i < static_cast<int>(PianoRollPattern::maxNotes); ++i) full.add(60 + i % 12, i % 64, 0.5);
         alien::test::setNotes(c, 0, 0, full, "Fill");
         const auto label = c.undoLabel();
         rig.playClip();
@@ -1194,7 +1194,7 @@ void refusalAndGuardTests() {
         rig.tap(64, 3000);
         c.stopRecording();
         rig.render(512);
-        require(rig.outcomes.size() == 1 && rig.outcomes[0].notesAdded == 0 && rig.outcomes[0].noteLimitReached && rig.count() == 1024 && c.undoLabel() == label,
+        require(rig.outcomes.size() == 1 && rig.outcomes[0].notesAdded == 0 && rig.outcomes[0].noteLimitReached && rig.count() == PianoRollPattern::maxNotes && c.undoLabel() == label,
             "a full clip is left alone and the take says why");
     }
     std::cout << "PASS: refusals, guards and abandoned takes\n";

@@ -1549,7 +1549,7 @@ private:
         if (outcome.refused) message = "Recording could not start. Open the Piano Roll or Session view and try again.";
         else if (outcome.error.isNotEmpty()) message = "The take was not kept: " + outcome.error;
         else if (outcome.discarded) message = "The clip changed while recording, so the take was not kept.";
-        else if (outcome.notesAdded <= 0) message = outcome.noteLimitReached ? where + " is full (1024 notes), so nothing was added."
+        else if (outcome.notesAdded <= 0) message = outcome.noteLimitReached ? where + " is full (" + juce::String(static_cast<int>(alien::PianoRollPattern::maxNotes)) + " notes), so nothing was added."
                                                                            : juce::String("Nothing was recorded.");
         else {
             message = "Recorded " + juce::String(outcome.notesAdded) + (outcome.notesAdded == 1 ? " note" : " notes") + " on " + where

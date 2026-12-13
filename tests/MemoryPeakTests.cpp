@@ -118,7 +118,7 @@ static void trackerTests() {
 }
 
 namespace {
-constexpr int scenes = 32, notesPerClip = 64, audioTracks = 4, songBars = 8;
+constexpr int notesPerClip = 64, audioTracks = 4, songBars = 8;
 constexpr int clipSteps = 64;   // four bars
 
 alien::PianoRollPattern clipNotes(int track, int scene) {
@@ -197,14 +197,21 @@ static void projectPeakTests(bool report) {
     {
         auto engine = std::make_unique<ToneEngine>();
         auto c = std::make_unique<alien::ProjectController>(*engine);
-        phases.push_back(measure("Build a 16-track, 32-scene project (MIDI in every cell, 4 audio clips, 8-bar song)", [&] {
+        phases.push_back(measure("Build a full Session grid (one dense MIDI clip, 4 audio clips, 8-bar song)", [&] {
             while (c->document().trackCount() < alien::maxSessionTracks) require(c->addTrack(), "add a track");
-            while (c->document().sceneCount() < std::min(scenes, alien::maxSessionScenes)) require(c->addScene(), "add a scene");
+            while (c->document().sceneCount() < alien::maxSessionScenes) require(c->addScene(), "add a scene");
             const int sceneCount = c->document().sceneCount();
             std::vector<alien::command::Command> fill;
             for (int t = 0; t < alien::maxSessionTracks; ++t)
                 for (int s = 0; s < sceneCount; ++s)
-                    if (t < alien::maxSessionTracks - audioTracks || s != 1) fill.push_back(alien::test::notes(t, s, clipNotes(t, s)));
+                    if (t < alien::maxSessionTracks - audioTracks || s != 1) {
+                        auto pattern = clipNotes(t, s);
+                        if (t == alien::maxSessionTracks - 1 && s == sceneCount - 1) {
+                            for (std::size_t n = pattern.notes.size(); n < alien::PianoRollPattern::maxNotes; ++n)
+                                pattern.add(36 + static_cast<int>(n % 60), static_cast<double>(n % clipSteps), 0.5);
+                        }
+                        fill.push_back(alien::test::notes(t, s, pattern));
+                    }
             require(alien::test::run(*c, fill, "Fill notes"), "fill every MIDI cell");
             for (int a = 0; a < audioTracks; ++a) {
                 const int t = alien::maxSessionTracks - audioTracks + a;
@@ -282,6 +289,9 @@ static void projectPeakTests(bool report) {
             c->openProject(song); waitIdle(*c); settle(*engine, *c);
         });
         require(c->document().trackCount() == alien::maxSessionTracks
+                && c->document().sceneCount() == alien::maxSessionScenes
+                && c->document().clip(alien::maxSessionTracks - 1, alien::maxSessionScenes - 1).notes().notes.size()
+                    == alien::PianoRollPattern::maxNotes
                 && c->document().clip(0, 0).notes().notes.size() == static_cast<std::size_t>(notesPerClip)
                 && c->document().clip(alien::maxSessionTracks - 1, 1).isAudioClip(), "the project opens whole");
         if (pass == 1) {
@@ -310,9 +320,15 @@ static void projectPeakTests(bool report) {
 
     if (report) {
         std::cout << "# Peak heap during project operations\n\n"
-                  << "Release build, compiled limits " << alien::maxSessionTracks << " tracks / " << alien::maxSessionScenes
-                  << " scenes. Project: every track, " << std::min(scenes, alien::maxSessionScenes) << " scenes, "
-                  << notesPerClip << " notes per MIDI clip, " << audioTracks << " ten-second stereo 48 kHz audio clips, "
+#if defined(NDEBUG)
+                  << "Release build, compiled limits "
+#else
+                  << "Debug build, compiled limits "
+#endif
+                  << alien::maxSessionTracks << " tracks / " << alien::maxSessionScenes
+                  << " scenes. Project: every track, " << alien::maxSessionScenes << " scenes, "
+                  << notesPerClip << " notes per ordinary MIDI clip, one " << alien::PianoRollPattern::maxNotes
+                  << "-note clip, " << audioTracks << " ten-second stereo 48 kHz audio clips, "
                   << songBars << "-bar Song with two clips per track; no plugins.\n"
                   << "Live = C++ heap in use; peak = the highest live total during the step, on any thread.\n\n"
                   << "| Step | Live before (MiB) | Peak (MiB) | Peak above before (MiB) | Live after (MiB) |\n"
@@ -649,7 +665,13 @@ static void rackQueueTests() {
         const auto extraTracks = static_cast<std::size_t>(std::max(0, alien::maxSessionTracks - static_cast<int>(baseTrackCount)));
         // Each track's MIDI output queue (MidiOutputPipe, T1-02) is reserved at construction too, off the audio thread.
         constexpr auto midiOutputQueue = alien::MidiOutputPipe::capacity * sizeof(alien::MidiOutputPipe::Event);
-        const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024
+        // Allow only the extra note storage for prepared tracks and the default rack channels.
+        // The startup budget still catches allocating schedulers or hit queues for unused slots.
+        constexpr std::size_t extraNotes = alien::PianoRollPattern::maxNotes - 1024;
+        const auto noteGrowth = engine->reservedNoteSlots() * 2 * extraNotes * sizeof(alien::PianoRollNote);
+        const auto rackGrowth = static_cast<std::size_t>(defaultChannels) * extraNotes
+            * (chunk / alien::rack::RackPlayer::pendingPerChannel);
+        const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024 + noteGrowth + rackGrowth
             + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue
             // ROADMAP 7.2: the rings and views that let a track record the master, a track or a bus (two channels per tap)
             + static_cast<std::size_t>(alien::internalTapCount) * 2 * (3 * static_cast<std::size_t>(alien::PluginRuntime::blockSize)) * sizeof(float);

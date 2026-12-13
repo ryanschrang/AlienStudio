@@ -782,7 +782,26 @@ static void performanceNoteTests() {
     }
 }
 
+static void densePlaybackTest() {
+    PianoRollPattern pattern;
+    pattern.loopSteps = PianoRollPattern::maxLoopSteps;
+    constexpr auto width = PianoRollPattern::maxNotes / PianoRollPattern::maxLoopSteps;
+    for (std::size_t i = 0; i < PianoRollPattern::maxNotes; ++i)
+        require(pattern.add(48 + static_cast<int>(i % width), static_cast<double>(i / width), 0.5) != 0,
+                "all notes fit in a dense clip");
+    auto scheduler = std::make_unique<PianoRollScheduler>();
+    scheduler->setTiming(800, 120);
+    std::size_t starts = 0, stops = 0;
+    auto send = [&](int, float, bool on) { if (on) ++starts; else ++stops; };
+    const auto before = allocations.load();
+    require(scheduler->startAt(pattern, 0, 0, send), "the dense clip launches");
+    for (int sample = 0; sample < 100 * pattern.loopSteps; ++sample) scheduler->nextSample(send);
+    require(starts == PianoRollPattern::maxNotes && stops == starts, "the scheduler plays and releases every dense-clip note");
+    require(allocations.load() == before, "dense playback allocates nothing");
+}
+
 int main() {
+    densePlaybackTest();
     performanceNoteTests();
     controllerPointTests();
     modelTests();

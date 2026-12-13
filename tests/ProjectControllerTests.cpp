@@ -115,12 +115,12 @@ static void fileFormatTests() {
     broken.getDynamicObject()->getProperty("scenes").getArray()->getReference(3).getArray()->remove(0);
     require(!alien::parseSessionProject(juce::JSON::toString(broken), parsed, error), "ragged scenes are rejected");
 
-    // 1,024 notes in one clip.
+    // A clip can reach the compiled note limit.
     alien::PianoRollPattern big;
     for (std::size_t i = 0; i < alien::PianoRollPattern::maxNotes; ++i)
-        require(big.add(static_cast<int>(i % 128), static_cast<double>(i % 64), 0.5) != 0, "fill a clip to 1024 notes");
-    require(big.notes.size() == 1024 && big.valid() && big.add(60, 0, 1) == 0, "clips hold exactly 1024 notes");
-    std::cout << "PASS: version 4 project format and 1024-note clips\n";
+        require(big.add(static_cast<int>(i % 128), static_cast<double>(i % 64), 0.5) != 0, "fill a clip to the note limit");
+    require(big.notes.size() == alien::PianoRollPattern::maxNotes && big.valid() && big.add(60, 0, 1) == 0, "a full clip refuses another note");
+    std::cout << "PASS: version 4 project format and the clip note limit\n";
 }
 
 static void pump(int ms = 50) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); }

@@ -65,13 +65,14 @@ inline std::vector<Case> cases(int full) {
         all.push_back({"All Session MIDI tracks through a VST3 effect", 13, full, full, true});
         all.push_back({"All Session MIDI tracks playing a VST3 instrument", 14, full, full, true});
     }
+    all.push_back({"All Session MIDI tracks at the clip note limit", 15, full, full});
     return all;
 }
 
 // The media every workload shares. It must outlive the engines that play it.
 struct Media {
     SessionAudioClip audio, hit;
-    PianoRollPattern beat, chord;
+    PianoRollPattern beat, chord, dense;
     // The streamed clip of kind 9, made by whoever runs that row (the device tool writes a WAV file for
     // it); empty otherwise. It must be long enough to play through warm-up and recording.
     std::shared_ptr<const SessionAudioClip> streamed;
@@ -96,8 +97,12 @@ struct Media {
         for (int n = 0; n < 4; ++n) beat.add(drumBaseNote + 2 * n, 4 * n, 1);
         chord.loopSteps = 16;
         for (int pitch : {60, 64, 67}) chord.add(pitch, 0, 16);
+        dense.loopSteps = PianoRollPattern::maxLoopSteps;
+        constexpr auto voices = PianoRollPattern::maxNotes / PianoRollPattern::maxLoopSteps;
+        for (std::size_t i = 0; i < PianoRollPattern::maxNotes; ++i)
+            dense.add(48 + static_cast<int>(i % voices), static_cast<double>(i / voices), 0.75);
     }
-    bool valid() const { return audio.valid() && hit.valid(); }
+    bool valid() const { return audio.valid() && hit.valid() && dense.notes.size() == PianoRollPattern::maxNotes && dense.valid(); }
 };
 
 // An engine with the default Channel Rack project published to it, as the capacity report uses.
@@ -158,7 +163,7 @@ struct Rig {
     }
 };
 
-inline bool playsMidi(const Case& c) { return c.kind == 4 || c.kind == 5 || c.kind == 7 || c.kind == 8 || c.kind == 13 || c.kind == 14; }
+inline bool playsMidi(const Case& c) { return c.kind == 4 || c.kind == 5 || c.kind == 7 || c.kind == 8 || c.kind == 13 || c.kind == 14 || c.kind == 15; }
 inline bool playsAudio(const Case& c) { return c.kind == 6 || c.kind == 9; }
 // The row needs input audio: the report hands the callback a test signal, the device tool opens an input.
 // A recording track is armed, so it monitors too (monitor "automatic").
@@ -235,7 +240,7 @@ inline const char* configure(Rig& rig, const Case& c, const Media& media) {
     }
     if (midi || playsAudio(c)) for (int t = 0; t < c.occurrences; ++t) {
         SessionClipLaunch launch; launch.clipIndex = 0;
-        if (midi) launch.pattern = c.kind == 8 ? media.beat : media.chord;
+        if (midi) launch.pattern = c.kind == 8 ? media.beat : c.kind == 15 ? media.dense : media.chord;
         else launch.audio = c.kind == 9 ? media.streamed.get() : &media.audio;
         if (!engine.pianoRollLaunches[static_cast<std::size_t>(t)].publish(launch)) return "capacity Session launch";
     }

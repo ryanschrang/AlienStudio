@@ -419,7 +419,7 @@ public:
         bool replaced{};                  // the take replaced the clip's earlier notes
         bool refused{};                   // the engine could not start the take
         bool discarded{};                 // the clip changed underneath the take, so nothing was kept
-        bool noteLimitReached{};          // the clip is full (1024 notes)
+        bool noteLimitReached{};          // the clip is at its note limit
         std::uint64_t droppedEvents{};    // played notes the engine had no room to report
         juce::String error;               // a finished take could not be committed
     };
