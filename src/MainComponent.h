@@ -43,6 +43,7 @@
 #endif
 #include "ExportRange.h"
 #include "PluginHost.h"
+#include "PluginMidiLearn.h"
 #include "ConvolutionImport.h"
 #include "PluginPanel.h"
 #include "MasteringChain.h"
@@ -883,7 +884,17 @@ private:
             return std::nullopt;
         };
         sessionView.lastTouchedParameter = [this] { return pluginHost.lastTouchedParameter(); };
-        pluginHost.onParameterTouched = [this](const alien::automation::ParameterTarget& target) { sessionView.learnPluginParameter(target); };
+        sessionView.onControllerLearnArmed = [this] { cancelPluginMidiLearn(); };
+        pluginHost.onParameterTouched = [this](const alien::automation::ParameterTarget& target) {
+            if (pluginLearn.armed()) touchPluginMidiLearn(target);
+            else sessionView.learnPluginParameter(target);
+        };
+        pluginHost.learnHooks.arm = [this](std::uint64_t instance) { armPluginMidiLearn(instance); };
+        pluginHost.learnHooks.cancel = [this] { cancelPluginMidiLearn(); };
+        pluginHost.learnHooks.clear = [this](std::uint64_t instance) { clearPluginMidiLearn(instance); };
+        pluginHost.learnHooks.armed = [this](std::uint64_t instance) { return pluginLearn.armed() && pluginLearn.instance() == instance; };
+        pluginHost.learnHooks.canClear = [this](std::uint64_t instance) { return pluginMappingOfLastTouched(instance) != nullptr; };
+        pluginHost.learnHooks.status = [this](std::uint64_t instance) { return pluginMidiLearnStatus(instance); };
         topBar.onSongModeToggled = [this](bool on) { setSongMode(on); };
         topBar.onRecordToggled = [this] { toggleRecording(); };
         topBar.onMetronomeToggled = [this](bool on) {
@@ -1983,6 +1994,7 @@ private:
         engine.setMacrosWriting(automationWriter.macrosWriting());
         engine.setParametersWriting(automationWriter.pluginsWriting());
         sessionView.tick();
+        tickPluginMidiLearn();
         timelineView.setPlayhead(engine.patternMode.load() == 2 && isPlaying ? engine.timelinePosition.load() : -1);
         if (timelineView.isShowing()) timelineView.timelineCanvas().updateInputMeters();
         audioTools.setDestination(d.selectedTrack, d.selectedScene);
@@ -2157,6 +2169,74 @@ private:
         using State = alien::launchpad_x::ClipState;
         const auto state = surfaceClipState(track, scene);
         if (state != State::empty && state != State::offline) sessionView.handleControllerClip(track, scene);
+    }
+
+    // Direct plug-in MIDI learn (from a plug-in window's bar): arm, touch a control in that plug-in, move a MIDI
+    // control. The capture comes from the audio thread's lock-free learn; the binding is the MapController command, so
+    // it is one Undo step and saved with the project. Only one learn is armed at a time (the Session view's is dropped).
+    static std::int64_t learnClockMs() { return static_cast<std::int64_t>(juce::Time::getMillisecondCounterHiRes()); }
+    void armPluginMidiLearn(std::uint64_t instance) {
+        sessionView.cancelControllerLearn();
+        engine.controllerMappings.cancelLearn();
+        pluginLearn.arm(learnClockMs(), instance);
+        pluginLearnMessage = {}; pluginLearnName = {}; pluginLearnMessageInstance = instance;
+    }
+    void cancelPluginMidiLearn() {
+        if (!pluginLearn.armed()) return;
+        engine.controllerMappings.cancelLearn();
+        pluginLearn.cancel();
+        pluginLearnMessage = "Learn cancelled";
+    }
+    void touchPluginMidiLearn(const alien::automation::ParameterTarget& target) {
+        if (!pluginLearn.parameterTouched(target, learnClockMs())) return;
+        if (const auto touched = pluginHost.lastTouchedParameter(); touched && touched->first == target) pluginLearnName = touched->second;
+        engine.controllerMappings.beginLearn(alien::MidiControllerMappings::Learn::cc);
+    }
+    const alien::controller_map::Mapping* pluginMappingOfLastTouched(std::uint64_t instance) {
+        const auto touched = pluginHost.lastTouchedParameter();
+        if (!touched || touched->first.instance != instance) return nullptr;
+        return alien::controller_map::mappingFor(controller.document().controllerMappings,
+            alien::controller_map::Target{alien::controller_map::Kind::pluginParameter, 0, -1, instance, touched->first.parameterId});
+    }
+    void clearPluginMidiLearn(std::uint64_t instance) {
+        const auto* mapping = pluginMappingOfLastTouched(instance);
+        if (mapping == nullptr) return;
+        const auto result = alien::command::CommandEngine(controller).execute(alien::command::ClearControllerMapping{mapping->channel, mapping->controller, mapping->source});
+        pluginLearnMessage = result.ok ? "Link cleared" : result.error;
+        pluginLearnMessageInstance = instance;
+    }
+    juce::String pluginMidiLearnStatus(std::uint64_t instance) {
+        if (pluginLearn.armed() && pluginLearn.instance() == instance)
+            return pluginLearn.wantsControl() ? "Move a knob or fader for " + pluginLearnName.fromFirstOccurrenceOf(": ", false, false) + juce::String(juce::CharPointer_UTF8("\xe2\x80\xa6"))
+                                              : juce::String("Touch a control in this plug-in") + juce::String(juce::CharPointer_UTF8("\xe2\x80\xa6"));
+        if (pluginLearnMessage.isNotEmpty() && pluginLearnMessageInstance == instance) return pluginLearnMessage;
+        if (const auto* m = pluginMappingOfLastTouched(instance)) {
+            const auto touched = pluginHost.lastTouchedParameter();
+            return touched->second.fromFirstOccurrenceOf(": ", false, false) + " linked to CC " + juce::String(m->controller) + ", channel " + juce::String(m->channel + 1);
+        }
+        return {};
+    }
+    void tickPluginMidiLearn() {
+        if (!pluginLearn.armed()) return;
+        if (pluginLearn.tick(learnClockMs())) {
+            engine.controllerMappings.cancelLearn();
+            pluginLearnMessage = "Learn timed out";
+            return;
+        }
+        if (!pluginLearn.wantsControl()) return;
+        const int code = engine.controllerMappings.takeLearned();
+        if (code < 0) return;
+        const auto instance = pluginLearn.instance();
+        const auto name = pluginLearnName.fromFirstOccurrenceOf(": ", false, false);
+        const auto result = pluginLearn.controlLearned(code, controller.document().controllerMappings);
+        pluginLearnMessageInstance = instance;
+        if (!result) { pluginLearnMessage = "That control cannot be linked (mapping table full)"; return; }
+        const auto& m = result->mapping;
+        const auto done = alien::command::CommandEngine(controller).execute(alien::command::MapController{
+            alien::controller_map::Kind::pluginParameter, -1, -1, m.channel, m.controller, m.target.instance, m.target.parameterId, m.source, m.options});
+        if (!done.ok) { pluginLearnMessage = done.error; return; }
+        pluginLearnMessage = name + " linked to CC " + juce::String(m.controller) + ", channel " + juce::String(m.channel + 1)
+            + (result->displacedByControl ? " (that control moved from another target)" : result->displacedByTarget ? " (its old control was replaced)" : "");
     }
 
     void updatePadBank() {
@@ -3810,6 +3890,9 @@ private:
     juce::AudioDeviceManager audio;
     juce::MidiKeyboardState keyboardState;
     alien::ProjectController controller{engine};
+    alien::PluginMidiLearn pluginLearn;
+    juce::String pluginLearnMessage, pluginLearnName;
+    std::uint64_t pluginLearnMessageInstance{};
     alien::PluginHost pluginHost{*engine.plugins, alien::DiagnosticLog::defaultFile("plugin-host.log")};
     std::uint64_t liveRackInstance{};   // the rack instrument chosen as the live MIDI destination, or 0
     alien::PluginPanel pluginPanel;

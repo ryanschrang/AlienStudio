@@ -202,6 +202,85 @@ public:
         explicit EditorWindow(const juce::String& title) : juce::DocumentWindow(title,juce::Colour(0xff17181c),juce::DocumentWindow::closeButton) { setUsingNativeTitleBar(true); }
         void closeButtonPressed() override { setVisible(false); }
     };
+    // Direct MIDI learn from a plug-in's own window: the owner (MainComponent) holds the learn state; each window's
+    // bar only asks for it and shows it. `instance` is the persistent instance ID of the window's plug-in.
+    struct LearnHooks {
+        std::function<void(std::uint64_t instance)> arm;           // Learn pressed (arms this plug-in's parameters only)
+        std::function<void()> cancel;                              // Learn pressed again, or the window closed
+        std::function<void(std::uint64_t instance)> clear;         // clear the mapping of this plug-in's last-touched parameter
+        std::function<bool(std::uint64_t instance)> armed;
+        std::function<bool(std::uint64_t instance)> canClear;
+        std::function<juce::String(std::uint64_t instance)> status;
+    };
+    LearnHooks learnHooks;
+    // A plug-in's editor under a slim bar: MIDI Learn, Clear, and what is mapped. The editor keeps its own size and
+    // gesture handling; the bar only shows the owner's state.
+    struct EditorFrame final : juce::Component, private juce::Timer, private juce::ComponentListener {
+        static constexpr int barHeight = 28;
+        EditorFrame(juce::AudioProcessorEditor* editorToHold, LearnHooks& learnHooksToUse, std::function<std::uint64_t()> instanceOfEditor)
+            : editor(editorToHold), hooks(learnHooksToUse), instanceOf(std::move(instanceOfEditor)) {
+            addAndMakeVisible(editor);
+            editor->addComponentListener(this);
+            addAndMakeVisible(learn); addAndMakeVisible(clear); addAndMakeVisible(status);
+            learn.setButtonText("MIDI Learn");
+            learn.setName("Plug-in MIDI Learn");
+            learn.setTooltip("Press, touch a control in this plug-in, then move a knob or fader on your MIDI controller to link them");
+            learn.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffe0a030));
+            learn.onClick = [this] {
+                const auto id = instanceOf();
+                if (hooks.armed && hooks.armed(id)) { if (hooks.cancel) hooks.cancel(); }
+                else if (hooks.arm && id != 0) hooks.arm(id);
+                refresh();
+            };
+            clear.setButtonText("Clear");
+            clear.setName("Clear plug-in MIDI mapping");
+            clear.setTooltip("Remove the MIDI control linked to the control you touched last in this plug-in");
+            clear.onClick = [this] { if (hooks.clear) hooks.clear(instanceOf()); refresh(); };
+            status.setFont(juce::FontOptions(12.0f));
+            status.setColour(juce::Label::textColourId, juce::Colour(0xffc8cad2));
+            status.setMinimumHorizontalScale(0.8f);
+            setSize(editor->getWidth(), editor->getHeight() + barHeight);
+            refresh();
+        }
+        ~EditorFrame() override { editor->removeComponentListener(this); }
+        void resized() override {
+            auto area = getLocalBounds();
+            auto bar = area.removeFromTop(barHeight).reduced(4, 2);
+            learn.setBounds(bar.removeFromLeft(92));
+            bar.removeFromLeft(4);
+            clear.setBounds(bar.removeFromLeft(56));
+            bar.removeFromLeft(8);
+            status.setBounds(bar);
+            if (editor->getBounds() != area) editor->setBounds(area);
+        }
+        void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff17181c)); }
+        void visibilityChanged() override {
+            if (isShowing()) startTimerHz(10);
+            else { stopTimer(); if (hooks.armed && hooks.cancel && hooks.armed(instanceOf())) hooks.cancel(); }
+        }
+        void parentHierarchyChanged() override { visibilityChanged(); }
+    private:
+        void timerCallback() override { refresh(); }
+        void componentMovedOrResized(juce::Component&, bool, bool wasResized) override {
+            if (wasResized && editor->getWidth() > 0 && editor->getBounds() != getLocalBounds().withTrimmedTop(barHeight))
+                setSize(editor->getWidth(), editor->getHeight() + barHeight);   // the plug-in resized its own editor
+        }
+        void refresh() {
+            const auto id = instanceOf();
+            const bool armed = hooks.armed && hooks.armed(id);
+            learn.setToggleState(armed, juce::dontSendNotification);
+            learn.setButtonText(armed ? "Cancel" : "MIDI Learn");
+            learn.setEnabled(id != 0 && hooks.arm != nullptr);
+            clear.setEnabled(!armed && hooks.canClear && hooks.canClear(id));
+            const auto text = hooks.status ? hooks.status(id) : juce::String();
+            if (status.getText() != text) status.setText(text, juce::dontSendNotification);
+        }
+        juce::AudioProcessorEditor* editor;   // owned by the window's content (this frame's child)
+        LearnHooks& hooks;
+        std::function<std::uint64_t()> instanceOf;
+        juce::TextButton learn, clear;
+        juce::Label status;
+    };
     // Caller detaches audio first. Missing/unsupported instances stay as saved
     // placeholders; never silently substitute another sound or erase state.
     // A plugin that crashes while loading is a placeholder too; the others still load.
@@ -584,7 +663,8 @@ public:
         if (!created) { brokenEditors.insert(processor); return report("error",label+" failed while opening its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable."); }
         if (editor==nullptr) return report("error",label+" did not provide an editor.");
         const bool shown=fault::guarded([&]{
-            window->setContentOwned(editor,true); window->setResizable(editor->isResizable(),false);
+            auto* frame=new EditorFrame(editor,learnHooks,[this,processor]()->std::uint64_t{ const auto f=findSlot(processor); return f&&f->slot?f->slot->instanceId:0; });
+            window->setContentOwned(frame,true); window->setResizable(editor->isResizable(),false);
             window->centreWithSize(window->getWidth(),window->getHeight()); window->setVisible(true);
         },fault);
         if (!shown) {
