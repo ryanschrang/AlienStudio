@@ -55,12 +55,18 @@ public:
 
     static juce::String clipFollowTitle(FollowAction action) {
         return action == FollowAction::stop ? juce::String("Stop the track")
+            : action == FollowAction::again ? juce::String("Play this clip again")
             : juce::String(followActionTitle(action)).replace("scene", "clip on this track");
     }
     static juce::String followSummary(const SceneFollow& follow, bool clip) {
-        if (follow.action == FollowAction::none) return "Follow action";
-        const auto title = clip ? clipFollowTitle(follow.action) : juce::String(followActionTitle(follow.action));
-        return "Follow action: " + title + " after " + juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars");
+        if (!follow.follows()) return "Follow action";
+        const auto name = [clip](FollowAction a) {
+            return a == FollowAction::none ? juce::String("play on") : clip ? clipFollowTitle(a) : juce::String(followActionTitle(a));
+        };
+        const auto bars = juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars");
+        if (clip && follow.chanceA < 100 && follow.actionB != follow.action)
+            return "Follow action: " + juce::String(follow.chanceA) + "% " + name(follow.action) + ", else " + name(follow.actionB) + " after " + bars;
+        return "Follow action: " + name(follow.action) + " after " + bars;
     }
 
     static juce::PopupMenu followDurationMenu(int base, int currentBars) {
@@ -297,7 +303,8 @@ public:
     // Notifications for the owner.
     std::function<void(int, int)> onEditClip;           // open a clip in its editor
     // T2-05: a clip's follow action, ids in the cell menu (an action each, then a bar count each).
-    static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100, disableClipFollow = 4200;
+    static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100, disableClipFollow = 4200,
+        clipFollowBBase = 4500, clipFollowChanceBase = 4600;   // 7.4: the second action, then the chance (percent) of the first
     // 7.4: a clip's launch quantization (one id per choice), launch mode (one per mode) and legato switch.
     static constexpr int clipLaunchQuantBase = 4300, clipLaunchModeBase = 4400, clipLaunchLegato = 4410;
     // T2-05: record the track's audio input into an empty cell as a loop of so many bars, or cancel that recording.
@@ -409,8 +416,18 @@ public:
             after = followDurationMenu(clipFollowBarsBase, follow.bars);
             then.addSeparator();
             then.addSubMenu("After", after);
-            menu.addSubMenu(followSummary(follow, true), then, canEdit, nullptr, follow.action != FollowAction::none);
-            if (follow.action != FollowAction::none)
+            // 7.4: a second action taken the rest of the time, for loops that sometimes move on.
+            juce::PopupMenu otherwise, chance;
+            for (std::size_t i = 0; i < followActions.size(); ++i)
+                otherwise.addItem(clipFollowBBase + static_cast<int>(i), followActions[i] == FollowAction::none ? juce::String("Play on") : clipFollowTitle(followActions[i]),
+                    true, follow.actionB == followActions[i]);
+            for (int percent = 0; percent <= 100; percent += 10)
+                chance.addItem(clipFollowChanceBase + percent, juce::String(percent) + "% first action, " + juce::String(100 - percent) + "% second", true, follow.chanceA == percent);
+            then.addSeparator();
+            then.addSubMenu("Otherwise", otherwise);
+            then.addSubMenu("Chance of the first action", chance);
+            menu.addSubMenu(followSummary(follow, true), then, canEdit, nullptr, follow.follows());
+            if (follow.follows())
                 menu.addItem(disableClipFollow, "Disable follow action", canEdit);
         }
         // 7.4: how the clip launches: where it waits for, what a press and release do, and whether it keeps its place.
@@ -525,21 +542,29 @@ public:
                 return;
             }
             if (choice == disableClipFollow
-                || (choice >= clipFollowActionBase && choice <= clipFollowBarsBase + SceneFollow::maxBars)) {
+                || (choice >= clipFollowActionBase && choice <= clipFollowBarsBase + SceneFollow::maxBars)
+                || (choice >= clipFollowBBase && choice < clipFollowBBase + static_cast<int>(followActions.size()))
+                || (choice >= clipFollowChanceBase && choice <= clipFollowChanceBase + 100)) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.cellClip(track, scene) != ownerClip) {
                     safe->setImportStatus("That cell changed while the menu was open. Open the menu again.", {}); return;
                 }
                 auto follow = now.clipFollow(track, scene);
                 if (choice == disableClipFollow) {
-                    if (follow.action == FollowAction::none) return;
-                    follow.action = FollowAction::none;
+                    if (!follow.follows()) return;
+                    follow = SceneFollow{FollowAction::none, follow.bars};
+                } else if (choice >= clipFollowChanceBase) {
+                    follow.chanceA = choice - clipFollowChanceBase;
+                    if (follow.actionB == FollowAction::none && follow.action == FollowAction::none) return;
+                } else if (choice >= clipFollowBBase) {
+                    follow.actionB = followActions[static_cast<std::size_t>(choice - clipFollowBBase)];
+                    if (follow.action == FollowAction::none && follow.actionB != FollowAction::none && follow.chanceA == 100) follow.chanceA = 50;
                 } else if (choice < clipFollowActionBase + static_cast<int>(followActions.size())) follow.action = followActions[static_cast<std::size_t>(choice - clipFollowActionBase)];
                 else if (choice > clipFollowBarsBase) {
                     follow.bars = choice - clipFollowBarsBase;
                     if (follow.action == FollowAction::none) follow.action = FollowAction::next;   // choosing a length means following on
                 } else return;
-                safe->executeTrackCommand(command::SetClipFollowAction{track, scene, follow.action, follow.bars});
+                safe->executeTrackCommand(command::SetClipFollowAction{track, scene, follow.action, follow.bars, follow.actionB, follow.chanceA});
                 return;
             }
             if (choice == clipLaunchLegato || (choice >= clipLaunchQuantBase && choice < clipLaunchQuantBase + static_cast<int>(launchQuantizationChoices.size()))

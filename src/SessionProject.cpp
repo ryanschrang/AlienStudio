@@ -309,6 +309,10 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         auto follow = juce::var(new juce::DynamicObject());
         follow.getDynamicObject()->setProperty("action", followActionName(clip.follow.action));
         follow.getDynamicObject()->setProperty("bars", clip.follow.bars);
+        if (clip.follow.hasDual()) {   // format 94
+            follow.getDynamicObject()->setProperty("actionB", followActionName(clip.follow.actionB));
+            follow.getDynamicObject()->setProperty("chance", clip.follow.chanceA);
+        }
         clipObject->setProperty("follow", follow);
     }
     if (!clip.launch.isDefault()) {   // format 93
@@ -941,8 +945,15 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         const auto* f = clipObject->getProperty("follow").getDynamicObject();
         const auto action = f != nullptr && f->getProperty("action").isString() ? followActionNamed(f->getProperty("action").toString().toStdString()) : std::nullopt;
         const auto bars = f != nullptr ? f->getProperty("bars") : juce::var{};
-        if (!action || !bars.isInt() || !SceneFollow{*action, static_cast<int>(bars)}.valid()) { error = "A project clip has an invalid follow action."; return false; }
-        clip.follow = {*action, static_cast<int>(bars)};
+        SceneFollow parsedFollow{action.value_or(FollowAction::none), bars.isInt() ? static_cast<int>(bars) : 0};
+        if (f != nullptr && f->hasProperty("actionB")) {   // format 94
+            const auto b = f->getProperty("actionB").isString() ? followActionNamed(f->getProperty("actionB").toString().toStdString()) : std::nullopt;
+            const auto chance = f->getProperty("chance");
+            if (!b || !chance.isInt()) { error = "A project clip has an invalid follow action."; return false; }
+            parsedFollow.actionB = *b; parsedFollow.chanceA = static_cast<int>(chance);
+        }
+        if (!action || !bars.isInt() || !parsedFollow.valid()) { error = "A project clip has an invalid follow action."; return false; }
+        clip.follow = parsedFollow;
     }
     if (clipObject->hasProperty("launch")) {   // format 93
         const auto* l = clipObject->getProperty("launch").getDynamicObject();
@@ -1821,6 +1832,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (!clip.follow.isDefault()) { error = "Session clip follow actions require format 50."; return false; }
     if (formatVersion < 93) for (const auto& scene : parsed.clips) for (const auto& clip : scene)
         if (!clip.launch.isDefault()) { error = "Session clip launch settings require format 93."; return false; }
+    if (formatVersion < 94) {
+        for (const auto& scene : parsed.clips) for (const auto& clip : scene)
+            if (clip.follow.hasDual() || clip.follow.action == FollowAction::again) { error = "Session clip A/B follow actions require format 94."; return false; }
+        for (const auto& f : parsed.sceneFollows)
+            if (f.action == FollowAction::again) { error = "The scene follow action \"again\" requires format 94."; return false; }
+    }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }

@@ -10,9 +10,10 @@
 
 namespace alien {
 
-enum class FollowAction : std::uint8_t { none, next, previous, first, last, other, stop };
-inline constexpr std::array<FollowAction, 7> followActions{FollowAction::none, FollowAction::next, FollowAction::previous,
-    FollowAction::first, FollowAction::last, FollowAction::other, FollowAction::stop};
+// `again` (format 94) launches the same scene or clip once more: a loop that is asked for again at each follow point.
+enum class FollowAction : std::uint8_t { none, next, previous, first, last, other, stop, again };
+inline constexpr std::array<FollowAction, 8> followActions{FollowAction::none, FollowAction::next, FollowAction::previous,
+    FollowAction::first, FollowAction::last, FollowAction::other, FollowAction::stop, FollowAction::again};
 
 // Script and file names.
 inline constexpr const char* followActionName(FollowAction a) noexcept {
@@ -20,6 +21,7 @@ inline constexpr const char* followActionName(FollowAction a) noexcept {
     case FollowAction::next: return "next"; case FollowAction::previous: return "previous";
     case FollowAction::first: return "first"; case FollowAction::last: return "last";
     case FollowAction::other: return "other"; case FollowAction::stop: return "stop";
+    case FollowAction::again: return "again";
     case FollowAction::none: break;
     }
     return "none";
@@ -34,6 +36,7 @@ inline constexpr const char* followActionTitle(FollowAction a) noexcept {
     case FollowAction::next: return "Next scene"; case FollowAction::previous: return "Previous scene";
     case FollowAction::first: return "First scene"; case FollowAction::last: return "Last scene";
     case FollowAction::other: return "Any other scene"; case FollowAction::stop: return "Stop all clips";
+    case FollowAction::again: return "Play this scene again";
     case FollowAction::none: break;
     }
     return "None";
@@ -43,9 +46,18 @@ struct SceneFollow {
     static constexpr int minBars = 1, maxBars = 64;
     FollowAction action{FollowAction::none};
     int bars{4};
+    // 7.4 (format 94, Session clips only): a second action and the chance, in percent, that `action` is the one taken at
+    // each follow point; `actionB` is taken otherwise. 100 keeps the single action. A `none` that is chosen plays on.
+    FollowAction actionB{FollowAction::none};
+    int chanceA{100};
     bool operator==(const SceneFollow&) const = default;
     bool isDefault() const noexcept { return *this == SceneFollow{}; }
-    bool valid() const noexcept { return bars >= minBars && bars <= maxBars && static_cast<int>(action) < static_cast<int>(followActions.size()); }
+    bool hasDual() const noexcept { return actionB != FollowAction::none || chanceA != 100; }
+    bool follows() const noexcept { return action != FollowAction::none || actionB != FollowAction::none; }
+    bool valid() const noexcept {
+        return bars >= minBars && bars <= maxBars && static_cast<int>(action) < static_cast<int>(followActions.size())
+            && static_cast<int>(actionB) < static_cast<int>(followActions.size()) && chanceA >= 0 && chanceA <= 100;
+    }
 };
 
 namespace follow {
@@ -67,9 +79,17 @@ inline int target(FollowAction action, int scene, int count, std::uint32_t rando
         return pick < scene ? pick : pick + 1;
     }
     case FollowAction::stop: return stopAll;
+    case FollowAction::again: return scene;
     case FollowAction::none: break;
     }
     return nothing;
+}
+
+// Which of the two actions of `f` this follow point takes: `random` is a fresh draw, 100 percent keeps the first.
+inline FollowAction pick(const SceneFollow& f, std::uint32_t random) noexcept {
+    if (f.chanceA >= 100) return f.action;
+    if (f.chanceA <= 0) return f.actionB;
+    return static_cast<int>(random % 100u) < f.chanceA ? f.action : f.actionB;
 }
 
 // The clip a clip follow action launches after the one in scene `scene`, among the scenes whose cells on that track
@@ -79,6 +99,7 @@ inline int targetAmong(FollowAction action, int scene, const std::vector<int>& f
     if (filled.empty()) return nothing;
     if (action == FollowAction::stop) return stopAll;
     if (action == FollowAction::none) return nothing;
+    if (action == FollowAction::again) return scene;
     if (action == FollowAction::first) return filled.front();
     if (action == FollowAction::last) return filled.back();
     const int count = static_cast<int>(filled.size());

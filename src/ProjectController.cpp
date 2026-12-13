@@ -1175,11 +1175,20 @@ int ProjectController::runClipFollowActions() {
         }
         if (state.scene < 0 || state.requested) continue;
         const auto f = doc.clipFollow(static_cast<int>(t), state.scene);
-        if (f.action == FollowAction::none || !follow::due(state.start, beat, f.bars, quantization)) continue;
+        if (!f.follows() || !follow::due(state.start, beat, f.bars, quantization)) continue;
         std::vector<int> filled;
         for (int s = 0; s < doc.sceneCount(); ++s) if (doc.cellClip(static_cast<int>(t), s)) filled.push_back(s);
+        // 7.4: one draw chooses between the two actions, a second one picks among the scenes for "any other".
         followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
-        const int target = follow::targetAmong(f.action, state.scene, filled, followRandom);
+        const auto chosen = follow::pick(f, followRandom);
+        followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
+        if (chosen == FollowAction::none) { state.start += f.bars * follow::beatsPerBar; continue; }   // this time the clip plays on
+        if (chosen == FollowAction::again) {   // launched again on the boundary this follow point sits on
+            launchCell(static_cast<int>(t), state.scene); ++asked;
+            state.start += f.bars * follow::beatsPerBar;
+            continue;
+        }
+        const int target = follow::targetAmong(chosen, state.scene, filled, followRandom);
         if (target == state.scene) { state.start += f.bars * follow::beatsPerBar; continue; }   // it is the only clip: it plays on
         state.requested = true;
         if (target == follow::stopAll) { stopTrack(static_cast<int>(t)); ++asked; }
