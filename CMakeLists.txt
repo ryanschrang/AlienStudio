@@ -275,7 +275,9 @@ if(BUILD_TESTING)
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME MemoryPeakTests COMMAND MemoryPeakTests)
     # The full-grid peak test saves, exports and repeatedly reopens a populated 32-by-64 project.
-    set_tests_properties(MemoryPeakTests PROPERTIES TIMEOUT 600)
+    # Debug takes about 5 minutes on a quiet dev machine (34 s when the grid was 16 by 32) and more on a CI runner,
+    # so the 600 s ctest default timed out; the per-test value overrides ctest --timeout. CI's test step allows 45 minutes.
+    set_tests_properties(MemoryPeakTests PROPERTIES TIMEOUT 1800)
     add_executable(CommandEngineTests tests/CommandEngineTests.cpp)
     target_include_directories(CommandEngineTests PRIVATE src)
     target_compile_definitions(CommandEngineTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
