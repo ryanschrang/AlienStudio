@@ -311,6 +311,8 @@ if(BUILD_TESTING)
         ALIEN_STARTER_PACK_DIR="${ALIEN_STARTER_PACK}")
     target_link_libraries(SongFlowTests PRIVATE AlienStudioBranding juce::juce_audio_processors juce::juce_gui_basics juce::juce_gui_extra
         juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics)
+    # The detached-window checks hold whole controllers on the stack; a Debug build overflows Windows' default 1 MB stack.
+    target_link_options(SongFlowTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME SongFlowTests COMMAND SongFlowTests)
     set_tests_properties(SongFlowTests PROPERTIES TIMEOUT 120)
     add_executable(TimelineViewTests tests/TimelineViewTests.cpp)
