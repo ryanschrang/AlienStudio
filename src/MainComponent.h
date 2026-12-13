@@ -2547,12 +2547,14 @@ private:
         if (projectBusy || controller.isBusy()) return;
         // P0-04: format, bit depth, dither and sample rate first, then where to save. The project keeps the choice
         // (SetExportSettings, one Undo step, saved with it), so the next export offers it again.
-        auto* window = new juce::AlertWindow("Export song", "An Ogg copy shares the same render. Title and artist are written to WAV and Ogg files.",
+        auto* window = new juce::AlertWindow("Export song", "Compressed copies share the same render. Title and artist are written to WAV and compressed files.",
                                              juce::MessageBoxIconType::NoIcon, this);
         juce::StringArray rates;
         for (const int rate : alien::ExportFileSettings::sampleRates) rates.add(alien::ExportFileSettings::rateName(rate));
         window->addComboBox("format", {"WAV", "FLAC", "AIFF"}, "Lossless format");
-        window->addComboBox("oggCopy", {"Lossless only", "Lossless and Ogg Vorbis"}, "Deliverables");
+        window->addComboBox("copies", {"Lossless only", "Lossless + Ogg", "Lossless + MP3", "Lossless + Ogg + MP3",
+                                      "Lossless + M4A", "Lossless + Ogg + M4A", "Lossless + MP3 + M4A",
+                                      "Lossless + Ogg + MP3 + M4A"}, "Deliverables");
         window->addComboBox("channels", {"Stereo", "Mono"}, "Channels");
         window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
         window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
@@ -2566,7 +2568,7 @@ private:
         window->addTextEditor("artist", {}, "Artist");
         window->getTextEditor("title")->setInputRestrictions(alien::SongExportDelivery::maxTagLength);
         window->getTextEditor("artist")->setInputRestrictions(alien::SongExportDelivery::maxTagLength);
-        window->getComboBoxComponent("oggCopy")->setSelectedItemIndex(0, juce::dontSendNotification);
+        window->getComboBoxComponent("copies")->setSelectedItemIndex(0, juce::dontSendNotification);
         window->getComboBoxComponent("channels")->setSelectedItemIndex(0, juce::dontSendNotification);
         const auto last = controller.document().exportSettings;
         const auto& offered = alien::ExportFileSettings::sampleRates;
@@ -2602,12 +2604,15 @@ private:
                                                                                    static_cast<int>(rateChoices.size()) - 1))];
             if (!settings.valid()) { safe->timelineView.setStatus("32-bit float is only available as WAV. Choose WAV, or 16 or 24 bits."); return; }
             alien::SongExportDelivery delivery;
-            delivery.oggCopy = window->getComboBoxComponent("oggCopy")->getSelectedItemIndex() == 1;
+            const int copies = std::max(0, window->getComboBoxComponent("copies")->getSelectedItemIndex());
+            delivery.oggCopy = (copies & 1) != 0;
+            delivery.mp3Copy = (copies & 2) != 0;
+            delivery.aacCopy = (copies & 4) != 0;
             delivery.mono = window->getComboBoxComponent("channels")->getSelectedItemIndex() == 1;
             delivery.title = window->getTextEditorContents("title").trim();
             delivery.artist = window->getTextEditorContents("artist").trim();
-            if (delivery.hasTags() && settings.format != alien::ExportFormat::wav && !delivery.oggCopy) {
-                safe->timelineView.setStatus("Title and artist need WAV or an Ogg copy.");
+            if (delivery.hasTags() && settings.format != alien::ExportFormat::wav && !delivery.hasCopies()) {
+                safe->timelineView.setStatus("Title and artist need WAV or a compressed copy.");
                 return;
             }
             if (!(settings == safe->controller.document().exportSettings))
@@ -2616,12 +2621,30 @@ private:
         }), true);
     }
     void chooseExportFile(alien::ExportFileSettings settings, std::int64_t from, std::int64_t to,
-                          const alien::SongExportDelivery& delivery) {
+                          alien::SongExportDelivery delivery) {
         if (exportCancellation || projectBusy || controller.isBusy()) return;
         juce::Component::SafePointer<MainComponent> safe(this);
-        if (delivery.oggCopy) {
+        if (delivery.usesExternalEncoder()) {
+            delivery.ffmpeg = externalExportEncoder.existsAsFile() ? externalExportEncoder : alien::external_export::findFfmpeg();
+            if (!delivery.ffmpeg.existsAsFile()) {
+                timelineView.setStatus("MP3 and M4A need FFmpeg. Choose the executable from an installed FFmpeg build.");
+                exportFileChooser = std::make_unique<juce::FileChooser>("Choose the FFmpeg executable", juce::File{}, "ffmpeg*");
+                exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                    [safe, from, to, settings, delivery](const juce::FileChooser& chooser) {
+                        const auto chosen = chooser.getResult();
+                        if (!safe || !chosen.existsAsFile()) return;
+                        safe->externalExportEncoder = chosen;
+                        // Finish this chooser's callback before replacing the chooser with the destination picker.
+                        juce::MessageManager::callAsync([safe, from, to, settings, delivery] {
+                            if (safe) safe->chooseExportFile(settings, from, to, delivery);
+                        });
+                    });
+                return;
+            }
+        }
+        if (delivery.hasCopies()) {
             const auto name = juce::File::createLegalFileName(projectName()).substring(0, 64).trim() + " export";
-            exportFileChooser = std::make_unique<juce::FileChooser>("Choose a parent folder for both audio files");
+            exportFileChooser = std::make_unique<juce::FileChooser>("Choose a parent folder for the audio files");
             exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                 [safe, from, to, settings, delivery, name](const juce::FileChooser& chooser) {
                     if (safe && chooser.getResult().isDirectory())
@@ -2851,8 +2874,8 @@ private:
         timelineView.setStatus(consolidate ? "Consolidating Song selection. Click Cancel export to stop."
                                : analyse ? "Listening to the mix before Master FX. Click Cancel export to stop."
                                : stems ? "Exporting stems. Click Cancel export to stop."
-                               : "Exporting " + fileSettings.describe() + (delivery.mono ? " mono" : "")
-                                    + (delivery.oggCopy ? " and Ogg Vorbis" : "") + ". Click Cancel export to stop.");
+                               : "Exporting " + (delivery.hasCopies() ? delivery.formats(fileSettings) : fileSettings.describe())
+                                    + (delivery.mono ? " mono" : "") + ". Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
         // The engine and host are handed to the message thread when the render ends, so the plugins are destroyed there (plugins expect that).
         std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive, analyse, scope]() mutable {
@@ -2882,8 +2905,8 @@ private:
                 if (!safe) return;
                 safe->exportCancellation.reset(); safe->setProjectBusy(false); safe->timelineView.setExporting(false);
                 if (analyse) { safe->finishMasteringAnalysis(ok, error, levels, pluginFailures); return; }
-                juce::String summary = options.delivery.oggCopy
-                    ? juce::String("Exported ") + options.file.formatName() + " and Ogg to " + file.getFullPathName()
+                juce::String summary = options.delivery.hasCopies()
+                    ? "Exported " + options.delivery.formats(options.file) + " to " + file.getFullPathName()
                     : "Exported " + file.getFullPathName();
                 if (levels) {
                     const auto dbfs = [](double amplitude) {
@@ -4067,6 +4090,7 @@ private:
     std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
     std::unique_ptr<juce::FileChooser> sharedSnapshotChooser;
     juce::File lastSharedFolder;
+    juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
     juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow;
     alien::prefs::Appearance appearance;
