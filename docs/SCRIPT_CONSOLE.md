@@ -28,3 +28,5 @@ Track, pattern, channel, and step numbers start at zero. Invalid commands or tar
 For a rack step value, use one of these field names: velocity, pan, pitch, probability, gate, nudge, ratchet, or condition.
 
 Version 1 accepts up to 64 commands and 64 KiB per script. Its capabilities are limited to the project edits in the table. Use another language or tool to generate the JSON if you need loops or reusable functions.
+
+See [MIDI extensions and project sharing](MIDI_EXTENSIONS_AND_SHARING.md) for custom chains and controller hooks.

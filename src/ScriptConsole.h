@@ -8,7 +8,7 @@ class ScriptConsole final : public juce::Component {
 public:
     explicit ScriptConsole(std::function<ProjectController*()> getProject)
         : project(std::move(getProject)) {
-        instructions.setText("Paste a version 1 command script, preview its changes, then apply them in one undo step.",
+        instructions.setText("Open or paste a script, preview its changes, then apply them in one undo step.",
                              juce::dontSendNotification);
         source.setMultiLine(true);
         source.setReturnKeyStartsNewLine(true);
@@ -23,10 +23,11 @@ public:
         output.setMultiLine(true);
         output.setReadOnly(true);
         output.setTitle("Script preview and results");
-        for (auto* component : std::array<juce::Component*, 5>{&instructions, &source, &output, &preview, &apply})
+        for (auto* component : std::array<juce::Component*, 6>{&instructions, &source, &output, &open, &preview, &apply})
             addAndMakeVisible(component);
 
         apply.setEnabled(false);
+        open.onClick = [this] { openFile(); };
         source.onTextChange = [this] {
             if (apply.isEnabled() && source.getText() != reviewedText) invalidateReview("Script edited. Preview it again.");
         };
@@ -67,6 +68,7 @@ public:
         instructions.setBounds(bounds.removeFromTop(28));
         bounds.removeFromTop(8);
         auto buttons = bounds.removeFromBottom(30);
+        open.setBounds(buttons.removeFromLeft(116));
         apply.setBounds(buttons.removeFromRight(90));
         buttons.removeFromRight(8);
         preview.setBounds(buttons.removeFromRight(100));
@@ -77,6 +79,23 @@ public:
     }
 
 private:
+    void openFile() {
+        open.setEnabled(false);
+        chooser = std::make_unique<juce::FileChooser>("Open Alien Studio script", juce::File{}, "*.alienscript;*.json");
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe = juce::Component::SafePointer<ScriptConsole>(this)](const juce::FileChooser& dialog) {
+                if (!safe) return;
+                safe->open.setEnabled(true);
+                const auto file = dialog.getResult();
+                if (file == juce::File{}) return;
+                juce::String text;
+                const auto result = script::readScriptFile(file, text);
+                if (result.wasOk()) safe->source.setText(text, false);
+                safe->invalidateReview(result.wasOk() ? juce::String("Script loaded. Preview it before applying.")
+                                                       : result.getErrorMessage());
+            });
+    }
+
     void invalidateReview(const juce::String& message) {
         script.clear();
         reviewedText.clear();
@@ -89,7 +108,8 @@ private:
     juce::String reviewedText;
     juce::Label instructions;
     juce::TextEditor source, output;
-    juce::TextButton preview{"Preview"}, apply{"Apply"};
+    juce::TextButton open{"Open script..."}, preview{"Preview"}, apply{"Apply"};
+    std::unique_ptr<juce::FileChooser> chooser;
 };
 
 } // namespace alien

@@ -1,5 +1,6 @@
 #include "CommandEngine.h"
 #include "UserScript.h"
+#include "ControllerDispatcher.h"
 #include "PlaceSongClipFixture.h"
 #include "RackPreset.h"
 #include "StemSeparationTests.h"
@@ -885,7 +886,7 @@ static void userScriptChecks() {
             "internal commands are outside the public scripting API");
     require(!script.preview(controller, R"({"version":1,"commands":[{"command":"SetTempo","args":{"bpm":9999999999999999999}}]})").canApply,
             "oversized integer input is refused before JSON decoding");
-    require(!script.preview(controller, R"({"version":1,"commands":[{"command":"SetTempo","args":{"bpm":[[120]]}}]})").canApply,
+    require(!script.preview(controller, R"({"version":1,"commands":[{"command":"SetTempo","args":{"bpm":[[[[120]]]]}}]})").canApply,
             "deeply nested input is refused before JSON decoding");
     require(!script.preview(controller, juce::String::repeatedString(" ", alien::script::maxBytes) + valid).canApply,
             "oversized script input is refused");
@@ -910,10 +911,75 @@ static void userScriptChecks() {
     require(controller.undo() && !step().on, "undo restores the previous rack step");
 }
 
+static void userExtensionChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::script::UserScript script;
+    constexpr auto extension = R"({
+        "version": 1,
+        "commands": [
+            {"command":"InstallMidiDevice","args":{"track":0,"devices":[
+                {"kind":"pitch","on":true,"params":[12]},
+                {"kind":"velocity","on":false,"params":[40,110,0]}]}},
+            {"command":"MapController","args":{"source":"cc","channel":0,"controller":16,"target":"pan","track":0}},
+            {"command":"MapController","args":{"source":"note","channel":0,"controller":36,"target":"scene","slot":0}}
+        ]
+    })";
+
+    const auto oldDevice = alien::midifx::Device::make(alien::midifx::Kind::pitch);
+    alien::midifx::ChainSettings oldChain;
+    require(oldChain.add(oldDevice) && controller.setTrackMidiFx(0, oldChain), "fixture MIDI chain");
+    controller.markAsNewBaseline();
+    const auto review = script.preview(controller, extension);
+    require(review.canApply && review.text.contains("Pitch > Velocity (bypassed)") && review.text.contains("launch scene 1")
+            && controller.document().controllerMappings.empty(), "preview shows device order and hooks without installing them");
+    require(script.apply(controller).changed && controller.document().controllerMappings.size() == 2, "install both parts in a script transaction");
+    const auto& chain = controller.document().tracks[0].settings.midiFx;
+    require(chain.count == 2 && chain.devices[0].param[0] == 12
+            && chain.indexOfId(oldChain.devices[0].id) < 0, "install uses fresh device identities");
+    auto processor = std::make_unique<alien::midifx::Chain>();
+    std::vector<std::pair<int, bool>> notes;
+    const auto emit = [&](int pitch, float, bool on) { notes.emplace_back(pitch, on); };
+    processor->adopt(chain, emit);
+    processor->note(60, 0.6f, true, emit);
+    processor->note(60, 0.0f, false, emit);
+    require(notes == std::vector<std::pair<int, bool>>{{72, true}, {72, false}} && processor->sounding() == 0,
+            "the installed chain transforms playback and pairs note-offs");
+    require(controller.undo() && controller.document().tracks[0].settings.midiFx == oldChain
+            && controller.document().controllerMappings.empty(), "undo restores original MIDI graph and mappings");
+    require(controller.redo(), "restore extension");
+
+    alien::ControllerDispatcher hooks;
+    alien::MidiControllerEventQueue events;
+    int launches = 0;
+    hooks.launchScene = [&](int scene) { if (scene == 0) ++launches; };
+    events.push({16, 127});
+    events.push({static_cast<std::int16_t>(alien::controller_map::noteCodeBase + 36), 127});
+    events.push({static_cast<std::int16_t>(alien::controller_map::noteCodeBase + 36), 127});
+    require(hooks.drain(events, controller) == 2 && launches == 1
+            && controller.document().tracks[0].settings.pan == 1, "installed MIDI CC and note hooks dispatch with correct press semantics");
+    require(!script.preview(controller, R"({"version":1,"commands":[
+        {"command":"InstallMidiDevice","args":{"track":0,"devices":[{"kind":"pitch","on":true,"params":[99]}]}}]})").canApply,
+        "out-of-range device arguments never install");
+    require(!script.preview(controller, R"({"version":1,"commands":[
+        {"command":"InstallMidiDevice","args":{"track":0,"devices":[{"kind":"pitch","on":true,"params":[0],"id":5}]}}]})").canApply,
+        "extensions cannot supply device identities");
+
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("AlienExtensionTest", ".alienscript", false);
+    juce::String loaded;
+    require(file.replaceWithText(extension, false, false, "\n")
+            && alien::script::readScriptFile(file, loaded).wasOk() && loaded == extension, "load a UTF-8 extension file");
+    require(file.replaceWithText(juce::String::repeatedString(" ", alien::script::maxBytes + 1))
+            && alien::script::readScriptFile(file, loaded).failed(), "file loading enforces its read budget");
+    require(file.deleteFile(), "remove extension fixture");
+}
+
 int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
     userScriptChecks();
+    userExtensionChecks();
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
     masterVolumeCommandChecks();

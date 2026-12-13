@@ -307,6 +307,45 @@ static void versionHistoryTests() {
     std::cout << "PASS: opt-in local version history" << std::endl;
 }
 
+static void sharedSnapshotTests() {
+    using PC = alien::ProjectController;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("AlienSharedSnapshotTest", "", false);
+    require(root.createDirectory().wasOk(), "test snapshot folder");
+    PC::recoveryDirectoryOverride() = root.getChildFile("Recovery");
+    auto engine = std::make_unique<ToneEngine>();
+    PC controller(*engine);
+    const auto wait = [&] {
+        for (int i = 0; i < 400 && controller.isBusy(); ++i) pump(10);
+        require(!controller.isBusy(), "snapshot operation finishes");
+    };
+    const auto local = root.getChildFile("Local.alienstudio");
+    const auto shared = root.getChildFile("Shared");
+    require(shared.createDirectory().wasOk(), "create shared destination");
+    controller.writeProject(local, false);
+    wait();
+    require(controller.currentFile() == local && !controller.isDirty(), "project saved before sharing");
+    alien::command::CommandEngine commands(controller);
+    require(commands.execute(alien::command::SetTempo{132}).changed, "edit an unsaved snapshot");
+    const auto undoBefore = controller.undoLabel();
+    controller.publishSharedSnapshot(shared);
+    wait();
+    require(controller.currentFile() == local && controller.isDirty() && controller.undoLabel() == undoBefore,
+            "publication preserves local path, dirty state and history");
+    const auto folders = shared.findChildFiles(juce::File::findDirectories, false);
+    require(folders.size() == 1, "one snapshot published");
+    const auto file = folders[0].getChildFile("Session.alienstudio");
+    const auto content = file.loadFileAsString();
+    require(commands.execute(alien::command::SetTempo{147}).changed, "make a newer local edit");
+    controller.openSharedSnapshot(file);
+    wait();
+    require(controller.document().bpm == 132 && controller.currentFile() == juce::File{} && controller.isDirty()
+            && file.loadFileAsString() == content, "opening a snapshot restores edits as an unsaved copy");
+    controller.discardRecovery();
+    PC::recoveryDirectoryOverride() = {};
+    require(root.deleteRecursively(), "remove snapshot test folder");
+}
+
 static void recentProjectsAndTemplatesTests() {
     using PC = alien::ProjectController;
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioRecentTemplates", "", false);
@@ -1742,6 +1781,7 @@ int main() {
     mediaIndexTests();
     missingAudioTests();
     versionHistoryTests();
+    sharedSnapshotTests();
     recentProjectsAndTemplatesTests();
     timelineIntegrationTests();
     arrangementPublishTests();
