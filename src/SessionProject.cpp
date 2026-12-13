@@ -608,6 +608,16 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("instrument", track.instrument);
         object->setProperty("gain", track.gain);
         object->setProperty("pan", track.pan);
+        if (track.stereoWidth != 1.0f) object->setProperty("stereoWidth", track.stereoWidth);
+        if (track.invertPolarity) object->setProperty("invertPolarity", true);
+        if (track.splitPan != SplitPanSettings{}) {
+            const juce::var split(new juce::DynamicObject());
+            auto* splitObject = split.getDynamicObject();
+            splitObject->setProperty("left", track.splitPan.left);
+            splitObject->setProperty("right", track.splitPan.right);
+            splitObject->setProperty("enabled", track.splitPan.enabled);
+            object->setProperty("splitPan", split);
+        }
         object->setProperty("mute", track.mute);
         object->setProperty("solo", track.solo);
         object->setProperty("freezeScene",track.freezeScene);
@@ -662,7 +672,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         }
         rootObject->setProperty("sceneFollows", juce::var(follows));
     }
-    // Scene tempo and time-signature triggers (format 95), written only when a scene has one.
+    // Scene tempo and time-signature triggers (format 96), written only when a scene has one.
     if (std::any_of(project.sceneTriggers.begin(), project.sceneTriggers.end(), [](const SceneTrigger& t) { return !t.isDefault(); })) {
         juce::Array<juce::var> triggers;
         for (const auto& t : project.sceneTriggers) {
@@ -1578,6 +1588,31 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             auto& track = parsed.trackSettings[static_cast<std::size_t>(i)];
             track = {static_cast<int>(p), static_cast<float>(g), static_cast<float>(pan),
                 static_cast<bool>(mute), static_cast<bool>(solo)};
+            if (object->hasProperty("stereoWidth")) {
+                const auto value = object->getProperty("stereoWidth");
+                const auto width = static_cast<double>(value);
+                if ((!value.isDouble() && !value.isInt()) || !std::isfinite(width) || width < 0.0 || width > 2.0) {
+                    error = "Invalid track stereo width.";
+                    return false;
+                }
+                track.stereoWidth = static_cast<float>(width);
+            }
+            if (object->hasProperty("splitPan")) {
+                const auto split = object->getProperty("splitPan");
+                const auto left = split.getProperty("left", {}), right = split.getProperty("right", {});
+                const auto enabled = split.getProperty("enabled", {});
+                if ((!left.isDouble() && !left.isInt()) || (!right.isDouble() && !right.isInt()) || !enabled.isBool()
+                    || !SplitPanSettings::validPan(static_cast<double>(left)) || !SplitPanSettings::validPan(static_cast<double>(right))) {
+                    error = "Invalid track split stereo pan.";
+                    return false;
+                }
+                track.splitPan = {static_cast<float>(left), static_cast<float>(right), static_cast<bool>(enabled)};
+            }
+            if (object->hasProperty("invertPolarity")) {
+                const auto inverted = object->getProperty("invertPolarity");
+                if (!inverted.isBool()) { error = "Invalid track polarity."; return false; }
+                track.invertPolarity = static_cast<bool>(inverted);
+            }
             if (object->hasProperty("instrument")) {
                 const auto instrument = object->getProperty("instrument");
                 if (!instrument.isInt()) { error = "Invalid instrument type."; return false; }
@@ -1687,9 +1722,9 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             parsed.sceneFollows[static_cast<std::size_t>(i)] = f;
         }
     }
-    if (rootObject->hasProperty("sceneTriggers")) {   // format 95
+    if (rootObject->hasProperty("sceneTriggers")) {   // format 96
         const auto* triggers = rootObject->getProperty("sceneTriggers").getArray();
-        if (formatVersion < 95 || triggers == nullptr || triggers->size() != sceneCount) { error = "Scene tempo triggers are invalid."; return false; }
+        if (formatVersion < 96 || triggers == nullptr || triggers->size() != sceneCount) { error = "Scene tempo triggers are invalid."; return false; }
         for (int i = 0; i < sceneCount; ++i) {
             const auto* entry = (*triggers)[i].getDynamicObject();
             const auto tempo = entry != nullptr ? entry->getProperty("tempo") : juce::var{};

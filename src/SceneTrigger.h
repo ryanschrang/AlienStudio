@@ -1,5 +1,5 @@
 #pragma once
-// Scene tempo and time-signature triggers (7.4 part 3, format 95): launching a scene can change the live tempo and the
+// Scene tempo and time-signature triggers (7.4 part 3, format 96): launching a scene can change the live tempo and the
 // Session's bar length. Pure rules here; the controller applies them when the scene really starts and puts the project's
 // tempo and 4/4 back when the Session stops.
 #include <string>

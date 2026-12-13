@@ -1,5 +1,5 @@
 #pragma once
-// Scene tempo and time-signature triggers (7.4 part 3, format 95): a scene can start at its own tempo and bar length. The
+// Scene tempo and time-signature triggers (7.4 part 3, format 96): a scene can start at its own tempo and bar length. The
 // command is one Undo step, a copy of a scene keeps it, it is saved with the project, and the controller applies it when the
 // scene really starts and puts the project's tempo and 4/4 back when the Session stops.
 static void sceneTriggerChecks() {
@@ -38,15 +38,15 @@ static void sceneTriggerChecks() {
     }
     require(commands.execute(cmd::DuplicateScene{1}).ok && d.scenes[2].trigger == SceneTrigger{90, 3, 4}, "a copy of a scene starts the same way");
     require(c.undo(), "undo the copy");
-    // Saved (format 95); a format 94 file cannot hold it.
+    // Saved (format 96); a format 95 file cannot hold it.
     {
         const auto json = alien::serializeSessionProject(alien::toProjectData(d));
         alien::SessionProjectData loaded; juce::String error;
         require(alien::parseSessionProject(json, loaded, error) && loaded.sceneTriggers[1] == SceneTrigger{90, 3, 4} && loaded.sceneTriggers[0].isDefault()
                 && alien::fromProjectData(loaded).scenes[1].trigger == SceneTrigger{90, 3, 4}, "the trigger is saved with the scene");
         auto old = juce::JSON::parse(json);
-        old.getDynamicObject()->setProperty("version", 94);
-        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "a format 94 file cannot hold it");
+        old.getDynamicObject()->setProperty("version", 95);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "a format 95 file cannot hold it");
     }
     // Live: the trigger lands when the scene's start is reported, and goes when the Session stops.
     engine->patternMode.store(1);
