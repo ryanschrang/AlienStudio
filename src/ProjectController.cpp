@@ -1,6 +1,7 @@
 #include "ProjectController.h"
 #include "AudioFileWrite.h"
 #include "AudioImportFormats.h"
+#include "SharedProjectSnapshot.h"
 #include <algorithm>
 #include <utility>
 
@@ -472,6 +473,33 @@ void ProjectController::openVersion(const juce::File& version) {
     if (busy || projectFile == juce::File{} || !version.existsAsFile()) return;
     openingVersionOf = projectFile;
     openProject(version, false);
+}
+
+void ProjectController::publishSharedSnapshot(const juce::File& folder) {
+    if (!canEditMidiClips()) return;
+    if (onBeforeSnapshot) onBeforeSnapshot();
+    const auto snapshot = std::make_shared<SessionProjectData>(toProjectData(doc));
+    const auto name = projectFile.getFileNameWithoutExtension();
+    setBusy(true);
+    status("Publishing shared snapshot...", folder.getFullPathName());
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, folder, name, snapshot] {
+        juce::String error;
+        const auto published = project_sharing::publish(folder, name, *snapshot, error);
+        juce::MessageManager::callAsync([this, token, published, error] {
+            if (token.lock() == nullptr) return;
+            setBusy(false);
+            if (published == juce::File{}) status("Could not publish shared snapshot", error);
+            else status("Snapshot ready in the shared folder", published.getFullPathName());
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(std::move(job));
+}
+
+void ProjectController::openSharedSnapshot(const juce::File& file) {
+    if (!canEditMidiClips()) return;
+    beginProjectOpen(file, false, true);
 }
 
 void ProjectController::deleteRecoveryFiles() {
@@ -1995,14 +2023,22 @@ void ProjectController::writeProject(juce::File file, bool portable, std::functi
 }
 
 void ProjectController::openProject(const juce::File& file, bool recovered) {
+    if (!recovered && !openingTemplate && openingVersionOf == juce::File{} && project_sharing::isSnapshotFile(file)) {
+        openSharedSnapshot(file);
+        return;
+    }
+    beginProjectOpen(file, recovered, false);
+}
+
+void ProjectController::beginProjectOpen(const juce::File& file, bool recovered, bool shared) {
     if (busy) return;
     setBusy(true);
     status(ui8("Opening project\xe2\x80\xa6"), {});
     std::weak_ptr<int> token = alive;
-    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, file, recovered] {
-        auto result = std::make_shared<LoadResult>(loadProjectFile(file));
-        juce::MessageManager::callAsync([this, token, file, result, recovered] {
-            if (token.lock() != nullptr) finishLoad(file, *result, recovered);
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, file, recovered, shared] {
+        auto result = std::make_shared<LoadResult>(loadProjectFile(file, shared));
+        juce::MessageManager::callAsync([this, token, file, result, recovered, shared] {
+            if (token.lock() != nullptr) finishLoad(file, *result, recovered, shared);
         });
         return juce::ThreadPoolJob::jobHasFinished;
     };
@@ -3139,13 +3175,23 @@ juce::String ProjectController::describeOffline(const std::vector<MissingMedia>&
     return text.trimEnd();
 }
 
-ProjectController::LoadResult ProjectController::loadProjectFile(const juce::File& file) {
+ProjectController::LoadResult ProjectController::loadProjectFile(const juce::File& file, bool shared) {
     LoadResult result;
+    if (shared && (!project_sharing::isSnapshotFile(file)
+                   || !project_sharing::regularSharedEntry(file.getParentDirectory(), true)
+                   || !project_sharing::regularSharedEntry(file, false))) {
+        result.error = "Choose Session.alienstudio inside a published snapshot folder.";
+        return result;
+    }
     if (file.getSize() <= 0 || file.getSize() > maxProjectFileBytes) {
         result.error = "Project file is empty or exceeds the 128 MiB limit.";
         return result;
     }
     if (!parseSessionProject(file.loadFileAsString(), result.project, result.error)) return result;
+    if (shared && !project_sharing::mediaAvailable(file, result.project)) {
+        result.error = "Snapshot audio is missing or invalid. Wait for the shared folder to finish syncing and try again.";
+        return result;
+    }
     const int tracks = result.project.trackCount(), scenes = result.project.sceneCount();
     result.audio.resize(static_cast<std::size_t>(tracks * scenes));
     std::map<juce::String, AudioClipImportResult> drumSources;
@@ -3234,12 +3280,16 @@ ProjectController::LoadResult ProjectController::loadProjectFile(const juce::Fil
     return result;
 }
 
-void ProjectController::finishLoad(const juce::File& file, const LoadResult& result, bool recovered) {
+void ProjectController::finishLoad(const juce::File& file, const LoadResult& result, bool recovered, bool shared) {
     setBusy(false);
     const auto versionOf = std::exchange(openingVersionOf, juce::File{});
     const bool asVersion = versionOf != juce::File{} && !recovered;
     const bool asTemplate = std::exchange(openingTemplate, false) && !recovered && !asVersion;
     if (result.error.isNotEmpty()) { status((asTemplate ? "Template open failed: " : "Open failed: ") + result.error, result.error); return; }
+    if (shared && !result.missing.empty()) {
+        status("Could not open the shared snapshot", describeOffline(result.missing));
+        return;
+    }
     releaseReplacedAudio();   // what earlier opens replaced, if the engine has let go of it
     if (result.decodedBytes > maxSessionAudioBytes - retainedBytes) {
         status(asTemplate ? "Template open failed: retained audio memory limit reached" : "Open failed: retained audio memory limit reached",
@@ -3308,17 +3358,17 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
     for (const auto& [path, clip] : result.rackClips) { rackAudio[path] = clip; retained.push_back(clip); }
     retainedBytes += result.decodedBytes;
     doc = std::move(loaded);
-    projectFile = asTemplate ? juce::File{} : recovered ? recoveringFrom : asVersion ? versionOf : file;
+    projectFile = (asTemplate || shared) ? juce::File{} : recovered ? recoveringFrom : asVersion ? versionOf : file;
     pushDocumentToEngine();
     runtimeDirty = false;
     history.reset(doc);
     // The replaced project's audio, and the rack samples only it used (D14), freed once the engine lets go of them.
     awaitAudioRelease(setAsideRetainedAudio(forgetUnusedRackAudio()));
-    // A recovered session or opened version has never been saved by the user; a template starts clean and untitled.
-    savedId = (recovered || asVersion) ? 0 : history.currentId();
+    // Recovered sessions and opened snapshots start unsaved. Templates start clean and untitled.
+    savedId = (recovered || asVersion || shared) ? 0 : history.currentId();
     autosavedId = 0;
     if (!recovered) discardRecovery();
-    if (!recovered && !asVersion && !asTemplate) recordRecentProject(file);
+    if (!recovered && !asVersion && !asTemplate && !shared) recordRecentProject(file);
     if (onDocumentReplaced) onDocumentReplaced();
     historyChanged();
     const auto offline = result.missing.empty() ? juce::String{}
@@ -3329,6 +3379,7 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
                           + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, offlineDetail);
     else if (asVersion) status("Opened the version of " + projectFile.getFileName() + " from " + versionLabel(file)
                                + juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 save to keep it")) + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);
+    else if (shared) status("Opened a shared snapshot as an untitled project", file.getFullPathName());
     else if (asTemplate) {
         const auto name = sameFile(file, defaultTemplateFile()) ? juce::String("Default") : templateLabel(file);
         status("New session from template " + name + offline, result.missing.empty() ? file.getFullPathName() : offlineDetail);

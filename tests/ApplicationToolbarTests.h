@@ -46,6 +46,8 @@ static void applicationToolbarChecks() {
     require(!entry(4,Menu::audioSettings).isEnabled&&!entry(0,Menu::newProject).isEnabled,"recording blocks device changes and project replacement");
     require(!entry(2,Menu::saveWindowLayout).isEnabled && !entry(2,Menu::resetWindowLayout).isEnabled, "layout commands refuse while recording");
     require(!entry(6,Menu::scriptConsole).isEnabled,"Script Console refuses while recording");
+    require(!entry(0,Menu::publishSnapshot).isEnabled && !entry(0,Menu::openSharedSnapshot).isEnabled,
+            "publishing and opening shared snapshots refuse while recording");
     state.busy=true;
     require(entry(3,Menu::record).isEnabled,"stopping an active take remains available while busy");
     toolbar.menuItemSelected(Menu::record,3);require(commands==std::vector<int>{Menu::record},"stop-take command dispatches");
@@ -238,7 +240,7 @@ static void applicationToolbarChecks() {
             require(commands.size()==before+1&&commands.back()==item.itemID,"every listed action reaches callback with its own ID");
         }}
     }
-    require(ids.size()==44,"all application commands and nine views are reachable");
+    require(ids.size()==46,"all application commands and nine views are reachable");
     for(int index:{-1,toolbar.getMenuBarNames().size(),99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
     for(int width:{960,1180,1280,1920}) {
         toolbar.setSize(width,Menu::height);

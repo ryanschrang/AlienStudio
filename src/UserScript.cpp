@@ -1,11 +1,14 @@
 #include "UserScript.h"
+#include "MidiFxPresets.h"
+#include <cstring>
 
 namespace alien::script {
 namespace {
 
 constexpr std::string_view supportedCommands[]{
     "RenameTrack", "SetTrackVolume", "SetTrackPan", "SetTrackMute",
-    "SetTempo", "SetRackStep", "SetRackStepValue"
+    "SetTempo", "SetRackStep", "SetRackStepValue", "InstallMidiDevice",
+    "MapController", "ClearControllerMapping"
 };
 
 bool digit(char c) { return c >= '0' && c <= '9'; }
@@ -13,7 +16,7 @@ bool digit(char c) { return c >= '0' && c <= '9'; }
 // JUCE's JSON parser allows trailing input and recurses into containers. Limit
 // nesting and the size of numeric digit runs before handing it any user input.
 bool boundedJson(std::string_view text) {
-    constexpr int maxDepth = 4;  // script, command array, command, arguments
+    constexpr int maxDepth = 7;  // script, commands, entry, args, devices, device, params
     std::array<char, maxDepth> closers{};
     int depth = 0;
     int digits = 0;
@@ -67,7 +70,47 @@ command::Result refused(const juce::String& error, int index = -1) {
     return {false, error, index, false};
 }
 
-command::Result parse(const juce::String& source, std::vector<command::Command>& commands) {
+std::optional<command::Command> installMidiDevice(const juce::var& args, const ProjectDocument& project,
+                                                    const std::vector<command::Command>& parsed, juce::String& error) {
+    const auto& trackValue = args["track"];
+    if (!trackValue.isInt() || static_cast<int>(trackValue) < 0 || static_cast<int>(trackValue) >= project.trackCount()) {
+        error = "Choose an existing track for the MIDI device.";
+        return {};
+    }
+    const auto track = static_cast<int>(trackValue);
+    if (std::any_of(parsed.begin(), parsed.end(), [track](const auto& entry) {
+            const auto* install = std::get_if<command::SetTrackMidiFx>(&entry);
+            return install != nullptr && install->track == track;
+        })) {
+        error = "Install one MIDI device chain per track in a script.";
+        return {};
+    }
+
+    const auto* devices = args["devices"].getArray();
+    if (args.getDynamicObject()->getProperties().size() != 2 || devices == nullptr || devices->isEmpty()
+        || devices->size() > midifx::maxDevices) {
+        error = "Provide a track and one to eight MIDI effects.";
+        return {};
+    }
+    for (const auto& item : *devices) {
+        const auto* device = item.getDynamicObject();
+        if (device == nullptr || device->getProperties().size() != 3 || !device->hasProperty("kind")
+            || !device->hasProperty("on") || !device->hasProperty("params")) {
+            error = "Each MIDI effect needs kind, on, and params.";
+            return {};
+        }
+    }
+    midifx::ChainSettings chain;
+    if (!midiFxFromVar(args["devices"], chain)) {
+        error = "Check each MIDI effect kind and its parameter values.";
+        return {};
+    }
+    const auto& current = project.tracks[static_cast<std::size_t>(track)].settings.midiFx;
+    return command::SetTrackMidiFx{track, midifx_presets::withFreshIds(chain, current)};
+}
+
+command::Result parse(const juce::String& source, const ProjectDocument& project,
+                      std::vector<command::Command>& commands) {
     const auto bytes = source.getNumBytesAsUTF8();
     if (bytes > maxBytes) return refused("Scripts are limited to 64 KiB.");
     if (!boundedJson({source.toRawUTF8(), bytes}))
@@ -100,7 +143,8 @@ command::Result parse(const juce::String& source, std::vector<command::Command>&
                       std::string_view(commandName.toRawUTF8())) == std::end(supportedCommands))
             return refused("This command is outside the Script Console API.", i);
         juce::String error;
-        auto decodedCommand = command::parse(commandName, args, error);
+        auto decodedCommand = commandName == "InstallMidiDevice"
+            ? installMidiDevice(args, project, parsed, error) : command::parse(commandName, args, error);
         if (!decodedCommand) return refused(error, i);
         parsed.push_back(std::move(*decodedCommand));
     }
@@ -114,6 +158,21 @@ bool canEdit(const ProjectController& controller) {
 
 } // namespace
 
+juce::Result readScriptFile(const juce::File& file, juce::String& text) {
+    auto stream = file.createInputStream();
+    if (!stream || stream->failedToOpen()) return juce::Result::fail("Could not open the script file.");
+    juce::MemoryBlock contents;
+    const auto bytes = stream->readIntoMemoryBlock(contents, maxBytes + 1);
+    if (bytes == 0 || bytes > maxBytes || stream->getStatus().failed())
+        return juce::Result::fail("Choose a readable script file up to 64 KiB.");
+    const auto* utf8 = static_cast<const char*>(contents.getData());
+    if (std::memchr(utf8, 0, bytes) != nullptr || !juce::CharPointer_UTF8::isValidString(utf8, static_cast<int>(bytes)))
+        return juce::Result::fail("Script files must contain UTF-8 text.");
+    text = juce::String::fromUTF8(utf8, static_cast<int>(bytes));
+    if (text.startsWithChar(0xfeff)) text = text.substring(1);
+    return juce::Result::ok();
+}
+
 juce::String commandError(const command::Result& result) {
     return result.failedCommand < 0 ? result.error
         : "Command " + juce::String(result.failedCommand + 1) + ": " + result.error;
@@ -122,15 +181,28 @@ juce::String commandError(const command::Result& result) {
 Review UserScript::preview(ProjectController& controller, const juce::String& source) {
     clear();
     if (!canEdit(controller)) return {false, "Wait for the project operation or recording to finish."};
-    const auto parsed = parse(source, commands);
+    const auto parsed = parse(source, controller.document(), commands);
     if (!parsed.ok) return {false, commandError(parsed)};
     const auto predicted = command::CommandEngine(controller).preview(commands);
     if (!predicted.ok) return {false, commandError(predicted)};
     if (!predicted.changed) return {false, "The script would leave the project unchanged."};
 
     juce::StringArray changes;
-    for (int i = 0; i < predicted.changes.size(); ++i)
-        changes.add(juce::String(i + 1) + ". " + predicted.changes[i].replaceCharacters("\r\n", "  "));
+    for (int i = 0; i < predicted.changes.size(); ++i) {
+        auto description = predicted.changes[i].replaceCharacters("\r\n", "  ");
+        if (const auto* effect = std::get_if<command::SetTrackMidiFx>(&commands[static_cast<std::size_t>(i)])) {
+            juce::StringArray stages;
+            for (int stage = 0; stage < effect->chain.count; ++stage) {
+                const auto& device = effect->chain.devices[static_cast<std::size_t>(stage)];
+                auto text = juce::String(midifx::info(device.kind).title);
+                if (!device.enabled) text += " (bypassed)";
+                stages.add(text);
+            }
+            const auto track = command::detail::trackTitle(controller.document(), effect->track).replaceCharacters("\r\n", "  ");
+            description = "Replace MIDI effects on " + track + " with " + stages.joinIntoString(" > ");
+        }
+        changes.add(juce::String(i + 1) + ". " + description);
+    }
     baseline = std::make_unique<ProjectDocument>(controller.document());
     return {true, changes.joinIntoString("\n")};
 }

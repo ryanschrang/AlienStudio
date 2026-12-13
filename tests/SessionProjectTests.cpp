@@ -1,5 +1,6 @@
 #include "SessionProject.h"
 #include "PortableProject.h"
+#include "SharedProjectSnapshot.h"
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -74,6 +75,24 @@ static void portableProjectTests() {
     require(alien::writeSessionProjectFile(movedTarget, loaded, false, saved, error)
         && !juce::File::isAbsolutePath(saved.clips[0][0].audioFilePath), "normal save retains portable references");
     require(alien::resolveProjectAudio(movedTarget, "../outside.wav") == juce::File{}, "reject escaping relative reference");
+    const auto shared = root.getChildFile("shared");
+    require(shared.createDirectory().wasOk(), "create a shared folder fixture");
+    const auto snapshot = alien::project_sharing::publish(shared, "Song", loaded, error);
+    const auto secondSnapshot = alien::project_sharing::publish(shared, "Song", loaded, error);
+    require(alien::project_sharing::isSnapshotFile(snapshot) && snapshot.existsAsFile()
+            && secondSnapshot.existsAsFile() && snapshot != secondSnapshot, "published snapshots are distinct");
+    auto sharedData = std::make_unique<alien::SessionProjectData>();
+    require(alien::parseSessionProject(snapshot.loadFileAsString(), *sharedData, error)
+            && alien::project_sharing::mediaAvailable(snapshot, *sharedData), "snapshot is self-contained");
+    const auto media = alien::resolveProjectAudio(snapshot, sharedData->clips[0][0].audioFilePath);
+    require(media.loadFileAsString() == "first audio bytes" && media.deleteFile()
+            && !alien::project_sharing::mediaAvailable(snapshot, *sharedData), "incomplete sync refuses the snapshot");
+    sharedData->clips[0][0].audioFilePath = movedTarget.getFullPathName();
+    require(!alien::project_sharing::mediaAvailable(snapshot, *sharedData), "shared snapshots cannot reference external audio");
+    loaded.clips[0][0].audioFilePath = moved.getChildFile("unavailable.wav").getFullPathName();
+    require(alien::project_sharing::publish(shared, "Song", loaded, error) == juce::File{}
+            && shared.findChildFiles(juce::File::findDirectories, false).size() == 2,
+            "failed publication leaves existing snapshots and removes its staging folder");
     require(root.deleteRecursively(), "remove owned test directory");
 }
 

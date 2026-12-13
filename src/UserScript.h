@@ -24,6 +24,8 @@ private:
     std::vector<command::Command> commands;
 };
 
+juce::Result readScriptFile(const juce::File& file, juce::String& text);
+
 juce::String commandError(const command::Result& result);
 
 } // namespace alien::script
