@@ -835,7 +835,7 @@ static void projectTuningCommandChecks() {
 
 
 static void userScriptChecks() {
-    auto engine = std::make_unique<alien::ToneEngine>();
+    auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController controller(*engine);
     alien::script::UserScript script;
     constexpr auto valid = R"({
