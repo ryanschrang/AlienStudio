@@ -1,0 +1,74 @@
+# Out-of-process plugin hosting (roadmap 8.2)
+
+Goal: a plugin that corrupts the heap, hangs or crashes on its own thread must cost the user one
+plugin, never the session or unsaved work. `FaultGuard.h` already contains the common faults on the
+calling thread; it cannot contain heap corruption, a crash on a plugin-owned thread or a fail-fast
+exit, and it cannot recover from a hang. Only a process boundary does.
+
+## Shape
+
+```
+host process                                      worker process (one per sandboxed plugin)
+  audio thread ── HostPort::exchange ──┐          ┌── WorkerPort ── plugin (VST3 now, CLAP next)
+                                       ▼          ▲
+            shared memory:  [audio host->worker ring] [audio worker->host ring]
+                            [event host->worker ring] [event worker->host ring]
+                            [header: heartbeats, state, generation, shutdown]
+  message thread ── Sandbox::poll ── Watchdog ── WorkerProcess (start / kill / restart)
+```
+
+* One worker per plugin instance (a crash takes out that plugin only).
+* The audio exchange is **synchronous with a deadline**: the host sends block N, waits at most the
+  deadline for block N's answer, and on a miss outputs silence and counts a dropout. This keeps
+  latency at zero extra blocks and makes failure local to one block. Latency compensation (letting
+  the worker run one block behind, reported to `PluginRuntime`'s alignment) is a later option.
+* Rings are single-producer single-consumer, framed, lock-free and wait-free; push and pop allocate
+  nothing, lock nothing and make no system call (tested).
+* The host never waits for a dead worker: `HostPort::setAvailable(false)` makes `exchange` return
+  silence immediately. The supervisor only touches the rings after the audio thread has left
+  `exchange` (`busy()`), then resets them and starts a replacement on the same channel, so the audio
+  thread's `HostPort` stays valid across restarts.
+* Health: the worker raises a heartbeat every loop pass. `Watchdog` turns (heartbeat, process alive,
+  clock) into starting / healthy / stalled / dead. A dead or stalled worker is replaced (a stalled
+  one is killed first).
+* Orphans: on Windows the worker is in a kill-on-close job object, and the worker exits itself if the
+  host's heartbeat stops. Neither depends on the other.
+* Crash dialogs: the worker sets `SEM_NOGPFAULTERRORBOX` so nobody has to click one.
+
+## Delivered in part 1 (`src/SandboxTransport.h`, `tests/SandboxTransportTests.cpp`)
+
+The transport only: rings, shared block, `HostPort`, `WorkerPort`, `Watchdog`, `WorkerProcess`,
+`Sandbox`. No plugin is loaded and nothing in the application uses it yet; no project format change.
+
+Tested on Windows with a real second process (this test program started with `--worker`): 300 blocks
+round-trip; a worker that really dereferences null is detected (exit code `0xC0000005`), silence plays
+meanwhile and a replacement serves correct audio again; a worker that really hangs is killed and
+replaced; a worker whose host went quiet exits by itself.
+
+## Next parts
+
+2. **Worker program** (`AlienPluginWorker`): loads one VST3 through the existing `PluginHost` code
+   paths inside the worker, runs it from `WorkerPort`, answers parameter/state/latency/tail queries
+   over the event ring. Audio block size, sample rate and bus layout are negotiated at prepare time.
+3. **Host integration** behind an opt-in "Run plugins in a separate process" setting:
+   `PluginRuntime::Slot` gets a sandboxed variant; `PluginHost` keeps one code path for editors,
+   presets and automation by proxying them over the event ring.
+4. **Editor windows**: the worker owns the editor window and the host shows it as a child window
+   (Windows: parented HWND), or the worker shows its own top-level window first.
+5. **State on crash**: the host keeps the last saved plugin state (the existing project autosave plus a
+   periodic `getStateInformation` snapshot) so the replacement worker is restored to it. Held MIDI notes
+   are not replayed; the host sends explicit note-offs to the replacement before its first block.
+6. **CLAP** as a second format running through the same worker, then **ARA2** (needs its own SDK
+   license check and a document-controller model the timeline does not have yet).
+
+## Open questions
+
+* After a stall the host's queue can be full of stale blocks (the worker must work through them before
+  a new block fits). Options: the worker skips to the newest queued block; or the host flushes by
+  restarting. Not decided; part 1 only reports `queueFull`.
+* Cost: one process per plugin means memory and start-up time for large racks. Possible: share one
+  worker across instances of the same plugin vendor (weaker isolation) as a setting.
+* Latency: synchronous exchange adds one IPC round trip per block (measured under 0.4 ms worst case in
+  the transport test on the development PC, not under plugin load). A worker running one block ahead
+  would tolerate more jitter at the cost of one block of reported latency.
+* Linux and macOS paths (`shm_open`, `posix_spawn`) are written but untested.

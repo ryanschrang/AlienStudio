@@ -509,6 +509,13 @@ if(BUILD_TESTING)
     target_link_libraries(FaultGuardTests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME FaultGuardTests COMMAND FaultGuardTests)
 
+    # Out-of-process plugin hosting, part 1 (roadmap 8.2): shared-memory rings, bounded audio exchange,
+    # watchdog and a real worker process that crashes, hangs and is orphaned. Plain C++ (no JUCE, no plugin).
+    add_executable(SandboxTransportTests tests/SandboxTransportTests.cpp)
+    target_include_directories(SandboxTransportTests PRIVATE src)
+    target_link_libraries(SandboxTransportTests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    add_test(NAME SandboxTransportTests COMMAND SandboxTransportTests)
+
     # The host surviving plugins that crash, throw or emit NaN (test plugins that really do).
     # Plugin blocklist (T1-09): crashed plugins remembered and refused, allowed again, startup-scan switch.
     add_executable(PluginBlocklistTests tests/PluginBlocklistTests.cpp)
