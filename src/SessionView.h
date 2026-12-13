@@ -184,6 +184,7 @@ public:
                 cancelControllerLearn();
             } else {
                 const int target = controllerTarget.getSelectedId();
+                if (onControllerLearnArmed) onControllerLearnArmed();
                 setLearning(target);
                 if (target == pluginTargetId) {
                     const auto command = targetCommand(target);
@@ -311,6 +312,8 @@ public:
     std::function<void(std::uint64_t)> onEditRackClip;
     // P0 WS-3 part 3: the plugin parameter last touched in a plugin's window, with its name, for the MIDI map chooser.
     std::function<std::optional<std::pair<alien::automation::ParameterTarget, juce::String>>()> lastTouchedParameter;
+    // Called when this view arms MIDI learn, so a learn begun from a plug-in window is dropped: only one is ever armed.
+    std::function<void()> onControllerLearnArmed;
     std::function<void(juce::PopupMenu, std::function<void(int)>)> rackMenuLauncher;
     void showRackClipMenu() {
         const auto& rack = controller.channelRack();
@@ -776,7 +779,8 @@ public:
         refreshClips();
         if (isShowing()) trackStrip.repaint();
         refreshControllerTargets();
-        const int learned = engine.controllerMappings.takeLearned();
+        // Only while this view is learning: a learn armed from a plug-in window is that window's to take.
+        const int learned = learningTarget >= 0 ? engine.controllerMappings.takeLearned() : -1;
         if (learned >= 0 && learningTarget >= 0) {   // P0 WS-3: the learned CC is bound by a command, one Undo step
             juce::String refusal;
             const bool newPlugin = learningTarget == nextPluginTargetId;
