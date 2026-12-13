@@ -309,7 +309,7 @@ struct RemoveSongChord { std::uint32_t chord{}; };
 // Clips placed in the Song, named by their region ids (which last while the project is open). A move or slip is a
 // distance in ticks; trims, fade handles and crossfades act on one clip (a crossfade on a touching left and right pair).
 // GroupSongClips carries its new group's id, so Preview and execute agree.
-struct MoveSongClips { timeline::Ids clips; std::int64_t ticks{}; int lanes{}; };
+struct MoveSongClips { timeline::Ids clips; std::int64_t ticks{}; int lanes{}; bool followAutomation{}; };
 struct TrimSongClipStart { std::uint32_t clip{}; std::int64_t tick{}; };
 struct TrimSongClipEnd { std::uint32_t clip{}; std::int64_t tick{}; };
 struct SlipSongClips { timeline::Ids clips; std::int64_t ticks{}; };
@@ -330,8 +330,8 @@ struct ReverseSongClips { timeline::Ids clips; bool reversed{}; };
 // These make clips. The new ones take the next Song ids, which a Preview of them hands out too.
 // CopySongClips copies the clips `ticks` later (earlier when negative) and rack patterns `lanes` lanes down, as one unit.
 struct SplitSongClips { timeline::Ids clips; std::int64_t tick{}; };
-struct DuplicateSongClips { timeline::Ids clips; };
-struct CopySongClips { timeline::Ids clips; std::int64_t ticks{}; int lanes{}; };
+struct DuplicateSongClips { timeline::Ids clips; bool followAutomation{}; };
+struct CopySongClips { timeline::Ids clips; std::int64_t ticks{}; int lanes{}; bool followAutomation{}; };
 // Recorded takes, by id. CompSongTake plays the take from `start` to `end` (ticks) on its track over what is
 // there, as new Song clips; the take is kept. ForgetSongTake removes it from the take list; the comp and its
 // audio stay.

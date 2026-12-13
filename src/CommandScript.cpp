@@ -261,6 +261,7 @@ juce::var arguments(const Command& command) {
         juce::Array<juce::var> list;
         for (const auto v : edit->clips) list.add(id(v));
         object->setProperty("clips", list);
+        if (edit->followAutomation) object->setProperty("followAutomation", true);
         switch (edit->kind) {
         case Kind::move: case Kind::copy: object->setProperty("ticks", static_cast<juce::int64>(edit->ticks)); object->setProperty("lanes", edit->lanes); break;
         case Kind::split: object->setProperty("tick", static_cast<juce::int64>(edit->ticks)); break;
@@ -754,7 +755,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 91: { const auto id = marker("marker"); command = ColourSongMarker{id, integer("colour")}; break; }
         case 92: command = RemoveSongMarker{marker("marker")}; break;
         case 93: { const auto start = wide("start"), end = wide("end"); command = SetSongLoop{start, end, boolean("enabled")}; break; }
-        case 94: { auto ids = clips("clips"); const auto ticks = wide("ticks"); command = MoveSongClips{std::move(ids), ticks, integer("lanes")}; break; }
+        case 94: { auto ids = clips("clips"); const auto ticks = wide("ticks"); command = MoveSongClips{std::move(ids), ticks, integer("lanes"), object->hasProperty("followAutomation") && boolean("followAutomation")}; break; }
         case 95: { const auto id = marker("clip"); command = TrimSongClipStart{id, wide("tick")}; break; }
         case 96: { const auto id = marker("clip"); command = TrimSongClipEnd{id, wide("tick")}; break; }
         case 97: { auto ids = clips("clips"); command = SlipSongClips{std::move(ids), wide("ticks")}; break; }
@@ -778,8 +779,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 109: { auto ids = clips("clips"); command = LoopSongClips{std::move(ids), boolean("looped")}; break; }
         case 110: { auto ids = clips("clips"); command = ReverseSongClips{std::move(ids), boolean("reversed")}; break; }
         case 111: { auto ids = clips("clips"); command = SplitSongClips{std::move(ids), wide("tick")}; break; }
-        case 112: command = DuplicateSongClips{clips("clips")}; break;
-        case 113: { auto ids = clips("clips"); const auto ticks = wide("ticks"); command = CopySongClips{std::move(ids), ticks, integer("lanes")}; break; }
+        case 112: command = DuplicateSongClips{clips("clips"), object->hasProperty("followAutomation") && boolean("followAutomation")}; break;
+        case 113: { auto ids = clips("clips"); const auto ticks = wide("ticks"); command = CopySongClips{std::move(ids), ticks, integer("lanes"), object->hasProperty("followAutomation") && boolean("followAutomation")}; break; }
         case 114: { const auto start = wide("start"), end = wide("end"); const auto name = text("name"); command = AddSongSection{start, end, name, integer("colour")}; break; }
         case 115: { const auto id = marker("section"); const auto start = wide("start"), end = wide("end"); const auto name = text("name"); command = EditSongSection{id, start, end, name, integer("colour")}; break; }
         case 116: command = RemoveSongSection{marker("section")}; break;

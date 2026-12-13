@@ -617,11 +617,12 @@ public:
         if (done) { selected = made; selectedMarker = 0; stateChanged(); }
         return done;
     }
+    void setAutomationFollowsClips(bool enabled) { automationFollowsClips = enabled; }
     bool duplicateSelection() {
         if (selected.empty()) return false;
         const auto ids = selected;
         const auto before = clipIds();
-        const bool done = clipCommand(command::DuplicateSongClips{ids}).changed;
+        const bool done = clipCommand(command::DuplicateSongClips{ids, automationFollowsClips}).changed;
         if (done) { selected = clipsSince(before); stateChanged(); }
         return done;
     }
@@ -990,7 +991,7 @@ public:
         const auto step = (bar ? committed().meterMap().barAt(static_cast<double>(from)).meter.barTicks() : gridTicks()) * direction;
         if (selected.empty()) { setCursor(cursor + step); return true; }
         const auto ids = selected;
-        return clipCommand(command::MoveSongClips{ids, step}, "Nudge clips", "timeline-nudge").changed;
+        return clipCommand(command::MoveSongClips{ids, step, 0, automationFollowsClips}, "Nudge clips", "timeline-nudge").changed;
     }
     bool moveSelectionLanes(int direction) {
         if (selected.empty()) { moveFocus(direction); return true; }
@@ -1605,7 +1606,7 @@ public:
             if (drag.kind == DragKind::move) {
                 drag.label = ids.size() == 1 ? "Move clip" : "Move clips";
                 drag.apply = [=](timeline::Timeline& t) { return t.move(ids, delta, rows); };
-                drag.change = command::MoveSongClips{ids, delta, rows};
+                drag.change = command::MoveSongClips{ids, delta, rows, automationFollowsClips};
             } else {
                 const auto clip = drag.base->copy(ids);
                 std::int64_t first = timeline::maxLength;
@@ -1616,7 +1617,7 @@ public:
                 const auto at = std::max<std::int64_t>(0, first + delta);
                 drag.label = ids.size() == 1 ? "Copy clip" : "Copy clips";
                 drag.apply = [=](timeline::Timeline& t) { return t.paste(clip, at, laneDelta); };
-                drag.change = command::CopySongClips{ids, at - first, laneDelta};
+                drag.change = command::CopySongClips{ids, at - first, laneDelta, automationFollowsClips};
             }
             updatePreview(); break;
         }
@@ -1915,6 +1916,13 @@ private:
     }
     void updatePreview() {
         if (!drag.base || !drag.apply) return;
+        if (const auto edit = drag.change ? command::songClipEdit(*drag.change) : std::nullopt;
+            edit && edit->followAutomation) {
+            timeline::id_stream::Scope asking;
+            preview = song_clip::outcome(controller.document(), *edit).next;
+            repaint();
+            return;
+        }
         auto t = *drag.base;
         if (drag.apply(t) && t.valid(trackCount(), controller.document().sceneCount(), controller.channelRack().patternCount)) preview = std::move(t);
         else preview.reset();
@@ -3205,6 +3213,7 @@ private:
     std::int64_t cursor{0}, playhead{-1};
     int focus{0};
     bool follow{true};
+    bool automationFollowsClips{};
     std::optional<timeline::Timeline> preview;
     std::uint32_t laneScope{};
     std::vector<TrackId> laneTracks;   // ids of the tracks showing their take lanes (view only, not saved)
@@ -3772,6 +3781,12 @@ public:
         takesButton.setButtonText("Takes"); takesButton.setName("Show recording takes");
         takesButton.setClickingTogglesState(true);
         takesButton.onClick = [this] { takesPanel.refresh(); takesPanel.setVisible(takesButton.getToggleState()); resized(); };
+        addAndMakeVisible(followAutomationButton);
+        followAutomationButton.setButtonText("Automation follows clips");
+        followAutomationButton.setName("Automation follows clips");
+        followAutomationButton.setClickingTogglesState(true);
+        followAutomationButton.setTooltip("Carry track volume, pan and send points when moving or duplicating Song clips.");
+        followAutomationButton.onClick = [this] { canvas.setAutomationFollowsClips(followAutomationButton.getToggleState()); };
         addChildComponent(automationEditor);
         addAndMakeVisible(automationButton);
         automationButton.setButtonText("Automation"); automationButton.setClickingTogglesState(true);
@@ -3907,6 +3922,7 @@ public:
         readout.setBounds(bar.withTrimmedTop(14));
         auto helpRow = r.removeFromBottom(helpHeight).reduced(14, 0);
         automationButton.setBounds(helpRow.removeFromLeft(110)); helpRow.removeFromLeft(8);
+        followAutomationButton.setBounds(helpRow.removeFromLeft(152)); helpRow.removeFromLeft(8);
         takesButton.setBounds(helpRow.removeFromLeft(68)); helpRow.removeFromLeft(8);
         clipsButton.setBounds(helpRow.removeFromRight(70)); helpRow.removeFromRight(8);
         sectionsButton.setBounds(helpRow.removeFromRight(88)); helpRow.removeFromRight(8);
@@ -4110,7 +4126,7 @@ private:
     juce::ScrollBar hBar, vBar;
     TrackAutomationEditor automationEditor;
     RecordingTakesPanel takesPanel;
-    juce::TextButton automationButton, clipsButton, takesButton, sectionsButton, chordsButton;
+    juce::TextButton automationButton, followAutomationButton, clipsButton, takesButton, sectionsButton, chordsButton;
     juce::Label snapLabel, lengthLabel, readout, help;
     juce::ComboBox snapBox;
     juce::TextButton zoomOutButton, zoomInButton, fitButton, loopButton, markerButton, placeButton, exportButton;

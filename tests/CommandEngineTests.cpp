@@ -976,6 +976,22 @@ static void userExtensionChecks() {
     require(file.deleteFile(), "remove extension fixture");
 }
 
+static void automationFollowScriptChecks() {
+    const std::array<cmd::Command, 3> moves{cmd::MoveSongClips{{9}, 240, 0, true},
+        cmd::CopySongClips{{9}, 240, 0, true}, cmd::DuplicateSongClips{{9}, true}};
+    for (const auto& move : moves) {
+        juce::String error;
+        const auto arguments = juce::JSON::parse(juce::JSON::toString(cmd::arguments(move)));
+        const auto parsed = cmd::parse(cmd::name(move), arguments, error);
+        require(parsed && cmd::songClipEdit(*parsed)->followAutomation, "clip automation opt-in round-trips in scripts");
+        arguments.getDynamicObject()->removeProperty("followAutomation");
+        const auto legacy = cmd::parse(cmd::name(move), arguments, error);
+        require(legacy && !cmd::songClipEdit(*legacy)->followAutomation, "legacy scripts retain independent automation");
+        arguments.getDynamicObject()->setProperty("followAutomation", "true");
+        require(!cmd::parse(cmd::name(move), arguments, error), "script automation-follow flags must be boolean");
+    }
+}
+
 int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
@@ -999,6 +1015,7 @@ int main() {
     recordedTakeCommandChecks();
     songSectionChordCommandChecks();
     songClipCommandChecks();
+    automationFollowScriptChecks();
     songWarpCommandChecks();
     songPlaceCommandChecks();
     songPasteCommandChecks();

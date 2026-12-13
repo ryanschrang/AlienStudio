@@ -2793,6 +2793,61 @@ static void recordingCommandViewChecks() {
 #include "SongChordViewTests.h"
 #include "SongChordDetectViewTests.h"
 #include "SongChordFitViewTests.h"
+static void automationFollowsSongClips() {
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    namespace cmd = alien::command;
+    cmd::CommandEngine commands(rig->controller);
+    const automation_edit::LaneRef volume{0, automation::Parameter::volume};
+    const automation_edit::LaneRef pan{1, automation::Parameter::pan};
+    require(commands.batch({
+        cmd::AddAutomationPoint{volume, 0, 0.25f, automation::Curve::hold},
+        cmd::AddAutomationPoint{volume, bar / 2, 0.5f, automation::Curve::bezier, 0.1f, 0.8f},
+        cmd::AddAutomationPoint{volume, bar, 0.75f, automation::Curve::linear},
+        cmd::AddAutomationPoint{volume, 2 * bar, 1.0f, automation::Curve::linear},
+        cmd::AddAutomationPoint{pan, bar / 2, -0.5f, automation::Curve::linear}}, "Set up mixer lanes").changed,
+        "install source, end-edge, destination and unrelated automation points");
+    const auto before = rig->t();
+    auto* follow = childNamed<juce::TextButton>(rig->view, "Automation follows clips");
+    require(follow && !follow->getToggleState(), "automation-follow can be enabled in the Song toolbar");
+    const auto from = rig->at(bar / 4, 0);
+    const auto to = rig->at(2 * bar + bar / 4, 0);
+    rig->drag(from, {to});
+    require(rig->reg(rig->id.a).start == 2 * bar && rig->t().automationLanes == before.automationLanes,
+        "the default move leaves automation independent of the clip");
+    require(rig->oneUndoRestores(before), "undo the legacy move");
+    clickButton(*follow);
+    rig->drag(from, {to});
+    const auto& moved = rig->t().automationLanes[0].points;
+    auto held = before.automationLanes[0].points[0]; held.tick += 2 * bar;
+    auto shaped = before.automationLanes[0].points[1]; shaped.tick += 2 * bar;
+    require(moved == std::vector<automation::Point>{before.automationLanes[0].points[2], held, shaped}
+        && rig->t().automationLanes[1] == before.automationLanes[1],
+        "moving carries complete point shapes, replaces same-tick destination points, and preserves the end boundary and other tracks");
+    require(rig->oneUndoRestores(before), "moving the clip with its automation is a single undo step");
+
+    rig->press(from);
+    require(rig->c.duplicateSelection(), "duplicate from the real Song selection");
+    const auto& duplicated = rig->t().automationLanes[0].points;
+    held.tick -= bar;
+    shaped.tick -= bar;
+    require(duplicated == std::vector<automation::Point>{before.automationLanes[0].points[0],
+        before.automationLanes[0].points[1], held, shaped, before.automationLanes[0].points[3]},
+        "duplicating copies automation without clearing the source");
+    require(rig->oneUndoRestores(before), "duplicating the clip with its automation is a single undo step");
+
+    require(commands.execute(cmd::SplitSongClips{{rig->id.a}, bar / 2}).changed
+        && rig->t().automationLanes == before.automationLanes, "splitting keeps the envelope at its original Song positions");
+    const auto& regions = rig->t().regions;
+    const auto right = std::find_if(regions.begin(), regions.end(), [](const auto& r) { return r.row == 0 && r.start == bar / 2; });
+    require(right != regions.end(), "the split creates a right-hand clip");
+    const cmd::Command move = cmd::MoveSongClips{{right->id}, 3 * bar, 0, true};
+    require(commands.preview(move).changed && commands.execute(move).changed, "the right split can move with its automation");
+    const auto& splitPoints = rig->t().automationLanes[0].points;
+    require(splitPoints.front().tick == 0 && splitPoints.back().tick == 3 * bar + bar / 2,
+        "the split boundary belongs to the right-hand clip");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
@@ -2820,6 +2875,7 @@ int main() {
     fadeShapeChecks();
     songQuickSampleChecks();
     sendAutomationEditorChecks();
+    automationFollowsSongClips();
     takeCompChecks();
     takeLaneChecks();
     loopPassLaneChecks();
