@@ -299,8 +299,19 @@ static void externalCodecTests() {
               && lossy.samples.getMagnitude(0, 0, static_cast<int>(lossy.frames)) > 0.2f,
               "codec read-back preserves mono, audible audio, and duration within codec padding");
         if (mp3) {
-            const double bitsPerSecond = copy.getSize() * 8.0 / (pcm.frames / pcm.rate);
-            check(std::abs(bitsPerSecond - 320000.0) < 8000.0, "the MP3 averages about 320 kbps including its header");
+            juce::ChildProcess probe;
+            const juce::StringArray args{ffmpeg.getFullPathName(), "-hide_banner", "-nostdin", "-i", copy.getFullPathName(),
+                                         "-t", "0", "-f", "null", "-"};
+            check(probe.start(args), "start the MP3 stream inspection");
+            if (!probe.waitForProcessToFinish(30000)) {
+                probe.kill();
+                check(false, "MP3 stream inspection finishes within its timeout");
+            }
+            const auto description = juce::StringArray::fromLines(probe.readAllProcessOutput());
+            const auto stream = std::find_if(description.begin(), description.end(), [](const auto& line) {
+                return line.contains("Audio: mp3") && line.contains("320 kb/s");
+            });
+            check(probe.getExitCode() == 0 && stream != description.end(), "the MP3 audio stream is 320 kbps");
         }
         const auto metadata = root.getChildFile(juce::String("Tags") + extension + ".txt");
         check(runFfmpeg({"-nostdin", "-loglevel", "error", "-i", copy.getFullPathName(), "-map_metadata", "0", "-f",
@@ -309,6 +320,15 @@ static void externalCodecTests() {
               && metadata.loadFileAsString().contains("artist=Artist \"Name\""),
               "ID3 and M4A tags retain title and artist punctuation");
     }
+    options.file.normalize = false;
+    options.file.sampleRate = 48000;
+    options.delivery.oggCopy = false;
+    options.delivery.aacCopy = false;
+    const auto pair = root.getChildFile("WAV and MP3");
+    check(alien::exportArrangementWav(pair, *s.project, *s.song, noDrums, cancelled, error, nullptr, options)
+          && pair.getChildFile("WAV and MP3.wav").existsAsFile() && pair.getChildFile("WAV and MP3.mp3").existsAsFile()
+          && pair.findChildFiles(juce::File::findFiles, false).size() == 2,
+          "the default unnormalized WAV and MP3 pair publishes exactly two files");
     check(root.deleteRecursively(), "remove real codec test exports");
 }
 
