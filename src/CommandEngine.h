@@ -323,7 +323,7 @@ struct MoveSongClips { timeline::Ids clips; std::int64_t ticks{}; int lanes{}; b
 struct TrimSongClipStart { std::uint32_t clip{}; std::int64_t tick{}; bool followAutomation{}; };
 struct TrimSongClipEnd { std::uint32_t clip{}; std::int64_t tick{}; bool followAutomation{}; };
 struct SlipSongClips { timeline::Ids clips; std::int64_t ticks{}; };
-struct DeleteSongClips { timeline::Ids clips; };
+struct DeleteSongClips { timeline::Ids clips; bool followAutomation{}; };
 struct SetSongClipsMuted { timeline::Ids clips; bool muted{}; };
 struct SetSongClipGain { timeline::Ids clips; double gain{1.0}; };
 struct SetSongClipPitch { timeline::Ids clips; int semitones{}, cents{}; };

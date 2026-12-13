@@ -586,7 +586,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "mode"},
         juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId", "source", "options"}, juce::StringArray{"channel", "controller", "source"}, juce::StringArray{}
     };
-    for (const int index : {94, 95, 96, 112, 113}) allowed[index].add("followAutomation");
+    for (const int index : {94, 95, 96, 98, 112, 113}) allowed[index].add("followAutomation");
     allowed[203] = juce::StringArray{"track", "source", "channel"};
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
     allowed[205] = juce::StringArray{"track"};
@@ -765,7 +765,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 95: { const auto id = marker("clip"); command = TrimSongClipStart{id, wide("tick"), followsAutomation()}; break; }
         case 96: { const auto id = marker("clip"); command = TrimSongClipEnd{id, wide("tick"), followsAutomation()}; break; }
         case 97: { auto ids = clips("clips"); command = SlipSongClips{std::move(ids), wide("ticks")}; break; }
-        case 98: command = DeleteSongClips{clips("clips")}; break;
+        case 98: command = DeleteSongClips{clips("clips"), followsAutomation()}; break;
         case 99: { auto ids = clips("clips"); command = SetSongClipsMuted{std::move(ids), boolean("muted")}; break; }
         case 100: { auto ids = clips("clips"); command = SetSongClipGain{std::move(ids), number("gain")}; break; }
         case 101: { auto ids = clips("clips"); const auto in = wide("fadeIn"); command = SetSongClipFades{std::move(ids), in, wide("fadeOut")}; break; }
