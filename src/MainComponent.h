@@ -22,6 +22,7 @@
 #include "ApplicationToolbar.h"
 #include "ScriptConsole.h"
 #include "AppearancePanel.h"
+#include "WindowChrome.h"
 #include "CommandPalette.h"
 #include "PaletteCatalog.h"
 #include "HintBar.h"
@@ -2039,7 +2040,13 @@ private:
         studioLookAndFeel.applyCurrentColours();
         juce::Desktop::getInstance().setGlobalScaleFactor(appearance.scale);
         for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
-            if (auto* component = juce::Desktop::getInstance().getComponent(i)) component->sendLookAndFeelChange();
+            if (auto* component = juce::Desktop::getInstance().getComponent(i)) {
+                if (auto* doc = dynamic_cast<juce::DocumentWindow*>(component))
+                    doc->setBackgroundColour(alien::ui::colours::window);
+                alien::ui::applyBrandTitleBar(*component);
+                component->sendLookAndFeelChange();
+                component->repaint();
+            }
         applicationToolbar.setKeymap(keymap);
     }
 
