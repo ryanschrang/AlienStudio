@@ -436,6 +436,9 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetBusVolume>(&command)) return "Set volume of bus " + busName(c->bus) + " to linear gain " + juce::String(c->gain, 6);
     if (const auto* c = std::get_if<SetBusPan>(&command)) return "Set pan of bus " + busName(c->bus) + " to " + juce::String(c->pan, 6);
     if (const auto* c = std::get_if<SetBusMute>(&command)) return juce::String(c->muted ? "Mute bus " : "Unmute bus ") + busName(c->bus);
+    if (const auto* c = std::get_if<SetVca>(&command)) return "Set VCA " + juce::String(c->vca + 1) + " to linear gain " + juce::String(c->gain, 6) + (c->muted ? ", muted" : "");
+    if (const auto* c = std::get_if<SetMemberVca>(&command))
+        return juce::String(c->vca < 0 ? "Take " : "Put ") + (c->bus ? "bus " + busName(c->index) : detail::trackTitle(d, c->index)) + (c->vca < 0 ? " off its VCA" : " on VCA " + juce::String(c->vca + 1));
     if (const auto* c = std::get_if<SetBusSolo>(&command)) return juce::String(c->soloed ? "Solo bus " : "Unsolo bus ") + busName(c->bus);
     if (std::holds_alternative<CreateReturn>(command)) { const int r = return_edit::firstFreeSlot(d); return "Add \"" + defaultReturnName(r) + "\" in return slot " + juce::String(r); }
     if (const auto* c = std::get_if<RenameReturn>(&command)) return "Rename return \"" + d.returns[static_cast<std::size_t>(c->returnSlot)].name + "\" to \"" + return_edit::storedName(c->name) + "\"";
@@ -627,6 +630,12 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetBusVolume>(&command)) { d.buses[static_cast<std::size_t>(c->bus)].settings.gain = static_cast<float>(c->gain); return {}; }
     if (const auto* c = std::get_if<SetBusPan>(&command)) { d.buses[static_cast<std::size_t>(c->bus)].settings.pan = static_cast<float>(c->pan); return {}; }
     if (const auto* c = std::get_if<SetBusMute>(&command)) { d.buses[static_cast<std::size_t>(c->bus)].settings.mute = c->muted; return {}; }
+    if (const auto* c = std::get_if<SetVca>(&command)) { d.vcas[static_cast<std::size_t>(c->vca)] = {static_cast<float>(c->gain), c->muted}; return {}; }
+    if (const auto* c = std::get_if<SetMemberVca>(&command)) {
+        if (c->bus) d.buses[static_cast<std::size_t>(c->index)].settings.vca = c->vca;
+        else d.tracks[static_cast<std::size_t>(c->index)].settings.vca = c->vca;
+        return {};
+    }
     if (const auto* c = std::get_if<SetBusSolo>(&command)) { d.buses[static_cast<std::size_t>(c->bus)].settings.solo = c->soloed; return {}; }
     if (const auto* c = std::get_if<SetTrackSend>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.send[static_cast<std::size_t>(c->returnSlot)] = static_cast<float>(c->level); return {}; }
     if (const auto* c = std::get_if<SetTrackSendMode>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.sendPre[static_cast<std::size_t>(c->returnSlot)] = c->preFader; return {}; }
@@ -788,6 +797,13 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto* c = std::get_if<SetBusVolume>(&command)) { if (const auto why = busSlot(c->bus); why.isNotEmpty()) return why; return stripGain(c->gain, "Bus"); }
     if (const auto* c = std::get_if<SetBusPan>(&command)) { if (const auto why = busSlot(c->bus); why.isNotEmpty()) return why; return stripPan(c->pan, "Bus"); }
     if (const auto* c = std::get_if<SetBusMute>(&command)) return busSlot(c->bus);
+    if (const auto* c = std::get_if<SetVca>(&command))
+        return c->vca >= 0 && c->vca < maxVcas && std::isfinite(c->gain) && c->gain >= 0 && c->gain <= 2 ? juce::String{}
+            : "A VCA fader is number 1 to " + juce::String(maxVcas) + ", with a finite linear gain from 0 to 2 (1 is unity).";
+    if (const auto* c = std::get_if<SetMemberVca>(&command)) {
+        if (c->vca < -1 || c->vca >= maxVcas) return "A VCA fader is number 1 to " + juce::String(maxVcas) + ", or none.";
+        return c->bus ? busSlot(c->index) : track(c->index);
+    }
     if (const auto* c = std::get_if<SetBusSolo>(&command)) return busSlot(c->bus);
     if (const auto* c = std::get_if<SetMasterVolume>(&command)) return std::isfinite(c->gain) && c->gain >= 0 && c->gain <= maxMasterGain ? juce::String{} : "Master volume must be a finite linear gain from 0 to 4 (1 is unity).";
     {
@@ -1122,6 +1138,13 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetBusVolume>(&command)) return controller.setBusVolume(c->bus, c->gain);
     if (const auto* c = std::get_if<SetBusPan>(&command)) return controller.setBusPan(c->bus, c->pan);
     if (const auto* c = std::get_if<SetBusMute>(&command)) return controller.setBusMute(c->bus, c->muted);
+    if (const auto* c = std::get_if<SetVca>(&command))   // unchanged is a no-op, not a failure
+        return controller.document().vcas[static_cast<std::size_t>(c->vca)] == VcaSettings{static_cast<float>(c->gain), c->muted} || controller.setVca(c->vca, c->gain, c->muted);
+    if (const auto* c = std::get_if<SetMemberVca>(&command)) {
+        const int now = c->bus ? controller.document().buses[static_cast<std::size_t>(c->index)].settings.vca
+                               : controller.document().tracks[static_cast<std::size_t>(c->index)].settings.vca;
+        return now == c->vca || controller.setMemberVca(c->bus, c->index, c->vca);
+    }
     if (const auto* c = std::get_if<SetBusSolo>(&command)) return controller.setBusSolo(c->bus, c->soloed);
     if (const auto* c = std::get_if<SetTrackSend>(&command)) return controller.setTrackSend(c->track, c->returnSlot, c->level);
     if (const auto* c = std::get_if<SetTrackSendMode>(&command)) return controller.setTrackSendMode(c->track, c->returnSlot, c->preFader);

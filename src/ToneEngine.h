@@ -144,6 +144,7 @@ public:
     alien::TuningTable tuning;
     std::array<alien::TrackControls, sessionTracks> tracks;
     std::array<alien::ReturnControls, alien::maxReturns> returns;   // return slots; `active` says which exist
+    std::array<alien::VcaControls, alien::maxVcas> vcas;   // VCA faders (ROADMAP 7.2); members name one in their `vca`
     std::array<alien::BusControls, alien::maxBuses> buses;   // group buses; `active` says which exist
     std::unique_ptr<alien::StemCapture> stemCapture; // Idle offline engine only; never set on live engine.
     alien::MasterControls masterControls;

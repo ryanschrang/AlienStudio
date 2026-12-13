@@ -290,9 +290,12 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     // copy instead of reading every atomic again for every sample.
     std::array<alien::TrackSettings, sessionTracks> blockSettings;
     const float crossfade = crossfadePosition.load(std::memory_order_relaxed);
+    std::array<alien::VcaSettings, alien::maxVcas> blockVcas;
+    for (std::size_t v = 0; v < blockVcas.size(); ++v) blockVcas[v] = vcas[v].snapshot();
     for (std::size_t t = 0; t < blockTracks; ++t) {
         auto& settings = blockSettings[t];
         settings = tracks[t].snapshot();
+        alien::applyVca(blockVcas, settings.vca, settings.gain, settings.mute);
         if (modeNow == 1)
             settings.gain *= alien::crossfadeGain(tracks[t].crossfadeSide.load(std::memory_order_relaxed), crossfade);
         settings.solo = soloState.trackHeard(trackOutputs[t], settings.solo);
@@ -923,6 +926,10 @@ void ToneEngine::mixBuses(int samples) noexcept {
         const auto index = static_cast<std::size_t>(b);
         plugins->processBus(b, samples, busPlan);
         auto strip = buses[index].snapshot().asTrack();
+        {   // ROADMAP 7.2: a bus that follows a VCA fader is scaled and muted by it (the bus's own settings are untouched)
+            const int vca = buses[index].vca.load(std::memory_order_relaxed);
+            if (vca >= 0 && vca < alien::maxVcas) alien::applyVca(vcas[static_cast<std::size_t>(vca)].snapshot(), strip.gain, strip.mute);
+        }
         strip.solo = soloState.busHeard(b, buses[index].active.load() && strip.solo);
         busMixers[index].setTarget(strip, soloState.any);
         float peak = 0.0f;

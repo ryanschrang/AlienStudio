@@ -108,6 +108,7 @@ bool SessionProjectData::valid() const noexcept {
             if (!returns[r].used && (track.send[r] != 0.0f || track.sendPre[r])) return false;
     for (const auto& lane : timeline.automationLanes)
         if (const int send = automation::sendIndex(lane.parameter); send >= 0 && !returns[static_cast<std::size_t>(send)].used) return false;
+    for (const auto& vca : vcas) if (!vca.valid()) return false;
     for (std::size_t b = 0; b < buses.size(); ++b) {
         const auto& pluginRack = busPlugins[b];
         if (!buses[b].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty()
@@ -561,10 +562,21 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("mute", bus.settings.mute);
         object->setProperty("solo", bus.settings.solo);
         object->setProperty("output", bus.settings.output);   // format 86: the master (-1) or another bus slot
+        if (bus.settings.vca >= 0) object->setProperty("vca", bus.settings.vca);   // format 88
         object->setProperty("plugins", rackToVar(project.busPlugins[b]));
         buses.add(value);
     }
     rootObject->setProperty("buses", juce::var(buses));
+    {   // Format 88: the VCA faders, always all of them, by number.
+        juce::Array<juce::var> vcaValues;
+        for (const auto& vca : project.vcas) {
+            auto value = juce::var(new juce::DynamicObject());
+            value.getDynamicObject()->setProperty("gain", vca.gain);
+            value.getDynamicObject()->setProperty("mute", vca.mute);
+            vcaValues.add(value);
+        }
+        rootObject->setProperty("vcas", juce::var(vcaValues));
+    }
     juce::Array<juce::var> settings;
     for (std::size_t t = 0; t < project.trackSettings.size(); ++t) {
         const auto& track = project.trackSettings[t];
@@ -582,6 +594,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("midiInputSource", track.midiInputSource);
         object->setProperty("midiInputChannel", track.midiInputChannel);
         object->setProperty("output", track.output);
+        if (track.vca >= 0) object->setProperty("vca", track.vca);   // format 88
         // Drum and string settings (format 59), written only when they differ from the default.
         if (!track.drum.isDefault()) object->setProperty("drum", rack::detail::drumToVar(track.drum));
         if (!track.strings.isDefault()) object->setProperty("strings", rack::detail::stringsToVar(track.strings));
@@ -1531,6 +1544,11 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 track.midiInputChannel = static_cast<int>(midiInputChannel);
             }
             // Absent before version 19: the master. Checked against the buses with the rest of the project.
+            if (object->hasProperty("vca")) {   // format 88: the VCA fader this track follows
+                const auto vca = object->getProperty("vca");
+                if (formatVersion < 88 || !vca.isInt() || static_cast<int>(vca) < 0 || static_cast<int>(vca) >= maxVcas) { error = "Invalid track VCA fader."; return false; }
+                track.vca = static_cast<int>(vca);
+            }
             const auto output = object->getProperty("output");
             if ((formatVersion >= 19 && !output.isInt()) || (!output.isVoid() && !output.isInt())) { error = "Invalid track output."; return false; }
             if (output.isInt()) track.output = static_cast<int>(output);
@@ -1833,6 +1851,19 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             error = "MIDI FX automation names a device that does not exist."; return false;
         }
     }
+    if (formatVersion >= 88) {   // the VCA faders: all of them, each a level and a mute
+        const auto* values = rootObject->getProperty("vcas").getArray();
+        if (values == nullptr || values->size() != maxVcas) { error = "Invalid VCA faders."; return false; }
+        for (int v = 0; v < maxVcas; ++v) {
+            const auto* object = (*values)[v].getDynamicObject();
+            const auto gain = object != nullptr ? object->getProperty("gain") : juce::var{};
+            const auto mute = object != nullptr ? object->getProperty("mute") : juce::var{};
+            if (!(gain.isDouble() || gain.isInt()) || !mute.isBool()) { error = "Invalid VCA fader."; return false; }
+            auto& vca = parsed.vcas[static_cast<std::size_t>(v)];
+            vca = {static_cast<float>(static_cast<double>(gain)), static_cast<bool>(mute)};
+            if (!vca.valid()) { error = "A VCA fader's level is out of range."; return false; }
+        }
+    }
     if (formatVersion >= 19) {
         const auto busesValue = rootObject->getProperty("buses");
         const auto* buses = busesValue.getArray();
@@ -1861,6 +1892,11 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 const auto output = object->getProperty("output");
                 if (!output.isInt() || static_cast<int>(output) < -1 || static_cast<int>(output) >= maxBuses) { error = "A group bus goes to an output that is not the master or a bus slot."; return false; }
                 bus.settings.output = static_cast<int>(output);
+            }
+            if (object->hasProperty("vca")) {
+                const auto vca = object->getProperty("vca");
+                if (formatVersion < 88 || !vca.isInt() || static_cast<int>(vca) < 0 || static_cast<int>(vca) >= maxVcas) { error = "Invalid group bus VCA fader."; return false; }
+                bus.settings.vca = static_cast<int>(vca);
             }
         }
         {   // Buses feed the master or another bus that exists, and never loop (checked once every bus is in).

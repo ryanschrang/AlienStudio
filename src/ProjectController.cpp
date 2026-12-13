@@ -570,6 +570,7 @@ void ProjectController::pushDocumentToEngine() {
         engine.buses[b].active.store(doc.buses[b].used);
         engine.plugins->setBusOutput(static_cast<int>(b), doc.buses[b].used ? doc.buses[b].settings.output : -1);
     }
+    for (std::size_t v = 0; v < engine.vcas.size(); ++v) engine.vcas[v].set(doc.vcas[v]);
     engine.recording.apply(doc.recording);
 
     for (std::size_t t = 0; t < engine.tracks.size(); ++t)
@@ -729,6 +730,28 @@ bool ProjectController::setBusMute(int b, bool muted) {
     if (busy || !bus_edit::slotInUse(doc, b)) return false;
     doc.buses[static_cast<std::size_t>(b)].settings.mute = muted;
     engine.buses[static_cast<std::size_t>(b)].mute.store(muted);
+    return true;
+}
+
+bool ProjectController::setVca(int vca, double gain, bool muted) {
+    if (busy || vca < 0 || vca >= maxVcas || !std::isfinite(gain) || gain < 0 || gain > 2) return false;
+    const auto slot = static_cast<std::size_t>(vca);
+    doc.vcas[slot] = {static_cast<float>(gain), muted};
+    engine.vcas[slot].set(doc.vcas[slot]);
+    return true;
+}
+
+bool ProjectController::setMemberVca(bool bus, int index, int vca) {
+    if (busy || vca < -1 || vca >= maxVcas) return false;
+    if (bus) {
+        if (!bus_edit::slotInUse(doc, index)) return false;
+        doc.buses[static_cast<std::size_t>(index)].settings.vca = vca;
+        engine.buses[static_cast<std::size_t>(index)].vca.store(vca, std::memory_order_relaxed);
+    } else {
+        if (index < 0 || index >= doc.trackCount()) return false;
+        doc.tracks[static_cast<std::size_t>(index)].settings.vca = vca;
+        engine.tracks[static_cast<std::size_t>(index)].vca.store(vca, std::memory_order_relaxed);
+    }
     return true;
 }
 
