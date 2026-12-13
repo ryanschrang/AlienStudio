@@ -311,6 +311,13 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         follow.getDynamicObject()->setProperty("bars", clip.follow.bars);
         clipObject->setProperty("follow", follow);
     }
+    if (!clip.launch.isDefault()) {   // format 93
+        auto launch = juce::var(new juce::DynamicObject());
+        launch.getDynamicObject()->setProperty("quantization", clip.launch.quantization);
+        launch.getDynamicObject()->setProperty("mode", launchModeName(clip.launch.mode));
+        launch.getDynamicObject()->setProperty("legato", clip.launch.legato);
+        clipObject->setProperty("launch", launch);
+    }
     if (clip.link != 0) clipObject->setProperty("link", instanceIdString(clip.link));
 
     juce::Array<juce::var> notes;
@@ -936,6 +943,16 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         const auto bars = f != nullptr ? f->getProperty("bars") : juce::var{};
         if (!action || !bars.isInt() || !SceneFollow{*action, static_cast<int>(bars)}.valid()) { error = "A project clip has an invalid follow action."; return false; }
         clip.follow = {*action, static_cast<int>(bars)};
+    }
+    if (clipObject->hasProperty("launch")) {   // format 93
+        const auto* l = clipObject->getProperty("launch").getDynamicObject();
+        const auto mode = l != nullptr && l->getProperty("mode").isString() ? launchModeNamed(l->getProperty("mode").toString().toStdString()) : std::nullopt;
+        const auto quantization = l != nullptr ? l->getProperty("quantization") : juce::var{};
+        const auto legato = l != nullptr ? l->getProperty("legato") : juce::var{};
+        if (!mode || !quantization.isInt() || !legato.isBool() || !ClipLaunch::validQuantization(static_cast<int>(quantization))) {
+            error = "A project clip has invalid launch settings."; return false;
+        }
+        clip.launch = {static_cast<int>(quantization), *mode, static_cast<bool>(legato)};
     }
     if (clipObject->hasProperty("link") && (!parseInstanceId(clipObject->getProperty("link"), clip.link) || clip.link == 0)) {
         error = "A project clip has an invalid link."; return false;
@@ -1802,6 +1819,8 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (clip.audioLoop) { error = "Looping Session audio clips require format 49."; return false; }
     if (formatVersion < 50) for (const auto& scene : parsed.clips) for (const auto& clip : scene)
         if (!clip.follow.isDefault()) { error = "Session clip follow actions require format 50."; return false; }
+    if (formatVersion < 93) for (const auto& scene : parsed.clips) for (const auto& clip : scene)
+        if (!clip.launch.isDefault()) { error = "Session clip launch settings require format 93."; return false; }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }

@@ -516,12 +516,14 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             && !(launch->keepPlaying && launch->audio != nullptr && !audioPlayers[track].hasPending()
                  && audioPlayers[track].playingClip() == launch->audio)) {   // T2-05: an overdub plays on
             const int quantization = synchronizedScenePending
-                ? synchronizedSceneQuantizationSteps : launchQuantizationSteps.load();
+                ? synchronizedSceneQuantizationSteps
+                : launch->quantization >= 0 ? launch->quantization : launchQuantizationSteps.load();
             const int clipIndex = launch->clipIndex == -2
                 ? requestedPianoRollClip[track].load() : launch->clipIndex;
             rolls[track].queuePattern(launch->pattern, clipIndex,
-                synchronizedScenePending, quantization);
+                synchronizedScenePending, quantization, launch->legato);
             audioPlayers[track].queue(launch->audio, quantization);
+            audioLegatoPending[track] = launch->legato;
             audioLoopPending[track] = launch->audio != nullptr && launch->loop;
             recordedLoopScene[track] = -1;
             if (synchronizedScenePending)
@@ -641,7 +643,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     rolls[track].launchPendingNow(PatternSend{this, track});
                 for (std::size_t track = 0; track < blockTracks; ++track) {
                     const bool isAudioClip = audioPlayers[track].pendingIsAudio();
-                    if (audioPlayers[track].launchPendingNow(sampleRate, 0.0, 0, false, audioLoopPending[track]))
+                    const double legato = audioLegatoPending[track] ? audioPlayers[track].legatoFrame() : 0.0;
+                    if (audioPlayers[track].launchPendingNow(sampleRate, legato, 0, false, audioLoopPending[track]))
                         audioClipMode[track] = isAudioClip;
                 }
                 synchronizedScenePending = false;
@@ -653,7 +656,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 if (!synchronizedScenePending && audioPlayers[track].hasPending()
                     && rolls[track].launchBoundaryDue(audioPlayers[track].pendingQuantizationSteps())) {
                     const bool isAudioClip = audioPlayers[track].pendingIsAudio();
-                    if (audioPlayers[track].launchPendingNow(sampleRate, 0.0, 0, false, audioLoopPending[track])) audioClipMode[track] = isAudioClip;
+                    const double legato = audioLegatoPending[track] ? audioPlayers[track].legatoFrame() : 0.0;
+                    if (audioPlayers[track].launchPendingNow(sampleRate, legato, 0, false, audioLoopPending[track])) audioClipMode[track] = isAudioClip;
                 }
                 const int tick = rolls[track].nextSample(PatternSend{this, track});
                 if (track == 0 && tick >= 0 && rackLaunchTickCount < static_cast<int>(rackLaunchTicks.size()))

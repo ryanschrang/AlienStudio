@@ -110,6 +110,9 @@ struct SessionClipLaunch {
     // T2-05 overdub: this clip is already playing as the track's loop (the engine swapped it in while recording), so
     // the track carries on where it is instead of starting it again on the next launch boundary.
     bool keepPlaying{};
+    // 7.4: where this launch waits for (sixteenths; -1 the project's own setting) and whether it carries on in phase.
+    int quantization{-1};
+    bool legato{};
     SessionClipLaunch() = default;
     SessionClipLaunch(const PianoRollPattern& midiPattern) : pattern(midiPattern), clipIndex(-2) {}
 };
@@ -158,7 +161,7 @@ public:
     bool queue(const SessionAudioClip* clip, int quantizationSteps, double startFrame = 0.0) noexcept {
         pendingClip = clip;
         failure.store(false, std::memory_order_relaxed);
-        pendingQuantization = quantizationSteps > 0 ? quantizationSteps : 16;
+        pendingQuantization = quantizationSteps >= 0 ? quantizationSteps : 16;
         pendingGeneration = 0;
         pendingStart = std::isfinite(startFrame) && startFrame > 0.0 ? startFrame : 0.0;
         if (clip && clip->streamed()) {
@@ -176,6 +179,12 @@ public:
     bool hasPending() const noexcept { return pending; }
     bool pendingIsAudio() const noexcept { return pendingClip != nullptr; }
     int pendingQuantizationSteps() const noexcept { return pendingQuantization; }
+    // Legato (7.4): the frame of the queued clip that lines up with where the playing clip is, so a switch carries on
+    // in phase. 0 when nothing plays, or the queued clip streams from disk (it was asked for from its start).
+    double legatoFrame() const noexcept {
+        if (activeClip == nullptr || pendingClip == nullptr || pendingClip->streamed() || pendingClip->frames <= 0 || !(cursor > 0.0)) return 0.0;
+        return std::fmod(cursor, static_cast<double>(pendingClip->frames));
+    }
     // The frame the queued clip was asked to begin at.
     double pendingStartFrame() const noexcept { return pendingStart; }
     // True when `clip` is already queued to begin at (about) `startFrame`, so it need not be asked for again.

@@ -454,20 +454,32 @@ public:
         replace(replacement, send);
         return true;
     }
+    // Waits for the clip's own loop to start (the default), the way a whole-pattern launch always has.
+    static constexpr int launchAtLoopStart = 1 << 20;
+    // `launchQuantizationSteps`: 0 and 1 start on the next sixteenth, 2, 4, 8 and 16 on that many sixteenths of the
+    // bar, a larger multiple of 16 on that many bars of the transport (7.4). `legato`: the queued clip carries on at
+    // the playing clip's position in its loop instead of starting from its beginning.
     bool queuePattern(const PianoRollPattern& replacement, int clipIndex, bool waitForSynchronizedLaunch = false,
-                      int launchQuantizationSteps = 64) noexcept {
+                      int launchQuantizationSteps = launchAtLoopStart, bool legato = false) noexcept {
         if (!replacement.valid() || clipIndex < -1) return false;
         pendingPattern.assign(replacement);
         pendingClip = clipIndex;
-        pendingQuantizationSteps = launchQuantizationSteps > 0 ? launchQuantizationSteps : 64;
+        pendingQuantizationSteps = launchQuantizationSteps >= 0 ? launchQuantizationSteps : launchAtLoopStart;
+        pendingLegato = legato;
         pending = true;
         synchronizedPending = waitForSynchronizedLaunch;
         return true;
     }
     bool launchBoundaryDue(int quantizationSteps) const noexcept {
-        return running && untilStep <= 0 && quantizationSteps > 0
-            && (quantizationSteps >= 64 ? nextStep == 0 : quantizationPhase % quantizationSteps == 0);
+        if (!running || untilStep > 0 || quantizationSteps < 0) return false;
+        if (quantizationSteps >= launchAtLoopStart) return nextStep == 0;
+        if (quantizationSteps <= 1) return true;                    // none, or a sixteenth: every step
+        if (quantizationSteps > 16)                                 // whole bars of the transport
+            return quantizationPhase == 0 && quantizationBar % static_cast<std::uint32_t>(quantizationSteps / 16) == 0;
+        return quantizationPhase % quantizationSteps == 0;
     }
+    // A clip with notes is sounding, so a legato launch has a position in its loop to carry on from.
+    bool playingClip() const noexcept { return running && step >= 0 && activeClip >= 0 && pattern.count > 0; }
     template<class Send>
     void launchPendingNow(Send&& send) noexcept {
         if (pending) activatePending(send);
@@ -493,6 +505,7 @@ public:
             intervalSamples = sampleRate * 60.0 / (bpm * 4.0);
             untilStep += intervalSamples;
             quantizationPhase = (quantizationPhase + 1) % 16;
+            if (quantizationPhase == 0) ++quantizationBar;
         }
         const double position = samplePosition();
         dispatch(position, send);
@@ -503,7 +516,7 @@ public:
     void stop(Send&& send) noexcept {
         for (std::size_t i = 0; i < pattern.count; ++i) if (active[i]) release(i, send);
         running = false; reconcile = false; step = -1; nextStep = 0; nextEvent = 0; untilStep = 0;
-        quantizationPhase = 0;
+        quantizationPhase = 0; quantizationBar = 0;
         activeClip = -1;
     }
     // Ends every note and forgets the loaded clip and any queued one, so playing again starts nothing
@@ -561,6 +574,10 @@ private:
     }
     template<class Send>
     void activatePending(Send&& send) noexcept {
+        // Legato: the new clip carries on from where the playing one is in its loop. Only a clip that is sounding
+        // has a position to carry; otherwise (and for a stop) it starts from its beginning.
+        const bool carry = pendingLegato && pendingClip >= 0 && playingClip() && pendingPattern.loopSteps > 0;
+        const int resume = carry ? nextStep % pendingPattern.loopSteps : 0;
         for (std::size_t i = 0; i < pattern.count; ++i) if (active[i]) release(i, send);
         pattern.assign(pendingPattern);
         active.fill(false);
@@ -573,10 +590,15 @@ private:
         // Rebuild from the new clip's beginning rather than seeking from the
         // previous clip's final step.
         step = -1;
-        nextStep = 0;
+        nextStep = resume;
         untilStep = 0;
         nextEvent = 0;
         rebuildEvents();
+        if (resume > 0) {
+            const double ticks = resume * PianoRollPattern::ticksPerStep;
+            while (nextEvent < eventCount && events[nextEvent].ticks < ticks - tickTolerance) ++nextEvent;
+            reconcile = true;   // notes that began earlier but still cover this point sound now
+        }
     }
     template<class Send>
     static constexpr bool sendsExpression =
@@ -739,7 +761,8 @@ private:
     double sampleRate{44100.0}, bpm{120.0}, untilStep{}, intervalSamples{1.0};
     int step{-1}, nextStep{};
     std::uint32_t cycle{};
-    int loadedClip{-1}, activeClip{-1}, pendingClip{-1}, pendingQuantizationSteps{64}, quantizationPhase{};
-    bool running{}, reconcile{}, pending{}, synchronizedPending{};
+    int loadedClip{-1}, activeClip{-1}, pendingClip{-1}, pendingQuantizationSteps{launchAtLoopStart}, quantizationPhase{};
+    std::uint32_t quantizationBar{};   // whole bars of the transport since it started (counted at each sixteenth step)
+    bool running{}, reconcile{}, pending{}, synchronizedPending{}, pendingLegato{};
 };
 }

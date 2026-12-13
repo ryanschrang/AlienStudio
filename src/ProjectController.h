@@ -376,6 +376,17 @@ public:
 
     void launchClip(int track, int scene);
 
+    // A Session pad pressed and released (7.4), by the clip's launch mode: trigger and repeat launch on the press, gate
+    // also stops the track on the release, toggle stops the track when its clip is the one playing or queued. Mouse
+    // clicks and MIDI pads call these instead of launchClip.
+    void pressClip(int track, int scene);
+    void releaseClip(int track, int scene);
+    // Repeat mode: call often while playing (the UI timer does). Each held repeat pad asks for its clip again once per
+    // launch period, so it restarts at every boundary for as long as it is held. Returns the launches it asked for.
+    int runRepeatingClips();
+    // Whether the cell's clip is the one its track plays or has queued.
+    bool clipActive(int track, int scene) const;
+
     // A clip or scene launched from the Session view should be heard at once: while Session clips are what the
     // engine plays (not the Song, not the Channel Rack, not a recording's count-in), a stopped transport starts.
     // Returns whether it started; the launch itself waits for the next Beat/Bar boundary as usual.
@@ -619,6 +630,7 @@ public:
     void prepareSessionAudioPitch(int track, int scene, SessionClipPitch settings);
     bool applyClipAudioLoopCommand(int track, int scene, bool loop);   // T2-05: SetClipAudioLoop
     bool applyClipFollowCommand(int track, int scene, const SceneFollow& follow) { return !busy && canEditMidiClips() && doc.setClipFollow(track, scene, follow); }
+    bool applyClipLaunchCommand(int track, int scene, const ClipLaunch& launch) { return !busy && canEditMidiClips() && doc.setClipLaunch(track, scene, launch); }
     bool applyRemoveClipAudioCommand(int track, int scene);
 
     // Files -----------------------------------------------------------------
@@ -1082,6 +1094,8 @@ private:
     double followStart{};
     bool followRequested{};
     std::uint64_t seenSceneStarts{};
+    struct HeldClip { int scene{-1}; double slot{-1.0}; };   // a pad held down on the track (7.4): its scene, and the launch period it last asked in
+    std::array<HeldClip, maxSessionTracks> heldClips{};
     struct ClipFollowState { int scene{-1}; double start{}; bool requested{}; };
     std::array<ClipFollowState, maxSessionTracks> clipFollow{};
     performance::Recorder performance;

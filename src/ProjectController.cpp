@@ -1037,6 +1037,69 @@ void ProjectController::launchCell(int track, int scene) {
     publishClip(track, scene);
 }
 
+namespace {
+// How long one launch period of a clip is, in quarter notes (the engine's grid is a sixteenth).
+double launchPeriodBeats(const ClipLaunch& launch, int projectSteps) {
+    const int steps = launch.steps(projectSteps);
+    return std::max(1, steps) / 4.0;
+}
+} // namespace
+
+bool ProjectController::clipActive(int track, int scene) const {
+    if (!doc.isValidCell(track, scene) || track >= static_cast<int>(ToneEngine::sessionTracks)) return false;
+    const auto t = static_cast<std::size_t>(track);
+    if (const auto source = doc.clip(track, scene).rackClip; source != 0)
+        return engine.activeTrackRackClip[t].load(std::memory_order_relaxed) == source
+            || engine.queuedTrackRackClip[t].load(std::memory_order_relaxed) == source;
+    return engine.requestedPianoRollClip[t].load() == scene || engine.activePianoRollClip[t].load(std::memory_order_relaxed) == scene;
+}
+
+void ProjectController::pressClip(int track, int scene) {
+    if (!doc.isValidCell(track, scene)) return;
+    const auto settings = doc.clipLaunch(track, scene);
+    if (settings.mode == LaunchMode::toggle && clipActive(track, scene)) {
+        selectClip(track, scene);
+        stopTrack(track);
+        return;
+    }
+    if ((settings.mode == LaunchMode::gate || settings.mode == LaunchMode::repeat) && track < static_cast<int>(heldClips.size())) {
+        const double beat = engine.sessionBeat.load(std::memory_order_relaxed);
+        const double period = launchPeriodBeats(settings, doc.launchQuantizationSteps);
+        heldClips[static_cast<std::size_t>(track)] = {scene, beat >= 0.0 ? std::floor(beat / period + 1e-9) : -1.0};
+    }
+    launchClip(track, scene);
+}
+
+void ProjectController::releaseClip(int track, int scene) {
+    if (track < 0 || track >= static_cast<int>(heldClips.size())) return;
+    auto& held = heldClips[static_cast<std::size_t>(track)];
+    if (held.scene != scene) return;
+    held = {};
+    // Only a pad that still owns the track stops it: another launch since the press keeps playing.
+    if (doc.isValidCell(track, scene) && doc.clipLaunch(track, scene).mode == LaunchMode::gate && clipActive(track, scene)) stopTrack(track);
+}
+
+int ProjectController::runRepeatingClips() {
+    const double beat = engine.sessionBeat.load(std::memory_order_relaxed);
+    if (beat < 0.0 || engine.patternMode.load() != sessionMode) {   // a stopped transport lets go of every held pad
+        for (auto& held : heldClips) held = {};
+        return 0;
+    }
+    int asked = 0;
+    for (std::size_t t = 0; t < heldClips.size(); ++t) {
+        auto& held = heldClips[t];
+        if (held.scene < 0 || !doc.isValidCell(static_cast<int>(t), held.scene)) { held = {}; continue; }
+        const auto settings = doc.clipLaunch(static_cast<int>(t), held.scene);
+        if (settings.mode != LaunchMode::repeat) continue;
+        const double slot = std::floor(beat / launchPeriodBeats(settings, doc.launchQuantizationSteps) + 1e-9);
+        if (slot <= held.slot) continue;
+        held.slot = slot;
+        launchCell(static_cast<int>(t), held.scene);   // it starts at the next boundary, so it restarts once per period
+        ++asked;
+    }
+    return asked;
+}
+
 bool ProjectController::startTransportForLaunch() {
     if (engine.patternMode.load() != sessionMode || engine.playing.load()
         || engine.recording.phase.load() == RecordControls::countIn) return false;
@@ -1236,6 +1299,9 @@ void ProjectController::publishClip(int track, int scene) {
     launch.loop = clip.audioLoop;
     launch.keepPlaying = launch.audio != nullptr && launch.audio == seamlessLoop;   // T2-05 overdub
     launch.clipIndex = scene;
+    const auto settings = doc.clipLaunch(track, scene);   // 7.4: this clip's own launch quantization and legato
+    launch.quantization = settings.quantization;
+    launch.legato = settings.legato;
     engine.pianoRollLaunches[index].publish(launch);
 }
 

@@ -424,6 +424,10 @@ juce::var arguments(const Command& command) {
         object->setProperty("track", c->track); object->setProperty("scene", c->scene);
         object->setProperty("action", followActionName(c->action)); object->setProperty("bars", c->bars); return result;
     }
+    if (const auto* c = std::get_if<SetClipLaunch>(&command)) {
+        object->setProperty("track", c->track); object->setProperty("scene", c->scene); object->setProperty("quantization", c->quantization);
+        object->setProperty("mode", launchModeName(c->mode)); object->setProperty("legato", c->legato); return result;
+    }
     if (const auto* c = std::get_if<SetClipAudioLoop>(&command)) {
         object->setProperty("track", c->track); object->setProperty("scene", c->scene); object->setProperty("loop", c->loop); return result;
     }
@@ -587,6 +591,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[213] = juce::StringArray{"bus", "output"};
     allowed[214] = juce::StringArray{"vca", "gain", "muted"};
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
+    allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
     allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
@@ -1042,6 +1047,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 216: {
+            const int t = integer("track"), s = integer("scene"); const auto name = text("mode");
+            const auto mode = launchModeNamed(name.toStdString());
+            if (ok && !mode) { error = commandName + " needs a \"mode\" of trigger, gate, toggle or repeat."; ok = false; }
+            command = SetClipLaunch{t, s, integer("quantization"), mode.value_or(LaunchMode::trigger), boolean("legato")}; break;
+        }
         case 212: {
             SetDrumPadSound sound;
             sound.track = integer("track"); sound.pad = integer("pad"); sound.volume = number("volume"); sound.pan = number("pan"); sound.tune = number("tune");

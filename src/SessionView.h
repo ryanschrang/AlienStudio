@@ -298,6 +298,8 @@ public:
     std::function<void(int, int)> onEditClip;           // open a clip in its editor
     // T2-05: a clip's follow action, ids in the cell menu (an action each, then a bar count each).
     static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100, disableClipFollow = 4200;
+    // 7.4: a clip's launch quantization (one id per choice), launch mode (one per mode) and legato switch.
+    static constexpr int clipLaunchQuantBase = 4300, clipLaunchModeBase = 4400, clipLaunchLegato = 4410;
     // T2-05: record the track's audio input into an empty cell as a loop of so many bars, or cancel that recording.
     std::function<void(int, int, int)> onRecordAudioLoop;
     // PITCH-01: where audio made from a clip (a pitch-corrected copy) is saved; the app's takes folder.
@@ -410,6 +412,19 @@ public:
             menu.addSubMenu(followSummary(follow, true), then, canEdit, nullptr, follow.action != FollowAction::none);
             if (follow.action != FollowAction::none)
                 menu.addItem(disableClipFollow, "Disable follow action", canEdit);
+        }
+        // 7.4: how the clip launches: where it waits for, what a press and release do, and whether it keeps its place.
+        if (d.cellClip(track, scene)) {
+            const auto launch = d.clipLaunch(track, scene);
+            juce::PopupMenu quant, mode, both;
+            for (std::size_t i = 0; i < launchQuantizationChoices.size(); ++i)
+                quant.addItem(clipLaunchQuantBase + static_cast<int>(i), launchQuantizationTitle(launchQuantizationChoices[i]), canEdit, launch.quantization == launchQuantizationChoices[i]);
+            for (std::size_t i = 0; i < launchModes.size(); ++i)
+                mode.addItem(clipLaunchModeBase + static_cast<int>(i), launchModeTitle(launchModes[i]), canEdit, launch.mode == launchModes[i]);
+            both.addSubMenu("Launch quantization: " + juce::String(launchQuantizationTitle(launch.quantization)), quant, canEdit);
+            both.addSubMenu("Launch mode: " + juce::String(launchModeName(launch.mode)), mode, canEdit);
+            both.addItem(clipLaunchLegato, "Legato (switch clips without losing the beat position)", canEdit, launch.legato);
+            menu.addSubMenu("Launch settings", both, canEdit, nullptr, !launch.isDefault());
         }
         // T2-05: an empty cell can record a loop of the track's audio input.
         if (!d.cellClip(track, scene)) {
@@ -525,6 +540,19 @@ public:
                     if (follow.action == FollowAction::none) follow.action = FollowAction::next;   // choosing a length means following on
                 } else return;
                 safe->executeTrackCommand(command::SetClipFollowAction{track, scene, follow.action, follow.bars});
+                return;
+            }
+            if (choice == clipLaunchLegato || (choice >= clipLaunchQuantBase && choice < clipLaunchQuantBase + static_cast<int>(launchQuantizationChoices.size()))
+                || (choice >= clipLaunchModeBase && choice < clipLaunchModeBase + static_cast<int>(launchModes.size()))) {
+                const auto& now = c.document();
+                if (now.identityScope != scope || !now.isValidCell(track, scene) || now.cellClip(track, scene) != ownerClip) {
+                    safe->setImportStatus("That cell changed while the menu was open. Open the menu again.", {}); return;
+                }
+                auto launch = now.clipLaunch(track, scene);
+                if (choice == clipLaunchLegato) launch.legato = !launch.legato;
+                else if (choice >= clipLaunchModeBase) launch.mode = launchModes[static_cast<std::size_t>(choice - clipLaunchModeBase)];
+                else launch.quantization = launchQuantizationChoices[static_cast<std::size_t>(choice - clipLaunchQuantBase)];
+                safe->executeTrackCommand(command::SetClipLaunch{track, scene, launch.quantization, launch.mode, launch.legato});
                 return;
             }
             if (choice == cancelAudioLoopId) { if (safe->onCancelAudioLoop) safe->onCancelAudioLoop(); return; }
@@ -700,11 +728,24 @@ public:
                 button->setName("Launch track " + juce::String(track + 1) + " scene " + juce::String(scene + 1));
                 button->setTooltip(trackName + ", " + d.scenes[static_cast<std::size_t>(scene)].name
                                    + ": click to launch, right-click to edit");
-                button->onClick = [this, track, scene] {
-                    controller.launchClip(track, scene);
+                // Trigger and toggle pads act on the click; gate and repeat pads on the press, and gate lets go on the release.
+                const auto heldMode = [this, track, scene] {
+                    const auto mode = controller.document().clipLaunch(track, scene).mode;
+                    return mode == LaunchMode::gate || mode == LaunchMode::repeat;
+                };
+                button->onClick = [this, track, scene, heldMode] {
+                    if (heldMode()) return;
+                    controller.pressClip(track, scene);
                     launched();
                     selectionChanged();
                 };
+                button->onPress = [this, track, scene, heldMode] {
+                    if (!heldMode()) return;
+                    controller.pressClip(track, scene);
+                    launched();
+                    selectionChanged();
+                };
+                button->onRelease = [this, track, scene] { controller.releaseClip(track, scene); };
                 button->onRightClick = [this, track, scene] {
                     controller.selectClip(track, scene);
                     selectionChanged();
@@ -813,9 +854,14 @@ public:
     // Called by the owner when a MIDI pad mapped to one clip was pressed: it launches as a click on its cell does.
     void handleControllerClip(int track, int scene) {
         if (!controller.document().isValidCell(track, scene)) return;
-        controller.launchClip(track, scene);
+        controller.pressClip(track, scene);
         launched();
         selectionChanged();
+        refreshClips();
+    }
+    // The MIDI pad mapped to one clip was let go: a gate clip stops, a repeat clip stops restarting.
+    void handleControllerClipRelease(int track, int scene) {
+        controller.releaseClip(track, scene);
         refreshClips();
     }
 

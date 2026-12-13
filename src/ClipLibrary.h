@@ -15,6 +15,7 @@
 // the library exactly as it was.
 #include "PianoRollSequence.h"
 #include "RackModel.h"
+#include "ClipLaunch.h"
 #include "SceneFollow.h"
 #include <algorithm>
 #include <array>
@@ -136,6 +137,7 @@ struct ClipInfo {
     std::string name;
     std::uint8_t colour{};
     SceneFollow follow{};   // T2-05: what a Session clip launches on its track after playing (format 50)
+    ClipLaunch launch{};    // 7.4: its launch quantization, press behaviour and legato flag (format 93)
     bool operator==(const ClipInfo&) const = default;
 };
 struct ClipDefinition {
