@@ -22,13 +22,18 @@ struct DrumPadSettings {
     int filter{filterOff};
     float cutoff{maxCutoff};
     int choke{0};
+    // Velocity layers and round robin: a pad with layerOf = k (1 to 16) is a layer of pad k and plays when pad k's key is
+    // hit, if the velocity (1 to 127) is within its range. Pads that match one hit take turns, so equal ranges alternate.
+    int layerOf{0}, velMin{1}, velMax{127};
     bool operator==(const DrumPadSettings&) const = default;
     bool valid() const noexcept {
         const auto in = [](float x, float lo, float hi) { return std::isfinite(x) && x >= lo && x <= hi; };
         return in(volume, 0.0f, maxVolume) && in(pan, -1.0f, 1.0f) && in(tune, -maxTune, maxTune) && in(attackMs, 0.0f, maxStageMs)
             && in(decayMs, 0.0f, maxStageMs) && in(sustain, 0.0f, 1.0f) && in(releaseMs, 0.0f, maxStageMs) && filter >= filterOff
-            && filter <= filterHighPass && in(cutoff, minCutoff, maxCutoff) && choke >= 0 && choke <= maxChokeGroup;
+            && filter <= filterHighPass && in(cutoff, minCutoff, maxCutoff) && choke >= 0 && choke <= maxChokeGroup
+            && layerOf >= 0 && layerOf <= drumPadCount && velMin >= 1 && velMax <= 127 && velMin <= velMax;
     }
+    bool layered() const noexcept { return layerOf != 0 || velMin != 1 || velMax != 127; }
     bool envelope() const noexcept { return attackMs > 0.0f || sustain < 1.0f; }
     // True when nothing but the choke group differs from the plain sample: such a pad uses the original player.
     bool plain() const noexcept { return volume == 1.0f && pan == 0.0f && tune == 0.0f && !reverse && !envelope() && filter == filterOff; }
@@ -36,6 +41,15 @@ struct DrumPadSettings {
     static DrumPadSettings initial(int pad) noexcept { DrumPadSettings s; if (pad == 2 || pad == 3) s.choke = 1; return s; }
 };
 using DrumPadBank = std::array<DrumPadSettings, drumPadCount>;
+// A layer must point at a pad that is not itself a layer, and never at itself.
+inline bool drumBankValid(const DrumPadBank& bank) noexcept {
+    for (int p = 0; p < drumPadCount; ++p) {
+        const auto& s = bank[static_cast<std::size_t>(p)];
+        if (!s.valid()) return false;
+        if (s.layerOf != 0 && (s.layerOf == p + 1 || bank[static_cast<std::size_t>(s.layerOf - 1)].layerOf != 0)) return false;
+    }
+    return true;
+}
 inline DrumPadBank initialDrumPads() noexcept { DrumPadBank bank; for (int p = 0; p < drumPadCount; ++p) bank[static_cast<std::size_t>(p)] = DrumPadSettings::initial(p); return bank; }
 struct DrumSlice {
     int start{}, end{}; // source frames, end exclusive; {0,0} means whole sample
@@ -69,17 +83,19 @@ struct DrumSliceTarget {
 // when a note starts. A note that meets an edit half-way hears a mix of old and new values, each one valid.
 struct DrumPadControls {
     std::atomic<float> volume{1.0f}, pan{0.0f}, tune{0.0f}, attackMs{0.0f}, decayMs{200.0f}, sustain{1.0f}, releaseMs{0.0f}, cutoff{DrumPadSettings::maxCutoff};
-    std::atomic<int> reverse{0}, filter{0}, choke{0};
+    std::atomic<int> reverse{0}, filter{0}, choke{0}, layerOf{0}, velMin{1}, velMax{127};
     void store(const DrumPadSettings& s) noexcept {
         volume.store(s.volume); pan.store(s.pan); tune.store(s.tune); attackMs.store(s.attackMs); decayMs.store(s.decayMs);
         sustain.store(s.sustain); releaseMs.store(s.releaseMs); cutoff.store(s.cutoff);
         reverse.store(s.reverse ? 1 : 0); filter.store(s.filter); choke.store(s.choke);
+        layerOf.store(s.layerOf); velMin.store(s.velMin); velMax.store(s.velMax);
     }
     DrumPadSettings load() const noexcept {
         DrumPadSettings s;
         s.volume = volume.load(); s.pan = pan.load(); s.tune = tune.load(); s.attackMs = attackMs.load(); s.decayMs = decayMs.load();
         s.sustain = sustain.load(); s.releaseMs = releaseMs.load(); s.cutoff = cutoff.load();
         s.reverse = reverse.load() != 0; s.filter = filter.load(); s.choke = choke.load();
+        s.layerOf = layerOf.load(); s.velMin = velMin.load(); s.velMax = velMax.load();
         return s;
     }
 };
@@ -93,7 +109,7 @@ struct DrumKitControls {
 // One-shot note-offs do not truncate a drum; panic/device reset always stops it.
 class DrumSampler {
 public:
-    void prepare(double rate) noexcept { sampleRate = rate; stop(); }
+    void prepare(double rate) noexcept { sampleRate = rate; turns = {}; stop(); }
     void setSample(int pad, const SessionAudioClip* clip) noexcept {
         if (pad < 0 || pad >= drumPadCount || samples[static_cast<std::size_t>(pad)] == clip) return;
         for (auto& voice : voices) if (voice.pad == pad) voice.stop();
@@ -103,10 +119,11 @@ public:
         if (pad >= 0 && pad < drumPadCount && settings.valid()) pads[static_cast<std::size_t>(pad)] = settings;
     }
     void noteOn(int note, float velocity, int source = 0) noexcept {
-        const int pad = note - drumBaseNote;
-        if (pad < 0 || pad >= drumPadCount || !std::isfinite(velocity) || velocity <= 0) return;
+        const int key = note - drumBaseNote;
+        if (key < 0 || key >= drumPadCount || !std::isfinite(velocity) || velocity <= 0) return;
+        const int pad = layeredPad(key, velocity);
+        if (pad < 0) return;
         const auto* sample = samples[static_cast<std::size_t>(pad)];
-        if (sample == nullptr) return;
         const auto& settings = pads[static_cast<std::size_t>(pad)];
         // Pads of one choke group (the hat pair 3 and 4 until the user changes it) cut each other off within a source.
         if (settings.choke > 0)
@@ -125,6 +142,24 @@ public:
         if (settings.plain() || sample->frames == 0 || sample->streamed() || sample->sampleRate <= 0.0) {
             chosen->player.queue(sample, 1); chosen->player.launchPendingNow(sampleRate);
         } else chosen->start(sample, settings, sampleRate);
+    }
+    // Which pad plays when `key` is hit: the key pad and the pads that are layers of it whose sample is loaded and whose
+    // velocity range holds this hit. When several match they take turns. A pad that is itself a layer plays its root's group.
+    int layeredPad(int key, float velocity) noexcept {
+        const int root = pads[static_cast<std::size_t>(key)].layerOf != 0 ? pads[static_cast<std::size_t>(key)].layerOf - 1 : key;
+        const int v = std::clamp(static_cast<int>(std::lround(std::clamp(velocity, 0.0f, 1.0f) * 127.0f)), 1, 127);
+        int matches[drumPadCount]; int count = 0;
+        for (int q = 0; q < drumPadCount; ++q) {
+            const auto& s = pads[static_cast<std::size_t>(q)];
+            if (samples[static_cast<std::size_t>(q)] == nullptr || v < s.velMin || v > s.velMax) continue;
+            if ((q == root && s.layerOf == 0) || s.layerOf == root + 1) matches[count++] = q;
+        }
+        if (count == 0) return -1;
+        if (count == 1) return matches[0];
+        auto& turn = turns[static_cast<std::size_t>(root)];
+        const int chosen = matches[turn % count];
+        ++turn;
+        return chosen;
     }
     std::array<float, 2> nextSample() noexcept {
         std::array<float, 2> result{};
@@ -220,6 +255,7 @@ private:
     std::size_t span{};   // every voice from this index on is idle (T1-04 D28)
     std::array<const SessionAudioClip*, drumPadCount> samples{};
     DrumPadBank pads{initialDrumPads()};
+    std::array<std::uint32_t, drumPadCount> turns{};
     std::uint64_t age{};
     double sampleRate{44100};
 };
