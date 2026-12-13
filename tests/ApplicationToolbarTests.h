@@ -7,7 +7,7 @@ static void applicationToolbarChecks() {
     Menu toolbar;Menu::State state;std::vector<int> commands;
     toolbar.queryState=[&]{return state;};toolbar.onCommand=[&](int id){commands.push_back(id);};
     require(!state.keyboardVisible,"on-screen piano starts hidden");
-    require(toolbar.getMenuBarNames()==juce::StringArray{"File","Edit","View","Transport","Options","Help"},"six named application menus");
+    require(toolbar.getMenuBarNames()==juce::StringArray{"File","Edit","View","Transport","Options","Help","Tools"},"named application menus");
     auto entry=[&](int index,int id) {
         auto menu=toolbar.getMenuForIndex(index,{});
         juce::PopupMenu::MenuItemIterator iterator(menu);
@@ -16,6 +16,10 @@ static void applicationToolbarChecks() {
     };
     require(entry(2,Menu::sampleBrowser).isEnabled, "sample browser accessible from View menu");
     require(entry(2,Menu::pluginBrowser).isEnabled && entry(2,Menu::pluginBrowser).text=="Plugin browser...", "plugin browser accessible from View menu");
+    require(entry(6,Menu::scriptConsole).isEnabled,"Script Console is available in Tools");
+    toolbar.menuItemSelected(Menu::scriptConsole,6);
+    require(commands==std::vector<int>{Menu::scriptConsole},"Script Console command dispatches");
+    commands.clear();
     require(entry(0,Menu::save).isEnabled,"save available while idle");
     require(!entry(0,Menu::exportSong).isEnabled,"empty song cannot be exported from menu");
     require(!entry(0,Menu::exportMidi).isEnabled,"empty song cannot export MIDI from menu");
@@ -41,13 +45,14 @@ static void applicationToolbarChecks() {
     require(entry(3,Menu::playStop).text=="Stop playback"&&entry(3,Menu::record).text=="Stop recording","transport command labels match playback and recording");
     require(!entry(4,Menu::audioSettings).isEnabled&&!entry(0,Menu::newProject).isEnabled,"recording blocks device changes and project replacement");
     require(!entry(2,Menu::saveWindowLayout).isEnabled && !entry(2,Menu::resetWindowLayout).isEnabled, "layout commands refuse while recording");
+    require(!entry(6,Menu::scriptConsole).isEnabled,"Script Console refuses while recording");
     state.busy=true;
     require(entry(3,Menu::record).isEnabled,"stopping an active take remains available while busy");
     toolbar.menuItemSelected(Menu::record,3);require(commands==std::vector<int>{Menu::record},"stop-take command dispatches");
     // A menu opened before an asynchronous operation began must recheck state.
     commands.clear();toolbar.menuItemSelected(Menu::save,0);toolbar.menuItemSelected(Menu::exportMidi,0);toolbar.menuItemSelected(Menu::undo,1);
     toolbar.menuItemSelected(Menu::audioSettings,4);toolbar.menuItemSelected(Menu::saveWindowLayout,2);
-    toolbar.menuItemSelected(Menu::resetWindowLayout,2);toolbar.menuItemSelected(999999,0);
+    toolbar.menuItemSelected(Menu::resetWindowLayout,2);toolbar.menuItemSelected(Menu::scriptConsole,6);toolbar.menuItemSelected(999999,0);
     require(commands.empty(),"stale/unknown menu commands are rejected at selection time");
     state={};state.hasSong=true;state.hasLoop=true;state.undoLabel="Edit";state.redoLabel="Edit";
     state.viewDetached=true;state.hasDetachedViews=true;
@@ -171,7 +176,7 @@ static void applicationToolbarChecks() {
                 if(item.itemID!=0&&item.text.isNotEmpty())expected.insert(item.itemID);
             }
         };
-        for(int index=0;index<6;++index)collect(toolbar.getMenuForIndex(index,{}));
+        for(int index=0;index<toolbar.getMenuBarNames().size();++index)collect(toolbar.getMenuForIndex(index,{}));
         auto entries=toolbar.paletteEntries();
         std::set<int> got;
         for(const auto& e:entries){
@@ -183,6 +188,8 @@ static void applicationToolbarChecks() {
                 "recent projects and templates are in the palette");
         const auto* np=find(entries,Menu::newProject);
         require(np&&np->label=="New project"&&np->group=="File"&&np->shortcut=="Ctrl+N"&&np->enabled,"New project: label, File group, Ctrl+N");
+        const auto* console=find(entries,Menu::scriptConsole);
+        require(console&&console->group=="Tools"&&console->enabled,"Script Console appears in the command palette");
         const auto* rec=find(entries,Menu::recordingOptions);
         require(rec&&rec->group=="Transport","recording options keeps its first (Transport) menu");
         const auto* about=find(entries,Menu::about);
@@ -221,7 +228,7 @@ static void applicationToolbarChecks() {
         state.viewDetached=true;state.hasDetachedViews=true;commands.clear();
     }
     std::set<int> ids;
-    for(int index=0;index<6;++index) {
+    for(int index=0;index<toolbar.getMenuBarNames().size();++index) {
         auto menu=toolbar.getMenuForIndex(index,{});
         require(menu.getNumItems()>0,"every named menu has actions");
         juce::PopupMenu::MenuItemIterator iterator(menu);
@@ -231,8 +238,8 @@ static void applicationToolbarChecks() {
             require(commands.size()==before+1&&commands.back()==item.itemID,"every listed action reaches callback with its own ID");
         }}
     }
-    require(ids.size()==43,"all application commands and nine views are reachable");
-    for(int index:{-1,6,99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
+    require(ids.size()==44,"all application commands and nine views are reachable");
+    for(int index:{-1,toolbar.getMenuBarNames().size(),99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
     for(int width:{960,1180,1280,1920}) {
         toolbar.setSize(width,Menu::height);
         for(auto* child:toolbar.getChildren()) {

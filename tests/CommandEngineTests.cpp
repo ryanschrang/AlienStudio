@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "UserScript.h"
 #include "PlaceSongClipFixture.h"
 #include "RackPreset.h"
 #include "StemSeparationTests.h"
@@ -832,9 +833,86 @@ static void projectTuningCommandChecks() {
     std::cout << "PASS: project tuning command" << std::endl;
 }
 
+
+static void userScriptChecks() {
+    auto engine = std::make_unique<alien::ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::script::UserScript script;
+    constexpr auto valid = R"({
+        "version": 1,
+        "commands": [
+            {"command": "RenameTrack", "args": {"track": 0, "name": "Script Bass"}},
+            {"command": "SetTrackPan", "args": {"track": 0, "pan": -0.25}}
+        ]
+    })";
+    const auto nameBefore = controller.document().tracks[0].name;
+    const auto historyBefore = historyOf(controller);
+    require(!script.apply(controller).ok, "script needs a preview");
+    const auto review = script.preview(controller, valid);
+    require(review.canApply && review.text.contains("Script Bass") && review.text.contains("Set pan"),
+            "script shows the ordered Command Engine descriptions");
+    require(controller.document().tracks[0].name == nameBefore && historyOf(controller) == historyBefore,
+            "script preview preserves the project and history");
+
+    const auto applied = script.apply(controller);
+    require(applied.ok && applied.changed && controller.document().tracks[0].name == "Script Bass"
+            && controller.document().tracks[0].settings.pan == -0.25 && controller.undoLabel() == "Run script",
+            "script applies the entire preview as one named action");
+    require(!script.apply(controller).ok, "review can only be applied once");
+    require(controller.undo() && controller.document().tracks[0].name == nameBefore
+            && controller.document().tracks[0].settings.pan == 0.0 && !controller.canUndo(),
+            "one undo reverts every command");
+    const auto undone = historyOf(controller);
+
+    const auto invalid = script.preview(controller, R"({
+        "version": 1,
+        "commands": [
+            {"command": "RenameTrack", "args": {"track": 0, "name": "Partial"}},
+            {"command": "SetTrackPan", "args": {"track": 99, "pan": 0}}
+        ]
+    })");
+    require(!invalid.canApply && invalid.text.startsWith("Command 2:") && !script.apply(controller).ok
+            && controller.document().tracks[0].name == nameBefore && historyOf(controller) == undone,
+            "a late failure preserves all edits and redo");
+
+    require(script.preview(controller, valid).canApply, "valid review before script changes");
+    require(!script.preview(controller, juce::String(valid) + " {}").canApply && !script.apply(controller).ok,
+            "trailing input invalidates the previous review");
+    require(!script.preview(controller, R"({"version":2,"commands":[]})").canApply,
+            "unsupported script versions are refused");
+    require(!script.preview(controller, R"({"version":1,"commands":[{"command":"SetRackChannelPlugin","args":{}}]})").canApply,
+            "internal commands are outside the public scripting API");
+    require(!script.preview(controller, R"({"version":1,"commands":[{"command":"SetTempo","args":{"bpm":9999999999999999999}}]})").canApply,
+            "oversized integer input is refused before JSON decoding");
+    require(!script.preview(controller, R"({"version":1,"commands":[{"command":"SetTempo","args":{"bpm":[[120]]}}]})").canApply,
+            "deeply nested input is refused before JSON decoding");
+    require(!script.preview(controller, juce::String::repeatedString(" ", alien::script::maxBytes) + valid).canApply,
+            "oversized script input is refused");
+    const auto repeated = juce::String::repeatedString(R"({"command":"SetTempo","args":{"bpm":127}},)", alien::script::maxCommands);
+    require(!script.preview(controller, "{\"version\":1,\"commands\":[" + repeated
+            + R"({"command":"SetTempo","args":{"bpm":127}}]})").canApply,
+            "batch size is bounded");
+
+    require(script.preview(controller, valid).canApply, "review succeeds before a project change");
+    require(controller.redo(), "restore the edit made after the reviewed project state");
+    require(!script.apply(controller).ok && controller.document().tracks[0].name == "Script Bass", "stale review is refused");
+    require(!script.preview(controller, valid).canApply, "no-op review needs no Apply action");
+
+    auto& rack = controller.document().channelRack;
+    require(cmd::CommandEngine(controller).execute(cmd::AddRackChannel{"kick"}).changed, "rack script fixture");
+    const auto step = [&] { return rack.pattern(0).steps[static_cast<std::size_t>(rack.channelCount - 1)][3]; };
+    const auto rackScript = "{\"version\":1,\"commands\":["
+        "{\"command\":\"SetRackStep\",\"args\":{\"pattern\":0,\"channel\":" + juce::String(rack.channelCount - 1)
+        + R"(,"step":3,"on":true}}]})";
+    require(script.preview(controller, rackScript).canApply && !step().on, "rack edits can be previewed");
+    require(script.apply(controller).changed && step().on, "rack script switches on a step");
+    require(controller.undo() && !step().on, "undo restores the previous rack step");
+}
+
 int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
+    userScriptChecks();
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
     masterVolumeCommandChecks();

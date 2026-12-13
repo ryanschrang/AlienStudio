@@ -49,7 +49,8 @@ endif()
 set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/CommandCopyAssign.cpp src/CommandMoveAssign.cpp
     src/CommandConvert1.cpp src/CommandConvert2.cpp src/CommandConvert3.cpp)
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
-target_sources(AlienStudio PRIVATE src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES})
+set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp)
+target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES})
 target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
     target_sources(AlienStudio PRIVATE src/OnnxStemModelCompile.cpp)
@@ -802,8 +803,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
 
     # Code moved out of headers into .cpp files, compiled once into a library for the test executables
     # that share AlienJuceShared (same JUCE settings, so one compiled copy is valid for all of them).
-    # The app does not use the command script codec. Compile it once for the shared tests.
-    add_library(AlienCore STATIC src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES} src/CommandScript.cpp)
+    add_library(AlienCore STATIC src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES} ${ALIEN_SCRIPT_SOURCES})
     target_include_directories(AlienCore PUBLIC src)
     target_link_libraries(AlienCore PUBLIC AlienJuceShared Ableton::Link)
 endif()
@@ -827,7 +827,7 @@ if(BUILD_TESTING)
         else()
             target_sources(${target} PRIVATE src/ProjectController.cpp ${ALIEN_COMMAND_SOURCES})
             if(target STREQUAL "CommandEngineTests" OR target STREQUAL "MixerRoutingTests")
-                target_sources(${target} PRIVATE src/CommandScript.cpp)
+                target_sources(${target} PRIVATE ${ALIEN_SCRIPT_SOURCES})
             endif()
         endif()
     endforeach()

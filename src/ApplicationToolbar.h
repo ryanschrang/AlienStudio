@@ -24,6 +24,7 @@ public:
         separateAudioStems,
         newEmptyProject, saveTemplate, saveDefaultTemplate, clearDefaultTemplate, clearRecentProjects,
         commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
+        scriptConsole,
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
         viewBase = 2000, viewCount = 9,
@@ -75,7 +76,7 @@ public:
     }
     ~ApplicationToolbar() override { menus.setModel(nullptr); }
 
-    juce::StringArray getMenuBarNames() override {return {"File","Edit","View","Transport","Options","Help"};}
+    juce::StringArray getMenuBarNames() override {return {"File","Edit","View","Transport","Options","Help","Tools"};}
     State currentState() const {return queryState ? queryState() : State{};}
     static bool enabled(int id,const State& s) {
         if(id>=viewBase&&id<viewBase+viewCount)return true;
@@ -87,7 +88,7 @@ public:
             case newProject:case openProject:case save:case saveAs:case savePortable:
             case newEmptyProject:case saveTemplate:case saveDefaultTemplate:case clearDefaultTemplate:case clearRecentProjects:
             case saveWindowLayout:case resetWindowLayout:return idle;
-            case separateAudioStems:return idle;
+            case separateAudioStems:case scriptConsole:return idle;
             case exportSong:return idle&&s.hasSong;
             case exportLoop:return idle&&s.hasSong&&s.hasLoop;
             case exportMidi:return idle&&s.hasSong;
@@ -209,6 +210,7 @@ public:
                 menu.addSeparator();item(recoverTakes,"Recover recorded takes...");
                 menu.addSeparator();item(shortcuts,"Theme, shortcuts and scaling...");break;
             case 5:item(shortcuts,"Theme, shortcuts and scaling...");item(commandPalette,"Command palette...",keymap.shortcutFor(keys::Action::commandPalette));item(about,"About Alien Studio...");break;
+            case 6:item(scriptConsole,"Script Console...");break;
             default:break;
         }
         return menu;

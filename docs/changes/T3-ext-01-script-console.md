@@ -1,0 +1,2 @@
+checklist-id: EXT-01
+checklist: Tools > Script Console previews version 1 JSON batches of track, tempo and rack step edits and applies the reviewed batch with one Undo step. The command allowlist and input bounds keep the interface data-only, and parsing and edits run on the message thread. CommandEngineTests cover preview, atomic undo, stale review and rejected input. Custom devices, controller hooks and cloud collaboration remain open.
