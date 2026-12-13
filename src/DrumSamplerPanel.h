@@ -87,10 +87,13 @@ public:
         pick(decayBase, decays, s.decayMs); pick(sustainBase, sustains, s.sustain); pick(releaseBase, releases, s.releaseMs);
         if (id >= cutoffBase && id < cutoffBase + static_cast<int>(cutoffs.size())) { s.cutoff = cutoffs[static_cast<std::size_t>(id - cutoffBase)]; if (s.filter == DrumPadSettings::filterOff) s.filter = DrumPadSettings::filterLowPass; }
         if (id >= chokeBase && id <= chokeBase + DrumPadSettings::maxChokeGroup) s.choke = id - chokeBase;
+        if (id >= layerBase && id <= layerBase + drumPadCount) s.layerOf = id - layerBase;
+        if (id >= velMinBase && id < velMinBase + static_cast<int>(velLows.size())) { s.velMin = velLows[static_cast<std::size_t>(id - velMinBase)]; s.velMax = std::max(s.velMax, s.velMin); }
+        if (id >= velMaxBase && id < velMaxBase + static_cast<int>(velHighs.size())) { s.velMax = velHighs[static_cast<std::size_t>(id - velMaxBase)]; s.velMin = std::min(s.velMin, s.velMax); }
         return s;
     }
-    juce::PopupMenu soundMenu(const DrumPadSettings& s) const {
-        juce::PopupMenu menu, volume, panMenu, tune, attack, decay, sustain, release, filterMenu, cutoff, choke;
+    juce::PopupMenu soundMenu(const DrumPadSettings& s, int padNumber = 0) const {
+        juce::PopupMenu menu, volume, panMenu, tune, attack, decay, sustain, release, filterMenu, cutoff, choke, layer, layerPad, velLow, velHigh;
         const auto fill = [](juce::PopupMenu& m, int base, const auto& list, float now, const juce::String& unit, float scale = 1.0f) {
             for (std::size_t i = 0; i < list.size(); ++i) m.addItem(base + static_cast<int>(i), juce::String(static_cast<float>(list[i]) * scale, 0) + unit, true, static_cast<float>(list[i]) == now);
         };
@@ -102,10 +105,16 @@ public:
         filterMenu.addSeparator(); filterMenu.addSubMenu("Cutoff", cutoff);
         choke.addItem(chokeBase, "None", true, s.choke == 0);
         for (int g = 1; g <= DrumPadSettings::maxChokeGroup; ++g) choke.addItem(chokeBase + g, "Group " + juce::String(g), true, s.choke == g);
+        layerPad.addItem(layerBase, "Plays on its own key", true, s.layerOf == 0);
+        for (int q = 1; q <= drumPadCount; ++q) layerPad.addItem(layerBase + q, "Layer of pad " + juce::String(q), q != padNumber, s.layerOf == q);
+        for (std::size_t i = 0; i < velLows.size(); ++i) velLow.addItem(velMinBase + static_cast<int>(i), juce::String(velLows[i]), true, s.velMin == velLows[i]);
+        for (std::size_t i = 0; i < velHighs.size(); ++i) velHigh.addItem(velMaxBase + static_cast<int>(i), juce::String(velHighs[i]), true, s.velMax == velHighs[i]);
+        layer.addSubMenu("Layer of", layerPad); layer.addSubMenu("Plays from velocity", velLow); layer.addSubMenu("Plays up to velocity", velHigh);
         menu.addSubMenu("Level", volume); menu.addSubMenu("Balance", panMenu); menu.addSubMenu("Pitch", tune);
         menu.addItem(cmdReverse, "Reverse", true, s.reverse);
         menu.addSubMenu("Attack", attack); menu.addSubMenu("Decay", decay); menu.addSubMenu("Sustain", sustain); menu.addSubMenu("Choke fade-out", release);
         menu.addSubMenu("Filter", filterMenu); menu.addSubMenu("Choke group", choke);
+        menu.addSubMenu("Velocity layers / round robin", layer);
         menu.addSeparator(); menu.addItem(cmdReset, "Reset pad sound");
         return menu;
     }
@@ -145,7 +154,8 @@ public:
     }
 private:
     static constexpr int cmdReverse = 10, cmdReset = 11, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
-                         sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900;
+                         sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900, layerBase = 1000, velMinBase = 1100, velMaxBase = 1200;
+    static constexpr std::array<int, 8> velLows{1, 16, 32, 48, 64, 80, 96, 112}, velHighs{15, 31, 47, 63, 79, 95, 111, 127};
     static constexpr std::array<float, 8> volumes{0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
     static constexpr std::array<float, 5> pans{-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
     static constexpr std::array<float, 9> tunes{-12.0f, -7.0f, -5.0f, -2.0f, 0.0f, 2.0f, 5.0f, 7.0f, 12.0f};
@@ -157,7 +167,7 @@ private:
     void showSoundMenu() {
         const int t = std::max(0, track.getSelectedId() - 1), p = std::max(0, pad.getSelectedId() - 1);
         if (editingBusy) return;
-        soundMenu(sounds[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)]).showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sound),
+        soundMenu(sounds[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)], p + 1).showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sound),
             [this, t, p](int id) {
                 if (id == 0) return;
                 const auto next = choose(sounds[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)], p, id);
