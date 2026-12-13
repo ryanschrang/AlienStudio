@@ -3202,9 +3202,9 @@ ProjectController::RelinkPlan ProjectController::planRelink(const PreparedRelink
             continue;
         }
         if (want.item.drumPad) {
-            owner.drumAssets[pad] = drumView;
+            owner.drumAssets.edit(pad) = drumView;
             plan.drumViews.push_back(drumView);
-            owner.drumPaths[pad] = found.file.getFullPathName();
+            owner.drumPaths.edit(pad) = found.file.getFullPathName();
         } else {
             auto clip = plan.after.clip(track, scene);
             clip.audio = found.clip;
@@ -3434,10 +3434,10 @@ void ProjectController::finishLoad(const juce::File& file, const LoadResult& res
         }
     for (int t = 0; t < loaded.trackCount(); ++t) for (int p = 0; p < drumPadCount; ++p) {
         auto& track = loaded.tracks[t];
-        track.drumAssets[p] = result.drums[t][p];
+        if (result.drums[t][p]) track.drumAssets.edit(p) = result.drums[t][p];
         if (track.drumPaths[p].isNotEmpty()) {
             const auto resolved = resolveProjectAudio(file, track.drumPaths[p]);
-            if (resolved != juce::File{}) track.drumPaths[p] = resolved.getFullPathName();
+            if (resolved != juce::File{}) track.drumPaths.edit(p) = resolved.getFullPathName();
         }
         if (result.drums[t][p]) retained.push_back(result.drums[t][p]);
     }

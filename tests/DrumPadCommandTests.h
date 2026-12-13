@@ -25,7 +25,7 @@ static void drumPadCommandChecks() {
     require(loaded.ok && loaded.changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Load drum sample", "LoadDrumSample does what Preview said");
     require(kit().drumAssets[0] == audio && kit().drumPaths[0] == path && kit().drumSlices[0].whole() && kit().settings.instrument == 1
             && engine->drumKits[0].samples[0].load() == audio.get() && c.availableAudioBytes() == bytes - audio->decodedBytes(), "the pad, the engine and the storage count have the sample");
-    require(!commands.execute(cmd::LoadDrumSample{0, 1, path, nullptr}).ok && !commands.execute(cmd::LoadDrumSample{0, 16, path, audio}).ok && !commands.execute(cmd::LoadDrumSample{99, 0, path, audio}).ok,
+    require(!commands.execute(cmd::LoadDrumSample{0, 1, path, nullptr}).ok && !commands.execute(cmd::LoadDrumSample{0, 128, path, audio}).ok && !commands.execute(cmd::LoadDrumSample{99, 0, path, audio}).ok,
             "no audio, no such pad and no such track are refused");
     const auto withSample = c.document();
 
@@ -43,7 +43,7 @@ static void drumPadCommandChecks() {
     require(commands.execute(cmd::SetDrumPadSlice{0, 0, 0, 83}).changed && kit().drumSlices[0].whole() && kit().drumAssets[0] == audio, "the whole sample is one state, however it is written");
     require(c.undo() && kit().drumSlices[0] == alien::DrumSlice{10, 40} && c.undo() && alien::sameContent(withSample, c.document()), "each range is one Undo step");
     for (const cmd::Command bad : {cmd::Command{cmd::SetDrumPadSlice{0, 0, 40, 10}}, cmd::Command{cmd::SetDrumPadSlice{0, 0, 0, 84}}, cmd::Command{cmd::SetDrumPadSlice{0, 0, -1, 5}},
-                                   cmd::Command{cmd::SetDrumPadSlice{0, 1, 0, 10}}, cmd::Command{cmd::SetDrumPadSlice{0, 16, 0, 10}}, cmd::Command{cmd::SetDrumPadSlice{99, 0, 0, 10}}}) {
+                                   cmd::Command{cmd::SetDrumPadSlice{0, 1, 0, 10}}, cmd::Command{cmd::SetDrumPadSlice{0, 128, 0, 10}}, cmd::Command{cmd::SetDrumPadSlice{99, 0, 0, 10}}}) {
         const auto refused = commands.execute(bad);
         require(!refused.ok && !refused.changed && refused.error.isNotEmpty() && !commands.preview(bad).ok && alien::sameContent(withSample, c.document()), "a range outside the sample, an empty pad and a pad that is not there are refused");
     }
@@ -79,7 +79,7 @@ static void drumPadCommandChecks() {
         && engine->tracks[0].pan.load()==static_cast<float>(threePads.tracks[0].settings.pan), "one Undo brings the pad and live mix back");
     const auto redo=historyOf(c);
     require(commands.execute(cmd::ClearDrumPad{0,7}).ok && historyOf(c)==redo,"empty-pad clear preserves redo");
-    const auto late=commands.batch({clearAndMix[0],clearAndMix[1],cmd::ClearDrumPad{0,99}},"Invalid clear");
+    const auto late=commands.batch({clearAndMix[0],clearAndMix[1],cmd::ClearDrumPad{0,200}},"Invalid clear");
     c.setExternalBusy(true); const auto busyBatch=commands.batch(clearAndMix,"Busy clear"); c.setExternalBusy(false);
     require(!late.ok && late.failedCommand==2 && !busyBatch.ok && historyOf(c)==redo && alien::sameContent(threePads,c.document())
         && engine->drumKits[0].samples[1].load()==threePads.tracks[0].drumAssets[1].get()
@@ -173,7 +173,7 @@ static void drumPadLayerChecks() {
     require(result.ok && result.changed && c.document().tracks[0].drumPads[4].layerOf == 1 && c.document().tracks[0].drumPads[4].velMin == 64, "a pad becomes a velocity layer of pad 1");
     require(engine->drumKits[0].pads[4].load().layerOf == 1 && engine->drumKits[0].pads[4].load().velMax == 127, "the engine has it");
     require(cmd::describe(c.document(), layer(4, 1, 64, 127)).isNotEmpty(), "it has a description");
-    for (const auto& bad : {layer(5, 6, 1, 127), layer(5, 5, 1, 127), layer(0, 2, 1, 127), layer(5, 1, 90, 40), layer(5, 17, 1, 127), layer(5, 0, 0, 127), layer(5, 0, 1, 128)}) {
+    for (const auto& bad : {layer(5, 6, 1, 127), layer(5, 5, 1, 127), layer(0, 2, 1, 127), layer(5, 1, 90, 40), layer(5, 129, 1, 127), layer(5, 0, 0, 127), layer(5, 0, 1, 128)}) {
         const auto refused = commands.execute(bad);
         require(!refused.ok && !refused.changed && refused.error.isNotEmpty(), "a layer of itself, of a layer, a pad that has layers made a layer, a backwards or out-of-range velocity is refused");
     }
@@ -187,6 +187,36 @@ static void drumPadLayerChecks() {
     const auto* back = round ? std::get_if<cmd::SetDrumPadSound>(&*round) : nullptr;
     require(back != nullptr && back->layerOf == 1 && back->velMin == 64 && back->velMax == 127, "the layer arguments round-trip through a script");
     require(c.undo() && c.document().tracks[0].drumPads[4] == alien::DrumPadSettings::initial(4), "Undo takes the layer away");
+}
+static void drumPadBankChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    require(c.document().tracks[0].drumPads.stored() == 16, "a new kit stores one bank");
+    cmd::SetDrumPadSound sound{0, 100}; sound.volume = 0.5;
+    const auto result = commands.execute(sound);
+    require(result.ok && result.changed && c.document().tracks[0].drumPads[100].volume == 0.5f && engine->drumKits[0].pads[100].load().volume == 0.5f, "a pad in the last banks takes a sound");
+    require(c.document().tracks[0].drumPads.stored() == 101 && c.document().tracks[1].drumPads.stored() == 16, "only that track's table grew");
+    const auto last = commands.execute(cmd::SetDrumPadSound{0, 127});
+    require(last.ok && !commands.execute(cmd::SetDrumPadSound{0, 128}).ok && !commands.execute(cmd::SetDrumPadSound{0, -1}).ok, "pad 128 is the last");
+    auto audio = std::make_shared<alien::SessionAudioClip>();
+    audio->sampleRate = 8000; audio->channels = 1; audio->frames = 80; audio->left.assign(80, 0.5f); audio->buildWaveform();
+    const auto loaded = commands.execute(cmd::LoadDrumSample{0, 99, "C:/kit/later.wav", audio});
+    require(loaded.ok && c.document().tracks[0].drumPaths[99] == "C:/kit/later.wav" && c.document().tracks[0].drumAssets[99] == audio && engine->drumKits[0].samples[99].load() == audio.get(), "a sample loads into pad 100");
+    const auto saved = alien::toProjectData(c.document());
+    const auto json = alien::serializeSessionProject(saved);
+    alien::SessionProjectData parsed; juce::String error;
+    require(alien::parseSessionProject(json, parsed, error), "a kit with pads in later banks loads");
+    require(parsed.drumPads[0][100].volume == 0.5f && parsed.drumPaths[0][99] == "C:/kit/later.wav" && parsed.drumPads == saved.drumPads && parsed.drumPaths == saved.drumPaths, "its pads are saved and load back");
+    require(c.undo() && c.undo() && c.document().tracks[0].drumPads.stored() == 16 && c.document().tracks[0].drumPads == alien::initialDrumPads(), "Undo takes them away");
+    require(!alien::serializeSessionProject(alien::toProjectData(c.document())).contains("later.wav"), "and a kit back in the first bank writes 16 pads again");
+    cmd::SetDrumPadSound first{0, 3}; first.volume = 0.25;
+    require(commands.execute(first).ok, "a pad in the first bank still takes a sound");
+    const auto small = alien::serializeSessionProject(alien::toProjectData(c.document()));
+    const auto root = juce::JSON::parse(small);
+    require(root["drumPads"][0].getArray()->size() == 16 && root["drumPaths"][0].getArray()->size() == 16, "and a project that uses only the first bank saves 16 entries a kit");
 }
 static void drumPadGateChecks() {
     auto engine = std::make_unique<ToneEngine>();
@@ -220,8 +250,8 @@ static void drumPadSoundChecks() {
     c.markAsNewBaseline();
     const auto& d = c.document();
     const auto before = c.document();
-    require(alien::drumPadCount == 16 && d.tracks[0].drumPads == alien::initialDrumPads() && d.tracks[0].drumPads[2].choke == 1 && d.tracks[0].drumPads[3].choke == 1,
-            "a track has 16 pads, the hat pair in choke group 1");
+    require(alien::drumPadCount == 128 && d.tracks[0].drumPads == alien::initialDrumPads() && d.tracks[0].drumPads[2].choke == 1 && d.tracks[0].drumPads[3].choke == 1,
+            "a track has 128 pads, the hat pair in choke group 1");
     const cmd::SetDrumPadSound sound{0, 9, 0.5, -0.25, 7.0, true, 5.0, 100.0, 0.5, 20.0, 1, 2500.0, 4};
     const auto preview = commands.preview(cmd::Command{sound});
     require(preview.ok && preview.changed && alien::sameContent(before, c.document()), "SetDrumPadSound Preview changes nothing");
@@ -234,7 +264,7 @@ static void drumPadSoundChecks() {
     require(live == pad && engine->drumKits[0].pads[8].load() == alien::DrumPadSettings::initial(8), "the engine has it, and only that pad's");
     require(!commands.execute(sound).changed, "the same sound again changes nothing");
     require(cmd::describe(c.document(), sound).contains("pad 10"), "the description names the pad");
-    for (const cmd::Command bad : {cmd::Command{cmd::SetDrumPadSound{0, 16}}, cmd::Command{cmd::SetDrumPadSound{0, -1}}, cmd::Command{cmd::SetDrumPadSound{99, 0}},
+    for (const cmd::Command bad : {cmd::Command{cmd::SetDrumPadSound{0, 128}}, cmd::Command{cmd::SetDrumPadSound{0, -1}}, cmd::Command{cmd::SetDrumPadSound{99, 0}},
                                    cmd::Command{cmd::SetDrumPadSound{0, 0, 3.0}}, cmd::Command{cmd::SetDrumPadSound{0, 0, 1, 2.0}}, cmd::Command{cmd::SetDrumPadSound{0, 0, 1, 0, 30.0}},
                                    cmd::Command{cmd::SetDrumPadSound{0, 0, 1, 0, 0, false, 0, 200, 1, 0, 3}}, cmd::Command{cmd::SetDrumPadSound{0, 0, 1, 0, 0, false, 0, 200, 1, 0, 0, 20000, 9}}}) {
         const auto refused = commands.execute(bad);

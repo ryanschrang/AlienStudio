@@ -221,6 +221,117 @@ static void batchDeliveryTests() {
     check(root.deleteRecursively(), "clean up test exports");
 }
 
+static void externalCodecTests() {
+    using alien::external_export::metadataText;
+    using alien::external_export::mp3SampleRate;
+    check(mp3SampleRate(44100) == 44100 && mp3SampleRate(48000) == 48000
+          && mp3SampleRate(88200) == 44100 && mp3SampleRate(96000) == 48000,
+          "MP3 retains standard rates and halves the higher render rates");
+    check(metadataText("a=b; #x", "a\\b").contains("title=a\\=b\\; \\#x\nartist=a\\\\b\n"),
+          "FFmetadata values escape delimiters and backslashes");
+
+    Song s;
+    s.project->channelRack.channels[0].pan = -0.75f;
+    const auto root = tempFile("alien-external-codec", "");
+    check(root.createDirectory().wasOk(), "create codec test directory");
+    juce::String error;
+    std::atomic<bool> cancelled{false};
+    alien::DrumSamplePointers noDrums{};
+    auto options = s.options;
+    options.fromTick = alien::timeline::ticksPerBar;
+    options.toTick = 2 * alien::timeline::ticksPerBar;
+    options.file.sampleRate = 96000;
+    options.file.normalize = true;
+    options.delivery = {true, true, "Title = A; #1", "Artist \"Name\""};
+    options.delivery.mp3Copy = true;
+    options.delivery.aacCopy = true;
+    const auto output = root.getChildFile("Final copies");
+    const auto render = [&](std::optional<alien::MasterExportLevels>* levels = nullptr) {
+        return alien::exportArrangementWav(output, *s.project, *s.song, noDrums, cancelled, error, nullptr, options, levels);
+    };
+    check(!render() && error.contains("FFmpeg") && !output.exists(),
+          "missing encoder refuses a batch before publishing anything");
+
+    const auto invalid = root.getChildFile("invalid ffmpeg.exe");
+    check(invalid.replaceWithText("Not a program"), "create a file that cannot start as FFmpeg");
+    options.delivery.ffmpeg = invalid;
+    check(!render() && error.contains("FFmpeg") && !output.exists()
+          && root.findChildFiles(juce::File::findDirectories, false).isEmpty(),
+          "an encoder start failure cleans up even after producing lossless audio");
+
+    const auto configured = juce::SystemStats::getEnvironmentVariable("ALIEN_TEST_FFMPEG", {});
+    if (configured.isEmpty()) {
+        check(root.deleteRecursively(), "remove codec test fixtures");
+        std::cout << "Packed codec read-back skipped. Set ALIEN_TEST_FFMPEG to run it.\n";
+        return;
+    }
+    const auto ffmpeg = juce::File(configured);
+    check(ffmpeg.existsAsFile(), "configured FFmpeg test executable exists");
+    options.delivery.ffmpeg = ffmpeg;
+    std::optional<alien::MasterExportLevels> levels;
+    const auto ok = render(&levels);
+    if (!ok) std::cerr << error << '\n';
+    check(ok && levels && std::abs(levels->truePeak - std::pow(10.0, -1.0 / 20.0)) < 1e-6,
+          "native FFmpeg codecs share the normalized mix and its loudness report");
+    check(output.findChildFiles(juce::File::findFiles, false).size() == 4,
+          "WAV, Ogg, MP3 and M4A publish together without temporary files");
+
+    const auto runFfmpeg = [&](juce::StringArray args) {
+        args.insert(0, ffmpeg.getFullPathName());
+        juce::ChildProcess process;
+        if (!process.start(args, 0)) return false;
+        if (!process.waitForProcessToFinish(30000)) {
+            process.kill();
+            return false;
+        }
+        return process.getExitCode() == 0;
+    };
+    const auto pcm = readBack(output.getChildFile("Final copies.wav"));
+    for (const auto* extension : {".mp3", ".m4a"}) {
+        const bool mp3 = juce::String(extension) == ".mp3";
+        const auto copy = output.getChildFile(juce::String("Final copies") + extension);
+        const auto decoded = root.getChildFile(juce::String("Decoded") + extension + ".wav");
+        check(runFfmpeg({"-nostdin", "-loglevel", "error", "-i", copy.getFullPathName(), "-c:a", "pcm_f32le", decoded.getFullPathName()}),
+              "the corresponding encoder output decodes as audio");
+        const auto lossy = readBack(decoded);
+        check(lossy.channels == 1 && lossy.rate == (mp3 ? 48000.0 : 96000.0)
+              && std::abs(lossy.frames / lossy.rate - pcm.frames / pcm.rate) < 0.04
+              && lossy.samples.getMagnitude(0, 0, static_cast<int>(lossy.frames)) > 0.2f,
+              "codec read-back preserves mono, audible audio, and duration within codec padding");
+        if (mp3) {
+            juce::ChildProcess probe;
+            const juce::StringArray args{ffmpeg.getFullPathName(), "-hide_banner", "-nostdin", "-i", copy.getFullPathName(),
+                                         "-t", "0", "-f", "null", "-"};
+            check(probe.start(args), "start the MP3 stream inspection");
+            if (!probe.waitForProcessToFinish(30000)) {
+                probe.kill();
+                check(false, "MP3 stream inspection finishes within its timeout");
+            }
+            const auto description = juce::StringArray::fromLines(probe.readAllProcessOutput());
+            const auto stream = std::find_if(description.begin(), description.end(), [](const auto& line) {
+                return line.contains("Audio: mp3") && line.contains("320 kb/s");
+            });
+            check(probe.getExitCode() == 0 && stream != description.end(), "the MP3 audio stream is 320 kbps");
+        }
+        const auto metadata = root.getChildFile(juce::String("Tags") + extension + ".txt");
+        check(runFfmpeg({"-nostdin", "-loglevel", "error", "-i", copy.getFullPathName(), "-map_metadata", "0", "-f",
+                        "ffmetadata", metadata.getFullPathName()})
+              && metadata.loadFileAsString().contains("title=Title \\= A\\; \\#1")
+              && metadata.loadFileAsString().contains("artist=Artist \"Name\""),
+              "ID3 and M4A tags retain title and artist punctuation");
+    }
+    options.file.normalize = false;
+    options.file.sampleRate = 48000;
+    options.delivery.oggCopy = false;
+    options.delivery.aacCopy = false;
+    const auto pair = root.getChildFile("WAV and MP3");
+    check(alien::exportArrangementWav(pair, *s.project, *s.song, noDrums, cancelled, error, nullptr, options)
+          && pair.getChildFile("WAV and MP3.wav").existsAsFile() && pair.getChildFile("WAV and MP3.mp3").existsAsFile()
+          && pair.findChildFiles(juce::File::findFiles, false).size() == 2,
+          "the default unnormalized WAV and MP3 pair publishes exactly two files");
+    check(root.deleteRecursively(), "remove real codec test exports");
+}
+
 static void exportTests() {
     Song s;
     juce::String error; std::atomic<bool> never{false}; alien::DrumSamplePointers noDrums{};
@@ -412,6 +523,7 @@ int main() {
     meterRateTests();
     exportTests();
     batchDeliveryTests();
+    externalCodecTests();
     std::cout << "ExportFormatTests passed\n";
     return 0;
 }
