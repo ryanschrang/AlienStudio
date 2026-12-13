@@ -84,7 +84,7 @@ bool SessionProjectData::valid() const noexcept {
         || std::any_of(sceneFollows.begin(), sceneFollows.end(), [](const SceneFollow& f) { return !f.valid(); }))
         return false;
     if (!timeline.valid(tracks, scenes, channelRack.patternCount) || drumPaths.size() != trackSettings.size() || drumSlices.size() != trackSettings.size() || drumPads.size() != trackSettings.size()) return false;
-    for (const auto& bank : drumPads) for (const auto& pad : bank) if (!pad.valid()) return false;
+    for (const auto& bank : drumPads) if (!drumBankValid(bank)) return false;
     for (std::size_t t = 0; t < drumSlices.size(); ++t)
         for (int p = 0; p < drumPadCount; ++p)
             if (!drumSlices[t][p].valid() || (!drumSlices[t][p].whole() && drumPaths[t][p].isEmpty())) return false;
@@ -652,6 +652,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     o->setProperty("attackMs", static_cast<double>(s.attackMs)); o->setProperty("decayMs", static_cast<double>(s.decayMs));
                     o->setProperty("sustain", static_cast<double>(s.sustain)); o->setProperty("releaseMs", static_cast<double>(s.releaseMs));
                     o->setProperty("filter", s.filter); o->setProperty("cutoff", static_cast<double>(s.cutoff)); o->setProperty("choke", s.choke);
+                    if (s.layered()) { o->setProperty("layerOf", s.layerOf); o->setProperty("velMin", s.velMin); o->setProperty("velMax", s.velMax); }   // format 84
                     pads.add(pad);
                 }
                 banks.add(juce::var(pads));
@@ -1665,6 +1666,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     || !number(o->getProperty("attackMs"), s.attackMs) || !number(o->getProperty("decayMs"), s.decayMs) || !number(o->getProperty("sustain"), s.sustain)
                     || !number(o->getProperty("releaseMs"), s.releaseMs) || !number(o->getProperty("cutoff"), s.cutoff)) { error = "Invalid drum pad settings."; return false; }
                 s.reverse = static_cast<bool>(o->getProperty("reverse")); s.filter = static_cast<int>(o->getProperty("filter")); s.choke = static_cast<int>(o->getProperty("choke"));
+                if (o->hasProperty("layerOf")) {   // format 84
+                    if (!o->getProperty("layerOf").isInt() || !o->getProperty("velMin").isInt() || !o->getProperty("velMax").isInt()) { error = "Invalid drum pad settings."; return false; }
+                    s.layerOf = static_cast<int>(o->getProperty("layerOf")); s.velMin = static_cast<int>(o->getProperty("velMin")); s.velMax = static_cast<int>(o->getProperty("velMax"));
+                }
                 if (!s.valid()) { error = "Invalid drum pad settings."; return false; }
                 parsed.drumPads[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)] = s;
             }

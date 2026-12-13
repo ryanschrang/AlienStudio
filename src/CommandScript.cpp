@@ -361,7 +361,8 @@ juce::var arguments(const Command& command) {
         object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("volume", c->volume); object->setProperty("pan", c->pan);
         object->setProperty("tune", c->tune); object->setProperty("reverse", c->reverse); object->setProperty("attackMs", c->attackMs);
         object->setProperty("decayMs", c->decayMs); object->setProperty("sustain", c->sustain); object->setProperty("releaseMs", c->releaseMs);
-        object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff); object->setProperty("choke", c->choke); return result;
+        object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff); object->setProperty("choke", c->choke);
+        object->setProperty("layerOf", c->layerOf); object->setProperty("velMin", c->velMin); object->setProperty("velMax", c->velMax); return result;
     }
     if (const auto* c = std::get_if<ClearDrumPad>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); return result; }
     if (const auto* c = std::get_if<SetDrumPadSlice>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("start", c->start); object->setProperty("end", c->end); return result; }
@@ -582,7 +583,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[210] = juce::StringArray{"stage", "rack", "chain", "gain", "pan", "mute"};
     allowed[211] = juce::StringArray{"stage", "rack", "slot", "chain"};
     allowed[213] = juce::StringArray{"bus", "output"};
-    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke"};
+    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -1040,6 +1041,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             sound.track = integer("track"); sound.pad = integer("pad"); sound.volume = number("volume"); sound.pan = number("pan"); sound.tune = number("tune");
             sound.reverse = boolean("reverse"); sound.attackMs = number("attackMs"); sound.decayMs = number("decayMs"); sound.sustain = number("sustain");
             sound.releaseMs = number("releaseMs"); sound.filter = integer("filter"); sound.cutoff = number("cutoff"); sound.choke = integer("choke");
+            sound.layerOf = integer("layerOf"); sound.velMin = integer("velMin"); sound.velMax = integer("velMax");
             if (ok) command = sound;
             break;
         }

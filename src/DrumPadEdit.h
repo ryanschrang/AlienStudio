@@ -51,7 +51,9 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     const auto pad = static_cast<std::size_t>(e.pad);
     if (e.kind == Kind::sound) {
         if (!e.sound.valid()) return "A pad's level is 0 to 2, its balance -1 to 1, its pitch within 24 semitones, its envelope stages 0 to 5 s, its sustain 0 to 1, its filter cutoff 20 Hz to 20 kHz and its choke group 0 to 8.";
-        kit.drumPads[pad] = e.sound;
+        auto bank = kit.drumPads; bank[pad] = e.sound;
+        if (!drumBankValid(bank)) return "A pad can be a layer of another pad only when that pad is not itself a layer, and its velocity range is 1 to 127 with the low end first.";
+        kit.drumPads = bank;
         return {};
     }
     if (e.kind == Kind::clear) {
