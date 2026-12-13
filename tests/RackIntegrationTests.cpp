@@ -1062,8 +1062,11 @@ static void fullSizeCapacityRows() {
         require(twin != big.end(), "every per-track row has a full-size row");
         require(twin->deviceOnly == s.deviceOnly, "a full-size row is device-only exactly when its 16-track row is");
     }
-    for (std::size_t i = 0; i < small.size(); ++i)
+    // The 16-track rows keep their numbers in a larger build; only the closing row (the clip note limit),
+    // which is appended after the full-size rows, moves to the end of the longer list.
+    for (std::size_t i = 0; i + 1 < small.size(); ++i)
         require(std::string(big[i].name) == small[i].name, "the 16-track rows keep their numbers in a larger build");
+    require(std::string(big.back().name) == small.back().name, "and the closing row stays last");
 }
 
 static void capacityReport(int rounds) {

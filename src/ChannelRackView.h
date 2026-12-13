@@ -313,8 +313,11 @@ public:
     enum MenuId { cmdRename = 1, cmdMute, cmdSolo, cmdClearSteps, cmdMoveUp, cmdMoveDown, cmdDelete, cmdSilent, cmdLoadSample,
                   cmdDuplicate = 100, cmdCopyRow, cmdPasteRow, cmdFill2, cmdFill4, cmdFill8,
                   cmdRotateLeft, cmdRotateRight, cmdReverseRow, cmdRepeat4, cmdRepeat8, cmdRepeat16, cmdPianoRoll,
-                  synthBase = 200, builtinBase = 20, outputMaster = 40, outputBase = 41, chokeNone = 60, chokeBase = 61,
+                  synthBase = 200, builtinBase = 20, outputMaster = 300, outputBase = 301, chokeNone = 380, chokeBase = 381,
                   cmdSlice4 = 170, cmdSlice8, cmdSlice16, cmdSliceAttacks, cmdKeys4, cmdKeys8, cmdKeys16, cmdKeysAttacks, cmdKeysClear, cmdLoadMultisample = 185, cmdEditZones = 186, cmdPluginEditor = 190, pluginBase = 1000, granularBase = 40000, layerBase = 41000, cmdLayerClear = 41999, resynthBase = 42000, rowLengthBase = 43000, rowRateBase = 43500, drumBase = 44000, stringBase = 45000, shapeBase = 46000, starterBase = 50000 };
+    // One id per Session track, so the output block must clear the synth presets before it and the choke block after it.
+    static_assert(synthBase + alien::presetCount <= outputMaster && outputBase + rack::maxOutputTrack < chokeNone && chokeBase + rack::maxChokeGroup < pluginBase,
+                  "menu ids for output tracks and choke groups must not overlap other ids");
     // Resynthesis (T2-01): the toggle, then "measure at" each of the granular positions.
     static constexpr int cmdResynth = resynthBase, cmdClearResynth = resynthBase + 1,
                          cmdMeasureAtGrain = resynthBase + 2, cmdMeasureCustom = resynthBase + 3, resynthMeasure = resynthBase + 100;

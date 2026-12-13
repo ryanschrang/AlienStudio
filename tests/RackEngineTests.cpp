@@ -1243,12 +1243,13 @@ static void drumSettingsPlayback() {
     check(after == before, "drum settings allocate nothing on the audio thread");
 }
 
-// T1-04 D8: the pending-hit queue is reserved a channel at a time. Two plugin channels with 700 notes
-// each inside one step (on the piano roll's 240-tick grid, 25 samples a tick here) put 1,400 hits in the
-// queue at once, more than one channel's room, so the heap spans two chunks; every note must still
+// T1-04 D8: the pending-hit queue is reserved a channel at a time. Two plugin channels with 1,536 notes
+// each (three quarters of the piano roll's capacity) inside one step (on its 240-tick grid, 25 samples a
+// tick here) put 3,072 hits in the queue at once, more than one channel's room, so the heap spans two chunks; every note must still
 // start on its own sample, in order.
 static void pendingQueueTests() {
-    constexpr int perChannel = 700;
+    // Three quarters of a channel's note capacity: two channels together exceed one channel's pending room.
+    constexpr int perChannel = static_cast<int>(PianoRollPattern::maxNotes * 3 / 4);
     PianoRollPattern notes; notes.loopSteps = 16;
     const auto tickOf = [](int n) { return 1 + n % 239; };   // ticks 1-239 of step 0, up to three pitches on each
     for (int n = 0; n < perChannel; ++n)
@@ -1285,7 +1286,7 @@ static void pendingQueueTests() {
     {
         Rig rig; setup(rig);
         const auto [ons, most] = play(rig, 14);
-        check(most == 2 * perChannel && most > RackPlayer::pendingPerChannel, "the queue holds 1,400 hits, past one channel's room");
+        check(most == 2 * perChannel && most > RackPlayer::pendingPerChannel, "the queue holds two channels' hits, past one channel's room");
         check(ons == expected, 
 "every queued note starts on its own sample, in order, across the chunks");
         check(rig.player.droppedHits() == 0 && rig.player.reservedChannels() == maxChannels, "a player made without a count reserves every channel");

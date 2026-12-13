@@ -181,7 +181,7 @@ static void channelTests() {
     check(p.setChannel(0, c) && p.channels[0] == c && !p.setChannel(0, c), "channel settings");
     Channel bad = c; bad.volume = 1.5f; check(!p.setChannel(0, bad), "volume above 1 refused");
     bad = c; bad.pan = std::nanf(""); check(!p.setChannel(0, bad), "NaN pan refused");
-    bad = c; bad.output = 16; check(!p.setChannel(0, bad), "output past track 16 refused");
+    bad = c; bad.output = maxOutputTrack + 1; check(!p.setChannel(0, bad), "output past the last Session track refused");
     bad = c; bad.output = -2; check(!p.setChannel(0, bad), "output below master refused");
     bad = c; bad.chokeGroup = 9; check(!p.setChannel(0, bad), "choke group past 8 refused");
     check(p.renameChannel(0, "808") && p.info[0].name == "808" && !p.renameChannel(0, "808") && !p.renameChannel(0, " ") && !p.renameChannel(9, "x"), "renaming");
@@ -350,8 +350,8 @@ static void boundaryTests() {
     check(!channel([](Channel& c) { c.pan = 1.01f; }).valid() && !channel([](Channel& c) { c.pan = -1.01f; }).valid(), "channel pan beyond -1 and +1 is not");
     check(channel([](Channel& c) { c.volume = 0.0f; }).valid() && channel([](Channel& c) { c.volume = 1.0f; }).valid(), "channel volume 0 and 1 are valid");
     check(!channel([](Channel& c) { c.volume = 1.01f; }).valid() && !channel([](Channel& c) { c.volume = -0.01f; }).valid(), "channel volume outside 0..1 is not");
-    check(channel([](Channel& c) { c.output = -1; }).valid() && channel([](Channel& c) { c.output = 15; }).valid(), "channel output master and track 16 are valid");
-    check(!channel([](Channel& c) { c.output = -2; }).valid() && !channel([](Channel& c) { c.output = 16; }).valid(), "channel output beyond them is not");
+    check(channel([](Channel& c) { c.output = -1; }).valid() && channel([](Channel& c) { c.output = maxOutputTrack; }).valid(), "channel output master and the last Session track are valid");
+    check(!channel([](Channel& c) { c.output = -2; }).valid() && !channel([](Channel& c) { c.output = maxOutputTrack + 1; }).valid(), "channel output beyond them is not");
     check(channel([](Channel& c) { c.chokeGroup = 0; }).valid() && channel([](Channel& c) { c.chokeGroup = 8; }).valid() && !channel([](Channel& c) { c.chokeGroup = 9; }).valid(),
           "choke groups 0..8 are valid and 9 is not");
     // Which side a sound lives on decides where it is sought: a path that merely contains the word is a file.
