@@ -51,8 +51,8 @@ public:
     MixerChannelStrip(ProjectController& projectController, int trackIndex, TrackControls& trackControls)
         : controller(projectController), track(trackIndex), owner(controller.document().tracks[static_cast<std::size_t>(track)].id),
           controls(trackControls) {
-        for (auto* c : std::array<juce::Component*, 9>{&title, &preset, &gainLabel, &gain, &panLabel, &pan,
-                                                       &mute, &solo, &meter})
+        for (auto* c : std::array<juce::Component*, 12>{&title, &preset, &gainLabel, &gain, &panLabel, &pan,
+                                                        &widthLabel, &width, &polarity, &mute, &solo, &meter})
             addAndMakeVisible(c);
         title.setFont(ui::font(13.0f, true));
         title.setJustificationType(juce::Justification::centred);
@@ -100,7 +100,22 @@ public:
         pan.onDragEnd = [this] { panGesture.clear(); };
         pan.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 18);
 
-        for (auto* label : {&gainLabel, &panLabel}) {
+        widthLabel.setText("WIDTH", juce::dontSendNotification);
+        width.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        width.setRange(0, 200, 1);
+        width.setTextValueSuffix("%");
+        width.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 44, 18);
+        width.setDoubleClickReturnValue(true, 100);
+        width.setTooltip("Stereo width. 0% sums to mono, 100% restores the original width. Double-click to reset.");
+        width.onDragStart = [this] { widthGesture = "mixer-width-drag-" + juce::String(++nextMixGesture); };
+        width.onValueChange = [this] { stereoValue(widthGesture); };
+        width.onDragEnd = [this] { widthGesture.clear(); };
+        polarity.setButtonText(juce::String::fromUTF8("\xc3\x98"));
+        polarity.setClickingTogglesState(true);
+        polarity.setTooltip("Invert polarity on both channels.");
+        polarity.onClick = [this] { stereoValue({}); };
+
+        for (auto* label : {&gainLabel, &panLabel, &widthLabel}) {
             label->setFont(ui::font(10.0f, true));
             label->setColour(juce::Label::textColourId, ui::colours::textFaint);
             label->setJustificationType(juce::Justification::centred);
@@ -207,6 +222,8 @@ public:
 
         gain.setName(name + " volume");
         pan.setName(name + " balance");
+        width.setName(name + " stereo width");
+        polarity.setName(name + " invert polarity");
         mute.setName(name + " mute");
         solo.setName(name + " solo");
         for (std::size_t r = 0; r < sends.size(); ++r) {
@@ -216,6 +233,7 @@ public:
         }
         gain.setColour(juce::Slider::trackColourId, colour);
         pan.setColour(juce::Slider::rotarySliderFillColourId, colour);
+        width.setColour(juce::Slider::rotarySliderFillColourId, colour);
         repaint();
     }
 
@@ -225,6 +243,8 @@ public:
         preset.setEnabled(!s.frozen());
         gain.setValue(s.gain * 100, juce::dontSendNotification);
         pan.setValue(s.pan * 100, juce::dontSendNotification);
+        width.setValue(s.stereoWidth * 100, juce::dontSendNotification);
+        polarity.setToggleState(s.invertPolarity, juce::dontSendNotification);
         mute.setToggleState(s.mute, juce::dontSendNotification);
         solo.setToggleState(s.solo, juce::dontSendNotification);
         for (std::size_t r = 0; r < sends.size(); ++r) {
@@ -268,13 +288,19 @@ public:
         }
         if (shown == 0) r.removeFromTop(44);
         r.removeFromTop(6);
-        panLabel.setBounds(r.removeFromTop(12));
-        pan.setBounds(r.removeFromTop(64).withSizeKeepingCentre(60, 64));
+        auto labels = r.removeFromTop(12);
+        panLabel.setBounds(labels.removeFromLeft(labels.getWidth() / 2));
+        widthLabel.setBounds(labels);
+        auto knobsRow = r.removeFromTop(64);
+        pan.setBounds(knobsRow.removeFromLeft(knobsRow.getWidth() / 2));
+        width.setBounds(knobsRow);
         r.removeFromTop(8);
-        auto ms = r.removeFromTop(24);
-        mute.setBounds(ms.removeFromLeft(ms.getWidth() / 2 - 3));
-        ms.removeFromLeft(6);
-        solo.setBounds(ms);
+        auto buttons = r.removeFromTop(24);
+        polarity.setBounds(buttons.removeFromLeft(26));
+        buttons.removeFromLeft(4);
+        mute.setBounds(buttons.removeFromLeft((buttons.getWidth() - 4) / 2));
+        buttons.removeFromLeft(4);
+        solo.setBounds(buttons);
         r.removeFromTop(10);
         gainLabel.setBounds(r.removeFromTop(12));
         r.removeFromTop(4);
@@ -324,6 +350,13 @@ private:
         const auto& d = controller.document();
         return track >= 0 && track < d.trackCount() && d.tracks[static_cast<std::size_t>(track)].id == owner;
     }
+    void stereoValue(const juce::String& gesture) {
+        if (!ownsTrack()) { widthGesture.clear(); return; }
+        const bool changed = controller.editTrackStereo(track, static_cast<float>(width.getValue() / 100),
+                                                        polarity.getToggleState(), gesture);
+        refreshSettings();
+        if (changed && onMixCommandExecuted) onMixCommandExecuted();
+    }
     void beginMixGesture(bool isPan) {
         (isPan ? panGesture : gainGesture) = "mixer-drag-" + juce::String(++nextMixGesture);
     }
@@ -342,7 +375,7 @@ private:
     ProjectController& controller;
     int track;
     std::uint32_t owner;
-    juce::String gainGesture, panGesture, sendGesture;
+    juce::String gainGesture, panGesture, sendGesture, widthGesture;
     inline static juce::uint64 nextMixGesture{}; // message thread, unique across rebuilt strips
     void updateSendTooltip(int r) {
         const auto i = static_cast<std::size_t>(r);
@@ -357,10 +390,10 @@ private:
     }
 
     TrackControls& controls;
-    juce::Label title, gainLabel, panLabel, sendsLabel, outputLabel;
+    juce::Label title, gainLabel, panLabel, widthLabel, sendsLabel, outputLabel;
     juce::ComboBox preset, output, crossfade, vcaBox;
 
-    juce::Slider gain, pan;
+    juce::Slider gain, pan, width;
     static constexpr int sendsPerRow = 4;
     std::array<juce::Slider, maxReturns> sends;
     std::array<juce::TextButton, maxReturns> sendModes;
@@ -369,7 +402,7 @@ private:
         for (int r = 0; r < defaultReturns; ++r) names[static_cast<std::size_t>(r)] = defaultReturnName(r);
         return names;
     }();
-    juce::TextButton mute, solo;
+    juce::TextButton mute, solo, polarity;
     ui::LevelMeter meter;
     juce::Rectangle<int> scaleBounds;
     juce::Colour colour{ui::colours::accent};

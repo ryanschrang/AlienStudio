@@ -352,6 +352,7 @@ public:
     bool setTrackSend(int track, int r, double level);
     bool setTrackSendMode(int track, int r, bool preFader);
     bool setTrackPan(int track, double pan);
+    bool editTrackStereo(int track, float width, bool invert, const juce::String& gesture = {});
 
     bool setTrackMute(int track, bool muted);
     // Live side of SetTrackSound. CommandEngine owns the history entry.

@@ -605,6 +605,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("instrument", track.instrument);
         object->setProperty("gain", track.gain);
         object->setProperty("pan", track.pan);
+        if (track.stereoWidth != 1.0f) object->setProperty("stereoWidth", track.stereoWidth);
+        if (track.invertPolarity) object->setProperty("invertPolarity", true);
         object->setProperty("mute", track.mute);
         object->setProperty("solo", track.solo);
         object->setProperty("freezeScene",track.freezeScene);
@@ -1563,6 +1565,20 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             auto& track = parsed.trackSettings[static_cast<std::size_t>(i)];
             track = {static_cast<int>(p), static_cast<float>(g), static_cast<float>(pan),
                 static_cast<bool>(mute), static_cast<bool>(solo)};
+            if (object->hasProperty("stereoWidth")) {
+                const auto value = object->getProperty("stereoWidth");
+                const auto width = static_cast<double>(value);
+                if ((!value.isDouble() && !value.isInt()) || !std::isfinite(width) || width < 0.0 || width > 2.0) {
+                    error = "Invalid track stereo width.";
+                    return false;
+                }
+                track.stereoWidth = static_cast<float>(width);
+            }
+            if (object->hasProperty("invertPolarity")) {
+                const auto inverted = object->getProperty("invertPolarity");
+                if (!inverted.isBool()) { error = "Invalid track polarity."; return false; }
+                track.invertPolarity = static_cast<bool>(inverted);
+            }
             if (object->hasProperty("instrument")) {
                 const auto instrument = object->getProperty("instrument");
                 if (!instrument.isInt()) { error = "Invalid instrument type."; return false; }

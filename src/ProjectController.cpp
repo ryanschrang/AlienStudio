@@ -935,6 +935,21 @@ bool ProjectController::setTrackPan(int track, double pan) {
     return true;
 }
 
+bool ProjectController::editTrackStereo(int track, float width, bool invert, const juce::String& gesture) {
+    if (busy || track < 0 || track >= doc.trackCount() || !std::isfinite(width) || width < 0.0f || width > 2.0f)
+        return false;
+    const auto index = static_cast<std::size_t>(track);
+    auto& settings = doc.tracks[index].settings;
+    const bool polarityChanged = settings.invertPolarity != invert;
+    if (settings.stereoWidth == width && !polarityChanged) return false;
+    settings.stereoWidth = width;
+    settings.invertPolarity = invert;
+    engine.tracks[index].stereoWidth.store(width, std::memory_order_relaxed);
+    engine.tracks[index].invertPolarity.store(invert, std::memory_order_relaxed);
+    commit(polarityChanged ? "Change track polarity" : "Change stereo width", -1, -1, gesture, gesture.isNotEmpty());
+    return true;
+}
+
 bool ProjectController::setTrackMute(int track, bool muted) {
     if (busy || track < 0 || track >= doc.trackCount()) return false;
     doc.tracks[static_cast<std::size_t>(track)].settings.mute = muted;

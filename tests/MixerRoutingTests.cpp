@@ -674,8 +674,93 @@ static void directOutputMenuAndProject() {
         "older formats cannot claim to contain hardware output routes");
 }
 
+static void trackStereoUtilities() {
+    alien::TrackMixer mixer;
+    mixer.prepare(48000);
+    alien::TrackSettings settings;
+    mixer.setTarget(settings, false);
+    float left = 0.75f, right = 0.25f;
+    mixer.process(left, right);
+    require(left == 0.75f && right == 0.25f, "default stereo controls are transparent");
+
+    settings.stereoWidth = 0.0f;
+    settings.invertPolarity = true;
+    mixer.setTarget(settings, false);
+    mixer.process(left, right);
+    require(left > 0.0f && left < 0.75f && !mixer.settled(), "live stereo changes glide");
+    for (int i = 0; i < 4096; ++i) {
+        left = 0.75f; right = 0.25f;
+        mixer.process(left, right);
+    }
+    require(left == -0.5f && right == -0.5f && mixer.settled(), "zero width averages both channels and flips polarity");
+
+    mixer.prepare(48000);
+    settings.stereoWidth = 2.0f;
+    settings.gain = 0.5f;
+    settings.pan = 0.25f;
+    left = 0.75f; right = 0.25f;
+    mixer.processAutomated(left, right, settings, false);
+    require(left == -0.375f && right == 0.0f, "automated fader and balance follow stereo width and polarity");
+
+    Rig rig;
+    rig.track().invertPolarity.store(true);
+    const auto [outLeft, outRight] = rig.settled();
+    require(approx(outLeft, -0.2f) && approx(outRight, -0.2f), "track polarity reaches the engine master output");
+}
+
+static void trackStereoPanelAndProject() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::TrackMixerPanel panel(controller, engine->tracks, engine->returns, engine->masterControls, engine->buses);
+    auto* strip = panel.trackStrip(0);
+    juce::Slider* width = nullptr;
+    juce::Button* polarity = nullptr;
+    for (auto* child : strip->getChildren()) {
+        if (child->getName().endsWith(" stereo width")) width = dynamic_cast<juce::Slider*>(child);
+        if (child->getName().endsWith(" invert polarity")) polarity = dynamic_cast<juce::Button*>(child);
+    }
+    require(width && polarity, "track strips expose both stereo controls");
+    strip->setSize(118, 410);
+    require(!width->getBounds().isEmpty() && !polarity->getBounds().isEmpty()
+        && !width->getBounds().intersects(polarity->getBounds()), "stereo controls fit on a narrow strip");
+
+    width->onDragStart();
+    width->setValue(125, juce::sendNotificationSync);
+    width->setValue(150, juce::sendNotificationSync);
+    width->onDragEnd();
+    polarity->setToggleState(true, juce::dontSendNotification);
+    polarity->onClick();
+    require(controller.document().tracks[0].settings.stereoWidth == 1.5f
+        && controller.document().tracks[0].settings.invertPolarity
+        && engine->tracks[0].stereoWidth.load() == 1.5f && engine->tracks[0].invertPolarity.load(),
+        "mixer edits reach the document and engine");
+    require(controller.undo() && !engine->tracks[0].invertPolarity.load()
+        && engine->tracks[0].stereoWidth.load() == 1.5f, "polarity has its own undo step");
+    require(controller.undo() && engine->tracks[0].stereoWidth.load() == 1.0f, "a width drag is one undo step");
+    require(controller.redo() && controller.redo() && engine->tracks[0].invertPolarity.load(), "both edits redo");
+
+    alien::SessionProjectData project, loaded;
+    project.trackSettings[0] = controller.document().tracks[0].settings;
+    juce::String error;
+    auto json = alien::serializeSessionProject(project);
+    require(alien::parseSessionProject(json, loaded, error) && loaded.trackSettings[0].stereoWidth == 1.5f
+        && loaded.trackSettings[0].invertPolarity, "stereo utilities round-trip");
+    const auto malformed = juce::JSON::parse(json);
+    const auto trackSettings = malformed.getProperty("trackSettings", {});
+    (*trackSettings.getArray())[0].getDynamicObject()->setProperty("stereoWidth", 2.5);
+    require(!alien::parseSessionProject(juce::JSON::toString(malformed), loaded, error)
+        && error.contains("stereo width"), "out-of-range width is rejected");
+    auto legacy = juce::JSON::parse(alien::serializeSessionProject(alien::SessionProjectData{}));
+    legacy.getDynamicObject()->setProperty("version", 94);
+    require(alien::parseSessionProject(juce::JSON::toString(legacy), loaded, error)
+        && loaded.trackSettings[0].stereoWidth == 1.0f && !loaded.trackSettings[0].invertPolarity,
+        "older projects restore neutral stereo controls");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
+    trackStereoUtilities();
+    trackStereoPanelAndProject();
     directOutputMenuAndProject();
     mixerCommandHistory();
     freezeWorkflow();
