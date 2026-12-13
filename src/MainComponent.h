@@ -43,6 +43,7 @@
 #endif
 #include "ExportRange.h"
 #include "PluginHost.h"
+#include "PluginMidiLearn.h"
 #include "ConvolutionImport.h"
 #include "PluginPanel.h"
 #include "MasteringChain.h"
@@ -871,6 +872,7 @@ private:
         };
         controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
         controllerDispatcher.launchClip = [this](int track, int scene) { sessionView.handleControllerClip(track, scene); };
+        controllerDispatcher.releaseClip = [this](int track, int scene) { sessionView.handleControllerClipRelease(track, scene); };
         controllerDispatcher.stopAll = [this] { sessionView.handleControllerAction(-1); };
         controllerDispatcher.isPlaying = [this] { return engine.playing.load(); };
         controllerDispatcher.togglePlay = [this] { togglePlay(); };
@@ -883,7 +885,17 @@ private:
             return std::nullopt;
         };
         sessionView.lastTouchedParameter = [this] { return pluginHost.lastTouchedParameter(); };
-        pluginHost.onParameterTouched = [this](const alien::automation::ParameterTarget& target) { sessionView.learnPluginParameter(target); };
+        sessionView.onControllerLearnArmed = [this] { cancelPluginMidiLearn(); };
+        pluginHost.onParameterTouched = [this](const alien::automation::ParameterTarget& target) {
+            if (pluginLearn.armed()) touchPluginMidiLearn(target);
+            else sessionView.learnPluginParameter(target);
+        };
+        pluginHost.learnHooks.arm = [this](std::uint64_t instance) { armPluginMidiLearn(instance); };
+        pluginHost.learnHooks.cancel = [this] { cancelPluginMidiLearn(); };
+        pluginHost.learnHooks.clear = [this](std::uint64_t instance) { clearPluginMidiLearn(instance); };
+        pluginHost.learnHooks.armed = [this](std::uint64_t instance) { return pluginLearn.armed() && pluginLearn.instance() == instance; };
+        pluginHost.learnHooks.canClear = [this](std::uint64_t instance) { return pluginMappingOfLastTouched(instance) != nullptr; };
+        pluginHost.learnHooks.status = [this](std::uint64_t instance) { return pluginMidiLearnStatus(instance); };
         topBar.onSongModeToggled = [this](bool on) { setSongMode(on); };
         topBar.onRecordToggled = [this] { toggleRecording(); };
         topBar.onMetronomeToggled = [this](bool on) {
@@ -1878,7 +1890,7 @@ private:
             alien::MidiInputPipe::SystemEvent discarded{};
             for (int i = 0; i < 128 && engine.midi.popSystem(discarded); ++i) {}
         }
-        if (!projectBusy) { controller.runFollowActions(); controller.runClipFollowActions(); }   // T2-05: scene and clip follow actions
+        if (!projectBusy) { controller.runFollowActions(); controller.runClipFollowActions(); controller.runRepeatingClips(); }   // T2-05: scene and clip follow actions
         // T2-05: Record to Song notes what each track plays; a stop after playing ends the recording.
         if (controller.performanceRecording()) {
             if (controller.performanceHeard() && engine.sessionBeat.load() < 0.0) sessionView.finishRecordingToSong();
@@ -1983,6 +1995,7 @@ private:
         engine.setMacrosWriting(automationWriter.macrosWriting());
         engine.setParametersWriting(automationWriter.pluginsWriting());
         sessionView.tick();
+        tickPluginMidiLearn();
         timelineView.setPlayhead(engine.patternMode.load() == 2 && isPlaying ? engine.timelinePosition.load() : -1);
         if (timelineView.isShowing()) timelineView.timelineCanvas().updateInputMeters();
         audioTools.setDestination(d.selectedTrack, d.selectedScene);
@@ -2040,17 +2053,19 @@ private:
         const auto file = padBankSettingsFile();
         const auto data = file.getSize() <= 8192 ? juce::parseXML(file) : nullptr;
         if (data == nullptr || !data->hasTagName("PadBank")) return;
+        bank.setCount(data->getIntAttribute("count", alien::MidiPadBank::defaultCount));
         for (const auto* pad : data->getChildIterator()) {
             const int index = pad->getIntAttribute("index", -1);
             if (!pad->hasTagName("Pad") || index < 0 || index >= alien::MidiPadBank::size) continue;
             bank.setBinding(index, pad->getIntAttribute("note", -1));
-            padBankColours[index] = juce::jlimit(0, 7, pad->getIntAttribute("colour", index));
+            padBankColours[index] = juce::jlimit(0, 7, pad->getIntAttribute("colour", index % 8));
         }
     }
 
     void savePadBankSettings() {
         const auto& bank = devicesView.midi().pads();
         juce::XmlElement data("PadBank");
+        data.setAttribute("count", bank.count());
         for (int pad = 0; pad < alien::MidiPadBank::size; ++pad) {
             auto* entry = data.createNewChildElement("Pad");
             entry->setAttribute("index", pad);
@@ -2068,7 +2083,7 @@ private:
     void showPadBank() {
         if (padBankWindow == nullptr) {
             auto panel = std::make_unique<alien::MidiPadBankPanel>(devicesView.midi().pads(), padBankColours);
-            panel->onMode = [this](alien::MidiPadBank::Mode mode) {
+            panel->onMode = [this, padPanel = panel.get()](alien::MidiPadBank::Mode mode) {
                 auto& bank = devicesView.midi().pads();
                 if (bank.getMode() == alien::MidiPadBank::Mode::drums && mode != alien::MidiPadBank::Mode::drums
                     && engine.liveDrumTrack.load() == padBankDrumTrack) drumPanel.onRoute(-1);
@@ -2076,20 +2091,37 @@ private:
                     padBankDrumTrack = controller.document().selectedTrack;
                     drumPanel.onRoute(padBankDrumTrack);
                 } else if (mode == alien::MidiPadBank::Mode::clips) {
-                    showView(2);
+                    padPanel->setFirstScene(controller.document().selectedScene);
                 }
                 bank.setMode(mode);
                 updatePadBank();
             };
-            panel->onFirstScene = [this](int offset) { padBankSceneOffset = offset; };
+            panel->onFirstScene = [this](int offset) {
+                padBankSceneOffset = offset;
+                devicesView.midi().pads().clearPending();
+            };
+            panel->onUseSelectedScene = [this, padPanel = panel.get()] {
+                padPanel->setFirstScene(controller.document().selectedScene);
+                updatePadBank();
+            };
             panel->onBrowse = [this](int pad) { browsePadSample(pad); };
             panel->onPlay = [this](int pad) {
                 const auto mode = devicesView.midi().pads().getMode();
                 if (mode == alien::MidiPadBank::Mode::clips) launchPadClip(pad);
+                else if (mode == alien::MidiPadBank::Mode::synth) playSynthPad(pad, 0.8f);
                 else if (mode == alien::MidiPadBank::Mode::drums && controller.isRecording()) recordMousePad(pad);
                 else drumPanel.onHit(controller.document().selectedTrack, pad);
             };
             panel->onSave = [this] { savePadBankSettings(); };
+            panel->onConnectMpk = [this] { return devicesView.midi().connectMpkPads(); };
+            const auto& project = controller.document();
+            using Mode = alien::MidiPadBank::Mode;
+            using ClipState = alien::launchpad_x::ClipState;
+            const auto selected = surfaceClipState(project.selectedTrack, project.selectedScene);
+            const auto initial = selected != ClipState::empty && selected != ClipState::offline ? Mode::clips
+                : project.tracks[project.selectedTrack].settings.instrument == 1 ? Mode::drums : Mode::synth;
+            panel->setMode(initial);
+            panel->onMode(initial);
             juce::DialogWindow::LaunchOptions options;
             options.dialogTitle = "MIDI Pad Bank";
             options.dialogBackgroundColour = alien::ui::colours::surface;
@@ -2110,7 +2142,9 @@ private:
         const auto& doc = controller.document();
         const auto scope = doc.identityScope;
         const auto track = doc.trackId(alien::TrackRole::session, doc.selectedTrack);
-        const bool clipMode = devicesView.midi().pads().getMode() == alien::MidiPadBank::Mode::clips;
+        const auto mode = devicesView.midi().pads().getMode();
+        if (mode == alien::MidiPadBank::Mode::synth) return;
+        const bool clipMode = mode == alien::MidiPadBank::Mode::clips;
         const int row = doc.selectedTrack, scene = padBankSceneOffset + pad;
         if (clipMode && (!doc.isValidCell(row, scene) || doc.cellClip(row, scene))) {
             statusBar.setProjectStatus("Choose a pad assigned to an empty Session slot.", {});
@@ -2150,13 +2184,109 @@ private:
         });
     }
 
+    void releaseSynthPad(int pad) {
+        const auto voice = std::exchange(padBankSynthVoices[pad], {});
+        if (voice.sequence == 0 || voice.scope != controller.document().identityScope) return;
+        const int row = controller.document().trackSlot(voice.track, alien::TrackRole::session);
+        if (row >= 0) engine.trackAuditions.push(ToneEngine::trackAuditionEvent(row, alien::MidiPadBank::synthNote(pad)), 0.0f);
+    }
+
+    void playSynthPad(int pad, float velocity) {
+        if (projectBusy || controller.isBusy() || pad < 0 || pad >= devicesView.midi().pads().count()) return;
+        const auto& doc = controller.document();
+        const int row = doc.selectedTrack;
+        if (row < 0 || row >= doc.trackCount()) return;
+        releaseSynthPad(pad);
+        const auto sequence = ++padBankMouseGeneration;
+        padBankSynthVoices[pad] = {doc.trackId(alien::TrackRole::session, row), doc.identityScope, sequence};
+        engine.trackAuditions.push(ToneEngine::trackAuditionEvent(row, alien::MidiPadBank::synthNote(pad)), velocity);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::Timer::callAfterDelay(180, [safe, pad, sequence] {
+            if (safe && safe->padBankSynthVoices[pad].sequence == sequence) safe->releaseSynthPad(pad);
+        });
+    }
+
     void launchPadClip(int pad) {
-        if (projectBusy || controller.isBusy()) return;
+        if (projectBusy || controller.isBusy() || pad < 0 || pad >= devicesView.midi().pads().count()) return;
         const int track = controller.document().selectedTrack;
         const int scene = padBankSceneOffset + pad;
         using State = alien::launchpad_x::ClipState;
         const auto state = surfaceClipState(track, scene);
-        if (state != State::empty && state != State::offline) sessionView.handleControllerClip(track, scene);
+        if (state == State::empty || state == State::offline) {
+            statusBar.setProjectStatus(state == State::empty ? "This pad has an empty Session slot." : "This pad's audio is offline.", {});
+            return;
+        }
+        if (tabs.getCurrentTabIndex() != 2) showView(2);
+        setSongMode(false);
+        sessionView.handleControllerClip(track, scene);
+    }
+
+    // Direct plug-in MIDI learn (from a plug-in window's bar): arm, touch a control in that plug-in, move a MIDI
+    // control. The capture comes from the audio thread's lock-free learn; the binding is the MapController command, so
+    // it is one Undo step and saved with the project. Only one learn is armed at a time (the Session view's is dropped).
+    static std::int64_t learnClockMs() { return static_cast<std::int64_t>(juce::Time::getMillisecondCounterHiRes()); }
+    void armPluginMidiLearn(std::uint64_t instance) {
+        sessionView.cancelControllerLearn();
+        engine.controllerMappings.cancelLearn();
+        pluginLearn.arm(learnClockMs(), instance);
+        pluginLearnMessage = {}; pluginLearnName = {}; pluginLearnMessageInstance = instance;
+    }
+    void cancelPluginMidiLearn() {
+        if (!pluginLearn.armed()) return;
+        engine.controllerMappings.cancelLearn();
+        pluginLearn.cancel();
+        pluginLearnMessage = "Learn cancelled";
+    }
+    void touchPluginMidiLearn(const alien::automation::ParameterTarget& target) {
+        if (!pluginLearn.parameterTouched(target, learnClockMs())) return;
+        if (const auto touched = pluginHost.lastTouchedParameter(); touched && touched->first == target) pluginLearnName = touched->second;
+        engine.controllerMappings.beginLearn(alien::MidiControllerMappings::Learn::cc);
+    }
+    const alien::controller_map::Mapping* pluginMappingOfLastTouched(std::uint64_t instance) {
+        const auto touched = pluginHost.lastTouchedParameter();
+        if (!touched || touched->first.instance != instance) return nullptr;
+        return alien::controller_map::mappingFor(controller.document().controllerMappings,
+            alien::controller_map::Target{alien::controller_map::Kind::pluginParameter, 0, -1, instance, touched->first.parameterId});
+    }
+    void clearPluginMidiLearn(std::uint64_t instance) {
+        const auto* mapping = pluginMappingOfLastTouched(instance);
+        if (mapping == nullptr) return;
+        const auto result = alien::command::CommandEngine(controller).execute(alien::command::ClearControllerMapping{mapping->channel, mapping->controller, mapping->source});
+        pluginLearnMessage = result.ok ? "Link cleared" : result.error;
+        pluginLearnMessageInstance = instance;
+    }
+    juce::String pluginMidiLearnStatus(std::uint64_t instance) {
+        if (pluginLearn.armed() && pluginLearn.instance() == instance)
+            return pluginLearn.wantsControl() ? "Move a knob or fader for " + pluginLearnName.fromFirstOccurrenceOf(": ", false, false) + juce::String(juce::CharPointer_UTF8("\xe2\x80\xa6"))
+                                              : juce::String("Touch a control in this plug-in") + juce::String(juce::CharPointer_UTF8("\xe2\x80\xa6"));
+        if (pluginLearnMessage.isNotEmpty() && pluginLearnMessageInstance == instance) return pluginLearnMessage;
+        if (const auto* m = pluginMappingOfLastTouched(instance)) {
+            const auto touched = pluginHost.lastTouchedParameter();
+            return touched->second.fromFirstOccurrenceOf(": ", false, false) + " linked to CC " + juce::String(m->controller) + ", channel " + juce::String(m->channel + 1);
+        }
+        return {};
+    }
+    void tickPluginMidiLearn() {
+        if (!pluginLearn.armed()) return;
+        if (pluginLearn.tick(learnClockMs())) {
+            engine.controllerMappings.cancelLearn();
+            pluginLearnMessage = "Learn timed out";
+            return;
+        }
+        if (!pluginLearn.wantsControl()) return;
+        const int code = engine.controllerMappings.takeLearned();
+        if (code < 0) return;
+        const auto instance = pluginLearn.instance();
+        const auto name = pluginLearnName.fromFirstOccurrenceOf(": ", false, false);
+        const auto result = pluginLearn.controlLearned(code, controller.document().controllerMappings);
+        pluginLearnMessageInstance = instance;
+        if (!result) { pluginLearnMessage = "That control cannot be linked (mapping table full)"; return; }
+        const auto& m = result->mapping;
+        const auto done = alien::command::CommandEngine(controller).execute(alien::command::MapController{
+            alien::controller_map::Kind::pluginParameter, -1, -1, m.channel, m.controller, m.target.instance, m.target.parameterId, m.source, m.options});
+        if (!done.ok) { pluginLearnMessage = done.error; return; }
+        pluginLearnMessage = name + " linked to CC " + juce::String(m.controller) + ", channel " + juce::String(m.channel + 1)
+            + (result->displacedByControl ? " (that control moved from another target)" : result->displacedByTarget ? " (its old control was replaced)" : "");
     }
 
     void updatePadBank() {
@@ -2170,12 +2300,22 @@ private:
         }
         const auto& doc = controller.document();
         const int track = doc.selectedTrack;
+        if (padBankProjectScope != doc.identityScope) {
+            padBankProjectScope = doc.identityScope;
+            padBankSceneOffset = doc.selectedScene;
+            bank.clearPending();
+            if (panel != nullptr) panel->setFirstScene(padBankSceneOffset);
+        }
         if (bank.getMode() == Mode::drums && track != padBankDrumTrack) {
             padBankDrumTrack = track;
             drumPanel.onRoute(track);
         }
         const int pending = bank.takeClip();
         if (pending >= 0 && bank.getMode() == Mode::clips) launchPadClip(pending);
+        for (int pad = 0; pad < alien::MidiPadBank::size; ++pad) {
+            const int velocity = bank.takeSynth(pad);
+            if (velocity > 0 && bank.getMode() == Mode::synth) playSynthPad(pad, static_cast<float>(velocity) / 127.0f);
+        }
         const auto hits = bank.takeHits();
         if (panel == nullptr || !padBankWindow->isVisible()) return;
         std::array<juce::String, alien::MidiPadBank::size> labels;
@@ -2186,6 +2326,8 @@ private:
                     const auto& clip = doc.clip(track, scene);
                     labels[pad] = clip.audioFileName.isNotEmpty() ? clip.audioFileName : doc.scenes[scene].name;
                 }
+            } else if (bank.getMode() == Mode::synth) {
+                labels[pad] = juce::MidiMessage::getMidiNoteName(alien::MidiPadBank::synthNote(pad), true, true, 4);
             } else {
                 const auto& path = doc.tracks[track].drumPaths[pad];
                 if (path.isNotEmpty()) labels[pad] = juce::File(path).getFileNameWithoutExtension();
@@ -2406,12 +2548,15 @@ private:
         if (projectBusy || controller.isBusy()) return;
         // P0-04: format, bit depth, dither and sample rate first, then where to save. The project keeps the choice
         // (SetExportSettings, one Undo step, saved with it), so the next export offers it again.
-        auto* window = new juce::AlertWindow("Export song", "Stereo. The song is rendered at the chosen rate. Dither adds low noise when reducing to 16 or 24 bits. "
-                                             "Normalize raises or lowers the whole mix so its loudest true peak is -1 dBTP.",
+        auto* window = new juce::AlertWindow("Export song", "Compressed copies share the same render. Title and artist are written to WAV and compressed files.",
                                              juce::MessageBoxIconType::NoIcon, this);
         juce::StringArray rates;
         for (const int rate : alien::ExportFileSettings::sampleRates) rates.add(alien::ExportFileSettings::rateName(rate));
-        window->addComboBox("format", {"WAV", "FLAC", "AIFF"}, "Format");
+        window->addComboBox("format", {"WAV", "FLAC", "AIFF"}, "Lossless format");
+        window->addComboBox("copies", {"Lossless only", "Lossless + Ogg", "Lossless + MP3", "Lossless + Ogg + MP3",
+                                      "Lossless + M4A", "Lossless + Ogg + M4A", "Lossless + MP3 + M4A",
+                                      "Lossless + Ogg + MP3 + M4A"}, "Deliverables");
+        window->addComboBox("channels", {"Stereo", "Mono"}, "Channels");
         window->addComboBox("bits", {"16-bit", "24-bit", "32-bit float (WAV only)"}, "Bit depth");
         window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
         window->addComboBox("rate", rates, "Sample rate");
@@ -2420,6 +2565,12 @@ private:
         const auto offeredBars = alien::export_range::barsOf(controller.timeline(), from, to);
         window->addTextEditor("fromBar", juce::String(offeredBars.from), "From bar");
         window->addTextEditor("toBar", juce::String(offeredBars.to), "To bar (included)");
+        window->addTextEditor("title", {}, "Title");
+        window->addTextEditor("artist", {}, "Artist");
+        window->getTextEditor("title")->setInputRestrictions(alien::SongExportDelivery::maxTagLength);
+        window->getTextEditor("artist")->setInputRestrictions(alien::SongExportDelivery::maxTagLength);
+        window->getComboBoxComponent("copies")->setSelectedItemIndex(0, juce::dontSendNotification);
+        window->getComboBoxComponent("channels")->setSelectedItemIndex(0, juce::dontSendNotification);
         const auto last = controller.document().exportSettings;
         const auto& offered = alien::ExportFileSettings::sampleRates;
         window->getComboBoxComponent("format")->setSelectedItemIndex(static_cast<int>(last.format), juce::dontSendNotification);
@@ -2428,7 +2579,7 @@ private:
         window->getComboBoxComponent("normalize")->setSelectedItemIndex(last.normalize ? 1 : 0, juce::dontSendNotification);
         window->getComboBoxComponent("rate")->setSelectedItemIndex(static_cast<int>(std::find(offered.begin(), offered.end(), last.sampleRate) - offered.begin()),
                                                                      juce::dontSendNotification);
-        window->addButton("Choose file...", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Choose destination...", 1, juce::KeyPress(juce::KeyPress::returnKey));
         window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<MainComponent> safe(this);
         window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, from, to, offeredBars](int result) {
@@ -2453,20 +2604,62 @@ private:
             settings.sampleRate = rateChoices[static_cast<std::size_t>(std::clamp(window->getComboBoxComponent("rate")->getSelectedItemIndex(), 0,
                                                                                    static_cast<int>(rateChoices.size()) - 1))];
             if (!settings.valid()) { safe->timelineView.setStatus("32-bit float is only available as WAV. Choose WAV, or 16 or 24 bits."); return; }
+            alien::SongExportDelivery delivery;
+            const int copies = std::max(0, window->getComboBoxComponent("copies")->getSelectedItemIndex());
+            delivery.oggCopy = (copies & 1) != 0;
+            delivery.mp3Copy = (copies & 2) != 0;
+            delivery.aacCopy = (copies & 4) != 0;
+            delivery.mono = window->getComboBoxComponent("channels")->getSelectedItemIndex() == 1;
+            delivery.title = window->getTextEditorContents("title").trim();
+            delivery.artist = window->getTextEditorContents("artist").trim();
+            if (delivery.hasTags() && settings.format != alien::ExportFormat::wav && !delivery.hasCopies()) {
+                safe->timelineView.setStatus("Title and artist need WAV or a compressed copy.");
+                return;
+            }
             if (!(settings == safe->controller.document().exportSettings))
                 alien::command::CommandEngine(safe->controller).execute(alien::command::SetExportSettings{settings});
-            safe->chooseExportFile(settings, start, end);
+            safe->chooseExportFile(settings, start, end, delivery);
         }), true);
     }
-    void chooseExportFile(alien::ExportFileSettings settings, std::int64_t from, std::int64_t to) {
+    void chooseExportFile(alien::ExportFileSettings settings, std::int64_t from, std::int64_t to,
+                          alien::SongExportDelivery delivery) {
         if (exportCancellation || projectBusy || controller.isBusy()) return;
+        juce::Component::SafePointer<MainComponent> safe(this);
+        if (delivery.usesExternalEncoder()) {
+            delivery.ffmpeg = externalExportEncoder.existsAsFile() ? externalExportEncoder : alien::external_export::findFfmpeg();
+            if (!delivery.ffmpeg.existsAsFile()) {
+                timelineView.setStatus("MP3 and M4A need FFmpeg. Choose the executable from an installed FFmpeg build.");
+                exportFileChooser = std::make_unique<juce::FileChooser>("Choose the FFmpeg executable", juce::File{}, "ffmpeg*");
+                exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                    [safe, from, to, settings, delivery](const juce::FileChooser& chooser) {
+                        const auto chosen = chooser.getResult();
+                        if (!safe || !chosen.existsAsFile()) return;
+                        safe->externalExportEncoder = chosen;
+                        // Finish this chooser's callback before replacing the chooser with the destination picker.
+                        juce::MessageManager::callAsync([safe, from, to, settings, delivery] {
+                            if (safe) safe->chooseExportFile(settings, from, to, delivery);
+                        });
+                    });
+                return;
+            }
+        }
+        if (delivery.hasCopies()) {
+            const auto name = juce::File::createLegalFileName(projectName()).substring(0, 64).trim() + " export";
+            exportFileChooser = std::make_unique<juce::FileChooser>("Choose a parent folder for the audio files");
+            exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                [safe, from, to, settings, delivery, name](const juce::FileChooser& chooser) {
+                    if (safe && chooser.getResult().isDirectory())
+                        safe->exportWav(chooser.getResult().getNonexistentChildFile(name, {}, false),
+                                        from, to, false, false, settings, {}, delivery);
+                });
+            return;
+        }
         const juce::String extension = settings.extension();
         exportFileChooser = std::make_unique<juce::FileChooser>("Export song as " + settings.describe(), juce::File{}, "*" + extension);
-        juce::Component::SafePointer<MainComponent> safe(this);
         exportFileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-            [safe, from, to, settings, extension](const juce::FileChooser& chooser) {
+            [safe, from, to, settings, delivery, extension](const juce::FileChooser& chooser) {
                 if (safe && chooser.getResult() != juce::File{})
-                    safe->exportWav(chooser.getResult().withFileExtension(extension), from, to, false, false, settings);
+                    safe->exportWav(chooser.getResult().withFileExtension(extension), from, to, false, false, settings, {}, delivery);
             });
     }
     void chooseMidiSongExport(std::int64_t from = 0, std::int64_t to = -1) {
@@ -2625,7 +2818,8 @@ private:
     // `analyse` (T2-03, FINISH-02): the mastering assistant's render. The Song is rendered with Master FX left out, to a
     // temporary file, and what it measures sets a mastering chain on Master FX instead of being reported.
     void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false,
-                   alien::ExportFileSettings fileSettings = {}, std::optional<alien::timeline::Ids> consolidate = {}) {
+                   alien::ExportFileSettings fileSettings = {}, std::optional<alien::timeline::Ids> consolidate = {},
+                   const alien::SongExportDelivery& delivery = {}) {
         if (projectBusy || controller.isBusy()) return;
         snapshotPlugins();
         auto song = controller.captureArrangement();
@@ -2653,6 +2847,7 @@ private:
         options.fromTick = from; options.toTick = to; options.stems = stems;
         options.consolidate = consolidate.has_value();
         if (!stems && !analyse) options.file = fileSettings;
+        if (!stems && !analyse && !consolidate) options.delivery = delivery;
         auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
         options.rackClips = controller.rackClipsForExport(*keepAlive);
         auto project = std::make_shared<alien::SessionProjectData>(alien::toProjectData(controller.document()));
@@ -2680,7 +2875,8 @@ private:
         timelineView.setStatus(consolidate ? "Consolidating Song selection. Click Cancel export to stop."
                                : analyse ? "Listening to the mix before Master FX. Click Cancel export to stop."
                                : stems ? "Exporting stems. Click Cancel export to stop."
-                               : "Exporting " + fileSettings.describe() + ". Click Cancel export to stop.");
+                               : "Exporting " + (delivery.hasCopies() ? delivery.formats(fileSettings) : fileSettings.describe())
+                                    + (delivery.mono ? " mono" : "") + ". Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
         // The engine and host are handed to the message thread when the render ends, so the plugins are destroyed there (plugins expect that).
         std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, file, song, project, assets, drums, cancel, renderEngine, renderHost, options, keepAlive, analyse, scope]() mutable {
@@ -2710,7 +2906,9 @@ private:
                 if (!safe) return;
                 safe->exportCancellation.reset(); safe->setProjectBusy(false); safe->timelineView.setExporting(false);
                 if (analyse) { safe->finishMasteringAnalysis(ok, error, levels, pluginFailures); return; }
-                juce::String summary = "Exported " + file.getFullPathName();
+                juce::String summary = options.delivery.hasCopies()
+                    ? "Exported " + options.delivery.formats(options.file) + " to " + file.getFullPathName()
+                    : "Exported " + file.getFullPathName();
                 if (levels) {
                     const auto dbfs = [](double amplitude) {
                         return amplitude > 0 ? juce::String(20 * std::log10(amplitude), 1) : juce::String("-inf");
@@ -3811,6 +4009,9 @@ private:
     juce::AudioDeviceManager audio;
     juce::MidiKeyboardState keyboardState;
     alien::ProjectController controller{engine};
+    alien::PluginMidiLearn pluginLearn;
+    juce::String pluginLearnMessage, pluginLearnName;
+    std::uint64_t pluginLearnMessageInstance{};
     alien::PluginHost pluginHost{*engine.plugins, alien::DiagnosticLog::defaultFile("plugin-host.log")};
     std::uint64_t liveRackInstance{};   // the rack instrument chosen as the live MIDI destination, or 0
     alien::PluginPanel pluginPanel;
@@ -3866,8 +4067,15 @@ private:
     bool rollEditRefused{};             // the roll shows an edit the project refused; put it back when the gesture ends
     int statusTicks{};
     alien::DrumSamplerPanel drumPanel;
-    std::array<int, alien::MidiPadBank::size> padBankColours{0, 1, 2, 3, 4, 5, 6, 7};
+    std::array<int, alien::MidiPadBank::size> padBankColours{0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7};
+    struct PadSynthVoice {
+        alien::TrackId track;
+        std::uint32_t scope{};
+        std::uint64_t sequence{};
+    };
+    std::array<PadSynthVoice, alien::MidiPadBank::size> padBankSynthVoices{};
     int padBankDrumTrack{-1}, padBankSceneOffset{};
+    std::uint32_t padBankProjectScope{};
     std::uint64_t padBankMouseGeneration{};
     std::array<std::uint64_t, alien::MidiPadBank::size> padBankMouseNotes{};
     std::unique_ptr<juce::DialogWindow> padBankWindow;
@@ -3883,6 +4091,7 @@ private:
     std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
     std::unique_ptr<juce::FileChooser> sharedSnapshotChooser;
     juce::File lastSharedFolder;
+    juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
     juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow;
     alien::prefs::Appearance appearance;

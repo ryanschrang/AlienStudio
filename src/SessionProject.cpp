@@ -312,7 +312,18 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         auto follow = juce::var(new juce::DynamicObject());
         follow.getDynamicObject()->setProperty("action", followActionName(clip.follow.action));
         follow.getDynamicObject()->setProperty("bars", clip.follow.bars);
+        if (clip.follow.hasDual()) {   // format 94
+            follow.getDynamicObject()->setProperty("actionB", followActionName(clip.follow.actionB));
+            follow.getDynamicObject()->setProperty("chance", clip.follow.chanceA);
+        }
         clipObject->setProperty("follow", follow);
+    }
+    if (!clip.launch.isDefault()) {   // format 93
+        auto launch = juce::var(new juce::DynamicObject());
+        launch.getDynamicObject()->setProperty("quantization", clip.launch.quantization);
+        launch.getDynamicObject()->setProperty("mode", launchModeName(clip.launch.mode));
+        launch.getDynamicObject()->setProperty("legato", clip.launch.legato);
+        clipObject->setProperty("launch", launch);
     }
     if (clip.link != 0) clipObject->setProperty("link", instanceIdString(clip.link));
 
@@ -685,7 +696,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     o->setProperty("filter", s.filter); o->setProperty("cutoff", static_cast<double>(s.cutoff)); o->setProperty("choke", s.choke);
                     if (s.layered()) { o->setProperty("layerOf", s.layerOf); o->setProperty("velMin", s.velMin); o->setProperty("velMax", s.velMax); }   // format 84
                     if (s.gate) o->setProperty("gate", true);   // format 90
-                    if (s.output != 0) o->setProperty("output", s.output);   // format 92
+                    if (s.output != 0) o->setProperty("output", s.output);   // format 96
                     if (s.sends()) { juce::Array<juce::var> sends; for (const float level : s.send) sends.add(static_cast<double>(level)); o->setProperty("send", juce::var(sends)); }
                     pads.add(pad);
                 }
@@ -945,8 +956,25 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         const auto* f = clipObject->getProperty("follow").getDynamicObject();
         const auto action = f != nullptr && f->getProperty("action").isString() ? followActionNamed(f->getProperty("action").toString().toStdString()) : std::nullopt;
         const auto bars = f != nullptr ? f->getProperty("bars") : juce::var{};
-        if (!action || !bars.isInt() || !SceneFollow{*action, static_cast<int>(bars)}.valid()) { error = "A project clip has an invalid follow action."; return false; }
-        clip.follow = {*action, static_cast<int>(bars)};
+        SceneFollow parsedFollow{action.value_or(FollowAction::none), bars.isInt() ? static_cast<int>(bars) : 0};
+        if (f != nullptr && f->hasProperty("actionB")) {   // format 94
+            const auto b = f->getProperty("actionB").isString() ? followActionNamed(f->getProperty("actionB").toString().toStdString()) : std::nullopt;
+            const auto chance = f->getProperty("chance");
+            if (!b || !chance.isInt()) { error = "A project clip has an invalid follow action."; return false; }
+            parsedFollow.actionB = *b; parsedFollow.chanceA = static_cast<int>(chance);
+        }
+        if (!action || !bars.isInt() || !parsedFollow.valid()) { error = "A project clip has an invalid follow action."; return false; }
+        clip.follow = parsedFollow;
+    }
+    if (clipObject->hasProperty("launch")) {   // format 93
+        const auto* l = clipObject->getProperty("launch").getDynamicObject();
+        const auto mode = l != nullptr && l->getProperty("mode").isString() ? launchModeNamed(l->getProperty("mode").toString().toStdString()) : std::nullopt;
+        const auto quantization = l != nullptr ? l->getProperty("quantization") : juce::var{};
+        const auto legato = l != nullptr ? l->getProperty("legato") : juce::var{};
+        if (!mode || !quantization.isInt() || !legato.isBool() || !ClipLaunch::validQuantization(static_cast<int>(quantization))) {
+            error = "A project clip has invalid launch settings."; return false;
+        }
+        clip.launch = {static_cast<int>(quantization), *mode, static_cast<bool>(legato)};
     }
     if (clipObject->hasProperty("link") && (!parseInstanceId(clipObject->getProperty("link"), clip.link) || clip.link == 0)) {
         error = "A project clip has an invalid link."; return false;
@@ -1718,7 +1746,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     if (!o->getProperty("layerOf").isInt() || !o->getProperty("velMin").isInt() || !o->getProperty("velMax").isInt()) { error = "Invalid drum pad settings."; return false; }
                     s.layerOf = static_cast<int>(o->getProperty("layerOf")); s.velMin = static_cast<int>(o->getProperty("velMin")); s.velMax = static_cast<int>(o->getProperty("velMax"));
                 }
-                if (o->hasProperty("output")) {   // format 92
+                if (o->hasProperty("output")) {   // format 96
                     if (!o->getProperty("output").isInt()) { error = "Invalid drum pad settings."; return false; }
                     s.output = static_cast<int>(o->getProperty("output"));
                 }
@@ -1822,6 +1850,14 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (clip.audioLoop) { error = "Looping Session audio clips require format 49."; return false; }
     if (formatVersion < 50) for (const auto& scene : parsed.clips) for (const auto& clip : scene)
         if (!clip.follow.isDefault()) { error = "Session clip follow actions require format 50."; return false; }
+    if (formatVersion < 93) for (const auto& scene : parsed.clips) for (const auto& clip : scene)
+        if (!clip.launch.isDefault()) { error = "Session clip launch settings require format 93."; return false; }
+    if (formatVersion < 94) {
+        for (const auto& scene : parsed.clips) for (const auto& clip : scene)
+            if (clip.follow.hasDual() || clip.follow.action == FollowAction::again) { error = "Session clip A/B follow actions require format 94."; return false; }
+        for (const auto& f : parsed.sceneFollows)
+            if (f.action == FollowAction::again) { error = "The scene follow action \"again\" requires format 94."; return false; }
+    }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }

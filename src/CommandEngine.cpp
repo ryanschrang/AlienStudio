@@ -533,10 +533,18 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<RemoveClipAudio>(&command)) return "Remove audio from Session track " + juce::String(c->track + 1) + ", scene " + juce::String(c->scene + 1);
     if (const auto* c = std::get_if<SetClipFollowAction>(&command)) {
         const auto cell = "Session track " + juce::String(c->track + 1) + ", scene " + juce::String(c->scene + 1);
-        if (c->action == FollowAction::none) return "Play the clip at " + cell + " until something else is launched";
-        const juce::String what = c->action == FollowAction::stop ? "stop the track" : juce::String(followActionTitle(c->action)).replace("scene", "clip").toLowerCase();
-        return "After " + juce::String(c->bars) + (c->bars == 1 ? " bar" : " bars") + " of the clip at " + cell + ", " + what;
+        if (c->action == FollowAction::none && c->actionB == FollowAction::none) return "Play the clip at " + cell + " until something else is launched";
+        const auto say = [](FollowAction a) -> juce::String {
+            return a == FollowAction::stop ? "stop the track" : a == FollowAction::again ? "play it again"
+                : a == FollowAction::none ? "play on" : juce::String(followActionTitle(a)).replace("scene", "clip").toLowerCase();
+        };
+        const juce::String bars = juce::String(c->bars) + (c->bars == 1 ? " bar" : " bars");
+        if (c->chanceA >= 100 || c->actionB == c->action) return "After " + bars + " of the clip at " + cell + ", " + say(c->action);
+        return "After " + bars + " of the clip at " + cell + ", " + juce::String(c->chanceA) + "% " + say(c->action) + ", otherwise " + say(c->actionB);
     }
+    if (const auto* c = std::get_if<SetClipLaunch>(&command))
+        return "Launch the clip at Session track " + juce::String(c->track + 1) + ", scene " + juce::String(c->scene + 1) + " on "
+            + juce::String(launchQuantizationTitle(c->quantization)).toLowerCase() + " as " + launchModeName(c->mode) + (c->legato ? ", legato" : "");
     if (const auto* c = std::get_if<SetClipAudioLoop>(&command))
         return juce::String(c->loop ? "Loop" : "Play once") + " the audio of Session track " + juce::String(c->track + 1) + ", scene " + juce::String(c->scene + 1);
     if (const auto edit = rackEdit(command)) {
@@ -671,7 +679,8 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<ImportClipAudio>(&command)) return session_audio_import::apply(d, *c->prepared);
     if (const auto* c = std::get_if<RemoveClipAudio>(&command)) return session_clip::removeAudio(d, c->track, c->scene) ? juce::String{} : "Clip audio could not be removed.";
     if (const auto* c = std::get_if<SetClipAudioLoop>(&command)) return session_clip::setAudioLoop(d, c->track, c->scene, c->loop) ? juce::String{} : "The clip's looping could not be changed.";
-    if (const auto* c = std::get_if<SetClipFollowAction>(&command)) return d.setClipFollow(c->track, c->scene, {c->action, c->bars}) ? juce::String{} : "The clip's follow action could not be set.";
+    if (const auto* c = std::get_if<SetClipFollowAction>(&command)) return d.setClipFollow(c->track, c->scene, {c->action, c->bars, c->actionB, c->chanceA}) ? juce::String{} : "The clip's follow action could not be set.";
+    if (const auto* c = std::get_if<SetClipLaunch>(&command)) return d.setClipLaunch(c->track, c->scene, {c->quantization, c->mode, c->legato}) ? juce::String{} : "The clip's launch settings could not be set.";
     if (const auto edit = rackEdit(command)) return rack_command::apply(d, *edit);
     if (const auto edit = duplicateEdit(command)) return session_clip::duplicate(d, *edit);
     if (const auto edit = moveEdit(command)) return session_clip::move(d, *edit) ? juce::String{} : "The Session clip could not be moved.";
@@ -715,10 +724,17 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto* c = std::get_if<ImportClipAudio>(&command)) return c->prepared ? session_audio_import::refusal(d, *c->prepared) : juce::String("There is no decoded audio to import.");
     if (const auto* c = std::get_if<RemoveClipAudio>(&command)) return session_clip::removeAudioRefusal(d, c->track, c->scene);
     if (const auto* c = std::get_if<SetClipAudioLoop>(&command)) return session_clip::audioLoopRefusal(d, c->track, c->scene);
+    if (const auto* c = std::get_if<SetClipLaunch>(&command)) {
+        if (!d.isValidCell(c->track, c->scene)) return "The Session cell does not exist.";
+        if (!d.library.clip(d.cellClip(c->track, c->scene))) return "Only a clip has launch settings; this cell is empty.";
+        if (!ClipLaunch{c->quantization, c->mode, c->legato}.valid())
+            return "A launch waits for the project setting, none, a 1/16, 1/8, 1/4 or 1/2 note, or 1 to 8 bars; the mode is trigger, gate, toggle or repeat.";
+        return {};
+    }
     if (const auto* c = std::get_if<SetClipFollowAction>(&command)) {
         if (!d.isValidCell(c->track, c->scene)) return "The Session cell does not exist.";
         if (!d.library.clip(d.cellClip(c->track, c->scene))) return "Only a clip has a follow action; this cell is empty.";
-        if (!SceneFollow{c->action, c->bars}.valid()) return "A follow action waits 1 to 64 bars.";
+        if (!SceneFollow{c->action, c->bars, c->actionB, c->chanceA}.valid()) return "A follow action waits 1 to 64 bars and takes its first action 0 to 100 percent of the time.";
         return {};
     }
     if (const auto edit = rackEdit(command)) return rack_command::refusal(d, *edit);
@@ -1181,7 +1197,8 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<ImportClipAudio>(&command)) return controller.applyImportAudioCommand(*c->prepared);
     if (const auto* c = std::get_if<RemoveClipAudio>(&command)) return controller.applyRemoveClipAudioCommand(c->track,c->scene);
     if (const auto* c = std::get_if<SetClipAudioLoop>(&command)) return controller.applyClipAudioLoopCommand(c->track, c->scene, c->loop);
-    if (const auto* c = std::get_if<SetClipFollowAction>(&command)) return controller.applyClipFollowCommand(c->track, c->scene, {c->action, c->bars});
+    if (const auto* c = std::get_if<SetClipFollowAction>(&command)) return controller.applyClipFollowCommand(c->track, c->scene, {c->action, c->bars, c->actionB, c->chanceA});
+    if (const auto* c = std::get_if<SetClipLaunch>(&command)) return controller.applyClipLaunchCommand(c->track, c->scene, {c->quantization, c->mode, c->legato});
     if (const auto edit = rackEdit(command)) return controller.applyRackCommand(*edit);
     if (const auto edit = duplicateEdit(command)) return controller.applyDuplicateClipCommand(*edit);
     if (const auto edit = moveEdit(command)) return controller.applyMoveClipCommand(*edit);

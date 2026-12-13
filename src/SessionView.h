@@ -55,12 +55,18 @@ public:
 
     static juce::String clipFollowTitle(FollowAction action) {
         return action == FollowAction::stop ? juce::String("Stop the track")
+            : action == FollowAction::again ? juce::String("Play this clip again")
             : juce::String(followActionTitle(action)).replace("scene", "clip on this track");
     }
     static juce::String followSummary(const SceneFollow& follow, bool clip) {
-        if (follow.action == FollowAction::none) return "Follow action";
-        const auto title = clip ? clipFollowTitle(follow.action) : juce::String(followActionTitle(follow.action));
-        return "Follow action: " + title + " after " + juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars");
+        if (!follow.follows()) return "Follow action";
+        const auto name = [clip](FollowAction a) {
+            return a == FollowAction::none ? juce::String("play on") : clip ? clipFollowTitle(a) : juce::String(followActionTitle(a));
+        };
+        const auto bars = juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars");
+        if (clip && follow.chanceA < 100 && follow.actionB != follow.action)
+            return "Follow action: " + juce::String(follow.chanceA) + "% " + name(follow.action) + ", else " + name(follow.actionB) + " after " + bars;
+        return "Follow action: " + name(follow.action) + " after " + bars;
     }
 
     static juce::PopupMenu followDurationMenu(int base, int currentBars) {
@@ -184,6 +190,7 @@ public:
                 cancelControllerLearn();
             } else {
                 const int target = controllerTarget.getSelectedId();
+                if (onControllerLearnArmed) onControllerLearnArmed();
                 setLearning(target);
                 if (target == pluginTargetId) {
                     const auto command = targetCommand(target);
@@ -296,7 +303,10 @@ public:
     // Notifications for the owner.
     std::function<void(int, int)> onEditClip;           // open a clip in its editor
     // T2-05: a clip's follow action, ids in the cell menu (an action each, then a bar count each).
-    static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100, disableClipFollow = 4200;
+    static constexpr int clipFollowActionBase = 4000, clipFollowBarsBase = 4100, disableClipFollow = 4200,
+        clipFollowBBase = 4500, clipFollowChanceBase = 4600;   // 7.4: the second action, then the chance (percent) of the first
+    // 7.4: a clip's launch quantization (one id per choice), launch mode (one per mode) and legato switch.
+    static constexpr int clipLaunchQuantBase = 4300, clipLaunchModeBase = 4400, clipLaunchLegato = 4410;
     // T2-05: record the track's audio input into an empty cell as a loop of so many bars, or cancel that recording.
     std::function<void(int, int, int)> onRecordAudioLoop;
     // PITCH-01: where audio made from a clip (a pitch-corrected copy) is saved; the app's takes folder.
@@ -311,6 +321,8 @@ public:
     std::function<void(std::uint64_t)> onEditRackClip;
     // P0 WS-3 part 3: the plugin parameter last touched in a plugin's window, with its name, for the MIDI map chooser.
     std::function<std::optional<std::pair<alien::automation::ParameterTarget, juce::String>>()> lastTouchedParameter;
+    // Called when this view arms MIDI learn, so a learn begun from a plug-in window is dropped: only one is ever armed.
+    std::function<void()> onControllerLearnArmed;
     std::function<void(juce::PopupMenu, std::function<void(int)>)> rackMenuLauncher;
     void showRackClipMenu() {
         const auto& rack = controller.channelRack();
@@ -404,9 +416,32 @@ public:
             after = followDurationMenu(clipFollowBarsBase, follow.bars);
             then.addSeparator();
             then.addSubMenu("After", after);
-            menu.addSubMenu(followSummary(follow, true), then, canEdit, nullptr, follow.action != FollowAction::none);
-            if (follow.action != FollowAction::none)
+            // 7.4: a second action taken the rest of the time, for loops that sometimes move on.
+            juce::PopupMenu otherwise, chance;
+            for (std::size_t i = 0; i < followActions.size(); ++i)
+                otherwise.addItem(clipFollowBBase + static_cast<int>(i), followActions[i] == FollowAction::none ? juce::String("Play on") : clipFollowTitle(followActions[i]),
+                    true, follow.actionB == followActions[i]);
+            for (int percent = 0; percent <= 100; percent += 10)
+                chance.addItem(clipFollowChanceBase + percent, juce::String(percent) + "% first action, " + juce::String(100 - percent) + "% second", true, follow.chanceA == percent);
+            then.addSeparator();
+            then.addSubMenu("Otherwise", otherwise);
+            then.addSubMenu("Chance of the first action", chance);
+            menu.addSubMenu(followSummary(follow, true), then, canEdit, nullptr, follow.follows());
+            if (follow.follows())
                 menu.addItem(disableClipFollow, "Disable follow action", canEdit);
+        }
+        // 7.4: how the clip launches: where it waits for, what a press and release do, and whether it keeps its place.
+        if (d.cellClip(track, scene)) {
+            const auto launch = d.clipLaunch(track, scene);
+            juce::PopupMenu quant, mode, both;
+            for (std::size_t i = 0; i < launchQuantizationChoices.size(); ++i)
+                quant.addItem(clipLaunchQuantBase + static_cast<int>(i), launchQuantizationTitle(launchQuantizationChoices[i]), canEdit, launch.quantization == launchQuantizationChoices[i]);
+            for (std::size_t i = 0; i < launchModes.size(); ++i)
+                mode.addItem(clipLaunchModeBase + static_cast<int>(i), launchModeTitle(launchModes[i]), canEdit, launch.mode == launchModes[i]);
+            both.addSubMenu("Launch quantization: " + juce::String(launchQuantizationTitle(launch.quantization)), quant, canEdit);
+            both.addSubMenu("Launch mode: " + juce::String(launchModeName(launch.mode)), mode, canEdit);
+            both.addItem(clipLaunchLegato, "Legato (switch clips without losing the beat position)", canEdit, launch.legato);
+            menu.addSubMenu("Launch settings", both, canEdit, nullptr, !launch.isDefault());
         }
         // T2-05: an empty cell can record a loop of the track's audio input.
         if (!d.cellClip(track, scene)) {
@@ -507,21 +542,42 @@ public:
                 return;
             }
             if (choice == disableClipFollow
-                || (choice >= clipFollowActionBase && choice <= clipFollowBarsBase + SceneFollow::maxBars)) {
+                || (choice >= clipFollowActionBase && choice <= clipFollowBarsBase + SceneFollow::maxBars)
+                || (choice >= clipFollowBBase && choice < clipFollowBBase + static_cast<int>(followActions.size()))
+                || (choice >= clipFollowChanceBase && choice <= clipFollowChanceBase + 100)) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.cellClip(track, scene) != ownerClip) {
                     safe->setImportStatus("That cell changed while the menu was open. Open the menu again.", {}); return;
                 }
                 auto follow = now.clipFollow(track, scene);
                 if (choice == disableClipFollow) {
-                    if (follow.action == FollowAction::none) return;
-                    follow.action = FollowAction::none;
+                    if (!follow.follows()) return;
+                    follow = SceneFollow{FollowAction::none, follow.bars};
+                } else if (choice >= clipFollowChanceBase) {
+                    follow.chanceA = choice - clipFollowChanceBase;
+                    if (follow.actionB == FollowAction::none && follow.action == FollowAction::none) return;
+                } else if (choice >= clipFollowBBase) {
+                    follow.actionB = followActions[static_cast<std::size_t>(choice - clipFollowBBase)];
+                    if (follow.action == FollowAction::none && follow.actionB != FollowAction::none && follow.chanceA == 100) follow.chanceA = 50;
                 } else if (choice < clipFollowActionBase + static_cast<int>(followActions.size())) follow.action = followActions[static_cast<std::size_t>(choice - clipFollowActionBase)];
                 else if (choice > clipFollowBarsBase) {
                     follow.bars = choice - clipFollowBarsBase;
                     if (follow.action == FollowAction::none) follow.action = FollowAction::next;   // choosing a length means following on
                 } else return;
-                safe->executeTrackCommand(command::SetClipFollowAction{track, scene, follow.action, follow.bars});
+                safe->executeTrackCommand(command::SetClipFollowAction{track, scene, follow.action, follow.bars, follow.actionB, follow.chanceA});
+                return;
+            }
+            if (choice == clipLaunchLegato || (choice >= clipLaunchQuantBase && choice < clipLaunchQuantBase + static_cast<int>(launchQuantizationChoices.size()))
+                || (choice >= clipLaunchModeBase && choice < clipLaunchModeBase + static_cast<int>(launchModes.size()))) {
+                const auto& now = c.document();
+                if (now.identityScope != scope || !now.isValidCell(track, scene) || now.cellClip(track, scene) != ownerClip) {
+                    safe->setImportStatus("That cell changed while the menu was open. Open the menu again.", {}); return;
+                }
+                auto launch = now.clipLaunch(track, scene);
+                if (choice == clipLaunchLegato) launch.legato = !launch.legato;
+                else if (choice >= clipLaunchModeBase) launch.mode = launchModes[static_cast<std::size_t>(choice - clipLaunchModeBase)];
+                else launch.quantization = launchQuantizationChoices[static_cast<std::size_t>(choice - clipLaunchQuantBase)];
+                safe->executeTrackCommand(command::SetClipLaunch{track, scene, launch.quantization, launch.mode, launch.legato});
                 return;
             }
             if (choice == cancelAudioLoopId) { if (safe->onCancelAudioLoop) safe->onCancelAudioLoop(); return; }
@@ -697,11 +753,24 @@ public:
                 button->setName("Launch track " + juce::String(track + 1) + " scene " + juce::String(scene + 1));
                 button->setTooltip(trackName + ", " + d.scenes[static_cast<std::size_t>(scene)].name
                                    + ": click to launch, right-click to edit");
-                button->onClick = [this, track, scene] {
-                    controller.launchClip(track, scene);
+                // Trigger and toggle pads act on the click; gate and repeat pads on the press, and gate lets go on the release.
+                const auto heldMode = [this, track, scene] {
+                    const auto mode = controller.document().clipLaunch(track, scene).mode;
+                    return mode == LaunchMode::gate || mode == LaunchMode::repeat;
+                };
+                button->onClick = [this, track, scene, heldMode] {
+                    if (heldMode()) return;
+                    controller.pressClip(track, scene);
                     launched();
                     selectionChanged();
                 };
+                button->onPress = [this, track, scene, heldMode] {
+                    if (!heldMode()) return;
+                    controller.pressClip(track, scene);
+                    launched();
+                    selectionChanged();
+                };
+                button->onRelease = [this, track, scene] { controller.releaseClip(track, scene); };
                 button->onRightClick = [this, track, scene] {
                     controller.selectClip(track, scene);
                     selectionChanged();
@@ -776,7 +845,8 @@ public:
         refreshClips();
         if (isShowing()) trackStrip.repaint();
         refreshControllerTargets();
-        const int learned = engine.controllerMappings.takeLearned();
+        // Only while this view is learning: a learn armed from a plug-in window is that window's to take.
+        const int learned = learningTarget >= 0 ? engine.controllerMappings.takeLearned() : -1;
         if (learned >= 0 && learningTarget >= 0) {   // P0 WS-3: the learned CC is bound by a command, one Undo step
             juce::String refusal;
             const bool newPlugin = learningTarget == nextPluginTargetId;
@@ -809,9 +879,14 @@ public:
     // Called by the owner when a MIDI pad mapped to one clip was pressed: it launches as a click on its cell does.
     void handleControllerClip(int track, int scene) {
         if (!controller.document().isValidCell(track, scene)) return;
-        controller.launchClip(track, scene);
+        controller.pressClip(track, scene);
         launched();
         selectionChanged();
+        refreshClips();
+    }
+    // The MIDI pad mapped to one clip was let go: a gate clip stops, a repeat clip stops restarting.
+    void handleControllerClipRelease(int track, int scene) {
+        controller.releaseClip(track, scene);
         refreshClips();
     }
 

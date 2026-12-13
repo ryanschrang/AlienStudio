@@ -53,6 +53,10 @@ public:
         return true;
     }
     bool isEnabled(const std::string& id) const { return std::find(enabled.begin(), enabled.end(), id) != enabled.end(); }
+    bool isConnected(const std::string& id) const noexcept {
+        const auto slot = sourceFor(id);
+        return slot >= 0 && connections[static_cast<std::size_t>(slot)] != nullptr;
+    }
     const std::vector<std::string>& enabledIdentifiers() const noexcept { return enabled; }
     int sourceFor(const std::string& id) const noexcept {
         const auto i = std::find(enabled.begin(), enabled.end(), id);

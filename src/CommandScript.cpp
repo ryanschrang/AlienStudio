@@ -424,7 +424,13 @@ juce::var arguments(const Command& command) {
     }
     if (const auto* c = std::get_if<SetClipFollowAction>(&command)) {
         object->setProperty("track", c->track); object->setProperty("scene", c->scene);
-        object->setProperty("action", followActionName(c->action)); object->setProperty("bars", c->bars); return result;
+        object->setProperty("action", followActionName(c->action)); object->setProperty("bars", c->bars);
+        if (c->actionB != FollowAction::none || c->chanceA != 100) { object->setProperty("actionB", followActionName(c->actionB)); object->setProperty("chance", c->chanceA); }
+        return result;
+    }
+    if (const auto* c = std::get_if<SetClipLaunch>(&command)) {
+        object->setProperty("track", c->track); object->setProperty("scene", c->scene); object->setProperty("quantization", c->quantization);
+        object->setProperty("mode", launchModeName(c->mode)); object->setProperty("legato", c->legato); return result;
     }
     if (const auto* c = std::get_if<SetClipAudioLoop>(&command)) {
         object->setProperty("track", c->track); object->setProperty("scene", c->scene); object->setProperty("loop", c->loop); return result;
@@ -563,7 +569,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "layer", "description"}, juce::StringArray{"track", "layer", "effect"},
         juce::StringArray{"channel", "on", "position", "fundamental", "partials"}, juce::StringArray{"scene", "action", "bars"},
         juce::StringArray{"stage", "rack", "name", "variation"}, juce::StringArray{"stage", "rack", "variation"},
-        juce::StringArray{"track", "scene", "loop"}, juce::StringArray{"track", "scene", "action", "bars"},
+        juce::StringArray{"track", "scene", "loop"}, juce::StringArray{"track", "scene", "action", "bars", "actionB", "chance"},
         juce::StringArray{"pattern", "channel", "length"}, juce::StringArray{"pattern", "channel", "rate"},
         juce::StringArray{"name", "cents", "mapping"}, {"stage", "rack", "variation", "name"},
         juce::StringArray{"channel", "tune", "decay", "punch", "noise", "tone"},
@@ -589,6 +595,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[213] = juce::StringArray{"bus", "output"};
     allowed[214] = juce::StringArray{"vca", "gain", "muted"};
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
+    allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
     allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
@@ -1044,6 +1051,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 216: {
+            const int t = integer("track"), s = integer("scene"); const auto name = text("mode");
+            const auto mode = launchModeNamed(name.toStdString());
+            if (ok && !mode) { error = commandName + " needs a \"mode\" of trigger, gate, toggle or repeat."; ok = false; }
+            command = SetClipLaunch{t, s, integer("quantization"), mode.value_or(LaunchMode::trigger), boolean("legato")}; break;
+        }
         case 212: {
             SetDrumPadSound sound;
             sound.track = integer("track"); sound.pad = integer("pad"); sound.volume = number("volume"); sound.pan = number("pan"); sound.tune = number("tune");
@@ -1051,7 +1064,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             sound.releaseMs = number("releaseMs"); sound.filter = integer("filter"); sound.cutoff = number("cutoff"); sound.choke = integer("choke");
             sound.layerOf = integer("layerOf"); sound.velMin = integer("velMin"); sound.velMax = integer("velMax");
             if (ok && object->hasProperty("gate")) sound.gate = boolean("gate");   // format 90: optional, so older scripts still run
-            if (ok && object->hasProperty("output")) sound.output = integer("output");   // format 92: optional
+            if (ok && object->hasProperty("output")) sound.output = integer("output");   // format 96: optional
             if (ok && object->hasProperty("send")) {
                 const auto* levels = object->getProperty("send").getArray();
                 if (levels == nullptr || levels->size() != static_cast<int>(sound.send.size())) { error = commandName + " needs \"send\" to be a list of 8 numbers."; ok = false; }
@@ -1247,8 +1260,15 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 185: {
             const int t = integer("track"), s = integer("scene"); const auto name = text("action"); const int bars = integer("bars");
             const auto action = followActionNamed(name.toStdString());
-            if (ok && !action) { error = commandName + " needs an \"action\" of none, next, previous, first, last, other or stop."; ok = false; }
-            command = SetClipFollowAction{t, s, action.value_or(FollowAction::none), bars}; break;
+            if (ok && !action) { error = commandName + " needs an \"action\" of none, next, previous, first, last, other, stop or again."; ok = false; }
+            SetClipFollowAction follow{t, s, action.value_or(FollowAction::none), bars};
+            if (ok && object->hasProperty("actionB")) {   // format 94: optional, so older scripts still run
+                const auto b = followActionNamed(text("actionB").toStdString());
+                if (!b) { error = commandName + " needs an \"actionB\" of none, next, previous, first, last, other, stop or again."; ok = false; }
+                else follow.actionB = *b;
+            }
+            if (ok && object->hasProperty("chance")) follow.chanceA = integer("chance");
+            command = follow; break;
         }
         case 184: { const int t = integer("track"), s = integer("scene"); command = SetClipAudioLoop{t, s, boolean("loop")}; break; }
         case 186: { const int pattern = integer("pattern"), channel = integer("channel"); command = SetRackRowLength{pattern, channel, integer("length")}; break; }

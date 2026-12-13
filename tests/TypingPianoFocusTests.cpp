@@ -1167,6 +1167,7 @@ int main() {
     checkCompactWorkspace();
     checkSessionClipButton();
     checkMidiInputPanel();
+    checkMidiPadBankPanel();
     checkMidiOutputPanel();
     std::cout << "PASS: Tab routing, editor exclusion, octave recovery, release and listener lifecycle\n";
 }
