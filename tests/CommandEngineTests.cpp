@@ -1029,7 +1029,7 @@ int main() {
     projectSettingsCommandChecks();
     drumPadCommandChecks();
     drumPadSoundChecks();
-    drumPadLayerChecks(); drumPadGateChecks();
+    drumPadLayerChecks(); drumPadGateChecks(); drumPadBankChecks();
     songSectionMoveCommandChecks();
     songSectionCopyCommandChecks();
     songSectionSwapCommandChecks();
