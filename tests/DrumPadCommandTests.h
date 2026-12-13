@@ -188,6 +188,48 @@ static void drumPadLayerChecks() {
     require(back != nullptr && back->layerOf == 1 && back->velMin == 64 && back->velMax == 127, "the layer arguments round-trip through a script");
     require(c.undo() && c.document().tracks[0].drumPads[4] == alien::DrumPadSettings::initial(4), "Undo takes the layer away");
 }
+static void drumPadRoutingChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    cmd::SetDrumPadSound routed{0, 5}; routed.output = 2; routed.send[0] = 0.5; routed.send[7] = 1.0;
+    const auto result = commands.execute(routed);
+    require(result.ok && result.changed && c.document().tracks[0].drumPads[5].output == 2 && c.document().tracks[0].drumPads[5].send[7] == 1.0f, "a pad takes an output and sends");
+    require(engine->drumKits[0].pads[5].load().output == 2 && engine->drumKits[0].pads[5].load().send[0] == 0.5f, "the engine has them");
+    cmd::SetDrumPadSound own{0, 6}; own.output = 1;
+    cmd::SetDrumPadSound missing{0, 6}; missing.output = 9;
+    cmd::SetDrumPadSound tooMany{0, 6}; tooMany.output = 33;
+    cmd::SetDrumPadSound loud{0, 6}; loud.send[2] = 2.0;
+    for (const auto& bad : {own, missing, tooMany, loud}) {
+        const auto refused = commands.execute(bad);
+        require(!refused.ok && !refused.changed && refused.error.isNotEmpty(), "an output on the pad's own track, or past the tracks, or a send out of range, is refused");
+    }
+    require(c.document().tracks[0].drumPads[6] == alien::DrumPadSettings::initial(6), "a refused edit leaves the pad alone");
+    const auto saved = alien::toProjectData(c.document());
+    const auto json = alien::serializeSessionProject(saved);
+    alien::SessionProjectData parsed; juce::String error;
+    require(alien::parseSessionProject(json, parsed, error) && parsed.drumPads[0][5].output == 2 && parsed.drumPads[0][5].send[0] == 0.5f && parsed.drumPads == saved.drumPads, "routing is saved and loads back");
+    juce::String scriptError;
+    const auto round = cmd::parse("SetDrumPadSound", juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{routed}))), scriptError);
+    const auto* back = round ? std::get_if<cmd::SetDrumPadSound>(&*round) : nullptr;
+    require(back != nullptr && back->output == 2 && back->send[7] == 1.0 && back->send[0] == 0.5, "routing round-trips through a script");
+    auto oldScript = juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{routed})));
+    oldScript.getDynamicObject()->removeProperty("output"); oldScript.getDynamicObject()->removeProperty("send");
+    const auto old = cmd::parse("SetDrumPadSound", oldScript, scriptError);
+    const auto* oldBack = old ? std::get_if<cmd::SetDrumPadSound>(&*old) : nullptr;
+    require(oldBack != nullptr && oldBack->output == 0 && oldBack->send[7] == 0.0, "a script from before routing still runs");
+    auto shortSend = juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{routed})));
+    shortSend.getDynamicObject()->setProperty("send", juce::var(juce::Array<juce::var>{0.5, 0.5}));
+    require(!cmd::parse("SetDrumPadSound", shortSend, scriptError).has_value(), "a send list that is not 8 numbers is refused");
+    require(c.undo() && c.document().tracks[0].drumPads[5] == alien::DrumPadSettings::initial(5), "Undo takes the routing away");
+    {   // nothing routed: the pad comes back as it was
+        alien::SessionProjectData again; juce::String againError;
+        require(alien::parseSessionProject(alien::serializeSessionProject(alien::toProjectData(c.document())), again, againError)
+            && !again.drumPads[0][5].routed(), "a project with no routed pad loads without routing");
+    }
+}
 static void drumPadBankChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine);

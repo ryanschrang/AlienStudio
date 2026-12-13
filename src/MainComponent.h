@@ -181,7 +181,7 @@ public:
             refreshExtraViews();
         };
         drumPanel.onPadSound = [this](int t, int p, const alien::DrumPadSettings& s) {
-            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetDrumPadSound{t, p, s.volume, s.pan, s.tune, s.reverse, s.attackMs, s.decayMs, s.sustain, s.releaseMs, s.filter, s.cutoff, s.choke, s.layerOf, s.velMin, s.velMax, s.gate});
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::soundCommand(t, p, s));
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
             refreshExtraViews();
         };

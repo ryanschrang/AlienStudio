@@ -365,7 +365,9 @@ juce::var arguments(const Command& command) {
         object->setProperty("tune", c->tune); object->setProperty("reverse", c->reverse); object->setProperty("attackMs", c->attackMs);
         object->setProperty("decayMs", c->decayMs); object->setProperty("sustain", c->sustain); object->setProperty("releaseMs", c->releaseMs);
         object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff); object->setProperty("choke", c->choke);
-        object->setProperty("layerOf", c->layerOf); object->setProperty("velMin", c->velMin); object->setProperty("velMax", c->velMax); object->setProperty("gate", c->gate); return result;
+        object->setProperty("layerOf", c->layerOf); object->setProperty("velMin", c->velMin); object->setProperty("velMax", c->velMax); object->setProperty("gate", c->gate);
+        object->setProperty("output", c->output);
+        { juce::Array<juce::var> sends; for (const double level : c->send) sends.add(level); object->setProperty("send", juce::var(sends)); } return result;
     }
     if (const auto* c = std::get_if<ClearDrumPad>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); return result; }
     if (const auto* c = std::get_if<SetDrumPadSlice>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("start", c->start); object->setProperty("end", c->end); return result; }
@@ -598,7 +600,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
     allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
     allowed[217] = juce::StringArray{"scene", "tempo", "numerator", "denominator"};
-    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate"};
+    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -1068,6 +1070,16 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             sound.releaseMs = number("releaseMs"); sound.filter = integer("filter"); sound.cutoff = number("cutoff"); sound.choke = integer("choke");
             sound.layerOf = integer("layerOf"); sound.velMin = integer("velMin"); sound.velMax = integer("velMax");
             if (ok && object->hasProperty("gate")) sound.gate = boolean("gate");   // format 90: optional, so older scripts still run
+            if (ok && object->hasProperty("output")) sound.output = integer("output");   // format 97: optional
+            if (ok && object->hasProperty("send")) {
+                const auto* levels = object->getProperty("send").getArray();
+                if (levels == nullptr || levels->size() != static_cast<int>(sound.send.size())) { error = commandName + " needs \"send\" to be a list of 8 numbers."; ok = false; }
+                for (int k = 0; ok && k < levels->size(); ++k) {
+                    const auto& level = (*levels)[k];
+                    if (!(level.isInt() || level.isInt64() || level.isDouble()) || !std::isfinite(static_cast<double>(level))) { error = commandName + " needs \"send\" to be a list of 8 numbers."; ok = false; }
+                    else sound.send[static_cast<std::size_t>(k)] = static_cast<double>(level);
+                }
+            }
             if (ok) command = sound;
             break;
         }

@@ -721,6 +721,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     o->setProperty("filter", s.filter); o->setProperty("cutoff", static_cast<double>(s.cutoff)); o->setProperty("choke", s.choke);
                     if (s.layered()) { o->setProperty("layerOf", s.layerOf); o->setProperty("velMin", s.velMin); o->setProperty("velMax", s.velMax); }   // format 84
                     if (s.gate) o->setProperty("gate", true);   // format 90
+                    if (s.output != 0) o->setProperty("output", s.output);   // format 97
+                    if (s.sends()) { juce::Array<juce::var> sends; for (const float level : s.send) sends.add(static_cast<double>(level)); o->setProperty("send", juce::var(sends)); }
                     pads.add(pad);
                 }
                 banks.add(juce::var(pads));
@@ -1807,6 +1809,15 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 if (o->hasProperty("layerOf")) {   // format 84
                     if (!o->getProperty("layerOf").isInt() || !o->getProperty("velMin").isInt() || !o->getProperty("velMax").isInt()) { error = "Invalid drum pad settings."; return false; }
                     s.layerOf = static_cast<int>(o->getProperty("layerOf")); s.velMin = static_cast<int>(o->getProperty("velMin")); s.velMax = static_cast<int>(o->getProperty("velMax"));
+                }
+                if (o->hasProperty("output")) {   // format 97
+                    if (!o->getProperty("output").isInt()) { error = "Invalid drum pad settings."; return false; }
+                    s.output = static_cast<int>(o->getProperty("output"));
+                }
+                if (o->hasProperty("send")) {
+                    const auto* levels = o->getProperty("send").getArray();
+                    if (levels == nullptr || levels->size() != DrumPadSettings::sendCount || !number((*levels)[0], s.send[0])) { error = "Invalid drum pad settings."; return false; }
+                    for (int k = 1; k < levels->size(); ++k) if (!number((*levels)[k], s.send[static_cast<std::size_t>(k)])) { error = "Invalid drum pad settings."; return false; }
                 }
                 if (o->hasProperty("gate")) {   // format 90
                     if (!o->getProperty("gate").isBool()) { error = "Invalid drum pad settings."; return false; }

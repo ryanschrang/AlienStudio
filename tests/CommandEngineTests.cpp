@@ -1048,7 +1048,7 @@ int main() {
     projectSettingsCommandChecks();
     drumPadCommandChecks();
     drumPadSoundChecks();
-    drumPadLayerChecks(); drumPadGateChecks(); drumPadBankChecks();
+    drumPadLayerChecks(); drumPadGateChecks(); drumPadBankChecks(); drumPadRoutingChecks();
     songSectionMoveCommandChecks();
     songSectionCopyCommandChecks();
     songSectionSwapCommandChecks();

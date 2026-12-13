@@ -112,7 +112,15 @@ struct SliceClipToDrumPads { int track{-1}; int scene{-1}; };
 // sustain level (0 to 1), a release for when a choke group cuts the pad, a low or high pass filter (0 off, 1 low, 2 high) and a choke group
 // (0 none, 1 to 8): pads of one group cut each other off. Pads 3 and 4 start in group 1. layerOf (0 none, 1 to 16) makes the pad a
 // velocity layer of that pad, played when its key is hit with a velocity from velMin to velMax (1 to 127); layers that match a hit take turns.
-struct SetDrumPadSound { int track{-1}; int pad{-1}; double volume{1}, pan{0}, tune{0}; bool reverse{false}; double attackMs{0}, decayMs{200}, sustain{1}, releaseMs{0}; int filter{0}; double cutoff{20000}; int choke{0}; int layerOf{0}, velMin{1}, velMax{127}; bool gate{false}; };
+struct SetDrumPadSound { int track{-1}; int pad{-1}; double volume{1}, pan{0}, tune{0}; bool reverse{false}; double attackMs{0}, decayMs{200}, sustain{1}, releaseMs{0}; int filter{0}; double cutoff{20000}; int choke{0}; int layerOf{0}, velMin{1}, velMax{127}; bool gate{false};
+                         int output{0}; std::array<double, DrumPadSettings::sendCount> send{}; };
+// output (0 to 32): 0 plays the pad on its own track, 1 to 32 plays it on that track's input instead (never its own). send (8 numbers, 0 to 1)
+// is how much of the pad goes to returns A to H, ahead of the track's fader.
+inline SetDrumPadSound soundCommand(int track, int pad, const DrumPadSettings& s) {
+    SetDrumPadSound c{track, pad, s.volume, s.pan, s.tune, s.reverse, s.attackMs, s.decayMs, s.sustain, s.releaseMs, s.filter, s.cutoff, s.choke, s.layerOf, s.velMin, s.velMax, s.gate};
+    c.output = s.output; for (std::size_t k = 0; k < s.send.size(); ++k) c.send[k] = s.send[k];
+    return c;
+}
 // A decoded sample placed on the Song at a tick (see SongAudioImport.h). It has no script form.
 struct ImportSongAudio { song_audio_import::Request request; };
 struct SetTrackVolume { int track{-1}; double gain{1.0}; }; // linear gain, 0..2 (1 is unity)
