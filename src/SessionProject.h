@@ -3,6 +3,7 @@
 #include "PianoRollSequence.h"
 #include "ClipLaunch.h"
 #include "SceneFollow.h"
+#include "SceneTrigger.h"
 #include "PianoRollScale.h"
 #include "MidiRecording.h"
 #include "TrackMixer.h"

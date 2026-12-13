@@ -37,7 +37,7 @@ static void sceneTriggerChecks() {
         require(back && back->scene == 1 && back->tempo == 90 && back->numerator == 3 && back->denominator == 4, "script round trip");
     }
     require(commands.execute(cmd::DuplicateScene{1}).ok && d.scenes[2].trigger == SceneTrigger{90, 3, 4}, "a copy of a scene starts the same way");
-    require(commands.undo().ok || c.undo(), "undo the copy");
+    require(c.undo(), "undo the copy");
     // Saved (format 95); a format 94 file cannot hold it.
     {
         const auto json = alien::serializeSessionProject(alien::toProjectData(d));
