@@ -136,6 +136,91 @@ static juce::File tempFile(const char* name, const char* extension) {
     return juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile(name, extension);
 }
 
+static void batchDeliveryTests() {
+    Song s;
+    s.project->channelRack.channels[0].pan = -0.75f;
+    const auto root = tempFile("alien-export-delivery", "");
+    check(root.createDirectory().wasOk(), "create the export test directory");
+    juce::String error;
+    std::atomic<bool> cancel{false};
+    alien::DrumSamplePointers noDrums{};
+    auto options = s.options;
+    options.fromTick = alien::timeline::ticksPerBar;
+    options.toTick = 2 * alien::timeline::ticksPerBar;
+    options.file.bitDepth = 32;
+    options.file.sampleRate = 44100;
+    auto render = [&](const juce::File& path, std::optional<alien::MasterExportLevels>* levels = nullptr) {
+        const auto ok = alien::exportArrangementWav(path, *s.project, *s.song, noDrums, cancel, error, nullptr, options, levels);
+        if (!ok) std::cerr << error << '\n';
+        return ok;
+    };
+    const auto stereoFile = root.getChildFile("stereo.wav");
+    check(render(stereoFile), "render a stereo reference");
+    const auto stereo = readBack(stereoFile);
+
+    options.delivery = {true, true, "Export title", "Export artist"};
+    const auto folder = root.getChildFile("Song exports");
+    std::optional<alien::MasterExportLevels> levels;
+    check(render(folder, &levels), "render a two-format mono delivery");
+    const auto wav = folder.getChildFile("Song exports.wav");
+    const auto ogg = folder.getChildFile("Song exports.ogg");
+    const auto pcm = readBack(wav), compressed = readBack(ogg);
+    check(pcm.channels == 1 && compressed.channels == 1 && pcm.frames == stereo.frames
+              && compressed.frames == stereo.frames && pcm.rate == 44100 && compressed.rate == 44100,
+          "WAV and Ogg share the selected rate, channel layout and exact range length");
+    const auto frames = static_cast<int>(pcm.frames);
+    double sum = 0.0;
+    float largestError = 0.0f, stereoDifference = 0.0f;
+    double oggEnergy = 0, pcmEnergy = 0, product = 0;
+    for (int i = 0; i < frames; ++i) {
+        const auto l = stereo.samples.getSample(0, i), r = stereo.samples.getSample(1, i);
+        const auto sample = pcm.samples.getSample(0, i), lossy = compressed.samples.getSample(0, i);
+        stereoDifference = std::max(stereoDifference, std::abs(l - r));
+        largestError = std::max(largestError, std::abs(sample - (l + r) * 0.5f));
+        sum += static_cast<double>(sample) * sample;
+        pcmEnergy += static_cast<double>(sample) * sample;
+        oggEnergy += static_cast<double>(lossy) * lossy;
+        product += static_cast<double>(sample) * lossy;
+    }
+    check(stereoDifference > 0.001f && largestError < 1.0e-6f, "mono averages both channels of a non-centred mix");
+    check(oggEnergy > 0.01 && product / std::sqrt(oggEnergy * pcmEnergy) > 0.97,
+          "decoded Ogg carries the same audio as the lossless file");
+    check(levels && std::abs(levels->rms - std::sqrt(sum / frames)) < 1e-7,
+          "the loudness report measures the single output channel");
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const auto tagsPresent = [&](const juce::File& file, const char* title, const char* artist) {
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        return reader && reader->metadataValues[title] == "Export title" && reader->metadataValues[artist] == "Export artist";
+    };
+    check(tagsPresent(wav, juce::WavAudioFormat::riffInfoTitle, juce::WavAudioFormat::riffInfoArtist)
+          && tagsPresent(ogg, juce::OggVorbisAudioFormat::id3title, juce::OggVorbisAudioFormat::id3artist),
+          "both formats store title and artist in their own metadata");
+
+    options.file.normalize = true;
+    const auto normalized = root.getChildFile("Normalized");
+    check(render(normalized, &levels) && levels && std::abs(levels->truePeak - std::pow(10.0, -1.0 / 20.0)) < 1e-6,
+          "normalized mono delivery measures its -1 dBTP target");
+    const auto normalizedPcm = readBack(normalized.getChildFile("Normalized.wav"));
+    const auto normalizedOgg = readBack(normalized.getChildFile("Normalized.ogg"));
+    check(normalizedPcm.frames == pcm.frames && normalizedOgg.frames == pcm.frames
+          && normalizedOgg.samples.getMagnitude(0, 0, frames) > pcm.samples.getMagnitude(0, 0, frames),
+          "normalization scales the Ogg copy as well as the lossless file");
+    check(normalized.findChildFiles(juce::File::findFiles, false).size() == 2,
+          "normalization leaves only the two deliverables");
+
+    const auto collision = folder.getChildFile("unchanged.txt");
+    check(collision.replaceWithText("keep") && !render(folder) && collision.loadFileAsString() == "keep",
+          "a collision leaves the existing folder alone");
+    cancel.store(true);
+    const auto cancelled = root.getChildFile("Cancelled");
+    check(!render(cancelled) && !cancelled.exists(), "a cancelled export publishes no folder");
+    check(root.findChildFiles(juce::File::findDirectories, false).size() == 2,
+          "cancel and collision leave no staging folders");
+    check(root.deleteRecursively(), "clean up test exports");
+}
+
 static void exportTests() {
     Song s;
     juce::String error; std::atomic<bool> never{false}; alien::DrumSamplePointers noDrums{};
@@ -326,6 +411,7 @@ int main() {
     ditherTests();
     meterRateTests();
     exportTests();
+    batchDeliveryTests();
     std::cout << "ExportFormatTests passed\n";
     return 0;
 }
