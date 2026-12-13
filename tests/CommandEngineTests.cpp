@@ -678,6 +678,7 @@ static void relinkAudioCommandChecks() {
 #include "PitchCorrectClipTests.h"
 #include "ClipTempoTests.h"
 #include "AudioLoopRecordingTests.h"
+#include "InternalInputTests.h"
 #include "MasteringChainTests.h"
 #include "CrossFamilyPluginTests.h"
 #include "InstrumentLayerCommandTests.h"
@@ -884,6 +885,7 @@ int main() {
     projectSettingsCommandChecks();
     drumPadCommandChecks();
     drumPadSoundChecks();
+    drumPadLayerChecks();
     songSectionMoveCommandChecks();
     songSectionCopyCommandChecks();
     songSectionSwapCommandChecks();
@@ -913,6 +915,7 @@ int main() {
     clipTempoOnImportChecks();
     audioLoopRecordingChecks();
     audioLoopOverdubChecks();
+    internalInputChecks();
     convolutionResponseCommandChecks();
     masteringChainChecks();
     relinkAudioCommandChecks();

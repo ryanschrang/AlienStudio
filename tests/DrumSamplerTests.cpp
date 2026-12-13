@@ -177,9 +177,48 @@ static void padSoundTests() {
         check(controls.load() == s, "the controls hold the settings the engine reads");
     }
 }
+static void padLayerTests() {
+    using alien::DrumPadSettings;
+    alien::SessionAudioClip loud; loud.sampleRate = 48000; loud.channels = 1; loud.frames = 4800; loud.left.assign(4800, 1.0f); loud.buildWaveform();
+    alien::SessionAudioClip soft; soft.sampleRate = 48000; soft.channels = 1; soft.frames = 4800; soft.left.assign(4800, 0.5f); soft.buildWaveform();
+    const auto near = [](float a, float b) { return std::abs(a - b) <= 1e-6f; };
+    const auto hit = [](alien::DrumSampler& d, int note, float velocity) { d.stop(); d.noteOn(note, velocity); return d.nextSample()[0]; };
+    DrumPadSettings bad; bad.velMin = 90; bad.velMax = 40; check(!bad.valid(), "a velocity range with its ends the wrong way round is not valid");
+    bad = {}; bad.layerOf = 17; check(!bad.valid(), "a layer of pad 17 is not valid");
+    alien::DrumPadBank bank = alien::initialDrumPads(); bank[1].layerOf = 1; check(alien::drumBankValid(bank), "a layer of another pad is valid");
+    bank[2].layerOf = 2; check(!alien::drumBankValid(bank), "a layer of a layer is not");
+    bank = alien::initialDrumPads(); bank[1].layerOf = 2; check(!alien::drumBankValid(bank), "a pad cannot be a layer of itself");
+    {   // velocity layers: soft hits play pad 1, hard ones its layer
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &loud); d.setSample(1, &soft);
+        DrumPadSettings low; low.velMax = 63; d.setPad(0, low);
+        DrumPadSettings high; high.layerOf = 1; high.velMin = 64; d.setPad(1, high);
+        check(near(hit(d, 36, 0.4f), 0.1f), "a soft hit plays the pad itself");
+        check(near(hit(d, 36, 1.0f), 0.125f), "a hard hit plays the layer");
+        check(near(hit(d, 37, 0.4f), 0.1f), "a layer's own key plays the pad's group");
+        check(near(hit(d, 37, 1.0f), 0.125f), "... by velocity too");
+        d.setSample(1, nullptr);
+        check(near(hit(d, 36, 1.0f), 0.0f), "a hard hit with its layer empty is silent");
+    }
+    {   // round robin: layers that match one hit take turns
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &loud); d.setSample(2, &soft); d.setSample(3, &loud);
+        DrumPadSettings layer; layer.layerOf = 1; d.setPad(2, layer); d.setPad(3, layer);
+        const float a = hit(d, 36, 1.0f), b = hit(d, 36, 1.0f), c = hit(d, 36, 1.0f), e = hit(d, 36, 1.0f);
+        check(near(a, 0.25f) && near(b, 0.125f) && near(c, 0.25f) && near(e, 0.25f), "three equal layers take turns, in order, and start again");
+        d.prepare(48000);
+        check(near(hit(d, 36, 1.0f), 0.25f), "preparing the sampler starts the cycle again");
+    }
+    {   // a layer has its own sound and choke group
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &loud); d.setSample(1, &loud);
+        DrumPadSettings layer; layer.layerOf = 1; layer.volume = 0.5f; d.setPad(1, layer);
+        DrumPadSettings only; only.velMin = 2; d.setPad(0, only);
+        check(near(hit(d, 36, 1.0f), 0.25f), "two layers in range take turns, the first being the pad itself");
+        check(near(hit(d, 36, 1.0f), 0.125f), "the second layer plays at its own level");
+    }
+}
 int main() {
     transientTests();
     padSoundTests();
+    padLayerTests();
     sliceTests();
     alien::SessionAudioClip clip;
     clip.sampleRate=24000; clip.frames=4; clip.channels=1; clip.left={1,0.5f,0.25f,0}; clip.buildWaveform();

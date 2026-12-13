@@ -179,7 +179,7 @@ public:
             refreshExtraViews();
         };
         drumPanel.onPadSound = [this](int t, int p, const alien::DrumPadSettings& s) {
-            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetDrumPadSound{t, p, s.volume, s.pan, s.tune, s.reverse, s.attackMs, s.decayMs, s.sustain, s.releaseMs, s.filter, s.cutoff, s.choke});
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetDrumPadSound{t, p, s.volume, s.pan, s.tune, s.reverse, s.attackMs, s.decayMs, s.sustain, s.releaseMs, s.filter, s.cutoff, s.choke, s.layerOf, s.velMin, s.velMax});
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
             refreshExtraViews();
         };
@@ -2425,7 +2425,7 @@ private:
     void chooseMidiSongExport(std::int64_t from = 0, std::int64_t to = -1) {
         if (exportCancellation || projectBusy || controller.isBusy() || controller.isRecording()) return;
         if (!alien::midi_export::songHasExportableMidi(controller.document(), from, to)) {
-            const juce::String msg = "No MIDI notes to export in the selected song range.";
+            const juce::String msg = "No MIDI notes or controller points in the selected Song range.";
             timelineView.setStatus(msg);
             statusBar.setProjectStatus(msg, msg);
             return;

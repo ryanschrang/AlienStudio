@@ -672,7 +672,9 @@ static void rackQueueTests() {
         const auto rackGrowth = static_cast<std::size_t>(defaultChannels) * extraNotes
             * (chunk / alien::rack::RackPlayer::pendingPerChannel);
         const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024 + noteGrowth + rackGrowth
-            + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue;
+            + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue
+            // ROADMAP 7.2: the rings and views that let a track record the master, a track or a bus (two channels per tap)
+            + static_cast<std::size_t>(alien::internalTapCount) * 2 * (3 * static_cast<std::size_t>(alien::PluginRuntime::blockSize)) * sizeof(float);
         require(made < engineLimit, "the engine no longer holds every rack channel's hit queue");
         engine->prepare(48000);
         auto rack = alien::rack::Project::createDefault();

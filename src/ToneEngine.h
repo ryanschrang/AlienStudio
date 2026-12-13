@@ -144,6 +144,7 @@ public:
     alien::TuningTable tuning;
     std::array<alien::TrackControls, sessionTracks> tracks;
     std::array<alien::ReturnControls, alien::maxReturns> returns;   // return slots; `active` says which exist
+    std::array<alien::VcaControls, alien::maxVcas> vcas;   // VCA faders (ROADMAP 7.2); members name one in their `vca`
     std::array<alien::BusControls, alien::maxBuses> buses;   // group buses; `active` says which exist
     std::unique_ptr<alien::StemCapture> stemCapture; // Idle offline engine only; never set on live engine.
     alien::MasterControls masterControls;
@@ -421,9 +422,10 @@ public:
 private:
     void renderBlock(float* const* outputs, int channels, int samples, int outputOffset);
 private:
-    // The group buses: their FX and alignment (PluginRuntime::processBuses), then each bus's strip,
-    // into the master. A bus that does not exist has no input and stays silent.
+    // The group buses: their FX and alignment (PluginRuntime::processBus), then each bus's strip,
+    // into the master or the bus it goes to. A bus that does not exist has no input and stays silent.
     void mixBuses(int samples) noexcept;
+    alien::bus_routing::Plan busPlan;   // audio thread: this block's bus order, destinations and delays (ROADMAP 7.2)
     static bool silentBlock(const juce::AudioBuffer<float>& buffer, int samples) noexcept;
     void cancelRackRequests() noexcept;
     // Renders the Channel Rack and adds each output bus after the track
@@ -440,9 +442,46 @@ private:
     // --- Live audio input --------------------------------------------------------------
     // An armed or monitoring track meters its input; a monitoring one also plays it, through the
     // track's own effects and fader like anything else on the track. A mono input feeds both sides.
-    const float* inputChannel(int index) const noexcept {
-        return deviceInputs != nullptr && index >= 0 && index < deviceInputCount ? deviceInputs[index] : nullptr;
+    // The samples of this block's chunk (index them from 0) for input `index`: a hardware channel, or one side
+    // of an internal tap (InternalInput.h), which is last block's audio when a recording asked for it.
+    const float* inputChannel(int index, int offset) const noexcept {
+        if (alien::isInternalInput(index)) {
+            const int relative = index - alien::internalInputBase, which = relative / 2;
+            return which < alien::internalTapCount && tapWanted[static_cast<std::size_t>(which)]
+                ? &tapViews[(static_cast<std::size_t>(which) * 2 + static_cast<std::size_t>(relative % 2)) * tapViewLength] : nullptr;
+        }
+        return deviceInputs != nullptr && index >= 0 && index < deviceInputCount ? deviceInputs[index] + offset : nullptr;
     }
+    // --- Internal audio inputs (ROADMAP 7.2) -----------------------------------------------
+    // A track can record the master (Resampling), another track before or after its FX, or a group bus. The
+    // mix writes each wanted tap into a ring as it goes; a recording reads it tapDelay samples late, which is
+    // what lets the mix finish before anything is read, and compensates for that, and for the alignment
+    // behind the tap, when it places the take (sourceLatencySamples). Only taps a recording is using are written.
+    static constexpr int tapViewLength = alien::PluginRuntime::blockSize, tapDelay = alien::PluginRuntime::blockSize, tapRing = 2 * tapDelay;
+    static_assert((tapRing & (tapRing - 1)) == 0, "the tap ring wraps with a mask");
+    std::unique_ptr<float[]> tapRings = std::make_unique<float[]>(static_cast<std::size_t>(alien::internalTapCount) * 2u * tapRing);
+    std::unique_ptr<float[]> tapViews = std::make_unique<float[]>(static_cast<std::size_t>(alien::internalTapCount) * 2u * tapViewLength);
+    std::array<bool, alien::internalTapCount> tapWanted{}, tapWasWanted{};   // audio thread
+    std::uint64_t tapPosition{};   // audio thread: samples written to every ring so far
+    void prepareTaps(int samples) noexcept;
+    void tapStore(int tap, int i, float left, float right) noexcept {
+        if (!tapWanted[static_cast<std::size_t>(tap)]) return;
+        const auto at = static_cast<std::size_t>((tapPosition + static_cast<std::uint64_t>(i)) & (tapRing - 1));
+        tapRings[(static_cast<std::size_t>(tap) * 2) * tapRing + at] = left;
+        tapRings[(static_cast<std::size_t>(tap) * 2 + 1) * tapRing + at] = right;
+    }
+    void tapStoreBuffer(int tap, const juce::AudioBuffer<float>& buffer, int samples) noexcept {
+        if (!tapWanted[static_cast<std::size_t>(tap)]) return;
+        for (int i = 0; i < samples; ++i) tapStore(tap, i, buffer.getSample(0, i), buffer.getSample(1, i));
+    }
+public:
+    // How many samples later than the timeline a recording from `input` arrives, which the take is placed back by:
+    // a hardware input by the device's round trip, an internal source by its tap and the delay compensation before it.
+    int sourceLatencySamples(int input) const noexcept {
+        if (const auto source = alien::decodeInternalInput(input)) return tapDelay + plugins->tapLatency(*source);
+        return deviceInputLatencySamples.load() + deviceLatencySamples.load();
+    }
+private:
     void addTrackInputs(int samples, int offset) noexcept;
     // A Song-view audio take: every armed track's sink receives the input of the samples whose song
     // position is being recorded (all of them, or only those inside the punch range). Those samples

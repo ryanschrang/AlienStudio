@@ -428,6 +428,47 @@ static void controllerClipRoundTrip(const juce::File& root) {
             "CC and pitch bend ticks and values survive a clip MIDI round trip");
 }
 
+static void songControllerRoundTrip(const juce::File& root) {
+    auto doc = ProjectDocument::createDefault(2, 2);
+    doc.tracks[0].name = "Hardware controls";
+    doc.tracks[0].settings.instrument = 1;
+    auto pattern = std::make_shared<PianoRollPattern>();
+    pattern->setLoopSteps(4);
+    require(pattern->setControllerPoint({100, 64, 0})
+        && pattern->setControllerPoint({240, MidiControllerPoint::pitchBend, 10000})
+        && pattern->setControllerPoint({900, 11, 90}), "prepare controller-only source");
+    SessionClip clip;
+    clip.pattern = pattern;
+    doc.setClip(0, 0, clip);
+    timeline::Region region;
+    region.row = 0; region.source = 0; region.start = 480; region.offset = 120; region.length = 1800;
+    require(doc.timeline.place(region), "place a trimmed controller-only clip in Song");
+
+    midi_export::SongExportOptions options;
+    options.fromTick = 500;
+    options.toTick = 1900;
+    require(midi_export::songHasExportableMidi(doc, options.fromTick, options.toTick), "a controller-only Song range is exportable");
+    const auto target = root.getChildFile("Song controller range.mid");
+    const auto result = midi_export::exportSongToFile(target, doc, options);
+    require(result.ok && result.format == 1 && result.trackCount == 2 && result.noteCount == 0,
+            "a controller-only arrangement writes a Type 1 conductor and a named track");
+    const auto imported = midi_import::read(target);
+    const std::vector<MidiControllerPoint> expected{{100, 128, 10000}, {760, 11, 90}, {920, 64, 0}, {1060, 128, 10000}};
+    require(imported.ok() && imported.notes.empty() && imported.controllers == expected,
+            "looped CC and pitch bend keep their values and exact clipped-range tick positions");
+    juce::MidiFile midi;
+    auto input = target.createInputStream();
+    require(input != nullptr && midi.readFrom(*input) && midi.getTimeFormat() == 960, "the file uses 960 PPQ");
+    const auto* controls = midi.getTrack(1);
+    require(controls != nullptr && controls->getEventPointer(0)->message.getTextFromTextMetaEvent() == "Hardware controls",
+            "the exported controller track keeps the Session track name");
+    for (const auto* event : *controls)
+        if (event->message.isController() || event->message.isPitchWheel())
+            require(event->message.getChannel() == 10, "controllers use the assigned track channel");
+    doc.tracks[0].settings.mute = true;
+    require(!midi_export::songHasExportableMidi(doc), "a muted controller track follows the same rule as note tracks");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
@@ -437,6 +478,7 @@ int main() {
     pureHelpers();
     singleClipRoundTrip(root);
     controllerClipRoundTrip(root);
+    songControllerRoundTrip(root);
     rackPatternExportAndRoundTrip(root);
     songArrangementAndSubRangeExport(root);
     uiMenuEnablementChecks();

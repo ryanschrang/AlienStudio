@@ -296,7 +296,10 @@ public:
     bool setBusVolume(int b, double gain);
     bool setBusPan(int b, double pan);
     bool setBusMute(int b, bool muted);
+    bool setVca(int vca, double gain, bool muted);   // a VCA fader's level (0..2) and mute (ROADMAP 7.2)
+    bool setMemberVca(bool bus, int index, int vca); // which VCA fader a track or bus follows (-1: none)
     bool setBusSolo(int b, bool soloed);
+    bool setBusOutput(int b, int output);   // the master (-1) or another bus; false for a loop (ROADMAP 7.2)
     bool setReturnVolume(int r, double gain);
     bool setReturnPan(int r, double pan);
     bool setReturnMute(int r, bool muted);
@@ -982,6 +985,7 @@ private:
         std::vector<std::pair<int, std::shared_ptr<DiskRecording>>> recordings; // track, its take
         double sampleRate{44100.0};
         int bpm{120}, offsetMs{};
+        std::array<double, maxSessionTracks> internalLatency = [] { std::array<double, maxSessionTracks> a{}; a.fill(-1.0); return a; }();   // samples an internal source is late by; -1: a hardware input
         std::vector<timeline::TempoChange> tempoChanges;   // the song's tempo map when the take began
         bool punch{};
         std::int64_t punchIn{}, punchOut{};

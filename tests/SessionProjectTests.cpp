@@ -795,6 +795,14 @@ static void drumPadSoundProjectTests() {
     source.drumPads[0][2].choke = 0;
     json = alien::serializeSessionProject(source);
     require(json.contains("drumPads") && alien::parseSessionProject(json, parsed, error) && parsed.drumPads == source.drumPads, "pad sounds, and a hat pair set free, roundtrip");
+    source.drumPads[1][5].layerOf = 1; source.drumPads[1][5].velMin = 40; source.drumPads[1][5].velMax = 90;
+    json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, parsed, error) && parsed.drumPads == source.drumPads, "a velocity layer roundtrips");
+    source.drumPads[1][1].layerOf = 6;
+    require(alien::serializeSessionProject(source).isEmpty(), "a layer of a layer cannot be saved");
+    source.drumPads[1][1].layerOf = 0; source.drumPads[1][5].velMin = 91;
+    require(alien::serializeSessionProject(source).isEmpty(), "a backwards velocity range cannot be saved");
+    source.drumPads[1][5] = alien::DrumPadSettings::initial(5);
     source.drumPads[1][14].volume = 5.0f;
     require(alien::serializeSessionProject(source).isEmpty(), "an invalid pad sound cannot be saved");
     // A kit saved before format 83 has eight pads: it loads, with the other eight empty.
