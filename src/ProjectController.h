@@ -297,6 +297,7 @@ public:
     bool setBusPan(int b, double pan);
     bool setBusMute(int b, bool muted);
     bool setBusSolo(int b, bool soloed);
+    bool setBusOutput(int b, int output);   // the master (-1) or another bus; false for a loop (ROADMAP 7.2)
     bool setReturnVolume(int r, double gain);
     bool setReturnPan(int r, double pan);
     bool setReturnMute(int r, bool muted);

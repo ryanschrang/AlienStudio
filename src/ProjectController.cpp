@@ -568,6 +568,7 @@ void ProjectController::pushDocumentToEngine() {
     for (std::size_t b = 0; b < engine.buses.size(); ++b) {
         engine.buses[b].set(doc.buses[b].settings);
         engine.buses[b].active.store(doc.buses[b].used);
+        engine.plugins->setBusOutput(static_cast<int>(b), doc.buses[b].used ? doc.buses[b].settings.output : -1);
     }
     engine.recording.apply(doc.recording);
 
@@ -684,7 +685,8 @@ void ProjectController::returnSettingsEdited(int r) {
 
 void ProjectController::busSettingsEdited(int b) {
     if (b < 0 || b >= maxBuses || !doc.buses[static_cast<std::size_t>(b)].used) return;
-    const auto next = engine.buses[static_cast<std::size_t>(b)].snapshot();
+    auto next = engine.buses[static_cast<std::size_t>(b)].snapshot();
+    next.output = doc.buses[static_cast<std::size_t>(b)].settings.output;   // the controls do not carry the destination
     if (next.valid()) doc.buses[static_cast<std::size_t>(b)].settings = next;
 }
 
@@ -734,6 +736,12 @@ bool ProjectController::setBusSolo(int b, bool soloed) {
     if (busy || !bus_edit::slotInUse(doc, b)) return false;
     doc.buses[static_cast<std::size_t>(b)].settings.solo = soloed;
     engine.buses[static_cast<std::size_t>(b)].solo.store(soloed);
+    return true;
+}
+
+bool ProjectController::setBusOutput(int b, int output) {
+    if (busy || bus_edit::apply(doc, {bus_edit::Kind::output, b, {}, output}).isNotEmpty()) return false;
+    engine.plugins->setBusOutput(b, output);
     return true;
 }
 

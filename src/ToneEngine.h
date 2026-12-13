@@ -421,9 +421,10 @@ public:
 private:
     void renderBlock(float* const* outputs, int channels, int samples, int outputOffset);
 private:
-    // The group buses: their FX and alignment (PluginRuntime::processBuses), then each bus's strip,
-    // into the master. A bus that does not exist has no input and stays silent.
+    // The group buses: their FX and alignment (PluginRuntime::processBus), then each bus's strip,
+    // into the master or the bus it goes to. A bus that does not exist has no input and stays silent.
     void mixBuses(int samples) noexcept;
+    alien::bus_routing::Plan busPlan;   // audio thread: this block's bus order, destinations and delays (ROADMAP 7.2)
     static bool silentBlock(const juce::AudioBuffer<float>& buffer, int samples) noexcept;
     void cancelRackRequests() noexcept;
     // Renders the Channel Rack and adds each output bus after the track

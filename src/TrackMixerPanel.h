@@ -511,10 +511,12 @@ class BusChannelStrip final : public juce::Component {
 public:
     BusChannelStrip(ProjectController& projectController, int busIndex, BusControls& busControls, std::function<void()> commandExecuted)
         : index(busIndex), controls(busControls), editor(projectController, TrackRole::bus, busIndex, [this] { refreshSettings(); }, std::move(commandExecuted)) {
-        for (auto* c : std::array<juce::Component*, 8>{&title, &panLabel, &pan, &mute, &solo, &gainLabel, &gain, &meter}) addAndMakeVisible(c);
+        for (auto* c : std::array<juce::Component*, 9>{&title, &panLabel, &pan, &mute, &solo, &gainLabel, &gain, &meter, &output}) addAndMakeVisible(c);
         title.setColour(juce::TextButton::buttonColourId, ui::colours::accent.withAlpha(0.45f));
         title.setColour(juce::TextButton::textColourOffId, ui::colours::accentInk);
         title.onClick = [this] { if (onMenu) onMenu(); };
+        output.setTooltip("Where this bus goes after its fader: Master, or another bus so submixes nest. A bus that would loop back is greyed out.");
+        output.onChange = [this] { if (onOutputChosen && output.getSelectedId() > 0) onOutputChosen(output.getSelectedId() - 2); };   // item 1 is the master (-1), then bus slot + 2
         for (auto* label : {&gainLabel, &panLabel}) {
             label->setFont(ui::font(10.0f, true));
             label->setColour(juce::Label::textColourId, ui::colours::textFaint);
@@ -552,6 +554,21 @@ public:
     }
 
     std::function<void()> onMenu;   // the name button: rename or delete
+    std::function<void(int)> onOutputChosen;   // the master (-1) or another bus slot (ROADMAP 7.2)
+
+    // Lists the master and every other bus; one that would loop back into this bus is shown but cannot be picked.
+    void setRouting(const std::array<juce::String, maxBuses>& names, const bus_routing::Outputs& outputs) {
+        output.clear(juce::dontSendNotification);
+        output.addItem("Master", 1);
+        for (int b = 0; b < maxBuses; ++b) {
+            if (b == index || names[static_cast<std::size_t>(b)].isEmpty()) continue;
+            output.addItem(names[static_cast<std::size_t>(b)], b + 2);
+            output.setItemEnabled(b + 2, !bus_routing::wouldCycle(outputs, index, b));
+        }
+        const int selected = outputs[static_cast<std::size_t>(index)] + 2;
+        output.setSelectedId(output.indexOfItemId(selected) >= 0 ? selected : 1, juce::dontSendNotification);
+    }
+    juce::ComboBox& outputBox() { return output; }
 
     void setBusName(const juce::String& name) {
         title.setButtonText(name);
@@ -574,6 +591,8 @@ public:
     void resized() override {
         auto r = getLocalBounds().reduced(6, 8);
         title.setBounds(r.removeFromBottom(26));
+        r.removeFromBottom(4);
+        output.setBounds(r.removeFromBottom(24));
         r.removeFromBottom(8);
         panLabel.setBounds(r.removeFromTop(12));
         pan.setBounds(r.removeFromTop(44).withSizeKeepingCentre(44, 44));
@@ -607,6 +626,7 @@ private:
     SlotStripEditor editor;
     juce::TextButton title, mute, solo;
     juce::Label panLabel, gainLabel;
+    juce::ComboBox output;   // where the bus goes: the master or another bus
     juce::Slider pan, gain;
     ui::LevelMeter meter;
 };
@@ -911,6 +931,7 @@ public:
         }
         for (auto& [slot, strip] : busStrips) {
             strip->setBusName(d.buses[static_cast<std::size_t>(slot)].name);
+            strip->setRouting(busNames, bus_edit::outputs(d));
             strip->refreshSettings();
         }
         addBusButton.setEnabled(busStrips.size() < static_cast<std::size_t>(maxBuses));
@@ -957,6 +978,13 @@ public:
         if (controller.isBusy() || !controller.canEditMidiClips() || command::refusal(controller.document(), remove).isNotEmpty()) return false;
         if (beforeReturnDeleted) beforeReturnDeleted();
         return executeStructureCommand(remove, onReturnCommandExecuted);
+    }
+    bool chooseBusOutput(int bus, int output) {
+        const auto result = command::CommandEngine(controller).execute(command::SetBusOutput{bus, output});
+        refreshSettings();   // a refused choice (a loop) puts the menu back on the output the bus still has
+        if (!result.ok || !result.changed) return false;
+        if (onStripCommandExecuted) onStripCommandExecuted();
+        return true;
     }
     bool chooseOutput(int track, int output) {
         const auto result = command::CommandEngine(controller).execute(command::SetTrackOutput{track, output});
@@ -1155,6 +1183,7 @@ private:
             auto strip = std::make_unique<BusChannelStrip>(controller, b, busControls[static_cast<std::size_t>(b)],
                 [this] { if (onStripCommandExecuted) onStripCommandExecuted(); });
             strip->onMenu = [this, b] { showBusMenu(b); };
+            strip->onOutputChosen = [this, b](int output) { chooseBusOutput(b, output); };
             content.addAndMakeVisible(*strip);
             busStrips.emplace_back(b, std::move(strip));
         }

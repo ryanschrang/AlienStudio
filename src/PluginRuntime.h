@@ -1,4 +1,5 @@
 #pragma once
+#include "BusRouting.h"
 #include "EffectSlotMix.h"
 #include "HardwareIO.h"
 #include "ParameterAutomation.h"
@@ -127,6 +128,7 @@ public:
     juce::AudioBuffer<float> live, master;
     std::array<juce::AudioBuffer<float>, maxReturns> returns;   // what the tracks send to each return, then its FX
     std::array<juce::AudioBuffer<float>, maxBuses> buses;       // the tracks routed to each group bus, then its FX
+    std::array<juce::AudioBuffer<float>, maxBuses> busFeed;     // what other buses send into each bus, lined up behind the slowest of them (ROADMAP 7.2)
     std::array<juce::MidiBuffer, maxSessionTracks> midi;
     int sampleOffset{};
     // T1-04 D11: the most MIDI events (notes, controllers, pitch bend) a track's instrument is given in one block.
@@ -206,6 +208,7 @@ public:
         live.setSize(2, blockSize); master.setSize(2, blockSize);
         for (auto& b : returns) b.setSize(2, blockSize);
         for (auto& b : buses) b.setSize(2, blockSize);
+        for (auto& b : busFeed) b.setSize(2, blockSize);
         for (auto& m : midi) m.ensureSize(trackMidiBytes);
         layerMidi.ensureSize(trackMidiBytes);
         layerScratch.setSize(2, blockSize);
@@ -363,6 +366,7 @@ public:
         for (auto& b : tracks) b.clear(); live.clear(); master.clear();
         for (auto& b : returns) b.clear();
         for (auto& b : buses) b.clear();
+        for (auto& b : busFeed) b.clear();
         for (auto& m : midi) m.clear();
         // The mixer writes every track's and bus's key each block; a return that does not exist is skipped,
         // so its key is cleared here rather than left over from when it did.
@@ -708,28 +712,51 @@ public:
         for (std::size_t t = 0; t < inUse; ++t) align(delays[t],tracks[t],samples,maximum-rackLatency(racks[t]));
         align(delays[maxSessionTracks],live,samples,maximum);
     }
-    // Runs each group bus's FX, then lines everything up at the bus stage: every bus waits for the
-    // slowest bus chain, and what skips the buses - the tracks summed straight into `master`, and
-    // what the tracks send to the returns - waits as long, so a track arrives at the master (and
-    // at its returns) at the same moment whichever way it goes.
-    void processBuses(int samples) {
-        const int slowest = busLatency();
-        for (int b = 0; b < maxBuses; ++b) {
-            auto& rack = racks[static_cast<std::size_t>(busIndex(b))];
-            auto& buffer = buses[static_cast<std::size_t>(b)];
-            runEffects(rack, busIndex(b), buffer, samples);
-            align(busDelays[static_cast<std::size_t>(b)],buffer, samples, slowest - rackLatency(rack));
-        }
+    // ---- Group buses, which can feed each other (ROADMAP 7.2) ------------------------------------------
+    // A bus's destination is the master or another bus; a loop is never allowed (BusRouting.h). The
+    // value is stored as destination + 1 so a fresh runtime sends every bus to the master.
+    // Message thread (the audio thread only reads it). Growing the alignment lines is part of the change,
+    // since a deeper chain waits longer.
+    void setBusOutput(int bus, int destination) {
+        if (bus < 0 || bus >= maxBuses || destination < -1 || destination >= maxBuses) return;
+        busDestination[static_cast<std::size_t>(bus)].store(destination + 1, std::memory_order_release);
+        reserveAlignment();
+    }
+    int busOutput(int bus) const noexcept {
+        return bus < 0 || bus >= maxBuses ? -1 : busDestination[static_cast<std::size_t>(bus)].load(std::memory_order_acquire) - 1;
+    }
+    bus_routing::Outputs busOutputs() const noexcept {
+        bus_routing::Outputs outputs;
+        for (int b = 0; b < maxBuses; ++b) outputs[static_cast<std::size_t>(b)] = busOutput(b);
+        return outputs;
+    }
+    // This block's order, repairs and delays for the buses; `active` is which slots exist.
+    bus_routing::Plan busPlan(const bus_routing::Flags& active) const noexcept {
+        bus_routing::Counts latency{};
+        for (int b = 0; b < maxBuses; ++b) latency[static_cast<std::size_t>(b)] = rackLatency(racks[static_cast<std::size_t>(busIndex(b))]);
+        return bus_routing::plan(busOutputs(), active, latency);
+    }
+    // What skips the buses (the tracks summed straight into `master`, and what the tracks send to the
+    // returns) waits for the slowest route through the buses, so a track arrives at the master (and at
+    // its returns) at the same moment whichever way it goes. Call before any bus's output is added.
+    void alignBypassingBuses(int samples, const bus_routing::Plan& plan) {
         for (int r = 0; r < maxReturns; ++r)
-            if (returnLive[static_cast<std::size_t>(r)]) align(sendDelays[static_cast<std::size_t>(r)],returns[static_cast<std::size_t>(r)], samples, slowest);
-        align(directDelay,master, samples, slowest);
+            if (returnLive[static_cast<std::size_t>(r)]) align(sendDelays[static_cast<std::size_t>(r)],returns[static_cast<std::size_t>(r)], samples, plan.masterLatency);
+        align(directDelay,master, samples, plan.masterLatency);
     }
-    // The delay the bus chains add (the slowest one).
-    int busLatency() const noexcept {
-        int slowest = 0;
-        for (int b = 0; b < maxBuses; ++b) slowest = std::max(slowest, rackLatency(racks[static_cast<std::size_t>(busIndex(b))]));
-        return slowest;
+    // Runs one group bus's FX. The buses feeding it have already run (plan.order): the tracks routed to
+    // it wait until those arrive, the buses' outputs are added, then its chain runs and its output waits
+    // for its destination. The caller then mixes it into that destination.
+    void processBus(int b, int samples, const bus_routing::Plan& plan) {
+        const auto i = static_cast<std::size_t>(b);
+        auto& buffer = buses[i];
+        align(busInDelays[i], buffer, samples, plan.trackDelay[i]);   // always, so the line keeps the recent past for when a bus starts feeding this one
+        if (plan.anySource[i]) for (int c = 0; c < 2; ++c) buffer.addFrom(c, 0, busFeed[i], c, 0, samples);
+        runEffects(racks[static_cast<std::size_t>(busIndex(b))], busIndex(b), buffer, samples);
+        align(busDelays[i], buffer, samples, plan.outputDelay[i]);
     }
+    // The delay the bus chains add: the slowest route from a track to the master.
+    int busLatency() const noexcept { return busPlan(bus_routing::allActive()).masterLatency; }
     // Runs each return's FX, then lines everything up: every return waits for the slowest return
     // chain, and the dry mix already summed into `master` waits as long, so what a track sends
     // arrives together with the track itself.
@@ -921,7 +948,7 @@ private:
         case trackAlignment: case sourceAlignment: return maxSessionTracks + 1;    // the tracks and `live`
         case layerAlignment: return maxSessionTracks * (1 + maxInstrumentLayers); // each track's instrument and layers
         case parallelAlignment: return rackCount * maxParallelChains;             // each rack's parallel chains
-        case busAlignment: return maxBuses + maxReturns + 1;                       // bus chains, sends, direct mix
+        case busAlignment: return 2 * maxBuses + maxReturns + 1;                   // bus chains, the tracks waiting for buses feeding a bus, sends, direct mix
         case returnAlignment: return maxReturns + 1;                               // return chains, dry mix
         case alignmentStageCount: break;
         }
@@ -931,7 +958,7 @@ private:
         switch (stage) {
         case trackAlignment: for (auto& d : delays) fn(d); break;
         case sourceAlignment: for (auto& d : sourceDelays) fn(d); break;
-        case busAlignment: for (auto& d : busDelays) fn(d); for (auto& d : sendDelays) fn(d); fn(directDelay); break;
+        case busAlignment: for (auto& d : busDelays) fn(d); for (auto& d : busInDelays) fn(d); for (auto& d : sendDelays) fn(d); fn(directDelay); break;
         case returnAlignment: for (auto& d : returnDelays) fn(d); fn(dryDelay); break;
         case layerAlignment: for (auto& track : layerDelays) for (auto& d : track) fn(d); break;
         case parallelAlignment: for (auto& rack : parallelDelays) for (auto& d : rack) fn(d); break;
@@ -1054,7 +1081,8 @@ private:
     juce::MidiBuffer layerMidi;                 // this block's notes for one layer (its key range), preallocated
     juce::AudioBuffer<float> layerScratch;      // what one layer plays this block, before it is mixed in
     std::array<Delay,maxReturns> returnDelays;
-    std::array<Delay,maxBuses> busDelays;
+    std::array<Delay,maxBuses> busDelays;      // a bus's output, waiting for its destination
+    std::array<Delay,maxBuses> busInDelays;    // the tracks routed to a bus, waiting for the buses that feed it
     std::array<Delay,maxReturns> sendDelays;   // what the tracks send, waiting for the bus stage
     std::array<Delay,maxSessionTracks+1> sourceDelays;   // the tracks and `live`, waiting for the rack's instruments
     std::size_t inUse{maxSessionTracks};                 // audio thread: useTracks
@@ -1062,6 +1090,7 @@ private:
     int channelStage{};                                  // this block's rackChannelLatency (audio thread)
     std::array<bool,maxReturns> returnLive = [] { std::array<bool,maxReturns> live{}; live.fill(true); return live; }();   // audio thread: setReturnActive
     Delay dryDelay, directDelay;
+    std::array<std::atomic<int>,maxBuses> busDestination{};   // each bus's output + 1 (0: the master)
     std::array<AlignmentStageState, alignmentStageCount> stages;   // the storage behind the lines above
     std::array<AlignmentStageState, maxRackChannels> channelStages;  // the storage behind channelDelays (D15)
     std::atomic<std::uint32_t> shortfalls{0};

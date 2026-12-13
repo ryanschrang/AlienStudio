@@ -8,7 +8,9 @@
 #include "PluginPanel.h"
 #include "ProjectController.h"
 #include "TrackMixerPanel.h"
+#include <algorithm>
 #include <cstdlib>
+#include <string>
 #include <iostream>
 #include <memory>
 
@@ -202,6 +204,195 @@ static void busDelayCompensation() {
     for (int b = 0; b < 4; ++b) { rig.render(); out.insert(out.end(), rig.left.begin(), rig.left.end()); }
     first = 0; while (first < out.size() && std::abs(out[first]) < 1.0e-6f) ++first;
     require(first == 7 && approx(out[first], 0.4f), "everything still lines up behind both stages");
+}
+
+// ROADMAP 7.2 slice 1: a bus can go to another bus (Drum Sub -> All Music -> Master), with loops refused,
+// solo and delay compensation following the chain, the format, the command and undo.
+static void busRoutingLogic() {
+    namespace br = alien::bus_routing;
+    auto outs = br::allToMaster();
+    auto used = br::Flags{}; used[0] = used[1] = used[2] = used[3] = true;
+    require(!br::wouldCycle(outs, 0, -1) && br::wouldCycle(outs, 0, 0) && !br::wouldCycle(outs, 0, 1), "a bus loops only into itself or a chain that returns to it");
+    outs[0] = 1; outs[1] = 2;
+    require(br::wouldCycle(outs, 2, 0) && br::wouldCycle(outs, 2, 1) && !br::wouldCycle(outs, 2, 3) && !br::wouldCycle(outs, 3, 0), "a longer chain is followed back to the bus");
+    require(std::string(br::refusal(outs, used, 2, 0)).size() > 0 && std::string(br::refusal(outs, used, 2, 2)).size() > 0
+            && std::string(br::refusal(outs, used, 2, 5)).size() > 0 && std::string(br::refusal(outs, used, 9, 0)).size() > 0
+            && std::string(br::refusal(outs, used, 2, 8)).size() > 0 && std::string(br::refusal(outs, used, 2, -2)).size() > 0
+            && std::string(br::refusal(outs, used, 2, 3)).empty() && std::string(br::refusal(outs, used, 2, -1)).empty(), "refusals name loops, itself, missing buses and bad slots");
+    br::Counts latency{}; latency[0] = 4; latency[1] = 3; latency[2] = 1;
+    const auto p = br::plan(outs, used, latency);
+    const auto at = [&](int bus) { return std::find(p.order.begin(), p.order.end(), bus) - p.order.begin(); };
+    require(at(0) < at(1) && at(1) < at(2), "sources run before the bus they feed");
+    require(p.outputLatency[0] == 4 && p.inputLatency[1] == 4 && p.outputLatency[1] == 7 && p.inputLatency[2] == 7 && p.outputLatency[2] == 8 && p.masterLatency == 8,
+            "latencies add along the chain, and the master waits for the slowest route");
+    require(p.trackDelay[1] == 4 && p.trackDelay[2] == 7 && p.trackDelay[0] == 0 && p.outputDelay[0] == 0 && p.outputDelay[1] == 0 && p.outputDelay[2] == 0
+            && p.outputDelay[3] == 8, "tracks wait for the buses ahead of their bus, and a bus off the chain waits for the master");
+    br::Outputs looped = br::allToMaster(); looped[0] = 1; looped[1] = 0; looped[2] = 0;
+    const auto repaired = br::plan(looped, used, {});
+    require(repaired.output[0] == -1 && repaired.output[1] == -1 && repaired.output[2] == 0, "a loop that got in anyway is sent to the master; a bus that merely feeds it keeps its route");
+    br::Outputs missing = br::allToMaster(); missing[0] = 6; missing[1] = 1; missing[2] = 99;
+    const auto fixed = br::plan(missing, used, {});
+    require(fixed.output[0] == -1 && fixed.output[1] == -1 && fixed.output[2] == -1, "a destination that does not exist, or is the bus itself, plays through the master");
+}
+
+static void busToBusAudio() {
+    Rig rig;   // track 0 plays 0.2, track 1 plays 0.1
+    auto& plugins = *rig.engine->plugins;
+    rig.route(0, 0); rig.bus(1).active.store(true); plugins.setBusOutput(0, 1);
+    require(approx(rig.settled().first, 0.3f), "a bus into a bus at unity passes the track on");
+    require(rig.bus(0).peak.load() > 0.19f && rig.bus(1).peak.load() > 0.19f, "both buses meter the signal");
+    rig.bus(1).gain.store(0.5f);
+    require(approx(rig.settled().first, 0.2f), "the second bus's fader scales what the first sends");
+    rig.bus(1).gain.store(1.0f); rig.bus(0).gain.store(0.5f);
+    require(approx(rig.settled().first, 0.2f), "and so does the first bus's");
+    rig.bus(0).gain.store(1.0f); rig.bus(1).mute.store(true);
+    require(approx(rig.settled().first, 0.1f), "muting the destination silences the buses that feed it");
+    rig.bus(1).mute.store(false);
+    rig.route(1, 1);
+    require(approx(rig.settled().first, 0.3f), "tracks routed straight to the destination sum with the bus that feeds it");
+    rig.effect(alien::PluginRuntime::busIndex(1), 2.0f);
+    require(approx(rig.settled().first, 0.6f), "the destination's FX process both");
+    rig.route(1, 7); rig.bus(7).active.store(true);
+    rig.engine->plugins->setBusOutput(0, 7); plugins.setBusOutput(7, 1);
+    require(approx(rig.settled().first, 0.6f), "a three-bus chain still reaches the master");
+    // Solo follows the chain.
+    plugins.setBusOutput(7, -1); plugins.setBusOutput(0, 1);
+    rig.track(1).output.store(-1);
+    rig.track(0).solo.store(true);
+    require(approx(rig.settled().first, 0.4f), "soloing a track keeps every bus downstream of it audible");
+    rig.track(0).solo.store(false); rig.bus(1).solo.store(true);
+    require(approx(rig.settled().first, 0.4f), "soloing the destination keeps the buses that feed it, and their tracks, audible");
+    rig.bus(1).solo.store(false); rig.bus(0).solo.store(true);
+    require(approx(rig.settled().first, 0.4f), "soloing a source keeps the bus it feeds audible");
+    rig.bus(0).solo.store(false);
+    // A loop forced into the engine plays through the master and never hangs.
+    plugins.setBusOutput(0, 1); plugins.setBusOutput(1, 0);
+    const auto looped = rig.settled();
+    require(std::isfinite(looped.first) && approx(looped.first, 0.3f), "a loop that got into the engine is broken at the master and stays finite");
+}
+
+static void busToBusDelayCompensation() {
+    Rig rig;
+    auto& plugins = *rig.engine->plugins;
+    rig.route(0, 0); rig.route(1, 1);
+    rig.bus(1).active.store(true);
+    plugins.setBusOutput(0, 1);
+    rig.effect(alien::PluginRuntime::busIndex(0), 1.0f, 4);
+    rig.effect(alien::PluginRuntime::busIndex(1), 1.0f, 3);
+    require(plugins.busLatency() == 7 && plugins.latencySamples() == 7, "chained bus latencies add up");
+    rig.settled();
+    rig.engine->playing.store(false); rig.render(); rig.engine->playing.store(true);
+    std::vector<float> out;
+    for (int b = 0; b < 4; ++b) { rig.render(); out.insert(out.end(), rig.left.begin(), rig.left.end()); }
+    std::size_t first = 0; while (first < out.size() && std::abs(out[first]) < 1.0e-6f) ++first;
+    require(first == 7, "the first hit is late by the whole chain, whichever way a track goes");
+    require(approx(out[first], 0.3f) && approx(out[first + 300], 0.3f), "the track through both buses and the one that skips the first arrive together");
+    require(plugins.alignmentShortfalls() == 0, "no alignment line was too short for the chain");
+}
+
+static void busToBusRealTimeSafety() {
+    Rig rig;
+    auto& plugins = *rig.engine->plugins;
+    rig.route(0, 0); rig.route(1, 2); rig.bus(1).active.store(true);
+    plugins.setBusOutput(0, 1); plugins.setBusOutput(1, 2);
+    rig.effect(alien::PluginRuntime::busIndex(0), 1.0f, 2);
+    rig.render(4);
+    const auto before = allocations;
+    rig.render(6);
+    rig.bus(1).solo.store(true); rig.bus(2).pan.store(0.4f); rig.bus(1).mute.store(true);
+    rig.render(6);
+    require(allocations == before, "a chain of buses mixes, solos and mutes without allocating");
+}
+
+static void busToBusProject() {
+    alien::SessionProjectData project;
+    project.buses[0] = {true, "Kick", {}};
+    project.buses[1] = {true, "Drum Sub", {}};
+    project.buses[2] = {true, "All Music", {}};
+    project.buses[0].settings.output = 1; project.buses[1].settings.output = 2;
+    require(project.valid(), "a chain of buses is a valid project");
+    const auto json = alien::serializeSessionProject(project);
+    require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 86, "the chain is written in format 86 or later");
+    alien::SessionProjectData back; juce::String error;
+    require(alien::parseSessionProject(json, back, error), error.toRawUTF8());
+    require(back.buses[0].settings.output == 1 && back.buses[1].settings.output == 2 && back.buses[2].settings.output == -1, "bus outputs round-trip");
+    require(alien::toProjectData(alien::fromProjectData(back)).buses == project.buses, "and the document keeps them");
+    {   // Before format 86 every bus went to the master.
+        auto old = juce::JSON::parse(json);
+        old.getDynamicObject()->setProperty("version", 85);
+        for (auto& b : *old.getDynamicObject()->getProperty("buses").getArray()) b.getDynamicObject()->removeProperty("output");
+        alien::SessionProjectData older;
+        require(alien::parseSessionProject(juce::JSON::toString(old), older, error), error.toRawUTF8());
+        require(older.buses[0].settings.output == -1 && older.buses[1].settings.output == -1, "an older project sends every bus to the master");
+    }
+    auto damage = [&](const char* what, auto&& mutate) {
+        auto copy = juce::JSON::parse(json);
+        mutate(copy.getDynamicObject()->getProperty("buses").getArray());
+        alien::SessionProjectData out; juce::String why;
+        if (alien::parseSessionProject(juce::JSON::toString(copy), out, why)) { std::cerr << "accepted: " << what << '\n'; require(false, "damaged bus routing must be refused"); }
+        require(why.isNotEmpty(), "and a reason is given");
+    };
+    damage("to itself", [](auto* a) { a->getReference(0).getDynamicObject()->setProperty("output", 0); });
+    damage("a loop", [](auto* a) { a->getReference(2).getDynamicObject()->setProperty("output", 0); });
+    damage("a missing bus", [](auto* a) { a->getReference(0).getDynamicObject()->setProperty("output", 5); });
+    damage("a bad slot", [](auto* a) { a->getReference(0).getDynamicObject()->setProperty("output", 8); });
+    damage("below the master", [](auto* a) { a->getReference(0).getDynamicObject()->setProperty("output", -2); });
+    damage("text", [](auto* a) { a->getReference(0).getDynamicObject()->setProperty("output", "Kick"); });
+    damage("no output in format 86", [](auto* a) { a->getReference(0).getDynamicObject()->removeProperty("output"); });
+    auto bad = project; bad.buses[2].settings.output = 0;
+    require(!bad.valid() && alien::serializeSessionProject(bad).isEmpty(), "a loop in memory is never written");
+    bad = project; bad.buses[5].settings.output = 1;
+    require(!bad.valid(), "a bus slot that is not in use goes nowhere");
+}
+
+static void busToBusController() {
+    ToneEngine engine;
+    alien::ProjectController c(engine);
+    c.pushDocumentToEngine();
+    alien::command::CommandEngine commands(c);
+    namespace cmd = alien::command;
+    c.addBus("Kick"); c.commit("Add bus"); c.addBus("Drum Sub"); c.commit("Add bus"); c.addBus("All Music"); c.commit("Add bus");
+    require(commands.execute(cmd::SetBusOutput{0, 1}).changed && c.document().buses[0].settings.output == 1 && engine.plugins->busOutput(0) == 1, "a bus's output goes to the document and the engine");
+    require(c.undoLabel() == "Route bus" && cmd::describe(c.document(), cmd::SetBusOutput{0, 1}) == "Send bus \"Kick\" to bus \"Drum Sub\"", "the command is labelled and described");
+    require(commands.execute(cmd::SetBusOutput{1, 2}).changed && engine.plugins->busOutput(1) == 2, "a second link makes a chain");
+    require(!commands.execute(cmd::SetBusOutput{2, 0}).ok && !commands.execute(cmd::SetBusOutput{2, 1}).ok && !commands.execute(cmd::SetBusOutput{2, 2}).ok
+            && c.document().buses[2].settings.output == -1 && engine.plugins->busOutput(2) == -1, "a loop, however long, is refused and changes nothing");
+    require(!commands.execute(cmd::SetBusOutput{0, 6}).ok && !commands.execute(cmd::SetBusOutput{5, 0}).ok && !commands.execute(cmd::SetBusOutput{0, 8}).ok
+            && !commands.execute(cmd::SetBusOutput{0, -2}).ok, "a missing bus, a bad slot and a bad output are refused");
+    const auto same = commands.execute(cmd::SetBusOutput{0, 1});
+    require(same.ok && !same.changed, "the same output again is a no-op, not a failure");
+    require(alien::toProjectData(c.document()).valid(), "the document stays valid");
+    require(commands.execute(cmd::SetBusOutput{1, -1}).changed && engine.plugins->busOutput(1) == -1, "a bus can go back to the master");
+    require(commands.execute(cmd::SetBusOutput{1, 2}).changed, "and be sent on again");
+    require(c.deleteBus(2) && c.document().buses[1].settings.output == -1 && engine.plugins->busOutput(1) == -1, "deleting a bus sends the buses that fed it to the master");
+    c.commit("Delete bus");
+    require(c.undo() && c.document().buses[1].settings.output == 2 && engine.plugins->busOutput(1) == 2, "undo brings the link back");
+    require(c.undo() && c.document().buses[1].settings.output == -1 && engine.plugins->busOutput(1) == -1, "undo the link");
+    require(c.undo() && c.document().buses[1].settings.output == 2, "undo the unlink");
+    require(c.redo() && c.document().buses[1].settings.output == -1, "redo it again");
+    // The script form.
+    juce::String error;
+    const auto parsed = cmd::parse("SetBusOutput", juce::JSON::parse(R"({"bus":0,"output":1})"), error);
+    require(parsed && std::holds_alternative<cmd::SetBusOutput>(*parsed) && std::get<cmd::SetBusOutput>(*parsed).output == 1, "SetBusOutput parses from a script");
+    require(!cmd::parse("SetBusOutput", juce::JSON::parse(R"({"bus":0})"), error), "and needs its output");
+}
+
+static void busToBusPanel() {
+    ToneEngine engine;
+    alien::ProjectController c(engine);
+    c.pushDocumentToEngine();
+    alien::TrackMixerPanel panel(c, engine.tracks, engine.returns, engine.masterControls, engine.buses);
+    panel.setSize(1600, 720);
+    for (int i = 0; i < 3; ++i) { panel.addBusControl().triggerClick(); juce::MessageManager::getInstance()->runDispatchLoopUntil(20); }
+    panel.refreshSettings();
+    require(panel.busStripCount() == 3 && panel.busStrip(0) != nullptr, "three buses have three strips");
+    auto& box = panel.busStrip(0)->outputBox();
+    require(box.getNumItems() == 3 && box.getSelectedId() == 1, "a bus's output menu lists the master and the other buses");
+    require(panel.chooseBusOutput(0, 1) && c.document().buses[0].settings.output == 1, "choosing a bus routes to it");
+    panel.refreshSettings();
+    require(panel.busStrip(0)->outputBox().getSelectedId() == 3, "and the menu shows it");
+    require(!panel.busStrip(1)->outputBox().isItemEnabled(2) && panel.busStrip(1)->outputBox().isItemEnabled(4), "a bus that would loop back is greyed out");
+    require(!panel.chooseBusOutput(1, 0) && c.document().buses[1].settings.output == -1, "a refused choice changes nothing");
 }
 
 static void realTimeSafety() {
@@ -578,6 +769,13 @@ int main(int argc, char** argv) {
     silentTrackSkip();
     soloAcrossBuses();
     busDelayCompensation();
+    busRoutingLogic();
+    busToBusAudio();
+    busToBusDelayCompensation();
+    busToBusRealTimeSafety();
+    busToBusProject();
+    busToBusController();
+    busToBusPanel();
     realTimeSafety();
     projectFormat();
     controllerAndUndo();
