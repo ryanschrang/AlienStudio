@@ -1,0 +1,2 @@
+checklist-id: MIDI-01
+checklist: Session MIDI Learn exposes 14-bit CC pairs, three relative encoder formats, configurable range and inversion on track volume, pan, sends and rack macros. Absolute pickup also works on those controls and plug-in parameters. It engages as the hardware reaches the software position and re-arms after a software change or device reconnection. Project format 96 saves these options, and the default 7-bit laws still apply. Focused controller, Session and project tests cover the mappings.

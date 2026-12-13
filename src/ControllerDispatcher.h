@@ -6,6 +6,7 @@
 #include "ParameterAutomation.h"
 #include <array>
 #include <functional>
+#include <map>
 
 namespace alien {
 
@@ -32,10 +33,12 @@ public:
     std::function<std::optional<float>(const automation::ParameterTarget&)> getPluginParameter;
 
     void sync(const ProjectDocument& d, MidiControllerMappings& mappings) {
-        if (published && d.controllerMappings == *published) return;
+        if (published && d.identityScope == publishedScope && d.controllerMappings == *published) return;
         mappings.publish(d.controllerMappings);
         published = d.controllerMappings;
+        publishedScope = d.identityScope;
         highResolution = {};
+        pickup.clear();
     }
 
     // Returns how many moves reached a target.
@@ -49,6 +52,7 @@ public:
             if (event.code < 0 || event.code >= controller_map::codeCount) {
                 down.fill(false);
                 highResolution = {};
+                pickup.clear();
                 continue;
             }
             const auto& table = controller.document().controllerMappings;
@@ -73,16 +77,16 @@ public:
                 event.code = static_cast<std::int16_t>(mapping->code());
                 event.value = static_cast<std::int16_t>(*value);
             }
-            // Encoder deltas are incremental and must all be applied in input order.
-            if (controller_map::relative(mapping->options.mode)) {
-                fired += apply(*mapping, event.value, controller);
+            // Encoder deltas and pickup crossings need the full sequence of control positions.
+            if (controller_map::relative(mapping->options.mode) || mapping->options.pickup) {
+                fired += apply(*mapping, event, controller);
                 continue;
             }
             if (controller_map::continuous(mapping->target.kind)) {
                 std::size_t i = 0;
                 while (i < latestCount && latest[i].code != event.code) ++i;
                 if (i == latestCount) {
-                    if (latestCount == latest.size()) { fired += apply(*mapping, event.value, controller); continue; }
+                    if (latestCount == latest.size()) { fired += apply(*mapping, event, controller); continue; }
                     ++latestCount;
                 }
                 latest[i] = event;
@@ -90,7 +94,7 @@ public:
             }
             auto& held = down[static_cast<std::size_t>(event.code)];
             const bool now = controller_map::pressed(event.value);
-            if (now && !held) fired += apply(*mapping, event.value, controller);
+            if (now && !held) fired += apply(*mapping, event, controller);
             if (!now && held && mapping->target.kind == controller_map::Kind::clip && releaseClip) {
                 const auto& d = controller.document();
                 const int row = d.trackSlot(TrackId{mapping->target.track}, TrackRole::session);
@@ -101,12 +105,35 @@ public:
         }
         for (std::size_t i = 0; i < latestCount; ++i)
             if (const auto* mapping = controller_map::mappingFor(controller.document().controllerMappings, latest[i].code))
-                fired += apply(*mapping, latest[i].value, controller);
+                fired += apply(*mapping, latest[i], controller);
         return fired;
     }
 
 private:
-    int apply(const controller_map::Mapping& mapping, int value, ProjectController& controller) {
+    template<class Set>
+    int applyContinuous(const controller_map::Mapping& mapping, const MidiControllerEvent& event,
+                        float current, Set&& set) {
+        const auto options = mapping.options;
+        const auto kind = mapping.target.kind;
+        const auto control = [=](int value) { return controller_map::continuousValue(kind, options, value, current); };
+        const float next = control(event.value);
+        if (controller_map::relative(options.mode) && next == current) return 0;
+        const auto input = std::pair{mapping.code(), event.source};
+        if (options.pickup) {
+            // Half of one hardware step lets a fader with discrete values reach an in-between software value.
+            const int low = std::max(0, event.value - 1);
+            const int maximum = options.mode == controller_map::ControlMode::absolute14 ? 16383 : 127;
+            const int high = std::min(maximum, event.value + 1);
+            const float tolerance = 0.5f * std::max(std::abs(next - control(low)), std::abs(control(high) - next)) + 1.0e-6f;
+            if (!pickup[input].accepts(event.sourceToken, next, current, tolerance)) return 0;
+        }
+        const auto applied = set(next);
+        if (!applied) return 0;
+        if (options.pickup) pickup[input].applied = *applied;
+        return 1;
+    }
+
+    int apply(const controller_map::Mapping& mapping, const MidiControllerEvent& event, ProjectController& controller) {
         using controller_map::Kind;
         const auto& d = controller.document();
         const auto& target = mapping.target;
@@ -126,15 +153,16 @@ private:
             if (!setPluginParameter) return 0;
             const automation::ParameterTarget parameter{target.instance, target.parameterId};
             float current = 0.0f;
-            if (controller_map::relative(mapping.options.mode)) {
-                if (!getPluginParameter || controller_map::relativeDelta(mapping.options.mode, value) == 0) return 0;
-                const auto read = getPluginParameter(parameter);
+            const bool pickupEnabled = mapping.options.pickup;
+            if (pickupEnabled || controller_map::relative(mapping.options.mode)) {
+                const auto read = getPluginParameter ? getPluginParameter(parameter) : std::nullopt;
                 if (!read || !std::isfinite(*read)) return 0;
                 current = *read;
             }
-            const float next = controller_map::parameterValue(mapping.options, value, current);
-            if (controller_map::relative(mapping.options.mode) && next == current) return 0;
-            return setPluginParameter(parameter, next) ? 1 : 0;
+            return applyContinuous(mapping, event, current, [&](float next) -> std::optional<float> {
+                if (!setPluginParameter(parameter, next)) return {};
+                return pickupEnabled ? getPluginParameter(parameter).value_or(next) : next;
+            });
         }
         default: break;
         }
@@ -144,16 +172,30 @@ private:
         const auto key = "MIDI control " + juce::String(mapping.code());
         command::CommandEngine commands(controller);
         switch (target.kind) {
-        case Kind::trackVolume: return commands.execute(command::SetTrackVolume{track, controller_map::volumeGain(value)}, key).ok ? 1 : 0;
-        case Kind::trackPan: return commands.execute(command::SetTrackPan{track, controller_map::panValue(value)}, key).ok ? 1 : 0;
-        case Kind::send:
-            if (target.slot < 0 || target.slot >= maxReturns || !d.returns[static_cast<std::size_t>(target.slot)].used) return 0;
-            return commands.execute(command::SetTrackSend{track, target.slot, controller_map::sendLevel(value)}, key).ok ? 1 : 0;
+        case Kind::trackVolume:
+            return applyContinuous(mapping, event, settings.gain * 0.5f, [&](float next) -> std::optional<float> {
+                return commands.execute(command::SetTrackVolume{track, next * 2.0}, key).ok ? std::optional{next} : std::nullopt;
+            });
+        case Kind::trackPan:
+            return applyContinuous(mapping, event, (settings.pan + 1.0f) * 0.5f, [&](float next) -> std::optional<float> {
+                return commands.execute(command::SetTrackPan{track, next * 2.0 - 1.0}, key).ok ? std::optional{next} : std::nullopt;
+            });
+        case Kind::send: {
+            const int slot = target.slot;
+            if (slot < 0 || slot >= maxReturns || !d.returns[static_cast<std::size_t>(slot)].used) return 0;
+            return applyContinuous(mapping, event, settings.send[static_cast<std::size_t>(slot)], [&](float next) -> std::optional<float> {
+                return commands.execute(command::SetTrackSend{track, slot, next}, key).ok ? std::optional{next} : std::nullopt;
+            });
+        }
         case Kind::macro: {
-            if (target.slot < 0 || target.slot >= controller_map::macroCount) return 0;
-            if (!commands.execute(command::SetRackMacro{RackStage::track, track, target.slot, controller_map::macroValue(value)}, key).ok) return 0;
-            if (macrosChanged) macrosChanged();
-            return 1;
+            const int slot = target.slot;
+            if (slot < 0 || slot >= controller_map::macroCount) return 0;
+            const float current = d.tracks[static_cast<std::size_t>(track)].plugins.macros[static_cast<std::size_t>(slot)].value;
+            return applyContinuous(mapping, event, current, [&](float next) -> std::optional<float> {
+                if (!commands.execute(command::SetRackMacro{RackStage::track, track, slot, next}, key).ok) return {};
+                if (macrosChanged) macrosChanged();
+                return next;
+            });
         }
         case Kind::trackMute: return commands.execute(command::SetTrackMute{track, !settings.mute}).ok ? 1 : 0;
         case Kind::trackSolo: return commands.execute(command::SetTrackSolo{track, !settings.solo}).ok ? 1 : 0;
@@ -162,6 +204,8 @@ private:
     }
 
     std::optional<std::vector<controller_map::Mapping>> published;
+    std::uint32_t publishedScope{};
+    std::map<std::pair<int, std::uint8_t>, controller_map::PickupState> pickup;
     struct SourceCcState {
         std::array<controller_map::HighResolutionCc, 16 * controller_map::highResolutionOffset> pairs{};
         std::uint64_t token{};

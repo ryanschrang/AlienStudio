@@ -976,11 +976,65 @@ static void userExtensionChecks() {
     require(file.deleteFile(), "remove extension fixture");
 }
 
+static void advancedTrackMappingChecks() {
+    namespace cm = alien::controller_map;
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    cmd::CommandEngine commands(controller);
+    alien::ControllerDispatcher dispatcher;
+    alien::MidiControllerEventQueue queue;
+    const auto send = [&](int cc, int value, std::uint64_t token = 1) {
+        require(queue.push({static_cast<std::int16_t>(cc), static_cast<std::int16_t>(value), 0, token}), "queue a hardware control");
+        return dispatcher.drain(queue, controller);
+    };
+    const auto settings = [&] { return controller.document().tracks[0].settings; };
+    const auto setMap = [&](cm::Kind kind, int slot, int cc, cm::ControlOptions options) {
+        const cmd::MapController mapping{kind, 0, slot, 0, cc, 0, {}, cm::Source::cc, options};
+        require(commands.execute(mapping).ok, "map a continuous track target with advanced options");
+        dispatcher.sync(controller.document(), engine->controllerMappings);
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(mapping), juce::JSON::parse(juce::JSON::toString(cmd::arguments(mapping))), error);
+        require(parsed && std::get<cmd::MapController>(*parsed).options == options, "advanced track options round-trip in a script");
+    };
+    setMap(cm::Kind::trackVolume, -1, 7, {cm::ControlMode::absolute14, 0.2, 0.8, true});
+    require(engine->controllerMappings.isMapped(0, 7) && engine->controllerMappings.isMapped(0, 39),
+        "both fader bytes are published to the audio thread");
+    require(send(7, 64) == 0 && send(39, 0) == 1, "14-bit track volume waits for both bytes");
+    const float beforeLowByte = settings().gain;
+    require(send(39, 1) == 1 && settings().gain < beforeLowByte && beforeLowByte - settings().gain < 0.001f,
+        "track volume uses the low byte and the inverted range");
+    require(send(39, 127, 2) == 0 && send(7, 127, 2) == 1 && std::abs(settings().gain - 0.4f) < 1.0e-6f,
+        "a reconnected device starts a new pair and reaches the configured endpoint");
+
+    setMap(cm::Kind::trackPan, -1, 8, {cm::ControlMode::relativeTwosComplement, 0.25, 0.75});
+    require(queue.push({8, 12}) && queue.push({8, 12}) && dispatcher.drain(queue, controller) == 2
+        && settings().pan > 0.18f && settings().pan < 0.20f, "both relative pan deltas apply in input order");
+    setMap(cm::Kind::send, 0, 9, {cm::ControlMode::absolute7, 0.2, 0.8});
+    require(send(9, 0) == 1 && std::abs(settings().send[0] - 0.2f) < 1.0e-6f, "send CC respects the lower configured endpoint");
+    setMap(cm::Kind::macro, 0, 10, {cm::ControlMode::absolute7, 0.25, 0.75, true});
+    require(send(10, 0) == 1 && controller.document().tracks[0].plugins.macros[0].value == 0.75f,
+        "macro CC respects the inverted configured endpoint");
+
+    setMap(cm::Kind::trackVolume, -1, 7, {cm::ControlMode::absolute7, 0.0, 1.0, false, true});
+    require(commands.execute(cmd::SetTrackVolume{0, 1.0}).ok, "set software fader to unity");
+    require(send(7, 10) == 0 && send(7, 95) == 0 && settings().gain == 1.0f, "pickup suppresses initial hardware jumps");
+    require(queue.push({7, 101, 0, 1}) && queue.push({7, 120, 0, 1}) && dispatcher.drain(queue, controller) == 2
+        && std::abs(settings().gain - 1.44f) < 1.0e-6f, "a crossing in one queue drain latches and follows without dropping a move");
+    require(commands.execute(cmd::SetTrackVolume{0, 0.25}).ok && send(7, 110) == 0,
+        "a software change re-arms pickup");
+    require(send(7, 49) == 1 && std::abs(settings().gain - 0.2401f) < 1.0e-6f, "pickup re-acquires across the edited value");
+    require(send(7, 100, 3) == 0 && std::abs(settings().gain - 0.2401f) < 1.0e-6f,
+        "a new MIDI connection cannot inherit a pickup latch");
+    require(!commands.execute(cmd::MapController{cm::Kind::trackPan, 0, -1, 0, 11, 0, {}, cm::Source::cc,
+        {cm::ControlMode::relativeBinaryOffset, 0, 1, false, true}}).ok, "pickup is rejected for relative encoders");
+}
+
 int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
     userScriptChecks();
     userExtensionChecks();
+    advancedTrackMappingChecks();
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
     masterVolumeCommandChecks();

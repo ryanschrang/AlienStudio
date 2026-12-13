@@ -1030,7 +1030,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             }
             const auto parameterId = object != nullptr && object->hasProperty("parameterId") ? text("parameterId").toStdString() : std::string{};
             const auto options = object == nullptr ? std::optional(controller_map::ControlOptions{}) : controller_map::readOptions(*object);
-            if (ok && !options) { error = commandName + " has invalid plugin MIDI control options."; ok = false; }
+            if (ok && !options) { error = commandName + " has invalid MIDI control options."; ok = false; }
             command = MapController{kind.value_or(controller_map::Kind::scene), track, slot, channel, control, instance,
                                     parameterId, controllerSource(), options.value_or(controller_map::ControlOptions{})};
             break;

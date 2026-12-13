@@ -332,6 +332,17 @@ static void controllerMappingFormatTests() {
         require(!alien::parseSessionProject(juce::JSON::toString(root), back, error),
                 "reversed endpoints are rejected on load");
     }
+    {
+        auto advanced = source;
+        advanced.controllerMappings[0].options = {cm::ControlMode::absolute14, 0.1, 0.9, true, true};
+        const auto json = alien::serializeSessionProject(advanced);
+        require(alien::parseSessionProject(json, loaded, error) && loaded.controllerMappings == advanced.controllerMappings,
+                "format 96 round-trips advanced track controls and pickup");
+        auto old = juce::JSON::parse(json);
+        old.getDynamicObject()->setProperty("version", 95);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error) && error.contains("format 96"),
+                "the previous format cannot claim to contain the new control settings");
+    }
     auto invalid = source; invalid.controllerMappings.push_back({0, 8, {cm::Kind::play, 7, -1}});
     require(!invalid.valid() && alien::serializeSessionProject(invalid).isEmpty(), "an invalid table is never written");
 }

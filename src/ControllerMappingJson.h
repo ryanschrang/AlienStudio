@@ -11,6 +11,7 @@ inline void writeOptions(juce::DynamicObject& mapping, const ControlOptions& opt
     object->setProperty("min", options.minimum);
     object->setProperty("max", options.maximum);
     object->setProperty("invert", options.inverted);
+    if (options.pickup) object->setProperty("pickup", true);
     mapping.setProperty("options", juce::var(object));
 }
 
@@ -33,11 +34,14 @@ inline std::optional<ControlOptions> readOptions(const juce::DynamicObject& mapp
         return std::isfinite(number);
     };
     if (!readNumber("min", options.minimum) || !readNumber("max", options.maximum)) return std::nullopt;
-    if (object->hasProperty("invert")) {
-        const auto& value = object->getProperty("invert");
-        if (!value.isBool()) return std::nullopt;
-        options.inverted = static_cast<bool>(value);
-    }
+    const auto readFlag = [object](const char* key, bool& flag) {
+        if (!object->hasProperty(key)) return true;
+        const auto& value = object->getProperty(key);
+        if (!value.isBool()) return false;
+        flag = static_cast<bool>(value);
+        return true;
+    };
+    if (!readFlag("invert", options.inverted) || !readFlag("pickup", options.pickup)) return std::nullopt;
     return options;
 }
 
