@@ -605,6 +605,16 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("instrument", track.instrument);
         object->setProperty("gain", track.gain);
         object->setProperty("pan", track.pan);
+        if (track.stereoWidth != 1.0f) object->setProperty("stereoWidth", track.stereoWidth);
+        if (track.invertPolarity) object->setProperty("invertPolarity", true);
+        if (track.splitPan != SplitPanSettings{}) {
+            const juce::var split(new juce::DynamicObject());
+            auto* splitObject = split.getDynamicObject();
+            splitObject->setProperty("left", track.splitPan.left);
+            splitObject->setProperty("right", track.splitPan.right);
+            splitObject->setProperty("enabled", track.splitPan.enabled);
+            object->setProperty("splitPan", split);
+        }
         object->setProperty("mute", track.mute);
         object->setProperty("solo", track.solo);
         object->setProperty("freezeScene",track.freezeScene);
@@ -696,7 +706,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     o->setProperty("filter", s.filter); o->setProperty("cutoff", static_cast<double>(s.cutoff)); o->setProperty("choke", s.choke);
                     if (s.layered()) { o->setProperty("layerOf", s.layerOf); o->setProperty("velMin", s.velMin); o->setProperty("velMax", s.velMax); }   // format 84
                     if (s.gate) o->setProperty("gate", true);   // format 90
-                    if (s.output != 0) o->setProperty("output", s.output);   // format 96
+                    if (s.output != 0) o->setProperty("output", s.output);   // format 97
                     if (s.sends()) { juce::Array<juce::var> sends; for (const float level : s.send) sends.add(static_cast<double>(level)); o->setProperty("send", juce::var(sends)); }
                     pads.add(pad);
                 }
@@ -1565,6 +1575,31 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             auto& track = parsed.trackSettings[static_cast<std::size_t>(i)];
             track = {static_cast<int>(p), static_cast<float>(g), static_cast<float>(pan),
                 static_cast<bool>(mute), static_cast<bool>(solo)};
+            if (object->hasProperty("stereoWidth")) {
+                const auto value = object->getProperty("stereoWidth");
+                const auto width = static_cast<double>(value);
+                if ((!value.isDouble() && !value.isInt()) || !std::isfinite(width) || width < 0.0 || width > 2.0) {
+                    error = "Invalid track stereo width.";
+                    return false;
+                }
+                track.stereoWidth = static_cast<float>(width);
+            }
+            if (object->hasProperty("splitPan")) {
+                const auto split = object->getProperty("splitPan");
+                const auto left = split.getProperty("left", {}), right = split.getProperty("right", {});
+                const auto enabled = split.getProperty("enabled", {});
+                if ((!left.isDouble() && !left.isInt()) || (!right.isDouble() && !right.isInt()) || !enabled.isBool()
+                    || !SplitPanSettings::validPan(static_cast<double>(left)) || !SplitPanSettings::validPan(static_cast<double>(right))) {
+                    error = "Invalid track split stereo pan.";
+                    return false;
+                }
+                track.splitPan = {static_cast<float>(left), static_cast<float>(right), static_cast<bool>(enabled)};
+            }
+            if (object->hasProperty("invertPolarity")) {
+                const auto inverted = object->getProperty("invertPolarity");
+                if (!inverted.isBool()) { error = "Invalid track polarity."; return false; }
+                track.invertPolarity = static_cast<bool>(inverted);
+            }
             if (object->hasProperty("instrument")) {
                 const auto instrument = object->getProperty("instrument");
                 if (!instrument.isInt()) { error = "Invalid instrument type."; return false; }
@@ -1746,7 +1781,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     if (!o->getProperty("layerOf").isInt() || !o->getProperty("velMin").isInt() || !o->getProperty("velMax").isInt()) { error = "Invalid drum pad settings."; return false; }
                     s.layerOf = static_cast<int>(o->getProperty("layerOf")); s.velMin = static_cast<int>(o->getProperty("velMin")); s.velMax = static_cast<int>(o->getProperty("velMax"));
                 }
-                if (o->hasProperty("output")) {   // format 96
+                if (o->hasProperty("output")) {   // format 97
                     if (!o->getProperty("output").isInt()) { error = "Invalid drum pad settings."; return false; }
                     s.output = static_cast<int>(o->getProperty("output"));
                 }

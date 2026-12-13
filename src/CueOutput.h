@@ -11,6 +11,7 @@ inline constexpr int physicalOutputLimit = 64;
 
 struct CueOutputControls {
     std::atomic<std::uint64_t> activeChannels{};
+    std::atomic<std::uint64_t> pflTracks{}; // Mixer track slots currently cued for this project.
     std::atomic<int> target{cueOnMain}; // Zero-based physical channel at the start of a stereo pair.
 };
 

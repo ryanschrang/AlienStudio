@@ -1064,7 +1064,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             sound.releaseMs = number("releaseMs"); sound.filter = integer("filter"); sound.cutoff = number("cutoff"); sound.choke = integer("choke");
             sound.layerOf = integer("layerOf"); sound.velMin = integer("velMin"); sound.velMax = integer("velMax");
             if (ok && object->hasProperty("gate")) sound.gate = boolean("gate");   // format 90: optional, so older scripts still run
-            if (ok && object->hasProperty("output")) sound.output = integer("output");   // format 96: optional
+            if (ok && object->hasProperty("output")) sound.output = integer("output");   // format 97: optional
             if (ok && object->hasProperty("send")) {
                 const auto* levels = object->getProperty("send").getArray();
                 if (levels == nullptr || levels->size() != static_cast<int>(sound.send.size())) { error = commandName + " needs \"send\" to be a list of 8 numbers."; ok = false; }
