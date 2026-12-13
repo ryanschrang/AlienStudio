@@ -1481,7 +1481,13 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 error = "Plugin MIDI control options require format 75."; return false;
             }
             const auto options = controller_map::readOptions(*o);
-            if (!options) { error = "Invalid plugin MIDI control options."; return false; }
+            if (!options) { error = "Invalid MIDI control options."; return false; }
+            if (static_cast<int>(version) < 98
+                && (options->pickup || (m.target.kind != controller_map::Kind::pluginParameter
+                                        && *options != controller_map::ControlOptions{}))) {
+                error = "Pickup and advanced track MIDI control options require format 98.";
+                return false;
+            }
             m.options = *options;
             parsed.controllerMappings.push_back(std::move(m));
         }

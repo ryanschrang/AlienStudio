@@ -193,12 +193,13 @@ public:
                 const int target = controllerTarget.getSelectedId();
                 if (onControllerLearnArmed) onControllerLearnArmed();
                 setLearning(target);
-                if (target == pluginTargetId) {
-                    const auto command = targetCommand(target);
-                    if (command) armPluginControl(*command, selectedPluginOptions());
-                    else setLearning(-1);
-                } else if (target != nextPluginTargetId) {
-                    engine.controllerMappings.beginLearn();
+                if (target != nextPluginTargetId) {
+                    if (const auto command = targetCommand(target)) {
+                        if (controller_map::continuous(command->target)) armContinuousControl(*command, selectedControlOptions());
+                        else engine.controllerMappings.beginLearn();
+                    } else {
+                        setLearning(-1);
+                    }
                 }
             }
             updateControllerMappingLabel();
@@ -216,7 +217,7 @@ public:
         };
         addAndMakeVisible(controllerOptions);
         controllerOptions.setName("MIDI control options");
-        controllerOptions.setTooltip("Set the plug-in parameter range, inversion and MIDI encoder mode");
+        controllerOptions.setTooltip("Set the MIDI control mode, range, direction and pickup");
         controllerOptions.onClick = [this] { openControllerOptions(); };
         controllerOptions.setVisible(false);
         addAndMakeVisible(controllerMappingLabel);
@@ -835,8 +836,8 @@ public:
 
     // A plug-in editor gesture is delivered on the message thread before the hardware control is moved.
     void learnPluginParameter(const automation::ParameterTarget& parameter) {
-        if (learningTarget != nextPluginTargetId || learningPluginCommand || !parameter.valid()) return;
-        armPluginControl({controller_map::Kind::pluginParameter, -1, -1, 0, 0, parameter.instance, parameter.parameterId},
+        if (learningTarget != nextPluginTargetId || learningControlCommand || !parameter.valid()) return;
+        armContinuousControl({controller_map::Kind::pluginParameter, -1, -1, 0, 0, parameter.instance, parameter.parameterId},
                          newPluginOptions);
         updateControllerMappingLabel();
     }
@@ -846,18 +847,25 @@ public:
         refreshClips();
         if (isShowing()) trackStrip.repaint();
         refreshControllerTargets();
+        if (learningTarget >= 0 && learningScope != controller.document().identityScope) cancelControllerLearn();
         // Only while this view is learning: a learn armed from a plug-in window is that window's to take.
         const int learned = learningTarget >= 0 ? engine.controllerMappings.takeLearned() : -1;
         if (learned >= 0 && learningTarget >= 0) {   // P0 WS-3: the learned CC is bound by a command, one Undo step
             juce::String refusal;
             const bool newPlugin = learningTarget == nextPluginTargetId;
-            if (auto command = learningPluginCommand ? learningPluginCommand : targetCommand(learningTarget)) {
+            if (auto command = learningControlCommand ? learningControlCommand : targetCommand(learningTarget)) {
                 const bool note = learned >= controller_map::noteCodeBase;
                 const int control = note ? learned - controller_map::noteCodeBase : learned;
                 command->channel = control / 128; command->controller = control % 128;
                 command->source = note ? controller_map::Source::note : controller_map::Source::cc;
-                const auto result = command::CommandEngine(controller).execute(*command);
-                if (!result.ok) refusal = result.error;
+                if (learningControlTrack) {
+                    command->track = controller.document().trackSlot(learningControlTrack, TrackRole::session);
+                    if (command->track < 0) refusal = "The MIDI Learn track was removed.";
+                }
+                if (refusal.isEmpty()) {
+                    const auto result = command::CommandEngine(controller).execute(*command);
+                    if (!result.ok) refusal = result.error;
+                }
             }
             setLearning(-1);
             if (newPlugin && refusal.isEmpty() && touchedParameter() && controllerTarget.isItemEnabled(pluginTargetId))
@@ -1456,7 +1464,9 @@ private:
 
     void setLearning(int target) {
         learningTarget = target;
-        learningPluginCommand.reset();
+        learningScope = controller.document().identityScope;
+        learningControlCommand.reset();
+        learningControlTrack = {};
         learnController.setButtonText(target >= 0 ? "Cancel learn" : "Learn");
         learnRefusal = {};
         learnController.setToggleState(target >= 0, juce::dontSendNotification);
@@ -1567,41 +1577,66 @@ private:
         return controller_map::mappingFor(d.controllerMappings, target);
     }
 
-    void armPluginControl(command::MapController command, controller_map::ControlOptions options) {
+    void armContinuousControl(command::MapController command, controller_map::ControlOptions options) {
         command.options = options;
-        learningPluginCommand = std::move(command);
+        const bool ccOnly = command.target == controller_map::Kind::pluginParameter || options != controller_map::ControlOptions{};
+        if (controller_map::needsTrack(command.target))
+            learningControlTrack = controller.document().trackId(TrackRole::session, command.track);
+        learningControlCommand = std::move(command);
         using Learn = MidiControllerMappings::Learn;
-        engine.controllerMappings.beginLearn(options.mode == controller_map::ControlMode::absolute14 ? Learn::cc14 : Learn::cc);
+        engine.controllerMappings.beginLearn(options.mode == controller_map::ControlMode::absolute14
+            ? Learn::cc14 : ccOnly ? Learn::cc : Learn::any);
     }
 
-    controller_map::ControlOptions selectedPluginOptions() const {
+    controller_map::ControlOptions selectedControlOptions() const {
         if (const auto* mapping = selectedMapping()) return mapping->options;
-        return newPluginOptions;
+        return pluginControlSelected() ? newPluginOptions : newTrackOptions;
+    }
+
+    bool pluginControlSelected() const {
+        const int target = controllerTarget.getSelectedId();
+        return target == pluginTargetId || target == nextPluginTargetId;
     }
 
     void openControllerOptions() {
-        const auto options = selectedPluginOptions();
+        const auto options = selectedControlOptions();
         auto command = targetCommand(controllerTarget.getSelectedId());
-        if (const auto* mapping = selectedMapping(); mapping != nullptr && command) {
-            command->channel = mapping->channel;
-            command->controller = mapping->controller;
+        const auto* mapping = selectedMapping();
+        const auto original = mapping ? std::optional{*mapping} : std::nullopt;
+        if (original && command) {
+            command->channel = original->channel;
+            command->controller = original->controller;
         } else {
             command.reset();
         }
 
         const auto scope = controller.document().identityScope;
-        auto* window = new juce::AlertWindow("MIDI control options", "Set the plug-in parameter range in percent.", juce::MessageBoxIconType::NoIcon, this);
+        const bool plugin = pluginControlSelected();
+        auto* window = new juce::AlertWindow("MIDI control options", "Set the range as a percentage of the target's full range.",
+                                             juce::MessageBoxIconType::NoIcon, this);
         window->addComboBox("mode", {"Absolute (7-bit CC)", "Absolute (14-bit CC pair)", "Relative (two's complement)",
                                      "Relative (binary offset)", "Relative (sign magnitude)"}, "Control mode");
-        window->getComboBoxComponent("mode")->setSelectedId(static_cast<int>(options.mode) + 1);
+        auto* mode = window->getComboBoxComponent("mode");
+        mode->setSelectedId(static_cast<int>(options.mode) + 1);
         window->addTextEditor("minimum", juce::String(options.minimum * 100.0, 4), "Minimum (%)");
         window->addTextEditor("maximum", juce::String(options.maximum * 100.0, 4), "Maximum (%)");
         window->addComboBox("direction", {"Normal", "Inverted"}, "Direction");
         window->getComboBoxComponent("direction")->setSelectedId(options.inverted ? 2 : 1);
+        window->addComboBox("takeover", {"Jump", "Pickup"}, "Absolute takeover");
+        auto* takeover = window->getComboBoxComponent("takeover");
+        takeover->setTooltip("Pickup waits for the hardware control to reach the current value before taking over.");
+        takeover->setSelectedId(options.pickup ? 2 : 1);
+        const auto updateTakeover = [mode, takeover] {
+            const bool absolute = mode->getSelectedId() <= 2;
+            takeover->setEnabled(absolute);
+            if (!absolute) takeover->setSelectedId(1, juce::dontSendNotification);
+        };
+        mode->onChange = updateTakeover;
+        updateTakeover();
         window->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
         window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         window->enterModalState(true, juce::ModalCallbackFunction::create(
-            [safe = juce::Component::SafePointer<SessionView>(this), window, command, scope](int result) {
+            [safe = juce::Component::SafePointer<SessionView>(this), window, command, original, scope, plugin](int result) {
                 if (safe == nullptr || result != 1 || safe->controller.document().identityScope != scope) return;
                 const auto percent = [window](const char* field) -> std::optional<double> {
                     const auto text = window->getTextEditorContents(field).trim().toStdString();
@@ -1616,15 +1651,24 @@ private:
                 } else {
                     const controller_map::ControlOptions chosen{
                         static_cast<controller_map::ControlMode>(window->getComboBoxComponent("mode")->getSelectedId() - 1),
-                        *minimum, *maximum, window->getComboBoxComponent("direction")->getSelectedId() == 2};
+                        *minimum, *maximum, window->getComboBoxComponent("direction")->getSelectedId() == 2,
+                        window->getComboBoxComponent("takeover")->getSelectedId() == 2};
                     safe->learnRefusal = {};
                     if (command) {
+                        const auto& document = safe->controller.document();
+                        const auto* current = controller_map::mappingFor(document.controllerMappings, original->target);
                         auto changed = *command;
-                        changed.options = chosen;
-                        const auto edit = command::CommandEngine(safe->controller).execute(changed);
-                        if (!edit.ok) safe->learnRefusal = edit.error;
+                        if (controller_map::needsTrack(changed.target))
+                            changed.track = document.trackSlot(TrackId{original->target.track}, TrackRole::session);
+                        if (!current || *current != *original || (controller_map::needsTrack(changed.target) && changed.track < 0)) {
+                            safe->learnRefusal = "The MIDI mapping changed while Options was open.";
+                        } else {
+                            changed.options = chosen;
+                            const auto edit = command::CommandEngine(safe->controller).execute(changed);
+                            if (!edit.ok) safe->learnRefusal = edit.error;
+                        }
                     } else {
-                        safe->newPluginOptions = chosen;
+                        (plugin ? safe->newPluginOptions : safe->newTrackOptions) = chosen;
                     }
                 }
                 safe->updateControllerMappingLabel();
@@ -1635,18 +1679,19 @@ private:
         const auto* mapping = selectedMapping();
         clearController.setEnabled(learningTarget < 0 && mapping != nullptr);
         const int target = controllerTarget.getSelectedId();
-        const bool plugin = target == pluginTargetId || target == nextPluginTargetId;
-        if (controllerOptions.isVisible() != plugin) {
-            controllerOptions.setVisible(plugin);
+        const auto action = targetCommand(target);
+        const bool optionsAvailable = pluginControlSelected() || (action && controller_map::continuous(action->target));
+        if (controllerOptions.isVisible() != optionsAvailable) {
+            controllerOptions.setVisible(optionsAvailable);
             resized();
         }
         controllerOptions.setEnabled(learningTarget < 0);
-        if (learningTarget == nextPluginTargetId && !learningPluginCommand) {
+        if (learningTarget == nextPluginTargetId && !learningControlCommand) {
             controllerMappingLabel.setText("Touch a plug-in parameter", juce::dontSendNotification);
             return;
         }
-        if (learningPluginCommand) {
-            controllerMappingLabel.setText(learningPluginCommand->options.mode == controller_map::ControlMode::absolute14
+        if (learningControlCommand) {
+            controllerMappingLabel.setText(learningControlCommand->options.mode == controller_map::ControlMode::absolute14
                 ? "Move a 14-bit MIDI control" : "Move a MIDI control", juce::dontSendNotification);
             return;
         }
@@ -1663,6 +1708,7 @@ private:
         if (mapping->options.mode == controller_map::ControlMode::absolute14)
             control << "+" << (mapping->controller + controller_map::highResolutionOffset);
         if (controller_map::relative(mapping->options.mode)) control << " (rel)";
+        if (mapping->options.pickup) control << " (pickup)";
         controllerMappingLabel.setText(control + "  |  Ch " + juce::String(mapping->channel + 1), juce::dontSendNotification);
     }
 
@@ -1674,8 +1720,10 @@ private:
     ui::GlyphButton addTrackButton, addSceneButton, learnController;
     juce::TextButton captureSceneButton, captureLinkedSceneButton, recordToSongButton;
     juce::TextButton clearController, controllerOptions{"Options"};
-    controller_map::ControlOptions newPluginOptions;
-    std::optional<command::MapController> learningPluginCommand;
+    controller_map::ControlOptions newPluginOptions, newTrackOptions;
+    std::optional<command::MapController> learningControlCommand;
+    TrackId learningControlTrack;
+    std::uint32_t learningScope{};
     juce::TextButton rackClipsButton;
     SessionTrackStrip trackStrip{controller, engine};
     GridViewport viewport;

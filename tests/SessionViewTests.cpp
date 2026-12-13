@@ -1622,19 +1622,23 @@ static void controllerMappingChecks() {
     Rig rig;
     auto& v = rig.view;
     juce::ComboBox* target = nullptr; juce::Button* learn = nullptr; juce::Button* unmap = nullptr; juce::Label* shown = nullptr;
+    juce::Button* options = nullptr;
     for (auto* child : v.getChildren()) {
         if (child->getName() == "MIDI controller mapping action") target = dynamic_cast<juce::ComboBox*>(child);
         if (child->getName() == "Learn MIDI controller") learn = dynamic_cast<juce::Button*>(child);
         if (child->getName() == "Clear MIDI controller mapping") unmap = dynamic_cast<juce::Button*>(child);
         if (child->getName() == "MIDI controller assignment") shown = dynamic_cast<juce::Label*>(child);
+        if (child->getName() == "MIDI control options") options = dynamic_cast<juce::Button*>(child);
     }
     require(target != nullptr && learn != nullptr && unmap != nullptr && shown != nullptr, "the MIDI map controls are there");
     require(target->getItemText(4) == "Stop all" && target->getItemText(5) == "Play" && target->getItemText(6) == "Stop",
             "the chooser offers Stop all, Play and Stop after the scenes");
+    require(options && !options->isVisible(), "press-only targets hide continuous options");
     // Track 2's pan, from its submenu.
     target->setSelectedId(SessionView::trackTargetId(1, 1), juce::sendNotificationSync);
     require(target->getSelectedId() == SessionView::trackTargetId(1, 1) && shown->getText() == "Unmapped" && !unmap->isEnabled(),
             "a track's pan can be chosen, unmapped at first");
+    require(options->isVisible(), "track pan exposes advanced MIDI control options");
     clickButton(*learn);
     require(rig.engine.controllerMappings.isLearning() && shown->getText().startsWith("Move a MIDI control"), "Learn listens for the next CC or pad");
     require(!rig.engine.controllerMappings.processCC(2, 10, 64), "the CC that arrives is learned, not played");

@@ -78,7 +78,7 @@ juce::String controllerRefusal(const ProjectDocument& d, const MapController& c)
     if (target.kind != Kind::scene && controller_map::needsTrack(target.kind) && target.track == 0) return "The project cannot resolve that track's identity.";
     auto table = d.controllerMappings;
     const controller_map::Mapping mapping{c.channel, c.controller, target, c.source, c.options};
-    if (!controller_map::validOptions(mapping)) return "Use a range from 0 to 100% on a plugin CC. A 14-bit control needs a primary CC from 0 to 31.";
+    if (!controller_map::validOptions(mapping)) return "Set a range from 0 to 100% on a continuous CC target. Pickup needs an absolute mode, and 14-bit controls need a primary CC from 0 to 31.";
     for (const auto& existing : table) {
         if (existing.target != target && existing.code() != mapping.code() && controller_map::overlaps(existing, mapping))
             return "The paired CC is already assigned to another target.";

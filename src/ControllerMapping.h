@@ -83,6 +83,7 @@ struct ControlOptions {
     double minimum{};
     double maximum{1.0};
     bool inverted{};
+    bool pickup{};
     bool operator==(const ControlOptions&) const = default;
 };
 struct Mapping {
@@ -118,9 +119,9 @@ inline bool validOptions(const Mapping& mapping) noexcept {
     const auto& options = mapping.options;
     if (options == ControlOptions{}) return true;
     const auto mode = static_cast<int>(options.mode);
-    return mapping.target.kind == Kind::pluginParameter && mapping.source == Source::cc
+    return continuous(mapping.target.kind) && mapping.source == Source::cc
         && mode >= 0 && mode < controlModeCount && options.minimum >= 0.0 && options.maximum <= 1.0
-        && options.minimum <= options.maximum
+        && options.minimum <= options.maximum && (!options.pickup || !relative(options.mode))
         && (options.mode != ControlMode::absolute14 || mapping.controller < 32);
 }
 inline constexpr int highResolutionOffset = 32;
@@ -186,6 +187,33 @@ inline float parameterValue(const ControlOptions& options, int value, float curr
     const int position = std::clamp(value, 0, last);
     return static_cast<float>(options.minimum + (options.inverted ? last - position : position) * span / last);
 }
+// Downstream dispatcher values use the normalized range of each DAW control. Keep the original MIDI
+// volume and pan laws for unscaled 7-bit mappings, including when pickup alone is enabled.
+inline float continuousValue(Kind kind, const ControlOptions& options, int value, float current) noexcept {
+    if (options.mode == ControlMode::absolute7 && options.minimum == 0.0 && options.maximum == 1.0 && !options.inverted) {
+        if (kind == Kind::trackVolume) return static_cast<float>(volumeGain(value) * 0.5);
+        if (kind == Kind::trackPan) return static_cast<float>((panValue(value) + 1.0) * 0.5);
+    }
+    return parameterValue(options, value, current);
+}
+
+struct PickupState {
+    std::optional<float> physical, applied;
+    std::uint64_t token{};
+
+    bool accepts(std::uint64_t identity, float value, float current, float tolerance) noexcept {
+        if (token != identity) {
+            *this = {};
+            token = identity;
+        }
+        if (applied && std::abs(current - *applied) > 1.0e-6f) applied.reset();
+        const auto previous = physical;
+        physical = value;
+        return applied || std::abs(value - current) <= tolerance
+            || (previous && current >= std::min(*previous, value) && current <= std::max(*previous, value));
+    }
+};
+
 struct HighResolutionCc {
     std::optional<int> update(bool lowByte, int value) noexcept {
         (lowByte ? low : high) = value;
