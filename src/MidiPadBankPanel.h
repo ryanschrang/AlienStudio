@@ -12,26 +12,31 @@ public:
     using Mode = MidiPadBank::Mode;
     MidiPadBankPanel(MidiPadBank& bank, std::array<int, MidiPadBank::size>& colours)
         : input(bank), padColours(colours) {
-        for (auto* child : std::array<juce::Component*, 10>{&mode, &firstScene, &track, &browse, &learn,
-                &clear, &colour, &play, &status, &layout}) addAndMakeVisible(child);
+        for (auto* child : std::array<juce::Component*, 13>{&mode, &banks, &padCount, &selectedScene, &track, &browse, &learn,
+                &clear, &colour, &play, &status, &layout, &connect}) addAndMakeVisible(child);
         mode.setName("Pad Bank MIDI mode");
-        mode.addItem("MIDI off", 1);
+        mode.addItem("Mouse only (drums)", 1);
         mode.addItem("Drum samples", 2);
         mode.addItem("Session clips", 3);
+        mode.addItem("Synth / instrument", 4);
         mode.setSelectedId(static_cast<int>(input.getMode()) + 1, juce::dontSendNotification);
         mode.onChange = [this] {
             input.cancelLearn();
             status.setText({}, juce::dontSendNotification);
             if (onMode) onMode(static_cast<Mode>(mode.getSelectedId() - 1));
         };
-        firstScene.setName("First Session scene");
-        firstScene.setSliderStyle(juce::Slider::IncDecButtons);
-        firstScene.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 95, 26);
-        firstScene.setTextValueSuffix(" first");
-        firstScene.setRange(1, maxSessionScenes, 1);
-        firstScene.setValue(1, juce::dontSendNotification);
-        firstScene.onValueChange = [this] { if (onFirstScene) onFirstScene(sceneOffset()); };
-        firstScene.setTooltip("The first of eight consecutive Session scenes on the selected track.");
+        banks.setName("Session pad bank");
+        banks.setTooltip("Select a page of consecutive Session scenes.");
+        banks.onChange = [this] {
+            const int id = banks.getSelectedId();
+            if (id > 0) setFirstScene(id - 1);
+        };
+        padCount.setName("Pads per bank");
+        for (int count : {4, 8, 12, 16}) padCount.addItem(juce::String(count) + " pads", count);
+        padCount.setSelectedId(input.count(), juce::dontSendNotification);
+        padCount.onChange = [this] { setPadCount(padCount.getSelectedId()); };
+        selectedScene.setTooltip("Put the selected Session clip on Pad 1.");
+        selectedScene.onClick = [this] { if (onUseSelectedScene) onUseSelectedScene(); };
         colour.setName("Selected pad colour");
         constexpr std::array names{"Mint", "Violet", "Amber", "Pink", "Blue", "Lime", "Orange", "Cyan"};
         for (int i = 0; i < static_cast<int>(names.size()); ++i) colour.addItem(names[i], i + 1);
@@ -44,14 +49,21 @@ public:
         layout.addItem("Akai APC Mini MK2 (Session)", 1);
         layout.addItem("Akai MPD218 (channel 10, notes 36-43)", 2);
         layout.addItem("Novation Launchpad (Programmer)", 3);
+        layout.addItem("Akai MPK mini (Ch 10, 36-51)", 4);
         layout.setTooltip("Replaces MIDI assignments. Use MIDI Learn for other channels or pad layouts.");
         layout.onChange = [this] {
             const int id = layout.getSelectedId();
             if (id <= 0) return;
-            input.applyLayout(static_cast<MidiPadBank::Layout>(id - 1));
+            const auto preset = static_cast<MidiPadBank::Layout>(id - 1);
+            input.applyLayout(preset);
+            if (preset == MidiPadBank::Layout::mpkMini) setPadCount(16);
+            else if (onSave) onSave();
             layout.setSelectedId(0, juce::dontSendNotification);
             status.setText("Controller layout loaded.", juce::dontSendNotification);
-            if (onSave) onSave();
+        };
+        connect.setTooltip("Enable the MPK mini performance MIDI port.");
+        connect.onClick = [this] {
+            if (onConnectMpk) status.setText(onConnectMpk(), juce::dontSendNotification);
         };
         browse.onClick = [this] { if (onBrowse) onBrowse(selected); };
         learn.onClick = [this] {
@@ -60,7 +72,7 @@ public:
         };
         clear.onClick = [this] {
             input.cancelLearn();
-            input.setBinding(selected, -1);
+            input.setBinding(selected, MidiPadBank::unmapped);
             status.setText({}, juce::dontSendNotification);
             if (onSave) onSave();
         };
@@ -78,14 +90,20 @@ public:
             };
         }
         updateSelection();
-        setSize(624, 282);
+        setSize(690, 376);
     }
 
     std::function<void(Mode)> onMode;
     std::function<void(int)> onFirstScene, onBrowse, onPlay;
-    std::function<void()> onSave;
+    std::function<void()> onSave, onUseSelectedScene;
+    std::function<juce::String()> onConnectMpk;
 
-    int sceneOffset() const { return static_cast<int>(firstScene.getValue()) - 1; }
+    void setMode(Mode value) { mode.setSelectedId(static_cast<int>(value) + 1, juce::dontSendNotification); }
+    void setFirstScene(int offset) {
+        if (firstScene == offset) return;
+        firstScene = offset;
+        if (onFirstScene) onFirstScene(offset);
+    }
     void visibilityChanged() override { if (!isVisible()) input.cancelLearn(); }
     void learned() { status.setText("MIDI pad learned.", juce::dontSendNotification); }
 
@@ -94,9 +112,11 @@ public:
         const auto now = juce::Time::getMillisecondCounter();
         const auto current = input.getMode();
         track.setText(trackName, juce::dontSendNotification);
-        firstScene.setVisible(current == Mode::clips);
-        firstScene.setRange(1, std::max(1, scenes), 1);
-        browse.setEnabled(canBrowse);
+        const bool clips = current == Mode::clips;
+        banks.setVisible(clips);
+        selectedScene.setVisible(clips);
+        if (clips) refreshBanks(scenes);
+        browse.setEnabled(canBrowse && current != Mode::synth);
         browse.setTooltip(current == Mode::clips ? "Load an audio file into this pad's empty Session slot."
                                                   : "Load an audio file into this drum pad.");
         play.setButtonText(current == Mode::clips ? "Launch" : "Play");
@@ -104,9 +124,10 @@ public:
             if ((hits & (1u << i)) != 0) flashUntil[i] = now + 160;
             const bool flash = flashUntil[i] != 0 && static_cast<std::int32_t>(flashUntil[i] - now) > 0;
             auto& pad = pads[i];
+            pad.setVisible(i < static_cast<std::size_t>(input.count()));
             const int key = input.binding(static_cast<int>(i));
-            const auto binding = key < 0 ? juce::String("Unmapped")
-                : "Ch " + juce::String(key / 128 + 1) + " / " + juce::String(key % 128);
+            const auto binding = key == MidiPadBank::unassigned ? juce::String("Auto MPK / MIDI Learn")
+                : key == MidiPadBank::unmapped ? juce::String("Unmapped") : "Ch " + juce::String(key / 128 + 1) + " / " + juce::String(key % 128);
             const auto paint = ui::trackColour(padColours[i]);
             const auto face = flash ? paint.brighter(0.18f) : paint.darker(i == static_cast<std::size_t>(selected) ? 0.10f : 0.45f);
             if (pad.findColour(juce::TextButton::buttonColourId) != face)
@@ -125,11 +146,17 @@ public:
         auto header = area.removeFromTop(28);
         mode.setBounds(header.removeFromLeft(148));
         header.removeFromLeft(8);
-        firstScene.setBounds(header.removeFromRight(142));
+        padCount.setBounds(header.removeFromRight(88));
+        header.removeFromRight(8);
+        banks.setBounds(header.removeFromRight(150));
+        header.removeFromRight(6);
+        selectedScene.setBounds(header.removeFromRight(116));
         track.setBounds(header);
         area.removeFromTop(8);
-        for (int row = 0; row < 2; ++row) {
-            auto cells = area.removeFromTop(65);
+        const int rows = input.count() / 4;
+        const int height = 242 / rows;
+        for (int row = 0; row < rows; ++row) {
+            auto cells = area.removeFromTop(height);
             const int width = cells.getWidth() / 4;
             for (int col = 0; col < 4; ++col)
                 pads[static_cast<std::size_t>(row * 4 + col)].setBounds(cells.removeFromLeft(width).reduced(3));
@@ -143,18 +170,44 @@ public:
         colour.setBounds(tools.removeFromLeft(118));
         auto footer = area.removeFromTop(38).reduced(0, 4);
         layout.setBounds(footer.removeFromRight(212));
+        footer.removeFromRight(6);
+        connect.setBounds(footer.removeFromRight(101));
         status.setBounds(footer);
     }
 
 private:
+    void refreshBanks(int scenes) {
+        const int count = input.count();
+        setFirstScene(juce::jlimit(0, std::max(0, scenes - 1), firstScene));
+        if (scenes != displayedScenes || count != displayedCount || firstScene != displayedScene) {
+            displayedScenes = scenes;
+            displayedCount = count;
+            displayedScene = firstScene;
+            banks.clear(juce::dontSendNotification);
+            for (int bank = 0; bank <= (scenes - 1) / count; ++bank) {
+                const int offset = MidiPadBank::sceneBankStart(bank, count);
+                banks.addItem("Bank " + juce::String(bank + 1) + " (scene " + juce::String(offset + 1) + ")", offset + 1);
+            }
+            if (firstScene % count != 0)
+                banks.addItem("From scene " + juce::String(firstScene + 1), firstScene + 1);
+            banks.setSelectedId(firstScene + 1, juce::dontSendNotification);
+        }
+    }
+    void setPadCount(int count) {
+        input.setCount(count);
+        padCount.setSelectedId(input.count(), juce::dontSendNotification);
+        selected = std::min(selected, input.count() - 1);
+        if (onSave) onSave();
+        resized();
+    }
     void updateSelection() { colour.setSelectedId(padColours[selected] + 1, juce::dontSendNotification); }
     MidiPadBank& input;
     std::array<int, MidiPadBank::size>& padColours;
     std::array<juce::TextButton, MidiPadBank::size> pads;
     std::array<std::uint32_t, MidiPadBank::size> flashUntil{};
-    int selected{};
-    juce::ComboBox mode, colour, layout;
-    juce::Slider firstScene;
+    int selected{}, firstScene{}, displayedScenes{-1}, displayedCount{-1}, displayedScene{-1};
+    juce::ComboBox mode, colour, layout, banks, padCount;
+    juce::TextButton selectedScene{"Use selected clip"}, connect{"Connect MPK"};
     juce::Label track, status;
     juce::TextButton browse{"Browse..."}, play{"Play"}, learn{"MIDI Learn"}, clear{"Unmap"};
 };

@@ -1,5 +1,6 @@
 #pragma once
 #include "MidiInputPanel.h"
+#include "MidiPadBankPanel.h"
 
 static void checkMidiInputPanel() {
     struct Backend final : alien::MidiInputBackend {
@@ -8,8 +9,10 @@ static void checkMidiInputPanel() {
         };
         std::vector<alien::MidiInputDevice> devices{{"a", "USB Keys"}, {"b", "USB Keys"}};
         bool fail{};
+        std::string lastOpened;
         std::vector<alien::MidiInputDevice> available() override { return devices; }
-        std::unique_ptr<alien::MidiInputConnection> open(const std::string&, alien::MidiInputPipe&, alien::MidiInputPipe::Token) override {
+        std::unique_ptr<alien::MidiInputConnection> open(const std::string& id, alien::MidiInputPipe&, alien::MidiInputPipe::Token) override {
+            lastOpened = id;
             if (fail) return {};
             return std::make_unique<Connection>();
         }
@@ -56,8 +59,63 @@ static void checkMidiInputPanel() {
     require(status->getText().containsIgnoreCase("failed"), "open error is visible with retry guidance");
     backend.fail = false; retry->triggerClick(); pump();
     require(status->getText().containsIgnoreCase("connected"), "Refresh retries a failed open");
+    backend.devices.push_back({"daw", "MIDIIN2 (MPK mini IV)"});
+    backend.devices.push_back({"performance", "MPK mini IV"});
+    require(panel.connectMpkPads().contains("connected") && backend.lastOpened == "performance",
+            "Connect MPK chooses the Windows performance endpoint");
     for (auto* c : panel.getChildren()) if (c->isVisible())
         require(panel.getLocalBounds().contains(c->getBounds()), "MIDI controls fit the smallest app width");
     host.removeFromDesktop();
     std::cout << "PASS: MIDI selector, simulated sustain, activity, hot-plug, errors/retry and accessible layout\n";
+}
+
+static void checkMidiPadBankPanel() {
+    using Bank = alien::MidiPadBank;
+    Bank bank;
+    std::array<int, Bank::size> colours{};
+    alien::MidiPadBankPanel padBank(bank, colours);
+    auto find = [&](const juce::String& name) -> juce::Component* {
+        for (auto* control : padBank.getChildren()) if (control->getName() == name) return control;
+        require(false, "pad bank control is accessible");
+        return nullptr;
+    };
+    auto* mode = dynamic_cast<juce::ComboBox*>(find("Pad Bank MIDI mode"));
+    auto* count = dynamic_cast<juce::ComboBox*>(find("Pads per bank"));
+    auto* banks = dynamic_cast<juce::ComboBox*>(find("Session pad bank"));
+    auto* first = dynamic_cast<juce::TextButton*>(find("Pad 1"));
+    auto* last = dynamic_cast<juce::TextButton*>(find("Pad 16"));
+    require(mode && count && banks && first && last, "pad bank controls exist");
+    padBank.onMode = [&](Bank::Mode selected) { bank.setMode(selected); };
+    int launches = 0, drums = 0, synths = 0, padIndex = -1, sceneOffset = -1;
+    padBank.onPlay = [&](int index) {
+        padIndex = index;
+        if (bank.getMode() == Bank::Mode::clips) ++launches;
+        if (bank.getMode() == Bank::Mode::drums) ++drums;
+        if (bank.getMode() == Bank::Mode::synth) ++synths;
+    };
+    padBank.onFirstScene = [&](int offset) { sceneOffset = offset; };
+    padBank.onUseSelectedScene = [&] { padBank.setFirstScene(12); };
+    std::array<juce::String, Bank::size> labels{};
+    auto refresh = [&] { padBank.update("Track 1", labels, 32, true, 0); };
+    refresh();
+    require(!last->isVisible(), "8 pads initially hide Bank B");
+    count->setSelectedId(16, juce::sendNotificationSync);
+    refresh();
+    require(last->isVisible() && padBank.getLocalBounds().contains(last->getBounds()), "16 pads display both MPK banks");
+    mode->setSelectedId(3, juce::sendNotificationSync);
+    refresh();
+    banks->setSelectedId(17, juce::sendNotificationSync);
+    require(sceneOffset == 16, "page two maps from scene 17");
+    for (auto* control : padBank.getChildren()) {
+        auto* button = dynamic_cast<juce::TextButton*>(control);
+        if (button && button->getButtonText() == "Use selected clip") button->onClick();
+    }
+    require(sceneOffset == 12, "the selected clip is moved to the first virtual pad");
+    first->onClick();
+    mode->setSelectedId(2, juce::sendNotificationSync);
+    last->onClick();
+    require(padIndex == 15, "clicking the last visible pad plays pad 16");
+    mode->setSelectedId(4, juce::sendNotificationSync);
+    first->onClick();
+    require(launches == 1 && drums == 1 && synths == 1, "clicks dispatch clip, drum sample and instrument play actions");
 }

@@ -11,8 +11,8 @@ namespace alien {
 class JuceMidiInputBackend final : public MidiInputBackend {
     class Connection final : public MidiInputConnection, private juce::MidiInputCallback {
     public:
-        Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank)
-            : pipe(p), token(t), profile(configured), pads(bank) {}
+        Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank, bool mpk)
+            : pipe(p), profile(configured), pads(bank), token(t), mpkPerformancePort(mpk) {}
         bool open(const std::string& id) { input = juce::MidiInput::openDevice(juce::String(id), this); return input != nullptr; }
         ~Connection() override { stop(); }
         void start() override { if (input && !started) { started = true; input->start(); } }
@@ -35,7 +35,7 @@ class JuceMidiInputBackend final : public MidiInputBackend {
             if (type == 0x80 || type == 0x90) {
                 const bool on = type == 0x90 && bytes[2] != 0;
                 const int channel = bytes[0] & 0x0f;
-                const auto route = heldPads.route(pads, channel, bytes[1], on);
+                const auto route = heldPads.route(pads, channel, bytes[1], on, bytes[2], mpkPerformancePort);
                 if (route.releasePrevious >= 0)
                     pipe.push(token, 0x80 | channel, drumBaseNote + route.releasePrevious, 0);
                 else if (route.releasePrevious == MidiPadBank::forward)
@@ -51,6 +51,7 @@ class JuceMidiInputBackend final : public MidiInputBackend {
         MidiPadBank& pads;
         MidiPadBank::HeldNotes heldPads;
         MidiInputPipe::Token token;
+        const bool mpkPerformancePort;
         std::unique_ptr<juce::MidiInput> input;
         bool started{};
     };
@@ -66,7 +67,7 @@ public:
         std::string name=id;
         for(const auto& device:available()) if(device.identifier==id) {name=device.name;break;}
         profile.select(profile.requested(),name);
-        auto connection = std::make_unique<Connection>(pipe,token,profile,pads);
+        auto connection = std::make_unique<Connection>(pipe, token, profile, pads, isMpkPerformancePort(name));
         if (!connection->open(id)) return {};
         return connection;
     }
@@ -163,6 +164,32 @@ public:
     }
     std::function<void()> onOpenPadBank;
     MidiPadBank& pads() noexcept { return padBank; }
+    juce::String connectMpkPads() {
+        manager.refresh();
+        const auto& devices = manager.getDevices();
+        const MidiInputDevice* performance = nullptr;
+        for (const auto& device : devices) {
+            if (!isMpkPerformancePort(device.name)) continue;
+            if (performance != nullptr) return "Choose your MPK MIDI port in MIDI settings.";
+            performance = &device;
+        }
+        if (performance == nullptr) return "No MPK performance port found. Check USB and refresh MIDI settings.";
+        const auto id = performance->identifier;
+        if (!manager.isEnabled(id)) {
+            const auto& enabled = manager.enabledIdentifiers();
+            if (std::none_of(enabled.begin(), enabled.end(), [](const auto& port) { return !port.empty(); })) {
+                resetTestButtons();
+                manager.selectDevice(id);
+            } else if (!manager.enableDevice(id, true)) {
+                return "Free an input slot in MIDI settings to connect the MPK.";
+            }
+        }
+        clearActivity();
+        rebuild();
+        updateStatus();
+        return manager.isConnected(id) ? "MPK connected. Hit a pad in Note mode."
+                                       : "Could not open the MPK port. Close other MIDI apps and press Refresh.";
+    }
     void resetTestButtons() {
         if (testDown) manager.sendTest(0x80, 60, 0);
         if (sustain.getToggleState()) manager.sendTest(0xb0, 64, 0);
