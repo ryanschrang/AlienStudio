@@ -537,6 +537,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             if (synchronizedScenePending)
                 synchronizedSceneTracksQueued |= std::uint64_t{1} << track;
         }
+        rolls[track].barSteps = sessionBarSteps.load(std::memory_order_relaxed);
         if (modeNow == 2)
             rolls[track].setTiming(sampleRate, clockTempo(2));   // the timeline starts and stops each clip itself
         else

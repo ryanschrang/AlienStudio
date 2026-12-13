@@ -118,9 +118,15 @@ inline int targetAmong(FollowAction action, int scene, const std::vector<int>& f
 // `startBeat`. The window opens only once the boundary before it has passed: at exactly that beat the engine has
 // not played the boundary yet, and a launch asked for then would start a window early. Asking late (the window
 // was missed) still launches, at the next boundary.
-inline bool due(double startBeat, double nowBeat, int bars, int quantizationSteps) noexcept {
-    const double window = quantizationSteps > 0 ? quantizationSteps / 4.0 : beatsPerBar;
-    return nowBeat - startBeat > bars * beatsPerBar - window + 1e-6;
+// How long one launch quantum is, in beats: sub-bar steps are sixteenths, a whole number of bars (16, 32...) counts the bars
+// of the current time signature.
+inline double quantumBeats(int quantizationSteps, double barBeats = beatsPerBar) noexcept {
+    if (quantizationSteps <= 0) return barBeats;
+    return quantizationSteps >= 16 && quantizationSteps % 16 == 0 ? quantizationSteps / 16 * barBeats : quantizationSteps / 4.0;
+}
+inline bool due(double startBeat, double nowBeat, int bars, int quantizationSteps, double barBeats = beatsPerBar) noexcept {
+    const double window = quantumBeats(quantizationSteps, barBeats);
+    return nowBeat - startBeat > bars * barBeats - window + 1e-6;
 }
 } // namespace follow
 

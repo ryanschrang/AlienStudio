@@ -65,5 +65,6 @@ ALIEN_COMMAND_CONVERSION(SetBusOutput)
 ALIEN_COMMAND_CONVERSION(SetVca)
 ALIEN_COMMAND_CONVERSION(SetMemberVca)
 ALIEN_COMMAND_CONVERSION(SetClipLaunch)
-static_assert(std::variant_size_v<CommandVariant> == 217, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(SetSceneTrigger)
+static_assert(std::variant_size_v<CommandVariant> == 218, "list a new command type above");
 } // namespace alien::command

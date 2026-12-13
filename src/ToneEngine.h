@@ -321,6 +321,7 @@ public:
     // Session beat it starts on; sessionBeat is the Session transport's beat at the end of the last block, or -1
     // when the Session is not playing.
     std::atomic<std::uint64_t> sceneStarts{0};
+    std::atomic<int> sessionBarSteps{16};   // 7.4: sixteenths in a Session bar; a scene's time signature sets it, the controller puts 16 back
     // INTEL-01 Play in key: live notes (MIDI input and the typing keyboard) are snapped to the project scale, or to the
     // Song chord at the playhead, before they are played or recorded. liveScaleMask is the project scale's pitch
     // classes, set by the message thread when the scale changes.

@@ -662,7 +662,7 @@ bool ProjectController::applySceneCommand(const scene_edit::Edit& edit) {
         if (scene_edit::apply(candidate, edit).isNotEmpty()) return false;
         if (sameContent(candidate, doc)) return true;
     }
-    const bool structural = edit.kind != scene_edit::Kind::rename && edit.kind != scene_edit::Kind::follow;
+    const bool structural = edit.kind != scene_edit::Kind::rename && edit.kind != scene_edit::Kind::follow && edit.kind != scene_edit::Kind::trigger;
     const bool renumbers = edit.kind == scene_edit::Kind::move || edit.kind == scene_edit::Kind::remove
         || (edit.kind == scene_edit::Kind::duplicate && edit.scene + 1 < doc.sceneCount());
     if (structural && beforeStructureEdit) beforeStructureEdit();
@@ -1192,7 +1192,7 @@ int ProjectController::runClipFollowActions() {
     if (beat < 0.0 || engine.patternMode.load() != sessionMode) { clipFollow.fill({}); return 0; }
     const auto playing = playingScenes();
     const int quantization = doc.launchQuantizationSteps;
-    const double quantum = quantization > 0 ? quantization / 4.0 : follow::beatsPerBar;
+    const double quantum = follow::quantumBeats(quantization, sessionBeatsPerBar);
     int asked = 0;
     for (std::size_t t = 0; t < playing.size() && t < clipFollow.size(); ++t) {
         auto& state = clipFollow[t];
@@ -1202,21 +1202,21 @@ int ProjectController::runClipFollowActions() {
         }
         if (state.scene < 0 || state.requested) continue;
         const auto f = doc.clipFollow(static_cast<int>(t), state.scene);
-        if (!f.follows() || !follow::due(state.start, beat, f.bars, quantization)) continue;
+        if (!f.follows() || !follow::due(state.start, beat, f.bars, quantization, sessionBeatsPerBar)) continue;
         std::vector<int> filled;
         for (int s = 0; s < doc.sceneCount(); ++s) if (doc.cellClip(static_cast<int>(t), s)) filled.push_back(s);
         // 7.4: one draw chooses between the two actions, a second one picks among the scenes for "any other".
         followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
         const auto chosen = follow::pick(f, followRandom);
         followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
-        if (chosen == FollowAction::none) { state.start += f.bars * follow::beatsPerBar; continue; }   // this time the clip plays on
+        if (chosen == FollowAction::none) { state.start += f.bars * sessionBeatsPerBar; continue; }   // this time the clip plays on
         if (chosen == FollowAction::again) {   // launched again on the boundary this follow point sits on
             launchCell(static_cast<int>(t), state.scene); ++asked;
-            state.start += f.bars * follow::beatsPerBar;
+            state.start += f.bars * sessionBeatsPerBar;
             continue;
         }
         const int target = follow::targetAmong(chosen, state.scene, filled, followRandom);
-        if (target == state.scene) { state.start += f.bars * follow::beatsPerBar; continue; }   // it is the only clip: it plays on
+        if (target == state.scene) { state.start += f.bars * sessionBeatsPerBar; continue; }   // it is the only clip: it plays on
         state.requested = true;
         if (target == follow::stopAll) { stopTrack(static_cast<int>(t)); ++asked; }
         else if (target >= 0) { launchCell(static_cast<int>(t), target); ++asked; }
@@ -1239,21 +1239,39 @@ int ProjectController::followedScene() const noexcept {
     return -1;
 }
 
+void ProjectController::applySceneTrigger(const SceneTrigger& trigger) {
+    if (trigger.hasTempo()) { engine.bpm.store(trigger.tempo); triggerApplied = true; }
+    if (trigger.hasMeter()) {
+        engine.sessionBarSteps.store(trigger.stepsPerBar(), std::memory_order_relaxed);
+        sessionBeatsPerBar = trigger.beatsPerBar(); triggerApplied = true;
+    }
+}
+
+// The project's own tempo and 4/4 come back once the Session stops.
+void ProjectController::restoreSessionTrigger() {
+    if (!triggerApplied) return;
+    triggerApplied = false;
+    engine.bpm.store(doc.bpm);
+    engine.sessionBarSteps.store(16, std::memory_order_relaxed);
+    sessionBeatsPerBar = 4.0;
+}
+
 int ProjectController::runFollowActions() {
     const double now = engine.sessionBeat.load(std::memory_order_relaxed);
-    if (now < 0.0 || engine.patternMode.load() != sessionMode) { followSceneId = 0; return follow::nothing; }   // a waiting launch is kept
+    if (now < 0.0 || engine.patternMode.load() != sessionMode) { followSceneId = 0; restoreSessionTrigger(); return follow::nothing; }   // a waiting launch is kept
     if (const auto starts = engine.sceneStarts.load(std::memory_order_acquire); starts != seenSceneStarts) {
         seenSceneStarts = starts;
         if (followPending) {
             followPending = false; followSceneId = followPendingId; followRequested = false;
             followStart = engine.sceneStartBeat.load(std::memory_order_relaxed);
+            if (const int started = followedScene(); started >= 0) applySceneTrigger(doc.scenes[static_cast<std::size_t>(started)].trigger);
         }
     }
     if (followPending || followRequested) return follow::nothing;   // a launch is already waiting for its boundary
     const int scene = followedScene();
     if (scene < 0) { followSceneId = 0; return follow::nothing; }   // the scene was deleted
     const auto& f = doc.scenes[static_cast<std::size_t>(scene)].follow;
-    if (f.action == FollowAction::none || !follow::due(followStart, now, f.bars, doc.launchQuantizationSteps)) return follow::nothing;
+    if (f.action == FollowAction::none || !follow::due(followStart, now, f.bars, doc.launchQuantizationSteps, sessionBeatsPerBar)) return follow::nothing;
     followRequested = true;
     followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
     const int target = follow::target(f.action, scene, doc.sceneCount(), followRandom);

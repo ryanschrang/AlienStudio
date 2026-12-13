@@ -675,6 +675,8 @@ static void rackQueueTests() {
             + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue
             // Each track's drum kit controls: 128 pads, each with its sample pointer, sound settings and sends (ROADMAP 6.2)
             + static_cast<std::size_t>(alien::maxSessionTracks) * sizeof(alien::DrumKitControls)
+            // ROADMAP 6.2 part 5: each pad's eight sends and its output are also held in the sampler's own copy of the pad's settings
+            + static_cast<std::size_t>(alien::maxSessionTracks) * static_cast<std::size_t>(alien::drumPadCount) * (alien::DrumPadSettings::sendCount * sizeof(float) + sizeof(int)) * 2
             // ROADMAP 7.2: the rings and views that let a track record the master, a track or a bus (two channels per tap)
             + static_cast<std::size_t>(alien::internalTapCount) * 2 * (3 * static_cast<std::size_t>(alien::PluginRuntime::blockSize)) * sizeof(float);
         require(made < engineLimit, "the engine no longer holds every rack channel's hit queue");
