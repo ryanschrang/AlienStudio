@@ -1,0 +1,2 @@
+checklist-id: MIDI-01
+checklist: The Control Surface picker offers Mackie HUI and FLkey 2 HUI on dedicated DAW ports. The first profiles cover eight-track banking, faders, pan, mute, solo, track selection, transport and supported lamp feedback. HUI keeps motor feedback separate from FLkey 2 non-motor faders. MidiControllerProfileTests covers the protocol and CommandEngineTests checks the profile picker. Physical HUI and FLkey 2 testing is pending. Push and first-generation FLkey integration remain open.

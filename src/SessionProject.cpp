@@ -57,6 +57,7 @@ void SessionProjectData::resize(int tracks, int scenes) {
     for (int t = 0; t < tracks; ++t) trackColours.push_back(t);
     sceneNames.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), juce::String{});
     sceneFollows.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), SceneFollow{});
+    sceneTriggers.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), SceneTrigger{});
 }
 
 std::vector<TrackBinding> SessionProjectData::trackOwners() const {
@@ -84,7 +85,9 @@ bool SessionProjectData::valid() const noexcept {
     if (tracks < 1 || tracks > maxSessionTracks || scenes < 1 || scenes > maxSessionScenes
         || static_cast<int>(trackNames.size()) != tracks || static_cast<int>(trackColours.size()) != tracks
         || static_cast<int>(sceneNames.size()) != scenes || static_cast<int>(sceneFollows.size()) != scenes
-        || std::any_of(sceneFollows.begin(), sceneFollows.end(), [](const SceneFollow& f) { return !f.valid(); }))
+        || std::any_of(sceneFollows.begin(), sceneFollows.end(), [](const SceneFollow& f) { return !f.valid(); })
+        || static_cast<int>(sceneTriggers.size()) != scenes
+        || std::any_of(sceneTriggers.begin(), sceneTriggers.end(), [](const SceneTrigger& t) { return !t.valid(); }))
         return false;
     if (!timeline.valid(tracks, scenes, channelRack.patternCount) || drumPaths.size() != trackSettings.size() || drumSlices.size() != trackSettings.size() || drumPads.size() != trackSettings.size()) return false;
     for (const auto& bank : drumPads) if (!drumBankValid(bank)) return false;
@@ -669,6 +672,18 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         }
         rootObject->setProperty("sceneFollows", juce::var(follows));
     }
+    // Scene tempo and time-signature triggers (format 96), written only when a scene has one.
+    if (std::any_of(project.sceneTriggers.begin(), project.sceneTriggers.end(), [](const SceneTrigger& t) { return !t.isDefault(); })) {
+        juce::Array<juce::var> triggers;
+        for (const auto& t : project.sceneTriggers) {
+            auto entry = juce::var(new juce::DynamicObject());
+            entry.getDynamicObject()->setProperty("tempo", t.tempo);
+            entry.getDynamicObject()->setProperty("numerator", t.numerator);
+            entry.getDynamicObject()->setProperty("denominator", t.denominator);
+            triggers.add(entry);
+        }
+        rootObject->setProperty("sceneTriggers", juce::var(triggers));
+    }
     // Format 91: a kit has 128 pads. The saved lists have 16 entries unless a pad past the first bank is in use anywhere.
     std::size_t padsWritten = static_cast<std::size_t>(drumBankSize);
     for (std::size_t t = 0; t < project.drumPaths.size() && padsWritten < static_cast<std::size_t>(drumPadCount); ++t)
@@ -706,6 +721,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     o->setProperty("filter", s.filter); o->setProperty("cutoff", static_cast<double>(s.cutoff)); o->setProperty("choke", s.choke);
                     if (s.layered()) { o->setProperty("layerOf", s.layerOf); o->setProperty("velMin", s.velMin); o->setProperty("velMax", s.velMax); }   // format 84
                     if (s.gate) o->setProperty("gate", true);   // format 90
+                    if (s.output != 0) o->setProperty("output", s.output);   // format 97
+                    if (s.sends()) { juce::Array<juce::var> sends; for (const float level : s.send) sends.add(static_cast<double>(level)); o->setProperty("send", juce::var(sends)); }
                     pads.add(pad);
                 }
                 banks.add(juce::var(pads));
@@ -1465,10 +1482,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             }
             const auto options = controller_map::readOptions(*o);
             if (!options) { error = "Invalid MIDI control options."; return false; }
-            if (static_cast<int>(version) < 96
+            if (static_cast<int>(version) < 98
                 && (options->pickup || (m.target.kind != controller_map::Kind::pluginParameter
                                         && *options != controller_map::ControlOptions{}))) {
-                error = "Pickup and advanced track MIDI control options require format 96.";
+                error = "Pickup and advanced track MIDI control options require format 98.";
                 return false;
             }
             m.options = *options;
@@ -1713,6 +1730,20 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             parsed.sceneFollows[static_cast<std::size_t>(i)] = f;
         }
     }
+    if (rootObject->hasProperty("sceneTriggers")) {   // format 96
+        const auto* triggers = rootObject->getProperty("sceneTriggers").getArray();
+        if (formatVersion < 96 || triggers == nullptr || triggers->size() != sceneCount) { error = "Scene tempo triggers are invalid."; return false; }
+        for (int i = 0; i < sceneCount; ++i) {
+            const auto* entry = (*triggers)[i].getDynamicObject();
+            const auto tempo = entry != nullptr ? entry->getProperty("tempo") : juce::var{};
+            const auto numerator = entry != nullptr ? entry->getProperty("numerator") : juce::var{};
+            const auto denominator = entry != nullptr ? entry->getProperty("denominator") : juce::var{};
+            if (!tempo.isInt() || !numerator.isInt() || !denominator.isInt()) { error = "Scene tempo triggers are invalid."; return false; }
+            SceneTrigger t{static_cast<int>(tempo), static_cast<int>(numerator), static_cast<int>(denominator)};
+            if (!t.valid()) { error = "Scene tempo triggers are invalid."; return false; }
+            parsed.sceneTriggers[static_cast<std::size_t>(i)] = t;
+        }
+    }
     for (int i = 0; i < 16; ++i) {
         if (!(*steps)[i].isBool()) { error = "Project step pattern is invalid."; return false; }
         parsed.stepPattern[static_cast<std::size_t>(i)] = static_cast<bool>((*steps)[i]);
@@ -1784,6 +1815,15 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 if (o->hasProperty("layerOf")) {   // format 84
                     if (!o->getProperty("layerOf").isInt() || !o->getProperty("velMin").isInt() || !o->getProperty("velMax").isInt()) { error = "Invalid drum pad settings."; return false; }
                     s.layerOf = static_cast<int>(o->getProperty("layerOf")); s.velMin = static_cast<int>(o->getProperty("velMin")); s.velMax = static_cast<int>(o->getProperty("velMax"));
+                }
+                if (o->hasProperty("output")) {   // format 97
+                    if (!o->getProperty("output").isInt()) { error = "Invalid drum pad settings."; return false; }
+                    s.output = static_cast<int>(o->getProperty("output"));
+                }
+                if (o->hasProperty("send")) {
+                    const auto* levels = o->getProperty("send").getArray();
+                    if (levels == nullptr || levels->size() != DrumPadSettings::sendCount || !number((*levels)[0], s.send[0])) { error = "Invalid drum pad settings."; return false; }
+                    for (int k = 1; k < levels->size(); ++k) if (!number((*levels)[k], s.send[static_cast<std::size_t>(k)])) { error = "Invalid drum pad settings."; return false; }
                 }
                 if (o->hasProperty("gate")) {   // format 90
                     if (!o->getProperty("gate").isBool()) { error = "Invalid drum pad settings."; return false; }

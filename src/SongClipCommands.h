@@ -2,6 +2,7 @@
 #include "ProjectDocument.h"
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -44,6 +45,7 @@ struct Edit {
     std::shared_ptr<const Pasted> pasted;   // paste: what is pasted; `ticks` is where and `lanes` moves rack patterns
     std::uint32_t section{};        // moveSection, copySection: the section's id; `ticks` is where it goes (`clips` is empty)
     std::uint32_t other{};          // swapSections: the second section's id (`section` is the first)
+    bool followAutomation{};      // move, copy and duplicate: carry mixer points on the selected clip ranges
 };
 
 inline bool audioOnly(Kind k) noexcept {
@@ -92,6 +94,44 @@ inline std::uint32_t placedClip(const ProjectDocument& d, const timeline::Timeli
     for (const auto& r : after.regions)
         if (r.row == where.row && r.start == start && before.find(r.id) == nullptr) return r.id;
     return 0;
+}
+
+// The edited clips stay on their owner tracks. Read only from the original point ranges so overlapping
+// source and destination ranges cannot move a point twice. A point at a shared clip edge belongs to the right clip.
+inline bool carryMixerAutomation(const timeline::Timeline& before, timeline::Timeline& after,
+                                 const timeline::Ids& ids, std::int64_t delta, bool moving) {
+    if (delta == 0 || after.automationLanes.empty()) return true;
+    std::map<int, std::vector<const timeline::Region*>> selected;
+    for (const auto id : ids) {
+        const auto* region = before.find(id);
+        if (region != nullptr && !region->isPattern()) selected[region->row].push_back(region);
+    }
+    const auto byTick = [](const automation::Point& a, const automation::Point& b) { return a.tick < b.tick; };
+    for (auto& lane : after.automationLanes) {
+        const auto track = selected.find(lane.track);
+        if (track == selected.end()) continue;
+        const auto inside = [&](const automation::Point& point) {
+            return std::any_of(track->second.begin(), track->second.end(), [&](const auto* clip) {
+                return point.tick >= clip->start && point.tick < clip->end();
+            });
+        };
+        std::vector<automation::Point> shifted;
+        for (auto point : lane.points) {
+            if (!inside(point)) continue;
+            point.tick += delta;
+            shifted.push_back(point);
+        }
+        if (shifted.empty()) continue;
+        if (moving) std::erase_if(lane.points, inside);
+        std::vector<automation::Point> merged;
+        merged.reserve(lane.points.size() + shifted.size());
+        // On a tick collision, the arriving point wins. Points elsewhere on the track keep their data.
+        std::set_union(shifted.begin(), shifted.end(), lane.points.begin(), lane.points.end(),
+                       std::back_inserter(merged), byTick);
+        if (merged.size() > automation::maxPoints) return false;
+        lane.points = std::move(merged);
+    }
+    return true;
 }
 
 // Either why the edit is refused, or the Song it leaves (none when it changes nothing), and for a paste that brings
@@ -365,9 +405,14 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     }
     if (e.kind == Kind::split && std::none_of(e.clips.begin(), e.clips.end(), [&](std::uint32_t id) { const auto* r = song.find(id); return e.ticks > r->start && e.ticks < r->end(); }))
         return refuse("Put the play position inside a clip to split it.");
-    std::int64_t first = maxLength;
-    for (const auto id : e.clips) first = std::min(first, song.find(id)->start);
-    if (e.kind == Kind::copy && first + e.ticks < 0) return refuse("That does not fit there.");
+    std::int64_t first = maxLength, last = 0;
+    for (const auto id : e.clips) {
+        const auto& clip = *song.find(id);
+        first = std::min(first, clip.start);
+        last = std::max(last, clip.end());
+    }
+    if (e.kind == Kind::copy && (e.ticks < -first || e.ticks > maxLength - first))
+        return refuse("That does not fit there.");
 
     Timeline next = song;
     next.tempo = d.bpm;
@@ -401,6 +446,13 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::moveWarp: done = next.moveWarpMarker(ids[0], static_cast<std::size_t>(e.index), e.ticks); break;
     case Kind::removeWarp: done = next.removeWarpMarker(ids[0], static_cast<std::size_t>(e.index)); break;
     case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: case Kind::swapSections: break;   // handled above
+    }
+    if (done && e.followAutomation && (e.kind == Kind::move || e.kind == Kind::copy || e.kind == Kind::duplicate)) {
+        auto delta = e.ticks;
+        if (e.kind == Kind::duplicate) delta = last - first;
+        if (e.kind == Kind::move) delta = next.find(ids.front())->start - song.find(ids.front())->start;
+        if (!carryMixerAutomation(song, next, ids, delta, e.kind == Kind::move))
+            return refuse("An automation lane has no room for the additional points.");
     }
     return settle(std::move(next), done);
 }

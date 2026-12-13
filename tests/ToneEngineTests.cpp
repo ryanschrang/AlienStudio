@@ -895,6 +895,49 @@ static void independentTrackMixerTests() {
     require(energy[0] == 0 && energy[1] == 0, "device restart cannot resurrect notes");
 }
 
+// ROADMAP 6.2: a pad's output on another track, and its sends to the returns, through the real device callback.
+static void drumPadRoutingTests() {
+    alien::SessionAudioClip sample;
+    sample.sampleRate = 48000; sample.channels = 1; sample.frames = 48000;
+    sample.left.assign(sample.frames, 0.25f); sample.buildWaveform();
+    const auto setPad = [](ToneEngine& e, const alien::DrumPadSettings& s) { e.drumKits[0].pads[0].store(s); };
+    {   // the pad plays on track 2 instead of track 1
+        OfflineEngine offline; auto& e = offline.engine;
+        e.tracks[0].instrument.store(1); e.drumKits[0].samples[0].store(&sample);
+        alien::DrumPadSettings s; s.output = 2; setPad(e, s);
+        e.drumAuditions[0].push(36, 1); offline.render(256);
+        require(e.tracks[0].peak.load() == 0.0f && e.tracks[1].peak.load() > 0.0f, "a pad with an output of its own plays on that track");
+        e.notes.panic.store(true); offline.render(256);
+        s.output = 0; setPad(e, s); e.drumAuditions[0].push(36, 1); offline.render(256);
+        require(e.tracks[0].peak.load() > 0.0f && e.tracks[1].peak.load() == 0.0f, "and back on its own with the output cleared");
+    }
+    {   // an output on a track past the project's tracks keeps the pad on its own
+        OfflineEngine offline; auto& e = offline.engine;
+        e.activeTracks.store(1);
+        e.tracks[0].instrument.store(1); e.drumKits[0].samples[0].store(&sample);
+        alien::DrumPadSettings s; s.output = 5; setPad(e, s);
+        e.drumAuditions[0].push(36, 1); offline.render(256);
+        require(e.tracks[0].peak.load() > 0.0f, "a pad routed to a track that is not there is not lost");
+    }
+    {   // sends: the pad stays on its track and also feeds return A, ahead of the fader, silenced by the track's mute
+        OfflineEngine offline; auto& e = offline.engine;
+        e.tracks[0].instrument.store(1); e.drumKits[0].samples[0].store(&sample);
+        e.returns[0].active.store(true);
+        alien::DrumPadSettings s; s.send[0] = 1.0f; setPad(e, s);
+        e.tracks[0].gain.store(0.0f); offline.render(12000);   // let the fader settle at zero
+        e.drumAuditions[0].push(36, 1); offline.render(256);
+        require(e.tracks[0].peak.load() == 0.0f, "a track with its fader down is silent");
+        require(e.returns[0].peak.load() > 0.0f, "a pad send reaches the return ahead of the track's fader");
+        e.notes.panic.store(true); offline.render(256);
+        e.tracks[0].mute.store(true);
+        e.drumAuditions[0].push(36, 1); offline.render(256);
+        require(e.returns[0].peak.load() == 0.0f, "a muted track's pad sends are silent");
+        e.tracks[0].mute.store(false); e.notes.panic.store(true); offline.render(256);
+        e.returns[0].active.store(false);
+        e.drumAuditions[0].push(36, 1); offline.render(256);
+        require(e.returns[0].peak.load() == 0.0f, "a send to a return that does not exist goes nowhere");
+    }
+}
 static void drumTrackIntegrationTests() {
     alien::SessionAudioClip sample;
     sample.sampleRate = 48000; sample.channels = 1; sample.frames = 48000;
@@ -1444,6 +1487,7 @@ int main() {
     arrangementRepublishTests();
     arrangementCaptureRealtimeTests();
     drumTrackIntegrationTests();
+    drumPadRoutingTests();
     independentTrackMixerTests();
     trackSoundSettingsTests();
     perStepPitchAndVelocityTests();

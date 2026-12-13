@@ -677,6 +677,7 @@ static void relinkAudioCommandChecks() {
 #include "ClipAudioLoopTests.h"
 #include "ClipFollowTests.h"
 #include "ClipLaunchTests.h"
+#include "SceneTriggerTests.h"
 #include "AudioToMidiTests.h"
 #include "PitchCorrectClipTests.h"
 #include "ClipTempoTests.h"
@@ -1029,6 +1030,22 @@ static void advancedTrackMappingChecks() {
         {cm::ControlMode::relativeBinaryOffset, 0, 1, false, true}}).ok, "pickup is rejected for relative encoders");
 }
 
+static void automationFollowScriptChecks() {
+    const std::array<cmd::Command, 3> moves{cmd::MoveSongClips{{9}, 240, 0, true},
+        cmd::CopySongClips{{9}, 240, 0, true}, cmd::DuplicateSongClips{{9}, true}};
+    for (const auto& move : moves) {
+        juce::String error;
+        const auto arguments = juce::JSON::parse(juce::JSON::toString(cmd::arguments(move)));
+        const auto parsed = cmd::parse(cmd::name(move), arguments, error);
+        require(parsed && cmd::songClipEdit(*parsed)->followAutomation, "clip automation opt-in round-trips in scripts");
+        arguments.getDynamicObject()->removeProperty("followAutomation");
+        const auto legacy = cmd::parse(cmd::name(move), arguments, error);
+        require(legacy && !cmd::songClipEdit(*legacy)->followAutomation, "legacy scripts retain independent automation");
+        arguments.getDynamicObject()->setProperty("followAutomation", "true");
+        require(!cmd::parse(cmd::name(move), arguments, error), "script automation-follow flags must be boolean");
+    }
+}
+
 int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
@@ -1053,6 +1070,7 @@ int main() {
     recordedTakeCommandChecks();
     songSectionChordCommandChecks();
     songClipCommandChecks();
+    automationFollowScriptChecks();
     songWarpCommandChecks();
     songPlaceCommandChecks();
     songPasteCommandChecks();
@@ -1084,7 +1102,7 @@ int main() {
     projectSettingsCommandChecks();
     drumPadCommandChecks();
     drumPadSoundChecks();
-    drumPadLayerChecks(); drumPadGateChecks(); drumPadBankChecks();
+    drumPadLayerChecks(); drumPadGateChecks(); drumPadBankChecks(); drumPadRoutingChecks();
     songSectionMoveCommandChecks();
     songSectionCopyCommandChecks();
     songSectionSwapCommandChecks();
@@ -1109,6 +1127,7 @@ int main() {
     clipAudioLoopChecks();
     clipFollowChecks();
     clipLaunchChecks();
+    sceneTriggerChecks();
     audioToMidiChecks();
     pitchCorrectClipChecks();
     clipTempoChecks();

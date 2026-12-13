@@ -563,6 +563,14 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             return "After " + juce::String(edit->follow.bars) + (edit->follow.bars == 1 ? " bar" : " bars") + " of " + scene + ", "
                 + juce::String(followActionTitle(edit->follow.action)).toLowerCase();
         }
+        if (edit->kind == scene_edit::Kind::trigger) {
+            const auto scene = "scene " + juce::String(edit->scene + 1) + " (" + d.scenes[static_cast<std::size_t>(edit->scene)].name + ")";
+            if (!edit->trigger.hasTempo() && !edit->trigger.hasMeter()) return "Launch " + scene + " without changing the tempo or time signature";
+            juce::String what;
+            if (edit->trigger.hasTempo()) what = juce::String(edit->trigger.tempo) + " BPM";
+            if (edit->trigger.hasMeter()) what += (what.isEmpty() ? "" : " in ") + juce::String(sceneMeterText(edit->trigger));
+            return "Launch " + scene + " at " + what;
+        }
         return label(command) + " " + juce::String(edit->scene + 1) + " (" + d.scenes[static_cast<std::size_t>(edit->scene)].name + ")";
     }
     if(const auto edit=midiEdit(command)) {
@@ -1343,7 +1351,8 @@ std::optional<drum_pad::Edit> drumPadEdit(const Command& command) {
         s.volume = static_cast<float>(c->volume); s.pan = static_cast<float>(c->pan); s.tune = static_cast<float>(c->tune); s.reverse = c->reverse;
         s.attackMs = static_cast<float>(c->attackMs); s.decayMs = static_cast<float>(c->decayMs); s.sustain = static_cast<float>(c->sustain);
         s.releaseMs = static_cast<float>(c->releaseMs); s.filter = c->filter; s.cutoff = static_cast<float>(c->cutoff); s.choke = c->choke;
-        s.layerOf = c->layerOf; s.velMin = c->velMin; s.velMax = c->velMax; s.gate = c->gate;
+        s.layerOf = c->layerOf; s.velMin = c->velMin; s.velMax = c->velMax; s.gate = c->gate; s.output = c->output;
+        for (std::size_t k = 0; k < s.send.size(); ++k) s.send[k] = static_cast<float>(c->send[k]);
         return e;
     }
     return std::nullopt;
@@ -1416,7 +1425,7 @@ std::optional<rack_channel::Edit> rackChannelEdit(const Command& command) {
 std::optional<song_clip::Edit> songClipEdit(const Command& command) {
     using Kind = song_clip::Kind;
     song_clip::Edit e;
-    if (const auto* c = std::get_if<MoveSongClips>(&command)) { e.kind = Kind::move; e.clips = c->clips; e.ticks = c->ticks; e.lanes = c->lanes; return e; }
+    if (const auto* c = std::get_if<MoveSongClips>(&command)) { e.kind = Kind::move; e.clips = c->clips; e.ticks = c->ticks; e.lanes = c->lanes; e.followAutomation = c->followAutomation; return e; }
     if (const auto* c = std::get_if<TrimSongClipStart>(&command)) { e.kind = Kind::trimStart; e.clips = {c->clip}; e.ticks = c->tick; return e; }
     if (const auto* c = std::get_if<TrimSongClipEnd>(&command)) { e.kind = Kind::trimEnd; e.clips = {c->clip}; e.ticks = c->tick; return e; }
     if (const auto* c = std::get_if<SlipSongClips>(&command)) { e.kind = Kind::slip; e.clips = c->clips; e.ticks = c->ticks; return e; }
@@ -1437,8 +1446,8 @@ std::optional<song_clip::Edit> songClipEdit(const Command& command) {
     if (const auto* c = std::get_if<LoopSongClips>(&command)) { e.kind = Kind::loopSource; e.clips = c->clips; e.on = c->looped; return e; }
     if (const auto* c = std::get_if<ReverseSongClips>(&command)) { e.kind = Kind::reverse; e.clips = c->clips; e.on = c->reversed; return e; }
     if (const auto* c = std::get_if<SplitSongClips>(&command)) { e.kind = Kind::split; e.clips = c->clips; e.ticks = c->tick; return e; }
-    if (const auto* c = std::get_if<DuplicateSongClips>(&command)) { e.kind = Kind::duplicate; e.clips = c->clips; return e; }
-    if (const auto* c = std::get_if<CopySongClips>(&command)) { e.kind = Kind::copy; e.clips = c->clips; e.ticks = c->ticks; e.lanes = c->lanes; return e; }
+    if (const auto* c = std::get_if<DuplicateSongClips>(&command)) { e.kind = Kind::duplicate; e.clips = c->clips; e.followAutomation = c->followAutomation; return e; }
+    if (const auto* c = std::get_if<CopySongClips>(&command)) { e.kind = Kind::copy; e.clips = c->clips; e.ticks = c->ticks; e.lanes = c->lanes; e.followAutomation = c->followAutomation; return e; }
     if (const auto* c = std::get_if<CompSongTake>(&command)) { e.kind = Kind::comp; e.take = c->take; e.ticks = c->start; e.end = c->end; return e; }
     if (const auto* c = std::get_if<ForgetSongTake>(&command)) { e.kind = Kind::forget; e.take = c->take; return e; }
     if (const auto* c = std::get_if<SetSongClipWarp>(&command)) { e.kind = Kind::setWarp; e.clips = {c->clip}; e.warp = c->markers; e.warpMode = c->mode; return e; }
@@ -1534,6 +1543,7 @@ std::optional<scene_edit::Edit> sceneEdit(const Command& command) {
     if (const auto* c = std::get_if<RenameScene>(&command)) return scene_edit::Edit{Kind::rename, c->scene, -1, c->name};
     if (const auto* c = std::get_if<DeleteScene>(&command)) return scene_edit::Edit{Kind::remove, c->scene};
     if (const auto* c = std::get_if<SetSceneFollowAction>(&command)) return scene_edit::Edit{Kind::follow, c->scene, -1, {}, SceneFollow{c->action, c->bars}};
+    if (const auto* c = std::get_if<SetSceneTrigger>(&command)) return scene_edit::Edit{Kind::trigger, c->scene, -1, {}, {}, SceneTrigger{c->tempo, c->numerator, c->denominator}};
     return {};
 }
 
@@ -1606,8 +1616,7 @@ void routeDrumPadEdits(ProjectController& controller) {
             : e.kind == drum_pad::Kind::range ? Command{SetDrumPadSlice{e.track, e.pad, e.range.start, e.range.end}}
             : e.kind == drum_pad::Kind::load ? Command{LoadDrumSample{e.track, e.pad, e.path, e.clip}}
             : e.kind == drum_pad::Kind::clip ? Command{SliceClipToDrumPads{e.track, e.scene}}
-            : e.kind == drum_pad::Kind::sound ? Command{SetDrumPadSound{e.track, e.pad, e.sound.volume, e.sound.pan, e.sound.tune, e.sound.reverse, e.sound.attackMs,
-                                                                       e.sound.decayMs, e.sound.sustain, e.sound.releaseMs, e.sound.filter, e.sound.cutoff, e.sound.choke, e.sound.layerOf, e.sound.velMin, e.sound.velMax, e.sound.gate}}
+            : e.kind == drum_pad::Kind::sound ? Command{soundCommand(e.track, e.pad, e.sound)}
                                              : Command{SliceDrumPad{e.track, e.pad, e.bounds}};
         return CommandEngine(controller).batch({command}, undoLabel).error;
     };

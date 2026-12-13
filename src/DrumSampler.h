@@ -33,14 +33,22 @@ struct DrumPadSettings {
     int layerOf{0}, velMin{1}, velMax{127};
     // Gate: the pad plays only while its key is held. A note-off releases it over the release time (5 ms at least).
     bool gate{false};
+    // Routing (ROADMAP 6.2): each pad can send a share of its sound to the returns A to H (0 to 1, ahead of the track's fader), and
+    // can play on another track instead of its own (output 1 to 32 names that track; 0 keeps the pad on its own track).
+    static constexpr int sendCount = 8, maxOutput = 32;
+    std::array<float, sendCount> send{};
+    int output{0};
     bool operator==(const DrumPadSettings&) const = default;
     bool valid() const noexcept {
         const auto in = [](float x, float lo, float hi) { return std::isfinite(x) && x >= lo && x <= hi; };
         return in(volume, 0.0f, maxVolume) && in(pan, -1.0f, 1.0f) && in(tune, -maxTune, maxTune) && in(attackMs, 0.0f, maxStageMs)
             && in(decayMs, 0.0f, maxStageMs) && in(sustain, 0.0f, 1.0f) && in(releaseMs, 0.0f, maxStageMs) && filter >= filterOff
             && filter <= filterHighPass && in(cutoff, minCutoff, maxCutoff) && choke >= 0 && choke <= maxChokeGroup
-            && layerOf >= 0 && layerOf <= drumPadCount && velMin >= 1 && velMax <= 127 && velMin <= velMax;
+            && layerOf >= 0 && layerOf <= drumPadCount && velMin >= 1 && velMax <= 127 && velMin <= velMax
+            && output >= 0 && output <= maxOutput && std::all_of(send.begin(), send.end(), [&](float s) { return in(s, 0.0f, 1.0f); });
     }
+    bool sends() const noexcept { return std::any_of(send.begin(), send.end(), [](float s) { return s > 0.0f; }); }
+    bool routed() const noexcept { return output != 0 || sends(); }
     bool layered() const noexcept { return layerOf != 0 || velMin != 1 || velMax != 127; }
     bool envelope() const noexcept { return attackMs > 0.0f || sustain < 1.0f; }
     // True when nothing but the choke group differs from the plain sample: such a pad uses the original player.
@@ -134,12 +142,14 @@ private:
 };
 struct DrumPadControls {
     std::atomic<float> volume{1.0f}, pan{0.0f}, tune{0.0f}, attackMs{0.0f}, decayMs{200.0f}, sustain{1.0f}, releaseMs{0.0f}, cutoff{DrumPadSettings::maxCutoff};
-    std::atomic<int> reverse{0}, filter{0}, choke{0}, layerOf{0}, velMin{1}, velMax{127}, gate{0};
+    std::atomic<int> reverse{0}, filter{0}, choke{0}, layerOf{0}, velMin{1}, velMax{127}, gate{0}, output{0};
+    std::array<std::atomic<float>, DrumPadSettings::sendCount> send{};
     void store(const DrumPadSettings& s) noexcept {
         volume.store(s.volume); pan.store(s.pan); tune.store(s.tune); attackMs.store(s.attackMs); decayMs.store(s.decayMs);
         sustain.store(s.sustain); releaseMs.store(s.releaseMs); cutoff.store(s.cutoff);
         reverse.store(s.reverse ? 1 : 0); filter.store(s.filter); choke.store(s.choke);
         layerOf.store(s.layerOf); velMin.store(s.velMin); velMax.store(s.velMax); gate.store(s.gate ? 1 : 0);
+        output.store(s.output); for (std::size_t k = 0; k < send.size(); ++k) send[k].store(s.send[k]);
     }
     DrumPadSettings load() const noexcept {
         DrumPadSettings s;
@@ -147,6 +157,7 @@ struct DrumPadControls {
         s.sustain = sustain.load(); s.releaseMs = releaseMs.load(); s.cutoff = cutoff.load();
         s.reverse = reverse.load() != 0; s.filter = filter.load(); s.choke = choke.load();
         s.layerOf = layerOf.load(); s.velMin = velMin.load(); s.velMax = velMax.load(); s.gate = gate.load() != 0;
+        s.output = output.load(); for (std::size_t k = 0; k < send.size(); ++k) s.send[k] = send[k].load();
         return s;
     }
 };
@@ -154,6 +165,24 @@ struct DrumKitControls {
     std::array<std::atomic<const SessionAudioClip*>, drumPadCount> samples{};
     std::array<DrumPadControls, drumPadCount> pads;
     DrumKitControls() { for (int p = 0; p < drumPadCount; ++p) pads[static_cast<std::size_t>(p)].store(DrumPadSettings::initial(p)); }
+};
+
+// What the pads that are routed away from their own track add during one sample: a share for each return, and the sound of the
+// pads that play on another track (one entry per track, at most one for each voice). The caller clears it per sample.
+struct DrumExtras {
+    static constexpr int maxRouted = 16;
+    std::array<float, DrumPadSettings::sendCount> sendL{}, sendR{};
+    bool anySend{};
+    int routedCount{};
+    std::array<int, maxRouted> routedTrack{};   // 1 to 32
+    std::array<float, maxRouted> routedL{}, routedR{};
+    void clear() noexcept { if (anySend) { sendL.fill(0.0f); sendR.fill(0.0f); anySend = false; } routedCount = 0; }
+    void route(int track, float left, float right) noexcept {
+        for (int i = 0; i < routedCount; ++i) if (routedTrack[static_cast<std::size_t>(i)] == track) { routedL[static_cast<std::size_t>(i)] += left; routedR[static_cast<std::size_t>(i)] += right; return; }
+        if (routedCount >= maxRouted) return;
+        const auto at = static_cast<std::size_t>(routedCount++);
+        routedTrack[at] = track; routedL[at] = left; routedR[at] = right;
+    }
 };
 
 // Audio-thread owned. Immutable samples are retained by the session owner.
@@ -190,6 +219,7 @@ public:
         span = std::max(span, static_cast<std::size_t>(chosen - voices.data()) + 1);
         chosen->pad = pad; chosen->key = key; chosen->source = source; chosen->age = ++age; chosen->choke = settings.choke; chosen->gated = settings.gate;
         chosen->velocity = std::clamp(velocity, 0.0f, 1.0f);
+        chosen->output = settings.output; chosen->send = settings.send; chosen->sends = settings.sends();
         if (settings.plain() || sample->frames == 0 || sample->streamed() || sample->sampleRate <= 0.0) {
             chosen->player.queue(sample, 1); chosen->player.launchPendingNow(sampleRate);
         } else chosen->start(sample, settings, sampleRate);
@@ -219,8 +249,20 @@ public:
         if (key < 0) return;
         for (auto& voice : voices) if (voice.gated && voice.key == key && voice.source == source && voice.playing()) voice.choked(sampleRate);
     }
-    std::array<float, 2> nextSample() noexcept {
+    // With `extras`, a pad with a send or an output of its own adds to it as well as, or instead of, the result; without it every
+    // pad plays on this track, so no sound is lost.
+    std::array<float, 2> nextSample(DrumExtras* extras = nullptr) noexcept {
         std::array<float, 2> result{};
+        const auto place = [&](const Voice& voice, float left, float right) {
+            if (extras != nullptr) {
+                if (voice.sends) {
+                    for (std::size_t k = 0; k < voice.send.size(); ++k) { extras->sendL[k] += left * voice.send[k]; extras->sendR[k] += right * voice.send[k]; }
+                    extras->anySend = true;
+                }
+                if (voice.output > 0) { extras->route(voice.output, left, right); return; }
+            }
+            result[0] += left; result[1] += right;
+        };
         // T1-04 D28: only voices below span can be playing, so a track that plays no drums visits none,
         // instead of checking all 16 every sample. Voices are summed in the same order as before.
         for (std::size_t slot = 0; slot < span; ++slot) {
@@ -228,13 +270,12 @@ public:
             auto& voice = voices[slot];
             if (voice.shaped) {
                 const auto sample = voice.nextShaped();
-                result[0] += sample[0]; result[1] += sample[1];
+                place(voice, sample[0], sample[1]);
                 continue;
             }
             if (!voice.player.isPlaying()) continue;
             const auto sample = voice.player.nextSample();
-            result[0] += sample[0] * voice.velocity * 0.25f;
-            result[1] += sample[1] * voice.velocity * 0.25f;
+            place(voice, sample[0] * voice.velocity * 0.25f, sample[1] * voice.velocity * 0.25f);
         }
         while (span > 0 && !voices[span - 1].playing()) --span;
         return result;
@@ -247,8 +288,9 @@ public:
 private:
     struct Voice {
         SessionAudioPlayer player;
-        int pad{-1}, key{-1}, source{}, choke{};
-        bool gated{};
+        int pad{-1}, key{-1}, source{}, choke{}, output{};
+        bool gated{}, sends{};
+        std::array<float, DrumPadSettings::sendCount> send{};
         std::uint64_t age{};
         float velocity{};
         // A pad with its own sound is read here instead of by `player`: position in source frames, a rate that holds

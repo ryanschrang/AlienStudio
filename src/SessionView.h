@@ -51,6 +51,7 @@ class SessionView final : public juce::Component, public juce::DragAndDropTarget
 public:
     // Scene menu ids for follow actions (T2-05): an action each, then a bar count each.
     static constexpr int followActionBase = 100, followBarsBase = 200;
+    static constexpr std::array<std::array<int, 2>, 12> sceneMeters{{{2, 4}, {3, 4}, {4, 4}, {5, 4}, {6, 4}, {7, 4}, {3, 8}, {5, 8}, {6, 8}, {7, 8}, {9, 8}, {12, 8}}};
     static constexpr std::array<int, 12> followBarChoices{1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, SceneFollow::maxBars};
 
     static juce::String clipFollowTitle(FollowAction action) {
@@ -1210,6 +1211,8 @@ private:
 
     void showSceneMenu(int scene) {
         constexpr int selectScene = 6, disableSceneFollow = 7, copyPreviousFollow = 8;
+        // 7.4 part 3: the tempo (1000 + BPM; 1000 keeps it) and time signature (1400 + an entry of sceneMeters; 1400 keeps it) a scene starts at.
+        constexpr int sceneTempoBase = 1000, sceneMeterBase = 1400;
         const auto& d = controller.document(); if (scene < 0 || scene >= d.sceneCount()) return;
         const auto& target = d.scenes[static_cast<std::size_t>(scene)];
         const auto id = target.id, scope = d.identityScope;
@@ -1240,6 +1243,27 @@ private:
             if (previousFollow.action != FollowAction::none)
                 menu.addItem(copyPreviousFollow, "Copy follow action from previous scene", idle && previousFollow != targetFollow);
         }
+        // 7.4 part 3: a scene can set the tempo and time signature the Session plays at once it starts.
+        {
+            const auto& trigger = d.scenes[static_cast<std::size_t>(scene)].trigger;
+            juce::PopupMenu tempos, meters;
+            tempos.addItem(sceneTempoBase, "Keep the current tempo", true, !trigger.hasTempo());
+            if (d.bpm != trigger.tempo) tempos.addItem(sceneTempoBase + d.bpm, "Project tempo (" + juce::String(d.bpm) + " BPM)", true, false);
+            for (int bpm = 60; bpm <= 200; bpm += 10) tempos.addItem(sceneTempoBase + bpm, juce::String(bpm) + " BPM", true, trigger.tempo == bpm);
+            if (trigger.hasTempo() && (trigger.tempo < 60 || trigger.tempo > 200 || trigger.tempo % 10 != 0))
+                tempos.addItem(sceneTempoBase + trigger.tempo, juce::String(trigger.tempo) + " BPM", true, true);
+            meters.addItem(sceneMeterBase, "Keep the current time signature", true, !trigger.hasMeter());
+            for (std::size_t i = 0; i < sceneMeters.size(); ++i)
+                meters.addItem(sceneMeterBase + 1 + static_cast<int>(i), juce::String(sceneMeters[i][0]) + "/" + juce::String(sceneMeters[i][1]), true,
+                    trigger.numerator == sceneMeters[i][0] && trigger.denominator == sceneMeters[i][1]);
+            juce::PopupMenu both;
+            both.addSubMenu("Tempo", tempos); both.addSubMenu("Time signature", meters);
+            juce::String summary = "Scene tempo and time signature";
+            if (trigger.hasTempo() || trigger.hasMeter())
+                summary += ": " + juce::String(trigger.hasTempo() ? juce::String(trigger.tempo) + " BPM" : juce::String("tempo kept"))
+                    + (trigger.hasMeter() ? ", " + juce::String(sceneMeterText(trigger)) : juce::String());
+            menu.addSubMenu(summary, both, idle, nullptr, trigger.hasTempo() || trigger.hasMeter());
+        }
         menu.addSeparator(); menu.addItem(5, "Delete scene", idle && scene_edit::refusal(d, {scene_edit::Kind::remove, scene}).isEmpty());
         juce::Component::SafePointer<SessionView> safe(this);
         std::function<void(int)> done = [safe, scene, id, scope, previousId, previousFollow, targetFollow](int result) {
@@ -1255,6 +1279,19 @@ private:
                 if (!safe->controller.canEditMidiClips() || scene == current.selectedScene) return;
                 safe->controller.selectClip(current.selectedTrack, scene);
                 safe->selectionChanged();
+            }
+            else if (result >= sceneTempoBase && result <= sceneTempoBase + SceneTrigger::maxTempo) {
+                const auto trigger = current.scenes[static_cast<std::size_t>(scene)].trigger;
+                const int tempo = result == sceneTempoBase ? 0 : result - sceneTempoBase;
+                if (tempo != trigger.tempo) safe->executeTrackCommand(command::SetSceneTrigger{scene, tempo, trigger.numerator, trigger.denominator});
+            }
+            else if (result >= sceneMeterBase && result <= sceneMeterBase + static_cast<int>(sceneMeters.size())) {
+                const auto trigger = current.scenes[static_cast<std::size_t>(scene)].trigger;
+                const int pick = result - sceneMeterBase;
+                const int numerator = pick == 0 ? 0 : sceneMeters[static_cast<std::size_t>(pick - 1)][0];
+                const int denominator = pick == 0 ? 4 : sceneMeters[static_cast<std::size_t>(pick - 1)][1];
+                if (numerator != trigger.numerator || denominator != trigger.denominator)
+                    safe->executeTrackCommand(command::SetSceneTrigger{scene, trigger.tempo, numerator, denominator});
             }
             else if (result == disableSceneFollow) {
                 const auto follow = current.scenes[static_cast<std::size_t>(scene)].follow;

@@ -321,6 +321,7 @@ public:
     // Session beat it starts on; sessionBeat is the Session transport's beat at the end of the last block, or -1
     // when the Session is not playing.
     std::atomic<std::uint64_t> sceneStarts{0};
+    std::atomic<int> sessionBarSteps{16};   // 7.4: sixteenths in a Session bar; a scene's time signature sets it, the controller puts 16 back
     // INTEL-01 Play in key: live notes (MIDI input and the typing keyboard) are snapped to the project scale, or to the
     // Song chord at the playhead, before they are played or recorded. liveScaleMask is the project scale's pitch
     // classes, set by the message thread when the scale changes.
@@ -751,6 +752,13 @@ private:
     std::uint64_t synchronizedRackSource{alien::rack::RackPlayer::noLaunchRequest};
     std::uint64_t rackSceneDue{alien::rack::RackPlayer::noLaunchRequest}, rackRequestInBlock{alien::rack::RackPlayer::noLaunchRequest};
     std::array<juce::AudioBuffer<float>, sessionTracks> clipBuffers;
+    // Drum pads with an output of their own add to their track's buffer here, and pads with sends add to the returns' (ROADMAP 6.2).
+    // A buffer is zero between blocks: the block that used it clears it after adding it in.
+    std::array<juce::AudioBuffer<float>, sessionTracks> padRouteBuffers;
+    std::array<juce::AudioBuffer<float>, static_cast<std::size_t>(alien::maxReturns)> padSendBuffers;
+    std::array<bool, sessionTracks> padRouteUsed{};
+    alien::DrumExtras drumExtras;   // the pads' sends and outputs for the sample being rendered
+    std::array<bool, static_cast<std::size_t>(alien::maxReturns)> padSendUsed{};
     alien::SynthEngine synth; // Live keyboard and legacy step sequencer.
     FixedHeapArray<alien::SynthEngine, sessionTracks> trackSynths;
     FixedHeapArray<alien::TrackMixer, sessionTracks> trackMixers;

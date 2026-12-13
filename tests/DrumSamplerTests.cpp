@@ -177,6 +177,47 @@ static void padSoundTests() {
         check(controls.load() == s, "the controls hold the settings the engine reads");
     }
 }
+static void padRoutingTests() {
+    using alien::DrumPadSettings;
+    DrumPadSettings bad; bad.send[3] = 1.5f; check(!bad.valid(), "a send past 1 is not valid");
+    bad = {}; bad.send[7] = -0.1f; check(!bad.valid(), "nor a negative one");
+    bad = {}; bad.output = 33; check(!bad.valid(), "an output past track 32 is not valid");
+    bad = {}; bad.output = 32; bad.send[0] = 1.0f; check(bad.valid() && bad.routed() && bad.sends(), "output 32 and a full send are");
+    check(!DrumPadSettings{}.routed() && DrumPadSettings{}.plain(), "a default pad is not routed");
+    alien::SessionAudioClip hit; hit.sampleRate = 48000; hit.channels = 1; hit.frames = 4800; hit.left.assign(4800, 1.0f); hit.buildWaveform();
+    const auto near = [](float a, float b) { return std::abs(a - b) <= 1e-6f; };
+    {
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &hit); d.setSample(1, &hit); d.setSample(2, &hit);
+        DrumPadSettings out; out.output = 3; d.setPad(1, out);
+        DrumPadSettings send; send.send[1] = 0.5f; send.send[4] = 1.0f; d.setPad(2, send);
+        alien::DrumExtras extras;
+        d.noteOn(36, 1.0f);
+        auto main = d.nextSample(&extras);
+        check(near(main[0], 0.25f) && extras.routedCount == 0 && !extras.anySend, "an ordinary pad plays on its own track");
+        d.stop(); d.noteOn(37, 1.0f); extras.clear();
+        main = d.nextSample(&extras);
+        check(main[0] == 0.0f && extras.routedCount == 1 && extras.routedTrack[0] == 3 && near(extras.routedL[0], 0.25f) && near(extras.routedR[0], 0.25f), "a pad with an output plays only there");
+        d.stop(); d.noteOn(37, 1.0f); d.noteOn(37, 1.0f); extras.clear();
+        d.nextSample(&extras);
+        check(extras.routedCount == 1 && near(extras.routedL[0], 0.5f), "voices on one output add up in one entry");
+        d.stop(); d.noteOn(38, 1.0f); extras.clear();
+        main = d.nextSample(&extras);
+        check(near(main[0], 0.25f) && extras.anySend && near(extras.sendL[1], 0.125f) && near(extras.sendL[4], 0.25f) && extras.sendL[0] == 0.0f, "a send adds its share and the pad still plays on its track");
+        extras.clear(); check(!extras.anySend && extras.sendL[4] == 0.0f && extras.routedCount == 0, "clear empties it");
+        d.stop(); d.noteOn(37, 1.0f);
+        main = d.nextSample();
+        check(near(main[0], 0.25f), "without extras a routed pad plays on its own track, so nothing is lost");
+        alien::DrumPadControls controls; DrumPadSettings both; both.output = 7; both.send[2] = 0.75f; controls.store(both);
+        check(controls.load() == both, "the controls hold the routing");
+    }
+    {   // a pad routed to more tracks than the extras hold drops the extra, never overflows
+        alien::DrumSampler d; d.prepare(48000);
+        for (int p = 0; p < 16; ++p) { d.setSample(p, &hit); DrumPadSettings s; s.output = p + 1; d.setPad(p, s); }
+        for (int p = 0; p < 16; ++p) d.noteOn(36 + p, 1.0f);
+        alien::DrumExtras extras; d.nextSample(&extras);
+        check(extras.routedCount == alien::DrumExtras::maxRouted, "sixteen voices fit sixteen outputs");
+    }
+}
 static void padBankTests() {
     using alien::DrumPadSettings;
     check(alien::drumPadForNote(36) == 0 && alien::drumPadForNote(51) == 15 && alien::drumPadForNote(127) == 91 && alien::drumPadForNote(0) == 92
@@ -290,6 +331,7 @@ int main() {
     padLayerTests();
     padGateTests();
     padBankTests();
+    padRoutingTests();
     sliceTests();
     alien::SessionAudioClip clip;
     clip.sampleRate=24000; clip.frames=4; clip.channels=1; clip.left={1,0.5f,0.25f,0}; clip.buildWaveform();

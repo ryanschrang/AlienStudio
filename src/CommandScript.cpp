@@ -261,6 +261,7 @@ juce::var arguments(const Command& command) {
         juce::Array<juce::var> list;
         for (const auto v : edit->clips) list.add(id(v));
         object->setProperty("clips", list);
+        if (edit->followAutomation) object->setProperty("followAutomation", true);
         switch (edit->kind) {
         case Kind::move: case Kind::copy: object->setProperty("ticks", static_cast<juce::int64>(edit->ticks)); object->setProperty("lanes", edit->lanes); break;
         case Kind::split: object->setProperty("tick", static_cast<juce::int64>(edit->ticks)); break;
@@ -364,7 +365,9 @@ juce::var arguments(const Command& command) {
         object->setProperty("tune", c->tune); object->setProperty("reverse", c->reverse); object->setProperty("attackMs", c->attackMs);
         object->setProperty("decayMs", c->decayMs); object->setProperty("sustain", c->sustain); object->setProperty("releaseMs", c->releaseMs);
         object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff); object->setProperty("choke", c->choke);
-        object->setProperty("layerOf", c->layerOf); object->setProperty("velMin", c->velMin); object->setProperty("velMax", c->velMax); object->setProperty("gate", c->gate); return result;
+        object->setProperty("layerOf", c->layerOf); object->setProperty("velMin", c->velMin); object->setProperty("velMax", c->velMax); object->setProperty("gate", c->gate);
+        object->setProperty("output", c->output);
+        { juce::Array<juce::var> sends; for (const double level : c->send) sends.add(level); object->setProperty("send", juce::var(sends)); } return result;
     }
     if (const auto* c = std::get_if<ClearDrumPad>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); return result; }
     if (const auto* c = std::get_if<SetDrumPadSlice>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("start", c->start); object->setProperty("end", c->end); return result; }
@@ -464,6 +467,7 @@ juce::var arguments(const Command& command) {
         if (edit->kind == scene_edit::Kind::move) object->setProperty("to", edit->to);
         if (edit->kind == scene_edit::Kind::rename) object->setProperty("name", edit->name);
         if (edit->kind == scene_edit::Kind::follow) { object->setProperty("action", followActionName(edit->follow.action)); object->setProperty("bars", edit->follow.bars); }
+        if (edit->kind == scene_edit::Kind::trigger) { object->setProperty("tempo", edit->trigger.tempo); object->setProperty("numerator", edit->trigger.numerator); object->setProperty("denominator", edit->trigger.denominator); }
         return result;
     }
     if(const auto edit=midiEdit(command)) {
@@ -582,6 +586,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "mode"},
         juce::StringArray{"target", "channel", "controller", "track", "slot", "instance", "parameterId", "source", "options"}, juce::StringArray{"channel", "controller", "source"}, juce::StringArray{}
     };
+    for (const int index : {94, 112, 113}) allowed[index].add("followAutomation");
     allowed[203] = juce::StringArray{"track", "source", "channel"};
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
     allowed[205] = juce::StringArray{"track"};
@@ -594,7 +599,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[214] = juce::StringArray{"vca", "gain", "muted"};
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
     allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
-    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate"};
+    allowed[217] = juce::StringArray{"scene", "tempo", "numerator", "denominator"};
+    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -647,6 +653,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         ok = false;
         return false;
     };
+    const auto followsAutomation = [&] { return object != nullptr && object->hasProperty("followAutomation") && boolean("followAutomation"); };
     auto wide = [&](const char* key) {
         const auto value = object != nullptr ? object->getProperty(key) : juce::var{};
         if (ok && (value.isInt() || value.isInt64())) return static_cast<std::int64_t>(static_cast<juce::int64>(value));
@@ -754,7 +761,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 91: { const auto id = marker("marker"); command = ColourSongMarker{id, integer("colour")}; break; }
         case 92: command = RemoveSongMarker{marker("marker")}; break;
         case 93: { const auto start = wide("start"), end = wide("end"); command = SetSongLoop{start, end, boolean("enabled")}; break; }
-        case 94: { auto ids = clips("clips"); const auto ticks = wide("ticks"); command = MoveSongClips{std::move(ids), ticks, integer("lanes")}; break; }
+        case 94: { auto ids = clips("clips"); const auto ticks = wide("ticks"); command = MoveSongClips{std::move(ids), ticks, integer("lanes"), followsAutomation()}; break; }
         case 95: { const auto id = marker("clip"); command = TrimSongClipStart{id, wide("tick")}; break; }
         case 96: { const auto id = marker("clip"); command = TrimSongClipEnd{id, wide("tick")}; break; }
         case 97: { auto ids = clips("clips"); command = SlipSongClips{std::move(ids), wide("ticks")}; break; }
@@ -778,8 +785,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 109: { auto ids = clips("clips"); command = LoopSongClips{std::move(ids), boolean("looped")}; break; }
         case 110: { auto ids = clips("clips"); command = ReverseSongClips{std::move(ids), boolean("reversed")}; break; }
         case 111: { auto ids = clips("clips"); command = SplitSongClips{std::move(ids), wide("tick")}; break; }
-        case 112: command = DuplicateSongClips{clips("clips")}; break;
-        case 113: { auto ids = clips("clips"); const auto ticks = wide("ticks"); command = CopySongClips{std::move(ids), ticks, integer("lanes")}; break; }
+        case 112: command = DuplicateSongClips{clips("clips"), followsAutomation()}; break;
+        case 113: { auto ids = clips("clips"); const auto ticks = wide("ticks"); command = CopySongClips{std::move(ids), ticks, integer("lanes"), followsAutomation()}; break; }
         case 114: { const auto start = wide("start"), end = wide("end"); const auto name = text("name"); command = AddSongSection{start, end, name, integer("colour")}; break; }
         case 115: { const auto id = marker("section"); const auto start = wide("start"), end = wide("end"); const auto name = text("name"); command = EditSongSection{id, start, end, name, integer("colour")}; break; }
         case 116: command = RemoveSongSection{marker("section")}; break;
@@ -1049,6 +1056,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 217: command = SetSceneTrigger{integer("scene"), integer("tempo"), integer("numerator"), integer("denominator")}; break;
         case 216: {
             const int t = integer("track"), s = integer("scene"); const auto name = text("mode");
             const auto mode = launchModeNamed(name.toStdString());
@@ -1062,6 +1070,16 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             sound.releaseMs = number("releaseMs"); sound.filter = integer("filter"); sound.cutoff = number("cutoff"); sound.choke = integer("choke");
             sound.layerOf = integer("layerOf"); sound.velMin = integer("velMin"); sound.velMax = integer("velMax");
             if (ok && object->hasProperty("gate")) sound.gate = boolean("gate");   // format 90: optional, so older scripts still run
+            if (ok && object->hasProperty("output")) sound.output = integer("output");   // format 97: optional
+            if (ok && object->hasProperty("send")) {
+                const auto* levels = object->getProperty("send").getArray();
+                if (levels == nullptr || levels->size() != static_cast<int>(sound.send.size())) { error = commandName + " needs \"send\" to be a list of 8 numbers."; ok = false; }
+                for (int k = 0; ok && k < levels->size(); ++k) {
+                    const auto& level = (*levels)[k];
+                    if (!(level.isInt() || level.isInt64() || level.isDouble()) || !std::isfinite(static_cast<double>(level))) { error = commandName + " needs \"send\" to be a list of 8 numbers."; ok = false; }
+                    else sound.send[static_cast<std::size_t>(k)] = static_cast<double>(level);
+                }
+            }
             if (ok) command = sound;
             break;
         }
