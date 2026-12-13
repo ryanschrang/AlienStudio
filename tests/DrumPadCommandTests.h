@@ -188,6 +188,30 @@ static void drumPadLayerChecks() {
     require(back != nullptr && back->layerOf == 1 && back->velMin == 64 && back->velMax == 127, "the layer arguments round-trip through a script");
     require(c.undo() && c.document().tracks[0].drumPads[4] == alien::DrumPadSettings::initial(4), "Undo takes the layer away");
 }
+static void drumPadGateChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    cmd::SetDrumPadSound gate{0, 2}; gate.gate = true;
+    const auto result = commands.execute(gate);
+    require(result.ok && result.changed && c.document().tracks[0].drumPads[2].gate && engine->drumKits[0].pads[2].load().gate, "a pad becomes a gate pad");
+    const auto saved = alien::toProjectData(c.document());
+    alien::SessionProjectData parsed; juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(saved), parsed, error) && parsed.drumPads[0][2].gate && !parsed.drumPads[0][3].gate, "gate mode is saved and loads back");
+    juce::String scriptError;
+    const auto round = cmd::parse("SetDrumPadSound", juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{gate}))), scriptError);
+    const auto* back = round ? std::get_if<cmd::SetDrumPadSound>(&*round) : nullptr;
+    require(back != nullptr && back->gate, "gate round-trips through a script");
+    auto oldScript = juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{gate})));
+    oldScript.getDynamicObject()->removeProperty("gate");
+    const auto old = cmd::parse("SetDrumPadSound", oldScript, scriptError);
+    const auto* oldBack = old ? std::get_if<cmd::SetDrumPadSound>(&*old) : nullptr;
+    require(oldBack != nullptr && !oldBack->gate, "a script from before gate mode still runs, with the gate off");
+    require(c.undo() && !c.document().tracks[0].drumPads[2].gate, "Undo turns it off");
+    require(!alien::serializeSessionProject(alien::toProjectData(c.document())).contains("\"gate\""), "a project with no gate pad does not write the key");
+}
 static void drumPadSoundChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine);

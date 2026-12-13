@@ -177,6 +177,40 @@ static void padSoundTests() {
         check(controls.load() == s, "the controls hold the settings the engine reads");
     }
 }
+static void padGateTests() {
+    using alien::DrumPadSettings;
+    alien::SessionAudioClip long1; long1.sampleRate = 48000; long1.channels = 1; long1.frames = 96000; long1.left.assign(96000, 1.0f); long1.buildWaveform();
+    const auto run = [](alien::DrumSampler& d, int frames) { float last = 0.0f; for (int i = 0; i < frames; ++i) last = d.nextSample()[0]; return last; };
+    DrumPadSettings g; g.gate = true; check(g.valid() && !g.plain(), "a gate pad is valid and not a plain pad");
+    {   // a note-off fades a gate pad out; a one-shot pad plays on
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &long1); d.setSample(1, &long1);
+        d.setPad(0, g);
+        d.noteOn(36, 1.0f); d.noteOn(37, 1.0f);
+        check(run(d, 480) > 0.2f && d.voicesInUse() == 2, "both pads sound while the keys are held");
+        d.noteOff(37); check(run(d, 24000) > 0.2f && d.voicesInUse() == 2, "a note-off leaves a one-shot pad playing");
+        d.noteOff(36);
+        float peak = 0.0f; for (int i = 0; i < 4800; ++i) peak = std::max(peak, std::abs(d.nextSample()[0]));
+        check(peak > 0.0f, "the gate pad fades rather than cutting");
+        check(d.voicesInUse() == 2, "the one-shot pad is still there");
+        d.stop(); d.noteOn(36, 1.0f); run(d, 100); d.noteOff(36); run(d, 4800);
+        check(d.voicesInUse() == 0, "a gate pad is silent within its release after a note-off");
+    }
+    {   // the note-off must match the key and the source
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &long1); d.setPad(0, g);
+        d.noteOn(36, 1.0f, 9); run(d, 100); d.noteOff(36, 0); d.noteOff(40, 9); run(d, 4800);
+        check(d.voicesInUse() == 1, "a note-off from another source or key leaves it playing");
+        d.noteOff(36, 9); run(d, 4800); check(d.voicesInUse() == 0, "the matching note-off ends it");
+        d.noteOff(36, 9); d.noteOff(-1); d.noteOff(200);
+    }
+    {   // a gate pad fades out over its release time
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, &long1);
+        DrumPadSettings s = g; s.releaseMs = 100.0f; d.setPad(0, s);
+        d.noteOn(36, 1.0f); run(d, 100); d.noteOff(36);
+        check(run(d, 2400) > 0.0f, "it is still audible halfway through the release");
+        run(d, 24000); check(d.voicesInUse() == 0, "and gone after it");
+    }
+    alien::DrumPadControls controls; controls.store(g); check(controls.load().gate, "the controls hold the gate");
+}
 static void padLayerTests() {
     using alien::DrumPadSettings;
     alien::SessionAudioClip loud; loud.sampleRate = 48000; loud.channels = 1; loud.frames = 4800; loud.left.assign(4800, 1.0f); loud.buildWaveform();
@@ -219,6 +253,7 @@ int main() {
     transientTests();
     padSoundTests();
     padLayerTests();
+    padGateTests();
     sliceTests();
     alien::SessionAudioClip clip;
     clip.sampleRate=24000; clip.frames=4; clip.channels=1; clip.left={1,0.5f,0.25f,0}; clip.buildWaveform();

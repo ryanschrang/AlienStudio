@@ -1941,7 +1941,11 @@ void ToneEngine::dispatchTrackNote(std::size_t track, int note, float velocity, 
     sendExternalTrackNote(track, note, velocity, on, plugins->sampleOffset);
     if (plugins->hasInstrument(track)) { plugins->note(track, note, velocity, on, pluginChannel); return; }
     // Live sources (64..) play drum channels 8..; clip notes play as source 0, which a hard seek stops.
-    if (instrumentModes[track] == 1) { if (on) drumSamplers[track].noteOn(note, velocity, source >= 64 ? source - 56 : 0); return; }
+    if (instrumentModes[track] == 1) {
+        const int drumSource = source >= 64 ? source - 56 : 0;
+        if (on) drumSamplers[track].noteOn(note, velocity, drumSource); else drumSamplers[track].noteOff(note, drumSource);
+        return;
+    }
     if (on) trackSynths[track].noteOn(note, velocity, source);
     else trackSynths[track].noteOff(note, source);
 }
@@ -2276,7 +2280,7 @@ void ToneEngine::sendGroupedPattern(std::size_t track, const alien::PianoRollNot
     const int channel = note.performance.channel;
     sendExternalTrackNote(track, note.pitch, velocity, on, plugins->sampleOffset, channel);
     if (plugins->hasInstrument(track)) { plugins->note(track, note.pitch, velocity, on, channel); return; }
-    if (instrumentModes[track] == 1) { if (on) drumSamplers[track].noteOn(note.pitch, velocity, 0); return; }
+    if (instrumentModes[track] == 1) { if (on) drumSamplers[track].noteOn(note.pitch, velocity, 0); else drumSamplers[track].noteOff(note.pitch, 0); return; }
     // Clip groups use negative source IDs, away from live input and MPE voice IDs.
     if (on) trackSynths[track].noteOn(note.pitch, velocity, -channel);
     else trackSynths[track].noteOff(note.pitch, -channel);
