@@ -232,6 +232,28 @@ inline double rackStepTick(std::int64_t n, float swing) noexcept {
         + ((n & 1) != 0 ? s * 0.5 * PianoRollPattern::ticksPerStep : 0.0);
 }
 
+inline TimedEvent controllerEvent(MidiControllerPoint point, std::int64_t tick, int channel) {
+    const auto message = point.controller == MidiControllerPoint::pitchBend
+        ? juce::MidiMessage::pitchWheel(channel, point.value)
+        : juce::MidiMessage::controllerEvent(channel, point.controller, point.value);
+    return {tick, 5, point.controller, message};
+}
+
+inline void collectPianoRollControllers(const PianoRollPattern& pattern,
+                                       std::int64_t cStart, std::int64_t cEnd, std::int64_t tickShift,
+                                       std::vector<TimedEvent>& out) {
+    if (cEnd <= cStart || pattern.controllers.empty() || pattern.loopSteps < 1
+        || pattern.loopSteps > PianoRollPattern::maxLoopSteps) return;
+    const auto cycle = static_cast<std::int64_t>(pattern.loopSteps) * PianoRollPattern::ticksPerStep;
+    for (auto offset = cStart / cycle * cycle; offset < cEnd; offset += cycle) {
+        const auto first = std::lower_bound(pattern.controllers.begin(), pattern.controllers.end(), cStart - offset,
+            [](const MidiControllerPoint& point, auto tick) { return point.tick < tick; });
+        for (auto point = first; point != pattern.controllers.end() && point->tick + offset < cEnd; ++point)
+            if (pattern.validControllerPoint(*point))
+                out.push_back(controllerEvent(*point, point->tick + offset - cStart + tickShift, 1));
+    }
+}
+
 inline void collectPianoRollNotes(const PianoRollPattern& pattern,
                                   std::int64_t cStart, std::int64_t cEnd, std::int64_t tickShift,
                                   int channel, std::vector<ExportNote>& out) {
@@ -411,10 +433,7 @@ inline juce::MidiFile buildClipMidiFile(const PianoRollPattern& pattern,
     const int format = options.midiFileType == 1 ? 1 : 0;
     for (const auto point : pattern.controllers) {
         if (!pattern.validControllerPoint(point)) continue;
-        const auto message = point.controller == MidiControllerPoint::pitchBend
-            ? juce::MidiMessage::pitchWheel(ch, point.value)
-            : juce::MidiMessage::controllerEvent(ch, point.controller, point.value);
-        meta.push_back({point.tick, 5, point.controller, message});
+        meta.push_back(detail::controllerEvent(point, point.tick, ch));
     }
     midi.addTrack(detail::buildSequence(options.trackName, notes, std::move(meta), clipEnd));
 
@@ -565,7 +584,11 @@ inline juce::MidiFile buildSongMidiFile(const ProjectDocument& doc,
 
     std::vector<ExportNote> rackDrumNotes;
     std::map<int, std::vector<ExportNote>> rackMelodicNotes;
-    struct TrackBucket { juce::String name; std::vector<ExportNote> notes; };
+    struct TrackBucket {
+        juce::String name;
+        std::vector<ExportNote> notes;
+        std::vector<detail::TimedEvent> controllers;
+    };
     std::vector<TrackBucket> exportedTracks;
     int nextCh = 0;
     int totalNotes = 0;
@@ -575,6 +598,7 @@ inline juce::MidiFile buildSongMidiFile(const ProjectDocument& doc,
         if (!trackAudible(t)) continue;
         const bool trackDrums = doc.tracks[static_cast<std::size_t>(t)].settings.instrument == 1;
         std::vector<ExportNote> trackNotes;
+        std::vector<detail::TimedEvent> controllers;
 
         for (const auto& r : doc.timeline.regions) {
             if (r.isPattern() || r.row != t || r.muted) continue;
@@ -594,21 +618,22 @@ inline juce::MidiFile buildSongMidiFile(const ProjectDocument& doc,
                                                     options.includeMutedTracks, rackDrumNotes, rackMelodicNotes);
                 continue;
             }
-            if (clip.pattern != nullptr && !clip.pattern->notes.empty())
+            if (clip.pattern != nullptr) {
                 detail::collectPianoRollNotes(*clip.pattern, cStart, cEnd, tickShift, 0, trackNotes);
+                detail::collectPianoRollControllers(*clip.pattern, cStart, cEnd, tickShift, controllers);
+            }
         }
 
-        if (!trackNotes.empty()) {
+        if (!trackNotes.empty() || !controllers.empty()) {
             const int trackChannel = trackDrums ? gmDrumChannel : detail::nextMelodicChannel(nextCh);
             for (auto& n : trackNotes) if (n.channel == 0) n.channel = trackChannel;
+            for (auto& event : controllers) event.message.setChannel(trackChannel);
             sanitizeNotes(trackNotes);
-        }
-        if (!trackNotes.empty()) {
             totalNotes += static_cast<int>(trackNotes.size());
             for (const auto& n : trackNotes) songMaxEnd = std::max(songMaxEnd, n.startTicks + n.lengthTicks);
             const auto trackName = doc.tracks[static_cast<std::size_t>(t)].name.isNotEmpty()
                 ? doc.tracks[static_cast<std::size_t>(t)].name : ProjectDocument::defaultTrackName(t);
-            exportedTracks.push_back({trackName, std::move(trackNotes)});
+            exportedTracks.push_back({trackName, std::move(trackNotes), std::move(controllers)});
         }
     }
 
@@ -632,7 +657,7 @@ inline juce::MidiFile buildSongMidiFile(const ProjectDocument& doc,
     if (!rackDrumNotes.empty()) {
         totalNotes += static_cast<int>(rackDrumNotes.size());
         for (const auto& n : rackDrumNotes) songMaxEnd = std::max(songMaxEnd, n.startTicks + n.lengthTicks);
-        exportedTracks.push_back({"Channel Rack Drums", std::move(rackDrumNotes)});
+        exportedTracks.push_back({"Channel Rack Drums", std::move(rackDrumNotes), {}});
     }
     for (auto& [chIdx, notes] : rackMelodicNotes) {
         if (notes.empty()) continue;
@@ -645,13 +670,13 @@ inline juce::MidiFile buildSongMidiFile(const ProjectDocument& doc,
         const juce::String label = chName.empty()
             ? "Rack " + juce::String(chIdx + 1)
             : juce::String::fromUTF8(chName.c_str(), static_cast<int>(chName.size()));
-        exportedTracks.push_back({label, std::move(notes)});
+        exportedTracks.push_back({label, std::move(notes), {}});
     }
 
     const juce::String seqName = options.sequenceName.isNotEmpty() ? options.sequenceName : juce::String("Alien Studio Song");
     midi.addTrack(detail::buildSequence(seqName, {}, std::move(conductorMeta), songMaxEnd));
-    for (const auto& bucket : exportedTracks)
-        midi.addTrack(detail::buildSequence(bucket.name, bucket.notes, {}, songMaxEnd));
+    for (auto& bucket : exportedTracks)
+        midi.addTrack(detail::buildSequence(bucket.name, bucket.notes, std::move(bucket.controllers), songMaxEnd));
 
     if (result != nullptr) {
         result->ok = true;
@@ -674,7 +699,7 @@ inline bool songHasExportableMidi(const ProjectDocument& doc,
     opts.includeMutedTracks = includeMutedTracks;
     ExportResult res;
     buildSongMidiFile(doc, opts, &res);
-    return res.noteCount > 0;
+    return res.trackCount > 1;
 }
 
 inline ExportResult exportClipToFile(const juce::File& target,
@@ -708,8 +733,8 @@ inline ExportResult exportSongToFile(const juce::File& target,
                                      const SongExportOptions& options = {}) {
     ExportResult built;
     const auto midi = buildSongMidiFile(doc, options, &built);
-    if (built.noteCount == 0 && !options.allowEmpty)
-        return {false, 1, 0, 0, built.lengthTicks, "No MIDI notes to export in the selected song range."};
+    if (built.trackCount <= 1 && !options.allowEmpty)
+        return {false, 1, 0, 0, built.lengthTicks, "No MIDI notes or controller points in the selected Song range."};
     return detail::writeMidiFile(ensureMidiExtension(target), midi, built.format, built.noteCount, built.lengthTicks);
 }
 
@@ -717,6 +742,8 @@ inline juce::String describeExport(const ExportResult& result, const juce::File&
     if (!result.ok) return "MIDI export failed: " + result.error;
     const auto fileName = ensureMidiExtension(target).getFileName();
     const int musicalTracks = result.format == 1 && result.trackCount > 1 ? result.trackCount - 1 : result.trackCount;
+    if (result.noteCount == 0)
+        return "Exported MIDI to " + fileName + " (960 PPQ).";
     if (musicalTracks <= 1)
         return "Exported " + juce::String(result.noteCount) + " notes to " + fileName + " (960 PPQ).";
     return "Exported " + juce::String(musicalTracks) + " MIDI tracks (" + juce::String(result.noteCount)

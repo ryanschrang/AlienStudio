@@ -2425,7 +2425,7 @@ private:
     void chooseMidiSongExport(std::int64_t from = 0, std::int64_t to = -1) {
         if (exportCancellation || projectBusy || controller.isBusy() || controller.isRecording()) return;
         if (!alien::midi_export::songHasExportableMidi(controller.document(), from, to)) {
-            const juce::String msg = "No MIDI notes to export in the selected song range.";
+            const juce::String msg = "No MIDI notes or controller points in the selected Song range.";
             timelineView.setStatus(msg);
             statusBar.setProjectStatus(msg, msg);
             return;
