@@ -193,7 +193,7 @@ struct RenameScene { int scene{-1}; juce::String name; };
 struct SetSceneFollowAction { int scene{-1}; FollowAction action{FollowAction::none}; int bars{4}; };
 // What a Session clip launches on its own track after playing `bars` bars (T2-05): the same actions as a scene's,
 // among the track's clips ("stop" stops the track).
-struct SetClipFollowAction { int track{-1}, scene{-1}; FollowAction action{FollowAction::none}; int bars{4}; };
+struct SetClipFollowAction { int track{-1}, scene{-1}; FollowAction action{FollowAction::none}; int bars{4}; FollowAction actionB{FollowAction::none}; int chanceA{100}; };
 // 7.4: how a Session clip launches. quantization: -1 the project's setting, 0 the next sixteenth, 1/2/4/8 sixteenths, 16..128 bars.
 struct SetClipLaunch { int track{-1}, scene{-1}; int quantization{ClipLaunch::projectDefault}; LaunchMode mode{LaunchMode::trigger}; bool legato{}; };
 struct DeleteScene { int scene{-1}; };

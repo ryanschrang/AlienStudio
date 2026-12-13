@@ -72,6 +72,61 @@ static void clipFollowChecks() {
     // A lone clip following itself plays on and asks for nothing.
     require(commands.execute(cmd::SetClipFollowAction{1, 0, FollowAction::next, 1}).changed, "the lone clip follows on");
     require(at(-1, 0, 48.0) == 0 && at(-1, 0, 48.5) == 0 && at(-1, 0, 60.5) == 0, "a lone clip just plays on");
+    // 7.4: A/B actions. The rules first: 100 percent keeps A, 0 takes B, and the draw splits the rest.
+    {
+        using alien::SceneFollow;
+        SceneFollow f{FollowAction::again, 2, FollowAction::next, 70};
+        require(f.valid() && f.hasDual() && f.follows() && !SceneFollow{}.hasDual() && !SceneFollow{FollowAction::next, 2}.hasDual(), "dual follow rules");
+        require(!SceneFollow{FollowAction::next, 2, FollowAction::none, 101}.valid() && !SceneFollow{FollowAction::next, 2, FollowAction::none, -1}.valid(), "the chance is 0 to 100");
+        int a = 0;
+        for (std::uint32_t r = 0; r < 1000; ++r) a += alien::follow::pick(f, r) == FollowAction::again ? 1 : 0;
+        require(a == 700, "70 percent of a spread of draws takes the first action");
+        f.chanceA = 100; require(alien::follow::pick(f, 99) == FollowAction::again, "100 percent always takes the first");
+        f.chanceA = 0; require(alien::follow::pick(f, 0) == FollowAction::next, "0 percent always takes the second");
+        require(alien::follow::targetAmong(FollowAction::again, 1, {0, 1, 2}, 5) == 1 && alien::follow::target(FollowAction::again, 1, 3, 5) == 1, "again targets the same scene");
+    }
+    // The command, its description, its refusals and its script round trip.
+    {
+        const cmd::SetClipFollowAction dual{0, 1, FollowAction::again, 2, FollowAction::next, 70};
+        const auto preview = commands.preview(cmd::Command{dual});
+        require(preview.ok && preview.changed, "a dual follow action previews");
+        require(cmd::describe(d, cmd::Command{dual}).contains("70%") && cmd::describe(d, cmd::Command{dual}).contains("next clip"), "it describes the split");
+        require(!commands.execute(cmd::SetClipFollowAction{0, 1, FollowAction::next, 2, FollowAction::none, 120}).ok, "a chance over 100 is refused");
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(cmd::Command{dual}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{dual}))), error);
+        const auto* back = parsed ? std::get_if<cmd::SetClipFollowAction>(&*parsed) : nullptr;
+        require(back && back->action == FollowAction::again && back->actionB == FollowAction::next && back->chanceA == 70, "the split survives a script round trip");
+        const auto base = cmd::parse(cmd::name(cmd::Command{edit}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{edit}))), error);
+        const auto* single = base ? std::get_if<cmd::SetClipFollowAction>(&*base) : nullptr;
+        require(single && single->actionB == FollowAction::none && single->chanceA == 100, "a script without the split still means one action");
+        // Saved (format 94); a format 93 file cannot hold it.
+        require(commands.execute(dual).ok && d.clipFollow(0, 1) == alien::SceneFollow{FollowAction::again, 2, FollowAction::next, 70}, "the split is applied");
+        const auto json = alien::serializeSessionProject(alien::toProjectData(d));
+        alien::SessionProjectData loaded;
+        require(alien::parseSessionProject(json, loaded, error) && loaded.clips[1][0].follow == alien::SceneFollow{FollowAction::again, 2, FollowAction::next, 70}, ("the split is saved with the clip: " + error).toRawUTF8());
+        auto old = juce::JSON::parse(json);
+        old.getDynamicObject()->setProperty("version", 93);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error) && error.contains("format 94"), "a format 93 file cannot hold it");
+        require(commands.execute(cmd::SetClipFollowAction{0, 1, FollowAction::none, 4}).ok && d.clipFollow(0, 1).isDefault(), "it can be cleared");
+    }
+    // Live: "again" with no split asks for the same clip once every two bars; a 0 percent first action takes the second (stop).
+    {
+        require(commands.execute(cmd::SetClipFollowAction{0, 1, FollowAction::again, 2}).ok, "a clip that asks for itself again");
+        int asks = 0;
+        for (double beat = 100.0; beat < 140.0; beat += 0.25) {
+            engine->requestedPianoRollClip[0].store(-2);
+            const int asked = at(1, -1, beat);
+            asks += asked;
+            if (asked == 1) require(engine->requestedPianoRollClip[0].load() == 1, "it is the same clip that is asked for");
+        }
+        require(asks >= 3, "the loop is asked for again at each follow point");
+        require(commands.execute(cmd::SetClipFollowAction{0, 2, FollowAction::next, 1, FollowAction::stop, 0}).ok, "second action only");
+        engine->requestedPianoRollClip[0].store(-2);
+        require(at(2, -1, 201.0) == 1 && engine->requestedPianoRollClip[0].load() == -1, "0 percent takes the second action, which stops the track");
+        require(commands.execute(cmd::SetClipFollowAction{0, 2, FollowAction::none, 1, FollowAction::stop, 100}).ok, "play on is the first action");
+        engine->requestedPianoRollClip[0].store(-2);
+        require(at(-1, -1, 300.0) == 0 && at(2, -1, 301.0) == 0 && engine->requestedPianoRollClip[0].load() == -2, "a chosen none plays on and asks for nothing");
+    }
     engine->sessionBeat.store(-1.0);
     require(c.runClipFollowActions() == 0, "nothing while the transport is stopped");
     std::cout << "PASS: clip follow actions" << std::endl;
