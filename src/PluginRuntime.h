@@ -1,6 +1,7 @@
 #pragma once
 #include "BusRouting.h"
 #include "EffectSlotMix.h"
+#include "InternalInput.h"
 #include "HardwareIO.h"
 #include "ParameterAutomation.h"
 #include "PluginFault.h"
@@ -754,6 +755,25 @@ public:
         if (plan.anySource[i]) for (int c = 0; c < 2; ++c) buffer.addFrom(c, 0, busFeed[i], c, 0, samples);
         runEffects(racks[static_cast<std::size_t>(busIndex(b))], busIndex(b), buffer, samples);
         align(busDelays[i], buffer, samples, plan.outputDelay[i]);
+    }
+    // How late, in samples, an internal recording source (InternalInput.h) is against the timeline: the
+    // alignment stages its signal has been through by the point it is tapped. A recording subtracts this
+    // from where the take lands, the way a hardware take subtracts the device's round trip.
+    int tapLatency(const InternalSource& source) const noexcept {
+        const int channels = rackChannelLatency();
+        int tracks = 0;
+        for (int t = 0; t < maxSessionTracks; ++t) tracks = std::max(tracks, rackLatency(racks[static_cast<std::size_t>(t)]));
+        switch (source.kind) {
+        case InternalKind::master: return latencySamples();
+        case InternalKind::trackPreFx: return channels;
+        case InternalKind::trackPostFx: return channels + tracks;
+        case InternalKind::bus: {
+            const auto plan = busPlan(bus_routing::allActive());
+            const auto i = static_cast<std::size_t>(std::clamp(source.index, 0, maxBuses - 1));
+            return channels + tracks + plan.outputLatency[i] + plan.outputDelay[i];
+        }
+        }
+        return 0;
     }
     // The delay the bus chains add: the slowest route from a track to the master.
     int busLatency() const noexcept { return busPlan(bus_routing::allActive()).masterLatency; }

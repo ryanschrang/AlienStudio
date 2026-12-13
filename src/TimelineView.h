@@ -1186,7 +1186,7 @@ public:
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
-                   cmdMidiSourceBase = 600, cmdMidiChannelBase = 620 };
+                   cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
     juce::PopupMenu placeMenu(int row) const {
         juce::PopupMenu menu;
         const auto& d = controller.document();
@@ -2534,12 +2534,28 @@ public:
     juce::String inputText(int track) const {
         if(controller.isTrackFrozen(track))return "Frozen audio";
         const auto& s = controller.document().tracks[static_cast<std::size_t>(track)].settings;
+        if (isInternalInput(s.input)) return internalSourceName(s.input);
         return "In " + juce::String(s.input + 1) + (s.stereoInput ? "+" + juce::String(s.input + 2) : juce::String());
+    }
+    // "Resampling", "Drums (pre-FX)", "Drums (post-FX)", "Bus 1": what an internal input records.
+    juce::String internalSourceName(int input) const {
+        const auto& d = controller.document();
+        const auto source = decodeInternalInput(input);
+        if (!source) return "Unknown source";
+        switch (source->kind) {
+        case InternalKind::master: return "Resampling";
+        case InternalKind::bus: return source->index < maxBuses && d.buses[static_cast<std::size_t>(source->index)].used ? d.buses[static_cast<std::size_t>(source->index)].name : "Bus " + juce::String(source->index + 1);
+        case InternalKind::trackPreFx: case InternalKind::trackPostFx: {
+            const auto name = source->index < d.trackCount() ? d.tracks[static_cast<std::size_t>(source->index)].name : "Track " + juce::String(source->index + 1);
+            return name + (source->kind == InternalKind::trackPreFx ? " (pre-FX)" : " (post-FX)");
+        }
+        }
+        return {};
     }
     bool inputAvailable(int track) const {
         const auto& s = controller.document().tracks[static_cast<std::size_t>(track)].settings;
         const int count = inputNames ? inputNames().size() : 0;
-        return s.input + (s.stereoInput ? 1 : 0) < count;
+        return inputUsable(s.input, s.stereoInput, count);
     }
     // Called a few times a second: reads each track's input level and repaints the headers whose meters moved.
     void updateInputMeters() {
@@ -2569,6 +2585,23 @@ private:
         for (int i = 0; i + 1 < names.size() && i + 1 < maxTrackInputs; i += 2)
             inputs.addItem(cmdInputStereoBase + i, "Stereo: " + juce::String(i + 1) + "+" + juce::String(i + 2) + "  " + names[i] + " / " + names[i + 1],
                            true, s.stereoInput && s.input == i);
+        // ROADMAP 7.2: record what the project plays instead of a device input. Always stereo, never monitored.
+        const auto& d = controller.document();
+        juce::PopupMenu internal;
+        internal.addItem(cmdInternalBase + resamplingTap, "Resampling (the master)", true, s.input == internalInput(InternalKind::master));
+        internal.addSeparator();
+        for (int t = 0; t < d.trackCount(); ++t) {
+            const auto& name = d.tracks[static_cast<std::size_t>(t)].name;
+            internal.addItem(cmdInternalBase + trackPreTapBase + t, name + " (pre-FX)", true, s.input == internalInput(InternalKind::trackPreFx, t));
+            internal.addItem(cmdInternalBase + trackPostTapBase + t, name + " (post-FX)", true, s.input == internalInput(InternalKind::trackPostFx, t));
+        }
+        bool anyBus = false;
+        for (int b = 0; b < maxBuses; ++b) {
+            if (!d.buses[static_cast<std::size_t>(b)].used) continue;
+            if (!anyBus) internal.addSeparator();
+            anyBus = true;
+            internal.addItem(cmdInternalBase + busTapBase + b, d.buses[static_cast<std::size_t>(b)].name, true, s.input == internalInput(InternalKind::bus, b));
+        }
         monitor.addItem(cmdMonitorBase + static_cast<int>(InputMonitor::automatic), "Auto (while armed)", true, s.monitor == static_cast<int>(InputMonitor::automatic));
         monitor.addItem(cmdMonitorBase + static_cast<int>(InputMonitor::always), "In (always)", true, s.monitor == static_cast<int>(InputMonitor::always));
         monitor.addItem(cmdMonitorBase + static_cast<int>(InputMonitor::off), "Off", true, s.monitor == static_cast<int>(InputMonitor::off));
@@ -2582,6 +2615,7 @@ private:
         menu.addItem(s.frozen()?cmdUnfreeze:cmdFreeze,s.frozen()?"Unfreeze track":"Freeze track (render audio)",!controller.isBusy() && !controller.isRecording());
         if (s.frozen()) menu.addItem(cmdFlatten, "Flatten frozen track", controller.canEditMidiClips());
         menu.addSubMenu("Input (" + inputText(track) + ")", inputs,!s.frozen());
+        menu.addSubMenu("Audio from (resample)", internal, !s.frozen());
         menu.addSubMenu("Monitor input", monitor,!s.frozen());
         menu.addSubMenu("MIDI input port", midiSource, !s.frozen());
         menu.addSubMenu("MIDI input channel", midiChannel, !s.frozen());
@@ -2601,6 +2635,7 @@ private:
         }
         else if (id == cmdArm) toggleArm(track);
         else if (id >= cmdMonitorBase && id <= cmdMonitorBase + 2) setTrackMonitor(track, static_cast<InputMonitor>(id - cmdMonitorBase));
+        else if (id >= cmdInternalBase && id < cmdInternalBase + internalTapCount) setTrackInput(track, internalInputForTap(id - cmdInternalBase), true);
         else if (id >= cmdInputMonoBase && id < cmdInputMonoBase + maxTrackInputs) setTrackInput(track, id - cmdInputMonoBase, false);
         else if (id >= cmdInputStereoBase && id < cmdInputStereoBase + maxTrackInputs) setTrackInput(track, id - cmdInputStereoBase, true);
         else if (id >= cmdMidiSourceBase && id <= cmdMidiSourceBase + static_cast<int>(MidiInputPipe::maxSources)) {

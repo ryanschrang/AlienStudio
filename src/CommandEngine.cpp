@@ -810,7 +810,10 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         if (const auto* c = std::get_if<SetTrackArmed>(&command)) return recordingTrack(c->track);
         if (const auto* c = std::get_if<SetTrackInput>(&command)) {
             if (const auto why = recordingTrack(c->track); why.isNotEmpty()) return why;
-            return c->input >= 0 && c->input + (c->stereo ? 1 : 0) < maxTrackInputs ? juce::String{}
+            if (isInternalInput(c->input))
+                return validTrackInput(c->input, c->stereo, maxTrackInputs) ? juce::String{}
+                    : juce::String(c->stereo ? "That is not an internal audio source." : "An internal audio source (Resampling, a track or a bus) is always stereo.");
+            return validTrackInput(c->input, c->stereo, maxTrackInputs) ? juce::String{}
                 : "Track inputs are numbered 0 to " + juce::String(maxTrackInputs - 1) + ", and a stereo input also takes the next one.";
         }
         if (const auto* c = std::get_if<SetTrackMonitor>(&command)) {

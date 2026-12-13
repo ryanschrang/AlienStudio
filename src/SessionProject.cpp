@@ -1520,6 +1520,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             }
             if (armed.isBool()) track.armed = static_cast<bool>(armed);
             if (input.isInt()) track.input = static_cast<int>(input);
+            if (formatVersion < 87 && isInternalInput(track.input)) { error = "Invalid track recording settings."; return false; }   // internal audio inputs arrived in format 86
             if (stereoInput.isBool()) track.stereoInput = static_cast<bool>(stereoInput);
             if (monitor.isInt()) track.monitor = static_cast<int>(monitor);
             if (formatVersion >= 74) {

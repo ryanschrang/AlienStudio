@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include "BusRouting.h"
+#include "InternalInput.h"
 #include "SessionCapacity.h"
 #include "SoundSettings.h"
 #include "SynthEngine.h"
@@ -64,7 +65,7 @@ struct TrackSettings {
         for (const float level : send) if (!std::isfinite(level) || level < 0 || level > 1) return false;
         return ((output >= -1 && output < maxBuses) || isHardwareTrackOutput(output)) && freezeScene >= -1 && freezeScene < maxSessionScenes && instrument >= 0 && instrument <= 1 && preset >= 0 && preset < presetCount && std::isfinite(gain) && gain >= 0 && gain <= 2
             && std::isfinite(pan) && pan >= -1 && pan <= 1
-            && input >= 0 && input + (stereoInput ? 1 : 0) < maxTrackInputs && monitor >= 0 && monitor <= 2
+            && validTrackInput(input, stereoInput, maxTrackInputs) && monitor >= 0 && monitor <= 2
             && drum.valid() && strings.valid() && midiOut.channel >= 1 && midiOut.channel <= 16
             && std::isfinite(midiOut.offsetMs) && midiOut.offsetMs >= -5000.0 && midiOut.offsetMs <= 5000.0
             && midiOut.deviceName.length() <= 255 && (midiOut.deviceIdentifier.isEmpty() || midiOut.valid())
