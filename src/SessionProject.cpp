@@ -9,6 +9,9 @@ namespace alien {
 namespace {
 }   // namespace
 
+// A saved list of drum pad entries holds one bank (16), all 128 pads, or, in a project from before format 83, eight pads.
+static bool drumPadListSizeOk(int size, int version) noexcept { return size == drumBankSize || size == drumPadCount || (size == drumSlicePadCount && version < 83); }
+
 static_assert(automation::midiFxParamsPerDevice == midifx::paramCount, "a MIDI FX lane must reach every device parameter");
 
 namespace {
@@ -656,17 +659,22 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         }
         rootObject->setProperty("sceneFollows", juce::var(follows));
     }
+    // Format 91: a kit has 128 pads. The saved lists have 16 entries unless a pad past the first bank is in use anywhere.
+    std::size_t padsWritten = static_cast<std::size_t>(drumBankSize);
+    for (std::size_t t = 0; t < project.drumPaths.size() && padsWritten < static_cast<std::size_t>(drumPadCount); ++t)
+        for (std::size_t p = static_cast<std::size_t>(drumBankSize); p < static_cast<std::size_t>(drumPadCount); ++p)
+            if (project.drumPaths[t][p].isNotEmpty() || !project.drumSlices[t][p].whole() || project.drumPads[t][p] != DrumPadSettings::initial(static_cast<int>(p))) padsWritten = static_cast<std::size_t>(drumPadCount);
     juce::Array<juce::var> kits;
     for (const auto& kit : project.drumPaths) {
         juce::Array<juce::var> pads;
-        for (const auto& path : kit) pads.add(path);
+        for (std::size_t p = 0; p < padsWritten; ++p) pads.add(kit[p]);
         kits.add(juce::var(pads));
     }
     rootObject->setProperty("drumPaths", juce::var(kits));
     juce::Array<juce::var> sliceKits;
     for (const auto& kit : project.drumSlices) {
         juce::Array<juce::var> pads;
-        for (const auto& slice : kit) pads.add(juce::var(juce::Array<juce::var>{slice.start, slice.end}));
+        for (std::size_t p = 0; p < padsWritten; ++p) pads.add(juce::var(juce::Array<juce::var>{kit[p].start, kit[p].end}));
         sliceKits.add(juce::var(pads));
     }
     rootObject->setProperty("drumSlices", juce::var(sliceKits));
@@ -678,7 +686,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             juce::Array<juce::var> banks;
             for (const auto& bank : project.drumPads) {
                 juce::Array<juce::var> pads;
-                for (const auto& s : bank) {
+                for (std::size_t p = 0; p < padsWritten; ++p) {
+                    const auto& s = bank[p];
                     auto pad = juce::var(new juce::DynamicObject()); auto* o = pad.getDynamicObject();
                     o->setProperty("volume", static_cast<double>(s.volume)); o->setProperty("pan", static_cast<double>(s.pan));
                     o->setProperty("tune", static_cast<double>(s.tune)); o->setProperty("reverse", s.reverse);
@@ -1693,7 +1702,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         for (int t = 0; t < trackCount; ++t) {
             const auto* pads = (*kits)[t].getArray();
             // A kit saved before format 83 has eight pads; the other eight stay empty.
-            if (pads == nullptr || (pads->size() != drumPadCount && !(pads->size() == drumSlicePadCount && static_cast<int>(version) < 83))) { error = "Invalid drum pads."; return false; }
+            if (pads == nullptr || !drumPadListSizeOk(pads->size(), static_cast<int>(version))) { error = "Invalid drum pads."; return false; }
             for (int p = 0; p < pads->size(); ++p) {
                 if (!(*pads)[p].isString()) { error = "Invalid drum sample path."; return false; }
                 parsed.drumPaths[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)] = (*pads)[p].toString();
@@ -1706,7 +1715,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (!kits || kits->size() != trackCount) { error = "Invalid drum slice kits."; return false; }
         for (int t = 0; t < trackCount; ++t) {
             const auto* pads = (*kits)[t].getArray();
-            if (!pads || (pads->size() != drumPadCount && !(pads->size() == drumSlicePadCount && static_cast<int>(version) < 83))) { error = "Invalid drum slice pads."; return false; }
+            if (!pads || !drumPadListSizeOk(pads->size(), static_cast<int>(version))) { error = "Invalid drum slice pads."; return false; }
             for (int p = 0; p < pads->size(); ++p) {
                 const auto* range = (*pads)[p].getArray();
                 if (!range || range->size() != 2 || !(*range)[0].isInt() || !(*range)[1].isInt()) { error = "Invalid drum slice frames."; return false; }
@@ -1722,8 +1731,8 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         const auto number = [](const juce::var& v, float& out) { if (!(v.isInt() || v.isInt64() || v.isDouble())) return false; out = static_cast<float>(static_cast<double>(v)); return std::isfinite(out); };
         for (int t = 0; t < trackCount; ++t) {
             const auto* pads = (*banks)[t].getArray();
-            if (pads == nullptr || pads->size() != drumPadCount) { error = "Invalid drum pad settings."; return false; }
-            for (int p = 0; p < drumPadCount; ++p) {
+            if (pads == nullptr || !drumPadListSizeOk(pads->size(), 91) ) { error = "Invalid drum pad settings."; return false; }
+            for (int p = 0; p < pads->size(); ++p) {
                 const auto* o = (*pads)[p].getDynamicObject();
                 DrumPadSettings s;
                 if (o == nullptr || !o->getProperty("reverse").isBool() || !o->getProperty("filter").isInt() || !o->getProperty("choke").isInt()

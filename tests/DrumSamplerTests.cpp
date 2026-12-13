@@ -95,7 +95,7 @@ static void padSoundTests() {
     ramp.buildWaveform();
     alien::SessionAudioClip flat; flat.sampleRate = 48000; flat.channels = 1; flat.frames = 4800; flat.left.assign(4800, 1.0f); flat.buildWaveform();
     const auto near = [](float a, float b, float tolerance) { return std::abs(a - b) <= tolerance; };
-    check(DrumPadSettings{}.plain() && DrumPadSettings{}.valid() && alien::drumPadCount == 16, "the default pad sound is plain and valid, in a 16-pad bank");
+    check(DrumPadSettings{}.plain() && DrumPadSettings{}.valid() && alien::drumPadCount == 128, "the default pad sound is plain and valid, in a 128-pad bank");
     check(DrumPadSettings::initial(2).choke == 1 && DrumPadSettings::initial(3).choke == 1 && DrumPadSettings::initial(0).choke == 0, "pads 3 and 4 start in choke group 1");
     DrumPadSettings bad; bad.volume = 3.0f; check(!bad.valid(), "a level over 2 is not valid");
     bad = {}; bad.choke = 9; check(!bad.valid(), "choke group 9 is not valid");
@@ -177,6 +177,41 @@ static void padSoundTests() {
         check(controls.load() == s, "the controls hold the settings the engine reads");
     }
 }
+static void padBankTests() {
+    using alien::DrumPadSettings;
+    check(alien::drumPadForNote(36) == 0 && alien::drumPadForNote(51) == 15 && alien::drumPadForNote(127) == 91 && alien::drumPadForNote(0) == 92
+          && alien::drumPadForNote(35) == 127 && alien::drumPadForNote(-1) == -1 && alien::drumPadForNote(128) == -1, "a note maps to its pad, the first pad on note 36");
+    bool roundTrip = true; for (int p = 0; p < alien::drumPadCount; ++p) roundTrip = roundTrip && alien::drumPadForNote(alien::drumNoteForPad(p)) == p;
+    for (int n = 0; n < 128; ++n) roundTrip = roundTrip && alien::drumNoteForPad(alien::drumPadForNote(n)) == n;
+    check(roundTrip, "every pad has one note and every note one pad");
+    DrumPadSettings last; last.layerOf = 128; check(last.valid(), "a pad can be a layer of pad 128");
+    last.layerOf = 129; check(!last.valid(), "but not of pad 129");
+    alien::SessionAudioClip hit; hit.sampleRate = 48000; hit.channels = 1; hit.frames = 4800; hit.left.assign(4800, 1.0f); hit.buildWaveform();
+    const auto level = [](alien::DrumSampler& d, int note) { d.stop(); d.noteOn(note, 1.0f); return d.nextSample()[0]; };
+    {   // pads in the later banks play the notes the mapping gives them
+        alien::DrumSampler d; d.prepare(48000);
+        for (const int pad : {16, 91, 92, 127}) d.setSample(pad, &hit);
+        check(level(d, 52) > 0.1f && level(d, 127) > 0.1f && level(d, 0) > 0.1f && level(d, 35) > 0.1f, "pads 17, 92, 93 and 128 play notes 52, 127, 0 and 35");
+        check(level(d, 36) == 0.0f && level(d, 53) == 0.0f && level(d, 1) == 0.0f, "other notes with no sample are silent");
+        DrumPadSettings quiet; quiet.volume = 0.5f; d.setPad(127, quiet);
+        check(std::abs(level(d, 35) - 0.125f) < 1e-6f, "a later pad has its own sound");
+        DrumPadSettings layer; layer.layerOf = 93; layer.velMin = 100; d.setPad(127, layer);
+        DrumPadSettings low; low.velMax = 99; d.setPad(92, low);
+        d.stop(); d.noteOn(0, 0.9f); check(d.nextSample()[0] > 0.0f && d.voicesInUse() == 1, "a layer in the last bank follows its pad");
+    }
+    {   // the stored part of a kit table
+        alien::DrumPadList<int> list;
+        check(list.stored() == 16 && list.size() == 128 && list[100] == 0, "a table stores 16 and reads zero beyond");
+        check(list.stored() == 16, "reading does not store");
+        list.edit(100) = 7;
+        check(list.stored() == 101 && list[100] == 7 && list[99] == 0, "writing stores up to that entry");
+        std::array<int, 128> full = list; check(full[100] == 7 && full[0] == 0, "it converts to the full array");
+        alien::DrumPadList<int> back = full; check(back.stored() == 101 && back == list && back == full, "and back");
+        back.edit(100) = 0; alien::DrumPadList<int> plain; check(back == plain && back == std::array<int, 128>{}, "stored entries that equal the default count as unset");
+        std::array<int, 128> none{}; alien::DrumPadList<int> trimmed = none; check(trimmed.stored() == 16, "a table with nothing past bank 1 stores 16");
+        alien::DrumPadList<DrumPadSettings> settings; check(settings[2].choke == 1 && settings[3].choke == 1 && settings[18].choke == 0 && settings == alien::initialDrumPads(), "the hat pair is in the first bank");
+    }
+}
 static void padGateTests() {
     using alien::DrumPadSettings;
     alien::SessionAudioClip long1; long1.sampleRate = 48000; long1.channels = 1; long1.frames = 96000; long1.left.assign(96000, 1.0f); long1.buildWaveform();
@@ -218,7 +253,7 @@ static void padLayerTests() {
     const auto near = [](float a, float b) { return std::abs(a - b) <= 1e-6f; };
     const auto hit = [](alien::DrumSampler& d, int note, float velocity) { d.stop(); d.noteOn(note, velocity); return d.nextSample()[0]; };
     DrumPadSettings bad; bad.velMin = 90; bad.velMax = 40; check(!bad.valid(), "a velocity range with its ends the wrong way round is not valid");
-    bad = {}; bad.layerOf = 17; check(!bad.valid(), "a layer of pad 17 is not valid");
+    bad = {}; bad.layerOf = 129; check(!bad.valid(), "a layer of pad 129 is not valid");
     alien::DrumPadBank bank = alien::initialDrumPads(); bank[1].layerOf = 1; check(alien::drumBankValid(bank), "a layer of another pad is valid");
     bank[2].layerOf = 2; check(!alien::drumBankValid(bank), "a layer of a layer is not");
     bank = alien::initialDrumPads(); bank[1].layerOf = 2; check(!alien::drumBankValid(bank), "a pad cannot be a layer of itself");
@@ -254,6 +289,7 @@ int main() {
     padSoundTests();
     padLayerTests();
     padGateTests();
+    padBankTests();
     sliceTests();
     alien::SessionAudioClip clip;
     clip.sampleRate=24000; clip.frames=4; clip.channels=1; clip.left={1,0.5f,0.25f,0}; clip.buildWaveform();

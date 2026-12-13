@@ -161,7 +161,8 @@ public:
     std::atomic<double> captureClockNow{0.0};
     // A Song-view audio take (recording.audioTake): the armed tracks' sinks and what was captured.
     std::unique_ptr<alien::SongTakeCapture> songTake = std::make_unique<alien::SongTakeCapture>();
-    std::array<alien::DrumKitControls, sessionTracks> drumKits;
+    // 128 pads a track (about 9 KiB each) are too big to sit inside the engine object: tests keep a whole engine on the stack.
+    FixedHeapArray<alien::DrumKitControls, sessionTracks> drumKits;
     std::array<NoteQueue, sessionTracks> drumAuditions;
     std::atomic<int> liveDrumTrack{-1};
     // A Channel Rack channel whose plugin instrument plays the live MIDI (T1-09), or -1. A track in liveDrumTrack,
