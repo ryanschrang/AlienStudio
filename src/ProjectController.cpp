@@ -950,6 +950,18 @@ bool ProjectController::editTrackStereo(int track, float width, bool invert, con
     return true;
 }
 
+bool ProjectController::editTrackSplitPan(int track, SplitPanSettings splitPan, const juce::String& gesture) {
+    if (busy || track < 0 || track >= doc.trackCount() || !splitPan.valid()) return false;
+    const auto index = static_cast<std::size_t>(track);
+    auto& settings = doc.tracks[index].settings;
+    if (settings.splitPan == splitPan) return false;
+    const bool modeChanged = settings.splitPan.enabled != splitPan.enabled;
+    settings.splitPan = splitPan;
+    engine.tracks[index].setSplitPan(splitPan);
+    commit(modeChanged ? "Change pan mode" : "Change split stereo pan", -1, -1, gesture, gesture.isNotEmpty());
+    return true;
+}
+
 bool ProjectController::setTrackMute(int track, bool muted) {
     if (busy || track < 0 || track >= doc.trackCount()) return false;
     doc.tracks[static_cast<std::size_t>(track)].settings.mute = muted;

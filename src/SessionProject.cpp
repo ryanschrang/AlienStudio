@@ -607,6 +607,14 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("pan", track.pan);
         if (track.stereoWidth != 1.0f) object->setProperty("stereoWidth", track.stereoWidth);
         if (track.invertPolarity) object->setProperty("invertPolarity", true);
+        if (track.splitPan != SplitPanSettings{}) {
+            const juce::var split(new juce::DynamicObject());
+            auto* splitObject = split.getDynamicObject();
+            splitObject->setProperty("left", track.splitPan.left);
+            splitObject->setProperty("right", track.splitPan.right);
+            splitObject->setProperty("enabled", track.splitPan.enabled);
+            object->setProperty("splitPan", split);
+        }
         object->setProperty("mute", track.mute);
         object->setProperty("solo", track.solo);
         object->setProperty("freezeScene",track.freezeScene);
@@ -1573,6 +1581,17 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     return false;
                 }
                 track.stereoWidth = static_cast<float>(width);
+            }
+            if (object->hasProperty("splitPan")) {
+                const auto split = object->getProperty("splitPan");
+                const auto left = split.getProperty("left", {}), right = split.getProperty("right", {});
+                const auto enabled = split.getProperty("enabled", {});
+                if ((!left.isDouble() && !left.isInt()) || (!right.isDouble() && !right.isInt()) || !enabled.isBool()
+                    || !SplitPanSettings::validPan(static_cast<double>(left)) || !SplitPanSettings::validPan(static_cast<double>(right))) {
+                    error = "Invalid track split stereo pan.";
+                    return false;
+                }
+                track.splitPan = {static_cast<float>(left), static_cast<float>(right), static_cast<bool>(enabled)};
             }
             if (object->hasProperty("invertPolarity")) {
                 const auto inverted = object->getProperty("invertPolarity");

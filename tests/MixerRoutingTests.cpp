@@ -757,8 +757,160 @@ static void trackStereoPanelAndProject() {
         "older projects restore neutral stereo controls");
 }
 
+static void splitStereoPan() {
+    alien::TrackMixer mixer;
+    mixer.prepare(48000);
+    alien::TrackSettings settings;
+    settings.splitPan.enabled = true;
+    mixer.setTarget(settings, false);
+    float left = 0.75f, right = 0.25f;
+    mixer.process(left, right);
+    require(left == 0.75f && right == 0.25f, "default split pan preserves both channels");
+
+    settings.splitPan = {1.0f, 0.0f, true};
+    mixer.setTarget(settings, false);
+    mixer.process(left, right);
+    require(left < 0.75f && left > 0.125f && !mixer.settled(), "split pan changes glide from the old position");
+    for (int i = 0; i < 4096; ++i) {
+        left = 0.75f; right = 0.25f;
+        mixer.process(left, right);
+    }
+    require(left == 0.125f && right == 0.875f && mixer.settled(), "each input is panned independently");
+
+    settings.splitPan.right = -1.0f;
+    mixer.prepare(48000);
+    mixer.setTarget(settings, false);
+    left = 0.75f; right = 0.25f;
+    mixer.process(left, right);
+    require(left == 0.25f && right == 0.75f, "opposite hard pans swap the channels");
+
+    settings.splitPan.right = 0.0f;
+    settings.gain = 0.5f;
+    settings.pan = 0.25f;
+    mixer.prepare(48000);
+    left = 0.75f; right = 0.25f;
+    mixer.processAutomated(left, right, settings, false);
+    require(left == 0.046875f && right == 0.4375f, "balance and fader automation apply after split pan");
+}
+
+static void splitPanPanelAndProject() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::TrackMixerPanel panel(controller, engine->tracks, engine->returns, engine->masterControls, engine->buses);
+    auto* strip = panel.trackStrip(0);
+    juce::Button* mode = nullptr;
+    juce::Slider* left = nullptr;
+    juce::Slider* right = nullptr;
+    juce::Slider* balance = nullptr;
+    for (auto* child : strip->getChildren()) {
+        const auto name = child->getName();
+        if (name.endsWith(" pan mode")) mode = dynamic_cast<juce::Button*>(child);
+        if (name.endsWith(" left channel pan")) left = dynamic_cast<juce::Slider*>(child);
+        if (name.endsWith(" right channel pan")) right = dynamic_cast<juce::Slider*>(child);
+        if (name.endsWith(" balance")) balance = dynamic_cast<juce::Slider*>(child);
+    }
+    require(mode && left && right && balance && balance->isVisible() && !left->isVisible() && !right->isVisible(),
+        "legacy balance is the default pan mode");
+    strip->setSize(118, 410);
+    mode->setToggleState(true, juce::dontSendNotification);
+    mode->onClick();
+    require(!balance->isVisible() && left->isVisible() && right->isVisible()
+        && !left->getBounds().isEmpty() && !right->getBounds().isEmpty() && !left->getBounds().intersects(right->getBounds()),
+        "split mode presents both panners on a narrow strip");
+    left->onDragStart();
+    left->setValue(-50, juce::sendNotificationSync);
+    left->setValue(25, juce::sendNotificationSync);
+    left->onDragEnd();
+    right->setValue(0, juce::sendNotificationSync);
+    const alien::SplitPanSettings positioned{0.25f, 0.0f, true};
+    require(controller.document().tracks[0].settings.splitPan == positioned
+        && engine->tracks[0].snapshot().splitPan == positioned, "both panners reach project and engine");
+    require(controller.undo() && controller.undo()
+        && engine->tracks[0].snapshot().splitPan == alien::SplitPanSettings{-1.0f, 1.0f, true},
+        "the left drag and right change are separate undo steps");
+    require(controller.undo() && !engine->tracks[0].snapshot().splitPan.enabled
+        && controller.redo() && controller.redo() && controller.redo(), "mode has its own undo step");
+    strip->refreshSettings();
+    mode->setToggleState(false, juce::dontSendNotification);
+    mode->onClick();
+    const alien::SplitPanSettings bypassed{0.25f, 0.0f, false};
+    require(engine->tracks[0].snapshot().splitPan == bypassed && balance->isVisible(),
+        "switching to balance preserves the stored split positions");
+
+    alien::SessionProjectData project, loaded;
+    project.trackSettings[0].splitPan = bypassed;
+    project.trackSettings[1].splitPan = positioned;
+    const auto json = alien::serializeSessionProject(project);
+    juce::String error;
+    require(alien::parseSessionProject(json, loaded, error) && loaded.trackSettings[0].splitPan == bypassed
+        && loaded.trackSettings[1].splitPan == positioned && loaded.trackSettings[2].splitPan == alien::SplitPanSettings{},
+        "split pan round-trips in either mode and defaults when absent");
+    const auto malformed = juce::JSON::parse(json);
+    const auto tracks = malformed.getProperty("trackSettings", {});
+    const auto split = (*tracks.getArray())[0].getProperty("splitPan", {});
+    split.getDynamicObject()->setProperty("right", 1.001);
+    require(!alien::parseSessionProject(juce::JSON::toString(malformed), loaded, error)
+        && error.contains("split stereo pan"), "invalid split pan positions are rejected");
+}
+
+static void trackCuePfl() {
+    Rig rig;
+    rig.engine->cueOutput.activeChannels.store(0b110101);
+    rig.engine->cueOutput.target.store(4);
+    rig.engine->cueOutput.pflTracks.store(1);
+    rig.track().gain.store(0.0f);
+    rig.track().pan.store(1.0f);
+    rig.track().mute.store(true);
+    rig.track(1).solo.store(true);
+    std::array<float, 1024> headphoneLeft{}, headphoneRight{};
+    float* outputs[]{rig.left.data(), rig.right.data(), headphoneLeft.data(), headphoneRight.data()};
+    const auto render = [&] {
+        const auto before = allocations;
+        rig.engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 4, 1024, {});
+        require(allocations == before, "PFL routing allocates no memory in the audio callback");
+    };
+    for (int block = 0; block < 12; ++block) render();
+    require(approx(headphoneLeft.back(), 0.2f) && approx(headphoneRight.back(), 0.2f)
+        && approx(rig.left.back(), 0.0f) && approx(rig.right.back(), 0.0f),
+        "PFL hears the cued track before pan and fader, even if muted or excluded by solo");
+    rig.engine->masterControls.gain.store(0.0f);
+    render();
+    require(approx(headphoneLeft.back(), 0.2f) && approx(headphoneRight.back(), 0.2f), "PFL ignores the master fader");
+    outputs[3] = nullptr;
+    render();
+    require(approx(headphoneLeft.back(), 0.0f), "PFL requires both hardware buffers");
+    outputs[3] = headphoneRight.data();
+    for (const int destination : {alien::cueMuted, alien::cueOnMain}) {
+        rig.engine->cueOutput.target.store(destination);
+        render();
+        require(approx(headphoneLeft.back(), 0.0f) && approx(headphoneRight.back(), 0.0f)
+            && approx(rig.left.back(), 0.0f) && approx(rig.right.back(), 0.0f), "PFL never falls back to Main");
+    }
+
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::TrackMixerPanel panel(controller, engine->tracks, engine->returns, engine->masterControls,
+                                engine->buses, nullptr, &engine->cueOutput);
+    juce::Button* cue = nullptr;
+    for (auto* child : panel.trackStrip(0)->getChildren())
+        if (child->getName().endsWith(" pre-fader cue")) cue = dynamic_cast<juce::Button*>(child);
+    require(cue && cue->isVisible(), "the strip exposes a Cue switch");
+    cue->setToggleState(true, juce::dontSendNotification);
+    cue->onClick();
+    require(engine->cueOutput.pflTracks.load() == 1 && !controller.undo(), "Cue is a monitoring control outside project history");
+    require(controller.moveTrack(0, 1), "reorder a cued track");
+    panel.rebuild();
+    require(engine->cueOutput.pflTracks.load() == 2, "the cue follows the track across reorder");
+    controller.newProject();
+    panel.rebuild();
+    require(engine->cueOutput.pflTracks.load() == 0, "replacing the project clears track cues");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
+    trackCuePfl();
+    splitStereoPan();
+    splitPanPanelAndProject();
     trackStereoUtilities();
     trackStereoPanelAndProject();
     directOutputMenuAndProject();

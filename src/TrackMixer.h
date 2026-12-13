@@ -37,6 +37,15 @@ inline constexpr int trackOutputFromMenuId(int id) noexcept {
     return id >= maxBuses + 2 ? maxBuses + 2 - id : id - 2;
 }
 
+struct SplitPanSettings {
+    float left{-1.0f}, right{1.0f};
+    bool enabled{};
+
+    static bool validPan(double value) noexcept { return std::isfinite(value) && value >= -1.0 && value <= 1.0; }
+    bool valid() const noexcept { return validPan(left) && validPan(right); }
+    bool operator==(const SplitPanSettings&) const = default;
+};
+
 struct TrackSettings {
     int preset{};
     float gain{1.0f}, pan{};
@@ -65,12 +74,13 @@ struct TrackSettings {
     int vca{-1};         // the VCA fader this track follows (format 87), or -1
     float stereoWidth{1.0f};  // 0 mono, 1 original stereo, 2 double side level.
     bool invertPolarity{};
+    SplitPanSettings splitPan;
     bool frozen() const noexcept { return freezeScene >= 0; }
     bool valid() const noexcept {
         for (const float level : send) if (!std::isfinite(level) || level < 0 || level > 1) return false;
         return ((output >= -1 && output < maxBuses) || isHardwareTrackOutput(output)) && freezeScene >= -1 && freezeScene < maxSessionScenes && instrument >= 0 && instrument <= 1 && preset >= 0 && preset < presetCount && std::isfinite(gain) && gain >= 0 && gain <= 2
             && std::isfinite(pan) && pan >= -1 && pan <= 1
-            && std::isfinite(stereoWidth) && stereoWidth >= 0 && stereoWidth <= 2
+            && std::isfinite(stereoWidth) && stereoWidth >= 0 && stereoWidth <= 2 && splitPan.valid()
             && validTrackInput(input, stereoInput, maxTrackInputs) && monitor >= 0 && monitor <= 2
             && drum.valid() && strings.valid() && midiOut.channel >= 1 && midiOut.channel <= 16
             && std::isfinite(midiOut.offsetMs) && midiOut.offsetMs >= -5000.0 && midiOut.offsetMs <= 5000.0
@@ -127,6 +137,8 @@ struct TrackControls {
     std::atomic<int> preset{0}, instrument{0}, input{0}, monitor{0}, freezeScene{-1}, output{-1}, midiInputSource{-1}, midiInputChannel{0}, vca{-1};
     std::atomic<float> gain{1.0f}, pan{0.0f}, peak{0.0f}, stereoWidth{1.0f};
     std::atomic<bool> invertPolarity{false};
+    std::atomic<float> splitLeft{-1.0f}, splitRight{1.0f};
+    std::atomic<bool> splitPanEnabled{false};
     std::atomic<float> inputPeak{0.0f};   // loudest input sample since the GUI last read it (armed or monitoring tracks)
     std::atomic<bool> mute{false}, solo{false}, armed{false}, stereoInput{false};
     std::array<std::atomic<float>, maxReturns> send{};
@@ -146,6 +158,8 @@ struct TrackControls {
         s.vca = vca.load(std::memory_order_relaxed);
         s.stereoWidth = stereoWidth.load(std::memory_order_relaxed);
         s.invertPolarity = invertPolarity.load(std::memory_order_relaxed);
+        s.splitPan = {splitLeft.load(std::memory_order_relaxed), splitRight.load(std::memory_order_relaxed),
+                      splitPanEnabled.load(std::memory_order_relaxed)};
         s.midiInputSource = midiInputSource.load(std::memory_order_relaxed);
         s.midiInputChannel = midiInputChannel.load(std::memory_order_relaxed);
         // Audio callback snapshots copy only lock-free scalar routing state. The
@@ -167,10 +181,16 @@ struct TrackControls {
         preset.store(s.preset); gain.store(s.gain); pan.store(s.pan);
         stereoWidth.store(s.stereoWidth, std::memory_order_relaxed);
         invertPolarity.store(s.invertPolarity, std::memory_order_relaxed);
+        setSplitPan(s.splitPan);
         mute.store(s.mute); solo.store(s.solo); instrument.store(s.instrument);
         armed.store(s.armed); input.store(s.input); stereoInput.store(s.stereoInput); monitor.store(s.monitor);
         for (std::size_t r = 0; r < s.send.size(); ++r) { send[r].store(s.send[r]); sendPre[r].store(s.sendPre[r]); }
         setSound(s.drum, s.strings);
+    }
+    void setSplitPan(const SplitPanSettings& settings) noexcept {
+        splitLeft.store(settings.left, std::memory_order_relaxed);
+        splitRight.store(settings.right, std::memory_order_relaxed);
+        splitPanEnabled.store(settings.enabled, std::memory_order_relaxed);
     }
     // Message-thread update; the audio callback consumes only the atomic fields.
     void setMidiOutput(const MidiOutputTarget& target) noexcept {
@@ -334,8 +354,7 @@ inline float softLimit(float x) noexcept {
     return x < 0.0f ? -shaped : shaped;
 }
 
-// Audio-thread-owned balance and gain ramp. Centre preserves the existing level.
-// Stereo clips use balance (no channel crossfeed); mono synths use the same law.
+// Audio-thread-owned stereo utilities, balance and gain. Neutral controls preserve the signal.
 class TrackMixer {
 public:
     void prepare(double sampleRate) noexcept {
@@ -351,9 +370,14 @@ public:
         targetRight = level * (pan < 0 ? 1.0f + pan : 1.0f);
         targetWidth = std::isfinite(s.stereoWidth) ? std::clamp(s.stereoWidth, 0.0f, 2.0f) : 1.0f;
         targetPolarity = s.invertPolarity ? -1.0f : 1.0f;
+        const bool split = s.splitPan.enabled && s.splitPan.valid();
+        targetLeftToRight = split ? (s.splitPan.left + 1.0f) * 0.5f : 0.0f;
+        targetRightToLeft = split ? (1.0f - s.splitPan.right) * 0.5f : 0.0f;
         if (!stereoInitialized) {
             width = targetWidth;
             polarity = targetPolarity;
+            leftToRight = targetLeftToRight;
+            rightToLeft = targetRightToLeft;
             stereoInitialized = true;
         }
     }
@@ -367,7 +391,8 @@ public:
     }
     // Silent tracks can skip per-sample processing when all controls have reached their targets.
     bool settled() const noexcept {
-        return left == targetLeft && right == targetRight && width == targetWidth && polarity == targetPolarity;
+        return left == targetLeft && right == targetRight && width == targetWidth && polarity == targetPolarity
+            && leftToRight == targetLeftToRight && rightToLeft == targetRightToLeft;
     }
     void process(float& l, float& r) noexcept {
         left += coefficient * (targetLeft - left);
@@ -378,26 +403,35 @@ public:
         l *= left; r *= right;
     }
 private:
+    void glide(float& value, float target) const noexcept {
+        if (value == target) return;
+        value += coefficient * (target - value);
+        if (std::abs(value - target) < 1.0e-5f) value = target;
+    }
+
     void processStereo(float& l, float& r) noexcept {
-        if (width != targetWidth) {
-            width += coefficient * (targetWidth - width);
-            if (std::abs(width - targetWidth) < 1.0e-5f) width = targetWidth;
-        }
-        if (polarity != targetPolarity) {
-            polarity += coefficient * (targetPolarity - polarity);
-            if (std::abs(polarity - targetPolarity) < 1.0e-5f) polarity = targetPolarity;
-        }
+        glide(width, targetWidth);
+        glide(polarity, targetPolarity);
+        glide(leftToRight, targetLeftToRight);
+        glide(rightToLeft, targetRightToLeft);
         if (width != 1.0f) {
             const float mid = 0.5f * l + 0.5f * r;
             const float side = (0.5f * l - 0.5f * r) * width;
             l = mid + side;
             r = mid - side;
         }
+        if (leftToRight != 0.0f || rightToLeft != 0.0f) {
+            // Each input is distributed between the two outputs with unity total gain.
+            const float mixedLeft = (1.0f - leftToRight) * l + rightToLeft * r;
+            r = leftToRight * l + (1.0f - rightToLeft) * r;
+            l = mixedLeft;
+        }
         l *= polarity;
         r *= polarity;
     }
     float left{1}, right{1}, targetLeft{1}, targetRight{1}, coefficient{1};
     float width{1}, targetWidth{1}, polarity{1}, targetPolarity{1};
+    float leftToRight{}, targetLeftToRight{}, rightToLeft{}, targetRightToLeft{};
     bool stereoInitialized{};
 };
 } // namespace alien

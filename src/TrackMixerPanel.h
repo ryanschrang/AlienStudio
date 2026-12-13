@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "TrackMixer.h"
 #include "ProjectController.h"
@@ -51,8 +52,9 @@ public:
     MixerChannelStrip(ProjectController& projectController, int trackIndex, TrackControls& trackControls)
         : controller(projectController), track(trackIndex), owner(controller.document().tracks[static_cast<std::size_t>(track)].id),
           controls(trackControls) {
-        for (auto* c : std::array<juce::Component*, 12>{&title, &preset, &gainLabel, &gain, &panLabel, &pan,
-                                                        &widthLabel, &width, &polarity, &mute, &solo, &meter})
+        for (auto* c : std::array<juce::Component*, 14>{&title, &preset, &gainLabel, &gain, &panMode, &pan,
+                                                        &splitLeft, &splitRight, &widthLabel, &width,
+                                                        &polarity, &mute, &solo, &meter})
             addAndMakeVisible(c);
         title.setFont(ui::font(13.0f, true));
         title.setJustificationType(juce::Justification::centred);
@@ -80,7 +82,10 @@ public:
         gain.onDragEnd = [this] { gainGesture.clear(); };
         gain.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 64, 20);
 
-        panLabel.setText("PAN", juce::dontSendNotification);
+        panMode.setButtonText("Balance");
+        panMode.setClickingTogglesState(true);
+        panMode.setTooltip("Switch between stereo balance and independent left and right panning. Balance automation applies in both modes.");
+        panMode.onClick = [this] { splitPanValue({}); };
         pan.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         pan.setRange(-100, 100, 1);
         pan.setTooltip("Stereo balance. Double-click to centre.");
@@ -100,11 +105,27 @@ public:
         pan.onDragEnd = [this] { panGesture.clear(); };
         pan.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 18);
 
+        for (auto* knob : {&splitLeft, &splitRight}) {
+            knob->setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            knob->setRange(-100, 100, 1);
+            knob->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 28, 18);
+            knob->textFromValueFunction = pan.textFromValueFunction;
+            knob->valueFromTextFunction = pan.valueFromTextFunction;
+            knob->onDragStart = [this] { splitPanGesture = "mixer-split-pan-drag-" + juce::String(++nextMixGesture); };
+            knob->onValueChange = [this] { splitPanValue(splitPanGesture); };
+            knob->onDragEnd = [this] { splitPanGesture.clear(); };
+            knob->setVisible(false);
+        }
+        splitLeft.setDoubleClickReturnValue(true, -100);
+        splitRight.setDoubleClickReturnValue(true, 100);
+        splitLeft.setTooltip("Pan the left input channel. Double-click to reset to hard left.");
+        splitRight.setTooltip("Pan the right input channel. Double-click to reset to hard right.");
+
         widthLabel.setText("WIDTH", juce::dontSendNotification);
         width.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         width.setRange(0, 200, 1);
         width.setTextValueSuffix("%");
-        width.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 44, 18);
+        width.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 40, 18);
         width.setDoubleClickReturnValue(true, 100);
         width.setTooltip("Stereo width. 0% sums to mono, 100% restores the original width. Double-click to reset.");
         width.onDragStart = [this] { widthGesture = "mixer-width-drag-" + juce::String(++nextMixGesture); };
@@ -115,7 +136,7 @@ public:
         polarity.setTooltip("Invert polarity on both channels.");
         polarity.onClick = [this] { stereoValue({}); };
 
-        for (auto* label : {&gainLabel, &panLabel, &widthLabel}) {
+        for (auto* label : {&gainLabel, &widthLabel}) {
             label->setFont(ui::font(10.0f, true));
             label->setColour(juce::Label::textColourId, ui::colours::textFaint);
             label->setJustificationType(juce::Justification::centred);
@@ -182,6 +203,14 @@ public:
     std::function<void(int)> onOutputChosen;
     std::function<void(int)> onVcaChosen;   // a VCA fader number, or -1 for none (ROADMAP 7.2)
     void setVca(int vca) { fillVcaBox(vcaBox, vca); }
+    void configureCue(bool cued, std::function<void(bool)> changed) {
+        addAndMakeVisible(cueButton);
+        cueButton.setButtonText("Cue");
+        cueButton.setClickingTogglesState(true);
+        cueButton.setToggleState(cued, juce::dontSendNotification);
+        cueButton.setTooltip("Listen before the fader, mute and solo. Choose a physical Cue pair on the Master strip.");
+        cueButton.onClick = [this, changed = std::move(changed)] { changed(cueButton.getToggleState()); };
+    }
     juce::ComboBox& vcaChoice() { return vcaBox; }
     // busNames: one per bus slot, empty for a slot not in use.
     void setOutputs(const std::array<juce::String, maxBuses>& busNames, int current,
@@ -222,8 +251,12 @@ public:
 
         gain.setName(name + " volume");
         pan.setName(name + " balance");
+        panMode.setName(name + " pan mode");
+        splitLeft.setName(name + " left channel pan");
+        splitRight.setName(name + " right channel pan");
         width.setName(name + " stereo width");
         polarity.setName(name + " invert polarity");
+        cueButton.setName(name + " pre-fader cue");
         mute.setName(name + " mute");
         solo.setName(name + " solo");
         for (std::size_t r = 0; r < sends.size(); ++r) {
@@ -232,7 +265,8 @@ public:
             sends[r].setColour(juce::Slider::rotarySliderFillColourId, colour);
         }
         gain.setColour(juce::Slider::trackColourId, colour);
-        pan.setColour(juce::Slider::rotarySliderFillColourId, colour);
+        for (auto* knob : {&pan, &splitLeft, &splitRight})
+            knob->setColour(juce::Slider::rotarySliderFillColourId, colour);
         width.setColour(juce::Slider::rotarySliderFillColourId, colour);
         repaint();
     }
@@ -243,6 +277,15 @@ public:
         preset.setEnabled(!s.frozen());
         gain.setValue(s.gain * 100, juce::dontSendNotification);
         pan.setValue(s.pan * 100, juce::dontSendNotification);
+        const bool relayout = splitLeft.isVisible() != s.splitPan.enabled;
+        panMode.setToggleState(s.splitPan.enabled, juce::dontSendNotification);
+        panMode.setButtonText(s.splitPan.enabled ? "Split L/R" : "Balance");
+        pan.setVisible(!s.splitPan.enabled);
+        splitLeft.setVisible(s.splitPan.enabled);
+        splitRight.setVisible(s.splitPan.enabled);
+        splitLeft.setValue(s.splitPan.left * 100, juce::dontSendNotification);
+        splitRight.setValue(s.splitPan.right * 100, juce::dontSendNotification);
+        if (relayout) resized();
         width.setValue(s.stereoWidth * 100, juce::dontSendNotification);
         polarity.setToggleState(s.invertPolarity, juce::dontSendNotification);
         mute.setToggleState(s.mute, juce::dontSendNotification);
@@ -288,16 +331,25 @@ public:
         }
         if (shown == 0) r.removeFromTop(44);
         r.removeFromTop(6);
-        auto labels = r.removeFromTop(12);
-        panLabel.setBounds(labels.removeFromLeft(labels.getWidth() / 2));
+        auto labels = r.removeFromTop(18);
+        const bool split = panMode.getToggleState();
+        const int panWidth = split ? labels.getWidth() * 3 / 5 : labels.getWidth() / 2;
+        panMode.setBounds(labels.removeFromLeft(panWidth).reduced(2, 0));
         widthLabel.setBounds(labels);
-        auto knobsRow = r.removeFromTop(64);
-        pan.setBounds(knobsRow.removeFromLeft(knobsRow.getWidth() / 2));
+        auto knobsRow = r.removeFromTop(58);
+        auto panArea = knobsRow.removeFromLeft(panWidth);
+        pan.setBounds(panArea);
+        splitLeft.setBounds(panArea.removeFromLeft(panArea.getWidth() / 2));
+        splitRight.setBounds(panArea);
         width.setBounds(knobsRow);
         r.removeFromTop(8);
         auto buttons = r.removeFromTop(24);
         polarity.setBounds(buttons.removeFromLeft(26));
         buttons.removeFromLeft(4);
+        if (cueButton.isVisible()) {
+            cueButton.setBounds(buttons.removeFromRight(30));
+            buttons.removeFromRight(4);
+        }
         mute.setBounds(buttons.removeFromLeft((buttons.getWidth() - 4) / 2));
         buttons.removeFromLeft(4);
         solo.setBounds(buttons);
@@ -357,6 +409,14 @@ private:
         refreshSettings();
         if (changed && onMixCommandExecuted) onMixCommandExecuted();
     }
+    void splitPanValue(const juce::String& gesture) {
+        if (!ownsTrack()) { splitPanGesture.clear(); return; }
+        const SplitPanSettings settings{static_cast<float>(splitLeft.getValue() / 100),
+                                        static_cast<float>(splitRight.getValue() / 100), panMode.getToggleState()};
+        const bool changed = controller.editTrackSplitPan(track, settings, gesture);
+        refreshSettings();
+        if (changed && onMixCommandExecuted) onMixCommandExecuted();
+    }
     void beginMixGesture(bool isPan) {
         (isPan ? panGesture : gainGesture) = "mixer-drag-" + juce::String(++nextMixGesture);
     }
@@ -375,7 +435,7 @@ private:
     ProjectController& controller;
     int track;
     std::uint32_t owner;
-    juce::String gainGesture, panGesture, sendGesture, widthGesture;
+    juce::String gainGesture, panGesture, sendGesture, widthGesture, splitPanGesture;
     inline static juce::uint64 nextMixGesture{}; // message thread, unique across rebuilt strips
     void updateSendTooltip(int r) {
         const auto i = static_cast<std::size_t>(r);
@@ -390,10 +450,10 @@ private:
     }
 
     TrackControls& controls;
-    juce::Label title, gainLabel, panLabel, widthLabel, sendsLabel, outputLabel;
+    juce::Label title, gainLabel, widthLabel, sendsLabel, outputLabel;
     juce::ComboBox preset, output, crossfade, vcaBox;
 
-    juce::Slider gain, pan, width;
+    juce::Slider gain, pan, splitLeft, splitRight, width;
     static constexpr int sendsPerRow = 4;
     std::array<juce::Slider, maxReturns> sends;
     std::array<juce::TextButton, maxReturns> sendModes;
@@ -402,7 +462,7 @@ private:
         for (int r = 0; r < defaultReturns; ++r) names[static_cast<std::size_t>(r)] = defaultReturnName(r);
         return names;
     }();
-    juce::TextButton mute, solo, polarity;
+    juce::TextButton mute, solo, polarity, panMode, cueButton;
     ui::LevelMeter meter;
     juce::Rectangle<int> scaleBounds;
     juce::Colour colour{ui::colours::accent};
@@ -774,7 +834,7 @@ public:
             addAndMakeVisible(cueLabel);
             addAndMakeVisible(cueSelector);
             cueSelector.setName("Cue output");
-            cueSelector.setTooltip("Output for the metronome and sample and preset previews. Enable extra channels in Audio settings.");
+            cueSelector.setTooltip("Output for track Cue, metronome, and previews. Enable extra channels in Audio settings.");
             cueSelector.setTextWhenNothingSelected("Unavailable");
             cueSelector.onChange = [this] {
                 const int id = cueSelector.getSelectedId();
@@ -988,6 +1048,13 @@ public:
     void rebuild() {
         strips.clear();
         const auto& d = controller.document();
+        if (cueScope != d.identityScope) {
+            cueScope = d.identityScope;
+            cueTrackIds.clear();
+        }
+        std::erase_if(cueTrackIds, [&d](auto id) {
+            return std::none_of(d.tracks.begin(), d.tracks.end(), [id](const auto& track) { return track.id == id; });
+        });
         if (crossfadePosition) {
             if (crossfadeScope != d.identityScope) {
                 crossfadeScope = d.identityScope;
@@ -1003,6 +1070,15 @@ public:
             strip->onMixCommandExecuted = [this, t] { if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(t); };
             strip->onOutputChosen = [this, t](int output) { chooseOutput(t, output); };
             strip->onVcaChosen = [this, t](int vca) { chooseVca(false, t, vca); };
+            if (outputControls) {
+                const auto id = d.tracks[static_cast<std::size_t>(t)].id;
+                strip->configureCue(cueTrackIds.contains(id), [this, id, scope = d.identityScope](bool cued) {
+                    if (controller.document().identityScope != scope) return;
+                    if (cued) cueTrackIds.insert(id);
+                    else cueTrackIds.erase(id);
+                    publishTrackCue();
+                });
+            }
             if (crossfadePosition) {
                 const auto id = d.tracks[static_cast<std::size_t>(t)].id;
                 const auto scope = d.identityScope;
@@ -1022,6 +1098,7 @@ public:
             content.addAndMakeVisible(*strip);
             strips.push_back(std::move(strip));
         }
+        publishTrackCue();
         rebuildBuses();
         rebuildReturns();
         refreshSettings();
@@ -1284,6 +1361,15 @@ public:
 private:
     static constexpr int gap = 10, minStripWidth = 118, returnStripWidth = 84, minReturnStripWidth = 64;
 
+    void publishTrackCue() {
+        if (!outputControls) return;
+        std::uint64_t mask{};
+        const auto& tracks = controller.document().tracks;
+        for (std::size_t i = 0; i < tracks.size(); ++i)
+            if (cueTrackIds.contains(tracks[i].id)) mask |= std::uint64_t{1} << i;
+        outputControls->pflTracks.store(mask, std::memory_order_relaxed);
+    }
+
     void rebuildReturns() {
         returnStrips.clear();
         const auto& d = controller.document();
@@ -1388,6 +1474,8 @@ private:
 
     std::atomic<float>* crossfadePosition{};
     CueOutputControls* outputControls{};
+    std::set<std::uint32_t> cueTrackIds;
+    std::uint32_t cueScope{};
     std::uint64_t activeHardwareOutputs{};
     std::uint32_t crossfadeScope{};
     std::map<std::uint32_t, CrossfadeSide> crossfadeAssignments;
