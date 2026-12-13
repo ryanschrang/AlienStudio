@@ -1625,8 +1625,8 @@ public:
             const auto id = drag.grabbed;
             const auto edgeNow = snapTick(tickNow + drag.grabOffset, bypass);
             drag.label = drag.kind == DragKind::trimStart ? "Trim clip start" : "Resize clip";
-            if (drag.kind == DragKind::trimStart) { drag.apply = [=](timeline::Timeline& t) { return t.trimStart(id, edgeNow); }; drag.change = command::TrimSongClipStart{id, edgeNow}; }
-            else { drag.apply = [=](timeline::Timeline& t) { return t.trimEnd(id, edgeNow); }; drag.change = command::TrimSongClipEnd{id, edgeNow}; }
+            if (drag.kind == DragKind::trimStart) { drag.apply = [=](timeline::Timeline& t) { return t.trimStart(id, edgeNow); }; drag.change = command::TrimSongClipStart{id, edgeNow, automationFollowsClips}; }
+            else { drag.apply = [=](timeline::Timeline& t) { return t.trimEnd(id, edgeNow); }; drag.change = command::TrimSongClipEnd{id, edgeNow, automationFollowsClips}; }
             updatePreview(); break;
         }
         case DragKind::fadeIn: case DragKind::fadeOut: {
@@ -3785,7 +3785,7 @@ public:
         followAutomationButton.setButtonText("Automation follows clips");
         followAutomationButton.setName("Automation follows clips");
         followAutomationButton.setClickingTogglesState(true);
-        followAutomationButton.setTooltip("Carry track volume, pan and send points when moving or duplicating Song clips.");
+        followAutomationButton.setTooltip("Move and copy track automation with Song clips. Trimming removes points in the cut-off portion.");
         followAutomationButton.onClick = [this] { canvas.setAutomationFollowsClips(followAutomationButton.getToggleState()); };
         addChildComponent(automationEditor);
         addAndMakeVisible(automationButton);

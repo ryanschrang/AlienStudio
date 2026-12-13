@@ -1,0 +1,2 @@
+checklist-id: AUTO-01
+checklist: Automation follows clips covers track plug-in parameters, track rack macros and MIDI FX as well as volume, pan and sends. Move and duplicate keep the same point shape and stable device ownership. Trimming inward removes points in the cut-off portion as part of the clip undo step. Extending keeps existing points. TimelineViewTests and CommandEngineTests cover device targets, trim, undo and script compatibility. Inline lanes and clipboard transfer remain open.
