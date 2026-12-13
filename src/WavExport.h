@@ -119,7 +119,7 @@ inline std::unique_ptr<juce::AudioFormatWriter> openOggExportWriter(const juce::
     std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
     if (!stream) return {};
     return juce::OggVorbisAudioFormat().createWriterFor(stream, juce::AudioFormatWriterOptions{}
-        .withSampleRate(rate).withNumChannels(channels).withBitsPerSample(24).withQualityOptionIndex(6)
+        .withSampleRate(rate).withNumChannels(channels).withBitsPerSample(32).withQualityOptionIndex(6)
         .withMetadataValues(delivery.tags(juce::OggVorbisAudioFormat::id3title, juce::OggVorbisAudioFormat::id3artist)));
 }
 // Stems and freezes: a 24-bit WAV, or a 32-bit float WAV for a freeze.
@@ -659,8 +659,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     }
     if (ogg) {
         ogg.reset();  // Vorbis writes its final page when closed.
+        auto encoded = oggFile.createInputStream();
         std::unique_ptr<juce::AudioFormatReader> reader(
-            juce::OggVorbisAudioFormat().createReaderFor(oggFile.createInputStream().release(), true));
+            encoded ? juce::OggVorbisAudioFormat().createReaderFor(encoded.release(), true) : nullptr);
         if (!reader || reader->lengthInSamples != written || reader->numChannels != static_cast<unsigned>(channels)
             || reader->sampleRate != exportRate) {
             error = "Could not finish the Ogg file. No folder was published.";
