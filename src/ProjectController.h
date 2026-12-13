@@ -320,6 +320,12 @@ public:
     // Writes the key to the document only. The caller commits, and the host rebuilds the plugin racks.
     bool applySidechainCommand(const sidechain_edit::Edit& edit) { return !busy && sidechain_edit::apply(doc, edit).isEmpty(); }
     bool applyDeviceCommand(const device_edit::Edit& edit) { return !busy && device_edit::apply(doc, edit).isEmpty(); }
+    juce::String setEffectSlotMix(const device_edit::SlotMixTarget& target, float wet) {
+        if (busy) return "Wait for the current project operation before changing the effect mix.";
+        const auto result = device_edit::applySlotMix(doc, target, wet);
+        if (result.isEmpty()) commit("Change effect mix");
+        return result;
+    }
     // Live side of the macro commands: the document only; the app then sets the mapped plugin parameters.
     bool applyMacroCommand(const macro_edit::Edit& edit) { return !busy && macro_edit::apply(doc, edit).isEmpty(); }
     bool applyPluginPresetCommand(const preset_edit::Prepared& edit);
