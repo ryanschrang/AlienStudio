@@ -20,6 +20,7 @@
 #include "AutomationWriter.h"
 #include "TopBar.h"
 #include "ApplicationToolbar.h"
+#include "ScriptConsole.h"
 #include "AppearancePanel.h"
 #include "CommandPalette.h"
 #include "PaletteCatalog.h"
@@ -778,6 +779,7 @@ private:
                 case Menu::recoverTakes:showView(6);chooseTakeRecovery();break;
                 case Menu::shortcuts: showAppearance(); break;
                 case Menu::commandPalette:openCommandPalette();break;
+                case Menu::scriptConsole:openScriptConsole();break;
                 case Menu::about:
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
                         "Alien Studio 0.1.0\nAn original, free and open-source digital audio workstation.\n\n"
@@ -2165,6 +2167,22 @@ private:
         panel->update(doc.tracks[track].name, labels, doc.sceneCount(),
                       !projectBusy && !controller.isBusy() && !controller.isRecording()
                           && !controller.isTrackFrozen(track), hits);
+    }
+
+    void openScriptConsole() {
+        if (scriptConsoleWindow) { scriptConsoleWindow->toFront(true); return; }
+        auto* panel = new alien::ScriptConsole([safe = juce::Component::SafePointer<MainComponent>(this)] {
+            if (!safe || safe->projectBusy || safe->activeCapture) return static_cast<alien::ProjectController*>(nullptr);
+            return &safe->controller;
+        });
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(panel);
+        options.dialogTitle = "Script Console";
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        scriptConsoleWindow = options.launchAsync();
     }
 
     void showAppearance() {
@@ -3836,7 +3854,7 @@ private:
     int takeTrack{}, takeScene{};
     std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow;
     alien::prefs::Appearance appearance;
     alien::keys::Keymap keymap = alien::keys::Keymap::stock();
     std::shared_ptr<std::atomic<bool>> audioWorkCancellation, exportCancellation;
