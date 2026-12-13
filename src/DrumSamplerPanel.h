@@ -12,14 +12,18 @@ public:
     DrumSamplerPanel() : filter(audio_import::wildcard, "*", "Audio samples"),
         browser(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             juce::File{}, &filter, nullptr) {
-        for (auto* c : std::array<juce::Component*, 19>{&track, &pad, &load, &clear, &audition, &slice, &autoSlice, &waveform, &sound,
+        for (auto* c : std::array<juce::Component*, 20>{&track, &pad, &bankBox, &load, &clear, &audition, &slice, &autoSlice, &waveform, &sound,
             &route, &status, &browser, &startLabel, &endLabel, &startFrame, &endFrame, &applySlice, &wholeSample, &sourceLength}) addAndMakeVisible(c);
         for (int i = 0; i < 4; ++i) track.addItem("Track " + juce::String(i + 1), i + 1);
         for (int i = 0; i < drumPadCount; ++i) pad.addItem("Pad " + juce::String(i + 1)
-            + " / MIDI " + juce::String(drumBaseNote + i), i + 1);
+            + " / MIDI " + juce::String(drumNoteForPad(i)), i + 1);
+        for (int b = 0; b < drumBankCount; ++b) bankBox.addItem("Pads " + juce::String(b * drumBankSize + 1) + " to " + juce::String((b + 1) * drumBankSize), b + 1);
+        bankBox.setSelectedId(1, juce::dontSendNotification); bankBox.setName("Drum pad bank");
+        bankBox.setTooltip("A kit has 128 pads in eight banks of 16. Pad n plays MIDI note 36 + n - 1, and the last 36 pads wrap to notes 0 to 35.");
+        bankBox.onChange = [this] { showBank(bankBox.getSelectedId() - 1); };
         track.setSelectedId(1); pad.setSelectedId(1);
         track.setName("Drum kit track"); pad.setName("Drum pad to load");
-        track.onChange = [this] { refresh(); }; pad.onChange = [this] { refresh(); };
+        track.onChange = [this] { refresh(); }; pad.onChange = [this] { showBank((pad.getSelectedId() - 1) / drumBankSize); };
         load.setButtonText("Load selected file"); clear.setButtonText("Clear pad");
         audition.setButtonText("Play pad");
         sound.setButtonText("Pad sound..."); sound.setName("Drum pad sound");
@@ -59,11 +63,11 @@ public:
         for (int i = 0; i < 4; ++i) route.addItem("MIDI input: Drum track " + juce::String(i + 1), i + 2);
         route.setSelectedId(1); route.setName("MIDI drum routing");
         route.onChange = [this] { if (onRoute) onRoute(route.getSelectedId() - 2); };
-        for (int i = 0; i < drumPadCount; ++i) {
+        for (int i = 0; i < drumBankSize; ++i) {
             auto& button = pads[static_cast<std::size_t>(i)];
             addAndMakeVisible(button);
             button.setName("Audition drum pad " + juce::String(i + 1));
-            button.onClick = [this, i] { pad.setSelectedId(i + 1); if (onHit) onHit(track.getSelectedId() - 1, i); };
+            button.onClick = [this, i] { const int index = bankPage * drumBankSize + i; pad.setSelectedId(index + 1); if (onHit) onHit(track.getSelectedId() - 1, index); };
         }
         refresh();
     }
@@ -107,7 +111,11 @@ public:
         choke.addItem(chokeBase, "None", true, s.choke == 0);
         for (int g = 1; g <= DrumPadSettings::maxChokeGroup; ++g) choke.addItem(chokeBase + g, "Group " + juce::String(g), true, s.choke == g);
         layerPad.addItem(layerBase, "Plays on its own key", true, s.layerOf == 0);
-        for (int q = 1; q <= drumPadCount; ++q) layerPad.addItem(layerBase + q, "Layer of pad " + juce::String(q), q != padNumber, s.layerOf == q);
+        {   // 128 pads, one submenu per bank of 16
+            std::array<juce::PopupMenu, drumBankCount> banks;
+            for (int q = 1; q <= drumPadCount; ++q) banks[static_cast<std::size_t>((q - 1) / drumBankSize)].addItem(layerBase + q, "Layer of pad " + juce::String(q), q != padNumber, s.layerOf == q);
+            for (int b = 0; b < drumBankCount; ++b) layerPad.addSubMenu("Pads " + juce::String(b * drumBankSize + 1) + " to " + juce::String((b + 1) * drumBankSize), banks[static_cast<std::size_t>(b)]);
+        }
         for (std::size_t i = 0; i < velLows.size(); ++i) velLow.addItem(velMinBase + static_cast<int>(i), juce::String(velLows[i]), true, s.velMin == velLows[i]);
         for (std::size_t i = 0; i < velHighs.size(); ++i) velHigh.addItem(velMaxBase + static_cast<int>(i), juce::String(velHighs[i]), true, s.velMax == velHighs[i]);
         layer.addSubMenu("Layer of", layerPad); layer.addSubMenu("Plays from velocity", velLow); layer.addSubMenu("Plays up to velocity", velHigh);
@@ -146,17 +154,19 @@ public:
         sourceLength.setBounds(683, 72, w - 695, 26);
         browser.setBounds(12, 108, w / 2 - 20, getHeight() - 120);
         auto padArea = juce::Rectangle<int>(w / 2 + 8, 108, std::max(0, w - w / 2 - 20), std::max(0, getHeight() - 120));
+        bankBox.setBounds(padArea.removeFromTop(std::min(26, padArea.getHeight())));
+        padArea.removeFromTop(std::min(6, padArea.getHeight()));
         waveform.setBounds(padArea.removeFromTop(std::min(96, padArea.getHeight() / 3)));
         padArea.removeFromTop(std::min(10, padArea.getHeight()));
         const int padWidth = padArea.getWidth() / 4;
         const int padRowHeight = std::min(85, padArea.getHeight() / 4);
-        for (int i = 0; i < drumPadCount; ++i)
+        for (int i = 0; i < drumBankSize; ++i)
             pads[static_cast<std::size_t>(i)].setBounds(padArea.getX() + (i % 4) * padWidth,
                 padArea.getY() + (i / 4) * padRowHeight, std::max(0, padWidth - 6), std::max(0, padRowHeight - 10));
     }
 private:
     static constexpr int cmdReverse = 10, cmdReset = 11, cmdGate = 12, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
-                         sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900, layerBase = 1000, velMinBase = 1100, velMaxBase = 1200;
+                         sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900, layerBase = 2000, velMinBase = 1100, velMaxBase = 1200;
     static constexpr std::array<int, 8> velLows{1, 16, 32, 48, 64, 80, 96, 112}, velHighs{15, 31, 47, 63, 79, 95, 111, 127};
     static constexpr std::array<float, 8> volumes{0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
     static constexpr std::array<float, 5> pans{-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
@@ -205,19 +215,26 @@ private:
     }
     void refresh() {
         const auto t = static_cast<std::size_t>(std::max(0, track.getSelectedId() - 1));
-        for (int i = 0; i < drumPadCount; ++i) {
+        for (int slot = 0; slot < drumBankSize; ++slot) {
+            const int i = bankPage * drumBankSize + slot;
             const auto& path = names[t][static_cast<std::size_t>(i)];
-            pads[static_cast<std::size_t>(i)].setButtonText("Pad " + juce::String(i + 1)
-                + " / " + juce::String(drumBaseNote + i) + "\n"
+            pads[static_cast<std::size_t>(slot)].setButtonText("Pad " + juce::String(i + 1)
+                + " / " + juce::String(drumNoteForPad(i)) + "\n"
                 + (path.isEmpty() ? "Empty" : juce::File(path).getFileName())
                 + (slices[t][i].whole() ? juce::String{} : "\nFrames " + juce::String(slices[t][i].start) + "-" + juce::String(slices[t][i].end)));
         }
-        setStatus("Load a sample to enable this track's kit. Sequence MIDI 36–51 in its piano roll. Pads 3/4 start as a choke pair.");
+        setStatus("Load a sample to enable this track's kit. Sequence MIDI 36–51 in its piano roll for pads 1 to 16; pick a bank for the other 112 pads, which play notes 52 to 127 and 0 to 35. Pads 3/4 start as a choke pair.");
         refreshSliceEditor();
     }
     juce::WildcardFileFilter filter;
     juce::FileBrowserComponent browser;
-    juce::ComboBox track, pad, route;
+    void showBank(int page) {
+        bankPage = juce::jlimit(0, drumBankCount - 1, page);
+        bankBox.setSelectedId(bankPage + 1, juce::dontSendNotification);
+        refresh();
+    }
+    int bankPage{};
+    juce::ComboBox track, pad, route, bankBox;
     juce::TextButton load, clear, audition, slice, autoSlice, sound;
     juce::Label status, startLabel, endLabel, sourceLength;
     juce::TextEditor startFrame, endFrame;
@@ -227,7 +244,7 @@ private:
     DrumSliceTarget editingTarget;
     DrumSlice shownRange;
     bool hasShownTarget{}, editingBusy{};
-    std::array<juce::TextButton, drumPadCount> pads;
+    std::array<juce::TextButton, drumBankSize> pads;
     std::array<std::array<juce::String, drumPadCount>, maxSessionTracks> names{};
     std::array<std::array<DrumSlice, drumPadCount>, maxSessionTracks> slices{};
     std::array<DrumPadBank, maxSessionTracks> sounds{};

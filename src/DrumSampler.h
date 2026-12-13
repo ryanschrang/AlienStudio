@@ -5,9 +5,15 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <vector>
 
 namespace alien {
-inline constexpr int drumPadCount = 16, drumBaseNote = 36;
+// A kit has 128 pads in eight banks of 16 (ROADMAP 6.2). Pad p plays MIDI note 36 + p, so pads 1 to 16 keep the notes 36 to 51
+// they always had, pads up to 92 reach note 127 and the last 36 pads wrap round to notes 0 to 35: every MIDI note has one pad.
+inline constexpr int drumPadCount = 128, drumBaseNote = 36, drumBankSize = 16, drumBankCount = drumPadCount / drumBankSize;
+inline constexpr int drumNoteForPad(int pad) noexcept { return (drumBaseNote + pad) % 128; }
+// The pad a note plays, or -1 for a note outside 0 to 127.
+inline constexpr int drumPadForNote(int note) noexcept { return note < 0 || note > 127 ? -1 : (note - drumBaseNote + 128) % 128; }
 // Pads the old eight-pad kits and the slicing commands fill (a kit saved before format 83 has these eight).
 inline constexpr int drumSlicePadCount = 8;
 // A pad's own sound (ROADMAP 6.2): level, balance, pitch, reverse, an attack/decay envelope, a one-pole filter and a
@@ -83,6 +89,49 @@ struct DrumSliceTarget {
 
 // One pad's settings as separate atomics: the message thread writes validated values, the audio thread reads each one
 // when a note starts. A note that meets an edit half-way hears a mix of old and new values, each one valid.
+// The kit tables of one track: 128 entries to the caller, but only as many stored as have been used (16 at least), so a
+// project snapshot, which copies every track, stays as small as it was with 16 pads. Reading past the stored part gives the
+// default; edit() past it stores up to that entry. Converts to and from the full std::array the project data and engine use.
+template <class T> struct DrumPadDefault { static T at(int) { return T{}; } };
+template <> struct DrumPadDefault<DrumPadSettings> { static DrumPadSettings at(int pad) { return DrumPadSettings::initial(pad); } };
+template <class T> class DrumPadList {
+public:
+    using Full = std::array<T, drumPadCount>;
+    DrumPadList() { grow(drumBankSize); }
+    DrumPadList(const Full& full) { assign(full); }
+    DrumPadList& operator=(const Full& full) { assign(full); return *this; }
+    operator Full() const { Full out; for (std::size_t i = 0; i < out.size(); ++i) out[i] = (*this)[i]; return out; }
+    static constexpr std::size_t size() noexcept { return drumPadCount; }
+    const T& operator[](std::size_t i) const { return i < items.size() ? items[i] : defaultBeyond(); }
+    // Reading never grows the kit; only edit() does, so loops over all 128 pads of a project's own tables stay cheap.
+    T& edit(std::size_t i) { if (i >= items.size()) grow(i + 1); return items[i]; }
+    // How many entries are stored (16 or more): the part of the kit that has been touched.
+    std::size_t stored() const noexcept { return items.size(); }
+    // Iterates the stored entries; every entry past them is the default.
+    auto begin() noexcept { return items.begin(); }
+    auto end() noexcept { return items.end(); }
+    auto begin() const noexcept { return items.begin(); }
+    auto end() const noexcept { return items.end(); }
+    bool operator==(const DrumPadList& other) const { return same(other.items, other.items.size()); }
+    bool operator==(const Full& full) const { return same(full, full.size()); }
+private:
+    template <class Seq> bool same(const Seq& other, std::size_t otherSize) const {
+        const std::size_t n = std::max(items.size(), otherSize);
+        for (std::size_t i = 0; i < n; ++i) {
+            const T& a = (*this)[i];
+            if (!(a == (i < otherSize ? other[i] : defaultBeyond()))) return false;
+        }
+        return true;
+    }
+    static const T& defaultBeyond() { static const T value = DrumPadDefault<T>::at(drumBankSize); return value; }
+    void grow(std::size_t n) { for (std::size_t i = items.size(); i < n; ++i) items.push_back(DrumPadDefault<T>::at(static_cast<int>(i))); }
+    void assign(const Full& full) {
+        std::size_t used = drumBankSize;
+        for (std::size_t i = drumBankSize; i < full.size(); ++i) if (!(full[i] == DrumPadDefault<T>::at(static_cast<int>(i)))) used = i + 1;
+        items.assign(full.begin(), full.begin() + static_cast<std::ptrdiff_t>(used));
+    }
+    std::vector<T> items;
+};
 struct DrumPadControls {
     std::atomic<float> volume{1.0f}, pan{0.0f}, tune{0.0f}, attackMs{0.0f}, decayMs{200.0f}, sustain{1.0f}, releaseMs{0.0f}, cutoff{DrumPadSettings::maxCutoff};
     std::atomic<int> reverse{0}, filter{0}, choke{0}, layerOf{0}, velMin{1}, velMax{127}, gate{0};
@@ -121,8 +170,8 @@ public:
         if (pad >= 0 && pad < drumPadCount && settings.valid()) pads[static_cast<std::size_t>(pad)] = settings;
     }
     void noteOn(int note, float velocity, int source = 0) noexcept {
-        const int key = note - drumBaseNote;
-        if (key < 0 || key >= drumPadCount || !std::isfinite(velocity) || velocity <= 0) return;
+        const int key = drumPadForNote(note);
+        if (key < 0 || !std::isfinite(velocity) || velocity <= 0) return;
         const int pad = layeredPad(key, velocity);
         if (pad < 0) return;
         const auto* sample = samples[static_cast<std::size_t>(pad)];
@@ -166,8 +215,8 @@ public:
     // A note-off ends the voices of a gate pad that were started by this key from this source. Other pads ignore it (a one-shot
     // drum plays out), and a gate pad whose sound the player reads whole has no release, so it stops at once.
     void noteOff(int note, int source = 0) noexcept {
-        const int key = note - drumBaseNote;
-        if (key < 0 || key >= drumPadCount) return;
+        const int key = drumPadForNote(note);
+        if (key < 0) return;
         for (auto& voice : voices) if (voice.gated && voice.key == key && voice.source == source && voice.playing()) voice.choked(sampleRate);
     }
     std::array<float, 2> nextSample() noexcept {

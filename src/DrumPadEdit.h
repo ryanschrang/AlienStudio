@@ -35,35 +35,36 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         const auto offset = selected->sliceSource ? selected->sliceOffset : std::size_t{};
         std::array<std::shared_ptr<const SessionAudioClip>, drumPadCount> views{};
         std::array<DrumSlice, drumPadCount> ranges{};
+        for (std::size_t p = drumBankSize; p < drumPadCount; ++p) { views[p] = std::as_const(kit).drumAssets[p]; ranges[p] = std::as_const(kit).drumSlices[p]; }   // later banks stay
         for (std::size_t p = 0; p < static_cast<std::size_t>(drumSlicePadCount); ++p) {
             ranges[p] = {static_cast<int>(offset + selected->frames * p / drumSlicePadCount), static_cast<int>(offset + selected->frames * (p + 1) / drumSlicePadCount)};
             views[p] = drumSliceView(source, ranges[p]);
             if (views[p] == nullptr) return "Those slices could not be made.";
         }
         kit.drumAssets = std::move(views); kit.drumSlices = ranges;
-        for (std::size_t p = 0; p < kit.drumPaths.size(); ++p) kit.drumPaths[p] = p < static_cast<std::size_t>(drumSlicePadCount) ? clip.audioFilePath : juce::String{};
+        for (std::size_t p = 0; p < drumBankSize; ++p) kit.drumPaths.edit(p) = p < static_cast<std::size_t>(drumSlicePadCount) ? clip.audioFilePath : juce::String{};
         kit.settings.instrument = 1;
         return {};
     }
-    if (e.track < 0 || e.track >= d.trackCount() || e.pad < 0 || e.pad >= drumPadCount) return "Choose one of a track's 16 drum pads.";
+    if (e.track < 0 || e.track >= d.trackCount() || e.pad < 0 || e.pad >= drumPadCount) return "Choose one of a track's 128 drum pads.";
     auto& kit = d.tracks[static_cast<std::size_t>(e.track)];
     if (kit.settings.frozen()) return "Unfreeze the track before changing its samples.";
     const auto pad = static_cast<std::size_t>(e.pad);
     if (e.kind == Kind::sound) {
         if (!e.sound.valid()) return "A pad's level is 0 to 2, its balance -1 to 1, its pitch within 24 semitones, its envelope stages 0 to 5 s, its sustain 0 to 1, its filter cutoff 20 Hz to 20 kHz and its choke group 0 to 8.";
-        auto bank = kit.drumPads; bank[pad] = e.sound;
+        DrumPadBank bank = kit.drumPads; bank[pad] = e.sound;
         if (!drumBankValid(bank)) return "A pad can be a layer of another pad only when that pad is not itself a layer, and its velocity range is 1 to 127 with the low end first.";
         kit.drumPads = bank;
         return {};
     }
     if (e.kind == Kind::clear) {
-        kit.drumPaths[pad].clear(); kit.drumAssets[pad].reset(); kit.drumSlices[pad] = {};
+        kit.drumPaths.edit(pad).clear(); kit.drumAssets.edit(pad).reset(); kit.drumSlices.edit(pad) = {};
         return {};
     }
     if (e.kind == Kind::load) {
         if (e.clip == nullptr) return "There is no decoded audio to load.";
         if (e.path.isEmpty()) return "A drum sample needs the path of its file.";
-        kit.drumAssets[pad] = e.clip; kit.drumSlices[pad] = {}; kit.drumPaths[pad] = e.path;
+        kit.drumAssets.edit(pad) = e.clip; kit.drumSlices.edit(pad) = {}; kit.drumPaths.edit(pad) = e.path;
         kit.settings.instrument = 1;
         return {};
     }
@@ -80,7 +81,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         if (kit.drumSlices[pad] == range) return {};
         auto view = drumSliceView(source, range);
         if (view == nullptr) return "That slice could not be made.";
-        kit.drumAssets[pad] = std::move(view); kit.drumSlices[pad] = range;
+        kit.drumAssets.edit(pad) = std::move(view); kit.drumSlices.edit(pad) = range;
         return {};
     }
     // slice: the pad's sample is cut at the bounds, one slice to a pad from the first pad on; the other pads are cleared.
@@ -94,6 +95,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     std::array<std::shared_ptr<const SessionAudioClip>, drumPadCount> views{};
     std::array<DrumSlice, drumPadCount> ranges{};
     std::array<juce::String, drumPadCount> paths{};
+    for (std::size_t p = drumBankSize; p < drumPadCount; ++p) { views[p] = std::as_const(kit).drumAssets[p]; ranges[p] = std::as_const(kit).drumSlices[p]; paths[p] = std::as_const(kit).drumPaths[p]; }   // later banks stay
     for (std::size_t p = 0; p + 1 < count; ++p) {
         ranges[p] = {static_cast<int>(e.bounds[p]), static_cast<int>(e.bounds[p + 1])};
         views[p] = drumSliceView(source, ranges[p]);

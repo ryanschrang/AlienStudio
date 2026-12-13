@@ -6,6 +6,7 @@
 #include "SpectralBalance48k.h"
 #include "IntegratedLoudness48k.h"
 #include "ExportSettings.h"
+#include "ExternalExportCodec.h"
 #include "StockEffects.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cmath>
@@ -44,6 +45,18 @@ struct SongExportDelivery {
     static constexpr int maxTagLength = 256;
     bool mono{}, oggCopy{};
     juce::String title, artist;
+    bool mp3Copy{}, aacCopy{};
+    juce::File ffmpeg;
+
+    bool usesExternalEncoder() const noexcept { return mp3Copy || aacCopy; }
+    bool hasCopies() const noexcept { return oggCopy || usesExternalEncoder(); }
+    juce::String formats(const ExportFileSettings& settings) const {
+        juce::StringArray formats{settings.formatName()};
+        if (oggCopy) formats.add("Ogg");
+        if (mp3Copy) formats.add("MP3");
+        if (aacCopy) formats.add("M4A (AAC)");
+        return formats.joinIntoString(", ");
+    }
 
     bool hasTags() const noexcept { return title.isNotEmpty() || artist.isNotEmpty(); }
     std::unordered_map<juce::String, juce::String> tags(const char* titleKey, const char* artistKey) const {
@@ -209,7 +222,8 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const bool freezing=options.freezeTrack>=0;
     const bool capture=options.stems || freezing;
     const auto& delivery = options.delivery;
-    const bool batch = delivery.oggCopy;
+    const bool batch = delivery.hasCopies();
+    const bool external = delivery.usesExternalEncoder();
     const int channels = delivery.mono ? 1 : 2;
     if ((capture || options.consolidate) && (batch || delivery.mono || delivery.hasTags())) {
         error = "Use Song or loop export for mono, tags, and additional formats.";
@@ -217,7 +231,11 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     }
     if (delivery.title.length() > SongExportDelivery::maxTagLength || delivery.artist.length() > SongExportDelivery::maxTagLength
         || (delivery.hasTags() && !batch && options.file.format != ExportFormat::wav)) {
-        error = "Title and artist need WAV or Ogg and can each contain up to 256 characters.";
+        error = "Title and artist need WAV or a compressed copy and can each contain up to 256 characters.";
+        return false;
+    }
+    if (external && !delivery.ffmpeg.existsAsFile()) {
+        error = "MP3 and M4A export require an FFmpeg executable.";
         return false;
     }
     if (batch && (target.exists() || !target.getParentDirectory().isDirectory())) {
@@ -398,6 +416,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     std::unique_ptr<juce::AudioFormatWriter> writer, ogg;
     juce::File losslessFile, oggFile;
     const bool normalizing = !capture && options.file.normalize;
+    const bool stageMix = normalizing || external;
     std::vector<std::unique_ptr<juce::AudioFormatWriter>> stemWriters;
     std::vector<int> stemBuses;
     if (options.stems) {
@@ -447,14 +466,16 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             if (!folder->begin()) { error = "Could not create a new export folder."; return false; }
             const auto name = target.getFileName();
             losslessFile = folder->staging.getChildFile(name + options.file.extension());
-            oggFile = folder->staging.getChildFile(name + ".ogg");
-            ogg = openOggExportWriter(oggFile, options.file.sampleRate, channels, delivery);
-            if (!ogg) { error = "Could not create the Ogg writer."; return false; }
+            if (delivery.oggCopy) {
+                oggFile = folder->staging.getChildFile(name + ".ogg");
+                ogg = openOggExportWriter(oggFile, options.file.sampleRate, channels, delivery);
+                if (!ogg) { error = "Could not create the Ogg writer."; return false; }
+            }
         } else {
             temporary = std::make_unique<juce::TemporaryFile>(target);
             losslessFile = temporary->getFile();
         }
-        if (normalizing) {
+        if (stageMix) {
             const auto floatTarget = folder ? folder->staging.getChildFile("render.wav") : target.withFileExtension(".wav");
             staging = std::make_unique<juce::TemporaryFile>(floatTarget);
             writer = openExportWriter(staging->getFile(), ExportFileSettings{ExportFormat::wav, 32, false, options.file.sampleRate}, channels);
@@ -467,7 +488,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const int block = std::clamp(options.blockFrames, 1, PluginRuntime::blockSize);
     juce::AudioBuffer<float> buffer(2,block);
     // The written copy of each block takes the dither; the master levels below measure the mix itself.
-    const bool dithering = !capture && !normalizing && options.file.dithered();   // a normalized export dithers when it scales
+    const bool dithering = !capture && !stageMix && options.file.dithered();
     juce::AudioBuffer<float> dithered(channels, dithering ? block : 0);
     juce::AudioBuffer<float> mono(1, delivery.mono ? block : 0);
     const auto writeOgg = [&](const juce::AudioBuffer<float>& source, int start, int count) {
@@ -497,7 +518,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const auto tailLimit = measureTail ? std::max(total, renderedSongEnd + static_cast<std::int64_t>(std::ceil(measuredTailSeconds * exportRate))) : total;
     const auto quietWindow = static_cast<std::int64_t>(std::ceil(exportQuietSeconds * exportRate));
     std::int64_t quietFor = 0, rendered = 0, written = 0;
-    const bool measureMaster = (masterLevels && !capture) || normalizing;
+    const bool measureMaster = (masterLevels && !capture) || stageMix;
     bool finiteMaster = true;
     double peak = 0, squares = 0;
     std::array<TruePeak48k, 2> truePeak;   // four-times oversampling at any rate
@@ -565,7 +586,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
                     }
                 }
             } else {
-                if (!normalizing && !writeOgg(*mix, start, count - start)) {
+                if (!stageMix && !writeOgg(*mix, start, count - start)) {
                     error = "Ogg write failed. Check available space and source audio.";
                     return false;
                 }
@@ -615,15 +636,17 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             error="Cannot write stem notes."; return false;
         }
     } else {
-        if (normalizing) {   // P0-04 part 3: scale the float render so its true peak is the target, then write the chosen format
+        if (stageMix) {   // Finish the requested files from the same floating-point mix.
             if (!writer->flush()) { error="Audio flush failed."; return false; }
             writer.reset();
-            if (!finiteMaster) { error="The render is not valid audio, so it cannot be normalized."; return false; }
-            const double peakNow = std::max(truePeak[0].peak(), truePeak[1].peak());
-            if (peakNow > 1.0e-9) gain = std::pow(10.0, ExportFileSettings::normalizeTarget / 20.0) / peakNow;
+            if (!finiteMaster) { error = "The rendered mix contains invalid audio."; return false; }
+            if (normalizing) {
+                const double peakNow = std::max(truePeak[0].peak(), truePeak[1].peak());
+                if (peakNow > 1.0e-9) gain = std::pow(10.0, ExportFileSettings::normalizeTarget / 20.0) / peakNow;
+            }
             std::unique_ptr<juce::AudioFormatReader> reader(juce::WavAudioFormat().createReaderFor(staging->getFile().createInputStream().release(), true));
             if (!reader || reader->lengthInSamples != written || reader->numChannels != static_cast<unsigned>(channels)) {
-                error = "Could not read the complete render for normalization.";
+                error = "Could not read the complete floating-point render.";
                 return false;
             }
             writer = openExportWriter(losslessFile, options.file, channels, delivery);
@@ -635,7 +658,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             for (std::int64_t at = 0; at < reader->lengthInSamples; at += chunk) {
                 if (cancelled.load()) { error = cancelMessage; return false; }
                 const int n = static_cast<int>(std::min<std::int64_t>(chunk, reader->lengthInSamples - at));
-                if (!reader->read(&scaled, 0, n, at, true, channels == 2)) { error="Cannot read the render back to normalize it."; return false; }
+                if (!reader->read(&scaled, 0, n, at, true, channels == 2)) { error="Could not read the floating-point render."; return false; }
                 scaled.applyGain(0, n, static_cast<float>(gain));
                 if (!writeOgg(scaled, 0, n)) { error = "Ogg write failed. Check available space."; return false; }
                 if (options.file.dithered())
@@ -644,7 +667,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
                 written += n;
             }
             reader.reset();
-            staging.reset();
+            if (!external) staging.reset();
         }
         // FLAC and AIFF writers finish their file when destroyed and have no flush, so the finished file is read back instead.
         const bool wav = freezing || options.file.format == ExportFormat::wav;
@@ -667,6 +690,26 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             error = "Could not finish the Ogg file. No folder was published.";
             return false;
         }
+    }
+    if (external) {
+        std::unique_ptr<juce::TemporaryFile> tags;
+        if (delivery.hasTags()) {
+            tags = std::make_unique<juce::TemporaryFile>(folder->staging.getChildFile("tags.ffmeta"));
+            if (!tags->getFile().replaceWithText(external_export::metadataText(delivery.title, delivery.artist), false, false, "\n")) {
+                error = "Could not store the export tags.";
+                return false;
+            }
+        }
+        const auto metadata = tags ? tags->getFile() : juce::File{};
+        const auto encode = [&](const char* extension, external_export::Codec codec) {
+            const auto output = folder->staging.getChildFile(target.getFileName() + extension);
+            return external_export::encode(delivery.ffmpeg, staging->getFile(), metadata, output, codec,
+                                           options.file.sampleRate, channels, gain, cancelled, error);
+        };
+        if ((delivery.mp3Copy && !encode(".mp3", external_export::Codec::mp3))
+            || (delivery.aacCopy && !encode(".m4a", external_export::Codec::aac))) return false;
+        tags.reset();
+        staging.reset();
     }
     if (cancelled.load()) { error = cancelMessage; return false; }
     if (folder ? !folder->publish() : !temporary->overwriteTargetFileWithTemporary()) {
