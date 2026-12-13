@@ -2,6 +2,7 @@
 #include "MidiPadBank.h"
 #include "LaunchpadX.h"
 #include "MackieControl.h"
+#include "MackieHui.h"
 #include <vector>
 #include <cstdlib>
 #include <iostream>
@@ -208,9 +209,78 @@ static void checkMidiPadBank() {
     check(Bank::sceneBankStart(1, 16) == 16 && Bank::synthNote(15) == 75, "bank pages and instrument pitches");
 }
 
+static void checkHuiMixer() {
+    using mcu::Action;
+    using mcu::Midi;
+    check(hui::isPortName("Mackie HUI", false) && hui::isPortName("Baby HUI", false)
+          && !hui::isPortName("MCU Pro", false), "HUI discovery distinguishes the Mackie profiles");
+    check(hui::isPortName("MIDIIN2 (FLkey 2 37 MIDI)", true) && hui::isPortName("MIDIOUT2 (FLkey 2 49 MIDI)", true)
+          && hui::isPortName("FLkey 2 37 DAW In", true) && !hui::isPortName("FLkey 2 37 MIDI", true)
+          && !hui::isPortName("FLkey 37 DAW", true), "FLkey 2 discovery leaves the keyboard port and original FLkey alone");
+
+    mcu::Mixer mixer;
+    mixer.resize(10);
+    hui::Input input;
+    std::array<mcu::Track, 10> tracks{101, 102, 103, 104, 105, 106, 107, 108, 109, 110};
+    const auto resolve = [&tracks](int row) { return tracks[static_cast<std::size_t>(row)]; };
+    const auto packet = [&](int cc, int value, bool flkey = false) {
+        return input.handle({0xb0, static_cast<std::uint8_t>(cc), static_cast<std::uint8_t>(value)}, mixer, resolve, flkey);
+    };
+    const auto button = [&](int zone, int port, bool pressed = true) {
+        check(!packet(0x0f, zone), "a HUI zone selector is incomplete on its own");
+        return packet(0x2f, port | (pressed ? 0x40 : 0));
+    };
+
+    check(!packet(0x2f, 0x42) && !packet(0x20, 1), "orphaned HUI bytes never trigger a control");
+    check(!packet(0x0f, 0) && !input.handle(hui::pingReply, mixer, resolve, false)
+          && packet(0x2f, 0x42) == Action{Action::mute, 101}, "keepalive replies do not interrupt a switch pair");
+    check(!button(0, 2) && !button(0, 2, false) && button(0, 2) == Action{Action::mute, 101},
+          "HUI mute toggles on an actual press only");
+    check(button(1, 3) == Action{Action::solo, 102} && button(2, 1) == Action{Action::select, 103},
+          "HUI solo and select address the right channel strips");
+    check(button(hui::transportZone, 3) == Action{Action::stop} && button(hui::transportZone, 4) == Action{Action::start}
+          && button(hui::transportZone, 5) == Action{Action::record}, "HUI transport dispatches Stop, Play and Record");
+
+    check(!packet(0, 64) && !packet(0x20, 1), "native HUI ignores untouched motor-fader echoes");
+    check(!button(0, 0) && !packet(0, 64), "touch begins a native fader gesture without changing its value");
+    const auto fader = packet(0x20, 1);
+    check(fader && fader->kind == Action::fader && fader->track == 101 && fader->value == 8193 && fader->gesture != 0,
+          "native HUI resolves both fader bytes and the touched track");
+    std::swap(tracks[0], tracks[1]);
+    check(!packet(0, 65), "wait for the next low byte");
+    const auto continued = packet(0x20, 2);
+    check(continued && continued->track == 101 && continued->gesture == fader->gesture,
+          "a held fader stays attached to the original track when tracks move");
+    check(!button(0, 0, false) && !packet(0, 67) && !button(hui::bankZone, 3) && mixer.trackOffset() == 8
+          && !packet(0x20, 1), "changing banks discards a partial position from the previous bank");
+    check(!packet(0, 64, true), "FLkey waits for its low byte");
+    const auto flkey = packet(0x20, 5, true);
+    check(flkey && flkey->track == 109 && flkey->value == 8197, "FLkey can move a non-touch fader on the current bank");
+    check(!packet(2, 64, true) && !packet(0x22, 0, true), "a partial bank ignores a missing strip");
+
+    check(packet(0x40, 0x43) == Action{Action::pan, 109, 3}
+          && packet(0x40, 0x03) == Action{Action::pan, 109, -3}, "HUI pan preserves its clockwise and counter-clockwise signs");
+    check(!button(hui::encoderZone, 7) && !packet(0x40, 0x41), "send mode does not misroute encoder input to pan");
+    check(!button(hui::encoderZone, 2) && packet(0x40, 0x41) == Action{Action::pan, 109, 1}, "Pan restores encoder control");
+
+    std::vector<Midi> output;
+    const auto send = [&](Midi bytes) { output.push_back(bytes); };
+    hui::feedback(mcu::faderMessage(0, 8193), true, true, send);
+    hui::feedback(mcu::led(mcu::muteFirst + 2, true), true, true, send);
+    hui::feedback(mcu::led(mcu::record, false), true, true, send);
+    hui::feedback({0xb0, mcu::ringFirst, 6}, true, true, send);
+    const std::vector<Midi> expected{{0xb0, 0, 64}, {0xb0, 0x20, 1}, {0xb0, 0x0c, 2}, {0xb0, 0x2c, 0x42},
+        {0xb0, 0x0c, hui::transportZone}, {0xb0, 0x2c, 5}, {0xb0, 0x10, 6}};
+    check(output == expected && hui::ping == Midi{0x90, 0, 0}, "outgoing HUI faders, lamps, pan ring and keepalive use HUI bytes");
+    hui::feedback(mcu::faderMessage(0, 8193), false, true, send);
+    hui::feedback({0xb0, mcu::ringFirst, 6}, true, false, send);
+    check(output == expected, "FLkey skips motor commands and encoders in another mode skip pan-ring feedback");
+}
+
 int main(){
     checkLaunchpadX();
     checkMcuMixer();
+    checkHuiMixer();
     checkMidiPadBank();
     check(recognizeMidiController("MPK mini 3")==MidiControllerFamily::mpkMini,"recognize MPK mini");
     check(recognizeMidiController("Akai MPK mini Plus")==MidiControllerFamily::mpkMiniPlus,"recognize Plus");
