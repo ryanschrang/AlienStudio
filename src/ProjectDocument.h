@@ -101,10 +101,10 @@ struct SessionTrack {
     TrackSettings settings;
     int colour{}; // Index into the track colour palette.
     PluginRackState plugins;
-    std::array<juce::String, drumPadCount> drumPaths{};
-    std::array<DrumSlice, drumPadCount> drumSlices{};
-    std::array<std::shared_ptr<const SessionAudioClip>, drumPadCount> drumAssets{};
-    DrumPadBank drumPads{initialDrumPads()};   // each pad's own sound and choke group (format 83)
+    DrumPadList<juce::String> drumPaths;   // 128 pads in eight banks of 16; only the part used is stored (format 91)
+    DrumPadList<DrumSlice> drumSlices;
+    DrumPadList<std::shared_ptr<const SessionAudioClip>> drumAssets;
+    DrumPadList<DrumPadSettings> drumPads;   // each pad's own sound and choke group (format 83)
     std::uint32_t id = newObjectId();
 };
 
