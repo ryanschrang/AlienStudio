@@ -30,7 +30,10 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         d.tracks.push_back({d.nextTrackName(), {}, d.nextTrackColour()});
         for (auto& scene : d.cells) scene.emplace_back();
         break;
-    case Kind::remove:
+    case Kind::remove: {
+        const auto source = d.trackId(TrackRole::session, e.track);
+        for (auto& track : d.tracks)
+            if (track.settings.auxInput.source == source) track.settings.auxInput = {};
         d.timeline.trackDeleted(e.track); d.channelRack.trackDeleted(e.track); d.sidechainTrackDeleted(e.track);
         d.tracks.erase(d.tracks.begin()+e.track);
         for (auto& scene : d.cells) scene.erase(scene.begin()+e.track);
@@ -38,6 +41,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         if (d.selectedTrack > e.track) --d.selectedTrack;
         d.clampSelection();
         break;
+    }
     case Kind::move: {
         const int delta = e.to > e.track ? 1 : -1;
         for (int a=e.track; a!=e.to; a+=delta) {

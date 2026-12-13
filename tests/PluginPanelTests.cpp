@@ -360,6 +360,12 @@ static void slotMixChecks() {
     for (auto* child : panel.getChildren())
         if (child->getName() == "Host dry wet mix") knob = dynamic_cast<juce::Slider*>(child);
     check(knob != nullptr && !knob->isEnabled(), "the instrument does not expose the FX mix knob");
+    auto* outputs = button(panel, "Outputs...");
+    check(outputs != nullptr && outputs->isVisible(), "the instrument exposes its output menu");
+    bool opened = false;
+    panel.onInstrumentOutputs = [&](juce::Component&) { opened = true; };
+    if (outputs != nullptr) outputs->onClick();
+    check(opened, "the Outputs button asks the owner to open routing");
     if (knob == nullptr) return;
     panel.slotList().setSelectedId(2, juce::sendNotificationSync);
     check(knob->isEnabled() && knob->getValue() == 35.0, "show the selected effect host mix");

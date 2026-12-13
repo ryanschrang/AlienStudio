@@ -175,6 +175,11 @@ bool SessionProjectData::valid() const noexcept {
     for (const auto& scene : clips) if (static_cast<int>(scene.size()) != tracks) return false;
     for (std::size_t t=0;t<trackSettings.size();++t) {
         const auto& track=trackSettings[t]; if (!track.valid()) return false;
+        if (track.auxInput.source) {
+            const auto source = trackRegistry.resolve(track.auxInput.source);
+            if (!source || source->role != TrackRole::session || source->key == t + 1
+                || source->key == 0 || source->key > trackSettings.size()) return false;
+        }
         if (track.frozen()) {
             if (track.freezeScene>=scenes || clips[static_cast<std::size_t>(track.freezeScene)][t].audioFilePath.isEmpty()) return false;
             int cache=0, original=0;
@@ -568,6 +573,10 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("stereoInput", track.stereoInput); object->setProperty("monitor", track.monitor);
         object->setProperty("midiInputSource", track.midiInputSource);
         object->setProperty("midiInputChannel", track.midiInputChannel);
+        if (track.auxInput.source) {
+            object->setProperty("auxSource", trackIdText(track.auxInput.source));
+            object->setProperty("auxBus", track.auxInput.bus);
+        }
         object->setProperty("output", track.output);
         // Drum and string settings (format 59), written only when they differ from the default.
         if (!track.drum.isDefault()) object->setProperty("drum", rack::detail::drumToVar(track.drum));
@@ -1514,6 +1523,15 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 if (!midiInputSource.isInt() || !midiInputChannel.isInt()) { error = "Invalid track MIDI input route."; return false; }
                 track.midiInputSource = static_cast<int>(midiInputSource);
                 track.midiInputChannel = static_cast<int>(midiInputChannel);
+            }
+            if (object->hasProperty("auxSource") || object->hasProperty("auxBus")) {
+                const auto id = object->getProperty("auxSource");
+                const auto bus = object->getProperty("auxBus");
+                const auto source = id.isString() ? library::parseId<TrackKind>(id.toString().toStdString()) : std::nullopt;
+                if (formatVersion < 85 || !source || !bus.isInt()) {
+                    error = "Invalid instrument auxiliary input."; return false;
+                }
+                track.auxInput = {TrackId{source->value}, static_cast<int>(bus)};
             }
             // Absent before version 19: the master. Checked against the buses with the rest of the project.
             const auto output = object->getProperty("output");

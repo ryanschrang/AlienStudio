@@ -112,7 +112,7 @@ public:
     void processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer&) override {
         const int channels = std::max(getTotalNumInputChannels(), getTotalNumOutputChannels());
         for (int c = 0; c < std::min(channels, b.getNumChannels()); ++c)
-            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample(c, i, synth ? 0.25f : b.getSample(c, i) * factor);
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample(c, i, synth ? (distinct ? (i == pulseAt ? 0.25f * (c + 1) : 0.0f) : 0.25f) : b.getSample(c, i) * factor);
     }
     const juce::String getName() const override { return "Bus test processor"; }
     bool acceptsMidi() const override { return synth; } bool producesMidi() const override { return false; }
@@ -122,6 +122,7 @@ public:
     bool hasEditor() const override { return false; } juce::AudioProcessorEditor* createEditor() override { return nullptr; }
     void getStateInformation(juce::MemoryBlock&) override {} void setStateInformation(const void*,int) override {}
     Accepts accepts; bool synth; float factor;
+    bool distinct{}; int pulseAt{};
 };
 static void busLayoutChecks() {
     using Set = juce::AudioChannelSet;
@@ -195,6 +196,58 @@ static void busLayoutChecks() {
 }
 #include "InstrumentLayerRuntimeTests.h"
 #include "ParallelChainRuntimeTests.h"
+static void instrumentAuxChecks() {
+    using Set = juce::AudioChannelSet;
+    using Runtime = alien::PluginRuntime;
+    auto runtime = std::make_unique<Runtime>();
+    auto kit = std::make_unique<BusTestProcessor>(BusTestProcessor::Buses()
+        .withOutput("Main", Set::stereo(), true)
+        .withOutput("Kick", Set::mono(), false)
+        .withOutput("Room", Set::stereo(), false), [](const auto&) { return true; }, true);
+    juce::String error;
+    require(alien::detail::configureVst3(*kit, {}, true, error, true) && kit->getTotalNumOutputChannels() == 5,
+            "the host enables distinct auxiliary buses");
+    kit->distinct = true;
+    kit->pulseAt = 4;
+    kit->setLatencySamples(4);
+    auto& source = runtime->racks[2];
+    source.instrumentAssigned = true;
+    source.instrument.processor = std::move(kit);
+    auto& room = runtime->racks[1];
+    room.effectCount = 1;
+    room.effects[0].processor = std::make_unique<TestProcessor>(false, 2.0f, 3);
+    runtime->prepare(48000);
+    const std::array routes{alien::InstrumentAuxRoute{2, 1, 0}, alien::InstrumentAuxRoute{2, 2, 1}};
+    require(runtime->configureInstrumentOutputs(routes), "both aux routes install");
+    runtime->useTracks(4);
+    runtime->begin(32, 120, true, 0);
+    for (int channel = 0; channel < 2; ++channel) {
+        runtime->tracks[0].setSample(channel, 1, 0.9f);
+        runtime->tracks[3].setSample(channel, 0, 0.125f);
+    }
+    const auto before = allocations;
+    runtime->instruments(32);
+    runtime->effectsAndAlign(32);
+    require(allocations == before, "routing and aligning auxiliary audio allocates nothing");
+    require(runtime->latencySamples() == 7 && runtime->tracks[3].getSample(0, 7) == 0.125f,
+            "the aux instrument and receiver FX latency is included in track compensation");
+    require(runtime->tracks[0].getSample(0, 7) == 0.75f && runtime->tracks[0].getSample(1, 7) == 0.75f
+            && runtime->tracks[0].getSample(0, 4) == 0.0f, "the mono bus replaces the receiver's local audio and feeds both channels");
+    require(runtime->tracks[1].getSample(0, 7) == 2.0f && runtime->tracks[1].getSample(1, 7) == 2.0f,
+            "the separate stereo bus reaches the target effect chain");
+    require(runtime->tracks[2].getSample(0, 7) == 0.25f && runtime->tracks[2].getSample(1, 7) == 0.5f,
+            "the source keeps its main output");
+    const std::array bad{alien::InstrumentAuxRoute{2, 9, 0}};
+    require(!runtime->configureInstrumentOutputs(bad), "an unavailable bus cannot install a route");
+    room.effects[0].bypass = true;
+    require(runtime->configureInstrumentOutputs(routes), "reinstall both aux buses");
+    runtime->begin(32, 120, true, 0);
+    runtime->instruments(32);
+    runtime->effectsAndAlign(32);
+    require(runtime->tracks[1].getSample(0, 4) == 1.0f && runtime->tracks[1].getSample(1, 4) == 1.25f,
+            "the raw stereo auxiliary bus preserves channel separation");
+}
+
 static void slotMixChecks() {
     auto runtime = std::make_unique<alien::PluginRuntime>();
     auto& rack = runtime->racks[alien::PluginRuntime::masterIndex];
@@ -230,6 +283,7 @@ static void slotMixChecks() {
             "the slot ramps from wet to dry across samples without allocating");
 }
 int main(){
+    instrumentAuxChecks();
     slotMixChecks();
     presetPreparationChecks();
     busLayoutChecks();

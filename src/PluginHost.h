@@ -51,7 +51,8 @@ inline constexpr const char* unsupportedLayout =
 // True when the plugin accepted one of the host's layouts and its saved state. Extra buses (sidechains, more outputs)
 // are switched off. Instruments try no input, then a stereo input they cannot switch off (BFD Player); effects try
 // stereo, then mono in and out, then mono in and stereo out (a mono-only effect).
-inline bool configureVst3(juce::AudioProcessor& plugin, const PluginState& state, bool instrument, juce::String& error) {
+inline bool configureVst3(juce::AudioProcessor& plugin, const PluginState& state, bool instrument, juce::String& error,
+                          bool keepAux = false) {
     plugin.enableAllBuses();
     const auto original = plugin.getBusesLayout();
     const auto accepts = [&](const juce::AudioChannelSet& in, const juce::AudioChannelSet& out) {
@@ -62,13 +63,30 @@ inline bool configureVst3(juce::AudioProcessor& plugin, const PluginState& state
         if (!layout.outputBuses.isEmpty()) layout.outputBuses.getReference(0)=out;
         return plugin.setBusesLayout(layout) && supportedChannels(plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels(), instrument);
     };
+    const auto withAux = [&](const juce::AudioChannelSet& input) {
+        auto layout = original;
+        for (int i = 0; i < layout.inputBuses.size(); ++i)
+            layout.inputBuses.getReference(i) = i == 0 ? input : juce::AudioChannelSet::disabled();
+        if (layout.outputBuses.size() < 2) return false;
+        layout.outputBuses.getReference(0) = juce::AudioChannelSet::stereo();
+        int channels = 2;
+        for (int i = 1; i < layout.outputBuses.size(); ++i) {
+            auto& bus = layout.outputBuses.getReference(i);
+            if (bus.size() > 2 || channels + bus.size() > PluginRuntime::maxPluginChannels)
+                bus = juce::AudioChannelSet::disabled();
+            channels += bus.size();
+        }
+        return channels > 2 && plugin.setBusesLayout(layout)
+            && supportedChannels(plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels(), true);
+    };
     // Last, an instrument as it comes, if its main output is stereo: some refuse any change to their buses.
     const auto asItIs = [&] {
         return original.getMainOutputChannelSet() == juce::AudioChannelSet::stereo() && plugin.setBusesLayout(original)
             && supportedChannels(plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels(), true);
     };
     const auto stereo = juce::AudioChannelSet::stereo(), mono = juce::AudioChannelSet::mono(), none = juce::AudioChannelSet::disabled();
-    const bool accepted = instrument ? accepts(none, stereo) || accepts(stereo, stereo) || asItIs()
+    const bool accepted = instrument ? (keepAux && (withAux(none) || withAux(stereo)))
+                                        || accepts(none, stereo) || accepts(stereo, stereo) || asItIs()
                                      : accepts(stereo, stereo) || accepts(mono, mono) || accepts(mono, stereo);
     if (!accepted) { error=unsupportedLayout; return false; }
     juce::MemoryBlock bytes;
@@ -85,7 +103,7 @@ inline bool configureVst3(juce::AudioProcessor& plugin, const PluginState& state
 // description and state stay in the project. `faultOut`, if given, receives what went wrong.
 inline std::unique_ptr<juce::AudioProcessor> instantiatePlugin(
     const PluginState& state, bool instrument, double rate, juce::String& error,
-    const PluginFactory& factory = &createVst3Instance, fault::Fault* faultOut = nullptr) {
+    const PluginFactory& factory = &createVst3Instance, fault::Fault* faultOut = nullptr, bool keepAux = false) {
     juce::PluginDescription description;
     auto xml = juce::parseXML(state.descriptionXml);
     if (xml && description.loadFromXml(*xml) && stock::isStock(description)) return instantiateStock(description,state,instrument,error);
@@ -99,7 +117,7 @@ inline std::unique_ptr<juce::AudioProcessor> instantiatePlugin(
         auto created = factory(description,rate,PluginRuntime::blockSize,attempt.error);
         if (!created) return;
         attempt.plugin = created.release();
-        attempt.accepted = detail::configureVst3(*attempt.plugin,state,instrument,attempt.error);
+        attempt.accepted = detail::configureVst3(*attempt.plugin,state,instrument,attempt.error,keepAux);
     },fault);
     const auto name = description.name.isNotEmpty() ? description.name : juce::String("This plugin");
     if (!completed) {
@@ -876,7 +894,8 @@ private:
                 }
             }
         }
-        slot.processor=instantiatePlugin(state,instrument,rate,error,factory,&fault); slot.bypass=state.bypass;
+        const bool keepAux = instrument && index == -1 && rack >= 0 && rack < maxSessionTracks;
+        slot.processor=instantiatePlugin(state,instrument,rate,error,factory,&fault,keepAux); slot.bypass=state.bypass;
         if (!slot.processor) {
             errors+=error+"\n";
             loadProblems[{rack,index}]=fault.occurred()?"crashed while loading":"could not be loaded";

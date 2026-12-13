@@ -64,7 +64,8 @@ struct LatentEffect final : juce::AudioProcessor {
 // An instrument with a lookahead: each note starts a short, deterministic decaying ramp `latency` samples late
 // (left and right differ, so a swapped or mono path shows).
 struct LatentInstrument final : juce::AudioProcessor {
-    explicit LatentInstrument(int samples) : juce::AudioProcessor(BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo())), latency(samples) {
+    explicit LatentInstrument(int samples, bool auxiliary = false)
+        : juce::AudioProcessor(outputs(auxiliary)), latency(samples) {
         setLatencySamples(latency);
     }
     const juce::String getName() const override { return "Latent instrument"; }
@@ -83,6 +84,10 @@ struct LatentInstrument final : juce::AudioProcessor {
                 if (age < 0 || age >= 4800) continue;
                 const float v = 0.2f * starts[n].second * (1.0f - static_cast<float>(age) / 4800.0f);
                 buffer.addSample(0, i, v); buffer.addSample(1, i, -0.5f * v);
+                if (getTotalNumOutputChannels() >= 4) {
+                    buffer.addSample(2, i, 0.25f * v);
+                    buffer.addSample(3, i, 0.25f * v);
+                }
             }
         rendered += buffer.getNumSamples();
     }
@@ -98,6 +103,10 @@ struct LatentInstrument final : juce::AudioProcessor {
     void changeProgramName(int, const juce::String&) override {}
     void getStateInformation(juce::MemoryBlock&) override {}
     void setStateInformation(const void*, int) override {}
+    static BusesProperties outputs(bool auxiliary) {
+        auto result = BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo());
+        return auxiliary ? result.withOutput("Room", juce::AudioChannelSet::stereo(), false) : result;
+    }
     int latency{};
     std::array<std::pair<std::int64_t, float>, 256> starts{};
     std::size_t count{};
@@ -149,7 +158,7 @@ static PluginFactory factory() {
         const int latency = d.fileOrIdentifier.fromFirstOccurrenceOf(":", false, false).getIntValue();
         if (d.fileOrIdentifier.startsWith("ring")) return std::make_unique<RingingEffect>(latency);
         if (d.fileOrIdentifier.startsWith("fx")) return std::make_unique<LatentEffect>(latency);
-        return std::make_unique<LatentInstrument>(latency);
+        return std::make_unique<LatentInstrument>(latency, d.fileOrIdentifier.startsWith("aux"));
     };
 }
 
@@ -369,8 +378,40 @@ static void exportMeasuresUndeclaredTails() {
     std::puts("PASS: an export rings out an outside plugin's undeclared tail, up to 30 s");
 }
 
+static void auxiliaryStemExport() {
+    Song song(false, false);
+    auto& project = *song.project;
+    project.plugins[0].instrument = PluginState(description("aux:200", true), {});
+    project.trackNames[0] = "Instrument";
+    project.trackNames[1] = "Room";
+    require(project.trackRegistry.synchronize(project.trackOwners()), "identify source and receiver");
+    project.trackSettings[1].auxInput = {project.trackRegistry.idFor({TrackRole::session, 1}), 1};
+    project.trackSettings[1].gain = 0.5f;
+    require(project.valid(), "the project has a valid aux route");
+    Rig render(song);
+    WavExportOptions options;
+    options.stems = true;
+    options.toTick = timeline::ticksPerBar;
+    juce::String error;
+    std::atomic<bool> never{false};
+    DrumSamplePointers drums{};
+    const auto directory = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("alien-instrument-aux-stems", "");
+    require(exportArrangementWav(directory, project, *song.playback, drums, never, error, render.engine.get(), options),
+            error.toRawUTF8());
+    const auto main = readWav(directory.getChildFile("01 - Instrument.wav"));
+    const auto room = readWav(directory.getChildFile("02 - Room.wav"));
+    require(main.getMagnitude(0, 0, main.getNumSamples()) > 0.05f, "the source has a separate main stem");
+    require(room.getMagnitude(0, 0, room.getNumSamples()) > 0.005f
+        && room.getMagnitude(0, 0, room.getNumSamples()) < 0.03f
+        && room.getSample(0, 10) == room.getSample(1, 10),
+            "the auxiliary stereo stem contains the Room bus at its own track level");
+    require(directory.deleteRecursively(), "the test stem folder is removed");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    auxiliaryStemExport();
     exportMatchesLive();
     exportMeasuresUndeclaredTails();
     freezeMatchesLive();

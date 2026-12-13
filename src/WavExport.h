@@ -275,6 +275,17 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
 
     for(int t=0;t<project.trackCount();++t)engine->plugins->racks[static_cast<std::size_t>(t)].frozen=
         project.trackSettings[static_cast<std::size_t>(t)].frozen() || (freezing && t!=options.freezeTrack);
+    std::vector<InstrumentAuxRoute> auxRoutes;
+    if (!freezing) for (int t = 0; t < project.trackCount(); ++t) {
+        const auto input = project.trackSettings[static_cast<std::size_t>(t)].auxInput;
+        const auto source = project.trackRegistry.resolve(input.source);
+        if (source && source->role == TrackRole::session)
+            auxRoutes.push_back({static_cast<int>(source->key) - 1, input.bus, t});
+    }
+    if (!engine->plugins->configureInstrumentOutputs(auxRoutes)) {
+        error = "An instrument auxiliary route is unavailable. Check the plugin outputs before exporting.";
+        return false;
+    }
     engine->prepare(exportRate);
     engine->recording.metronome.store(false);
     for (auto& rack : engine->plugins->racks) {

@@ -139,6 +139,10 @@ public:
         impulse.onClick=[this]{showImpulseMenu();};
         slot.onChange=[this]{updateSidechainButton();updateAddButtons();};
         addAndMakeVisible(wetMix); addAndMakeVisible(wetLabel);
+        addAndMakeVisible(instrumentOutputs);
+        instrumentOutputs.setName("Instrument auxiliary outputs");
+        instrumentOutputs.setTooltip("Route a plugin auxiliary output to a dedicated Session mixer track.");
+        instrumentOutputs.onClick = [this] { if (onInstrumentOutputs) onInstrumentOutputs(instrumentOutputs); };
         status.setName("Plugin status");
         wetLabel.setText("Dry/Wet", juce::dontSendNotification);
         wetMix.setName("Host dry wet mix");
@@ -221,6 +225,7 @@ public:
     // Parallel effect chains: the rack's chain count, selector and each chain's level, pan and mute, and the chain an FX slot is in.
     std::function<void(int,bool,double)> onParallelRack;     // chains (0 = serial), selector on, selector 0 to 1
     std::function<void(int,double,double,bool)> onParallelChain;   // chain, level 0 to 4, pan -1 to 1, mute
+    std::function<void(juce::Component&)> onInstrumentOutputs;
     std::function<void(int,int,std::uint64_t,float,bool)> onEffectMix;
     std::function<void(int,int)> onEffectChain;              // FX slot, chain
     juce::Button& parallelButton() noexcept { return parallel; }
@@ -602,6 +607,7 @@ public:
         layerKeys.setBounds(up.getBounds());
         r.removeFromTop(4); row = r.removeFromTop(34);
         wetLabel.setBounds(row.removeFromLeft(72)); wetMix.setBounds(row.removeFromLeft(104));
+        instrumentOutputs.setBounds(wetLabel.getBounds().withWidth(176));
         r.removeFromTop(10);row=r.removeFromTop(macroRowHeight);
         {
             auto side=row.removeFromRight(112);
@@ -706,6 +712,10 @@ private:
         const auto* effect = selectedMixEffect();
         wetMix.setEnabled(effect != nullptr);
         wetLabel.setEnabled(effect != nullptr);
+        const bool instrumentSelected = slot.getSelectedId() == 1 && destination() < maxSessionTracks;
+        instrumentOutputs.setVisible(instrumentSelected);
+        wetMix.setVisible(!instrumentSelected);
+        wetLabel.setVisible(!instrumentSelected);
         if (!mixDragging) wetMix.setValue(effect != nullptr ? 100.0 * effect->wet : 100.0, juce::dontSendNotification);
     }
     void showImpulseMenu() {
@@ -815,6 +825,7 @@ private:
     juce::TextButton addLayer,layerKeys,reference,hearReference,compareMaster;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     std::vector<PluginState> mixEffects;
+    juce::TextButton instrumentOutputs{"Outputs..."};
     juce::Slider wetMix;
     juce::Label wetLabel;
     bool mixDragging{};

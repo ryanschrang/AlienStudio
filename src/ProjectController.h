@@ -318,6 +318,17 @@ public:
 
     // Writes the key to the document only. The caller commits, and the host rebuilds the plugin racks.
     bool applySidechainCommand(const sidechain_edit::Edit& edit) { return !busy && sidechain_edit::apply(doc, edit).isEmpty(); }
+    bool setInstrumentAuxInput(TrackId destination, InstrumentAuxInput input) {
+        const int row = doc.trackSlot(destination, TrackRole::session);
+        const int source = doc.trackSlot(input.source, TrackRole::session);
+        if (busy || row < 0 || !input.valid() || (input.source && (source < 0 || source == row
+            || doc.tracks[source].settings.frozen() || doc.tracks[row].settings.frozen()))) return false;
+        auto& stored = doc.tracks[static_cast<std::size_t>(row)].settings.auxInput;
+        if (stored == input) return false;
+        stored = input;
+        commit("Change instrument output routing");
+        return true;
+    }
     bool applyDeviceCommand(const device_edit::Edit& edit) { return !busy && device_edit::apply(doc, edit).isEmpty(); }
     juce::String setEffectSlotMix(const device_edit::SlotMixTarget& target, float wet) {
         if (busy) return "Wait for the current project operation before changing the effect mix.";

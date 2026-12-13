@@ -9,6 +9,7 @@
 #include "MidiOutputTarget.h"
 #include "MidiFx.h"
 #include "CueOutput.h"
+#include "InstrumentAuxInput.h"
 
 namespace alien {
 // Audio input channels a track can listen to, counted among the device's enabled inputs.
@@ -51,6 +52,7 @@ struct TrackSettings {
     int freezeScene{-1}; // >=0: rendered Session cell; original regions live in the timeline archive.
     int output{-1};      // Master, group bus, or a physical stereo pair.
     MidiOutputTarget midiOut;
+    InstrumentAuxInput auxInput;
     // MIDI input route: source is the enabled device slot (-1 = any), channel is 0 (any) or 1..16.
     int midiInputSource{-1}, midiInputChannel{};
     // Drum and string settings (format 59): how the track's synth preset plays when it is a drum or a string sound.
@@ -68,7 +70,7 @@ struct TrackSettings {
             && std::isfinite(midiOut.offsetMs) && midiOut.offsetMs >= -5000.0 && midiOut.offsetMs <= 5000.0
             && midiOut.deviceName.length() <= 255 && (midiOut.deviceIdentifier.isEmpty() || midiOut.valid())
             && midiInputSource >= -1 && midiInputSource < 16 && midiInputChannel >= 0 && midiInputChannel <= 16
-            && midiFx.valid();
+            && auxInput.valid() && midiFx.valid();
     }
     // Whether the track plays its input now.
     bool monitoring() const noexcept {

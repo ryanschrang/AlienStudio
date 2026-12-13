@@ -282,6 +282,7 @@ public:
         pluginPanel.onRemoveLayerEffect = [this](int layer, int effect) {
             runPluginCommand(alien::command::RemoveLayerEffect{pluginTarget(), layer, effect});
         };
+        pluginPanel.onInstrumentOutputs = [this](juce::Component& button) { showInstrumentOutputs(button); };
         pluginPanel.onEffectMix = [this](int layer, int effect, std::uint64_t instance, float wet, bool commit) {
             if (projectBusy || controller.isBusy()) return;
             const auto [stage, rack] = pluginRackAddress();
@@ -2873,13 +2874,78 @@ private:
     // creating a document passes force=true so plugin state always matches the file.
     // keepRackStates: the rack's channels changed under loaded instruments (moved, removed, duplicated), so what
     // each loaded instrument sounds like now is kept, by identity, before they are loaded again.
+    std::vector<alien::InstrumentAuxRoute> instrumentAuxRoutes() const {
+        const auto& doc = controller.document();
+        std::vector<alien::InstrumentAuxRoute> routes;
+        for (int t = 0; t < doc.trackCount(); ++t) {
+            const auto input = doc.tracks[static_cast<std::size_t>(t)].settings.auxInput;
+            const int source = doc.trackSlot(input.source, alien::TrackRole::session);
+            if (source >= 0) routes.push_back({source, input.bus, t});
+        }
+        return routes;
+    }
+
+    void showInstrumentOutputs(juce::Component& button) {
+        const int sender = pluginTarget();
+        const auto& doc = controller.document();
+        if (sender < 0 || sender >= doc.trackCount() || projectBusy || controller.isBusy()) return;
+        const auto scope = doc.identityScope;
+        const auto sourceId = doc.trackId(alien::TrackRole::session, sender);
+        const auto instance = doc.tracks[static_cast<std::size_t>(sender)].plugins.instrument.instanceId;
+        const auto* processor = pluginHost.processorAt(sender, -1);
+        struct Choice { alien::TrackId destination; int bus{}; };
+        std::vector<Choice> choices;
+        juce::PopupMenu menu;
+        if (processor != nullptr && !controller.isTrackFrozen(sender)) {
+            for (int bus = 1; bus < processor->getBusCount(false); ++bus) {
+                const auto* output = processor->getBus(false, bus);
+                if (output == nullptr || output->getNumberOfChannels() < 1 || output->getNumberOfChannels() > 2) continue;
+                juce::PopupMenu destinations;
+                for (int t = 0; t < doc.trackCount(); ++t) {
+                    if (t == sender || controller.isTrackFrozen(t)) continue;
+                    const auto& track = doc.tracks[static_cast<std::size_t>(t)];
+                    const bool bound = track.settings.auxInput == alien::InstrumentAuxInput{sourceId, bus};
+                    choices.push_back({doc.trackId(alien::TrackRole::session, t), bus});
+                    destinations.addItem(static_cast<int>(choices.size()), track.name, !bound, bound);
+                }
+                menu.addSubMenu("Output " + juce::String(bus + 1) + " - " + output->getName(), destinations,
+                                destinations.getNumItems() != 0);
+            }
+        }
+        if (choices.empty()) menu.addItem(20001, "No enabled mono or stereo auxiliary outputs", false);
+        juce::PopupMenu disconnect;
+        for (int t = 0; t < doc.trackCount(); ++t) {
+            const auto& track = doc.tracks[static_cast<std::size_t>(t)];
+            if (track.settings.auxInput.source != sourceId) continue;
+            choices.push_back({doc.trackId(alien::TrackRole::session, t), 0});
+            disconnect.addItem(static_cast<int>(choices.size()), track.name);
+        }
+        if (disconnect.getNumItems() > 0) menu.addSubMenu("Disconnect", disconnect);
+        menu.addSeparator();
+        menu.addItem(20000, "Aux tracks play the selected output in place of local audio", false);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&button),
+            [safe, scope, sourceId, instance, choices = std::move(choices)](int id) {
+                if (!safe || id <= 0 || id > static_cast<int>(choices.size()) || safe->projectBusy || safe->controller.isBusy()) return;
+                const auto& current = safe->controller.document();
+                const int source = current.trackSlot(sourceId, alien::TrackRole::session);
+                if (current.identityScope != scope || source < 0
+                    || current.tracks[static_cast<std::size_t>(source)].plugins.instrument.instanceId != instance) return;
+                const auto choice = choices[static_cast<std::size_t>(id - 1)];
+                safe->snapshotPlugins(SnapshotReason::always);
+                const auto input = choice.bus > 0 ? alien::InstrumentAuxInput{sourceId, choice.bus} : alien::InstrumentAuxInput{};
+                if (safe->controller.setInstrumentAuxInput(choice.destination, input)) safe->restorePlugins();
+            });
+    }
+
     void restorePlugins(bool force = false, bool keepRackStates = false) {
         const auto states = pluginStates(); const auto master = controller.document().masterPlugins; const auto returns = controller.returnRacks();
         const auto buses = controller.busRacks();
         std::vector<int> frozen;
         for(const auto& track:controller.document().tracks)frozen.push_back(track.settings.freezeScene);
         const auto rackIds = rackPluginIdentities();
-        if (!force && frozen==loadedFrozen && sameDevices(returns, loadedReturns) && sameDevices(buses, loadedBuses) && rackIds == loadedRackPlugins
+        const auto auxRoutes = instrumentAuxRoutes();
+        if (!force && auxRoutes == loadedAuxRoutes && frozen==loadedFrozen && sameDevices(returns, loadedReturns) && sameDevices(buses, loadedBuses) && rackIds == loadedRackPlugins
             && sameRacks(states, master, loadedRacks, loadedMaster)) {
             for (const auto& [index, state] : documentRacks()) {
                 auto& rack = engine.plugins->racks[static_cast<std::size_t>(index)];
@@ -2901,6 +2967,9 @@ private:
         auto errors=pluginHost.restore(runtimeStates,master,returns,buses,deviceRate());
         errors+=pluginHost.restoreRackChannels(controller.rackPlugins(),deviceRate());
         loadedRackPlugins=rackIds;
+        if (!engine.plugins->configureInstrumentOutputs(auxRoutes))
+            errors += "Some instrument auxiliary routes are unavailable. Check the plugin bus layout and rack latency.\n";
+        loadedAuxRoutes = auxRoutes;
         loadedFrozen=frozen;
         audio.addAudioCallback(&engine);
         if(freezeChanged && position>=0){engine.timelineSeek.store(position);engine.playing.store(playing);}
@@ -3707,6 +3776,7 @@ private:
     bool scanning{};
     std::shared_ptr<std::atomic<bool>> scanCancel;
     std::vector<int> loadedFrozen;
+    std::vector<alien::InstrumentAuxRoute> loadedAuxRoutes;
     std::vector<std::pair<juce::String,std::uint64_t>> loadedRackPlugins;   // the rack instruments the host last loaded
     std::vector<alien::PluginRackState> loadedRacks; // Rack states the plugin host last loaded or captured.
     alien::PluginRackState loadedMaster;

@@ -1072,7 +1072,23 @@ static void slotMixFormatChecks() {
     object.getDynamicObject()->setProperty("hostWet", 1.25);
     require(!alien::pluginFromVar(object, legacy), "the reader rejects an invalid wet amount");
 }
+static void instrumentAuxFormatChecks() {
+    auto source = std::make_unique<alien::SessionProjectData>();
+    require(source->trackRegistry.synchronize(source->trackOwners()), "prepare the stable track identities");
+    const auto sender = source->trackRegistry.idFor({alien::TrackRole::session, 1});
+    source->trackSettings[1].auxInput = {sender, 2};
+    auto restored = std::make_unique<alien::SessionProjectData>();
+    juce::String error;
+    const auto json = alien::serializeSessionProject(*source);
+    require(alien::parseSessionProject(json, *restored, error)
+            && restored->trackSettings[1].auxInput == source->trackSettings[1].auxInput,
+            "the destination saves and reopens with the sender's stable identity");
+    source->trackSettings[1].auxInput.source = source->trackRegistry.idFor({alien::TrackRole::session, 2});
+    require(alien::serializeSessionProject(*source).isEmpty(), "a project cannot route an auxiliary bus to its source track");
+}
+
 int main() {
+    instrumentAuxFormatChecks();
     slotMixFormatChecks();
     midiFxLaneFormatTests();
     midiFxFormatTests();
