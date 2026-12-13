@@ -303,7 +303,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
 
         engine->tracks[t].set(settings);
         for (std::size_t p=0;p<drumPadCount;++p)
-            engine->drumKits[t].samples[p].store(drums[t][p]);
+            { engine->drumKits[t].samples[p].store(drums[t][p]); engine->drumKits[t].pads[p].store(project.drumPads[t][p]); }
     }
     double tailSeconds = options.consolidate ? 0.0 : engine->plugins->tailSeconds();
     // How long past the end an outside plugin's undeclared tail may ring before the render stops (T1-09), or 0 for none.

@@ -25,7 +25,7 @@ static PluginState vst3(const juce::String& name, bool bypass = false) {
 static juce::StringArray slotTexts(juce::ComboBox& box) { juce::StringArray t; for (int i = 0; i < box.getNumItems(); ++i) t.add(box.getItemText(i)); return t; }
 
 static juce::String statusText(juce::Component& panel) {
-    juce::String text; for (auto* c : panel.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(c); l != nullptr && l->getName() != "Master loudness" && l->getName() != "Master stereo") text = l->getText(); return text;
+    juce::String text; for (auto* c : panel.getChildren()) if (auto* l = dynamic_cast<juce::Label*>(c); l != nullptr && l->getName() == "Plugin status") text = l->getText(); return text;
 }
 static juce::PluginDescription described(const juce::String& name, const juce::String& maker, const juce::String& category, bool instrument) {
     juce::PluginDescription d; d.name = name; d.manufacturerName = maker; d.category = category; d.isInstrument = instrument;
@@ -349,6 +349,27 @@ static void layerPanelTests() {
     check(!add.isEnabled(), "a track with three layers takes no more");
 }
 
+static void slotMixChecks() {
+    PluginPanel panel;
+    PluginRackState rack;
+    rack.effects.push_back(vst3("Test effect"));
+    rack.effects[0].wet = 0.35f;
+    juce::KnownPluginList known;
+    panel.refresh({"Track 1"}, rack, known);
+    juce::Slider* knob = nullptr;
+    for (auto* child : panel.getChildren())
+        if (child->getName() == "Host dry wet mix") knob = dynamic_cast<juce::Slider*>(child);
+    check(knob != nullptr && !knob->isEnabled(), "the instrument does not expose the FX mix knob");
+    if (knob == nullptr) return;
+    panel.slotList().setSelectedId(2, juce::sendNotificationSync);
+    check(knob->isEnabled() && knob->getValue() == 35.0, "show the selected effect host mix");
+    bool changed = false;
+    panel.onEffectMix = [&](int layer, int effect, std::uint64_t instance, float wet, bool commit) {
+        changed = layer == -1 && effect == 0 && instance == rack.effects[0].instanceId && wet == 0.62f && commit;
+    };
+    knob->setValue(62.0, juce::sendNotificationSync);
+    check(changed, "commit the knob value for the selected effect identity");
+}
 int main() {
     juce::ScopedJuceInitialiser_GUI juceInit;
     pluginPresetTests();
@@ -567,6 +588,7 @@ int main() {
     check(panel.preflightIsEnabled(), "and back on");
     panel.setPreflightEnabled(false); check(!panel.preflightIsEnabled(), "the owner can set it too");
 
+    slotMixChecks();
     browserTests();
     if (failures != 0) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "PASS: the Plugins panel shows slot problems, scan progress, commands and its plugin browser\n";

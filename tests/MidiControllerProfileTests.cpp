@@ -1,4 +1,5 @@
 #include "MidiControllerProfile.h"
+#include "MidiPadBank.h"
 #include "LaunchpadX.h"
 #include "MackieControl.h"
 #include <vector>
@@ -152,6 +153,36 @@ static void checkMcuMixer() {
     mixer.reset();
     mixer.resize(10);
     check(mixer.trackOffset() == 0 && !mixer.handle({0xe0, 0, 64}, resolve), "reconnect clears bank and held gestures");
+}
+
+static void checkMidiPadBank() {
+    using Bank = MidiPadBank;
+    Bank bank;
+    Bank::HeldNotes notes;
+    bank.applyLayout(Bank::Layout::apcMiniMk2);
+    check(bank.press(0, 56) == Bank::forward, "an inactive pad bank preserves normal input");
+    bank.setMode(Bank::Mode::drums);
+    check(notes.route(bank, 0, 56, true).current == 0 && bank.takeHits() == 1, "APC Mini MK2 triggers the first pad");
+    bank.applyLayout(Bank::Layout::mpd218);
+    check(notes.route(bank, 0, 56, false).current == 0, "a held pad releases through its old mapping");
+    check(bank.press(9, 36) == 0 && bank.press(0, 36) == Bank::forward,
+        "MPD218 channel-10 notes match without capturing the same note on channel 1");
+
+    bank.setMode(Bank::Mode::clips);
+    bank.applyLayout(Bank::Layout::launchpad);
+    check(notes.route(bank, 0, 82, true).current == Bank::consume && bank.takeClip() == 1,
+        "a Launchpad Programmer pad queues its clip and suppresses note playback");
+    check(notes.route(bank, 0, 82, false).current == Bank::consume && bank.takeClip() == -1,
+        "pad release does not launch a second clip");
+    bank.learn(3);
+    check(notes.route(bank, 5, 70, true).current == Bank::consume && bank.takeLearned(),
+        "learn consumes one press and reads it once on the message thread");
+    check(bank.binding(3) == 5 * 128 + 70 && bank.takeClip() == -1, "learn saves both channel and note without firing the pad");
+    check(notes.route(bank, 5, 70, false).current == Bank::consume, "the learn note does not leak on release");
+    bank.setBinding(4, bank.binding(3));
+    check(bank.binding(3) == -1 && bank.press(5, 70) == Bank::consume && bank.takeClip() == 4,
+        "a newly assigned pad takes over an existing mapping");
+    check(bank.press(0, 128) == Bank::forward, "invalid MIDI data cannot index the pad bank");
 }
 
 int main(){

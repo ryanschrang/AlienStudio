@@ -1,6 +1,7 @@
 #pragma once
 #include "SidechainCommands.h"
 #include "StockEffects.h"
+#include <type_traits>
 
 // Pure document edits for the devices in a plugin rack. The controller and command
 // Preview share them, so what Preview predicts is what the live edit does. They never
@@ -182,6 +183,32 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     rack.dropStaleMacroTargets();   // a removed or replaced device takes its macro targets with it
     return {};
 }
+struct SlotMixTarget {
+    RackStage stage{RackStage::track};
+    int rack{}, layer{-1}, effect{-1};
+    std::uint64_t instance{};
+};
+
+template<class Rack>
+auto mixEffect(Rack& rack, int layer, int effect) {
+    using State = std::remove_reference_t<decltype(rack.effects[0])>;
+    if (effect < 0 || layer < -1 || layer >= static_cast<int>(rack.layers.size())) return static_cast<State*>(nullptr);
+    auto& effects = layer < 0 ? rack.effects : rack.layers[static_cast<std::size_t>(layer)].effects;
+    return effect < static_cast<int>(effects.size()) ? &effects[static_cast<std::size_t>(effect)] : nullptr;
+}
+
+inline juce::String applySlotMix(ProjectDocument& d, const SlotMixTarget& target, float wet) {
+    auto* rack = sidechain_edit::rackOf(d, target.stage, target.rack);
+    if (rack == nullptr || (target.stage == RackStage::track && d.tracks[static_cast<std::size_t>(target.rack)].settings.frozen()))
+        return "Choose an effect on an unfrozen rack.";
+    auto* effect = mixEffect(*rack, target.layer, target.effect);
+    if (effect == nullptr || target.instance == 0 || effect->instanceId != target.instance)
+        return "The effect is no longer available.";
+    if (!std::isfinite(wet) || wet < 0.0f || wet > 1.0f) return "The effect mix goes from 0 to 100%.";
+    effect->wet = wet;
+    return {};
+}
+
 struct ConvolutionResponseEdit {
     std::uint32_t scope{};
     RackStage stage{RackStage::track};

@@ -309,8 +309,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             trackSynths[t].allSoundOff(); drumSamplers[t].stop();
             instrumentModes[t] = settings.instrument;
         }
-        for (int pad = 0; pad < alien::drumPadCount; ++pad)
+        for (int pad = 0; pad < alien::drumPadCount; ++pad) {
             drumSamplers[t].setSample(pad, drumKits[t].samples[static_cast<std::size_t>(pad)].load());
+            drumSamplers[t].setPad(pad, drumKits[t].pads[static_cast<std::size_t>(pad)].load());
+        }
     }
     const double clockStartBeat = modeNow == 2 ? timelineTick / alien::timeline::ticksPerBeat : transportBeat;
     if (transportStarted) {
@@ -1108,8 +1110,10 @@ void ToneEngine::letGoOfReplacedAudio(std::uint64_t request) noexcept {
     audioClipMode.fill(false);
     for (std::size_t t = 0; t < sessionTracks; ++t) {
         drumSamplers[t].stop();
-        for (int pad = 0; pad < alien::drumPadCount; ++pad)
+        for (int pad = 0; pad < alien::drumPadCount; ++pad) {
             drumSamplers[t].setSample(pad, drumKits[t].samples[static_cast<std::size_t>(pad)].load());
+            drumSamplers[t].setPad(pad, drumKits[t].pads[static_cast<std::size_t>(pad)].load());
+        }
     }
     rackPlayer.stop();
     releaseAnswered = request;
@@ -1126,8 +1130,10 @@ void ToneEngine::letGoOfEditedAudio(std::uint64_t request) noexcept {
     audioClipMode.fill(false);
     for (std::size_t t = 0; t < sessionTracks; ++t) {
         drumSamplers[t].stop();
-        for (int pad = 0; pad < alien::drumPadCount; ++pad)
+        for (int pad = 0; pad < alien::drumPadCount; ++pad) {
             drumSamplers[t].setSample(pad, drumKits[t].samples[static_cast<std::size_t>(pad)].load());
+            drumSamplers[t].setPad(pad, drumKits[t].pads[static_cast<std::size_t>(pad)].load());
+        }
     }
     rackPlayer.stop();   // a Channel Rack sample re-decoded in place (no undo step) may still be ringing
     editedAnswered = request;

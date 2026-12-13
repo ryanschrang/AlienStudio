@@ -852,6 +852,7 @@ private:
         slot.name=pluginDisplayName(state);
         slot.description=state.descriptionXml;
         slot.instanceId=state.instanceId;
+        slot.wet.set(state.wet);
         juce::String error; fault::Fault fault;
         if (PluginRuntime::isLayerSlot(index) || rack>=maxSessionTracks)
             if (auto xml=juce::parseXML(state.descriptionXml); xml) {

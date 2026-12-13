@@ -493,6 +493,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         if (edit->kind == drum_pad::Kind::clip) return "Slice the audio in scene " + juce::String(edit->scene + 1) + " of " + detail::trackTitle(d, edit->track) + " to its eight drum pads";
         const auto where = "pad " + juce::String(edit->pad + 1) + " of " + detail::trackTitle(d, edit->track);
         if (edit->kind == drum_pad::Kind::clear) return "Clear " + where;
+        if (edit->kind == drum_pad::Kind::sound) return "Change the sound of " + where;
         if (edit->kind == drum_pad::Kind::load) return "Load " + juce::File::createFileWithoutCheckingPath(edit->path).getFileName() + " on " + where;
         if (edit->kind == drum_pad::Kind::slice) return "Slice the sample on " + where + " to " + juce::String(juce::jmax(0, static_cast<int>(edit->bounds.size()) - 1)) + " pads";
         return edit->range.whole() ? "Play the whole sample on " + where : "Play frames " + juce::String(edit->range.start) + " to " + juce::String(edit->range.end) + " on " + where;
@@ -1289,6 +1290,14 @@ std::optional<drum_pad::Edit> drumPadEdit(const Command& command) {
     if (const auto* c = std::get_if<LoadDrumSample>(&command)) { e.kind = drum_pad::Kind::load; e.track = c->track; e.pad = c->pad; e.path = c->path; e.clip = c->clip; return e; }
     if (const auto* c = std::get_if<SliceDrumPad>(&command)) { e.kind = drum_pad::Kind::slice; e.track = c->track; e.pad = c->pad; e.bounds = c->bounds; return e; }
     if (const auto* c = std::get_if<SliceClipToDrumPads>(&command)) { e.kind = drum_pad::Kind::clip; e.track = c->track; e.scene = c->scene; return e; }
+    if (const auto* c = std::get_if<SetDrumPadSound>(&command)) {
+        e.kind = drum_pad::Kind::sound; e.track = c->track; e.pad = c->pad;
+        auto& s = e.sound;
+        s.volume = static_cast<float>(c->volume); s.pan = static_cast<float>(c->pan); s.tune = static_cast<float>(c->tune); s.reverse = c->reverse;
+        s.attackMs = static_cast<float>(c->attackMs); s.decayMs = static_cast<float>(c->decayMs); s.sustain = static_cast<float>(c->sustain);
+        s.releaseMs = static_cast<float>(c->releaseMs); s.filter = c->filter; s.cutoff = static_cast<float>(c->cutoff); s.choke = c->choke;
+        return e;
+    }
     return std::nullopt;
 }
 
@@ -1549,6 +1558,8 @@ void routeDrumPadEdits(ProjectController& controller) {
             : e.kind == drum_pad::Kind::range ? Command{SetDrumPadSlice{e.track, e.pad, e.range.start, e.range.end}}
             : e.kind == drum_pad::Kind::load ? Command{LoadDrumSample{e.track, e.pad, e.path, e.clip}}
             : e.kind == drum_pad::Kind::clip ? Command{SliceClipToDrumPads{e.track, e.scene}}
+            : e.kind == drum_pad::Kind::sound ? Command{SetDrumPadSound{e.track, e.pad, e.sound.volume, e.sound.pan, e.sound.tune, e.sound.reverse, e.sound.attackMs,
+                                                                       e.sound.decayMs, e.sound.sustain, e.sound.releaseMs, e.sound.filter, e.sound.cutoff, e.sound.choke}}
                                              : Command{SliceDrumPad{e.track, e.pad, e.bounds}};
         return CommandEngine(controller).batch({command}, undoLabel).error;
     };
