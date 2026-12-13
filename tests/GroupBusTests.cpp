@@ -312,14 +312,14 @@ static void busToBusProject() {
     project.buses[0].settings.output = 1; project.buses[1].settings.output = 2;
     require(project.valid(), "a chain of buses is a valid project");
     const auto json = alien::serializeSessionProject(project);
-    require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 85, "the chain is written in format 85 or later");
+    require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 86, "the chain is written in format 86 or later");
     alien::SessionProjectData back; juce::String error;
     require(alien::parseSessionProject(json, back, error), error.toRawUTF8());
     require(back.buses[0].settings.output == 1 && back.buses[1].settings.output == 2 && back.buses[2].settings.output == -1, "bus outputs round-trip");
     require(alien::toProjectData(alien::fromProjectData(back)).buses == project.buses, "and the document keeps them");
-    {   // Before format 85 every bus went to the master.
+    {   // Before format 86 every bus went to the master.
         auto old = juce::JSON::parse(json);
-        old.getDynamicObject()->setProperty("version", 84);
+        old.getDynamicObject()->setProperty("version", 85);
         for (auto& b : *old.getDynamicObject()->getProperty("buses").getArray()) b.getDynamicObject()->removeProperty("output");
         alien::SessionProjectData older;
         require(alien::parseSessionProject(juce::JSON::toString(old), older, error), error.toRawUTF8());
@@ -338,7 +338,7 @@ static void busToBusProject() {
     damage("a bad slot", [](auto* a) { a->getReference(0).getDynamicObject()->setProperty("output", 8); });
     damage("below the master", [](auto* a) { a->getReference(0).getDynamicObject()->setProperty("output", -2); });
     damage("text", [](auto* a) { a->getReference(0).getDynamicObject()->setProperty("output", "Kick"); });
-    damage("no output in format 85", [](auto* a) { a->getReference(0).getDynamicObject()->removeProperty("output"); });
+    damage("no output in format 86", [](auto* a) { a->getReference(0).getDynamicObject()->removeProperty("output"); });
     auto bad = project; bad.buses[2].settings.output = 0;
     require(!bad.valid() && alien::serializeSessionProject(bad).isEmpty(), "a loop in memory is never written");
     bad = project; bad.buses[5].settings.output = 1;
@@ -423,16 +423,16 @@ static void vcaProject() {
     project.vcas[0] = {0.5f, false}; project.vcas[7] = {1.25f, true};
     require(project.valid(), "a project with VCA faders is valid");
     const auto json = alien::serializeSessionProject(project);
-    require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 87, "written in format 87 or later");
+    require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 88, "written in format 88 or later");
     alien::SessionProjectData back; juce::String error;
     require(alien::parseSessionProject(json, back, error), error.toRawUTF8());
     require(back.trackSettings[0].vca == 0 && back.trackSettings[3].vca == 7 && back.trackSettings[1].vca == -1 && back.buses[0].settings.vca == 2
             && back.vcas == project.vcas, "members and levels round-trip");
     auto dd = alien::toProjectData(alien::fromProjectData(back));
     require(dd.vcas == project.vcas, "and the document keeps them");
-    {   // Before format 87 there were none.
+    {   // Before format 88 there were none.
         auto old = juce::JSON::parse(json);
-        old.getDynamicObject()->setProperty("version", 86);
+        old.getDynamicObject()->setProperty("version", 87);
         old.getDynamicObject()->removeProperty("vcas");
         alien::SessionProjectData out;
         require(!alien::parseSessionProject(juce::JSON::toString(old), out, error), "format 86 cannot name a VCA for a member");

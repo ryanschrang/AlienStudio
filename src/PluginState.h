@@ -56,6 +56,7 @@ struct PluginState {
     // (the effect hears only its own input).
     int sidechain{-1};
     KeySource sidechainFrom{KeySource::track};   // a track before its FX unless saved otherwise (format 25)
+    float wet{1.0f}; // host mix, separate from the processor state
     int chain{0};   // an FX slot's parallel chain (format 81): 0 on everything but an effect of a rack with parallel chains
     PluginState() = default;
     PluginState(juce::String description, juce::String state, bool bypassed = false)
@@ -67,6 +68,7 @@ struct PluginState {
     bool valid() const {
         return (descriptionXml.isEmpty() ? instanceId == 0 && sidechain == -1 : instanceId != 0) && sidechain >= -1 && sidechain < keySlots(sidechainFrom)
             && (sidechain >= 0 || sidechainFrom == KeySource::track) && chain >= 0 && chain < maxParallelChains
+            && std::isfinite(wet) && wet >= 0.0f && wet <= 1.0f
             && descriptionXml.length() <= 65536 && stateBase64.length() <= maxPluginStateChars
             && (descriptionXml.isEmpty() ? stateBase64.isEmpty() : juce::parseXML(descriptionXml) != nullptr);
     }
@@ -256,6 +258,12 @@ struct PluginRackState {
     }
     // The same rack without its macros: what the plugin host loads (macros are applied to the loaded plugins after).
     PluginRackState devicesOnly() const { auto copy = *this; copy.macros = {}; return copy; }
+    PluginRackState devicesForReload() const {
+        auto copy = devicesOnly();
+        for (auto& effect : copy.effects) effect.wet = 1.0f;
+        for (auto& layer : copy.layers) for (auto& effect : layer.effects) effect.wet = 1.0f;
+        return copy;
+    }
     bool valid() const {
         if (!instrument.valid() || effects.size() > 8 || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         if (!parallel.valid() || instrument.chain != 0) return false;
@@ -303,6 +311,7 @@ inline juce::var pluginToVar(const PluginState& p) {
     o->setProperty("instance", instanceIdString(p.instanceId));
     if (p.sidechain >= 0) o->setProperty("sidechain", p.sidechain);
     if (p.sidechain >= 0 && p.sidechainFrom != KeySource::track) o->setProperty("sidechainFrom", keySourceName(p.sidechainFrom));
+    if (p.wet != 1.0f) o->setProperty("hostWet", p.wet);
     if (p.chain != 0) o->setProperty("chain", p.chain);   // format 81
     return value;
 }
@@ -398,6 +407,13 @@ inline bool pluginFromVar(const juce::var& value, PluginState& p) {
         else if (from == "bus") parsed.sidechainFrom = KeySource::bus;
         else if (from == "return") parsed.sidechainFrom = KeySource::returnTrack;
         else if (from != "track") return false;
+    }
+    if (o->hasProperty("hostWet")) {
+        const auto mix = o->getProperty("hostWet");
+        if (!mix.isDouble() && !mix.isInt() && !mix.isInt64()) return false;
+        const double wet = static_cast<double>(mix);
+        if (!std::isfinite(wet) || wet < 0.0 || wet > 1.0) return false;
+        parsed.wet = static_cast<float>(wet);
     }
     if (o->hasProperty("chain")) {   // format 81: absent on a serial effect
         if (!o->getProperty("chain").isInt()) return false;

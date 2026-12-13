@@ -1,5 +1,6 @@
 #pragma once
 #include "BusRouting.h"
+#include "EffectSlotMix.h"
 #include "InternalInput.h"
 #include "HardwareIO.h"
 #include "ParameterAutomation.h"
@@ -63,7 +64,19 @@ public:
         bool get() const noexcept { return value.load(std::memory_order_acquire); }
         void set(bool state) noexcept { value.store(state, std::memory_order_release); }
     };
+    struct WetAmount {
+        static_assert(std::atomic<float>::is_always_lock_free);
+        WetAmount() = default;
+        WetAmount(const WetAmount& other) noexcept : value(other.get()) {}
+        WetAmount& operator=(const WetAmount& other) noexcept { set(other.get()); return *this; }
+        float get() const noexcept { return value.load(std::memory_order_relaxed); }
+        void set(float wet) noexcept { value.store(wet, std::memory_order_relaxed); }
+    private:
+        std::atomic<float> value{1.0f};
+    };
     struct Slot {
+        WetAmount wet;
+        EffectSlotMix mix;
         std::unique_ptr<juce::AudioProcessor> processor;
         bool bypass{}, prepared{};
         std::uint64_t instanceId{}; // assigned by the host off the audio thread
@@ -812,6 +825,10 @@ public:
         },fault);
         if (!ready) { markFaulted(slot,rack,index,PluginPhase::prepare,fault); return; }
         slot.prepared=true;
+        if (index >= 0 && !isLayerSlot(index)) {
+            const int capacity = std::clamp(slot.processor->getLatencySamples(), blockSize, maxDelay);
+            slot.mix.prepare(capacity, rate, slot.wet.get());
+        }
         // A rack instrument's delay line is only needed while one is loaded, as long as the slowest rack instrument
         // makes it wait (D15), and starts empty, so nothing an earlier instrument played comes out of it: forget
         // what was published, so the reserve below makes a new line, which the next block takes up.
@@ -1033,7 +1050,14 @@ private:
         const bool completed=fault::guarded([&]{ slot.processor->processBlock(view,messages); },fault);
         if (completed && outputs==1) std::memcpy(pointers[1],pointers[0],sizeof(float)*static_cast<std::size_t>(samples));
         const bool producedGarbage=completed && !(alien::allFinite(pointers[0],samples) && alien::allFinite(pointers[1],samples));
-        if (completed && !producedGarbage) return;
+        if (completed && !producedGarbage) {
+            if (effect && !slot.mix.process(pointers[0], pointers[1], dry[0].data(), dry[1].data(), samples,
+                                           slot.processor->getLatencySamples(), slot.wet.get()) && !shortBlock) {
+                shortBlock = true;
+                shortfalls.fetch_add(1, std::memory_order_acq_rel);
+            }
+            return;
+        }
         markFaulted(slot,rack,index,PluginPhase::process,fault,producedGarbage);
         for (int c=0;c<2;++c) {
             if (effect) std::memcpy(pointers[c],dry[static_cast<std::size_t>(c)].data(),sizeof(float)*static_cast<std::size_t>(samples));

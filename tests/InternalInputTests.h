@@ -46,15 +46,15 @@ static void internalInputCommandAndProject() {
     project.trackSettings[1].stereoInput = true;
     require(project.valid(), "a project that records internal audio is valid");
     const auto json = alien::serializeSessionProject(project);
-    require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 86, "written in format 86 or later");
+    require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 87, "written in format 87 or later");
     alien::SessionProjectData back; juce::String error;
     require(alien::parseSessionProject(json, back, error), error.toRawUTF8());
     require(back.trackSettings[1].input == project.trackSettings[1].input && back.trackSettings[1].stereoInput, "the internal input round-trips");
     {   // An older format never had one.
         auto old = juce::JSON::parse(json);
-        old.getDynamicObject()->setProperty("version", 85);
+        old.getDynamicObject()->setProperty("version", 86);
         alien::SessionProjectData older;
-        require(!alien::parseSessionProject(juce::JSON::toString(old), older, error) && error.isNotEmpty(), "format 85 cannot name an internal input");
+        require(!alien::parseSessionProject(juce::JSON::toString(old), older, error) && error.isNotEmpty(), "format 86 cannot name an internal input");
     }
     project.trackSettings[1].stereoInput = false;
     require(!project.valid(), "a mono internal input is never valid");
@@ -113,5 +113,5 @@ static void internalInputChecks() {
     internalInputNumbering();
     internalInputCommandAndProject();
     internalInputResampling();
-    std::cout << "PASS: recording internal audio (numbering, commands, format 86, resampling the master)" << std::endl;
+    std::cout << "PASS: recording internal audio (numbering, commands, format 87, resampling the master)" << std::endl;
 }
