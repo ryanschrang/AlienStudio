@@ -1050,6 +1050,88 @@ static void overdriveTests() {
                                           "overdrive independent of host block size");
 }
 
+static void ringModTests() {
+    const auto input = sine(440, .5, 24000);
+    const auto render = [&](RingModulator::Settings settings, int block = 512) {
+        RingModulator e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 24000;) {
+            const int n = std::min(block, 24000 - at);
+            e.process(l.data() + at, r.data() + at, n, settings); at += n;
+        }
+        return std::pair{l, r};
+    };
+    check(render({200, 0, 1, 0}) == std::pair{input, input}, "ring mod zero mix is exact dry");
+    const auto wet = render({200, 0, 1, 1});
+    check(wet.first != input && wet.second != input, "ring mod wet path changes both channels");
+    bool stereo = false;
+    for (int i = 1000; i < 24000; ++i) if (std::abs(wet.first[static_cast<std::size_t>(i)] - wet.second[static_cast<std::size_t>(i)]) > 1e-6f) { stereo = true; break; }
+    check(stereo, "ring mod width offsets the right carrier phase");
+    const auto mono = render({200, 0, 0, 1});
+    bool matched = true;
+    for (int i = 0; i < 24000; ++i) matched = matched && std::abs(mono.first[static_cast<std::size_t>(i)] - mono.second[static_cast<std::size_t>(i)]) < 1e-6f;
+    check(matched, "ring mod zero width keeps stereo carriers in phase");
+    const auto reference = render({440, 10, .5, .8}, 512);
+    for (int block : {1, 37, 1024}) check(render({440, 10, .5, .8}, block) == reference, "ring mod independent of host block size");
+    RingModulator e; e.prepare(rate); auto l = input, r = input; e.process(l.data(), r.data(), 24000, {300, 0, 1, 1}); const auto first = l;
+    e.reset(); l = input; r = input; e.process(l.data(), r.data(), 24000, {300, 0, 1, 1}); check(l == first, "ring mod reset clears carrier phase and control history");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    e.process(l.data(), r.data(), 3, {std::numeric_limits<double>::quiet_NaN(), 1000, -1, 2});
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "ring mod sanitises invalid inputs and settings");
+}
+
+static void softClipTests() {
+    const auto quiet = sine(440, .1, 24000), loud = sine(440, .9, 24000);
+    const auto render = [&](const std::vector<float>& in, SoftClipper::Settings settings) {
+        SoftClipper e; e.prepare(rate); auto l = in, r = in; e.process(l.data(), r.data(), static_cast<int>(l.size()), settings); return std::pair{l, r};
+    };
+    check(render(quiet, {0, 0, 0, 0}) == std::pair{quiet, quiet}, "soft clip zero mix is exact dry");
+    const auto clipped = render(loud, {18, -6, 1, 0});
+    check(peakOf(clipped.first, 1000, 24000) < peakOf(loud, 1000, 24000) * .95, "soft clip reduces peaks under drive and ceiling");
+    check(peakOf(clipped.first, 1000, 24000) <= dbToGain(-6) + 1e-3, "soft clip respects the ceiling envelope");
+    SoftClipper e; e.prepare(rate); auto l = loud, r = loud;
+    for (int at = 0; at < 24000;) {
+        const int n = std::min(37, 24000 - at);
+        e.process(l.data() + at, r.data() + at, n, {12, -3, 1, -6}); at += n;
+    }
+    const auto blocked = l;
+    e.reset(); l = loud; r = loud;
+    for (int at = 0; at < 24000;) {
+        const int n = std::min(512, 24000 - at);
+        e.process(l.data() + at, r.data() + at, n, {12, -3, 1, -6}); at += n;
+    }
+    check(l == blocked, "soft clip reset clears control history and is block-size independent after reset");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    e.process(l.data(), r.data(), 3, {100, 10, -1, 50});
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "soft clip sanitises invalid inputs and settings");
+}
+
+static void vinylTests() {
+    const auto input = sine(220, .4, 24000);
+    const auto render = [&](Vinyl::Settings settings, int block = 512) {
+        Vinyl e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 24000;) {
+            const int n = std::min(block, 24000 - at);
+            e.process(l.data() + at, r.data() + at, n, settings); at += n;
+        }
+        return std::pair{l, r};
+    };
+    check(render({1, 1, 1, 0}) == std::pair{input, input}, "vinyl zero mix is exact dry");
+    const auto wet = render({.8, .5, 0, 1});
+    check(wet.first != input, "vinyl wow/flutter wet path changes the signal");
+    bool delayed = false;
+    for (int i = 0; i < 400; ++i) if (std::abs(wet.first[static_cast<std::size_t>(i)]) < 1e-4f) { delayed = true; break; }
+    check(delayed, "vinyl wet path starts from the delay line (leading silence)");
+    const auto noisy = render({0, 0, 1, 1});
+    check(noisy.first != input, "vinyl noise alone colours the wet path");
+    const auto reference = render({.4, .3, .2, .7}, 512);
+    for (int block : {1, 37, 1024}) check(render({.4, .3, .2, .7}, block) == reference, "vinyl independent of host block size");
+    Vinyl e; e.prepare(rate); auto l = input, r = input; e.process(l.data(), r.data(), 24000, {.5, .4, .1, 1}); const auto first = l;
+    e.reset(); l = input; r = input; e.process(l.data(), r.data(), 24000, {.5, .4, .1, 1}); check(l == first, "vinyl reset clears delay, LFOs, noise and control history");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    e.process(l.data(), r.data(), 3, {2, -1, 5, -2});
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "vinyl sanitises invalid inputs and settings");
+}
+
 #include "MultibandDspTests.h"
 #include "ConvolutionDspTests.h"
 int main() {
@@ -1076,7 +1158,10 @@ int main() {
     limiterTests();
     filterTests();
     saturatorTests();
+    ringModTests();
+    softClipTests();
+    vinylTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive)");
+    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive, ring mod, soft clip, vinyl)");
     return 0;
 }

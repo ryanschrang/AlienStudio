@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 22> catalog{{
+inline constexpr std::array<Info, 25> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -48,6 +48,10 @@ inline constexpr std::array<Info, 22> catalog{{
     {"utility", "Alien Utility", "Gain, balance, stereo width, mono fold and polarity invert"},
     {"autopan", "Alien Auto Pan", "Stereo amplitude LFO with rate, depth, shape, phase offset and mix"},
     {"overdrive", "Alien Overdrive", "Asymmetric soft-clip overdrive with tone, dynamics, mix and output trim"},
+    // FX-04: ring mod, soft clip, vinyl (append after FX-03).
+    {"ringmod", "Alien Ring Modulator", "Sine-carrier ring modulation with frequency, fine tune, stereo width and mix"},
+    {"softclip", "Alien Soft Clipper", "Mastering soft clip with drive, ceiling, mix and output trim (no oversampling)"},
+    {"vinyl", "Alien Vinyl", "Wow, flutter and crackle noise for vinyl-style character"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -127,6 +131,15 @@ inline constexpr const char *mode = "mode", *slope = "slope", *cutoff = "cutoff"
     *mix = "mix", *output = "output";
 inline const juce::StringArray& modeNames() { static const juce::StringArray n{"Low-pass", "High-pass", "Band-pass", "Notch"}; return n; }
 inline const juce::StringArray& slopeNames() { static const juce::StringArray n{"12 dB/oct", "24 dB/oct"}; return n; }
+}
+namespace ringmod {
+inline constexpr const char *frequency = "frequency", *fine = "fine", *width = "width", *mix = "mix";
+}
+namespace softclip {
+inline constexpr const char *drive = "drive", *ceiling = "ceiling", *mix = "mix", *output = "output";
+}
+namespace vinyl {
+inline constexpr const char *wow = "wow", *flutter = "flutter", *noise = "noise", *mix = "mix";
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -1131,6 +1144,93 @@ private:
     dsp::PitchCorrector engine;
 };
 
+class RingModEffect final : public Effect {
+public:
+    RingModEffect() : Effect(catalog[22], layout()) {
+        frequency = parameter(ringmod::frequency); fine = parameter(ringmod::fine);
+        width = parameter(ringmod::width); mix = parameter(ringmod::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
+                           {frequency->get(), fine->get(), width->get(), mix->get()});
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(ringmod::frequency, "Frequency", {.1f, 8000, 200}, 200, frequencyFormat()));
+        l.add(floatParameter(ringmod::fine, "Fine", {-100, 100, 0}, 0, plainFormat(" Hz", 1)));
+        l.add(floatParameter(ringmod::width, "Width", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(ringmod::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *frequency{}, *fine{}, *width{}, *mix{};
+    dsp::RingModulator engine;
+};
+
+class SoftClipEffect final : public Effect {
+public:
+    SoftClipEffect() : Effect(catalog[23], layout()) {
+        drive = parameter(softclip::drive); ceiling = parameter(softclip::ceiling);
+        mix = parameter(softclip::mix); output = parameter(softclip::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
+                           {drive->get(), ceiling->get(), mix->get(), output->get()});
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(softclip::drive, "Drive", {0, 36, 12}, 6, dbFormat()));
+        l.add(floatParameter(softclip::ceiling, "Ceiling", {-24, 0, -6}, -.3f, dbFormat()));
+        l.add(floatParameter(softclip::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(softclip::output, "Output", {-24, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *drive{}, *ceiling{}, *mix{}, *output{};
+    dsp::SoftClipper engine;
+};
+
+class VinylEffect final : public Effect {
+public:
+    VinylEffect() : Effect(catalog[24], layout()) {
+        wow = parameter(vinyl::wow); flutter = parameter(vinyl::flutter);
+        noise = parameter(vinyl::noise); mix = parameter(vinyl::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
+                           {wow->get(), flutter->get(), noise->get(), mix->get()});
+    }
+    double getTailLengthSeconds() const override { return dsp::Vinyl::tailSeconds; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(vinyl::wow, "Wow", {0, 1, 0}, .35f, percentFormat()));
+        l.add(floatParameter(vinyl::flutter, "Flutter", {0, 1, 0}, .2f, percentFormat()));
+        l.add(floatParameter(vinyl::noise, "Noise", {0, 1, 0}, .15f, percentFormat()));
+        l.add(floatParameter(vinyl::mix, "Mix", {0, 1, 0}, .5f, percentFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *wow{}, *flutter{}, *noise{}, *mix{};
+    dsp::Vinyl engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1163,6 +1263,9 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[19].id) return std::make_unique<UtilityEffect>();
     if (id == catalog[20].id) return std::make_unique<AutoPanEffect>();
     if (id == catalog[21].id) return std::make_unique<OverdriveEffect>();
+    if (id == catalog[22].id) return std::make_unique<RingModEffect>();
+    if (id == catalog[23].id) return std::make_unique<SoftClipEffect>();
+    if (id == catalog[24].id) return std::make_unique<VinylEffect>();
     return {};
 }
 

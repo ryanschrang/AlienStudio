@@ -1281,4 +1281,147 @@ private:
     bool ready{}, snapNext{true};
 };
 
+// Ring modulator: multiply each channel by a sine carrier (Ableton Frequency Shifter
+// ring-mod mode / Fruity Frequency Shifter). Stereo width offsets the right carrier phase.
+// Zero mix is exact dry; no delay, allocation only in prepare, no crossfeed.
+class RingModulator {
+public:
+    struct Settings { double frequencyHz{200}, fineHz{}, width{1}, mix{1}; };
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&frequency, &fine, &width, &mix}) control->configure(rate, 20);
+        reset();
+    }
+    void reset() noexcept { phase = 0; snapNext = true; }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.frequencyHz = bounded(s.frequencyHz, 0.1, 8000, 200);
+        s.fineHz = bounded(s.fineHz, -100, 100, 0);
+        s.width = bounded(s.width, 0, 1, 1);
+        s.mix = bounded(s.mix, 0, 1, 1);
+        if (snapNext) {
+            frequency.reset(s.frequencyHz); fine.reset(s.fineHz); width.reset(s.width); mix.reset(s.mix);
+            snapNext = false;
+        }
+        frequency.setTarget(s.frequencyHz); fine.setTarget(s.fineHz); width.setTarget(s.width); mix.setTarget(s.mix);
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            const double hz = std::clamp(frequency.advance(1) + fine.advance(1), 0.0, rate * .45);
+            const double stereo = width.advance(1), amount = mix.advance(1);
+            const double carrierL = std::sin(phase);
+            const double carrierR = std::sin(phase + stereo * pi);
+            left[i] = static_cast<float>(dryL + amount * (dryL * carrierL - dryL));
+            right[i] = static_cast<float>(dryR + amount * (dryR * carrierR - dryR));
+            phase += 2 * pi * hz / rate;
+            if (phase >= 2 * pi) phase -= 2 * pi;
+        }
+    }
+private:
+    double rate{44100}, phase{};
+    Smoother frequency, fine, width, mix;
+    bool snapNext{true};
+};
+
+// Mastering-friendly soft clip without oversampling. Drive into a tanh knee scaled
+// to a ceiling (dB); distinct from the oversampled Saturator and asymmetric Overdrive.
+class SoftClipper {
+public:
+    struct Settings { double driveDb{6}, ceilingDb{-0.3}, mix{1}, outputDb{}; };
+    void prepare(double sampleRate) noexcept {
+        const double rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&drive, &ceiling, &mix, &output}) control->configure(rate, 10);
+        reset();
+    }
+    void reset() noexcept { snapNext = true; }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.driveDb = bounded(s.driveDb, 0, 36, 6);
+        s.ceilingDb = bounded(s.ceilingDb, -24, 0, -0.3);
+        s.mix = bounded(s.mix, 0, 1, 1);
+        s.outputDb = bounded(s.outputDb, -24, 12, 0);
+        if (snapNext) {
+            drive.reset(s.driveDb); ceiling.reset(s.ceilingDb); mix.reset(s.mix); output.reset(s.outputDb);
+            snapNext = false;
+        }
+        drive.setTarget(s.driveDb); ceiling.setTarget(s.ceilingDb); mix.setTarget(s.mix); output.setTarget(s.outputDb);
+        for (int i = 0; i < samples; ++i) {
+            const double gain = dbToGain(drive.advance(1));
+            const double ceilLin = dbToGain(ceiling.advance(1));
+            const double amount = mix.advance(1), trim = dbToGain(output.advance(1));
+            for (float* sample : {left + i, right + i}) {
+                const double dry = finite(*sample) ? *sample : 0;
+                const double driven = dry * gain;
+                const double wet = ceilLin * std::tanh(driven / std::max(ceilLin, 1.0e-6)) * trim;
+                *sample = static_cast<float>(dry + amount * (wet - dry));
+            }
+        }
+    }
+private:
+    Smoother drive, ceiling, mix, output;
+    bool snapNext{true};
+};
+
+// Vinyl / wow & flutter character: short delay modulated by slow wow and faster flutter
+// LFOs, plus optional filtered crackle noise (Ableton Vinyl Distortion lite).
+class Vinyl {
+public:
+    struct Settings { double wow{0.35}, flutter{0.2}, noise{0.15}, mix{0.5}; };
+    static constexpr double baseDelayMs = 8.0, wowMs = 3.0, flutterMs = 0.45, tailSeconds = 0.02;
+    void prepare(double sampleRate) {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        const int capacity = static_cast<int>(std::ceil(rate * (baseDelayMs + wowMs + flutterMs) * 0.001)) + 16;
+        leftLine.prepare(capacity); rightLine.prepare(capacity);
+        for (auto* control : {&wow, &flutter, &noise, &mix}) control->configure(rate, 25);
+        noiseTone = 1.0 - std::exp(-2.0 * pi * 1800.0 / rate);
+        reset();
+    }
+    void reset() noexcept {
+        leftLine.clear(); rightLine.clear();
+        wowPhase = flutterPhase = 0; noiseState = 0; noiseFilter = 0; snapNext = true;
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.wow = bounded(s.wow, 0, 1, 0.35);
+        s.flutter = bounded(s.flutter, 0, 1, 0.2);
+        s.noise = bounded(s.noise, 0, 1, 0.15);
+        s.mix = bounded(s.mix, 0, 1, 0.5);
+        if (snapNext) {
+            wow.reset(s.wow); flutter.reset(s.flutter); noise.reset(s.noise); mix.reset(s.mix);
+            snapNext = false;
+        }
+        wow.setTarget(s.wow); flutter.setTarget(s.flutter); noise.setTarget(s.noise); mix.setTarget(s.mix);
+        const double baseDelay = rate * baseDelayMs * 0.001;
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            const double wowAmt = wow.advance(1), flutterAmt = flutter.advance(1);
+            const double noiseAmt = noise.advance(1), amount = mix.advance(1);
+            const double delay = baseDelay
+                + rate * 0.001 * wowMs * wowAmt * std::sin(wowPhase)
+                + rate * 0.001 * flutterMs * flutterAmt * std::sin(flutterPhase);
+            leftLine.push(static_cast<float>(dryL));
+            rightLine.push(static_cast<float>(dryR));
+            const double wetL = leftLine.read(delay), wetR = rightLine.read(delay);
+            // xorshift32 white noise, then a gentle low-pass for vinyl crackle colour.
+            noiseState ^= noiseState << 13; noiseState ^= noiseState >> 17; noiseState ^= noiseState << 5;
+            if (noiseState == 0) noiseState = 0xA5A5A5A5u;
+            const double white = (static_cast<double>(noiseState) / 4294967295.0) * 2.0 - 1.0;
+            noiseFilter += noiseTone * (white - noiseFilter);
+            const double crackle = noiseFilter * noiseAmt * 0.08;
+            left[i] = static_cast<float>(dryL + amount * (wetL + crackle - dryL));
+            right[i] = static_cast<float>(dryR + amount * (wetR + crackle * 0.85 - dryR));
+            wowPhase += 2 * pi * 0.65 / rate; if (wowPhase >= 2 * pi) wowPhase -= 2 * pi;
+            flutterPhase += 2 * pi * 12.0 / rate; if (flutterPhase >= 2 * pi) flutterPhase -= 2 * pi;
+        }
+    }
+private:
+    FractionalDelayLine leftLine, rightLine;
+    double rate{44100}, wowPhase{}, flutterPhase{}, noiseTone{}, noiseFilter{};
+    std::uint32_t noiseState{0xC001D00Du};
+    Smoother wow, flutter, noise, mix;
+    bool snapNext{true};
+};
+
 } // namespace alien::dsp
