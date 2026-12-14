@@ -1982,6 +1982,17 @@ private:
         scrollX = std::clamp(scrollX, 0.0, maxScrollTicks());
         repaint(); notifyView(); stateChanged();
     }
+    // The decoded audio of each selected audio placement, in selection order (placements with none are left out).
+    std::vector<SessionClip> selectedAudioSources() const {
+        std::vector<SessionClip> found;
+        for (const auto id : selected) {
+            const auto* r = committed().find(id);
+            if (r == nullptr || r->isPattern() || !isAudioRegion(*r)) continue;
+            auto clip = controller.document().placementContent(*r);
+            if (clip.audio && !clip.audio->streamed()) found.push_back(std::move(clip));
+        }
+        return found;
+    }
     void say(const juce::String& text) { if (onMessage) onMessage(text); }
     void stateChanged() { repaint(); if (onStateChanged) onStateChanged(); }
     void notifyView() { if (onViewChanged) onViewChanged(); }
@@ -2036,6 +2047,12 @@ private:
                         slices.addItem(cmdQuickSliceBase + n, "Into " + juce::String(n) + " channels", canSample
                             && doc.channelRack.channelCount + n + 1 <= rack::maxChannels && source.audio != nullptr && !source.audio->streamed());
                     menu.addSubMenu("Quick slice source to Channel Rack", slices, canSample && source.audio != nullptr);
+                    {   // T2-01: two or more selected audio clips become one multisample
+                        const auto clips = selectedAudioSources();
+                        menu.addItem(cmdQuickSliceBase, "Multisample the " + juce::String(static_cast<int>(clips.size())) + " selected clips to Channel Rack",
+                                     controller.canEditMidiClips() && doc.channelRack.channelCount < rack::maxChannels && clips.size() >= 2
+                                         && clips.size() <= static_cast<std::size_t>(rack::maxKeyZones));
+                    }
                     menu.addItem(cmdClipPitch, "Transpose and detune...");
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     juce::PopupMenu warpMode;
@@ -2155,6 +2172,13 @@ private:
                     break;
                 case cmdFitChords: fitNotesToChords(region); break;
                 default:
+                    if (id == cmdQuickSliceBase) {
+                        if (scope != controller.document().identityScope || selected != chordSelection) { say("The Song selection changed while the menu was open."); break; }
+                        const auto result = command::quickMultisampleToRack(controller, selectedAudioSources());
+                        if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                        say(result.ok ? juce::String("Added a multisample to Channel Rack.") : result.error);
+                        break;
+                    }
                     if (id > cmdQuickSliceBase && id <= cmdQuickSliceBase + rack_channel::maxSlices) {
                         const auto& current = controller.document();
                         const auto* placement = committed().find(region);

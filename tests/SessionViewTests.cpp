@@ -1135,6 +1135,30 @@ static void sliceSessionAudioMenu() {
         require(!command::quickSliceToRack(c, clip, 1).ok && !command::quickSliceToRack(c, clip, 17).ok, "fewer than two or more than sixteen slices are refused");
         require(c.document().channelRack.channelCount == channel, "refusals change nothing");
     }
+    // Quick multisample (T2-01): two decoded clips share their audio as zones on one new channel's keys.
+    {
+        const auto make = [](float level) {
+            auto clip = std::make_shared<SessionAudioClip>();
+            clip->sampleRate = 8000; clip->channels = 1; clip->frames = 800; clip->left.assign(800, level);
+            clip->buildWaveform();
+            return clip;
+        };
+        const auto lowPath = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Keys C3.wav");
+        const auto highPath = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Keys C5.wav");
+        require(alien::command::installDecodedAudio(c, lowPath, 1, 0, make(0.2f)).ok && alien::command::installDecodedAudio(c, highPath, 2, 0, make(0.4f)).ok,
+                "install two clips for a multisample");
+        const auto before = c.document().channelRack.channelCount;
+        const auto bytesBefore = c.availableAudioBytes();
+        const auto result = command::quickMultisampleToRack(c, {c.document().clip(1, 0), c.document().clip(2, 0)});
+        require(result.ok && result.changed && c.document().channelRack.channelCount == before + 1 && c.undoLabel() == "Quick multisample",
+                "Quick multisample adds one channel as one Undo step");
+        require(c.availableAudioBytes() == bytesBefore, "and shares the clips' audio instead of decoding it again");
+        require(c.undo() && c.document().channelRack.channelCount == before, "one Undo removes it");
+        require(!command::quickMultisampleToRack(c, {c.document().clip(1, 0)}).ok, "one clip is not a multisample");
+        require(!command::quickMultisampleToRack(c, {c.document().clip(1, 0), c.document().clip(1, 0)}).ok, "the same file twice is refused");
+        require(c.document().channelRack.channelCount == before, "refusals change nothing");
+        require(c.undo() && c.undo(), "remove the two installs");
+    }
     // Quick resynthesis (T2-01): this fixture is 80 frames of a flat level, with no pitch, so nothing changes.
     const auto label = c.undoLabel();
     rig.view.showLinkMenu();

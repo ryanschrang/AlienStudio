@@ -2740,15 +2740,19 @@ bool ProjectController::applyRackSampleCommand(const rack_channel::Edit& e, cons
     return true;
 }
 
-bool ProjectController::applyRackMultisampleCommand(const rack_channel::Edit& e, const std::vector<std::shared_ptr<SessionAudioClip>>& clips) {
+bool ProjectController::applyRackMultisampleCommand(const rack_channel::Edit& e, const std::vector<std::shared_ptr<const SessionAudioClip>>& clips, bool share) {
     if (busy || e.kind != rack_channel::Kind::multisample || clips.size() != e.files.size() || rack_channel::refusal(doc, e).isNotEmpty()) return false;
     std::size_t bytes = 0;
     for (const auto& clip : clips) {
         if (clip == nullptr || clip->streamed()) return false;
         bytes += clip->decodedBytes();
     }
-    if (bytes > availableAudioBytes()) return false;
-    for (const auto& clip : clips) if (!retain(clip)) return false;
+    if (share) {
+        for (std::size_t k = 0; k < clips.size(); ++k) if (sharedRackSampleRefusal(e.files[k], clips[k]).isNotEmpty()) return false;
+    } else {
+        if (bytes > availableAudioBytes()) return false;
+        for (const auto& clip : clips) if (!retain(clip)) return false;
+    }
     if (rack_channel::apply(doc, e).isNotEmpty()) return false;
     for (std::size_t k = 0; k < clips.size(); ++k) rackAudio[e.files[k].toStdString()] = clips[k];
     pushRackToEngine();
