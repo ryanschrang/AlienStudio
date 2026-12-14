@@ -1350,8 +1350,10 @@ int main() {
     require(!alien::parseSessionProject("{ broken", restored, error)
         && error.isNotEmpty() && restored.clips[1][2].pattern->notes[0].pitch == unchanged,
         "malformed JSON fails without partially mutating the current project");
-    require(!alien::parseSessionProject("{\"format\":\"AlienStudioSession\",\"version\":99}",
-        restored, error) && error.contains("version"), "unknown project versions are rejected");
+    auto future = juce::JSON::parse(json);
+    future.getDynamicObject()->setProperty("version", alien::sessionProjectFormatVersion + 1);
+    require(!alien::parseSessionProject(juce::JSON::toString(future), restored, error)
+        && error.contains("version"), "unknown project versions are rejected");
     auto legacy = juce::JSON::parse(json);
     auto* legacyObject = legacy.getDynamicObject();
     legacyObject->setProperty("version", 1);
