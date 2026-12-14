@@ -139,6 +139,8 @@ cmake --build build --config Release
 
 CMake fetches JUCE during configuration, so internet access is needed on the first configure. Windows build runs and downloadable artifacts, when available, are tracked in [GitHub Actions](https://github.com/ryanschrang/AlienStudio/actions). **A green CI build is not the same as completed hands-on audio testing.**
 
+Testers can install the newest `main` build with the per-user Windows installer on the repository's **nightly** pre-release; see [docs/INSTALLER.md](docs/INSTALLER.md).
+
 ## Free and open-source commitment
 
 Our goal is a fully usable, no-subscription DAW with no feature paywalls. The repository includes GPL-3.0; dependency attribution and distribution review (including JUCE), and a contribution policy remain release work.
