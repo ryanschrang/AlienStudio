@@ -1,4 +1,5 @@
 #pragma once
+#include "DrumPadFx.h"
 #include "SessionCapacity.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
@@ -231,6 +232,22 @@ struct ParallelRack {
     }
 };
 
+struct PadPluginSlot {
+    int pad{}, slot{};
+    PluginState plugin;
+    bool operator==(const PadPluginSlot&) const = default;
+    bool valid() const {
+        return pad >= 0 && pad < drumPadCount && slot >= 0 && slot < static_cast<int>(drumPadInsertCount)
+            && plugin.sidechain == -1 && plugin.chain == 0 && validEffect();
+    }
+private:
+    bool validEffect() const {
+        if (plugin.descriptionXml.isEmpty() || !plugin.valid()) return false;
+        const auto xml = juce::parseXML(plugin.descriptionXml);
+        return xml && xml->hasTagName("PLUGIN") && xml->getStringAttribute("format") == "VST3" && !xml->getBoolAttribute("isInstrument");
+    }
+};
+
 struct PluginRackState {
     PluginState instrument;
     std::vector<PluginState> effects;
@@ -238,6 +255,7 @@ struct PluginRackState {
     std::vector<InstrumentLayer> layers;   // a track's extra instruments; empty on the master, returns and buses
     std::vector<MacroVariation> macroVariations;   // stored macro values (format 48), oldest first
     ParallelRack parallel;   // the FX slots' parallel chains (format 81); chains == 0 is the ordinary serial rack
+    std::vector<PadPluginSlot> padInserts; // Session tracks only
     bool operator==(const PluginRackState&) const = default;
     bool hasDevice(std::uint64_t instance) const {
         if (instance == 0) return false;
@@ -267,6 +285,14 @@ struct PluginRackState {
     bool valid() const {
         if (!instrument.valid() || effects.size() > 8 || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         if (!parallel.valid() || instrument.chain != 0) return false;
+        std::array<std::array<bool, drumPadInsertCount>, drumPadCount> seenPads{};
+        if (padInserts.size() > drumPadCount * drumPadInsertCount) return false;
+        for (const auto& pad : padInserts) {
+            if (!pad.valid()) return false;
+            auto& seen = seenPads[static_cast<std::size_t>(pad.pad)][static_cast<std::size_t>(pad.slot)];
+            if (seen) return false;
+            seen = true;
+        }
         for (const auto& effect : effects)
             if (!effect.valid() || effect.descriptionXml.isEmpty() || effect.chain >= std::max(1, parallel.chains)) return false;
         for (const auto& layer : layers) if (!layer.valid()) return false;
@@ -288,6 +314,8 @@ inline juce::String oversizedPluginName(const PluginRackState& rack) {
     if (rack.instrument.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(rack.instrument);
     for (const auto& effect : rack.effects)
         if (effect.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(effect);
+    for (const auto& pad : rack.padInserts)
+        if (pad.plugin.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(pad.plugin);
     return {};
 }
 // The four return tracks' FX racks (effects only, like the master's).
@@ -318,6 +346,17 @@ inline juce::var pluginToVar(const PluginState& p) {
 inline juce::var rackToVar(const PluginRackState& rack) {
     auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
     o->setProperty("instrument", pluginToVar(rack.instrument));
+    if (!rack.padInserts.empty()) {
+        juce::Array<juce::var> pads;
+        for (const auto& entry : rack.padInserts) {
+            auto value = pluginToVar(entry.plugin);
+            auto* item = value.getDynamicObject();
+            item->setProperty("pad", entry.pad);
+            item->setProperty("slot", entry.slot);
+            pads.add(std::move(value));
+        }
+        o->setProperty("padInserts", juce::var(pads));
+    }
     juce::Array<juce::var> fx; for (const auto& p : rack.effects) fx.add(pluginToVar(p));
     o->setProperty("effects", juce::var(fx));
     // Format 44: written only when the track has layers.
@@ -424,6 +463,21 @@ inline bool pluginFromVar(const juce::var& value, PluginState& p) {
 }
 inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
     const auto* o = value.getDynamicObject(); if (!o || !pluginFromVar(o->getProperty("instrument"), rack.instrument)) return false;
+    rack.padInserts.clear();
+    if (o->hasProperty("padInserts")) {
+        const auto* pads = o->getProperty("padInserts").getArray();
+        if (pads == nullptr || pads->size() > drumPadCount * static_cast<int>(drumPadInsertCount)) return false;
+        for (const auto& value : *pads) {
+            const auto* item = value.getDynamicObject();
+            PadPluginSlot entry;
+            if (item == nullptr || !item->getProperty("pad").isInt() || !item->getProperty("slot").isInt()
+                || !pluginFromVar(value, entry.plugin)) return false;
+            entry.pad = static_cast<int>(item->getProperty("pad"));
+            entry.slot = static_cast<int>(item->getProperty("slot"));
+            if (!entry.valid()) return false;
+            rack.padInserts.push_back(std::move(entry));
+        }
+    }
     const auto effects = o->getProperty("effects"); const auto* list = effects.getArray();
     if (!list || list->size() > 8) return false;
     for (const auto& v : *list) { PluginState p; if (!pluginFromVar(v,p)) return false; rack.effects.push_back(std::move(p)); }

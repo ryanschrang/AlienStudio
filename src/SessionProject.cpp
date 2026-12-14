@@ -102,11 +102,11 @@ bool SessionProjectData::valid() const noexcept {
         || !recording.valid() || !tuning.valid() || !exportSettings.valid()
         || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns))
         return false;
-    if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty()) return false;
+    if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty() || !masterPlugins.padInserts.empty()) return false;
     for (const auto& pluginRack : plugins) if (!pluginRack.valid()) return false;
     for (std::size_t r = 0; r < returns.size(); ++r) {
         const auto& pluginRack = returnPlugins[r];
-        if (!returns[r].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty()
+        if (!returns[r].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.padInserts.empty()
             || (!returns[r].used && !pluginRack.effects.empty())) return false;
     }
     // Nothing points at a return that does not exist: no send level or pre-fader switch, no send automation.
@@ -118,7 +118,7 @@ bool SessionProjectData::valid() const noexcept {
     for (const auto& vca : vcas) if (!vca.valid()) return false;
     for (std::size_t b = 0; b < buses.size(); ++b) {
         const auto& pluginRack = busPlugins[b];
-        if (!buses[b].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty()
+        if (!buses[b].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.padInserts.empty()
             || (!buses[b].used && !pluginRack.effects.empty())) return false;
     }
     // Cells that share a link hold the same content (the file repeats it in each).
@@ -183,6 +183,7 @@ bool SessionProjectData::valid() const noexcept {
             for (const auto& effect : layer.effects) if (!unique(effect)) return false;
         }
         for (const auto& effect : rack.effects) if (!unique(effect)) return false;
+        for (const auto& pad : rack.padInserts) if (!unique(pad.plugin)) return false;
         return true;
     };
     for (const auto& rack : plugins) if (!uniqueRack(rack)) return false;
@@ -1911,7 +1912,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
     if (formatVersion >= 6) {
         const auto rackValue = rootObject->getProperty("plugins"); const auto* racks = rackValue.getArray();
         if (!racks || racks->size() != trackCount || !rackFromVar(rootObject->getProperty("masterPlugins"), parsed.masterPlugins)) { error="Invalid plugin racks"; return false; }
-        for (int t=0;t<trackCount;++t) if (!rackFromVar((*racks)[t],parsed.plugins[t])) { error="Invalid plugin state"; return false; }
+        for (int t=0;t<trackCount;++t) {
+            auto& rack = parsed.plugins[t];
+            if (!rackFromVar((*racks)[t], rack) || (formatVersion < 100 && !rack.padInserts.empty())) {
+                error = "Invalid track plugin state"; return false;
+            }
+        }
         // Instrument layers arrived in format 44.
         if (formatVersion < 44) for (const auto& rack : parsed.plugins) if (!rack.layers.empty()) { error="Invalid plugin state"; return false; }
         // Layer velocity ranges arrived in format 45.

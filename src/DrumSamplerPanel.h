@@ -75,6 +75,7 @@ public:
     std::function<void(int,int)> onClear, onHit, onSlice;
     std::function<void(int)> onRoute;
     std::function<void(int, int, const DrumPadSettings&)> onPadSound;
+    std::function<void(int, int)> onPadPlugins;
     std::function<bool(const DrumSliceTarget&, DrumSlice)> onApplySlice;
     std::function<void(const DrumSliceTarget&)> onAutoSlice;
     void setSliceTargets(const std::array<std::array<DrumSliceTarget, drumPadCount>, maxSessionTracks>& value) { targets = value; refreshSliceEditor(); }
@@ -160,6 +161,8 @@ public:
             if (current.effect != DrumPadEffect::off) label += " " + juce::String(static_cast<int>(current.amount)) + "%";
             inserts.addSubMenu(label, slot);
         }
+        inserts.addSeparator();
+        inserts.addItem(cmdPadPlugins, "VST3 effects...", static_cast<bool>(onPadPlugins));
         menu.addSubMenu("Insert FX", inserts);
         {   // sends to the returns, and an output on another track
             juce::PopupMenu sends, outputs;
@@ -214,7 +217,7 @@ public:
                 padArea.getY() + (i / 4) * padRowHeight, std::max(0, padWidth - 6), std::max(0, padRowHeight - 10));
     }
 private:
-    static constexpr int cmdReverse = 10, cmdReset = 11, cmdGate = 12, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
+    static constexpr int cmdReverse = 10, cmdReset = 11, cmdGate = 12, cmdPadPlugins = 13, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
                          sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900, layerBase = 2000, velMinBase = 1100, velMaxBase = 1200, sendBase = 3000, outputBase = 3200;
     static constexpr int insertBase = 4000, insertStride = 16;
     static constexpr std::array<std::uint8_t, 4> insertAmounts{25, 50, 75, 100};
@@ -237,6 +240,7 @@ private:
         soundMenu(sounds[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)], p + 1, t + 1).showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sound),
             [this, t, p](int id) {
                 if (id == 0) return;
+                if (id == cmdPadPlugins) { if (onPadPlugins) onPadPlugins(t, p); return; }
                 const auto next = choose(sounds[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)], p, id);
                 if (onPadSound) onPadSound(t, p, next);
             });

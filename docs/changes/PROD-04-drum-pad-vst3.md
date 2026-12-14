@@ -1,0 +1,2 @@
+checklist-id: PROD-04
+checklist: Third-party Drum Rack inserts (project format 100): Pad sound > Insert FX > VST3 effects opens the scanned stereo or mono VST3 effects for any of a pad's three serial slots. Open the native editor, bypass, replace, or remove the effect. The pad is processed as a block before its sends and mixer output, alongside any stock slots. States save and reopen through the existing host. Each pad retains its plug-in processing latency. Physical third-party binaries and listening checks remain pending.

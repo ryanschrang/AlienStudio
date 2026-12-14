@@ -686,7 +686,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 else {
                     const float voice = voices.nextSample();
                     auto& extras = drumExtras; extras.clear();
-                    const auto drum = drums.nextSample(&extras);
+                    const auto drum = drums.nextSample(&extras, [this, track, i](std::size_t pad, float left, float right) {
+                        return plugins->capturePad(track, pad, i, left, right);
+                    });
                     plugins->tracks[track].setSample(0,i,voice + drum[0]);
                     plugins->tracks[track].setSample(1,i,voice + drum[1]);
                     // Pads with an output of their own play on that track (this one if it is not there); pads with sends feed
@@ -754,6 +756,21 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     plugins->instruments(samples);
     for (std::size_t t = 0; t < blockTracks; ++t)
         for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c,0,clipBuffers[t],c,0,samples);
+    for (auto& chain : plugins->padChains) {
+        const int address = chain->address - alien::PluginRuntime::padBase;
+        const auto track = static_cast<std::size_t>(address / alien::drumPadCount);
+        if (track >= blockTracks || plugins->racks[track].frozen || instrumentModes[track] != 1) continue;
+        const auto& pad = drumSamplers[track].padSettings(static_cast<std::size_t>(address % alien::drumPadCount));
+        plugins->processPad(*chain, pad.inserts, samples);
+        const auto other = static_cast<std::size_t>(pad.output - 1);
+        const auto destination = other < blockTracks && !plugins->racks[other].frozen ? other : track;
+        for (int c = 0; c < 2; ++c) plugins->tracks[destination].addFrom(c, 0, chain->buffer, c, 0, samples);
+        if (blockSettings[track].mute || (anySolo && !blockSettings[track].solo)) continue;
+        for (std::size_t k = 0; k < pad.send.size(); ++k) {
+            if (!returnActive[k] || pad.send[k] <= 0.0f) continue;
+            for (int c = 0; c < 2; ++c) plugins->returns[k].addFrom(c, 0, chain->buffer, c, 0, samples, pad.send[k]);
+        }
+    }
     for (std::size_t t = 0; t < blockTracks; ++t)
         if (padRouteUsed[t]) {
             for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c, 0, padRouteBuffers[t], c, 0, samples);

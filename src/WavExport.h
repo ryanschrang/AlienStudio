@@ -294,7 +294,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
 
     for (std::size_t t=0;t<project.plugins.size();++t) {
         if(project.trackSettings[t].frozen() || (freezing && static_cast<int>(t)!=options.freezeTrack))continue;
-        const auto& rack=project.plugins[t];hasPlugins=hasPlugins || !rack.instrument.descriptionXml.isEmpty() || !rack.effects.empty();
+        const auto& rack=project.plugins[t];hasPlugins=hasPlugins || !rack.instrument.descriptionXml.isEmpty() || !rack.effects.empty() || !rack.padInserts.empty();
     }
     // The Channel Rack's plugin instruments (T1-09) also need instances prepared on the message thread.
     for (int c=0;c<project.channelRack.channelCount;++c) hasPlugins=hasPlugins || project.channelRack.info[static_cast<std::size_t>(c)].hasPlugin();
