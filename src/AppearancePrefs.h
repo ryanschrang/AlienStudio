@@ -1,5 +1,5 @@
 #pragma once
-#include "Locale.h"
+#include "UiLocale.h"
 #include "StudioTheme.h"
 #include <array>
 #include <cmath>

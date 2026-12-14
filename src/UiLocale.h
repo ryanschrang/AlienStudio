@@ -5,6 +5,7 @@
 // User-facing UI strings for a small, growing catalogue. Message thread only.
 // English is the source; other languages fall back to English for missing keys.
 // Language is stored with Appearance prefs (machine-local), not in the project.
+// File is UiLocale.h (not Locale.h) so Windows include paths cannot shadow CRT <locale.h>.
 namespace alien::locale {
 
 enum class Language {

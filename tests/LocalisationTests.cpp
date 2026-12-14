@@ -2,7 +2,7 @@
 #include "AppearancePrefs.h"
 #include "ApplicationToolbar.h"
 #include "Keymap.h"
-#include "Locale.h"
+#include "UiLocale.h"
 #include <cstdlib>
 #include <iostream>
 

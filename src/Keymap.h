@@ -1,5 +1,5 @@
 #pragma once
-#include "Locale.h"
+#include "UiLocale.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <optional>
 #include <vector>
