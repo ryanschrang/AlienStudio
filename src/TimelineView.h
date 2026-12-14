@@ -1204,6 +1204,7 @@ public:
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
+                   cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
@@ -2030,6 +2031,11 @@ private:
                     menu.addItem(cmdQuickSampleSource, "Quick sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickGranularSource, "Quick granular sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickResynthesisSource, "Quick resynthesis of source to Channel Rack", canSample && source.audio != nullptr);
+                    juce::PopupMenu slices;
+                    for (const int n : {4, 8, 16})
+                        slices.addItem(cmdQuickSliceBase + n, "Into " + juce::String(n) + " channels", canSample
+                            && doc.channelRack.channelCount + n + 1 <= rack::maxChannels && source.audio != nullptr && !source.audio->streamed());
+                    menu.addSubMenu("Quick slice source to Channel Rack", slices, canSample && source.audio != nullptr);
                     menu.addItem(cmdClipPitch, "Transpose and detune...");
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     juce::PopupMenu warpMode;
@@ -2148,7 +2154,19 @@ private:
                     else say("The Song selection changed while the menu was open.");
                     break;
                 case cmdFitChords: fitNotesToChords(region); break;
-                default: break;
+                default:
+                    if (id > cmdQuickSliceBase && id <= cmdQuickSliceBase + rack_channel::maxSlices) {
+                        const auto& current = controller.document();
+                        const auto* placement = committed().find(region);
+                        if (scope != current.identityScope || placement == nullptr || placement->isPattern()) { say("That Song clip changed while the menu was open."); break; }
+                        const auto clip = current.placementContent(*placement);
+                        if (!audio || clip.audio != audio || clip.audioFilePath != path) { say("That Song clip's audio changed while the menu was open."); break; }
+                        if (controller.isTrackFrozen(placement->row)) { say("Unfreeze the track before creating a sampler."); break; }
+                        const auto result = command::quickSliceToRack(controller, clip, id - cmdQuickSliceBase);
+                        if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                        say(result.ok ? "Added " + juce::String(id - cmdQuickSliceBase) + " slice channels to Channel Rack." : result.error);
+                    }
+                    break;
                 }
             });
         } else if (hit.zone == Zone::lane && hit.displayRow >= 0) {

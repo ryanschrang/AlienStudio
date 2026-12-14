@@ -697,6 +697,9 @@ std::vector<Command> performanceCommands(const ProjectDocument& d, const std::ve
 Result recordPerformanceToSong(ProjectController& controller, const std::vector<performance::Take>& takes);
 
 Result quickSampleToRack(ProjectController& controller, const SessionClip& source, bool granular = false);
+// T2-01: the clip's decoded audio shared with a new sampler channel, plus `count` (2 to 16) equal slices of it as the channels
+// after it (the whole sample stays on the first), all in one Undo step. Audio that is not decoded, or too short to cut, changes nothing and says why.
+Result quickSliceToRack(ProjectController& controller, const SessionClip& source, int count);
 
 // PARITY-28: "Split by channel and place on Song". The commands that split rack pattern `pattern` into one pattern for each
 // channel that plays and put each, together, on its own rack lane from the next whole bar after what the Song already holds.

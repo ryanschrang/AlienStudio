@@ -1672,6 +1672,23 @@ Result quickSampleToRack(ProjectController& controller, const SessionClip& sourc
     return CommandEngine(controller).batch(commands, granular ? "Quick granular sample" : "Quick sample");
 }
 
+Result quickSliceToRack(ProjectController& controller, const SessionClip& source, int count) {
+    if (!controller.canEditMidiClips())
+        return {false, "Finish the current operation before creating a sampler."};
+    if (!source.audio || source.audio->streamed() || source.audio->frames == 0)
+        return {false, "Quick slice needs the clip's audio decoded in memory."};
+    if (count < 2 || count > rack_channel::maxSlices)
+        return {false, "Slice into 2 to " + juce::String(rack_channel::maxSlices) + " parts."};
+    if (controller.document().channelRack.channelCount + count + 1 > rack::maxChannels)
+        return {false, "The Channel Rack has no room for the sample and " + juce::String(count) + " slices."};
+    const auto bounds = rack_channel::equalSlices(0, static_cast<std::int64_t>(source.audio->frames), count);
+    if (bounds.empty()) return {false, "That audio is too short to cut into " + juce::String(count) + " slices."};
+    const auto name = juce::File::createFileWithoutCheckingPath(source.audioFilePath).getFileNameWithoutExtension();
+    const int channel = controller.document().channelRack.channelCount;
+    return CommandEngine(controller).batch({AddRackChannel{}, LoadRackSample{channel, source.audioFilePath, name, source.audio, true},
+                                            SliceRackChannel{channel, bounds}}, "Quick slice");
+}
+
 Result quickResynthesisToRack(ProjectController& controller, const SessionClip& source) {
     if (!controller.canEditMidiClips())
         return {false, "Finish the current operation before creating a sampler."};

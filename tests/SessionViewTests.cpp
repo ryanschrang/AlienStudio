@@ -1114,6 +1114,27 @@ static void sliceSessionAudioMenu() {
     require(c.undoLabel() == "Quick granular sample" && c.undo()
         && c.document().channelRack.channelCount == channel && c.document().clip(0, 0).audio == current,
         "one Undo removes the granular sampler and keeps the Session clip");
+    // Quick slice (T2-01): the whole sample on one channel and four equal slices of it after, in one Undo step.
+    rig.view.showLinkMenu();
+    choose(3200 + 4);
+    require(c.document().channelRack.channelCount == channel + 5, "Quick slice adds the sampler and four slices");
+    require(c.undoLabel() == "Quick slice", "as one Undo step");
+    require(c.rackChannelAudio(channel) == current.get(), "sharing the clip's decoded audio");
+    require(c.availableAudioBytes() == bytes, "without decoding it again");
+    require(c.document().channelRack.info[static_cast<std::size_t>(channel + 1)].sliceStart == 0
+        && c.document().channelRack.info[static_cast<std::size_t>(channel + 4)].sliceEnd == static_cast<std::int64_t>(current->frames),
+        "and the slices cover the whole clip");
+    require(c.undo() && c.document().channelRack.channelCount == channel && c.document().clip(0, 0).audio == current,
+            "one Undo removes the sampler and every slice");
+    require(c.redo() && c.document().channelRack.channelCount == channel + 5, "Redo restores them");
+    require(c.undo(), "remove the slices again");
+    {
+        SessionClip streamed; streamed.audioFilePath = "C:/tones/none.wav";
+        require(!command::quickSliceToRack(c, streamed, 4).ok, "audio that is not decoded is refused");
+        SessionClip clip = c.document().clip(0, 0);
+        require(!command::quickSliceToRack(c, clip, 1).ok && !command::quickSliceToRack(c, clip, 17).ok, "fewer than two or more than sixteen slices are refused");
+        require(c.document().channelRack.channelCount == channel, "refusals change nothing");
+    }
     // Quick resynthesis (T2-01): this fixture is 80 frames of a flat level, with no pitch, so nothing changes.
     const auto label = c.undoLabel();
     rig.view.showLinkMenu();

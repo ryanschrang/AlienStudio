@@ -318,6 +318,7 @@ public:
     // Part 4: the last argument is true for Overdub until stopped (layers pass after pass until onFinishAudioOverdub).
     std::function<void(int, int, bool)> onOverdubAudioLoop;
     std::function<void()> onFinishAudioOverdub;
+    static constexpr int quickSliceBase = 3200;   // + 4, 8 or 16 slices
     static constexpr int recordAudioLoopBase = 3000, cancelAudioLoopId = 3100, overdubAudioLoopId = 3101,
                          overdubUntilStoppedId = 3102, finishAudioOverdubId = 3103;
     std::function<void(std::uint64_t)> onEditRackClip;
@@ -496,6 +497,11 @@ public:
             menu.addItem(quickSample, "Quick sample to Channel Rack", canSample);
             menu.addItem(quickGranular, "Quick granular sample to Channel Rack", canSample);
             menu.addItem(quickResynthesis, "Quick resynthesis to Channel Rack", canSample && sourceClip.audio != nullptr);
+            juce::PopupMenu slices;
+            for (const int n : {4, 8, 16})
+                slices.addItem(quickSliceBase + n, "Into " + juce::String(n) + " channels", canSample
+                    && d.channelRack.channelCount + n + 1 <= rack::maxChannels && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
+            menu.addSubMenu("Quick slice to Channel Rack", slices, canSample && sourceClip.audio != nullptr);
         }
         juce::Component::SafePointer<SessionView> safe(this);
         auto done = [safe, track, scene, ownerTrack, ownerScene, ownerClip, scope = d.identityScope, audio = sourceClip.audio, path = sourceClip.audioFilePath,
@@ -504,7 +510,7 @@ public:
             auto& c = safe->controller;
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
-            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack;
+            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + rack_channel::maxSlices);
             if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
@@ -527,6 +533,12 @@ public:
                 if (choice == drumsToRack) {
                     const auto result = command::drumsToRackGroove(c, clip);
                     safe->setImportStatus(result.ok ? "Created a Channel Rack pattern from the drum hits." : result.error, {});
+                    if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                    return;
+                }
+                if (choice > quickSliceBase && choice <= quickSliceBase + rack_channel::maxSlices) {
+                    const auto result = command::quickSliceToRack(c, clip, choice - quickSliceBase);
+                    safe->setImportStatus(result.ok ? "Added " + juce::String(choice - quickSliceBase) + " slice channels: " + name : result.error, {});
                     if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
                     return;
                 }
