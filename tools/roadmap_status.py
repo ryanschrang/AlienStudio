@@ -118,9 +118,31 @@ def notes():
     return found
 
 
+WARNINGS = []
+
+
 def overrides():
+    """Manual decisions (the JSON file) plus one status-updates/<ID>.md file per item written by agents."""
     p = DOCS / "roadmap_status_overrides.json"
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    over = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    for path in sorted((DOCS / "status-updates").glob("*.md")):
+        if path.name.lower() == "readme.md":
+            continue
+        item = path.stem
+        keys = {}
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r"(status-[a-z]+):\s*(.*)", raw)
+            if m:
+                keys[m.group(1)] = m.group(2).strip()
+        state = keys.get("status-state", "")
+        if state not in LABEL:
+            WARNINGS.append(f"{path.name}: status-state must be done, part or plan (found '{state}')")
+            continue
+        entry = {"state": state, "evidence": keys.get("status-evidence", "")}
+        if re.fullmatch(r"T[12]-\d+", item):
+            entry = {"code": "complete" if state == "done" else "", "state": state, "note": entry["evidence"]}
+        over[item] = entry
+    return over
 
 
 def workstreams(roadmap, note_list, over):
@@ -144,6 +166,8 @@ def workstreams(roadmap, note_list, over):
             if ov.get("code") == "complete":
                 code = []
                 st = "done"
+            elif ov.get("state") in ("part", "plan"):
+                st = ov["state"]
             out[r[o][:2]].append({
                 "id": r[o], "title": re.sub(r"\s*\(see below\)", "", r[w]), "ids": r[ids] if ids >= 0 else "",
                 "state": st, "code_left": code, "owner_checks": owner, "testing": testing,
@@ -282,6 +306,10 @@ def build():
         "unfolded_notes": len(note_list),
         "merged": merged_prs(), "open": open_prs(),
     }
+    known = ({r["id"] for r in ws["T1"] + ws["T2"]} | set(items) | {r["id"] for r in data["parity"]})
+    for key in over:
+        if not key.startswith("_") and key not in known:
+            WARNINGS.append(f"status entry '{key}' matches no roadmap, checklist or parity id")
     return data
 
 
@@ -458,12 +486,14 @@ a listening or hardware check waiting on you is shown separately and never count
 def main():
     d = build()
     md, html = to_markdown(d), to_html(d)
+    for w in WARNINGS:
+        print("warning:", w, file=sys.stderr)
     targets = {DOCS / "ROADMAP_STATUS.md": md, DOCS / "roadmap-code-status.html": html}
     if "--check" in sys.argv:
         norm = lambda x: re.sub(r"\d{4}-\d{2}-\d{2}", "DATE", x)   # the generation date alone is not staleness
         stale = [p.name for p, text in targets.items() if not p.exists() or norm(p.read_text(encoding="utf-8")) != norm(text)]
         print("up to date" if not stale else "out of date: " + ", ".join(stale))
-        sys.exit(1 if stale else 0)
+        sys.exit(1 if stale or WARNINGS else 0)
     for p, text in targets.items():
         p.write_text(text, encoding="utf-8", newline="\n")
         print("wrote", p.relative_to(ROOT))
