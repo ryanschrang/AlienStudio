@@ -1728,7 +1728,7 @@ static void controllerMappingChecks() {
     require(!target->isItemEnabled(SessionView::pluginTargetId), "with no parameter touched, the plugin choice is off");
     v.lastTouchedParameter = [] { return std::optional(std::pair{alien::automation::ParameterTarget{0x42, "gain"}, juce::String("Synth: Gain")}); };
     v.tick();
-    require(target->isItemEnabled(SessionView::pluginTargetId) && target->getItemText(7) == "Plugin: Synth: Gain", "a touched parameter is offered by name");
+    require(target->isItemEnabled(SessionView::pluginTargetId) && target->getItemText(8) == "Plugin: Synth: Gain", "a touched parameter is offered by name");
     target->setSelectedId(SessionView::pluginTargetId, juce::sendNotificationSync);
     clickButton(*learn);
     require(!rig.engine.controllerMappings.processCC(5, 70, 10), "its knob is learned");
