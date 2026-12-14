@@ -893,6 +893,12 @@ private:
         controllerDispatcher.isPlaying = [this] { return engine.playing.load(); };
         controllerDispatcher.togglePlay = [this] { togglePlay(); };
         controllerDispatcher.macrosChanged = [this] { applyMacros(false); };   // P0 WS-3 part 2
+        controllerDispatcher.getCrossfadePosition = [this] { return engine.crossfadePosition.load(std::memory_order_relaxed); };
+        controllerDispatcher.setCrossfadePosition = [this](float position) {
+            if (!std::isfinite(position) || position < -1.0f || position > 1.0f) return false;
+            engine.crossfadePosition.store(position, std::memory_order_relaxed);
+            return true;
+        };
         controllerDispatcher.setPluginParameter = [this](const alien::automation::ParameterTarget& target, float value) {   // part 3
             return pluginHost.setParameterFromControl(target, value);
         };

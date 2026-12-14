@@ -53,7 +53,7 @@ juce::String controlName(int channel, int controller, controller_map::Source sou
 juce::String controllerRefusal(const ProjectDocument& d, const MapController& c) {
     using controller_map::Kind;
     if (!controller_map::validControl(c.channel, c.controller)) return "A MIDI control is a channel from 0 to 15 and a CC from 0 to 127.";
-    if (!controller_map::validKind(c.target)) return "A MIDI control's target is scene, stopAll, play, stop, volume, pan, mute, solo, send, macro, parameter or clip.";
+    if (!controller_map::validKind(c.target)) return "A MIDI control's target is scene, stopAll, play, stop, volume, pan, mute, solo, send, macro, parameter, clip or crossfader.";
     if (c.source != controller_map::Source::cc && c.source != controller_map::Source::note) return "A MIDI control source must be a CC or a note.";
     if (c.source == controller_map::Source::note && controller_map::continuous(c.target)) return "A note can only press: choose a clip, scene, Stop all, Play, Stop, mute or solo.";
     if (c.target == Kind::pluginParameter) {
@@ -360,6 +360,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         const auto what = c->target == Kind::scene ? "launch scene " + juce::String(c->slot + 1)
                         : c->target == Kind::stopAll ? juce::String("stop all clips") : c->target == Kind::play ? juce::String("start playback")
                         : c->target == Kind::stop ? juce::String("stop playback")
+                        : c->target == Kind::crossfader ? juce::String("move the Session crossfader")
                         : c->target == Kind::clip ? "launch clip " + detail::trackTitle(d, c->track) + ", scene " + juce::String(c->slot + 1)
                         : c->target == Kind::send ? "set " + detail::trackTitle(d, c->track) + "'s send to " + returnName(c->slot)
                         : c->target == Kind::macro ? "turn " + detail::trackTitle(d, c->track) + "'s macro " + juce::String(c->slot + 1)

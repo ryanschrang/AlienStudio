@@ -29,8 +29,10 @@ public:
     std::function<void()> togglePlay;
     std::function<void()> macrosChanged;   // a control moved a rack macro: set its mapped plugin parameters
     std::function<bool(const automation::ParameterTarget&, float)> setPluginParameter;   // false: not loaded
-
     std::function<std::optional<float>(const automation::ParameterTarget&)> getPluginParameter;
+    // Session crossfader blend (-1 A .. +1 B). Live only on the engine until project persistence lands; not an Undo step.
+    std::function<float()> getCrossfadePosition;
+    std::function<bool(float)> setCrossfadePosition;
 
     void sync(const ProjectDocument& d, MidiControllerMappings& mappings) {
         if (published && d.identityScope == publishedScope && d.controllerMappings == *published) return;
@@ -162,6 +164,15 @@ private:
             return applyContinuous(mapping, event, current, [&](float next) -> std::optional<float> {
                 if (!setPluginParameter(parameter, next)) return {};
                 return pickupEnabled ? getPluginParameter(parameter).value_or(next) : next;
+            });
+        }
+        case Kind::crossfader: {
+            if (!setCrossfadePosition) return 0;
+            const float current = getCrossfadePosition ? getCrossfadePosition() : 0.0f;
+            return applyContinuous(mapping, event, (current + 1.0f) * 0.5f, [&](float next) -> std::optional<float> {
+                const float position = next * 2.0f - 1.0f;
+                if (!setCrossfadePosition(position)) return {};
+                return getCrossfadePosition ? (getCrossfadePosition() + 1.0f) * 0.5f : next;
             });
         }
         default: break;
