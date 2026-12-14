@@ -500,15 +500,10 @@ static void sampleBrowserChecks() {
         require(browser.resultCount() == 2, "clearing the bpm filter restores both places");
         places->setSelectedId(10, juce::sendNotificationSync); // first pinned place (drums)
         require(browser.resultCount() == 1 && browser.selectedFile() == kick, "single place filter shows the drum place");
-        juce::Button* discover = nullptr; juce::Button* local = nullptr;
-        for (auto* child : browser.getChildren()) {
-            if (child->getName() == "Sample browser discover mode") discover = dynamic_cast<juce::Button*>(child);
-            if (child->getName() == "Sample browser local mode") local = dynamic_cast<juce::Button*>(child);
-        }
-        require(discover && local, "Discover/Local toggles exist in library browser");
-        discover->triggerClick();
+        // Exercise the restore path via the public API (triggerClick is timer-based and needs a pump).
+        browser.setDiscoverMode(true);
         require(browser.isDiscoverMode(), "Discover opens from a single place");
-        local->triggerClick();
+        browser.setDiscoverMode(false);
         require(!browser.isDiscoverMode() && places->getSelectedId() == 10 && browser.resultCount() == 1
                     && browser.selectedFile() == kick,
                 "returning from Discover keeps the selected place");
@@ -531,6 +526,7 @@ static void sampleBrowserChecks() {
         }
         require(discover && local && connect && !connect->isEnabled() && !browser.isDiscoverMode(), "Discover/Local toggle and disabled Connect Splice");
         discover->triggerClick();
+        for (int i = 0; i < 20; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
         require(browser.isDiscoverMode() && browser.resultCount() == static_cast<int>(alien::splice::offlineCatalog().size()),
                 "Discover shows the offline catalog");
         juce::TextEditor* search = nullptr;
@@ -551,6 +547,7 @@ static void sampleBrowserChecks() {
         search->onTextChange();
         require(browser.resultCount() >= 1, "offline Discover filters Starter Pack kicks");
         local->triggerClick();
+        for (int i = 0; i < 20; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
         require(!browser.isDiscoverMode(), "Local restores folder browsing");
     }
     require(root.deleteRecursively(), "remove sample fixtures");
