@@ -636,7 +636,15 @@ private:
                 if (changed) safe->saveCatalog();
                 if (showAllWhenDone) safe->pendingShowAllIndex = false;
                 if (safe->discoverActive) return;
-                if (showAllWhenDone) { safe->showLibraryResults(); if (safe->watchLibrary) safe->startTimer(3000); return; }
+                if (showAllWhenDone) {
+                    // Do not wipe a pinned place the user already restored (e.g. after Discover).
+                    if (safe->libraryView && safe->placeScope >= 0 && safe->placeScope < safe->catalog.placeCount())
+                        safe->showPlaceResults(safe->placeScope);
+                    else
+                        safe->showLibraryResults();
+                    if (safe->watchLibrary) safe->startTimer(3000);
+                    return;
+                }
                 if (changed && safe->libraryView) { safe->replaceVisibleLibraryFiles(); safe->setStatus(safe->libraryStatus()); }
             });
         });
