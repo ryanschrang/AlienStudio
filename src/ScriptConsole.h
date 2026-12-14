@@ -136,13 +136,18 @@ private:
 })";
     }
 
+    bool fileDialogBusy() const { return !open.isEnabled() || !save.isEnabled(); }
+
     void openFile() {
+        if (fileDialogBusy()) return;
         open.setEnabled(false);
+        save.setEnabled(false);
         chooser = std::make_unique<juce::FileChooser>("Open Alien Studio script", juce::File{}, "*.alienscript;*.json");
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safe = juce::Component::SafePointer<ScriptConsole>(this)](const juce::FileChooser& dialog) {
                 if (!safe) return;
                 safe->open.setEnabled(true);
+                safe->save.setEnabled(true);
                 const auto file = dialog.getResult();
                 if (file == juce::File{}) return;
                 juce::String text;
@@ -154,12 +159,15 @@ private:
     }
 
     void saveFile() {
+        if (fileDialogBusy()) return;
+        open.setEnabled(false);
         save.setEnabled(false);
         chooser = std::make_unique<juce::FileChooser>("Save Alien Studio script", juce::File{}, "*.alienscript;*.json");
         chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                  | juce::FileBrowserComponent::warnAboutOverwriting,
             [safe = juce::Component::SafePointer<ScriptConsole>(this)](const juce::FileChooser& dialog) {
                 if (!safe) return;
+                safe->open.setEnabled(true);
                 safe->save.setEnabled(true);
                 auto file = dialog.getResult();
                 if (file == juce::File{}) return;
