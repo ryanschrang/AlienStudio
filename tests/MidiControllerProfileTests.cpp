@@ -285,7 +285,10 @@ int main(){
     check(recognizeMidiController("MPK mini 3")==MidiControllerFamily::mpkMini,"recognize MPK mini");
     check(recognizeMidiController("Akai MPK mini Plus")==MidiControllerFamily::mpkMiniPlus,"recognize Plus");
     check(recognizeMidiController("MPK mini IV")==MidiControllerFamily::mpkMiniIV,"recognize IV");
-    check(recognizeMidiController("MPK mini VI")==MidiControllerFamily::mpkMiniIV,"recognize the alternate matching name");
+    check(recognizeMidiController("MPK mini VI")==MidiControllerFamily::mpkMiniIV,
+          "recognize informal VI port names as Mini IV");
+    check(midiControllerFamilyName(MidiControllerFamily::mpkMiniIV) == std::string("Akai MPK mini IV"),
+          "display name is MPK mini IV, not VI");
     check(isMpkPerformancePort("MPK mini IV") && !isMpkPerformancePort("MIDIIN2 (MPK mini IV)")
        && !isMpkPerformancePort("MPK mini IV DAW Port") && !isMpkPerformancePort("MPK mini IV Plugin Port"),
        "prefer the performance port over the Windows auxiliary endpoints");
@@ -293,6 +296,7 @@ int main(){
     MidiControllerProfile profile;
     profile.select(MidiControllerFamily::automatic,"Akai Professional MPK mini 3");
     check(profile.isAkai()&&profile.active()==MidiControllerFamily::mpkMini,"automatic profile activates");
+    check(profile.knobTarget(0)==70&&profile.knobTarget(7)==77,"older mini knobs stay on CC 70-77");
     profile.setPadTarget(0,48);
     check(profile.translate(0x99,36,100)==48&&profile.lastActivity()==MidiActivityKind::pad
         &&profile.lastControl()==0,"editable pad preset translates bank A");
@@ -305,11 +309,26 @@ int main(){
         "modulation remains expression");
     check(profile.translate(0xe0,0,64)==0&&profile.lastActivity()==MidiActivityKind::pitchBend
         &&profile.lastControl()==8192,"pitch gesture is reported at 14-bit resolution");
+    profile.select(MidiControllerFamily::automatic,"MPK mini IV");
+    check(profile.active()==MidiControllerFamily::mpkMiniIV
+        &&profile.knobTarget(0)==24&&profile.knobTarget(7)==31,
+        "Automatic Mini IV applies DAW-program knob CCs 24-31");
+    check(profile.translate(0xb0,24,40)==24&&profile.lastActivity()==MidiActivityKind::knob
+        &&profile.lastControl()==0,"Mini IV knob 1 listens on CC 24");
+    check(profile.translate(0xb0,70,40)==70&&profile.lastControl()==70,
+        "classic CC 70 is not treated as Mini IV knob 1");
+    check(profile.padTarget(0)==48,"family knob defaults leave custom pad targets alone");
+    profile.select(MidiControllerFamily::mpkMiniPlus,"MPK mini IV");
+    check(profile.knobTarget(0)==70&&profile.knobTarget(7)==77,"Plus profile keeps CC 70-77");
     profile.select(MidiControllerFamily::generic,"Akai MPK mini");
     check(profile.translate(0x90,36,127)==36&&profile.lastActivity()==MidiActivityKind::key,
         "generic override bypasses MPK remapping");
     profile.resetMappings();
     check(profile.padTarget(0)==36&&profile.padTarget(15)==51
         &&profile.knobTarget(0)==70&&profile.knobTarget(7)==77,"reset restores common MPK defaults");
+    profile.select(MidiControllerFamily::mpkMiniIV,"");
+    profile.resetMappings();
+    check(profile.padTarget(0)==36&&profile.padTarget(15)==51
+        &&profile.knobTarget(0)==24&&profile.knobTarget(7)==31,"Reset map on Mini IV restores CC 24-31");
     std::cout<<"MIDI controller profile tests passed\n";
 }

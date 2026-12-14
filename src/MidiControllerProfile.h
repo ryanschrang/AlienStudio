@@ -26,6 +26,7 @@ inline MidiControllerFamily recognizeMidiController(const std::string& deviceNam
     if(name.find("mpk mini") == std::string::npos && name.find("mpkmini") == std::string::npos)
         return MidiControllerFamily::generic;
     if(name.find("plus") != std::string::npos) return MidiControllerFamily::mpkMiniPlus;
+    // Display/docs use "MPK mini IV". Keep matching informal "mini vi" / "mini 4" port names.
     if(name.find("iv") != std::string::npos || name.find("mini vi") != std::string::npos || name.find("mini 4") != std::string::npos)
         return MidiControllerFamily::mpkMiniIV;
     return MidiControllerFamily::mpkMini;
@@ -48,10 +49,13 @@ public:
     MidiControllerProfile() { resetMappings(); }
 
     void select(MidiControllerFamily requested, const std::string& deviceName) noexcept {
+        const auto previous = active();
         requestedFamily.store(static_cast<int>(requested),std::memory_order_release);
         const auto detected=recognizeMidiController(deviceName);
-        activeFamily.store(static_cast<int>(requested==MidiControllerFamily::automatic?detected:requested),
-                           std::memory_order_release);
+        const auto next = requested == MidiControllerFamily::automatic ? detected : requested;
+        activeFamily.store(static_cast<int>(next), std::memory_order_release);
+        // Mini IV DAW programs send knobs on CC 24-31; older minis use 70-77.
+        if (previous != next) applyFamilyKnobDefaults();
     }
     MidiControllerFamily requested() const noexcept {
         return static_cast<MidiControllerFamily>(requestedFamily.load(std::memory_order_acquire));
@@ -70,10 +74,7 @@ public:
             padInputs[static_cast<std::size_t>(i)].store(36+i,std::memory_order_relaxed);
             padTargets[static_cast<std::size_t>(i)].store(36+i,std::memory_order_relaxed);
         }
-        for(int i=0;i<knobCount;++i) {
-            knobInputs[static_cast<std::size_t>(i)].store(70+i,std::memory_order_relaxed);
-            knobTargets[static_cast<std::size_t>(i)].store(70+i,std::memory_order_relaxed);
-        }
+        applyFamilyKnobDefaults();
     }
     void setPadTarget(int pad,int note) noexcept {
         if(pad>=0&&pad<padCount&&note>=0&&note<128)
@@ -128,6 +129,19 @@ public:
     int lastValue() const noexcept { return activityValue.load(std::memory_order_acquire); }
     std::uint64_t activityRevision() const noexcept { return revision.load(std::memory_order_acquire); }
 private:
+    static constexpr int classicKnobCcBase = 70; // MPK mini / Plus factory-style knobs
+    static constexpr int miniIvKnobCcBase = 24;  // Mini IV DAW program (LIVE-confirmed)
+
+    int knobCcBase() const noexcept {
+        return active() == MidiControllerFamily::mpkMiniIV ? miniIvKnobCcBase : classicKnobCcBase;
+    }
+    void applyFamilyKnobDefaults() noexcept {
+        const int base = knobCcBase();
+        for (int i = 0; i < knobCount; ++i) {
+            knobInputs[static_cast<std::size_t>(i)].store(base + i, std::memory_order_relaxed);
+            knobTargets[static_cast<std::size_t>(i)].store(base + i, std::memory_order_relaxed);
+        }
+    }
     void publish(MidiActivityKind kind,int control,int value) noexcept {
         activityControl.store(control,std::memory_order_relaxed);
         activityValue.store(value,std::memory_order_relaxed);

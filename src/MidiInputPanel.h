@@ -135,7 +135,7 @@ public:
         sustain.onClick = [this] { manager.sendTest(0xb0, 64, sustain.getToggleState() ? 127 : 0); };
         addAndMakeVisible(status); status.setName("MIDI input status and activity");
         addAndMakeVisible(profileBox); profileBox.setName("MIDI controller profile");
-        profileBox.setTooltip("Automatic recognizes Akai MPK mini models by their Windows MIDI device name");
+        profileBox.setTooltip("Automatic selects Akai MPK mini IV (or older mini / Plus) from the Windows MIDI device name");
         profileBox.addItem("Automatic",1); profileBox.addItem("Generic MIDI",2);
         profileBox.addItem("Akai MPK mini",3); profileBox.addItem("MPK mini Plus",4); profileBox.addItem("MPK mini IV",5);
         profileBox.setSelectedId(1,juce::dontSendNotification);
@@ -170,10 +170,10 @@ public:
         const MidiInputDevice* performance = nullptr;
         for (const auto& device : devices) {
             if (!isMpkPerformancePort(device.name)) continue;
-            if (performance != nullptr) return "Choose your MPK MIDI port in MIDI settings.";
+            if (performance != nullptr) return "Choose your MPK mini IV MIDI port in MIDI settings.";
             performance = &device;
         }
-        if (performance == nullptr) return "No MPK performance port found. Check USB and refresh MIDI settings.";
+        if (performance == nullptr) return "No MPK mini IV performance port found. Check USB and refresh MIDI settings.";
         const auto id = performance->identifier;
         if (!manager.isEnabled(id)) {
             const auto& enabled = manager.enabledIdentifiers();
@@ -181,14 +181,14 @@ public:
                 resetTestButtons();
                 manager.selectDevice(id);
             } else if (!manager.enableDevice(id, true)) {
-                return "Free an input slot in MIDI settings to connect the MPK.";
+                return "Free an input slot in MIDI settings to connect the MPK mini IV.";
             }
         }
         clearActivity();
         rebuild();
         updateStatus();
-        return manager.isConnected(id) ? "MPK connected. Hit a pad in Note mode."
-                                       : "Could not open the MPK port. Close other MIDI apps and press Refresh.";
+        return manager.isConnected(id) ? "MPK mini IV connected. Hit a pad in Note mode."
+                                       : "Could not open the MPK mini IV port. Close other MIDI apps and press Refresh.";
     }
     void resetTestButtons() {
         if (testDown) manager.sendTest(0x80, 60, 0);
