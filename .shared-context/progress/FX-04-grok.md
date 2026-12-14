@@ -3,7 +3,7 @@ title: Ring Mod, Soft Clipper, Vinyl stock effects
 agent: grok
 branch: cursor/fx-04-ringmod-softclip-vinyl-20eb
 status: in-progress
-pr:
+pr: https://github.com/ryanschrang/AlienStudio/pull/785
 cloud-agent: bc-d0d5b722-5eb6-52a1-9a57-c5196e4620eb
 files: src/StockDsp.h, src/StockEffects.h, src/StockEffectEditors.h, tests/StockDspTests.cpp, tests/StockEffectsTests.cpp, docs/changes/FX-04-ringmod-softclip-vinyl.md, .shared-context/progress/FX-04-grok.md, .shared-context/locks/FX-04-stock-devices.md
 format-bump: none
