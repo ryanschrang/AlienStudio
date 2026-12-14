@@ -605,7 +605,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
     allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
     allowed[217] = juce::StringArray{"scene", "tempo", "numerator", "denominator"};
-    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send"};
+    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send", "inserts"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
