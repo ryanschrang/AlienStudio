@@ -11,7 +11,7 @@
 
 // Pure document edits for the clips placed in the Song: placing a Session cell or rack pattern, moving, trimming, slipping, deleting, muting,
 // gain, fades, crossfades, groups, audio source looping and reversing, warp markers, and splitting, duplicating and
-// copying and pasting them, comping or forgetting recorded takes, and moving a section with the clips inside it. The controller and command Preview share them, so
+// copying and pasting them, comping or forgetting recorded takes, and moving a section with the clips and chords inside it. The controller and command Preview share them, so
 // what Preview predicts is what the live edit does. New clips take the next Song ids; a Preview hands out the
 // same ones (timeline::id_stream).
 namespace alien::song_clip {
@@ -377,9 +377,9 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     }
     if (e.kind == Kind::swapSections) {
         // Two sections trade places (T2-04): with A before B, the Song from A's start to B's end becomes B, then what
-        // lay between them, then A. Each section's clips, and the clips and sections between them, move with their part,
-        // so the stretch keeps its length and nothing outside it moves. Tempo, time signature, chords, markers,
-        // automation, takes and the loop stay where they are, as for a section move.
+        // lay between them, then A. Each section's clips and wholly-contained chords, and the clips/sections/chords
+        // between them, move with their part, so the stretch keeps its length and nothing outside it moves. Tempo,
+        // time signature, markers, automation, takes and the loop stay where they are, as for a section move.
         const auto* x = song.findSection(e.section);
         const auto* y = song.findSection(e.other);
         if (x == nullptr || y == nullptr) return refuse("There is no section " + juce::String(static_cast<juce::int64>(x == nullptr ? e.section : e.other)) + " in the song.");
@@ -409,6 +409,11 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
                 for (const auto& o : song.regions)
                     if (o.group == r.group && deltaOf(o.start, o.end()) != deltaOf(r.start, r.end()))
                         return refuse("Grouped clips would be pulled apart by the swap. Ungroup them first.");
+        for (const auto& chord : song.chords) {
+            if (chord.end <= a.start || chord.start >= b.end) continue;
+            if (!deltaOf(chord.start, chord.end))
+                return refuse("A chord crosses the edge of a section being swapped. Trim or split it first.");
+        }
         Timeline next = song;
         next.tempo = d.bpm;
         for (auto& r : next.regions)
@@ -419,15 +424,23 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
             if (!delta) return refuse("A section overlaps the swap without being one of the two sections.");
             s.start += *delta; s.end += *delta;
         }
+        for (auto& chord : next.chords) {
+            if (chord.end <= a.start || chord.start >= b.end) continue;
+            const auto delta = deltaOf(chord.start, chord.end);
+            if (!delta) return refuse("A chord crosses the edge of a section being swapped. Trim or split it first.");
+            chord.start += *delta; chord.end += *delta;
+        }
         std::sort(next.sections.begin(), next.sections.end(), [](const timeline::Section& p, const timeline::Section& q) { return p.start < q.start; });
+        std::sort(next.chords.begin(), next.chords.end(), [](const timeline::SongChord& p, const timeline::SongChord& q) { return p.start < q.start; });
         return settle(std::move(next), true);
     }
     if (e.kind == Kind::moveSection || e.kind == Kind::copySection) {
-        // A section moves with the clips that lie wholly inside it, by the same number of ticks. Tempo, time signature,
-        // chords, markers, automation, takes and the loop stay where they are. Nothing outside the section is touched:
-        // a clip that crosses its edge, a group that reaches outside it, or a clip in the way where it lands refuses it.
-        // A copy (T2-04) leaves the section where it is and adds a new one with the same name and colour where it
-        // lands, holding copies of those clips; a copied placement clip shares its notes, as Copy does.
+        // A section moves with the clips and chords that lie wholly inside it, by the same number of ticks. Tempo, time
+        // signature, markers, automation, takes and the loop stay where they are. Nothing outside the section is
+        // touched: a clip or chord that crosses its edge, a group that reaches outside it, or a clip/chord in the way
+        // where it lands refuses it. A copy (T2-04) leaves the section where it is and adds a new one with the same
+        // name and colour where it lands, holding copies of those clips and chords; a copied placement clip shares its
+        // notes, as Copy does.
         const bool copying = e.kind == Kind::copySection;
         const auto* s = song.findSection(e.section);
         if (s == nullptr) return refuse("There is no section " + juce::String(static_cast<juce::int64>(e.section)) + " in the song.");
@@ -452,6 +465,24 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
                 if (r.row == o.row && r.start + delta < o.end() && r.end() + delta > o.start) return refuse("Clips outside the section are in the way there.");
             }
         }
+        std::vector<timeline::SongChord> contained;
+        for (const auto& chord : song.chords) {
+            if (chord.end <= s->start || chord.start >= s->end) continue;
+            if (chord.start < s->start || chord.end > s->end)
+                return refuse("A chord crosses the section's edge. Trim or split it first.");
+            contained.push_back(chord);
+        }
+        if (copying && song.chords.size() + contained.size() > timeline::maxChords)
+            return refuse("The song already has as many chords as it can hold.");
+        for (const auto& chord : song.chords) {
+            if (!copying && std::any_of(contained.begin(), contained.end(), [&](const auto& c) { return c.id == chord.id; }))
+                continue;
+            for (const auto& moving : contained) {
+                const auto start = moving.start + delta, end = moving.end + delta;
+                if (start < chord.end && end > chord.start)
+                    return refuse("Another chord is in the way there.");
+            }
+        }
         Timeline next = song;
         next.tempo = d.bpm;
         if (copying) {
@@ -462,6 +493,10 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
                 if (!next.paste(song.copy(ids), first + delta, 0, &made)) return refuse("The section's clips do not fit there.");
             }
             if (next.addSection(e.ticks, e.ticks + length, s->name, s->colour) == 0) return refuse("The section does not fit in the song there.");
+            for (const auto& chord : contained) {
+                if (!next.addChord(chord.start + delta, chord.end + delta, chord.root, chord.quality))
+                    return refuse("The section's chords do not fit there.");
+            }
             auto o = settle(std::move(next), true);
             if (o.next) o.made = std::move(made);
             return o;
@@ -470,6 +505,11 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         auto moved = *s;
         moved.start = e.ticks; moved.end = e.ticks + length;
         if (!next.setSection(moved)) return refuse("The section does not fit in the song there.");
+        for (auto& chord : next.chords)
+            if (std::any_of(contained.begin(), contained.end(), [&](const auto& c) { return c.id == chord.id; })) {
+                chord.start += delta; chord.end += delta;
+            }
+        std::sort(next.chords.begin(), next.chords.end(), [](const timeline::SongChord& p, const timeline::SongChord& q) { return p.start < q.start; });
         return settle(std::move(next), true);
     }
     if (e.clips.empty()) return refuse("Choose at least one Song clip.");

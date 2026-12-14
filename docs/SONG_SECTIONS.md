@@ -26,33 +26,33 @@ Sections keep musical ticks across tempo and meter changes. They prevent the
 song from being shortened past their ends. Metadata changes do not retime clips
 or affect playback; setting the playback loop remains a separate action.
 
-**Move section and clips to playhead** (issue #309, command `MoveSongSection`, no
-format change) makes the play position the section's new start and shifts the
-section and every clip wholly inside it by the same distance, in one Undo step.
-Lanes, clip lengths, sources, groups and the gaps between clips are kept. Chords,
-tempo and time signature changes, markers, automation, recorded takes and the
-loop stay at their Song positions; the menu item says so. It is refused, with
-the reason shown, when a clip crosses a section edge, a clip inside is grouped
-with one outside, the destination is outside the song, on another section or on
-clips outside the section, a track holding one of the clips is frozen, or the
-project is busy or recording.
+**Move section, clips and chords to playhead** (issue #309, command
+`MoveSongSection`, no format change) makes the play position the section's new
+start and shifts the section and every clip and chord wholly inside it by the
+same distance, in one Undo step. Lanes, clip lengths, sources, groups and the
+gaps between clips are kept. Tempo and time signature changes, markers,
+automation, recorded takes and the loop stay at their Song positions; the menu
+item says so. It is refused, with the reason shown, when a clip or chord crosses
+a section edge, a clip inside is grouped with one outside, the destination is
+outside the song, on another section or on clips or chords outside the section,
+a track holding one of the clips is frozen, or the project is busy or recording.
 
-**Copy section and clips to playhead** (T2-04, command `CopySongSection`, no
-format change) keeps the section and adds a copy of it, with the same name and
-colour, starting at the play position, holding copies of the clips wholly inside
-it in one Undo step. Copied MIDI placements and rack patterns play the same
-notes as the originals, as Copy does; chords, tempo, markers and automation are
-not copied. It has the move's refusals, plus a copy that would overlap its own
-section.
+**Copy section, clips and chords to playhead** (T2-04, command `CopySongSection`,
+no format change) keeps the section and adds a copy of it, with the same name
+and colour, starting at the play position, holding copies of the clips and
+chords wholly inside it in one Undo step. Copied MIDI placements and rack
+patterns play the same notes as the originals, as Copy does; tempo, markers and
+automation are not copied. It has the move's refusals, plus a copy that would
+overlap its own section or exceed chord capacity.
 
 **Swap with previous section** and **Swap with next section** (T2-04, command
 `SwapSongSections`, no format change) reorder the arrangement in one Undo step:
-the two sections trade places, each with the clips wholly inside it, and what
-lay between them stays between them. Chords, tempo, markers and automation stay
+the two sections trade places, each with the clips and chords wholly inside it,
+and what lay between them stays between them. Tempo, markers and automation stay
 at their Song positions, as for a move; the same refusals apply, and grouped
 clips that the swap would pull apart are refused.
 The separate chord-track foundation is documented in SONG_CHORD_TRACK.md.
-CHORD-01 remains partial pending consumer adoption and clip rearrangement.
+CHORD-01 foundation is complete in code; Windows listening and DPI checks remain.
 
 Project format 35 adds a required `timeline.sections` array of objects with
 integer `start`/exclusive `end`, string `name` and byte `colour`. Runtime identities
@@ -80,7 +80,7 @@ alongside the existing marker/loop/layout suites.
 - Leave a section menu or rename dialog open, change its section/project, then
   complete it: the old action must leave the new target untouched.
 - Fill a section with MIDI, audio and rack-pattern clips, put the play position
-  elsewhere and choose Move section and clips to playhead. Check each clip's
+  elsewhere and choose Move section, clips and chords to playhead. Check each clip's
   lane, spacing and sound at the new place, Undo/Redo and save/reopen. Try a
   move of less than the section's length, a clip across a section edge, a
   destination with clips in the way and a frozen track; each refusal should say
