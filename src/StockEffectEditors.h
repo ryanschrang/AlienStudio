@@ -959,6 +959,33 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 5, area.getWidth() / 5); }
 };
 
+class RingModEditor final : public EffectEditor {
+public:
+    explicit RingModEditor(RingModEffect& e) : EffectEditor(e, ui::colours::accent, 520, 220) {
+        addKnob(ringmod::frequency, "Frequency"); addKnob(ringmod::fine, "Fine");
+        addKnob(ringmod::width, "Width"); addKnob(ringmod::mix, "Mix"); finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+};
+
+class SoftClipEditor final : public EffectEditor {
+public:
+    explicit SoftClipEditor(SoftClipEffect& e) : EffectEditor(e, ui::colours::accent, 520, 220) {
+        addKnob(softclip::drive, "Drive"); addKnob(softclip::ceiling, "Ceiling");
+        addKnob(softclip::mix, "Mix"); addKnob(softclip::output, "Output"); finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+};
+
+class VinylEditor final : public EffectEditor {
+public:
+    explicit VinylEditor(VinylEffect& e) : EffectEditor(e, ui::colours::accent, 520, 220) {
+        addKnob(vinyl::wow, "Wow"); addKnob(vinyl::flutter, "Flutter");
+        addKnob(vinyl::noise, "Noise"); addKnob(vinyl::mix, "Mix"); finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1120,6 +1147,9 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[19].id) return new UtilityEditor(static_cast<UtilityEffect&>(effect));
     if (id == catalog[20].id) return new AutoPanEditor(static_cast<AutoPanEffect&>(effect));
     if (id == catalog[21].id) return new OverdriveEditor(static_cast<OverdriveEffect&>(effect));
+    if (id == catalog[22].id) return new RingModEditor(static_cast<RingModEffect&>(effect));
+    if (id == catalog[23].id) return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
+    if (id == catalog[24].id) return new VinylEditor(static_cast<VinylEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
