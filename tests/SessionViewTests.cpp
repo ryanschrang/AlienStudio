@@ -1685,9 +1685,13 @@ static void controllerMappingChecks() {
         if (child->getName() == "MIDI control options") options = dynamic_cast<juce::Button*>(child);
     }
     require(target != nullptr && learn != nullptr && unmap != nullptr && shown != nullptr, "the MIDI map controls are there");
-    require(target->getItemText(4) == "Stop all" && target->getItemText(5) == "Play" && target->getItemText(6) == "Stop",
-            "the chooser offers Stop all, Play and Stop after the scenes");
+    require(target->getItemText(4) == "Stop all" && target->getItemText(5) == "Play" && target->getItemText(6) == "Stop"
+            && target->getItemText(7) == "Session crossfader",
+            "the chooser offers Stop all, Play, Stop and the Session crossfader after the scenes");
     require(options && !options->isVisible(), "press-only targets hide continuous options");
+    target->setSelectedId(SessionView::crossfaderTargetId, juce::sendNotificationSync);
+    require(target->getSelectedId() == SessionView::crossfaderTargetId && options->isVisible(),
+            "the Session crossfader exposes continuous MIDI control options");
     // Track 2's pan, from its submenu.
     target->setSelectedId(SessionView::trackTargetId(1, 1), juce::sendNotificationSync);
     require(target->getSelectedId() == SessionView::trackTargetId(1, 1) && shown->getText() == "Unmapped" && !unmap->isEnabled(),
@@ -1724,7 +1728,7 @@ static void controllerMappingChecks() {
     require(!target->isItemEnabled(SessionView::pluginTargetId), "with no parameter touched, the plugin choice is off");
     v.lastTouchedParameter = [] { return std::optional(std::pair{alien::automation::ParameterTarget{0x42, "gain"}, juce::String("Synth: Gain")}); };
     v.tick();
-    require(target->isItemEnabled(SessionView::pluginTargetId) && target->getItemText(7) == "Plugin: Synth: Gain", "a touched parameter is offered by name");
+    require(target->isItemEnabled(SessionView::pluginTargetId) && target->getItemText(8) == "Plugin: Synth: Gain", "a touched parameter is offered by name");
     target->setSelectedId(SessionView::pluginTargetId, juce::sendNotificationSync);
     clickButton(*learn);
     require(!rig.engine.controllerMappings.processCC(5, 70, 10), "its knob is learned");

@@ -1529,10 +1529,12 @@ public:
     static constexpr int macroTargetItem = 4 + maxReturns;
     static constexpr int pluginTargetId = 8;
     static constexpr int nextPluginTargetId = 9;
+    static constexpr int crossfaderTargetId = 10;
     // The chooser item of track `track`'s clip in scene `scene` (part 4), in the track's Clip submenu.
     static constexpr int clipTargetId(int track, int scene) noexcept { return clipTargetBase + track * maxSessionScenes + scene; }
 private:
-    static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7, trackTargetBase = 100, trackTargetStride = 32, clipTargetBase = 10000;
+    static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7,
+        trackTargetBase = 100, trackTargetStride = 32, clipTargetBase = 10000;
     static_assert(trackTargetBase + maxSessionTracks * trackTargetStride <= clipTargetBase, "clip items must not overlap track items");
     static_assert(macroTargetItem + controller_map::macroCount <= trackTargetStride);
     std::optional<std::pair<alien::automation::ParameterTarget, juce::String>> touchedParameter() const {
@@ -1558,6 +1560,7 @@ private:
         controllerTarget.addItem("Stop all", stopAllTargetId);
         controllerTarget.addItem("Play", playTargetId);
         controllerTarget.addItem("Stop", stopTargetId);
+        controllerTarget.addItem("Session crossfader", crossfaderTargetId);
         controllerTarget.addItem(touched ? "Plugin: " + touched->second : juce::String("Touch a plugin parameter to map it"), pluginTargetId);
         controllerTarget.setItemEnabled(pluginTargetId, touched.has_value());
         controllerTarget.addItem("Touch next plug-in parameter", nextPluginTargetId);
@@ -1594,6 +1597,7 @@ private:
         if (id == stopAllTargetId) return command::MapController{Kind::stopAll};
         if (id == playTargetId) return command::MapController{Kind::play};
         if (id == stopTargetId) return command::MapController{Kind::stop};
+        if (id == crossfaderTargetId) return command::MapController{Kind::crossfader};
         if (id == pluginTargetId) {
             const auto touched = touchedParameter();
             if (!touched) return std::nullopt;

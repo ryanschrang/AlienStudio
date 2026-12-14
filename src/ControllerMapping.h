@@ -15,14 +15,15 @@ namespace alien::controller_map {
 // Appended only: the number is saved. Scene, stop-all, play and stop fire on a press (a value of 64 or more after
 // one below); mute and solo toggle on a press; volume, pan, send and a rack macro (part 2, format 68) follow the
 // control's value, and so does a plugin parameter (part 3, format 69), which is set in the loaded plugin as its own
-// window would set it. A clip (part 4, format 72) launches one Session clip, on a press like a scene.
+// window would set it. A clip (part 4, format 72) launches one Session clip, on a press like a scene. The Session
+// crossfader (T2-05) follows a continuous control like pan: 0 is side A, 64 centre, 127 side B.
 enum class Kind : int { scene = 0, stopAll = 1, play = 2, stop = 3, trackVolume = 4, trackPan = 5, trackMute = 6, trackSolo = 7, send = 8, macro = 9,
-                        pluginParameter = 10, clip = 11 };
-inline constexpr int kindCount = 12;
+                        pluginParameter = 10, clip = 11, crossfader = 12 };
+inline constexpr int kindCount = 13;
 inline constexpr int macroCount = 8;   // a rack's macros (rackMacroCount)
 inline constexpr bool validKind(Kind k) noexcept { return static_cast<int>(k) >= 0 && static_cast<int>(k) < kindCount; }
 inline constexpr bool needsTrack(Kind k) noexcept { return k == Kind::trackVolume || k == Kind::trackPan || k == Kind::trackMute || k == Kind::trackSolo || k == Kind::send || k == Kind::macro || k == Kind::clip; }
-inline constexpr bool continuous(Kind k) noexcept { return k == Kind::trackVolume || k == Kind::trackPan || k == Kind::send || k == Kind::macro || k == Kind::pluginParameter; }
+inline constexpr bool continuous(Kind k) noexcept { return k == Kind::trackVolume || k == Kind::trackPan || k == Kind::send || k == Kind::macro || k == Kind::pluginParameter || k == Kind::crossfader; }
 // The targets that take a slot: a scene's number (a scene, or a clip's), a send's return, a macro's number.
 inline constexpr bool takesSlot(Kind k) noexcept { return k == Kind::scene || k == Kind::send || k == Kind::macro || k == Kind::clip; }
 inline const char* kindName(Kind k) noexcept {
@@ -30,7 +31,7 @@ inline const char* kindName(Kind k) noexcept {
     case Kind::scene: return "scene"; case Kind::stopAll: return "stopAll"; case Kind::play: return "play"; case Kind::stop: return "stop";
     case Kind::trackVolume: return "volume"; case Kind::trackPan: return "pan"; case Kind::trackMute: return "mute";
     case Kind::trackSolo: return "solo"; case Kind::send: return "send"; case Kind::macro: return "macro";
-    case Kind::pluginParameter: return "parameter"; case Kind::clip: return "clip";
+    case Kind::pluginParameter: return "parameter"; case Kind::clip: return "clip"; case Kind::crossfader: return "crossfader";
     }
     return "";
 }
@@ -112,6 +113,7 @@ inline bool validTarget(const Target& t, int maxScenes, int maxReturnSlots) noex
     if (t.kind == Kind::clip) return t.track != 0 && t.slot >= 0 && t.slot < maxScenes;
     if (t.kind == Kind::send) return t.track != 0 && t.slot >= 0 && t.slot < maxReturnSlots;
     if (t.kind == Kind::macro) return t.track != 0 && t.slot >= 0 && t.slot < macroCount;
+    if (t.kind == Kind::crossfader) return t.track == 0 && t.slot == -1;
     if (needsTrack(t.kind)) return t.track != 0 && t.slot == -1;
     return t.track == 0 && t.slot == -1;
 }
@@ -192,7 +194,7 @@ inline float parameterValue(const ControlOptions& options, int value, float curr
 inline float continuousValue(Kind kind, const ControlOptions& options, int value, float current) noexcept {
     if (options.mode == ControlMode::absolute7 && options.minimum == 0.0 && options.maximum == 1.0 && !options.inverted) {
         if (kind == Kind::trackVolume) return static_cast<float>(volumeGain(value) * 0.5);
-        if (kind == Kind::trackPan) return static_cast<float>((panValue(value) + 1.0) * 0.5);
+        if (kind == Kind::trackPan || kind == Kind::crossfader) return static_cast<float>((panValue(value) + 1.0) * 0.5);
     }
     return parameterValue(options, value, current);
 }
