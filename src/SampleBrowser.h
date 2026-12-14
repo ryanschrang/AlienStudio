@@ -163,14 +163,13 @@ public:
         if (enabled) {
             // Drop in-flight Local scan / similar / library-index jobs so their completions
             // cannot overwrite Discover status or re-enable similar results. Remember what to
-            // resume when returning to Local (scan clears files immediately; index may never merge).
-            // Prefer an in-flight scan's root (already in resumeFolderScan) over a stale folderRoot.
+            // resume when returning to Local (scan clears files immediately; a show-all index
+            // may never merge). Prefer an in-flight scan's root over a stale folderRoot.
+            // pendingShowAllIndex stays as set by an in-flight indexPlaceAsync(..., true).
             if (!libraryView && files.empty() && !resumeFolderScan.isDirectory()) {
                 if (folderRoot.isDirectory()) resumeFolderScan = folderRoot;
                 else if (starterFolder.isDirectory()) resumeFolderScan = starterFolder;
             }
-            if (watchLibrary && catalog.placeCount() > 0 && catalog.recordCount() == 0)
-                resumeLibraryIndex = true;
             cancelled->store(true);
             cancelled = std::make_shared<std::atomic<bool>>(false);
             clearSimilarList();
@@ -179,24 +178,23 @@ public:
         } else {
             discoveryHits.clear();
             const auto folderToRescan = resumeFolderScan;
-            const bool indexAgain = resumeLibraryIndex;
+            const bool indexAgain = pendingShowAllIndex;
             resumeFolderScan = {};
             if (libraryView) {
-                resumeLibraryIndex = false;
                 showLibraryResults();
+                if (indexAgain) indexPlaceAsync(-1, true);
             } else if (folderToRescan.isDirectory() && files.empty()) {
-                // Keep resumeLibraryIndex so the watch timer can finish first-time indexing
-                // after this folder scan (indexPlaceAsync would cancel the scan if started now).
-                resumeLibraryIndex = indexAgain;
+                // scan() clears pendingShowAllIndex; restore so the watch timer can finish
+                // the interrupted show-all index after the folder scan (starting index now
+                // would cancel the scan).
                 scan(folderToRescan);
+                pendingShowAllIndex = indexAgain;
             } else {
-                resumeLibraryIndex = false;
                 refreshLibraryCombos();
                 rebuild();
                 if (!folderRoot.isDirectory()) setStatus("Choose a folder to browse local samples.");
                 else setStatus(juce::String(static_cast<int>(files.size())) + " local files. Preview is isolated.");
-                if (watchLibrary && catalog.placeCount() > 0 && (indexAgain || catalog.recordCount() == 0))
-                    indexPlaceAsync(-1, true);
+                if (indexAgain) indexPlaceAsync(-1, true);
             }
             if (watchLibrary && catalog.placeCount() > 0) startTimer(3000);
         }
@@ -276,6 +274,8 @@ public:
     }
     void scan(const juce::File& root) {
         stop(); cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
+        // A folder browse replaces a waiting show-all library switch; do not revive it later.
+        pendingShowAllIndex = false;
         libraryView = false; placeScope = -1; clearSimilarList(); resumeFolderScan = root;
         const auto cancel = cancelled; files.clear(); refreshLibraryCombos(); rebuild(); setStatus("Searching sample folder...");
         juce::Component::SafePointer<SampleBrowser> safe(this);
@@ -562,7 +562,7 @@ private:
     }
     void timerCallback() override {
         if (discoverActive || !watchLibrary || !isShowing() || catalog.placeCount() == 0 || pool.getNumJobs() > 0) return;
-        if (resumeLibraryIndex) {
+        if (pendingShowAllIndex) {
             indexPlaceAsync(-1, true);
             return;
         }
@@ -594,7 +594,8 @@ private:
         if (index < 0) { for (int i = 0; i < catalog.placeCount(); ++i) roots.push_back(catalog.placeAt(i).path); }
         else if (juce::isPositiveAndBelow(index, catalog.placeCount())) roots.push_back(catalog.placeAt(index).path);
         if (roots.empty()) return;
-        if (showAllWhenDone) resumeLibraryIndex = true;
+        // Only a show-all index may later force All places; timer refreshes must not.
+        pendingShowAllIndex = showAllWhenDone;
         cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
         const auto cancel = cancelled;
         juce::Component::SafePointer<SampleBrowser> safe(this);
@@ -615,7 +616,7 @@ private:
                 bool changed = false;
                 for (const auto& batch : batches) changed = safe->catalog.mergePlace(batch.root, batch.files, batch.exhaustive) || changed;
                 if (changed) safe->saveCatalog();
-                if (showAllWhenDone) safe->resumeLibraryIndex = false;
+                if (showAllWhenDone) safe->pendingShowAllIndex = false;
                 if (safe->discoverActive) return;
                 if (showAllWhenDone) { safe->showLibraryResults(); if (safe->watchLibrary) safe->startTimer(3000); return; }
                 if (changed && safe->libraryView) { safe->replaceVisibleLibraryFiles(); safe->setStatus(safe->libraryStatus()); }
@@ -732,6 +733,7 @@ private:
         std::vector<juce::File> candidates = files;
         if (std::find(candidates.begin(), candidates.end(), file) == candidates.end()) candidates.push_back(file);
         if (static_cast<int>(candidates.size()) > 400) candidates.resize(400);
+        pendingShowAllIndex = false;
         cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
         const auto cancel = cancelled;
         const auto source = file.getFullPathName();
@@ -797,7 +799,8 @@ private:
     std::vector<splice::Asset> discoveryHits;
     bool discoverActive = false;
     juce::File resumeFolderScan;
-    bool resumeLibraryIndex = false;
+    // Set while a show-all library index is in flight or was interrupted by Discover only.
+    bool pendingShowAllIndex = false;
     juce::File catalogFile, folderRoot, starterFolder{starterPack::folder()};
     std::vector<juce::File> files, matches;
     std::vector<juce::String> similarPaths;
