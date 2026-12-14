@@ -498,6 +498,57 @@ static void sampleBrowserChecks() {
         require(browser.resultCount() == 1 && browser.selectedFile() == kick, "the bpm filter uses the saved tempo");
         bpm->setText({}, false); bpm->onTextChange();
         require(browser.resultCount() == 2, "clearing the bpm filter restores both places");
+        places->setSelectedId(10, juce::sendNotificationSync); // first pinned place (drums)
+        require(browser.resultCount() == 1 && browser.selectedFile() == kick, "single place filter shows the drum place");
+        // Exercise the restore path via the public API (triggerClick is timer-based and needs a pump).
+        browser.setDiscoverMode(true);
+        require(browser.isDiscoverMode(), "Discover opens from a single place");
+        browser.setDiscoverMode(false);
+        require(!browser.isDiscoverMode() && places->getSelectedId() == 10 && browser.resultCount() == 1
+                    && browser.selectedFile() == kick,
+                "returning from Discover keeps the selected place");
+    }
+    {
+        // C9 / BROWSE-01: Discover tab offline catalog (no Splice credentials).
+        alien::SampleBrowser browser;
+        browser.setSize(360, 420);
+        browser.addToDesktop(0);
+        browser.setVisible(true);
+        browser.setStarterFolder(alien::starterPack::folder());
+        juce::Button* discover = nullptr;
+        juce::Button* local = nullptr;
+        juce::Button* connect = nullptr;
+        for (auto* child : browser.getChildren()) {
+            if (child->getName() == "Sample browser discover mode") discover = dynamic_cast<juce::Button*>(child);
+            if (child->getName() == "Sample browser local mode") local = dynamic_cast<juce::Button*>(child);
+            if (child->getName() == "Connect Splice") connect = dynamic_cast<juce::Button*>(child);
+            require(browser.getLocalBounds().contains(child->getBounds()), "discover mode controls fit compact layout");
+        }
+        require(discover && local && connect && !connect->isEnabled() && !browser.isDiscoverMode(), "Discover/Local toggle and disabled Connect Splice");
+        discover->triggerClick();
+        for (int i = 0; i < 20; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        require(browser.isDiscoverMode() && browser.resultCount() == static_cast<int>(alien::splice::offlineCatalog().size()),
+                "Discover shows the offline catalog");
+        juce::TextEditor* search = nullptr;
+        juce::ComboBox* dragDestination = nullptr;
+        for (auto* child : browser.getChildren()) {
+            if (child->getName() == "Sample search") search = dynamic_cast<juce::TextEditor*>(child);
+            if (child->getName() == "Sample drag destination") dragDestination = dynamic_cast<juce::ComboBox*>(child);
+        }
+        require(search != nullptr, "discover search field");
+        require(dragDestination != nullptr && dragDestination->isVisible(), "Discover keeps Session/Song drag destination");
+        dragDestination->setSelectedId(2, juce::dontSendNotification);
+        require(dragDestination->getSelectedId() == 2, "Discover can choose Song drag destination");
+        search->setText("dusty", false);
+        search->onTextChange();
+        require(browser.resultCount() == 1 && browser.selectedFile() == juce::File{},
+                "remote Discover placeholder has no local file yet");
+        search->setText("kick", false);
+        search->onTextChange();
+        require(browser.resultCount() >= 1, "offline Discover filters Starter Pack kicks");
+        local->triggerClick();
+        for (int i = 0; i < 20; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        require(!browser.isDiscoverMode(), "Local restores folder browsing");
     }
     require(root.deleteRecursively(), "remove sample fixtures");
 }
