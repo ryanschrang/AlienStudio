@@ -148,6 +148,18 @@ inline std::vector<Asset> assetsFromArray(const juce::var& value) {
     return out;
 }
 
+// Accepts a bare asset array or an object that nests one under "assets".
+inline std::vector<Asset> assetsFromJsonValue(const juce::var& value, juce::String& error) {
+    if (value.isArray()) return assetsFromArray(value);
+    if (const auto* object = value.getDynamicObject()) {
+        if (object->hasProperty("assets")) return assetsFromArray(object->getProperty("assets"));
+        auto single = assetFromObject(value);
+        if (single.id.isNotEmpty() || single.title.isNotEmpty()) return {std::move(single)};
+    }
+    error = "MCP text content was not an asset list.";
+    return {};
+}
+
 // Parses either a bare asset array or an MCP tools/call result envelope.
 inline std::vector<Asset> parseAssetsPayload(const juce::String& json, juce::String& error) {
     error.clear();
@@ -184,10 +196,11 @@ inline std::vector<Asset> parseAssetsPayload(const juce::String& json, juce::Str
                         if (bo->getProperty("type").toString() != "text") continue;
                         const auto text = bo->getProperty("text").toString();
                         juce::var nested;
-                        if (!juce::JSON::parse(text, nested).failed())
-                            return assetsFromArray(nested.isArray() ? nested : juce::var());
-                        error = "MCP text content was not an asset array.";
-                        return {};
+                        if (juce::JSON::parse(text, nested).failed()) {
+                            error = "MCP text content was not valid JSON.";
+                            return {};
+                        }
+                        return assetsFromJsonValue(nested, error);
                     }
                 }
             }

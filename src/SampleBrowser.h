@@ -161,6 +161,10 @@ public:
         discoverMode.setToggleState(enabled, juce::dontSendNotification);
         applyModeVisibility();
         if (enabled) {
+            // Drop in-flight Local scan / similar / library-index jobs so their completions
+            // cannot overwrite Discover status or re-enable similar results.
+            cancelled->store(true);
+            cancelled = std::make_shared<std::atomic<bool>>(false);
             clearSimilarList();
             discoveryClient.mode = splice::Mode::offlineDemo;
             rebuildDiscover();
@@ -263,7 +267,7 @@ public:
             }
             std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.getFullPathName().compareNatural(b.getFullPathName()) < 0; });
             juce::MessageManager::callAsync([safe, root, cancel, found = std::move(found)]() mutable {
-                if (!safe || cancel->load()) return;
+                if (!safe || cancel->load() || safe->discoverActive) return;
                 safe->folderRoot = root; safe->files = std::move(found); safe->refreshLibraryCombos(); safe->rebuild();
                 const auto clips = static_cast<int>(std::count_if(safe->files.begin(), safe->files.end(), [](const auto& f) { return mididrag::supported(f); }));
                 safe->setStatus(juce::String(static_cast<int>(safe->files.size()) - clips) + " samples" + (clips > 0 ? " and " + juce::String(clips) + " MIDI clips" : juce::String())
@@ -345,9 +349,11 @@ private:
     }
     void applyModeVisibility() {
         const bool local = !discoverActive;
-        for (auto* c : std::initializer_list<juce::Component*>{&folder, &starter, &placeFilter, &collectionFilter, &similarButton, &dragDestination})
+        for (auto* c : std::initializer_list<juce::Component*>{&folder, &starter, &placeFilter, &collectionFilter, &similarButton})
             c->setVisible(local);
-        // Discover keeps search + key/BPM filters; Connect stays visible but disabled until S2.
+        // Discover keeps search, key/BPM filters, and the Session/Song drag destination.
+        // Connect stays visible but disabled until S2.
+        dragDestination.setVisible(true);
         keyFilter.setVisible(true);
         bpmFilter.setVisible(true);
         connectSplice.setVisible(true);
@@ -532,7 +538,7 @@ private:
         g.setColour(ui::colours::text); g.setFont(ui::font(12)); g.drawText(text, x, 0, width - x - 6, height, juce::Justification::centredLeft);
     }
     void timerCallback() override {
-        if (!watchLibrary || !isShowing() || catalog.placeCount() == 0 || pool.getNumJobs() > 0) return;
+        if (discoverActive || !watchLibrary || !isShowing() || catalog.placeCount() == 0 || pool.getNumJobs() > 0) return;
         indexPlaceAsync(-1, false);
     }
     void clearSimilarList() { similarActive = false; similarPaths.clear(); similarButton.setButtonText("Find similar"); }
@@ -581,6 +587,7 @@ private:
                 bool changed = false;
                 for (const auto& batch : batches) changed = safe->catalog.mergePlace(batch.root, batch.files, batch.exhaustive) || changed;
                 if (changed) safe->saveCatalog();
+                if (safe->discoverActive) return;
                 if (showAllWhenDone) { safe->showLibraryResults(); if (safe->watchLibrary) safe->startTimer(3000); return; }
                 if (changed && safe->libraryView) { safe->replaceVisibleLibraryFiles(); safe->setStatus(safe->libraryStatus()); }
             });
@@ -711,7 +718,7 @@ private:
                 ready.emplace_back(candidate.getFullPathName(), *computed);
             }
             juce::MessageManager::callAsync([safe, cancel, source, ready = std::move(ready)] {
-                if (!safe || cancel->load()) return;
+                if (!safe || cancel->load() || safe->discoverActive) return;
                 bool stored = false;
                 for (const auto& item : ready) stored = safe->catalog.storePrint(juce::File(item.first), item.second) || stored;
                 if (stored) safe->saveCatalog();

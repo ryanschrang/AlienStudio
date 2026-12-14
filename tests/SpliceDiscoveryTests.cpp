@@ -66,6 +66,15 @@ int main() {
     }
 
     {
+        juce::String error;
+        const auto assets = parseAssetsPayload(
+            R"({"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"assets\":[{\"id\":\"nested\",\"title\":\"Nested Pad\",\"bpm\":100,\"tags\":[\"pad\"]}] }"}]}})",
+            error);
+        require(error.isEmpty() && assets.size() == 1 && assets[0].id == "nested" && assets[0].title == "Nested Pad",
+                "MCP text content may wrap assets in an object");
+    }
+
+    {
         const auto all = searchOffline({});
         require(all.assets.size() == offlineCatalog().size() && all.fromOffline, "empty query returns offline catalog");
         const auto kicks = searchOffline({.text = "kick"});

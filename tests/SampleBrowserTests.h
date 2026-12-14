@@ -520,9 +520,15 @@ static void sampleBrowserChecks() {
         require(browser.isDiscoverMode() && browser.resultCount() == static_cast<int>(alien::splice::offlineCatalog().size()),
                 "Discover shows the offline catalog");
         juce::TextEditor* search = nullptr;
-        for (auto* child : browser.getChildren())
+        juce::ComboBox* dragDestination = nullptr;
+        for (auto* child : browser.getChildren()) {
             if (child->getName() == "Sample search") search = dynamic_cast<juce::TextEditor*>(child);
+            if (child->getName() == "Sample drag destination") dragDestination = dynamic_cast<juce::ComboBox*>(child);
+        }
         require(search != nullptr, "discover search field");
+        require(dragDestination != nullptr && dragDestination->isVisible(), "Discover keeps Session/Song drag destination");
+        dragDestination->setSelectedId(2, juce::dontSendNotification);
+        require(dragDestination->getSelectedId() == 2, "Discover can choose Song drag destination");
         search->setText("dusty", false);
         search->onTextChange();
         require(browser.resultCount() == 1 && browser.selectedFile() == juce::File{},
