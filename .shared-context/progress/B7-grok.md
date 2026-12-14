@@ -9,6 +9,6 @@ files: src/SandboxProtocol.h, src/SandboxPlugin.h, src/SandboxPluginWorkerMain.c
 format-bump: none
 depends-on: PLUG-01 (#778 transport)
 blocked-by: none
-next: review/merge of #799; follow-up slices for MIDI/instruments or crash-restore
-updated: 2026-12-14T11:30:00-05:00
-notes: PR #799 ready for review — Windows Debug CI green, mergeable clean. SandboxTransport used for opt-in VST3 effects via AlienPluginWorker. Residual A4 note: worker remains VST3-oriented. Instruments/editors/crash-restore deferred.
+next: review/merge of #799 after rebase CI; follow-up slices for MIDI/instruments or crash-restore
+updated: 2026-12-14T12:22:00-05:00
+notes: Merged origin/main (A4/C1/C3) into #799; resolved CMakeLists + PARITY-38. Windows Debug was green pre-merge; watching CI after conflict fix. Worker remains VST3-oriented; AU stays in-process.

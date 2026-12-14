@@ -9,6 +9,7 @@
 #include "PianoRollGhostSources.h"
 #include "MidiClipImport.h"
 #include "MidiClipExport.h"
+#include "MusicXmlClip.h"
 #include "MidiCapture.h"
 #include "CompactWorkspace.h"
 #include "TrackMixerPanel.h"
@@ -40,6 +41,7 @@
 #include "StreamingTempoWarp.h"
 #include "WavExport.h"
 #include "AudioDeviceSettings.h"
+#include "SurroundMonitor.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
 #endif
@@ -263,7 +265,7 @@ public:
         };
         pluginPanel.onAllowBlocked = [this](int index) { allowBlockedPlugin(index); };
         pluginPanel.isBlocked = [this](const juce::PluginDescription& d) {
-            return d.pluginFormatName == "VST3" && blocklist.isBlocked(juce::File(d.fileOrIdentifier));
+            return d.pluginFormatName == alien::vst3FormatName && blocklist.isBlocked(juce::File(d.fileOrIdentifier));
         };
         scanDatabase.load(alien::scan::ScanDatabase::defaultFile());
         pluginPanel.onLiveInput = [this](int track) {
@@ -399,8 +401,11 @@ public:
         };
         hintTracker = std::make_unique<alien::HintTracker>(hintBar, *this);
         keyboardState.addListener(this);
+        const auto monitorLayout = alien::loadSurroundMonitorLayout();
+        engine.surroundMonitor.set(monitorLayout);
         const auto savedAudio = alien::loadAudioDeviceSettings(alien::audioDeviceSettingsFile());
-        const auto audioError = alien::initialiseStartupAudio(audio, savedAudio.get());
+        const auto audioError = alien::initialiseStartupAudio(audio, savedAudio.get(),
+                                                              alien::channel_layout::channelCount(monitorLayout));
         audio.addChangeListener(this);
         audio.addAudioCallback(&engine);
         syncViewButtons();
@@ -1281,6 +1286,30 @@ private:
             opts.channel = isDrumTrack ? alien::midi_export::gmDrumChannel : 1;
             const auto result = alien::midi_export::exportClipToFile(target, pianoRoll.getPattern(), opts);
             const auto msg = alien::midi_export::describeExport(result, target);
+            pianoRoll.showStatus(msg);
+            statusBar.setProjectStatus(msg, result.ok ? target.getFullPathName() : result.error);
+        };
+        // Edit > Import/Export MusicXML clip (C1): note data only, same insert path as MIDI import.
+        pianoRoll.onImportMusicXmlFile = [this](const juce::File& file) {
+            const auto clip = alien::musicxml::read(file);
+            if (!clip.ok()) { pianoRoll.showStatus("No changes: " + clip.error); return; }
+            const auto notes = alien::musicxml::pianoRollNotes(clip);
+            const bool growable = !rollTarget.rack && rollTarget.placement == 0 && !multiClip.active();
+            const auto growth = alien::musicxml::loopGrowth(clip);
+            const auto result = pianoRoll.importNotes(notes, growable ? &growth : nullptr);
+            pianoRoll.showStatus(alien::musicxml::describe(clip, result, file.getFileNameWithoutExtension()));
+        };
+        pianoRoll.onExportMusicXmlFile = [this](const juce::File& file) {
+            const auto target = alien::musicxml::ensureMusicXmlExtension(file);
+            const auto& d = controller.document();
+            const auto meter = d.timeline.meterMap().meterAtBar(0);
+            alien::musicxml::ClipOptions opts;
+            opts.partName = pianoRoll.queryExportName ? pianoRoll.queryExportName() : juce::String("Clip");
+            opts.bpm = static_cast<double>(d.bpm);
+            opts.numerator = meter.numerator;
+            opts.denominator = meter.denominator;
+            const auto result = alien::musicxml::exportClipToFile(target, pianoRoll.getPattern(), opts);
+            const auto msg = alien::musicxml::describeExport(result, target);
             pianoRoll.showStatus(msg);
             statusBar.setProjectStatus(msg, result.ok ? target.getFullPathName() : result.error);
         };
@@ -2414,11 +2443,51 @@ private:
     void showAudioSettings() {
         if(projectBusy || activeCapture) return;
         if(audioSettingsWindow){audioSettingsWindow->toFront(true);return;}
-        auto* selector=new juce::AudioDeviceSelectorComponent(audio,0,alien::maxTrackInputs,0,alien::physicalOutputLimit,false,false,true,false);
-        selector->setSize(560,420);
-        juce::DialogWindow::LaunchOptions options;options.content.setOwned(selector);
-        options.dialogTitle="Audio input & output";options.dialogBackgroundColour=alien::ui::colours::surface;
-        options.useNativeTitleBar=true;options.resizable=false;audioSettingsWindow=options.launchAsync();
+        struct Panel final : juce::Component {
+            Panel(juce::AudioDeviceManager& manager, ToneEngine& engineRef)
+                : audio(manager), engine(engineRef),
+                  selector(manager, 0, alien::maxTrackInputs, 0, alien::physicalOutputLimit, false, false, true, false) {
+                layoutLabel.setText("Monitor layout", juce::dontSendNotification);
+                layoutLabel.attachToComponent(&layout, true);
+                for (const auto& info : alien::channel_layout::infos)
+                    layout.addItem(info.label, static_cast<int>(info.id) + 1);
+                layout.setSelectedId(static_cast<int>(engine.surroundMonitor.get()) + 1, juce::dontSendNotification);
+                layout.onChange = [this] {
+                    const auto id = alien::channel_layout::clamp(layout.getSelectedId() - 1);
+                    engine.surroundMonitor.set(id);
+                    alien::saveSurroundMonitorLayout(id);
+                    const auto error = alien::applySurroundMonitorOutputs(audio, id);
+                    if (error.isNotEmpty()) status.setText(error, juce::dontSendNotification);
+                    else status.setText(alien::channel_layout::isSurround(id)
+                                            ? "Front L/R carry the stereo mix; other speakers stay silent until multichannel buses ship."
+                                            : juce::String{},
+                                        juce::dontSendNotification);
+                };
+                status.setJustificationType(juce::Justification::centredLeft);
+                status.setColour(juce::Label::textColourId, alien::ui::colours::textDim);
+                addAndMakeVisible(layout);
+                addAndMakeVisible(status);
+                addAndMakeVisible(selector);
+                setSize(560, 480);
+            }
+            void resized() override {
+                auto area = getLocalBounds().reduced(12);
+                auto row = area.removeFromTop(28);
+                row.removeFromLeft(110);
+                layout.setBounds(row.removeFromLeft(160));
+                status.setBounds(area.removeFromTop(36).reduced(0, 4));
+                selector.setBounds(area);
+            }
+            juce::AudioDeviceManager& audio;
+            ToneEngine& engine;
+            juce::Label layoutLabel, status;
+            juce::ComboBox layout;
+            juce::AudioDeviceSelectorComponent selector;
+        };
+        auto* panel = new Panel(audio, engine);
+        juce::DialogWindow::LaunchOptions options; options.content.setOwned(panel);
+        options.dialogTitle = "Audio input & output"; options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.useNativeTitleBar = true; options.resizable = false; audioSettingsWindow = options.launchAsync();
     }
     void chooseRecording() {
         if(activeCapture){finishRecording();return;}
@@ -3030,10 +3099,11 @@ private:
         return t>=alien::maxSessionTracks && t<alien::PluginRuntime::rackCount ? t : juce::jlimit(0,controller.document().trackCount()-1,t);
 
     }
-    // The scanned VST3 instruments, in the order the Channel Rack lists them.
+    // The scanned hosted instruments, in the order the Channel Rack lists them.
     std::vector<juce::PluginDescription> rackInstrumentChoices() const {
         std::vector<juce::PluginDescription> choices;
-        for (const auto& d : knownPlugins.getTypes()) if (d.isInstrument && d.pluginFormatName == "VST3") choices.push_back(d);
+        for (const auto& d : knownPlugins.getTypes())
+            if (d.isInstrument && alien::isHostedPluginFormat(d.pluginFormatName)) choices.push_back(d);
         return choices;
     }
     std::vector<alien::PluginRackState> pluginStates() const {
@@ -3347,14 +3417,14 @@ private:
             if (loaded) {
                 actions.addItem("Open editor", [=] { edit(slot, 0); });
                 actions.addItem(found->plugin.bypass ? "Enable" : "Bypass", [=] { edit(slot, 2); });
-                actions.addItem("Remove VST3 effect", [=] { edit(slot, 3); });
+                actions.addItem("Remove effect", [=] { edit(slot, 3); });
             }
             for (const auto& description : types)
-                if (!description.isInstrument && description.pluginFormatName == "VST3")
+                if (!description.isInstrument && alien::isHostedPluginFormat(description.pluginFormatName))
                     effects.addItem(description.name, [=] { edit(slot, 1, description); });
-            if (effects.getNumItems() == 0) effects.addItem(1, "Scan VST3 in the Plugins view first", false);
+            if (effects.getNumItems() == 0) effects.addItem(1, "Scan plugins in the Plugins view first", false);
             actions.addSubMenu(loaded ? "Replace with" : "Choose an effect", effects);
-            auto name = loaded ? alien::pluginDisplayName(found->plugin) : juce::String("No VST3 effect");
+            auto name = loaded ? alien::pluginDisplayName(found->plugin) : juce::String("No effect");
             if (loaded && found->plugin.bypass) name += " (bypassed)";
             menu.addSubMenu("Slot " + juce::String(slot + 1) + " / " + name, actions);
         }
@@ -3949,7 +4019,7 @@ private:
     void handleScanCommand(alien::ScanCommand command) {
         using C = alien::ScanCommand;
         switch (command) {
-            case C::standardFolders: { alien::scan::ScanOptions o; o.folders = alien::scan::standardVst3Folders(); startScan(std::move(o)); break; }
+            case C::standardFolders: { alien::scan::ScanOptions o; o.folders = alien::scan::standardPluginFolders(); startScan(std::move(o)); break; }
             case C::folder: chooseScanFolder(); break;
             case C::singleFile: choosePluginScan(); break;
             case C::retryFailed: {
@@ -3958,7 +4028,7 @@ private:
                 if (o.bundles.empty()) { pluginPanel.setStatus("No plugin has failed to scan, so there is nothing to retry."); break; }
                 startScan(std::move(o)); break; }
             case C::rescanAll: {
-                alien::scan::ScanOptions o; o.rescanUnchanged = true; o.retryFailed = true; o.folders = alien::scan::standardVst3Folders();
+                alien::scan::ScanOptions o; o.rescanUnchanged = true; o.retryFailed = true; o.folders = alien::scan::standardPluginFolders();
                 for (const auto& entry : scanDatabase.all()) if (juce::File(entry.path).exists()) o.bundles.push_back(juce::File(entry.path));
                 startScan(std::move(o)); break; }
             case C::recheckBlocked: recheckBlockedPlugins(); break;
@@ -4020,13 +4090,13 @@ private:
     // unchanged, or failed before and have not changed, are not loaded again, so this is quick when nothing is new.
     void startupPluginScan() {
         if (!blocklist.scanAtStartup() || scanning) return;
-        alien::scan::ScanOptions o; o.folders = alien::scan::standardVst3Folders();
+        alien::scan::ScanOptions o; o.folders = alien::scan::standardPluginFolders();
         startupScanRunning = true;
         startScan(std::move(o));
     }
     void chooseScanFolder() {
         if(projectBusy || controller.isBusy() || scanning)return;
-        pluginChooser=std::make_unique<juce::FileChooser>("Choose a folder to search for VST3 plugins (subfolders are included)",juce::File{});
+        pluginChooser=std::make_unique<juce::FileChooser>("Choose a folder to search for plugins (subfolders are included)",juce::File{});
         juce::Component::SafePointer<MainComponent> safe(this);
         pluginChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectDirectories,
             [safe](const juce::FileChooser& chooser){
@@ -4036,13 +4106,19 @@ private:
     }
     void choosePluginScan() {
         if(projectBusy || controller.isBusy() || scanning)return;
-        pluginChooser=std::make_unique<juce::FileChooser>("Select a 64-bit VST3 plugin",juce::File{},"*.vst3");
+        const auto filter = alien::audioUnitHostingEnabled() ? juce::String("*.vst3;*.component") : juce::String("*.vst3");
+        pluginChooser=std::make_unique<juce::FileChooser>("Select a plugin to scan",juce::File{},filter);
         juce::Component::SafePointer<MainComponent> safe(this);
         pluginChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::canSelectDirectories,
             [safe](const juce::FileChooser& chooser){
                 if(!safe||chooser.getResult()==juce::File{})return;
                 const auto bundle=chooser.getResult();
-                if(!bundle.hasFileExtension("vst3")){safe->pluginPanel.setStatus("Choose a .vst3 plugin, or use Scan a folder to search a folder.");return;}
+                if(!alien::scan::isHostedBundleName(bundle)){
+                    safe->pluginPanel.setStatus(alien::audioUnitHostingEnabled()
+                        ? "Choose a .vst3 or .component plugin, or use Scan a folder to search a folder."
+                        : "Choose a .vst3 plugin, or use Scan a folder to search a folder.");
+                    return;
+                }
                 // Asked for by name, so it is tried even if it failed before and has not changed.
                 alien::scan::ScanOptions o; o.bundles.push_back(bundle); o.retryFailed=true; o.rescanUnchanged=true; safe->startScan(std::move(o));
             });
@@ -4114,7 +4190,7 @@ private:
             return;
         }
         auto text = report.summary();
-        if (report.failedCount() > 0) text += "\nScan VST3 > Show the last scan log lists each file that failed and why. Retry plugins that failed tries them again.";
+        if (report.failedCount() > 0) text += "\nScan plugins > Show the last scan log lists each file that failed and why. Retry plugins that failed tries them again.";
         pluginPanel.setStatus(text);
     }
 

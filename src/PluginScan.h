@@ -1,9 +1,11 @@
 #pragma once
-// Finding VST3 plugins on disk and testing each one in a child process.
+// Finding hosted plugins on disk and testing each one in a child process.
 //
-//   discoverVst3Bundles(folders)   recursive search that understands bundle layouts
+//   discoverVst3Bundles(folders)   recursive VST3 search that understands bundle layouts
+//   discoverAuBundles(folders)     recursive Audio Unit .component/.appex search (macOS)
+//   discoverPluginBundles(folders) VST3 plus AU when Audio Unit hosting is compiled in
 //   inspectBundle(bundle)          which binary is inside, and is it one this 64-bit host can load
-//   scanBundleInChild(...)         the child side of "--scan-vst3" (stage markers, exit codes)
+//   scanBundleInChild(...)         the child side of "--scan-vst3" / "--scan-plugin"
 //   classify(...)                  what a finished (or dead, or hung) child means
 //   runScan(...)                   the whole scan: skip what is unchanged, scan the rest, keep a log
 //
@@ -28,11 +30,45 @@
 #endif
 
 namespace alien {
+inline constexpr const char* vst3FormatName = "VST3";
+inline constexpr const char* audioUnitFormatName = "AudioUnit";
+
+inline bool audioUnitHostingEnabled() noexcept {
+   #if JUCE_PLUGINHOST_AU
+    return true;
+   #else
+    return false;
+   #endif
+}
+
+// Third-party formats this build can instantiate (stock devices use AlienStock separately).
+inline bool isHostedPluginFormat(const juce::String& formatName) noexcept {
+    if (formatName == vst3FormatName) return true;
+   #if JUCE_PLUGINHOST_AU
+    if (formatName == audioUnitFormatName) return true;
+   #endif
+    return false;
+}
+
 inline void addHostingFormats(juce::AudioPluginFormatManager& manager) {
    #if JUCE_PLUGINHOST_VST3
     manager.addFormat(new juce::VST3PluginFormat());
    #endif
+   #if JUCE_PLUGINHOST_AU
+    manager.addFormat(new juce::AudioUnitPluginFormat());
+   #endif
     juce::ignoreUnused(manager);
+}
+
+inline int hostedFormatCount() noexcept {
+    int n = 0;
+   #if JUCE_PLUGINHOST_VST3
+    ++n;
+   #endif
+   #if JUCE_PLUGINHOST_AU
+    ++n;
+   #endif
+    return n;
 }
 } // namespace alien
 
@@ -59,24 +95,56 @@ inline std::vector<juce::File> standardVst3Folders() {
     return folders;
 }
 
+inline std::vector<juce::File> standardAuFolders() {
+    std::vector<juce::File> folders;
+   #if JUCE_MAC
+    folders.push_back(juce::File("/Library/Audio/Plug-Ins/Components"));
+    folders.push_back(juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+                          .getChildFile("Library/Audio/Plug-Ins/Components"));
+   #endif
+    juce::ignoreUnused(folders);
+    return folders;
+}
+
+// Standard folders for every format this build can host.
+inline std::vector<juce::File> standardPluginFolders() {
+    auto folders = standardVst3Folders();
+   #if JUCE_PLUGINHOST_AU
+    for (auto& folder : standardAuFolders()) folders.push_back(std::move(folder));
+   #endif
+    return folders;
+}
+
 struct Discovery {
     std::vector<juce::File> bundles;
     std::vector<juce::String> problems;     // folders that could not be read, depth limit hit, missing roots
     int foldersVisited{};
 };
 
-// Recursively finds VST3 plugins under `roots`.
-//  * A "Foo.vst3" folder is one plugin (a bundle); what is inside it is never listed separately,
-//    although the real library inside is itself named "Foo.vst3".
-//  * A "Foo.vst3" file is one plugin (the older single-file layout).
+using BundleNamePredicate = bool (*)(const juce::File&);
+
+inline bool isVst3BundleName(const juce::File& f) { return f.hasFileExtension("vst3"); }
+inline bool isAuBundleName(const juce::File& f) {
+    return f.hasFileExtension("component") || f.hasFileExtension("appex");
+}
+inline bool isHostedBundleName(const juce::File& f) {
+    if (isVst3BundleName(f)) return true;
+   #if JUCE_PLUGINHOST_AU
+    if (isAuBundleName(f)) return true;
+   #endif
+    return false;
+}
+
+// Recursively finds plugin bundles under `roots` whose names match `isPluginName`.
+//  * A matching folder is one plugin (a bundle); what is inside it is never listed separately.
+//  * A matching file is one plugin (the older single-file VST3 layout).
 //  * A root that is itself a plugin is returned as that plugin.
 //  * Symbolic links to folders are not followed and each folder is visited once, so a loop cannot
 //    trap the search; `maxDepth` bounds the rest. A symbolic link to a plugin bundle is listed.
 //  * Unreadable or missing folders are noted in `problems`, not fatal.
 //  * The result is sorted and has no duplicates, even when roots overlap.
-inline Discovery discoverVst3Bundles(const std::vector<juce::File>& roots, int maxDepth = 12) {
+inline Discovery discoverBundles(const std::vector<juce::File>& roots, BundleNamePredicate isPluginName, int maxDepth = 12) {
     Discovery found; std::set<juce::String> seenFolders, seenBundles;
-    const auto isPluginName = [](const juce::File& f) { return f.hasFileExtension("vst3"); };
     const auto addBundle = [&](const juce::File& f) { if (seenBundles.insert(f.getFullPathName().toLowerCase()).second) found.bundles.push_back(f); };
     std::function<void(const juce::File&, int)> visit = [&](const juce::File& folder, int depth) {
         if (!seenFolders.insert(folder.getFullPathName().toLowerCase()).second) return;
@@ -98,6 +166,18 @@ inline Discovery discoverVst3Bundles(const std::vector<juce::File>& roots, int m
     std::sort(found.bundles.begin(), found.bundles.end(), [](const juce::File& a, const juce::File& b) {
         return a.getFullPathName().compareIgnoreCase(b.getFullPathName()) < 0; });
     return found;
+}
+
+inline Discovery discoverVst3Bundles(const std::vector<juce::File>& roots, int maxDepth = 12) {
+    return discoverBundles(roots, &isVst3BundleName, maxDepth);
+}
+
+inline Discovery discoverAuBundles(const std::vector<juce::File>& roots, int maxDepth = 12) {
+    return discoverBundles(roots, &isAuBundleName, maxDepth);
+}
+
+inline Discovery discoverPluginBundles(const std::vector<juce::File>& roots, int maxDepth = 12) {
+    return discoverBundles(roots, &isHostedBundleName, maxDepth);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -181,13 +261,17 @@ inline BundleInfo inspectBundle(const juce::File& bundle, Platform target = curr
 // ---------------------------------------------------------------------------------------------
 // The child process
 // ---------------------------------------------------------------------------------------------
-// Protocol between the scanner and the process it starts (the application itself, "--scan-vst3"):
+// Protocol between the scanner and the process it starts (the application itself,
+// "--scan-plugin" or the legacy alias "--scan-vst3"):
 //   exit 0 and a result file     plugins found
 //   exit 2                        library loaded, no plugin in it
 //   exit 5                        the operating system could not load the library (reason printed)
 //   a sibling "<result>.stage" file always names the last step begun, so a crash can be placed
 //   a sibling "<result>.log" file receives anything the plugin prints
 enum ChildExit : int { exitOk = 0, exitNoPlugins = 2, exitBadArguments = 3, exitOutputFailed = 4, exitLibraryFailed = 5 };
+inline bool isScanPluginArgument(const juce::String& arg) {
+    return arg == "--scan-plugin" || arg == "--scan-vst3";
+}
 
 inline juce::File siblingOf(const juce::File& output, const juce::String& suffix) { return output.getSiblingFile(output.getFileName() + suffix); }
 // A result path no other process or thread can also pick. getNonexistentChildFile is not atomic: two
@@ -238,7 +322,7 @@ inline unsigned quietSystemErrorDialogs() {
    #endif
 }
 
-// What "--scan-vst3 <bundle> <result.xml>" does. Returns the process exit code.
+// What "--scan-plugin <bundle> <result.xml>" (or "--scan-vst3") does. Returns the process exit code.
 inline int scanBundleInChild(const juce::String& bundlePath, const juce::File& output) {
     quietSystemErrorDialogs();
     redirectOutputToFile(output);
@@ -305,7 +389,7 @@ inline ChildResult runChildProcess(const ChildRequest& request) {
     juce::ChildProcess child;
     if (!request.executable.existsAsFile()) {
         result.outcome = ChildResult::Outcome::couldNotStart;   // POSIX would otherwise "start" a child that immediately fails to exec
-    } else if (!child.start(juce::StringArray{request.executable.getFullPathName(), "--scan-vst3", request.bundle, request.output.getFullPathName()}, 0)) {
+    } else if (!child.start(juce::StringArray{request.executable.getFullPathName(), "--scan-plugin", request.bundle, request.output.getFullPathName()}, 0)) {
         result.outcome = ChildResult::Outcome::couldNotStart;
     } else {
         // Waits in short slices so that a cancelled scan does not have to wait out a plugin that is stuck.
@@ -405,7 +489,7 @@ inline Verdict classify(const ChildResult& r, int pluginsInResult, int timeoutMs
         const auto why = r.printed.isNotEmpty() ? r.printed.upToFirstOccurrenceOf("\n", false, false).trim() : juce::String("The operating system could not load it.");
         return {Status::incompatible, why};
     }
-    if (r.exitCode == exitNoPlugins) return {Status::noPlugins, "The file loads, but it does not contain a VST3 plugin."};
+    if (r.exitCode == exitNoPlugins) return {Status::noPlugins, "The file loads, but it does not contain a plugin this host can load."};
     if (r.exitCode != exitOk) return {Status::failed, "The scanner exited with code " + juce::String(static_cast<int>(r.exitCode)) + " while " + describeStage(r.stage) + "."};
     // Exit code 0. Only a finished protocol counts: POSIX reports a signal death as exit code 0.
     if (r.stage != "done")
@@ -559,7 +643,7 @@ inline ScanReport runScan(const ScanOptions& options, ScanDatabase& database, ju
     for (const auto& b : options.bundles) log.write("info", "Plugin file: " + b.getFullPathName());
     log.write("info", juce::String("Options: ") + (options.retryFailed ? "retry failed; " : "") + (options.rescanUnchanged ? "rescan unchanged; " : "") + "time limit " + juce::String(options.timeoutMs / 1000) + " s per file");
 
-    auto found = discoverVst3Bundles(options.folders);
+    auto found = discoverPluginBundles(options.folders);
     for (const auto& b : options.bundles) {
         bool have = false; for (const auto& existing : found.bundles) have = have || existing == b;
         if (!have) found.bundles.push_back(b);
@@ -642,9 +726,11 @@ inline ScanReport runScan(const ScanOptions& options, ScanDatabase& database, ju
     if (hooks.progress) hooks.progress(index, total, {});
 
     // Plugins whose files have been uninstalled since an earlier scan.
+    // Audio Unit descriptions often store an AU identifier rather than a path, so only
+    // file-backed VST3 entries are pruned this way.
     if (!report.cancelled)
         for (const auto& d : known.getTypes())
-            if (d.pluginFormatName == "VST3" && !juce::File(d.fileOrIdentifier).exists()) {
+            if (d.pluginFormatName == vst3FormatName && !juce::File(d.fileOrIdentifier).exists()) {
                 known.removeType(d); ++report.pluginsRemoved;
                 log.write("info", "Removed from the list, file no longer exists: " + d.name + " (" + d.fileOrIdentifier + ")");
             }

@@ -31,11 +31,15 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateStock(
     }
     error.clear(); return effect;
 }
-// Creates the plugin object. A function, so tests can stand in for the real VST3 loader.
+// Creates the plugin object. A function, so tests can stand in for the real hosted-format loader.
 using PluginFactory = std::function<std::unique_ptr<juce::AudioProcessor>(const juce::PluginDescription&, double rate, int blockSize, juce::String& error)>;
-inline std::unique_ptr<juce::AudioProcessor> createVst3Instance(const juce::PluginDescription& description, double rate, int blockSize, juce::String& error) {
+inline std::unique_ptr<juce::AudioProcessor> createHostedInstance(const juce::PluginDescription& description, double rate, int blockSize, juce::String& error) {
     juce::AudioPluginFormatManager formats; addHostingFormats(formats);
     return formats.createPluginInstance(description,rate,blockSize,error);
+}
+// Historical name kept for call sites and tests; same as createHostedInstance.
+inline std::unique_ptr<juce::AudioProcessor> createVst3Instance(const juce::PluginDescription& description, double rate, int blockSize, juce::String& error) {
+    return createHostedInstance(description, rate, blockSize, error);
 }
 namespace detail {
 // Everything here runs code that belongs to the plugin, so the caller wraps it in a FaultGuard.
@@ -108,7 +112,10 @@ inline std::unique_ptr<juce::AudioProcessor> instantiatePlugin(
     juce::PluginDescription description;
     auto xml = juce::parseXML(state.descriptionXml);
     if (xml && description.loadFromXml(*xml) && stock::isStock(description)) return instantiateStock(description,state,instrument,error);
-    if (!xml || !description.loadFromXml(*xml) || description.pluginFormatName != "VST3") { error="Invalid VST3 description"; return {}; }
+    if (!xml || !description.loadFromXml(*xml) || !isHostedPluginFormat(description.pluginFormatName)) {
+        error = "Invalid hosted plugin description";
+        return {};
+    }
     if (description.isInstrument != instrument) { error="Choose an instrument for the instrument slot, or an effect for FX"; return {}; }
     // From here on the plugin's code is running. The instance is held as a plain pointer: if it
     // faults half way through, no destructor may run on it.
@@ -958,7 +965,7 @@ private:
     }
     juce::String report(const juce::String& level,const juce::String& message) { log.write(level,message); return message; }
     static juce::String blockedNote(const juce::String& name) {
-        return name+" is blocked from loading again until it is updated; Scan VST3 > Blocked plugins allows it again.";
+        return name+" is blocked from loading again until it is updated; Scan plugins > Blocked plugins allows it again.";
     }
     // Turns queued runtime faults into text, appends it to `text`, and logs each one.
     void drain(juce::String& text) {

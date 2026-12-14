@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: PR advances B7 — #778 transport plus AlienPluginWorker/SandboxPlugin host path for opt-in VST3 effects (SandboxPluginTests); CLAP/ARA2/VST2 and AU listening still open; instruments/editors/crash-restore deferred
+status-evidence: A4 #797 enables JUCE Audio Unit hosting on Apple; B7 #799 adds AlienPluginWorker/SandboxPlugin opt-in OOP path for VST3 effects (SandboxPluginTests); CLAP host and ARA2 not started; instruments/editors/crash-restore and AU sandbox still deferred
