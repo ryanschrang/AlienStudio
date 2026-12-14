@@ -18,6 +18,7 @@ struct Edit {
     juce::String path;                        // load
     std::shared_ptr<SessionAudioClip> clip;   // load
     DrumPadSettings sound;                    // sound: the pad's level, pitch, envelope, filter and choke group
+    bool keepInserts{};                       // older sound commands omit the insert chain
     std::vector<std::int64_t> bounds;         // slice: source frames; N + 1 ascending bounds make N pads (2 to 8)
 };
 
@@ -53,7 +54,10 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (e.kind == Kind::sound) {
         if (!e.sound.valid()) return "A pad's level is 0 to 2, its balance -1 to 1, its pitch within 24 semitones, its envelope stages 0 to 5 s, its sustain 0 to 1, its filter cutoff 20 Hz to 20 kHz, its choke group 0 to 8, its sends 0 to 1 and its output 0 to 32.";
         if (e.sound.output != 0 && (e.sound.output - 1 == e.track || e.sound.output > d.trackCount())) return "A pad can play on another track of the project, not on its own.";
-        DrumPadBank bank = kit.drumPads; bank[pad] = e.sound;
+        DrumPadBank bank = kit.drumPads;
+        auto next = e.sound;
+        if (e.keepInserts) next.inserts = bank[pad].inserts;
+        bank[pad] = next;
         if (!drumBankValid(bank)) return "A pad can be a layer of another pad only when that pad is not itself a layer, and its velocity range is 1 to 127 with the low end first.";
         kit.drumPads = bank;
         return {};

@@ -218,6 +218,64 @@ static void padRoutingTests() {
         check(extras.routedCount == alien::DrumExtras::maxRouted, "sixteen voices fit sixteen outputs");
     }
 }
+static void padInsertTests() {
+    using namespace alien;
+    SessionAudioClip hit;
+    hit.sampleRate = 48000; hit.channels = 2; hit.frames = 128;
+    hit.left.assign(hit.frames, 0.75f); hit.right.assign(hit.frames, -0.25f);
+    hit.buildWaveform();
+    DrumSampler sampler;
+    sampler.prepare(48000);
+    sampler.setSample(127, &hit);
+    sampler.setSample(0, &hit);
+
+    DrumPadSettings pad;
+    pad.inserts[0] = {DrumPadEffect::saturation, 100};
+    pad.inserts[1] = {DrumPadEffect::bitCrusher, 100};
+    pad.output = 2;
+    pad.send[3] = 0.5f;
+    check(pad.valid() && pad.hasInserts(), "pad with a serial insert chain and routing is valid");
+    DrumPadControls controls;
+    controls.store(pad);
+    check(controls.load() == pad, "atomic pad controls publish the entire insert configuration");
+    sampler.setPad(127, controls.load());
+
+    DrumExtras extras;
+    const auto before = allocations;
+    sampler.noteOn(drumNoteForPad(127), 1);
+    sampler.noteOn(drumNoteForPad(127), 1);
+    sampler.noteOn(drumNoteForPad(0), 1);
+    const auto main = sampler.nextSample(&extras);
+    check(main[0] == 0.1875f && main[1] == -0.0625f, "dry pad beside an effected pad keeps its exact stereo sound");
+    // Both voices on pad 128 are summed before saturation, then quantized to four bits.
+    check(extras.routedCount == 1 && extras.routedTrack[0] == 2 && extras.routedL[0] == 0.875f
+        && extras.routedR[0] == -0.75f, "ordered inserts process the summed voices before the separate output");
+    check(extras.sendL[3] == 0.4375f && extras.sendR[3] == -0.375f, "the send taps the processed pad");
+
+    sampler.stop();
+    std::swap(pad.inserts[0], pad.inserts[1]);
+    sampler.setPad(127, pad);
+    sampler.noteOn(drumNoteForPad(127), 1);
+    sampler.noteOn(drumNoteForPad(127), 1);
+    extras.clear();
+    sampler.nextSample(&extras);
+    check(extras.routedL[0] > 0.99f, "swapping insert slots changes the signal");
+    sampler.stop();
+
+    pad.inserts = {};
+    pad.inserts[2] = {DrumPadEffect::mono, 100};
+    sampler.setPad(127, pad);
+    sampler.noteOn(drumNoteForPad(127), 1);
+    const auto mono = sampler.nextSample(); // a caller without an external routing buffer still hears the insert
+    check(mono[0] == 0.0625f && mono[1] == 0.0625f, "mono blend sums the pad stereo channels");
+    sampler.stop();
+    check(sampler.nextSample()[0] == 0.0f && allocations == before, "pad inserts have no tail and allocate nothing");
+
+    pad.inserts[0] = {DrumPadEffect::saturation, 101};
+    check(!pad.valid(), "strength above 100 percent is refused");
+    pad.inserts[0] = {static_cast<DrumPadEffect>(42), 50};
+    check(!pad.valid(), "an unknown effect is refused");
+}
 static void padBankTests() {
     using alien::DrumPadSettings;
     check(alien::drumPadForNote(36) == 0 && alien::drumPadForNote(51) == 15 && alien::drumPadForNote(127) == 91 && alien::drumPadForNote(0) == 92
@@ -332,6 +390,7 @@ int main() {
     padGateTests();
     padBankTests();
     padRoutingTests();
+    padInsertTests();
     sliceTests();
     alien::SessionAudioClip clip;
     clip.sampleRate=24000; clip.frames=4; clip.channels=1; clip.left={1,0.5f,0.25f,0}; clip.buildWaveform();

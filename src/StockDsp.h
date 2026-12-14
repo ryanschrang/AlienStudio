@@ -2,6 +2,7 @@
 // DSP kernels for Alien Studio's stock effects. Header-only and free of JUCE so
 // the maths can be tested exactly. Nothing here allocates after prepare(); every
 // process() call is real-time safe (no locks, no I/O, no heap use).
+#include "StockSampleDsp.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -767,23 +768,6 @@ private:
     int inputPos{0}, overPos{0};
 };
 
-enum class SaturationCurve { soft, warm, hard };
-
-// The three curves, each with a small-signal gain of exactly 1 so Drive alone sets how hard
-// the signal is pushed. Soft: tanh. Warm: tanh with a bias (even harmonics, like a tube
-// stage), re-centred so silence stays silent. Hard: a clip at +/-1.
-inline double saturate(SaturationCurve curve, double x) noexcept {
-    switch (curve) {
-        case SaturationCurve::soft: return std::tanh(x);
-        case SaturationCurve::warm: {
-            // tanh(bias) and its slope there, written out so nothing is initialised on the audio thread.
-            constexpr double bias = 0.3, offset = 0.2913126124515909, slope = 0.9151369618266292;
-            return (std::tanh(x + bias) - offset) / slope;
-        }
-        default: return std::clamp(x, -1.0, 1.0);
-    }
-}
-
 // Drive -> curve (oversampled) -> DC blocker -> tone low-pass, mixed with the dry signal
 // delayed by the same latency so the mix never comb-filters. Changing the curve crossfades
 // between the old and new curve over 3 ms; drive, tone, mix and output glide.
@@ -942,8 +926,8 @@ public:
         for (int i = 0; i < samples; ++i) {
             const float l = finite(left[i]) ? left[i] : 0, r = finite(right[i]) ? right[i] : 0;
             if (remaining == 0) {
-                held[0] = std::clamp(std::round(static_cast<double>(l) * scale), -scale, scale - 1) / scale;
-                held[1] = std::clamp(std::round(static_cast<double>(r) * scale), -scale, scale - 1) / scale;
+                held[0] = quantizeBipolar(l, scale);
+                held[1] = quantizeBipolar(r, scale);
                 remaining = period;
             }
             --remaining;

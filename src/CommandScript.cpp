@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "DrumPadFxJson.h"
 #include "ControllerMappingJson.h"
 
 namespace alien::command {
@@ -367,7 +368,11 @@ juce::var arguments(const Command& command) {
         object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff); object->setProperty("choke", c->choke);
         object->setProperty("layerOf", c->layerOf); object->setProperty("velMin", c->velMin); object->setProperty("velMax", c->velMax); object->setProperty("gate", c->gate);
         object->setProperty("output", c->output);
-        { juce::Array<juce::var> sends; for (const double level : c->send) sends.add(level); object->setProperty("send", juce::var(sends)); } return result;
+        juce::Array<juce::var> sends;
+        for (const double level : c->send) sends.add(level);
+        object->setProperty("send", juce::var(sends));
+        if (c->inserts) object->setProperty("inserts", drumPadInsertsToVar(*c->inserts));
+        return result;
     }
     if (const auto* c = std::get_if<ClearDrumPad>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); return result; }
     if (const auto* c = std::get_if<SetDrumPadSlice>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("start", c->start); object->setProperty("end", c->end); return result; }
@@ -1079,6 +1084,10 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     if (!(level.isInt() || level.isInt64() || level.isDouble()) || !std::isfinite(static_cast<double>(level))) { error = commandName + " needs \"send\" to be a list of 8 numbers."; ok = false; }
                     else sound.send[static_cast<std::size_t>(k)] = static_cast<double>(level);
                 }
+            }
+            if (ok && object->hasProperty("inserts")) {
+                sound.inserts = drumPadInsertsFromVar(object->getProperty("inserts"));
+                if (!sound.inserts) { error = commandName + " needs three valid insert FX slots."; ok = false; }
             }
             if (ok) command = sound;
             break;
