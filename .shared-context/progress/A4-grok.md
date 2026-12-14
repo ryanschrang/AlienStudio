@@ -9,6 +9,6 @@ files: CMakeLists.txt, src/PluginScan.h, src/PluginHost.h, src/Main.cpp, src/Mai
 format-bump: none
 depends-on: none
 blocked-by: none
-next: wait for Windows CI on draft PR #797; Mac AU listening still needs a person
-updated: 2026-12-14T10:00:00-05:00
-notes: Draft PR #797 claims A4. AU via JUCE on Apple; CLAP/ARA deferred. Preflight/blocklist remain VST3-file-backed.
+next: ready for review — Windows Debug CI green; Mac AU listening still needs a person
+updated: 2026-12-14T10:48:00-05:00
+notes: PR #797 ready for review. AU via JUCE on Apple; CLAP/ARA deferred. Preflight/blocklist remain VST3-file-backed.
