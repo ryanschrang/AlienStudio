@@ -82,6 +82,14 @@ target_include_directories(AlienPluginCheck PRIVATE src)
 target_compile_definitions(AlienPluginCheck PRIVATE JUCE_APPLICATION_NAME_STRING="AlienPluginCheck" JUCE_APPLICATION_VERSION_STRING="0.1")
 target_link_libraries(AlienPluginCheck PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
+# AlienPluginWorker: out-of-process VST3 effect host (B7 / roadmap 8.2 part 2). The DAW starts one
+# worker per sandboxed plugin; audio and control frames use src/SandboxTransport.h.
+juce_add_console_app(AlienPluginWorker PRODUCT_NAME "AlienPluginWorker" COMPANY_NAME "Alien Studio")
+target_sources(AlienPluginWorker PRIVATE src/SandboxPluginWorkerMain.cpp)
+target_include_directories(AlienPluginWorker PRIVATE src)
+target_compile_definitions(AlienPluginWorker PRIVATE JUCE_APPLICATION_NAME_STRING="AlienPluginWorker" JUCE_APPLICATION_VERSION_STRING="0.1")
+target_link_libraries(AlienPluginWorker PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+
 # AlienDeviceTiming: times the shared playback callback on a real audio device, one capacity workload at
 # a time (T1-04 D31, docs/DEVICE_TIMING.md). Built with the app so it can be run on the machine being measured.
 juce_add_console_app(AlienDeviceTiming PRODUCT_NAME "AlienDeviceTiming" COMPANY_NAME "Alien Studio")
@@ -103,7 +111,17 @@ target_include_directories(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:
 target_compile_options(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,COMPILE_OPTIONS>)
 target_link_libraries(AlienHostToolsJuceShared INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(AlienPluginCheck PRIVATE AlienHostToolsJuceShared)
+target_link_libraries(AlienPluginWorker PRIVATE AlienHostToolsJuceShared)
 target_link_libraries(AlienDeviceTiming PRIVATE AlienHostToolsJuceShared Ableton::Link)
+
+# Keep the sandbox worker next to the app so SandboxedPlugin can find it by sibling path.
+add_custom_command(TARGET AlienStudio POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:AlienPluginWorker>"
+        "$<TARGET_FILE_DIR:AlienStudio>/$<TARGET_FILE_NAME:AlienPluginWorker>"
+    COMMENT "Copy AlienPluginWorker beside AlienStudio"
+    VERBATIM)
+add_dependencies(AlienStudio AlienPluginWorker)
 
 if(WIN32)
     enable_language(RC)
@@ -521,6 +539,8 @@ if(BUILD_TESTING)
     target_link_libraries(SandboxTransportTests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME SandboxTransportTests COMMAND SandboxTransportTests)
 
+    # Part 2 / B7: host client + AlienPluginWorker load a real VST3 over the transport (when the test plugin builds).
+
     # Discrete channel layouts and surround monitor prefs (C3 slice 1; Atmos deferred).
     add_executable(ChannelLayoutTests tests/ChannelLayoutTests.cpp)
     target_include_directories(ChannelLayoutTests PRIVATE src)
@@ -590,6 +610,14 @@ if(BUILD_TESTING)
         target_link_libraries(PluginEndToEndTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
         add_test(NAME PluginEndToEndTests COMMAND PluginEndToEndTests "$<TARGET_FILE:AlienPluginCheck>" "${ALIEN_TEST_VST3_FILE}")
         set_tests_properties(PluginEndToEndTests PROPERTIES TIMEOUT 900)
+
+        add_executable(SandboxPluginTests tests/SandboxPluginTests.cpp)
+        add_dependencies(SandboxPluginTests AlienTestPlugin_VST3 AlienPluginWorker)
+        target_include_directories(SandboxPluginTests PRIVATE src)
+        target_compile_definitions(SandboxPluginTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+        target_link_libraries(SandboxPluginTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+        add_test(NAME SandboxPluginTests COMMAND SandboxPluginTests "$<TARGET_FILE:AlienPluginWorker>" "${ALIEN_TEST_VST3_FILE}")
+        set_tests_properties(SandboxPluginTests PROPERTIES TIMEOUT 300)
     endif()
 endif()
 
@@ -951,7 +979,7 @@ if(ALIEN_WINDOWS_RELEASE_CI_GROUPS)
     if(NOT WIN32 OR NOT BUILD_TESTING)
         message(FATAL_ERROR "ALIEN_WINDOWS_RELEASE_CI_GROUPS requires Windows and BUILD_TESTING")
     endif()
-    add_custom_target(ReleaseAppChecks DEPENDS AlienStudio AlienDeviceTiming AlienPluginCheck TrackCapacityReport)
+    add_custom_target(ReleaseAppChecks DEPENDS AlienStudio AlienDeviceTiming AlienPluginCheck AlienPluginWorker TrackCapacityReport)
     add_custom_target(ReleaseTestGroupA)
     add_custom_target(ReleaseTestGroupB)
     # The largest suites are distributed using timings from the serial Release build.

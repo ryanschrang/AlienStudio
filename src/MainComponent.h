@@ -244,6 +244,9 @@ public:
         preflight = std::make_unique<alien::Preflight>(alien::scan::ScanDatabase::defaultFile().getSiblingFile("PluginPreflight.xml"),
             alien::isolatedPreflightChecker(juce::File::getSpecialLocation(juce::File::currentExecutableFile), 45000), alien::DiagnosticLog(hostLogFile()));
         pluginPanel.setPreflightEnabled(preflight->enabled());
+        pluginHost.sandboxWorker = alien::defaultSandboxWorkerExecutable();
+        pluginHost.sandboxEnabled = false;
+        pluginPanel.setSandboxEnabled(false);
         // A plugin that crashed while hosted earlier is refused before the safety check is even asked.
         pluginHost.preflight = [this](const juce::PluginDescription& description) {
             if (const auto refused = blocklist.refusal(description); refused.isNotEmpty()) return refused;
@@ -4041,6 +4044,19 @@ private:
                                                                : "Plugins will be loaded without a safety check. A plugin that crashes while loading will end the session.");
                 }
                 break;
+            case C::toggleSandbox: {
+                pluginHost.sandboxEnabled = pluginPanel.sandboxIsEnabled();
+                pluginHost.sandboxWorker = alien::defaultSandboxWorkerExecutable();
+                const bool haveWorker = pluginHost.sandboxWorker.existsAsFile();
+                if (pluginHost.sandboxEnabled && !haveWorker) {
+                    pluginPanel.setStatus("Out-of-process hosting needs AlienPluginWorker beside the app (it was not found).");
+                } else {
+                    pluginPanel.setStatus(pluginHost.sandboxEnabled
+                        ? "Third-party VST3 effects will load in a separate process. Instruments and stock devices stay in-process."
+                        : "Plugins load in-process again (faults are contained on the calling thread only).");
+                }
+                break;
+            }
             case C::openScanLog: openDiagnosticFile(lastScanFile(), "No scan has been run yet."); break;
             case C::openProblemLog: openDiagnosticFile(hostLogFile(), "No plugin problems have been logged."); break;
         }

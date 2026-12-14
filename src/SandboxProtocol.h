@@ -1,0 +1,189 @@
+#pragma once
+// Control messages for out-of-process plugin hosting (roadmap 8.2 part 2 / B7).
+//
+// Audio stays on the audio rings (SandboxTransport.h). These frames ride the event rings:
+// the host loads and prepares a VST3 in the worker; the worker answers Ok or Error.
+// MIDI, parameter automation, editors and crash-restore are later parts.
+#include "SandboxTransport.h"
+#include <algorithm>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace alien::sandbox::proto {
+
+enum class Msg : std::uint32_t {
+    load = 1,       // host -> worker: VST3 description XML + optional state
+    prepare = 2,    // host -> worker: sample rate + block size
+    ok = 100,       // worker -> host (optional PrepareInfo after prepare)
+    error = 101,    // worker -> host: utf-8 reason
+};
+
+#pragma pack(push, 1)
+struct Envelope {
+    std::uint32_t type{0};
+    std::uint32_t bytes{0};   // payload size that follows
+};
+#pragma pack(pop)
+static_assert(sizeof(Envelope) == 8, "event envelope is two uint32 fields");
+
+inline bool encode(Msg type, const void* payload, std::uint32_t payloadBytes, std::vector<std::uint8_t>& out) {
+    out.resize(sizeof(Envelope) + payloadBytes);
+    Envelope env{static_cast<std::uint32_t>(type), payloadBytes};
+    std::memcpy(out.data(), &env, sizeof env);
+    if (payloadBytes > 0 && payload != nullptr)
+        std::memcpy(out.data() + sizeof env, payload, payloadBytes);
+    return true;
+}
+
+inline bool decode(const void* frame, std::uint32_t frameBytes, Msg& type, const std::uint8_t*& payload, std::uint32_t& payloadBytes) noexcept {
+    if (frame == nullptr || frameBytes < sizeof(Envelope)) return false;
+    Envelope env{};
+    std::memcpy(&env, frame, sizeof env);
+    if (sizeof(Envelope) + static_cast<std::size_t>(env.bytes) != frameBytes) return false;
+    type = static_cast<Msg>(env.type);
+    payloadBytes = env.bytes;
+    payload = env.bytes == 0 ? nullptr : static_cast<const std::uint8_t*>(frame) + sizeof env;
+    return true;
+}
+
+// Load payload: uint32 xmlBytes, xml utf-8, uint32 stateBytes, state utf-8 (base64), uint8 instrument (0/1).
+inline std::vector<std::uint8_t> makeLoadPayload(const std::string& descriptionXml, const std::string& stateBase64, bool instrument) {
+    std::vector<std::uint8_t> payload;
+    const auto appendU32 = [&](std::uint32_t v) {
+        const auto at = payload.size();
+        payload.resize(at + 4);
+        std::memcpy(payload.data() + at, &v, 4);
+    };
+    appendU32(static_cast<std::uint32_t>(descriptionXml.size()));
+    const auto xmlAt = payload.size();
+    payload.resize(xmlAt + descriptionXml.size());
+    if (!descriptionXml.empty())
+        std::memcpy(payload.data() + xmlAt, descriptionXml.data(), descriptionXml.size());
+    appendU32(static_cast<std::uint32_t>(stateBase64.size()));
+    const auto stateAt = payload.size();
+    payload.resize(stateAt + stateBase64.size());
+    if (!stateBase64.empty())
+        std::memcpy(payload.data() + stateAt, stateBase64.data(), stateBase64.size());
+    payload.push_back(instrument ? 1 : 0);
+    return payload;
+}
+
+inline bool parseLoadPayload(const std::uint8_t* data, std::uint32_t bytes,
+                             std::string& descriptionXml, std::string& stateBase64, bool& instrument) {
+    if (data == nullptr || bytes < 9) return false;
+    std::uint32_t xmlLen = 0, stateLen = 0;
+    std::memcpy(&xmlLen, data, 4);
+    if (static_cast<std::size_t>(8 + xmlLen) > bytes) return false;
+    descriptionXml.assign(reinterpret_cast<const char*>(data + 4), xmlLen);
+    std::memcpy(&stateLen, data + 4 + xmlLen, 4);
+    if (static_cast<std::size_t>(9 + xmlLen + stateLen) > bytes) return false;
+    stateBase64.assign(reinterpret_cast<const char*>(data + 8 + xmlLen), stateLen);
+    instrument = data[8 + xmlLen + stateLen] != 0;
+    return true;
+}
+
+#pragma pack(push, 1)
+struct PreparePayload {
+    double sampleRate{44100.0};
+    std::int32_t blockSize{512};
+};
+struct PrepareInfo {
+    std::int32_t latencySamples{0};
+    float tailSeconds{0.0f};
+};
+#pragma pack(pop)
+
+// Live supervisors: beat them while a load/prepare wait blocks the message thread so sibling
+// workers do not think the host died (their orphan timeout is short).
+namespace detail {
+struct KeepAlive {
+    std::mutex mutex;
+    std::vector<Sandbox*> live;
+};
+inline KeepAlive& keepAlive() {
+    static KeepAlive state;
+    return state;
+}
+} // namespace detail
+
+inline void registerSandbox(Sandbox* sandbox) {
+    if (sandbox == nullptr) return;
+    auto& state = detail::keepAlive();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (std::find(state.live.begin(), state.live.end(), sandbox) == state.live.end())
+        state.live.push_back(sandbox);
+}
+
+inline void unregisterSandbox(Sandbox* sandbox) {
+    auto& state = detail::keepAlive();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.live.erase(std::remove(state.live.begin(), state.live.end(), sandbox), state.live.end());
+}
+
+inline void beatAllSandboxes() {
+    auto& state = detail::keepAlive();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    for (auto* sandbox : state.live)
+        if (sandbox != nullptr && sandbox->hostPort() != nullptr)
+            sandbox->hostPort()->beat();
+}
+
+inline bool push(Sandbox& sandbox, Msg type, const void* payload, std::uint32_t payloadBytes) {
+    std::vector<std::uint8_t> frame;
+    encode(type, payload, payloadBytes, frame);
+    return sandbox.tryPushHostEvent(frame.data(), static_cast<std::uint32_t>(frame.size()));
+}
+
+inline bool pushLoad(Sandbox& sandbox, const std::string& descriptionXml, const std::string& stateBase64, bool instrument) {
+    const auto payload = makeLoadPayload(descriptionXml, stateBase64, instrument);
+    return push(sandbox, Msg::load, payload.data(), static_cast<std::uint32_t>(payload.size()));
+}
+
+inline bool pushPrepare(Sandbox& sandbox, double sampleRate, int blockSize) {
+    PreparePayload p{sampleRate, blockSize};
+    return push(sandbox, Msg::prepare, &p, static_cast<std::uint32_t>(sizeof p));
+}
+
+struct Reply {
+    bool ok{false};
+    std::string error;
+    PrepareInfo info{};
+};
+
+// Spins on the worker event ring until Ok/Error or the deadline. Message thread only.
+// Beats every registered sandbox so a long load cannot orphan siblings.
+inline Reply waitReply(Sandbox& sandbox, std::int64_t waitMicros) {
+    Reply reply;
+    std::vector<std::uint8_t> frame(sandbox.sharedChannel() ? sandbox.sharedChannel()->header().eventCapacity : 16 * 1024);
+    const std::int64_t deadline = nowMicros() + waitMicros;
+    while (nowMicros() < deadline) {
+        beatAllSandboxes();
+        sandbox.poll(Sandbox::nowMillis(), false);
+        std::uint32_t size = 0;
+        if (!sandbox.tryPopWorkerEvent(frame.data(), static_cast<std::uint32_t>(frame.size()), size) || size == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+        Msg type{};
+        const std::uint8_t* payload = nullptr;
+        std::uint32_t payloadBytes = 0;
+        if (!decode(frame.data(), size, type, payload, payloadBytes)) continue;
+        if (type == Msg::ok) {
+            reply.ok = true;
+            if (payloadBytes >= sizeof(PrepareInfo) && payload != nullptr)
+                std::memcpy(&reply.info, payload, sizeof(PrepareInfo));
+            return reply;
+        }
+        if (type == Msg::error) {
+            reply.error.assign(reinterpret_cast<const char*>(payload), payloadBytes);
+            if (reply.error.empty()) reply.error = "worker reported an error";
+            return reply;
+        }
+    }
+    reply.error = "timed out waiting for the plugin worker";
+    return reply;
+}
+
+} // namespace alien::sandbox::proto
