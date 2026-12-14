@@ -70,6 +70,7 @@ public:
         syncSource.addItem("Sync: Internal", 1);
         syncSource.addItem("Sync: MIDI Clock", 2);
         syncSource.addItem("Sync: Ableton Link", 3);
+        syncSource.addItem("Sync: MTC / SMPTE", 4);
         syncSource.setSelectedId(1, juce::dontSendNotification);
         syncSource.setTooltip("Choose the external transport clock source");
         syncSource.onChange = [this] { if (onSyncSourceChanged) onSyncSourceChanged(syncSource.getSelectedId() - 1); };
@@ -203,7 +204,7 @@ public:
     std::function<void()> onPlayToggled, onTempoCommitted, onNew, onOpen, onSave, onSavePortable, onUndo, onRedo;
     std::function<void(bool)> onSongModeToggled;   // the "Song mode" switch was clicked (true: on)
     std::function<void(int)> onTempoChanged;
-    std::function<void(int)> onSyncSourceChanged; // 0 internal, 1 MIDI Clock, 2 Ableton Link
+    std::function<void(int)> onSyncSourceChanged; // 0 internal, 1 MIDI Clock, 2 Ableton Link, 3 MIDI Time Code
 
     void setActiveView(int index) {
         const bool inSwitch = std::find(viewTabs.begin(), viewTabs.end(), index) != viewTabs.end();

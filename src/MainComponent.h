@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "AudioImportFormats.h"
 #include "ToneEngine.h"
+#include "MtcSync.h"
 #include "TypingPianoRouter.h"
 #include "PianoRollEditor.h"
 #include "PianoRollAudition.h"
@@ -862,14 +863,27 @@ private:
         topBar.onViewSelected = [this](int index) { showView(index); };
         topBar.onPlayToggled = [this] { togglePlay(); };
         topBar.onSyncSourceChanged = [this](int source) {
-            source = juce::jlimit(0, 2, source);
+            using alien::SyncSource;
+            const auto selected = static_cast<SyncSource>(juce::jlimit(0, static_cast<int>(SyncSource::mtc), source));
+            const auto previous = engine.syncSource.load();
             engine.externalSync.advanceGeneration();
-            engine.syncSource.store(static_cast<alien::SyncSource>(source), std::memory_order_release);
+            engine.syncSource.store(selected, std::memory_order_release);
             midiClockSync.reset();
-            engine.linkSession->enable(source == 2);
-            engine.linkSession->enableStartStopSync(source == 2);
-            if (source == 2) statusBar.setProjectStatus("Ableton Link sync enabled. Waiting for a Link peer.", {});
-            else if (source == 1) statusBar.setProjectStatus("MIDI Clock sync enabled. Waiting for MIDI clock input.", {});
+            mtcSync.reset();
+            engine.timecodePosition.store(-1);
+            mtcSelectedAt = juce::Time::getMillisecondCounterHiRes();
+            engine.linkSession->enable(selected == SyncSource::abletonLink);
+            engine.linkSession->enableStartStopSync(selected == SyncSource::abletonLink);
+            if (previous == SyncSource::mtc || selected == SyncSource::mtc)
+                engine.playing.store(false);
+            if (selected == SyncSource::mtc) {
+                engine.bpm.store(controller.document().bpm);
+                setSongMode(true);
+                statusBar.setProjectStatus("MTC / SMPTE sync enabled. Waiting for MIDI Time Code.", {});
+            } else if (selected == SyncSource::abletonLink)
+                statusBar.setProjectStatus("Ableton Link sync enabled. Waiting for a Link peer.", {});
+            else if (selected == SyncSource::midiClock)
+                statusBar.setProjectStatus("MIDI Clock sync enabled. Waiting for MIDI clock input.", {});
             else statusBar.setProjectStatus("External sync is off.", {});
         };
         controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
@@ -964,6 +978,10 @@ private:
         if (engine.arrangementPreparing.load()) return;
         // During a count-in the transport has not started, so Play/Stop cancels the take instead.
         if (engine.recording.phase.load() == alien::RecordControls::countIn) { controller.stopRecording(); return; }
+        if (engine.syncSource.load() == alien::SyncSource::mtc) {
+            statusBar.setProjectStatus("The external MIDI Time Code source controls Song playback.", {});
+            return;
+        }
         releaseNotes();
         const bool starting = !engine.playing.load();
         // Playing the song with nothing on it is silent; say why instead of leaving the transport running for no reason.
@@ -975,6 +993,7 @@ private:
 
     // "Song mode": Play plays the whole song from any view. Off, each view plays its own pattern or clips.
     void setSongMode(bool on) {
+        on = on || engine.syncSource.load() == alien::SyncSource::mtc;
         songPlayback = on;
         topBar.setSongMode(on);
         const int mode = modeForTab(tabs.getCurrentTabIndex());
@@ -1038,6 +1057,7 @@ private:
             return names;
         };
         canvas.onSeek = [this](std::int64_t tick) {
+            if (engine.syncSource.load() == alien::SyncSource::mtc) return;
             if (engine.playing.load() && engine.patternMode.load() == 2) devicesView.samples().transportSeek();
             engine.timelineSeek.store(tick);
         };
@@ -1882,16 +1902,19 @@ private:
     }
 
     void timerCallback() override {
-        if (engine.syncSource.load(std::memory_order_acquire) == alien::SyncSource::midiClock) {
-            alien::MidiInputPipe::SystemEvent event{};
-            const auto generation = engine.externalSync.generation();
-            for (int i = 0; i < 128 && engine.midi.popSystem(event); ++i)
-                if (event.size == 1) midiClockSync.process(event.bytes[0], event.timestampMs, generation,
-                    [this](const alien::SyncCommand& command) { engine.externalSync.publish(command); });
-        } else {
-            alien::MidiInputPipe::SystemEvent discarded{};
-            for (int i = 0; i < 128 && engine.midi.popSystem(discarded); ++i) {}
+        const auto syncSource = engine.syncSource.load(std::memory_order_acquire);
+        const auto generation = engine.externalSync.generation();
+        const auto publishSync = [this](const alien::SyncCommand& command) { engine.externalSync.publish(command); };
+        alien::MidiInputPipe::SystemEvent event{};
+        for (int i = 0; i < 128 && engine.midi.popSystem(event); ++i) {
+            if (syncSource == alien::SyncSource::midiClock && event.size == 1)
+                midiClockSync.process(event.bytes[0], event.timestampMs, generation, publishSync);
+            else if (syncSource == alien::SyncSource::mtc && event.timestampMs >= mtcSelectedAt)
+                mtcSync.process(std::span(event.bytes).first(event.size), event.timestampMs, event.token,
+                                generation, publishSync);
         }
+        if (syncSource == alien::SyncSource::mtc)
+            mtcSync.poll(juce::Time::getMillisecondCounterHiRes(), generation, publishSync);
         if (!projectBusy) { controller.runFollowActions(); controller.runClipFollowActions(); controller.runRepeatingClips(); }   // T2-05: scene and clip follow actions
         // T2-05: Record to Song notes what each track plays; a stop after playing ends the recording.
         if (controller.performanceRecording()) {
@@ -1998,7 +2021,9 @@ private:
         engine.setParametersWriting(automationWriter.pluginsWriting());
         sessionView.tick();
         tickPluginMidiLearn();
-        timelineView.setPlayhead(engine.patternMode.load() == 2 && isPlaying ? engine.timelinePosition.load() : -1);
+        const auto stoppedTimecode = syncSource == alien::SyncSource::mtc ? engine.timecodePosition.load() : -1;
+        timelineView.setPlayhead(engine.patternMode.load() == alien::songMode
+            ? (isPlaying ? engine.timelinePosition.load() : stoppedTimecode) : -1);
         if (timelineView.isShowing()) timelineView.timelineCanvas().updateInputMeters();
         audioTools.setDestination(d.selectedTrack, d.selectedScene);
         if (activeCapture) {
@@ -2548,7 +2573,8 @@ private:
         refreshPlugins();
         timelineView.refresh();
         // Where the song will start playing is the view's play position; tell the engine unless it is playing (a jump is not wanted here).
-        if (!engine.playing.load()) engine.timelineSeek.store(timelineView.timelineCanvas().cursorTick());
+        if (!engine.playing.load() && engine.syncSource.load() != alien::SyncSource::mtc)
+            engine.timelineSeek.store(timelineView.timelineCanvas().cursorTick());
     }
     // `from` and `to` are timeline ticks; to == -1 renders through the end of the song. While a render runs, asking again cancels it.
     void chooseWavExport(std::int64_t from = 0, std::int64_t to = -1) {
@@ -4072,6 +4098,8 @@ private:
     juce::TooltipWindow tooltipWindow{this, 650};
     ToneEngine engine;
     alien::MidiClockSync midiClockSync;
+    alien::MtcSync mtcSync;
+    double mtcSelectedAt{};
     alien::capture::CaptureHistory captureHistory;   // notes played live, for Edit > Capture MIDI (MIDI-04)
     juce::AudioDeviceManager audio;
     juce::MidiKeyboardState keyboardState;

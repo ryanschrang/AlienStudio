@@ -1494,11 +1494,54 @@ static void externalSyncTransportTests() {
         "MIDI clock output sends Stop through the timestamped worker queue");
 }
 
+static void mtcSongTransportTests() {
+    using namespace alien;
+    auto rig = std::make_unique<OfflineEngine>();
+    auto& engine = rig->engine;
+    auto song = std::make_shared<ArrangementPlayback>();
+    require(song->timeline.setTempoChange(1920, 60) && song->timeline.setLoop(1920, 2884)
+        && song->timeline.setLoopEnabled(true), "MTC Song fixture with tempo change and loop");
+    require(engine.arrangementMailbox.publish(std::shared_ptr<const ArrangementPlayback>(song)), "publish MTC Song fixture");
+    engine.bpm.store(120);
+    engine.patternMode.store(2);
+    engine.syncSource.store(SyncSource::mtc);
+    rig->render(1);
+    const auto generation = engine.externalSync.advanceGeneration();
+    const auto report = [&](SyncAction action, double seconds, std::uint32_t flags, double age = 0.0) {
+        require(engine.externalSync.publish({generation, SyncSource::mtc, action, seconds, 0, flags,
+                    juce::Time::getMillisecondCounterHiRes() - age}), "publish timecode from MIDI service");
+    };
+    report(SyncAction::setTimecode, 2.0, 0);
+    const auto before = allocationCount;
+    rig->render(256);
+    require(!engine.playing.load() && engine.timecodePosition.load() == 2880 && allocationCount == before,
+        "Full Frame maps two seconds through the tempo change without playing or allocating");
+
+    report(SyncAction::setTimecode, 2.0, timecodeRolling, 300);
+    rig->render(256);
+    require(!engine.playing.load(), "stale rolling timecode cannot start playback");
+
+    report(SyncAction::setTimecode, 2.0, timecodeRolling);
+    rig->render(1024);
+    const auto chased = engine.timelinePosition.load();
+    require(engine.playing.load() && chased >= 2900 && chased < 2950 && allocationCount == before,
+        "Song chases forward timecode at the mapped 60 BPM and crosses an enabled local loop without wrapping");
+    report(SyncAction::setTimecode, 2.0, timecodeRolling);
+    rig->render(256);
+    require(engine.timelinePosition.load() > chased, "small timecode errors do not restart Song playback");
+
+    report(SyncAction::stop, 0, 0);
+    rig->render(256);
+    require(!engine.playing.load() && engine.timecodePosition.load() > chased,
+        "loss of timecode preserves the last running position when stopping");
+}
+
 int main() {
     midiFxEngineTests();
     midiFxLaneEngineTests();
     midiFxLiveInputTests();
     externalSyncTransportTests();
+    mtcSongTransportTests();
     mpeLiveTests();
     mpeClipPlaybackTests();
     lateNoteSlotTests();

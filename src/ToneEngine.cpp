@@ -2,6 +2,7 @@
 // longer compiles them (short accessors stay inline in the header). Built into the app, AlienDeviceTiming and
 // AlienCore; see ALIEN_TONE_ENGINE_TESTS in CMakeLists.txt.
 #include "ToneEngine.h"
+#include "MtcSync.h"
 #include "LiveRepitch.h"
 
 bool ToneEngine::prepareTracks(int tracks) noexcept {
@@ -149,7 +150,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     const auto midiBlockStart = juce::Time::getMillisecondCounterHiRes();
     for (auto& output : midiOutputs) output.beginBlock(sampleRate, midiBlockStart);
-    consumeExternalSync();
+    consumeExternalSync(midiBlockStart);
     followLinkSession();
     captureBlockStart = captureClock;   // live notes that arrive in this block are stamped with its start
     if (sampleRate > 0.0 && samples > 0) captureClock += samples / sampleRate;
@@ -1685,7 +1686,8 @@ void ToneEngine::seekTimeline(double tick, bool hard) noexcept {
         for (auto& output : midiOutputs) output.reset();
     }
     setTimelineTick(std::max(0.0, tick));
-    loopArmed = timelineTick < static_cast<double>(song->timeline.loopEnd);
+    loopArmed = syncSource.load(std::memory_order_relaxed) != alien::SyncSource::mtc
+        && timelineTick < static_cast<double>(song->timeline.loopEnd);
     for (std::size_t t = 0; t < boundSlots; ++t) { clearTrack(t, hard); trackLanes[t].boundary = -1.0; }   // look again at the new place
     for (auto& lane : rackLaneState) lane = {};
     rackLaneReset.fill(true);
@@ -1693,7 +1695,8 @@ void ToneEngine::seekTimeline(double tick, bool hard) noexcept {
 }
 
 void ToneEngine::resyncTimeline() noexcept {
-    loopArmed = timelineTick < static_cast<double>(song->timeline.loopEnd);
+    loopArmed = syncSource.load(std::memory_order_relaxed) != alien::SyncSource::mtc
+        && timelineTick < static_cast<double>(song->timeline.loopEnd);
     for (auto& lane : trackLanes) lane.boundary = -1.0;
     for (auto& lane : rackLaneState) lane.boundary = -1.0;
 }
@@ -1882,14 +1885,46 @@ void ToneEngine::beginRecording() noexcept {
     }
 }
 
-void ToneEngine::consumeExternalSync() noexcept {
+void ToneEngine::consumeExternalSync(double nowMs) noexcept {
     alien::SyncCommand command{};
     for (std::size_t i = 0; i < 256 && externalSync.consume(command); ++i) {
+        if (command.source == alien::SyncSource::mtc) {
+            if (syncSource.load(std::memory_order_relaxed) != alien::SyncSource::mtc
+                || patternMode.load(std::memory_order_relaxed) != 2) continue;
+            loopArmed = false;
+            if (command.action == alien::SyncAction::stop) {
+                if (playing.load(std::memory_order_relaxed)) {
+                    const auto tick = static_cast<std::int64_t>(std::llround(timelineTick));
+                    timelineSeek.store(tick, std::memory_order_relaxed);
+                    timecodePosition.store(tick, std::memory_order_relaxed);
+                }
+                playing.store(false, std::memory_order_relaxed);
+                continue;
+            }
+            if (command.action != alien::SyncAction::setTimecode) continue;
+            const bool rolling = (command.flags & alien::timecodeRolling) != 0;
+            const double ageMs = std::max(0.0, nowMs - command.timestamp);
+            if (rolling && (ageMs >= alien::MtcSync::timeoutMs || arrangementPreparing.load(std::memory_order_relaxed))) continue;
+            const double seconds = command.position + (rolling ? ageMs / 1000.0 : 0.0);
+            const auto tempo = songTempo();
+            const double length = static_cast<double>(song->timeline.length());
+            const double target = std::clamp(tempo.tickAfter(0.0, seconds), 0.0, length);
+            const auto tick = static_cast<std::int64_t>(std::llround(target));
+            const bool run = rolling && target < length;
+            // Hard seeks release notes. Let the Song clock run between timecode packets and correct only real drift.
+            if (!run || !playing.load(std::memory_order_relaxed)
+                || std::abs(tempo.secondsBetween(timelineTick, target)) > 0.075)
+                timelineSeek.store(tick, std::memory_order_relaxed);
+            timecodePosition.store(tick, std::memory_order_relaxed);
+            playing.store(run, std::memory_order_relaxed);
+            continue;
+        }
         switch (command.action) {
         case alien::SyncAction::start: midiClockContinuePending = false; playing.store(true, std::memory_order_relaxed); break;
         case alien::SyncAction::stop: playing.store(false, std::memory_order_relaxed); break;
         case alien::SyncAction::continuePlayback: midiClockContinuePending = true; playing.store(true, std::memory_order_relaxed); break;
         case alien::SyncAction::setTempo: bpm.store(std::clamp(command.tempo, 30.0, 300.0), std::memory_order_relaxed); break;
+        case alien::SyncAction::setTimecode: break;
         case alien::SyncAction::setPosition:
         case alien::SyncAction::setBeatPhase:
             if (patternMode.load(std::memory_order_relaxed) == 2) timelineSeek.store(static_cast<std::int64_t>(std::llround(command.position * alien::timeline::ticksPerBeat)), std::memory_order_relaxed);

@@ -1,4 +1,5 @@
 #include "ExternalSyncEngine.h"
+#include "MtcSync.h"
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -9,7 +10,80 @@ static void require(bool ok, const char* message) {
     if (!ok) { std::cerr << message << '\n'; std::exit(1); }
 }
 
+static void mtcTests() {
+    using namespace alien;
+    MtcSync mtc;
+    SyncCommand last{};
+    int events = 0;
+    const auto emit = [&](const SyncCommand& command) { last = command; ++events; };
+    constexpr std::uint64_t source = 6, alternate = 7, generation = 42;
+    const auto quarter = [&](int part, int value, double timestamp, std::uint64_t token) {
+        const std::array bytes{std::uint8_t{0xf1}, static_cast<std::uint8_t>((part << 4) | value)};
+        mtc.process(bytes, timestamp, token, generation, emit);
+    };
+    const auto cycle = [&](int hourAndRate, int minute, int second, int frame, bool reverse,
+                           double start, std::uint64_t token) {
+        const std::array fields{frame, second, minute, hourAndRate};
+        for (int i = 0; i < 8; ++i) {
+            const int part = reverse ? 7 - i : i;
+            quarter(part, (fields[static_cast<std::size_t>(part / 2)] >> (4 * (part % 2))) & 15,
+                    start + i * 10.0, token);
+        }
+    };
+    const auto locate = [&](std::uint8_t hourAndRate, std::uint8_t minute, std::uint8_t second,
+                            std::uint8_t frame, double timestamp, std::uint64_t token) {
+        const std::array<std::uint8_t, 10> bytes{0xf0, 0x7f, 0x7f, 1, 1, hourAndRate, minute, second, frame, 0xf7};
+        mtc.process(bytes, timestamp, token, generation, emit);
+    };
+    const auto near = [&](double seconds) { return std::abs(last.position - seconds) < 1.0e-8; };
+
+    quarter(0, 10, 10, source);
+    quarter(1, 0, 20, alternate);
+    quarter(2, 2, 30, source);
+    for (int part = 3; part < 8; ++part) quarter(part, 0, 30 + part, alternate);
+    require(events == 0, "MTC never assembles a partial frame from another input");
+
+    cycle(0, 0, 2, 10, false, 100, source);
+    require(events == 1 && last.generation == generation && last.source == SyncSource::mtc
+        && last.action == SyncAction::setTimecode && last.flags == timecodeRolling
+        && last.timestamp == 170 && near(2.5), "24 fps forward quarter frames compensate by two frames");
+
+    locate(32, 0, 4, 0, 180, alternate);
+    mtc.poll(419, generation, emit);
+    require(events == 1, "a competing source cannot locate during active chase or extend its timeout");
+    mtc.poll(420, generation, emit);
+    mtc.poll(430, generation, emit);
+    require(events == 2 && last.action == SyncAction::stop, "MTC loss sends precisely one stop");
+
+    locate(32, 0, 4, 5, 440, alternate);
+    require(events == 3 && last.action == SyncAction::setTimecode && last.flags == 0
+        && near(4.2), "25 fps Full Frame takes over the released input and locates stopped");
+    mtc.poll(690, generation, emit);
+    require(events == 3, "stopped timecode does not send another stop on timeout");
+
+    locate(64, 1, 0, 1, 700, source);
+    require(events == 3, "29.97 drop rejects nonexistent minute-boundary labels");
+    locate(64, 1, 0, 2, 701, source);
+    require(events == 4 && near(60.06), "29.97 drop maps the first valid label to elapsed seconds");
+    locate(64, 10, 0, 0, 702, source);
+    require(events == 5 && near(600.0 - 0.0006), "29.97 drop keeps labels on the tenth minute");
+    locate(24, 0, 0, 0, 703, source);
+    locate(128, 0, 0, 0, 704, source);
+    locate(0, 0, 0, 24, 705, source);
+    require(events == 5, "invalid high bits, hours and frames cannot move the transport");
+
+    cycle(96, 0, 2, 10, true, 720, source);
+    require(events == 6 && last.flags == 0 && near(2.0 + 8.0 / 30.0),
+        "reverse 30 fps compensates backwards and locates without playback");
+    cycle(96 + 23, 59, 59, 29, false, 800, source);
+    require(events == 7 && last.flags == timecodeRolling && near(1.0 / 30.0), "MTC wraps across midnight");
+    mtc.reset();
+    mtc.poll(2000, generation, emit);
+    require(events == 7, "switching sync sources clears MTC state");
+}
+
 int main() {
+    mtcTests();
     using namespace alien;
     ExternalSyncMailbox<4> mailbox;
     const auto generation = mailbox.advanceGeneration();
