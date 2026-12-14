@@ -184,7 +184,12 @@ public:
             const bool indexAgain = pendingShowAllIndex;
             resumeFolderScan = {};
             if (libraryView) {
-                showLibraryResults();
+                // Keep a single pinned place selected across Discover; showLibraryResults()
+                // always resets placeScope to All places.
+                if (placeScope >= 0 && placeScope < catalog.placeCount())
+                    showPlaceResults(placeScope);
+                else
+                    showLibraryResults();
                 if (indexAgain) indexPlaceAsync(-1, true);
             } else if (folderToRescan.isDirectory() && files.empty()) {
                 // scan() clears pendingShowAllIndex; restore so the watch timer can finish
@@ -230,6 +235,16 @@ public:
         files.clear();
         for (const auto& path : catalog.paths()) files.emplace_back(path);
         refreshLibraryCombos(); rebuild(); setStatus(libraryStatus());
+        if (watchLibrary && isShowing()) startTimer(3000);
+    }
+    void showPlaceResults(int scope) {
+        if (scope < 0 || scope >= catalog.placeCount()) { showLibraryResults(); return; }
+        stop(); cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
+        libraryView = true; placeScope = scope; clearSimilarList();
+        files.clear();
+        for (const auto& path : catalog.pathsInPlace(placeScope)) files.emplace_back(path);
+        refreshLibraryCombos(); rebuild();
+        setStatus(catalog.placeAt(placeScope).name + " — " + juce::String(static_cast<int>(files.size())) + " files in this place.");
         if (watchLibrary && isShowing()) startTimer(3000);
     }
     void setImportEnabled(bool enabled, bool songEnabled) { canImport = enabled; canImportSong = songEnabled; updateButtons(); }
@@ -655,13 +670,8 @@ private:
         }
         if (id == thisFolderItem) { if (folderRoot.isDirectory()) scan(folderRoot); return; }
         if (id == allPlacesItem) { showLibraryResults(); return; }
-        if (id >= placeItemBase && id < placeItemBase + catalog.placeCount()) {
-            libraryView = true; placeScope = id - placeItemBase; clearSimilarList();
-            files.clear();
-            for (const auto& path : catalog.pathsInPlace(placeScope)) files.emplace_back(path);
-            refreshLibraryCombos(); rebuild();
-            setStatus(catalog.placeAt(placeScope).name + " — " + juce::String(static_cast<int>(files.size())) + " files in this place.");
-        }
+        if (id >= placeItemBase && id < placeItemBase + catalog.placeCount())
+            showPlaceResults(id - placeItemBase);
     }
     void collectionChanged() {
         if (libraryEvents) return;

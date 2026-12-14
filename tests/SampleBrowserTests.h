@@ -498,6 +498,20 @@ static void sampleBrowserChecks() {
         require(browser.resultCount() == 1 && browser.selectedFile() == kick, "the bpm filter uses the saved tempo");
         bpm->setText({}, false); bpm->onTextChange();
         require(browser.resultCount() == 2, "clearing the bpm filter restores both places");
+        places->setSelectedId(10, juce::sendNotificationSync); // first pinned place (drums)
+        require(browser.resultCount() == 1 && browser.selectedFile() == kick, "single place filter shows the drum place");
+        juce::Button* discover = nullptr; juce::Button* local = nullptr;
+        for (auto* child : browser.getChildren()) {
+            if (child->getName() == "Sample browser discover mode") discover = dynamic_cast<juce::Button*>(child);
+            if (child->getName() == "Sample browser local mode") local = dynamic_cast<juce::Button*>(child);
+        }
+        require(discover && local, "Discover/Local toggles exist in library browser");
+        discover->triggerClick();
+        require(browser.isDiscoverMode(), "Discover opens from a single place");
+        local->triggerClick();
+        require(!browser.isDiscoverMode() && places->getSelectedId() == 10 && browser.resultCount() == 1
+                    && browser.selectedFile() == kick,
+                "returning from Discover keeps the selected place");
     }
     {
         // C9 / BROWSE-01: Discover tab offline catalog (no Splice credentials).
