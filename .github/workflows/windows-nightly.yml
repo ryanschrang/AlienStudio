@@ -1,0 +1,110 @@
+name: Windows nightly installer
+# Builds the Release app from main, wraps it in a Setup.exe with Inno Setup and publishes it to the rolling
+# "nightly" pre-release. Each push to main replaces the previous nightly, so the link
+# https://github.com/<owner>/<repo>/releases/tag/nightly is always the newest main.
+#
+# It does not run the test suite: "Windows C++ CI" already gates every pull request before it merges.
+# A pull request that changes the installer or this workflow builds the Setup (no publish) to prove it works.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'roadmap-status.html'
+      - '.shared-context/**'
+  pull_request:
+    paths:
+      - 'packaging/**'
+      - 'tools/build_installer.ps1'
+      - '.github/workflows/windows-nightly.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+# A newer push replaces a build still running: only the newest main matters for a nightly.
+concurrency:
+  group: windows-nightly-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  installer:
+    name: Build installer
+    runs-on: windows-2022
+    timeout-minutes: 300
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: JUCE source
+        id: juce
+        uses: ./.github/actions/juce-source
+      # 0.1.0 comes from project() in CMakeLists.txt; the run number makes every nightly a higher version,
+      # which is what lets a newer Setup upgrade an older install.
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $base = (Select-String -Path CMakeLists.txt -Pattern '^project\(AlienStudio VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
+          "version=$base.${{ github.run_number }}" >> $env:GITHUB_OUTPUT
+      - name: Configure
+        timeout-minutes: 20
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}"
+      # One target, one compile at a time: concurrent optimized compiles on a 16 GB runner have run out of heap.
+      - name: Build AlienStudio (Release)
+        timeout-minutes: 150
+        run: cmake --build build --config Release --target AlienStudio --parallel 1
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Build installer
+        shell: pwsh
+        run: ./tools/build_installer.ps1 -Version "${{ steps.version.outputs.version }}"
+      - name: Upload installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: AlienStudio-Setup
+          path: build/installer/AlienStudio-Setup-*.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish nightly
+    needs: installer
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    # Never cancelled halfway: a half-updated release would leave the nightly without its installer.
+    concurrency:
+      group: windows-nightly-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: AlienStudio-Setup
+          path: dist
+      - name: Publish to the nightly pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          VERSION: ${{ needs.installer.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="Automatic build of main at ${SHA} (version ${VERSION}). Not a tested release: it is whatever was last merged. Projects saved by a newer build may not open in an older one, so back up important projects before installing."
+          # Keep the rolling tag on the newest main: move it, then replace the installer on the release.
+          gh api -X PATCH "repos/${REPO}/git/refs/tags/nightly" -f sha="${SHA}" -F force=true >/dev/null 2>&1 \
+            || gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/tags/nightly" -f sha="${SHA}" >/dev/null
+          if gh release view nightly --repo "${REPO}" >/dev/null 2>&1; then
+            for old in $(gh release view nightly --repo "${REPO}" --json assets -q '.assets[].name'); do
+              gh release delete-asset nightly "${old}" --repo "${REPO}" -y
+            done
+            gh release edit nightly --repo "${REPO}" --prerelease --title "Alien Studio nightly ${VERSION}" --notes "${notes}"
+          else
+            gh release create nightly --repo "${REPO}" --prerelease --title "Alien Studio nightly ${VERSION}" --notes "${notes}" --verify-tag
+          fi
+          gh release upload nightly dist/AlienStudio-Setup-*.exe --repo "${REPO}" --clobber
