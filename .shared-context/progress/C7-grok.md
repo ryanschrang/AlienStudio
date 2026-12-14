@@ -9,6 +9,6 @@ files: src/UserScript.h, src/UserScript.cpp, src/ScriptConsole.h, tests/CommandE
 format-bump: none
 depends-on: none
 blocked-by: none
-next: confirm Debug CI after rebase onto main (post #804)
-updated: 2026-12-14T15:00:00-05:00
-notes: Rebased onto main@e5c8d6f (#804 C6 + #807 C10 soft). Clean; no file overlap with C6. Head 12a4fbc. Waiting CI.
+next: ready for human merge — CI green post-#804 rebase
+updated: 2026-12-14T15:34:00-05:00
+notes: Rebased onto main@e5c8d6f (#804 C6 + #807 C10 soft). Clean; no file overlap with C6. Head 627bdf8; Debug CI green; MERGEABLE/CLEAN.
