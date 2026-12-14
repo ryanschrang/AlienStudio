@@ -9,6 +9,6 @@ files: src/StockDsp.h, src/StockEffects.h, src/StockEffectEditors.h, src/SynthEn
 format-bump: none
 depends-on: none
 blocked-by: none
-next: wait for Windows CI after pad-count fix
-updated: 2026-12-13T22:25:00-05:00
-notes: PR #782. Debug CI failed SongFlowTests (pad search expected 6, now 8). Fixed PresetBrowserTests.h; pushed fa0d2b0. Follow-ups in plans/new-instruments-effects.plan.md and internal/fx-03-follow-up-devices.md.
+next: wait for Windows CI after MemoryPeak engineLimit credit
+updated: 2026-12-13T21:25:00-05:00
+notes: PR #782. SongFlow pad-count fixed. Debug then failed MemoryPeakTests at 22.0 MiB (job rerun 403). Credited FX-03/INST-11 PWM+unison Voice/Patch bytes in tests/MemoryPeakTests.cpp engineLimit. Follow-ups in plans/new-instruments-effects.plan.md and internal/fx-03-follow-up-devices.md.
