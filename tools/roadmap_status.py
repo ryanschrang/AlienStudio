@@ -153,7 +153,7 @@ def workstreams(roadmap, note_list, over):
     return out
 
 
-def checklist_items(checklist, note_list):
+def checklist_items(checklist, note_list, over):
     items = {}
     for t in tables(checklist):
         i, s = col(t, "ID"), col(t, "Status")
@@ -166,12 +166,18 @@ def checklist_items(checklist, note_list):
                 for n in note_list:
                     if n.get("checklist_id") == r[i] and n.get("checklist"):
                         status += " " + n["checklist"]
-                items[r[i]] = {"id": r[i], "cap": r[c] if c >= 0 else "", "status": status, "state": state_of(r[s]),
+                st = state_of(r[s])
+                if st == "plan" and len(status) > 120:   # "Planned" followed by delivered parts is partly done
+                    st = "part"
+                ov = over.get(r[i], {})
+                if ov.get("state"):
+                    st, status = ov["state"], ov.get("evidence", status)
+                items[r[i]] = {"id": r[i], "cap": r[c] if c >= 0 else "", "status": status, "state": st,
                                "owner": bool(OWNER.search(status) and LEFT.search(status))}
     return items
 
 
-def parity_rows(text, note_list):
+def parity_rows(text, note_list, over):
     rows = []
     for t in tables(text):
         if t["header"][:1] != ["ID"] or len(t["header"]) < 8:
@@ -191,9 +197,12 @@ def parity_rows(text, note_list):
                 label = "Not started"
             else:
                 label = status
+            ov = over.get(pid, {})
+            state = ov.get("state") or ("part" if mine and st == "plan" else st)
+            if ov.get("evidence"):
+                label = ov["evidence"]
             rows.append({"id": pid, "tier": r[1], "feature": r[2].replace("`", ""), "area": r[3], "priority": r[4],
-                         "effort": r[5], "state": "part" if mine and st == "plan" else st, "status": label,
-                         "notes": len(mine)})
+                         "effort": r[5], "state": state, "status": label, "notes": len(mine), "checked": bool(ov)})
     return rows
 
 
@@ -234,22 +243,44 @@ AI_GROUPS = [
 ]
 
 
+def merged_prs(limit=40):
+    """The most recently merged pull requests, from the GitHub CLI (empty when gh is missing or offline)."""
+    import subprocess
+    try:
+        out = subprocess.run(["gh", "pr", "list", "--state", "merged", "--limit", str(limit), "--json",
+                              "number,title,mergedAt"], capture_output=True, text=True, timeout=60, cwd=ROOT).stdout
+        return [{"number": p["number"], "date": p["mergedAt"][:10], "title": p["title"]} for p in json.loads(out)]
+    except Exception:
+        return []
+
+
+def open_prs():
+    import subprocess
+    try:
+        out = subprocess.run(["gh", "pr", "list", "--state", "open", "--limit", "60", "--json", "number,title"],
+                             capture_output=True, text=True, timeout=60, cwd=ROOT).stdout
+        return [{"number": p["number"], "title": p["title"]} for p in json.loads(out)]
+    except Exception:
+        return []
+
+
 def build():
     roadmap, checklist = read("ROADMAP.md"), read("FEATURE_CHECKLIST.md")
     note_list, over = notes(), overrides()
     ws = workstreams(roadmap, note_list, over)
-    items = checklist_items(checklist, note_list)
+    items = checklist_items(checklist, note_list, over)
     ai = items.get("AI-01", {"status": "Planned", "state": "plan"})
     data = {
         "generated": date.today().isoformat(),
         "tier1": ws["T1"], "tier2": ws["T2"],
         "checklist": list(items.values()),
-        "parity": parity_rows(read("FL_ABLETON_PARITY_AUDIT.md"), note_list),
+        "parity": parity_rows(read("FL_ABLETON_PARITY_AUDIT.md"), note_list, over),
         "p0": p0_rows(read("P0_IMPLEMENTATION_SPEC.md"), note_list),
         "gaps": audit_gaps(read("COMPETITIVE_AUDIT.md")),
         "ai": {"status": ai["status"], "state": ai["state"],
                "groups": [{"name": a, "want": b, "have": c} for a, b, c in AI_GROUPS]},
         "unfolded_notes": len(note_list),
+        "merged": merged_prs(), "open": open_prs(),
     }
     return data
 
@@ -311,6 +342,18 @@ def to_markdown(d):
     add("")
     add("The parity table's own Status column is maintained by hand and can lag behind merged work; "
         "check the pull request list before trusting an *Open* row.")
+    add("")
+    add("## Recently merged")
+    add("")
+    add("The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.")
+    add("")
+    for p in d["merged"]:
+        add(f"- #{p['number']} ({p['date']}) {md_cell(p['title'])}")
+    add("")
+    add("## Open pull requests")
+    add("")
+    for p in d["open"]:
+        add(f"- #{p['number']} {md_cell(p['title'])}")
     add("")
     add("## AI assistant (AI-01, not scheduled)")
     add("")
@@ -385,6 +428,8 @@ def to_html(d):
                      for r in d["parity"])
     p0 = "".join(f"<tr><td>{escape(r['title'])}</td><td>{pill(r['state'])}</td><td>{r['notes']}</td></tr>" for r in d["p0"])
     ai = "".join(f"<tr><td>{escape(g['name'])}</td><td>{escape(g['want'])}</td><td>{escape(g['have'])}</td></tr>" for g in d["ai"]["groups"])
+    merged = "".join(f"<li>#{p['number']} <span class='own'>{p['date']}</span> {escape(p['title'])}</li>" for p in d["merged"])
+    opened = "".join(f"<li>#{p['number']} {escape(p['title'])}</li>" for p in d["open"])
     gaps = "".join(f"<li><b>{escape(g['id'])}</b> {escape(g['gap'])}</li>" for g in d["gaps"])
     checklist = "".join(f"<tr data-t='{escape((r['id'] + ' ' + r['cap']).lower())}'><td>{escape(r['id'])}</td><td>{escape(r['cap'])}</td>"
                         f"<td>{pill(r['state'])}{' <span class=own>owner check waiting</span>' if r['owner'] else ''}</td></tr>"
@@ -396,11 +441,12 @@ def to_html(d):
 <p>Generated {d['generated']} from the roadmap docs and the change notes. "Finished in code" means the implementation and its automated tests exist;
 a listening or hardware check waiting on you is shown separately and never counted as unfinished code.</p>
 <div class="figs">{''.join(f'<div><b>{a}</b><span>{b}</span></div>' for a, b in figs)}</div></header>
-<nav><a href="#t1">Tier 1</a><a href="#t2">Tier 2</a><a href="#p0">P0 gaps</a><a href="#parity">FL / Ableton parity</a><a href="#ai">AI assistant</a><a href="#gaps">Audit gaps</a><a href="#checklist">Checklist</a></nav>
+<nav><a href="#t1">Tier 1</a><a href="#t2">Tier 2</a><a href="#p0">P0 gaps</a><a href="#parity">FL / Ableton parity</a><a href="#merged">Merged PRs</a><a href="#ai">AI assistant</a><a href="#gaps">Audit gaps</a><a href="#checklist">Checklist</a></nav>
 <section id="t1"><h2>Tier 1: DAW foundation</h2><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Code still to do</th><th>Owner checks waiting</th></tr></thead><tbody>{ws_rows(d['tier1'])}</tbody></table></div></section>
 <section id="t2"><h2>Tier 2: what makes Alien Studio competitive</h2><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Code still to do</th><th>Owner checks waiting</th></tr></thead><tbody>{ws_rows(d['tier2'])}</tbody></table></div></section>
 <section id="p0"><h2>Professional-adoption gaps (P0)</h2><p class="sub">From P0_IMPLEMENTATION_SPEC.md; state is read from the change notes written for each workstream.</p><div class="scroll"><table><thead><tr><th>Workstream</th><th>State</th><th>Change notes</th></tr></thead><tbody>{p0}</tbody></table></div></section>
 <section id="parity"><h2>FL Studio / Ableton parity backlog</h2><p class="sub">From FL_ABLETON_PARITY_AUDIT.md. Its Status column is kept by hand and can lag behind merged work.</p><div class="scroll"><table><thead><tr><th>ID</th><th>Feature</th><th>Priority</th><th>Effort</th><th>State</th></tr></thead><tbody>{parity}</tbody></table></div></section>
+<section id="merged"><h2>Recently merged</h2><p class="sub">The 40 most recent merged pull requests, so finished work shows even when a doc row has not caught up.</p><ul>{merged}</ul><h2>Open pull requests</h2><ul>{opened}</ul></section>
 <section id="ai"><h2>AI assistant (AI-01, not scheduled)</h2><p class="sub">Checklist status: {escape(d['ai']['status'])}. The assistant is not built. These are the four capability groups a DAW assistant is expected to cover, and what already exists under each.</p><div class="scroll"><table><thead><tr><th>Capability group</th><th>What it means</th><th>Already in code</th></tr></thead><tbody>{ai}</tbody></table></div></section>
 <section id="gaps"><h2>Competitive audit gaps</h2><p class="sub">From COMPETITIVE_AUDIT.md (2026-12-06). The audit's tables carry no status; see the sections above for what has been started.</p><ul>{gaps}</ul></section>
 <section id="checklist"><h2>Feature checklist</h2><input id="q" placeholder="Filter by ID or name" oninput="for(const r of document.querySelectorAll('#cl tr'))r.hidden=!r.dataset.t.includes(this.value.toLowerCase())"><div class="scroll"><table><thead><tr><th>ID</th><th>Capability</th><th>State</th></tr></thead><tbody id="cl">{checklist}</tbody></table></div></section>

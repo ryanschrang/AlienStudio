@@ -2,5 +2,206 @@
   "T2-01": {
     "code": "complete",
     "note": "owner decision 2026-12-13: the clip -> quick sample -> slice -> multisample -> granular/resynthesis chain is complete in code (PR 784); only Windows listening is left"
+  },
+  "PARITY-01": {
+    "state": "done",
+    "evidence": "#708"
+  },
+  "PARITY-02": {
+    "state": "done",
+    "evidence": "#724"
+  },
+  "PARITY-03": {
+    "state": "part",
+    "evidence": "#710: FLAC, AIFF, OGG; M4A/AAC and REX not covered"
+  },
+  "PARITY-04": {
+    "state": "done",
+    "evidence": "#712"
+  },
+  "PARITY-05": {
+    "state": "done",
+    "evidence": "#779, #776, #772"
+  },
+  "PARITY-06": {
+    "state": "part",
+    "evidence": "#736 started the CC and pitch-bend lanes"
+  },
+  "PARITY-07": {
+    "state": "done",
+    "evidence": "#732, #733"
+  },
+  "PARITY-08": {
+    "state": "done",
+    "evidence": "#730, #734"
+  },
+  "PARITY-09": {
+    "state": "done",
+    "evidence": "#738, #741, #742"
+  },
+  "PARITY-10": {
+    "state": "done",
+    "evidence": "#718"
+  },
+  "PARITY-11": {
+    "state": "done",
+    "evidence": "#755, #756, #757"
+  },
+  "PARITY-12": {
+    "state": "done",
+    "evidence": "#727"
+  },
+  "PARITY-13": {
+    "state": "done",
+    "evidence": "#725, #726"
+  },
+  "PARITY-14": {
+    "state": "done",
+    "evidence": "#752 (32 tracks, 64 scenes), #748 (4,096 regions); notes capped at 2,048 in source"
+  },
+  "PARITY-15": {
+    "state": "part",
+    "evidence": "#739, #746: patch editing started and expanded"
+  },
+  "PARITY-16": {
+    "state": "part",
+    "evidence": "#728 Live Re-Pitch; other stretch modes and edge-drag not confirmed"
+  },
+  "PARITY-17": {
+    "state": "done",
+    "evidence": "#750, #754, #762, #765, #773, #781; #788 (VST3 effects in pad slots) is open"
+  },
+  "PARITY-18": {
+    "state": "plan",
+    "evidence": "no merged work; automation clips appear only in TimelineView"
+  },
+  "PARITY-19": {
+    "state": "part",
+    "evidence": "#714 Link and MIDI Clock, #780 MTC; no OSC in source"
+  },
+  "PARITY-20": {
+    "state": "done",
+    "evidence": "#758"
+  },
+  "PARITY-21": {
+    "state": "part",
+    "evidence": "#707, #720, #722, #774, #775: MCU, HUI, FLkey, Launchpad X, learn; Push not confirmed"
+  },
+  "PARITY-22": {
+    "state": "done",
+    "evidence": "#711, #759"
+  },
+  "PARITY-23": {
+    "state": "done",
+    "evidence": "#719, #729"
+  },
+  "PARITY-24": {
+    "state": "plan",
+    "evidence": "tempo range is still 60-200 BPM and there is no tap tempo in source"
+  },
+  "PARITY-25": {
+    "state": "part",
+    "evidence": "#753 host Dry/Wet; slots still capped at eight"
+  },
+  "PARITY-26": {
+    "state": "part",
+    "evidence": "#770 stereo utilities and Cue/PFL"
+  },
+  "PARITY-27": {
+    "state": "done",
+    "evidence": "#713, #715"
+  },
+  "PARITY-28": {
+    "state": "done",
+    "evidence": "#743, #744, #749"
+  },
+  "PARITY-29": {
+    "state": "part",
+    "evidence": "#737 started the groove pool"
+  },
+  "PARITY-30": {
+    "state": "done",
+    "evidence": "#740"
+  },
+  "PARITY-31": {
+    "state": "done",
+    "evidence": "#768, #769, #771"
+  },
+  "PARITY-32": {
+    "state": "plan",
+    "evidence": "no track folders or playlists in source"
+  },
+  "PARITY-33": {
+    "state": "part",
+    "evidence": "#772, #776, #779 widened targets; draw and transform tools not confirmed"
+  },
+  "PARITY-34": {
+    "state": "plan",
+    "evidence": "no modulator devices in source"
+  },
+  "PARITY-35": {
+    "state": "part",
+    "evidence": "#670, #697 separate stems from a local file; not in-project onto aligned tracks"
+  },
+  "PARITY-36": {
+    "state": "part",
+    "evidence": "#764, #767 add Ogg, MP3 and M4A; mono, metadata and batch not confirmed"
+  },
+  "PARITY-37": {
+    "state": "part",
+    "evidence": "#747 parallel effect chains; no modular patcher"
+  },
+  "PARITY-38": {
+    "state": "part",
+    "evidence": "#778 sandbox transport only; CLAP, ARA2, VST2 not started"
+  },
+  "PARITY-39": {
+    "state": "plan",
+    "evidence": "not started"
+  },
+  "PARITY-40": {
+    "state": "done",
+    "evidence": "#731"
+  },
+  "PARITY-41": {
+    "state": "part",
+    "evidence": "#723 poly pressure and program change; SysEx and MIDI 2.0 remain"
+  },
+  "PARITY-42": {
+    "state": "part",
+    "evidence": "#760, #761 Script Console and extension SDK; cloud collaboration not started"
+  },
+  "PARITY-43": {
+    "state": "plan",
+    "evidence": "not started"
+  },
+  "_comment": "PARITY states were checked on 2026-12-13 against merged pull request titles and a source search; 'done' means the PR titles cover the item, not that its tests were re-run.",
+  "T1-02": {
+    "code": "complete",
+    "note": "TIER1_CODE_AUDIT.md (2026-11-30) records Tier 1's audited code work as done"
+  },
+  "T1-05": {
+    "code": "complete",
+    "note": "direct track outputs and track Cue/PFL are merged (#726, #770, #725); the roadmap text still lists them as pending"
+  },
+  "T1-12": {
+    "code": "complete",
+    "note": "this is the owner-run hardware qualification track, not unimplemented code"
+  },
+  "SYNC-01": {
+    "state": "done",
+    "evidence": "#714 Ableton Link and MIDI Clock, #780 MTC"
+  },
+  "LIVE-04": {
+    "state": "part",
+    "evidence": "#752 raised Session to 32 tracks and 64 scenes, #748 Song to 4,096 regions; clip-note limits and the 128-scene target remain"
+  },
+  "EXT-01": {
+    "state": "part",
+    "evidence": "#760 Script Console and #761 extension SDK version 1"
+  },
+  "CLOUD-01": {
+    "state": "part",
+    "evidence": "#668 local version history; optional cloud backup not started"
   }
 }
