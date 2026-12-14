@@ -385,14 +385,19 @@ public:
         addAndMakeVisible(crossfade);
         crossfade.setName("Track crossfader assignment");
         crossfade.setTooltip("Assign this Session track to crossfader side A or B.");
+        crossfade.clear(juce::dontSendNotification);
         crossfade.addItem("XF: Off", 1);
         crossfade.addItem("XF: A", 2);
         crossfade.addItem("XF: B", 3);
-        crossfade.setSelectedId(static_cast<int>(side) + 1, juce::dontSendNotification);
+        setCrossfade(side);
         crossfade.onChange = [this, changed = std::move(changed)] {
             const int id = crossfade.getSelectedId();
             if (id >= 1 && id <= 3) changed(static_cast<CrossfadeSide>(id - 1));
         };
+    }
+    void setCrossfade(CrossfadeSide side) {
+        if (crossfade.isVisible())
+            crossfade.setSelectedId(static_cast<int>(side) + 1, juce::dontSendNotification);
     }
     juce::ComboBox& outputBox() { return output; }
 
@@ -982,8 +987,14 @@ public:
             crossfader.setSliderStyle(juce::Slider::LinearHorizontal);
             crossfader.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             crossfader.setDoubleClickReturnValue(true, 0);
+            crossfader.onDragStart = [this] {
+                crossfadeGesture = "crossfader-drag-" + juce::String(++nextCrossfadeGesture);
+            };
+            crossfader.onDragEnd = [this] { crossfadeGesture.clear(); };
             crossfader.onValueChange = [this] {
-                crossfadePosition->store(static_cast<float>(crossfader.getValue()), std::memory_order_relaxed);
+                const auto position = static_cast<float>(crossfader.getValue());
+                if (!controller.editCrossfadePosition(position, crossfadeGesture))
+                    crossfader.setValue(controller.document().crossfadePosition, juce::dontSendNotification);
             };
         }
         addAndMakeVisible(masterStrip);
@@ -1058,12 +1069,10 @@ public:
         if (crossfadePosition) {
             if (crossfadeScope != d.identityScope) {
                 crossfadeScope = d.identityScope;
-                crossfadeAssignments.clear();
-                crossfader.setValue(0, juce::dontSendNotification);
-                crossfadePosition->store(0, std::memory_order_relaxed);
+                crossfadeGesture.clear();
             }
-            for (auto& control : controls)
-                control.crossfadeSide.store(CrossfadeSide::off, std::memory_order_relaxed);
+            crossfader.setValue(d.crossfadePosition, juce::dontSendNotification);
+            crossfadePosition->store(d.crossfadePosition, std::memory_order_relaxed);
         }
         for (int t = 0; t < d.trackCount() && t < static_cast<int>(controls.size()); ++t) {
             auto strip = std::make_unique<MixerChannelStrip>(controller, t, controls[static_cast<std::size_t>(t)]);
@@ -1082,15 +1091,15 @@ public:
             if (crossfadePosition) {
                 const auto id = d.tracks[static_cast<std::size_t>(t)].id;
                 const auto scope = d.identityScope;
-                const auto side = crossfadeAssignments[id];
+                const auto side = d.tracks[static_cast<std::size_t>(t)].settings.crossfade;
                 controls[static_cast<std::size_t>(t)].crossfadeSide.store(side, std::memory_order_relaxed);
                 strip->configureCrossfade(side, [this, id, scope](CrossfadeSide value) {
                     const auto& current = controller.document();
                     if (scope != current.identityScope) return;
                     for (std::size_t i = 0; i < current.tracks.size(); ++i) {
                         if (current.tracks[i].id != id) continue;
-                        crossfadeAssignments[id] = value;
-                        controls[i].crossfadeSide.store(value, std::memory_order_relaxed);
+                        controller.editTrackCrossfade(static_cast<int>(i), value);
+                        if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(static_cast<int>(i));
                         return;
                     }
                 });
@@ -1129,11 +1138,14 @@ public:
         for (std::size_t b = 0; b < busNames.size(); ++b) if (d.buses[b].used) busNames[b] = d.buses[b].name;
         std::array<juce::String, maxReturns> returnNames;
         for (std::size_t r = 0; r < returnNames.size(); ++r) if (d.returns[r].used) returnNames[r] = d.returns[r].name;
+        if (crossfadePosition)
+            crossfader.setValue(d.crossfadePosition, juce::dontSendNotification);
         for (std::size_t t = 0; t < strips.size() && t < d.tracks.size(); ++t) {
             strips[t]->setTrack(d.tracks[t].name, ui::trackColour(d.tracks[t].colour));
             strips[t]->setOutputs(busNames, d.tracks[t].settings.output, activeHardwareOutputs);
             strips[t]->setVca(d.tracks[t].settings.vca);
             strips[t]->setReturns(returnNames);
+            strips[t]->setCrossfade(d.tracks[t].settings.crossfade);
             strips[t]->refreshSettings();
         }
         for (auto& [slot, strip] : busStrips) {
@@ -1478,7 +1490,8 @@ private:
     std::uint32_t cueScope{};
     std::uint64_t activeHardwareOutputs{};
     std::uint32_t crossfadeScope{};
-    std::map<std::uint32_t, CrossfadeSide> crossfadeAssignments;
+    juce::String crossfadeGesture;
+    int nextCrossfadeGesture{};
     juce::Slider crossfader;
     juce::Label crossfadeLabel, crossfadeA, crossfadeB;
     MasterChannelStrip masterStrip;
