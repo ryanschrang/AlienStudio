@@ -9,6 +9,6 @@ files: src/StockDsp.h, src/StockEffects.h, src/StockEffectEditors.h, src/SynthEn
 format-bump: none
 depends-on: none
 blocked-by: none
-next: build and run focused tests; push; mark PR ready when green
-updated: 2026-12-13T22:10:00-05:00
-notes: Draft PR #782 claims FX-03. Follow-ups in plans/new-instruments-effects.plan.md and internal/fx-03-follow-up-devices.md.
+next: wait for Windows CI; fix if red
+updated: 2026-12-13T22:45:00-05:00
+notes: PR #782 ready for review. Local StockDspTests + SynthEngineTests passed. Follow-ups in plans/new-instruments-effects.plan.md and internal/fx-03-follow-up-devices.md.
