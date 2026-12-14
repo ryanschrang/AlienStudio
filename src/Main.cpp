@@ -24,6 +24,7 @@ public:
             quit(); return;
         }
         const auto startupAppearance = alien::prefs::loadAppearance(alien::prefs::appearanceFile());
+        alien::locale::setLanguage(startupAppearance.language);
         alien::ui::applyPalette(alien::prefs::resolveTheme(startupAppearance).palette);
         splash = std::make_unique<alien::branding::SplashWindow>(getApplicationVersion());
         splash->onClick = [this, alive = this->alive] { if (*alive) finishStartup(); };

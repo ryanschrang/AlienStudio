@@ -1,10 +1,11 @@
 #pragma once
+#include "UiLocale.h"
 #include "StudioTheme.h"
 #include <array>
 #include <cmath>
 #include <optional>
 
-// Theme name and UI scale. Stored beside the keymap, not in the project. Message thread only.
+// Theme name, UI scale and UI language. Stored beside the keymap, not in the project. Message thread only.
 namespace alien::prefs {
 
 inline constexpr const char* appearanceFormat = "AlienStudioAppearance";
@@ -82,6 +83,7 @@ struct Appearance {
     ThemeId theme{ThemeId::graphite};
     juce::String customPath;
     float scale{1.0f};
+    locale::Language language{locale::Language::english};
 };
 
 inline juce::File appearanceFile() {
@@ -201,6 +203,7 @@ inline juce::var toVar(const Appearance& appearance) {
     root->setProperty("theme", themeId(appearance.theme));
     root->setProperty("customTheme", appearance.customPath);
     root->setProperty("scale", snapUiScale(appearance.scale));
+    root->setProperty("language", locale::languageId(appearance.language));
     return juce::var(root);
 }
 
@@ -228,6 +231,8 @@ inline Appearance loadAppearance(const juce::File& file, bool* ok = nullptr) {
         if (!std::isfinite(scale)) return stock(false);
         appearance.scale = snapUiScale(static_cast<float>(scale));
     }
+    if (parsed.hasProperty("language"))
+        appearance.language = locale::languageFromId(parsed["language"].toString());
     if (ok != nullptr) *ok = true;
     return appearance;
 }
