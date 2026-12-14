@@ -703,6 +703,9 @@ Result quickSliceToRack(ProjectController& controller, const SessionClip& source
 // T2-01: 2 to 16 decoded audio clips as one multisample on a new sampler channel's keys, sharing their audio (each clip's file name
 // gives its note, as for files). Clips that are not decoded, share a file, or a rack without room change nothing and say why.
 Result quickMultisampleToRack(ProjectController& controller, const std::vector<SessionClip>& sources);
+// T2-01: Quick sample of the clip (one Undo step), then its attacks are found on a worker and the sample is cut into a channel per
+// attack (a second Undo step; up to 16, or the rack's room). With no useful attacks the sampler stays whole and the status says so.
+Result quickSliceAtAttacks(ProjectController& controller, const SessionClip& source);
 
 // PARITY-28: "Split by channel and place on Song". The commands that split rack pattern `pattern` into one pattern for each
 // channel that plays and put each, together, on its own rack lane from the next whole bar after what the Song already holds.

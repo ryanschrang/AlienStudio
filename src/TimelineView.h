@@ -2046,6 +2046,7 @@ private:
                     for (const int n : {4, 8, 16})
                         slices.addItem(cmdQuickSliceBase + n, "Into " + juce::String(n) + " channels", canSample
                             && doc.channelRack.channelCount + n + 1 <= rack::maxChannels && source.audio != nullptr && !source.audio->streamed());
+                    slices.addItem(cmdQuickSliceBase + 99, "At attacks (finds them first)", canSample && source.audio != nullptr && !source.audio->streamed());
                     menu.addSubMenu("Quick slice source to Channel Rack", slices, canSample && source.audio != nullptr);
                     {   // T2-01: two or more selected audio clips become one multisample
                         const auto clips = selectedAudioSources();
@@ -2179,13 +2180,19 @@ private:
                         say(result.ok ? juce::String("Added a multisample to Channel Rack.") : result.error);
                         break;
                     }
-                    if (id > cmdQuickSliceBase && id <= cmdQuickSliceBase + rack_channel::maxSlices) {
+                    if (id > cmdQuickSliceBase && id <= cmdQuickSliceBase + 99) {
                         const auto& current = controller.document();
                         const auto* placement = committed().find(region);
                         if (scope != current.identityScope || placement == nullptr || placement->isPattern()) { say("That Song clip changed while the menu was open."); break; }
                         const auto clip = current.placementContent(*placement);
                         if (!audio || clip.audio != audio || clip.audioFilePath != path) { say("That Song clip's audio changed while the menu was open."); break; }
                         if (controller.isTrackFrozen(placement->row)) { say("Unfreeze the track before creating a sampler."); break; }
+                        if (id == cmdQuickSliceBase + 99) {
+                            const auto result = command::quickSliceAtAttacks(controller, clip);
+                            if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                            say(result.ok ? juce::String("Added the sampler to Channel Rack; finding its attacks...") : result.error);
+                            break;
+                        }
                         const auto result = command::quickSliceToRack(controller, clip, id - cmdQuickSliceBase);
                         if (result.changed && onRackSampleCreated) onRackSampleCreated();
                         say(result.ok ? "Added " + juce::String(id - cmdQuickSliceBase) + " slice channels to Channel Rack." : result.error);

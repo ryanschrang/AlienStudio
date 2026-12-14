@@ -501,6 +501,7 @@ public:
             for (const int n : {4, 8, 16})
                 slices.addItem(quickSliceBase + n, "Into " + juce::String(n) + " channels", canSample
                     && d.channelRack.channelCount + n + 1 <= rack::maxChannels && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
+            slices.addItem(quickSliceBase + 99, "At attacks (finds them first)", canSample && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
             menu.addSubMenu("Quick slice to Channel Rack", slices, canSample && sourceClip.audio != nullptr);
         }
         juce::Component::SafePointer<SessionView> safe(this);
@@ -510,7 +511,7 @@ public:
             auto& c = safe->controller;
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
-            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + rack_channel::maxSlices);
+            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99);
             if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
@@ -533,6 +534,12 @@ public:
                 if (choice == drumsToRack) {
                     const auto result = command::drumsToRackGroove(c, clip);
                     safe->setImportStatus(result.ok ? "Created a Channel Rack pattern from the drum hits." : result.error, {});
+                    if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                    return;
+                }
+                if (choice == quickSliceBase + 99) {
+                    const auto result = command::quickSliceAtAttacks(c, clip);
+                    safe->setImportStatus(result.ok ? "Added the sampler; finding its attacks: " + name : result.error, {});
                     if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
                     return;
                 }

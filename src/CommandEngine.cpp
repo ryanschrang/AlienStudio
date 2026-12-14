@@ -1695,6 +1695,22 @@ Result quickSliceToRack(ProjectController& controller, const SessionClip& source
                                             SliceRackChannel{channel, bounds}}, "Quick slice");
 }
 
+Result quickSliceAtAttacks(ProjectController& controller, const SessionClip& source) {
+    if (!source.audio || source.audio->streamed() || source.audio->frames == 0)
+        return {false, "Slicing at attacks needs the clip's audio decoded in memory."};
+    if (static_cast<double>(source.audio->frames) / source.audio->sampleRate > 60.0)
+        return {false, "Attack slicing looks at one minute of audio at most; trim the clip or use Quick slice."};
+    if (controller.document().channelRack.channelCount + 3 > rack::maxChannels)
+        return {false, "The Channel Rack has no room for the sample and two slices."};
+    const int channel = controller.document().channelRack.channelCount;
+    auto result = quickSampleToRack(controller, source, false);
+    if (!result.ok || !result.changed) return result;
+    controller.findRackAttacks(channel, [&controller, channel](const std::vector<std::int64_t>& bounds) {
+        CommandEngine(controller).batch({SliceRackChannel{channel, bounds}}, "Quick slice at attacks");
+    });
+    return result;
+}
+
 Result quickMultisampleToRack(ProjectController& controller, const std::vector<SessionClip>& sources) {
     if (!controller.canEditMidiClips())
         return {false, "Finish the current operation before creating a sampler."};
