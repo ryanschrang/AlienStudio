@@ -1154,6 +1154,15 @@ static void sliceSessionAudioMenu() {
                 "Quick multisample adds one channel as one Undo step");
         require(c.availableAudioBytes() == bytesBefore, "and shares the clips' audio instead of decoding it again");
         require(c.undo() && c.document().channelRack.channelCount == before, "one Undo removes it");
+        // From the menu: the scene's audio clips (the selected cell's, and the two installed above) become one multisample.
+        rig.view.showLinkMenu();
+        choose(3300);
+        require(c.document().channelRack.channelCount == before + 1 && c.undoLabel() == "Quick multisample",
+                "the clip menu's Multisample this scene's clips makes one channel");
+        require(c.undo() && c.document().channelRack.channelCount == before, "and one Undo removes it");
+        rig.view.showLinkMenu();
+        choose(3301);
+        require(c.document().channelRack.channelCount == before, "a track with one audio clip is not a multisample");
         require(!command::quickMultisampleToRack(c, {c.document().clip(1, 0)}).ok, "one clip is not a multisample");
         require(!command::quickMultisampleToRack(c, {c.document().clip(1, 0), c.document().clip(1, 0)}).ok, "the same file twice is refused");
         require(c.document().channelRack.channelCount == before, "refusals change nothing");

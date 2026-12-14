@@ -1,0 +1,4 @@
+roadmap-id: T2-01
+roadmap: Session multisample: a scene's or a track's decoded audio clips become one multisample on a new Channel Rack channel's keys, sharing their audio, in one Undo step (no format change, Windows listening pending)
+checklist-id: INST-07
+checklist: Session clip menu > Multisample this scene's N audio clips / this track's N audio clips to Channel Rack gathers the decoded audio clips in the selected cell's scene row or track column (one per file, 2 to 16) and runs Quick multisample: a key zone per clip placed by the note in its file name, sharing the decoded audio, as one Undo step. Fewer than two clips, a full rack or undecoded audio change nothing. SessionViewTests covers the scene item, Undo and the one-clip track refusal; clicking through the real menu and listening are pending.

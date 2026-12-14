@@ -15,6 +15,7 @@
 #include "SynthEngine.h"
 #include <functional>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace alien {
@@ -318,7 +319,8 @@ public:
     // Part 4: the last argument is true for Overdub until stopped (layers pass after pass until onFinishAudioOverdub).
     std::function<void(int, int, bool)> onOverdubAudioLoop;
     std::function<void()> onFinishAudioOverdub;
-    static constexpr int quickSliceBase = 3200;   // + 4, 8 or 16 slices
+    static constexpr int quickSliceBase = 3200;   // + 4, 8 or 16 slices, or + 99 for attacks
+    static constexpr int multisampleScene = 3300, multisampleTrack = 3301;
     static constexpr int recordAudioLoopBase = 3000, cancelAudioLoopId = 3100, overdubAudioLoopId = 3101,
                          overdubUntilStoppedId = 3102, finishAudioOverdubId = 3103;
     std::function<void(std::uint64_t)> onEditRackClip;
@@ -360,6 +362,19 @@ public:
         };
         if (rackMenuLauncher) rackMenuLauncher(std::move(menu), std::move(done));
         else menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(rackClipsButton), std::move(done));
+    }
+    // The decoded audio clips in a scene's row (`inScene`) or a track's column, one per file, as the clip menu offers them.
+    std::vector<SessionClip> audioClipsIn(bool inScene, int track, int scene) const {
+        const auto& d = controller.document();
+        std::vector<SessionClip> found;
+        std::set<juce::String> files;
+        const int count = inScene ? static_cast<int>(d.tracks.size()) : static_cast<int>(d.scenes.size());
+        for (int k = 0; k < count; ++k) {
+            const auto clip = inScene ? d.clip(k, scene) : d.clip(track, k);
+            if (!clip.isAudioClip() || !clip.audio || clip.audio->streamed() || clip.audioFilePath.isEmpty()) continue;
+            if (files.insert(clip.audioFilePath).second) found.push_back(clip);
+        }
+        return found;
     }
     std::function<void()> onCellContentChanged;         // a paste or Make unique changed the selected cell or its links
     // Tests replace the popup: they get the menu and the function to call with a choice.
@@ -503,6 +518,13 @@ public:
                     && d.channelRack.channelCount + n + 1 <= rack::maxChannels && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
             slices.addItem(quickSliceBase + 99, "At attacks (finds them first)", canSample && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
             menu.addSubMenu("Quick slice to Channel Rack", slices, canSample && sourceClip.audio != nullptr);
+            // T2-01: the decoded audio clips of this scene (one per track) or this track (one per scene) as one multisample
+            const auto inScene = audioClipsIn(true, track, scene), inTrack = audioClipsIn(false, track, scene);
+            const bool room = canEdit && d.channelRack.channelCount < rack::maxChannels;
+            menu.addItem(multisampleScene, "Multisample this scene's " + juce::String(static_cast<int>(inScene.size())) + " audio clips to Channel Rack",
+                         room && inScene.size() >= 2 && inScene.size() <= static_cast<std::size_t>(rack::maxKeyZones));
+            menu.addItem(multisampleTrack, "Multisample this track's " + juce::String(static_cast<int>(inTrack.size())) + " audio clips to Channel Rack",
+                         room && inTrack.size() >= 2 && inTrack.size() <= static_cast<std::size_t>(rack::maxKeyZones));
         }
         juce::Component::SafePointer<SessionView> safe(this);
         auto done = [safe, track, scene, ownerTrack, ownerScene, ownerClip, scope = d.identityScope, audio = sourceClip.audio, path = sourceClip.audioFilePath,
@@ -511,7 +533,7 @@ public:
             auto& c = safe->controller;
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
-            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99);
+            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99) || choice == multisampleScene || choice == multisampleTrack;
             if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
@@ -534,6 +556,12 @@ public:
                 if (choice == drumsToRack) {
                     const auto result = command::drumsToRackGroove(c, clip);
                     safe->setImportStatus(result.ok ? "Created a Channel Rack pattern from the drum hits." : result.error, {});
+                    if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                    return;
+                }
+                if (choice == multisampleScene || choice == multisampleTrack) {
+                    const auto result = command::quickMultisampleToRack(c, safe->audioClipsIn(choice == multisampleScene, track, scene));
+                    safe->setImportStatus(result.ok ? juce::String("Added a multisample to the Channel Rack.") : result.error, {});
                     if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
                     return;
                 }
