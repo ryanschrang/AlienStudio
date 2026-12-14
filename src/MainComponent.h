@@ -187,6 +187,7 @@ public:
             if (!result.ok) statusBar.setProjectStatus(result.error, result.error);
             refreshExtraViews();
         };
+        drumPanel.onPadPlugins = [this](int track, int pad) { showPadPluginMenu(track, pad); };
         drumPanel.onHit = [this](int t, int p) { engine.drumAuditions[t].push(alien::drumNoteForPad(p), 0.8f); };
         drumPanel.onRoute = [this](int t) { releaseNotes(); liveRackInstance = 0; engine.liveRackChannel.store(-1); engine.liveDrumTrack.store(t); refreshPlugins(); };
         loadPadBankSettings();
@@ -3071,7 +3072,7 @@ private:
         for (const auto& r : d.returns) assigned = assigned || !r.plugins.effects.empty();
         for (const auto& b : d.buses) assigned = assigned || !b.plugins.effects.empty();
 
-        for (const auto& t : d.tracks) assigned = assigned || !t.plugins.instrument.descriptionXml.isEmpty() || !t.plugins.effects.empty() || !t.plugins.layers.empty();
+        for (const auto& t : d.tracks) assigned = assigned || !t.plugins.instrument.descriptionXml.isEmpty() || !t.plugins.effects.empty() || !t.plugins.layers.empty() || !t.plugins.padInserts.empty();
         for (int c = 0; c < d.channelRack.channelCount; ++c) assigned = assigned || d.channelRack.info[static_cast<std::size_t>(c)].hasPlugin();
         return assigned;
     }
@@ -3289,6 +3290,68 @@ private:
         if(chosen->isInstrument){pluginPanel.setStatus("A layer's FX are effects; add an instrument as a layer of its own.");return;}
         runPluginCommand(alien::command::AddLayerEffect{t,layer,alien::PluginState{chosen->createXml()->toString(),{},false}});
     }
+    void showPadPluginMenu(int track, int pad) {
+        if (projectBusy || !controller.canEditMidiClips() || track < 0 || track >= controller.document().trackCount()) return;
+        if (controller.isTrackFrozen(track)) {
+            statusBar.setProjectStatus("Unfreeze the track before editing its pad effects.", {});
+            return;
+        }
+        const auto target = controller.drumSliceTarget(track, pad);
+        const auto& slots = controller.document().tracks[static_cast<std::size_t>(track)].plugins.padInserts;
+        const auto types = knownPlugins.getTypes();
+        const auto safe = juce::Component::SafePointer<MainComponent>(this);
+        const auto edit = [safe, target, track, pad](int slot, int action, std::optional<juce::PluginDescription> description = {}) {
+            if (safe == nullptr || safe->projectBusy || !safe->controller.canEditMidiClips()
+                || track >= safe->controller.document().trackCount() || safe->controller.isTrackFrozen(track)) return;
+            const auto current = safe->controller.drumSliceTarget(track, pad);
+            if (current.scope != target.scope || current.trackId != target.trackId) return;
+            if (action == 0) {
+                const auto error = safe->pluginHost.openEditor(alien::PluginRuntime::padAddress(track, pad), slot);
+                if (error.isNotEmpty()) safe->statusBar.setProjectStatus(error, error);
+                return;
+            }
+            safe->snapshotPlugins(SnapshotReason::always);
+            auto racks = safe->pluginStates();
+            auto& entries = racks[static_cast<std::size_t>(track)].padInserts;
+            const auto found = std::find_if(entries.begin(), entries.end(), [pad, slot](const auto& entry) {
+                return entry.pad == pad && entry.slot == slot;
+            });
+            if (action == 1 && description) {
+                alien::PadPluginSlot entry{pad, slot, alien::PluginState{description->createXml()->toString(), {}}};
+                if (found == entries.end()) entries.push_back(std::move(entry)); else *found = std::move(entry);
+            } else if (found == entries.end()) return;
+            else if (action == 2) found->plugin.bypass = !found->plugin.bypass;
+            else if (action == 3) entries.erase(found);
+            safe->controller.setPluginRacks(racks, safe->controller.document().masterPlugins);
+            safe->restorePlugins();
+            const auto problem = safe->pluginHost.health(alien::PluginRuntime::padAddress(track, pad), slot);
+            if (problem.isNotEmpty()) safe->statusBar.setProjectStatus(problem, problem);
+        };
+        juce::PopupMenu menu;
+        menu.addSectionHeader("Pad " + juce::String(pad + 1) + " VST3 inserts");
+        for (int slot = 0; slot < static_cast<int>(alien::drumPadInsertCount); ++slot) {
+            const auto found = std::find_if(slots.begin(), slots.end(), [pad, slot](const auto& entry) {
+                return entry.pad == pad && entry.slot == slot;
+            });
+            juce::PopupMenu actions, effects;
+            const bool loaded = found != slots.end();
+            if (loaded) {
+                actions.addItem("Open editor", [=] { edit(slot, 0); });
+                actions.addItem(found->plugin.bypass ? "Enable" : "Bypass", [=] { edit(slot, 2); });
+                actions.addItem("Remove VST3 effect", [=] { edit(slot, 3); });
+            }
+            for (const auto& description : types)
+                if (!description.isInstrument && description.pluginFormatName == "VST3")
+                    effects.addItem(description.name, [=] { edit(slot, 1, description); });
+            if (effects.getNumItems() == 0) effects.addItem(1, "Scan VST3 in the Plugins view first", false);
+            actions.addSubMenu(loaded ? "Replace with" : "Choose an effect", effects);
+            auto name = loaded ? alien::pluginDisplayName(found->plugin) : juce::String("No VST3 effect");
+            if (loaded && found->plugin.bypass) name += " (bypassed)";
+            menu.addSubMenu("Slot " + juce::String(slot + 1) + " / " + name, actions);
+        }
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&drumPanel));
+    }
+
     void addPlugin(bool instrument,int choice) {
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before editing its instrument or effects.");return;}
         if(projectBusy || controller.isBusy()) return;

@@ -866,6 +866,24 @@ static void drumPadSoundProjectTests() {
     object->setProperty("version", 83);
     require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error), "format 83 needs all sixteen pads");
 }
+static void padVst3ProjectTests() {
+    using namespace alien;
+    SessionProjectData source;
+    source.resize(2, 1);
+    const PluginState plugin{R"(<PLUGIN name="Pad VST3" format="VST3" isInstrument="0"/>)", {}, true};
+    source.plugins[1].padInserts.push_back({127, 2, plugin});
+    source.drumPads[1][127].inserts[0] = {DrumPadEffect::saturation, 75};
+    const auto json = serializeSessionProject(source);
+    SessionProjectData loaded;
+    juce::String error;
+    require(parseSessionProject(json, loaded, error) && loaded.plugins == source.plugins && loaded.drumPads == source.drumPads,
+        "VST3 state on the last pad and its stock slots survive project round trip");
+    source.plugins[1].padInserts.push_back({127, 2, plugin});
+    require(serializeSessionProject(source).isEmpty(), "duplicate pad slot is refused");
+    source.plugins[1].padInserts.pop_back();
+    source.masterPlugins.padInserts = source.plugins[1].padInserts;
+    require(serializeSessionProject(source).isEmpty(), "pad VST3 slots belong only to Session tracks");
+}
 static void drumSliceProjectTests() {
     alien::SessionProjectData source;
     source.drumPaths[0][0] = "C:/sample.wav"; source.drumSlices[0][0] = {5, 19};
@@ -1169,6 +1187,7 @@ int main() {
     }
     drumSliceProjectTests();
     drumPadSoundProjectTests();
+    padVst3ProjectTests();
     capacityRefusalTests();
     songRowFormatTests();
     denseSongFormatTests();

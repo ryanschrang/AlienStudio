@@ -11,7 +11,7 @@
 namespace alien {
 // A kit has 128 pads in eight banks of 16 (ROADMAP 6.2). Pad p plays MIDI note 36 + p, so pads 1 to 16 keep the notes 36 to 51
 // they always had, pads up to 92 reach note 127 and the last 36 pads wrap round to notes 0 to 35: every MIDI note has one pad.
-inline constexpr int drumPadCount = 128, drumBaseNote = 36, drumBankSize = 16, drumBankCount = drumPadCount / drumBankSize;
+inline constexpr int drumBaseNote = 36, drumBankSize = 16, drumBankCount = drumPadCount / drumBankSize;
 inline constexpr int drumNoteForPad(int pad) noexcept { return (drumBaseNote + pad) % 128; }
 // The pad a note plays, or -1 for a note outside 0 to 127.
 inline constexpr int drumPadForNote(int note) noexcept { return note < 0 || note > 127 ? -1 : (note - drumBaseNote + 128) % 128; }
@@ -265,6 +265,11 @@ public:
     // With `extras`, a pad with a send or an output of its own adds to it as well as, or instead of, the result; without it every
     // pad plays on this track, so no sound is lost.
     std::array<float, 2> nextSample(DrumExtras* extras = nullptr) noexcept {
+        return nextSample(extras, [](std::size_t, float, float) { return false; });
+    }
+    const DrumPadSettings& padSettings(std::size_t pad) const noexcept { return pads[pad]; }
+    template<class Capture>
+    std::array<float, 2> nextSample(DrumExtras* extras, Capture&& capture) noexcept {
         std::array<float, 2> result{};
         const auto place = [&](float left, float right, int output, bool sends, const auto& send) {
             if (extras != nullptr) {
@@ -294,6 +299,7 @@ public:
                 sample[1] *= voice.velocity * 0.25f;
             }
             const auto pad = static_cast<std::size_t>(voice.pad);
+            if (capture(pad, sample[0], sample[1])) continue;
             if (!insertEnabled[pad]) {
                 place(sample[0], sample[1], voice.output, voice.sends, voice.send);
                 continue;
