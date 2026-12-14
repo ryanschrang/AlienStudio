@@ -984,7 +984,7 @@ public:
         addKnob(vinyl::noise, "Noise"); addKnob(vinyl::mix, "Mix"); finishSetup();
     }
     void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
-
+};
 
 // ---- External Audio Effect ---------------------------------------------------------
 

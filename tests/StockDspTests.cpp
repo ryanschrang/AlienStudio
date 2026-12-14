@@ -1048,6 +1048,7 @@ static void overdriveTests() {
     }
     for (int block : {1, 37, 1024}) check(render({18, 5000, .4, .8, -3}, block) == render({18, 5000, .4, .8, -3}, 256),
                                           "overdrive independent of host block size");
+}
 
 static void ringModTests() {
     const auto input = sine(440, .5, 24000);
