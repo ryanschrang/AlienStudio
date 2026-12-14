@@ -977,6 +977,62 @@ static void userExtensionChecks() {
     require(file.deleteFile(), "remove extension fixture");
 }
 
+static void userScriptSessionAllowlistChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::script::UserScript script;
+    const auto tracksBefore = controller.document().trackCount();
+    const auto scenesBefore = controller.document().sceneCount();
+    const auto api = alien::script::describeSupportedCommands();
+    require(api.contains("Script Console API") && api.contains("CreateTrack") && api.contains("SetTrackSolo")
+            && api.contains("InstallMidiDevice") && !api.contains("SetClipNotes"),
+            "Commands panel lists the public allowlist and keeps note payloads private");
+
+    constexpr auto session = R"({
+        "version": 1,
+        "commands": [
+            {"command":"CreateTrack","args":{}},
+            {"command":"CreateScene","args":{}},
+            {"command":"RenameScene","args":{"scene":0,"name":"Intro"}},
+            {"command":"ColorTrack","args":{"track":0,"colour":2}},
+            {"command":"SetTrackSolo","args":{"track":0,"soloed":true}},
+            {"command":"CreateClip","args":{"track":0,"scene":0}},
+            {"command":"SetLaunchQuantization","args":{"steps":4}},
+            {"command":"SetMasterVolume","args":{"gain":0.9}}
+        ]
+    })";
+    const auto review = script.preview(controller, session);
+    require(review.canApply && review.text.contains("Add \"") && review.text.contains("Intro"),
+            "session setup scripts preview track and scene edits");
+    require(script.apply(controller).changed
+            && controller.document().trackCount() == tracksBefore + 1
+            && controller.document().sceneCount() == scenesBefore + 1
+            && controller.document().scenes[0].name == "Intro"
+            && controller.document().tracks[0].settings.solo
+            && controller.document().linkOf(0, 0) != 0
+            && controller.undoLabel() == "Run script",
+            "session allowlist applies create/rename/solo/clip edits as one Run script");
+    require(controller.undo() && controller.document().trackCount() == tracksBefore
+            && controller.document().sceneCount() == scenesBefore
+            && !controller.document().tracks[0].settings.solo,
+            "one undo restores the pre-script session");
+
+    require(!script.preview(controller, R"({"version":1,"commands":[{"command":"PasteClip","args":{"track":0,"scene":0}}]})").canApply,
+            "clipboard paste stays outside the Script Console API");
+    require(!script.preview(controller, R"({"version":1,"commands":[{"command":"ImportClipAudio","args":{}}]})").canApply,
+            "decoded-audio commands stay outside the Script Console API");
+
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("AlienScriptSave", ".alienscript", false);
+    juce::String loaded;
+    require(alien::script::writeScriptFile(file, session).wasOk()
+            && alien::script::readScriptFile(file, loaded).wasOk() && loaded == session,
+            "Save script round-trips UTF-8 script text");
+    require(alien::script::writeScriptFile(file, {}).failed(), "empty scripts are refused on save");
+    require(file.deleteFile(), "remove save fixture");
+    std::cout << "PASS: user script session allowlist" << std::endl;
+}
+
 static void advancedTrackMappingChecks() {
     namespace cm = alien::controller_map;
     auto engine = std::make_unique<ToneEngine>();
@@ -1052,6 +1108,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     userScriptChecks();
     userExtensionChecks();
+    userScriptSessionAllowlistChecks();
     advancedTrackMappingChecks();
     projectTuningCommandChecks();
     exportSettingsCommandChecks();

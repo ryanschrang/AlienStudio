@@ -13,21 +13,22 @@ public:
         source.setMultiLine(true);
         source.setReturnKeyStartsNewLine(true);
         source.setTitle("Script source");
-        source.setText(R"({
-  "version": 1,
-  "commands": [
-    { "command": "RenameTrack", "args": { "track": 0, "name": "Bass" } }
-  ]
-})", false);
+        source.setText(exampleSessionSetup(), false);
 
         output.setMultiLine(true);
         output.setReadOnly(true);
         output.setTitle("Script preview and results");
-        for (auto* component : std::array<juce::Component*, 6>{&instructions, &source, &output, &open, &preview, &apply})
+        for (auto* component : std::array<juce::Component*, 9>{
+                 &instructions, &source, &output, &open, &save, &examples, &commands, &preview, &apply})
             addAndMakeVisible(component);
 
         apply.setEnabled(false);
         open.onClick = [this] { openFile(); };
+        save.onClick = [this] { saveFile(); };
+        examples.onClick = [this] { showExamples(); };
+        commands.onClick = [this] {
+            invalidateReview(script::describeSupportedCommands());
+        };
         source.onTextChange = [this] {
             if (apply.isEnabled() && source.getText() != reviewedText) invalidateReview("Script edited. Preview it again.");
         };
@@ -60,7 +61,7 @@ public:
                                        : alien::script::commandError(result));
         };
 
-        setSize(700, 490);
+        setSize(760, 520);
     }
 
     void resized() override {
@@ -69,6 +70,12 @@ public:
         bounds.removeFromTop(8);
         auto buttons = bounds.removeFromBottom(30);
         open.setBounds(buttons.removeFromLeft(116));
+        buttons.removeFromLeft(8);
+        save.setBounds(buttons.removeFromLeft(116));
+        buttons.removeFromLeft(8);
+        examples.setBounds(buttons.removeFromLeft(100));
+        buttons.removeFromLeft(8);
+        commands.setBounds(buttons.removeFromLeft(100));
         apply.setBounds(buttons.removeFromRight(90));
         buttons.removeFromRight(8);
         preview.setBounds(buttons.removeFromRight(100));
@@ -79,6 +86,56 @@ public:
     }
 
 private:
+    static juce::String exampleRenameTrack() {
+        return R"({
+  "version": 1,
+  "commands": [
+    { "command": "RenameTrack", "args": { "track": 0, "name": "Bass" } },
+    { "command": "SetTrackPan", "args": { "track": 0, "pan": -0.25 } },
+    { "command": "SetTempo", "args": { "bpm": 124 } }
+  ]
+})";
+    }
+
+    static juce::String exampleSessionSetup() {
+        return R"({
+  "version": 1,
+  "commands": [
+    { "command": "CreateTrack", "args": {} },
+    { "command": "CreateScene", "args": {} },
+    { "command": "RenameScene", "args": { "scene": 0, "name": "Intro" } },
+    { "command": "ColorTrack", "args": { "track": 0, "colour": 2 } },
+    { "command": "SetTrackVolume", "args": { "track": 0, "gain": 0.85 } },
+    { "command": "SetTrackSolo", "args": { "track": 0, "soloed": true } },
+    { "command": "CreateClip", "args": { "track": 0, "scene": 0 } },
+    { "command": "SetTempo", "args": { "bpm": 128 } },
+    { "command": "SetLaunchQuantization", "args": { "steps": 4 } }
+  ]
+})";
+    }
+
+    static juce::String exampleMidiExtension() {
+        return R"({
+  "version": 1,
+  "commands": [
+    {
+      "command": "InstallMidiDevice",
+      "args": {
+        "track": 0,
+        "devices": [
+          { "kind": "pitch", "on": true, "params": [12] },
+          { "kind": "velocity", "on": true, "params": [40, 110, 0] }
+        ]
+      }
+    },
+    {
+      "command": "MapController",
+      "args": { "source": "cc", "channel": 0, "controller": 16, "target": "pan", "track": 0 }
+    }
+  ]
+})";
+    }
+
     void openFile() {
         open.setEnabled(false);
         chooser = std::make_unique<juce::FileChooser>("Open Alien Studio script", juce::File{}, "*.alienscript;*.json");
@@ -96,6 +153,39 @@ private:
             });
     }
 
+    void saveFile() {
+        save.setEnabled(false);
+        chooser = std::make_unique<juce::FileChooser>("Save Alien Studio script", juce::File{}, "*.alienscript;*.json");
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe = juce::Component::SafePointer<ScriptConsole>(this)](const juce::FileChooser& dialog) {
+                if (!safe) return;
+                safe->save.setEnabled(true);
+                auto file = dialog.getResult();
+                if (file == juce::File{}) return;
+                if (file.getFileExtension().isEmpty()) file = file.withFileExtension("alienscript");
+                const auto result = script::writeScriptFile(file, safe->source.getText());
+                safe->output.setText(result.wasOk() ? ("Saved " + file.getFileName()) : result.getErrorMessage(), false);
+            });
+    }
+
+    void showExamples() {
+        juce::PopupMenu menu;
+        menu.addItem(1, "Session setup (tracks, scene, clip)");
+        menu.addItem(2, "Rename, pan and tempo");
+        menu.addItem(3, "MIDI device and controller map");
+        menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(&examples),
+            [safe = juce::Component::SafePointer<ScriptConsole>(this)](int selected) {
+                if (!safe || selected == 0) return;
+                juce::String text;
+                if (selected == 1) text = exampleSessionSetup();
+                else if (selected == 2) text = exampleRenameTrack();
+                else if (selected == 3) text = exampleMidiExtension();
+                safe->source.setText(text, false);
+                safe->invalidateReview("Example loaded. Preview it before applying.");
+            });
+    }
+
     void invalidateReview(const juce::String& message) {
         script.clear();
         reviewedText.clear();
@@ -108,7 +198,8 @@ private:
     juce::String reviewedText;
     juce::Label instructions;
     juce::TextEditor source, output;
-    juce::TextButton open{"Open script..."}, preview{"Preview"}, apply{"Apply"};
+    juce::TextButton open{"Open script..."}, save{"Save script..."}, examples{"Examples"},
+        commands{"Commands"}, preview{"Preview"}, apply{"Apply"};
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
