@@ -9,6 +9,6 @@ files: src/UserScript.h, src/UserScript.cpp, src/ScriptConsole.h, tests/CommandE
 format-bump: none
 depends-on: none
 blocked-by: none
-next: ready for review/merge; Windows Debug CI green on e5a6d59
-updated: 2026-12-14T13:50:00-05:00
-notes: PR #803 ready for review — session/mixer allowlist (61 commands) + Save/Examples/Commands UI. Debug CI green. Lua/JS and cloud still open.
+next: confirm Debug CI after rebase onto main (post #802)
+updated: 2026-12-14T14:11:00-05:00
+notes: Rebased onto main@ad80b58 (#802 C10 + #806 B7 soft). No CMakeLists conflict — #803 does not touch CMake. Head 24fe16c. Waiting CI.
