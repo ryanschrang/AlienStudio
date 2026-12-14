@@ -9,6 +9,6 @@ files: src/UserScript.h, src/UserScript.cpp, src/ScriptConsole.h, tests/CommandE
 format-bump: none
 depends-on: none
 blocked-by: none
-next: confirm Debug CI after rebase onto main (post #802)
-updated: 2026-12-14T14:11:00-05:00
-notes: Rebased onto main@ad80b58 (#802 C10 + #806 B7 soft). No CMakeLists conflict — #803 does not touch CMake. Head 24fe16c. Waiting CI.
+next: ready for human merge — CI green post-rebase
+updated: 2026-12-14T14:45:00-05:00
+notes: Rebased onto main@ad80b58 (#802 C10 + #806 B7 soft). No CMakeLists conflict. Head 67d5f14; Debug CI + Bugbot green; MERGEABLE/CLEAN.
