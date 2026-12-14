@@ -9,6 +9,6 @@ files: src/MusicXmlClip.h, src/PianoRollEditor.h, src/MainComponent.h, tests/Mus
 format-bump: none
 depends-on: none
 blocked-by: none
-next: draft PR open; wait for Windows CI on MusicXmlClipTests
-updated: 2026-12-14T10:45:00-05:00
-notes: Implemented MusicXML partwise clip I/O + Piano Roll Edit menu. Local MusicXmlClipTests all PASS. No notation view / .mxl / song MusicXML in this slice. Status writeup at store internal/c1-notation-status.md.
+next: awaiting human review/merge of #798
+updated: 2026-12-14T11:06:00-05:00
+notes: Windows Debug CI green on #798; marked ready for review. Local + CI MusicXmlClipTests covered. Still needs human merge; no notation view in this slice.
