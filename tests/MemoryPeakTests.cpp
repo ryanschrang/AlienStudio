@@ -650,13 +650,12 @@ static void rackQueueTests() {
     std::array<float, 512> left{}, right{};
     float* outputs[]{left.data(), right.data()};
     {
+        // Drain leftover MessageManager work from earlier cases so their allocations are not charged here.
+        pump(50);
         const auto before = liveBytes.load();
         auto engine = std::make_unique<ToneEngine>();
         const auto made = liveBytes.load() - before;
         require(engine->preparedRackChannels() == defaultChannels, "a new engine reserves the default rack's channels");
-        std::cout << "Engine heap after construction: " << std::fixed << std::setprecision(1)
-                  << static_cast<double>(made) / (1024.0 * 1024.0) << " MiB (rack hit queue "
-                  << static_cast<double>(chunk * static_cast<std::size_t>(defaultChannels)) / (1024.0 * 1024.0) << " MiB of it)\n";
         // MIDI-08 part 2 raised this from 8 MiB: note expression makes each track's clip buffers larger (about 9.3 MiB
         // in all). A larger session profile reserves more track storage at construction, so allow 64 KiB per track
         // above the supported 16-track profile while keeping the limit below the cost of reserving every rack queue.
@@ -678,7 +677,16 @@ static void rackQueueTests() {
             // ROADMAP 6.2 part 5: each pad's eight sends and its output are also held in the sampler's own copy of the pad's settings
             + static_cast<std::size_t>(alien::maxSessionTracks) * static_cast<std::size_t>(alien::drumPadCount) * (alien::DrumPadSettings::sendCount * sizeof(float) + sizeof(int)) * 2
             // ROADMAP 7.2: the rings and views that let a track record the master, a track or a bus (two channels per tap)
-            + static_cast<std::size_t>(alien::internalTapCount) * 2 * (3 * static_cast<std::size_t>(alien::PluginRuntime::blockSize)) * sizeof(float);
+            + static_cast<std::size_t>(alien::internalTapCount) * 2 * (3 * static_cast<std::size_t>(alien::PluginRuntime::blockSize)) * sizeof(float)
+            // FX-03 / INST-11: PWM + unison fields on every synth voice (live + Session tracks + Channel Rack pool)
+            // and the matching Patch knobs on each SynthEngine reserved at construction.
+            + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
+                * (alien::SynthEngine::maxVoices * (4 + 1 + alien::unison::voices) * sizeof(double)
+                   + 4 * sizeof(double));
+        std::cout << "Engine heap after construction: " << std::fixed << std::setprecision(1)
+                  << static_cast<double>(made) / (1024.0 * 1024.0) << " MiB (limit "
+                  << static_cast<double>(engineLimit) / (1024.0 * 1024.0) << " MiB; rack hit queue "
+                  << static_cast<double>(chunk * static_cast<std::size_t>(defaultChannels)) / (1024.0 * 1024.0) << " MiB of it)\n";
         require(made < engineLimit, "the engine no longer holds every rack channel's hit queue");
         engine->prepare(48000);
         auto rack = alien::rack::Project::createDefault();

@@ -5,7 +5,7 @@
 #include <vector>
 
 namespace alien::user_synth {
-enum class ControlScope { common, wavetable, fm, resonator, pluckedString, bowedString, additive };
+enum class ControlScope { common, wavetable, fm, resonator, pluckedString, bowedString, additive, pulse, unison };
 
 struct Control {
     const char* key;
@@ -25,7 +25,9 @@ struct Control {
             case ControlScope::pluckedString: return patch.waveform == Waveform::string && !patch.stringBow;
             case ControlScope::bowedString: return patch.waveform == Waveform::string && patch.stringBow;
             case ControlScope::additive: return patch.waveform == Waveform::additive;
-        }
+            case ControlScope::pulse: return patch.waveform == Waveform::pulse;
+            case ControlScope::unison: return patch.waveform == Waveform::unison;
+    }
         return false;
     }
 };
@@ -47,7 +49,11 @@ inline constexpr std::array controls{
     Control{"stringStiffness", "String stiffness", &Patch::stringStiffness, 0, 0.02, 0.00001, 0.001, ControlScope::pluckedString, true},
     Control{"stringBowPressure", "Bow pressure", &Patch::stringBowPressure, 0, 1, 0.001, 0.5, ControlScope::bowedString, true},
     Control{"stringBowSpeed", "Bow speed", &Patch::stringBowSpeed, 0, 1, 0.001, 0.5, ControlScope::bowedString, true},
-    Control{"addFade", "Harmonic fade (s)", &Patch::addFade, 0, 10, 0.001, 0.5, ControlScope::additive, true}
+    Control{"addFade", "Harmonic fade (s)", &Patch::addFade, 0, 10, 0.001, 0.5, ControlScope::additive, true},
+    Control{"pulseWidth", "Pulse width", &Patch::pulseWidth, 0.05, 0.5, 0.001, 0.25, ControlScope::pulse, true},
+    Control{"pwmDepth", "PWM depth", &Patch::pwmDepth, 0, 1, 0.001, 0.5, ControlScope::pulse, true},
+    Control{"pwmRate", "PWM rate (Hz)", &Patch::pwmRate, 0.05, 20, 0.01, 4, ControlScope::pulse, true},
+    Control{"unisonDetune", "Unison detune (cents)", &Patch::unisonDetune, 0, 50, 0.1, 12, ControlScope::unison, true}
 };
 // Older preset files contain only the first eight controls.
 inline constexpr std::size_t requiredControlCount = 8;

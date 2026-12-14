@@ -6,7 +6,7 @@
 #include "Tuning.h"
 
 namespace alien {
-enum class Waveform { sine, saw, square, fm, wavetable, modal, drum, additive, string };
+enum class Waveform { sine, saw, square, fm, wavetable, modal, drum, additive, string, pulse, unison };
 
 // INST-05: struck physical models (modal synthesis). A mallet's short raised-cosine push excites a few damped resonators,
 // one per vibration mode of the struck body, at that body's frequency ratios. Higher modes die away faster (by
@@ -200,12 +200,23 @@ struct Patch {
     // `stringBowLive` on and MPE expression on the note, its pressure is the bow pressure and its slide the bow speed
     // (the middle of the slide is 0.5). 0.5 and 0.5, the defaults, sound exactly as before. Bowed strings only.
     double stringBowPressure{0.5}, stringBowSpeed{0.5}; int stringBowLive{0};
+    // INST-11 / FX-03: PWM pulse (Waveform::pulse). `pulseWidth` is the duty cycle (0.05..0.5); `pwmDepth` how far an
+    // LFO moves it (0..1 of the remaining room toward a thin pulse); `pwmRate` the LFO rate in Hz. Unused elsewhere.
+    double pulseWidth{0.5}, pwmDepth{0.0}, pwmRate{4.0};
+    // INST-11 / FX-03: unison supersaw (Waveform::unison). Seven detuned saws; `unisonDetune` is the outer voices'
+    // offset in cents (0..50). Unused elsewhere.
+    double unisonDetune{12.0};
 };
+namespace unison {
+inline constexpr int voices = 7;
+// Fractions of the detune span for the seven saws (centre at 0, outer at +-1).
+inline constexpr std::array<double, voices> spread{{-1.0, -2.0 / 3.0, -1.0 / 3.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0}};
+}
 namespace mpeslide { inline constexpr int filter = 0, tone = 1, level = 2, targetCount = 3; }
 namespace layerwave { inline constexpr int off = 0, sine = 1, saw = 2, square = 3, count = 4; }
 // Factory sounds. Indices 0-2 are stored in existing projects and must keep
 // their sound; add new presets only at the end.
-inline constexpr std::array<Patch, 50> presets{{
+inline constexpr std::array<Patch, 56> presets{{
     // waveform          attack  decay  sustain release cutoff
     {Waveform::saw,      0.01,   0.12,  0.7,    0.18,   8000.0}, // Lead (saw)
     {Waveform::square,   0.005,  0.12,  0.6,    0.08,   900.0},  // Bass (square)
@@ -269,7 +280,14 @@ inline constexpr std::array<Patch, 50> presets{{
     // INST-05 part 4: a piano whose stiffness rises with pitch                                                                                                                                                                                       stiffness track
     {Waveform::string,   0.001,  0.01,  1.00,   0.30,   16000.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.60, 3.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.12, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0004, 1.5},  // Concert Piano
     // INST-05 part 5: an MPE violin; pressure is the bow pressure and slide the bow speed (slide moves no filter)                                                                  floor                     (slide, layer, stiffness)            bow pressure, speed, live
-    {Waveform::string,   0.08,   0.10,  1.00,   0.30,   9000.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.80, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 1, 0.10, 1.0, 0.0, 0.0, 0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 1}   // MPE Bowed Violin
+    {Waveform::string,   0.08,   0.10,  1.00,   0.30,   9000.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.80, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 1, 0.10, 1.0, 0.0, 0.0, 0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 1},  // MPE Bowed Violin
+    // INST-11 PWM / unison (defaults fill earlier fields; pulseWidth/pwmDepth/pwmRate/unisonDetune at the end)
+    {Waveform::pulse,    0.005,  0.12,  0.70,   0.15,   5000.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.25, 0.0, 4.0, 12.0},  // PWM Lead
+    {Waveform::pulse,    0.002,  0.18,  0.55,   0.10,   1800.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.18, 0.55, 0.35, 12.0}, // PWM Bass
+    {Waveform::pulse,    0.40,   0.80,  0.85,   1.20,   3500.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.35, 0.70, 0.20, 12.0}, // PWM Pad
+    {Waveform::unison,   0.01,   0.20,  0.75,   0.25,   7000.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.5, 0.0, 4.0, 18.0}, // Unison Lead
+    {Waveform::unison,   0.003,  0.15,  0.70,   0.12,   2200.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.5, 0.0, 4.0, 10.0}, // Unison Bass
+    {Waveform::unison,   0.50,   1.00,  0.85,   1.50,   4500.0,  1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0, 0.5, 1.0, 0, 55.0, 0.3, 0.0, 1.0, 0.0, 0.05, 2000.0, {{1.0f, 0, 0, 0, 0, 0, 0, 0}}, 0.0, 0, 0.2, 0.3, 0.0, 0.0, 0, 2.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0, 0.5, 0.0, 4.0, 28.0}  // Unison Pad
 }};
 // Display names, index-aligned with presets.
 inline constexpr std::array<const char*, presets.size()> presetNames{{
@@ -283,7 +301,8 @@ inline constexpr std::array<const char*, presets.size()> presetNames{{
     "MPE Breath Pad", "MPE FM Voice", "MPE Bowed Swell", "MPE Press Lead",
     "MPE Morph Pad", "MPE Slide Keys", "MPE Dual Lead", "Layer Wide Saw",
     "String Piano", "Stiff Wire",
-    "Drum Rim", "Drum Cowbell", "Concert Piano", "MPE Bowed Violin"
+    "Drum Rim", "Drum Cowbell", "Concert Piano", "MPE Bowed Violin",
+    "PWM Lead", "PWM Bass", "PWM Pad", "Unison Lead", "Unison Bass", "Unison Pad"
 }};
 inline constexpr int presetCount = static_cast<int>(presets.size());
 
@@ -390,6 +409,10 @@ public:
         p.stringBowPressure = within(p.stringBowPressure, 0.0, 1.0, 0.5);
         p.stringBowSpeed = within(p.stringBowSpeed, 0.0, 1.0, 0.5);
         p.stringBowLive = std::clamp(p.stringBowLive, 0, 1);
+        p.pulseWidth = within(p.pulseWidth, 0.05, 0.5, 0.5);
+        p.pwmDepth = within(p.pwmDepth, 0.0, 1.0, 0.0);
+        p.pwmRate = within(p.pwmRate, 0.05, 20.0, 4.0);
+        p.unisonDetune = within(p.unisonDetune, 0.0, 50.0, 12.0);
         patch = p;
     }
     // Only the audition engine calls this, on its audio thread. Existing
@@ -485,6 +508,17 @@ public:
             const double normal = total > 0 ? 1.0 / total : 0.0;   // all harmonics in phase peak at the sum of levels
             for (auto& a : chosen->addAmp) a *= normal;
             chosen->addFade = patch.addFade > 0 ? std::exp(-1.0 / (patch.addFade * sampleRate)) : 1.0;
+        }
+        if (patch.waveform == Waveform::pulse) {   // INST-11 PWM
+            chosen->pulseWidth = patch.pulseWidth;
+            chosen->pwmDepth = patch.pwmDepth;
+            chosen->pwmPhase = 0.0;
+            chosen->pwmIncrement = patch.pwmRate / sampleRate;
+        }
+        if (patch.waveform == Waveform::unison) {   // INST-11 supersaw
+            chosen->unisonDetune = patch.unisonDetune;
+            // Start together so zero detune stays a single saw; spread comes only from detune rates.
+            chosen->unisonPhase.fill(0.0);
         }
         if (patch.waveform == Waveform::string) {   // INST-05 strings: each harmonic's starting level and fade
             const double bright = std::clamp(patch.hardness * (0.6 + 0.4 * static_cast<double>(chosen->velocity))
@@ -680,6 +714,23 @@ public:
             if (v.waveform == Waveform::square) {
                 value = (v.phase < 0.5 ? 1.0 : -1.0) + blep(v.phase, increment)
                     - blep(std::fmod(v.phase + 0.5, 1.0), increment);
+            }
+            if (v.waveform == Waveform::pulse) {   // INST-11: variable-width pulse with optional PWM LFO
+                const double lfo = std::sin(6.283185307179586 * v.pwmPhase);
+                const double width = std::clamp(v.pulseWidth - v.pwmDepth * (v.pulseWidth - 0.05) * (0.5 + 0.5 * lfo), 0.05, 0.5);
+                const double fall = v.phase - width; const double wrapped = fall - std::floor(fall);
+                value = (v.phase < width ? 1.0 : -1.0) + blep(v.phase, increment) - blep(wrapped, increment);
+                v.pwmPhase += v.pwmIncrement; if (v.pwmPhase >= 1.0) v.pwmPhase -= std::floor(v.pwmPhase);
+            }
+            if (v.waveform == Waveform::unison) {   // INST-11: seven detuned band-limited saws
+                value = 0.0;
+                for (std::size_t i = 0; i < v.unisonPhase.size(); ++i) {
+                    const double detune = unison::spread[i] * v.unisonDetune / 1200.0;
+                    const double step = std::min(0.45, increment * std::exp2(detune));
+                    value += 2 * v.unisonPhase[i] - 1 - blep(v.unisonPhase[i], step);
+                    v.unisonPhase[i] += step; if (v.unisonPhase[i] >= 1.0) v.unisonPhase[i] -= 1.0;
+                }
+                value /= static_cast<double>(unison::voices);
             }
             if (v.layerWave != layerwave::off) {   // INST-09 part 3: the second sound, crossfaded in before the filter
                 const double li = std::min(0.45, increment * v.layerRatio);
@@ -901,6 +952,8 @@ private:
             bowSpeedNow{0.5}, bowPressureApplied{0.5}, bowSpeedApplied{0.5};
         bool bowLive{};
         std::array<float, strings::harmonics> strStretch{}, strPhase{}; bool strStiff{};   // INST-05 part 3: stiff strings (floats keep the voice small)   // INST-05 strings (noise: drumNoiseState, drumLow)
+        double pulseWidth{0.5}, pwmDepth{}, pwmPhase{}, pwmIncrement{};                   // INST-11 PWM
+        double unisonDetune{12.0}; std::array<double, unison::voices> unisonPhase{};      // INST-11 unison
         float velocity{}; Waveform waveform{Waveform::sine}; Envelope envelope;
         bool active() const noexcept { return envelope.state() != Envelope::Stage::idle; }
     };

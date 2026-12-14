@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 19> catalog{{
+inline constexpr std::array<Info, 22> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -44,6 +44,10 @@ inline constexpr std::array<Info, 19> catalog{{
     {"convolution", "Alien Convolution Reverb", "Original built-in stereo chamber impulse response with tone, wet output and aligned dry/wet mix"},
     {"pitchcorrect", "Alien Pitch Correct", "Pulls a monophonic voice or instrument to the nearest note of a key and scale, with retune speed and mix"},
     {"external", "External Audio Effect", "Sends the chain to outboard hardware and brings it back, delay compensated"},
+    // FX-03: everyday Ableton Utility / Auto Pan / Overdrive gaps (append-only; earlier ids keep their indices).
+    {"utility", "Alien Utility", "Gain, balance, stereo width, mono fold and polarity invert"},
+    {"autopan", "Alien Auto Pan", "Stereo amplitude LFO with rate, depth, shape, phase offset and mix"},
+    {"overdrive", "Alien Overdrive", "Asymmetric soft-clip overdrive with tone, dynamics, mix and output trim"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -89,6 +93,17 @@ inline constexpr const char *attack = "attack", *sustain = "sustain", *mix = "mi
 }
 namespace chorus {
 inline constexpr const char *rate = "rate", *depth = "depth", *mix = "mix";
+}
+namespace utility {
+inline constexpr const char *gain = "gain", *balance = "balance", *width = "width", *mono = "mono",
+    *invertLeft = "invertLeft", *invertRight = "invertRight";
+}
+namespace autopan {
+inline constexpr const char *rate = "rate", *depth = "depth", *phase = "phase", *shape = "shape", *mix = "mix";
+inline const juce::StringArray& shapeNames() { static const juce::StringArray n{"Sine", "Triangle"}; return n; }
+}
+namespace overdrive {
+inline constexpr const char *drive = "drive", *tone = "tone", *dynamics = "dynamics", *mix = "mix", *output = "output";
 }
 namespace gate {
 inline constexpr const char *threshold = "threshold", *range = "range", *attack = "attack", *hold = "hold", *release = "release";
@@ -962,6 +977,113 @@ private:
     dsp::ConvolutionReverb engine;
 };
 
+// ---- Utility / Auto Pan / Overdrive (FX-03) ------------------------------------
+
+class UtilityEffect final : public Effect {
+public:
+    UtilityEffect() : Effect(catalog[19], layout()) {
+        gain = parameter(utility::gain); balance = parameter(utility::balance); width = parameter(utility::width);
+        mono = parameters.getParameter(utility::mono); invertLeft = parameters.getParameter(utility::invertLeft);
+        invertRight = parameters.getParameter(utility::invertRight);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    dsp::Utility::Settings settings() const noexcept {
+        return {gain->get(), balance->get(), width->get(), mono->getValue() >= 0.5f, invertLeft->getValue() >= 0.5f,
+                invertRight->getValue() >= 0.5f};
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(utility::gain, "Gain", {-60, 24, 0}, 0, dbFormat()));
+        l.add(floatParameter(utility::balance, "Balance", {-1, 1, 0}, 0, percentFormat()));
+        l.add(floatParameter(utility::width, "Width", {0, 2, 0}, 1, percentFormat()));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{utility::mono, 1}, "Mono", false));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{utility::invertLeft, 1}, "Invert left", false));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{utility::invertRight, 1}, "Invert right", false));
+        return l;
+    }
+    juce::AudioParameterFloat *gain{}, *balance{}, *width{};
+    juce::RangedAudioParameter *mono{}, *invertLeft{}, *invertRight{};
+    dsp::Utility engine;
+};
+
+class AutoPanEffect final : public Effect {
+public:
+    AutoPanEffect() : Effect(catalog[20], layout()) {
+        speed = parameter(autopan::rate); depth = parameter(autopan::depth); phase = parameter(autopan::phase);
+        mix = parameter(autopan::mix); shape = parameters.getParameter(autopan::shape);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    dsp::AutoPan::Settings settings() const noexcept {
+        return {speed->get(), depth->get(), phase->get(), mix->get(),
+                shape->getValue() >= 0.5f ? dsp::AutoPan::Shape::triangle : dsp::AutoPan::Shape::sine};
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(autopan::rate, "Rate", {.05f, 10, 1}, 1, plainFormat(" Hz")));
+        l.add(floatParameter(autopan::depth, "Depth", {0, 1, 0}, .7f, percentFormat()));
+        l.add(floatParameter(autopan::phase, "Phase", {0, 180, 0}, 180, plainFormat(" deg", 0)));
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{autopan::shape, 1}, "Shape", autopan::shapeNames(), 0));
+        l.add(floatParameter(autopan::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *speed{}, *depth{}, *phase{}, *mix{};
+    juce::RangedAudioParameter* shape{};
+    dsp::AutoPan engine;
+};
+
+class OverdriveEffect final : public Effect {
+public:
+    OverdriveEffect() : Effect(catalog[21], layout()) {
+        drive = parameter(overdrive::drive); tone = parameter(overdrive::tone); dynamics = parameter(overdrive::dynamics);
+        mix = parameter(overdrive::mix); output = parameter(overdrive::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    dsp::Overdrive::Settings settings() const noexcept {
+        return {drive->get(), tone->get(), dynamics->get(), mix->get(), output->get()};
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(overdrive::drive, "Drive", {0, 40, 12}, 12, dbFormat()));
+        l.add(floatParameter(overdrive::tone, "Tone", {500, 20000, 4000}, 6500,
+            Format{[](float v, int) { return v >= 19999.0f ? juce::String("Open") : formatFrequency(v); },
+                   [](const juce::String& t) { return t.containsIgnoreCase("open") ? 20000.0f : parseFrequency(t); }}));
+        l.add(floatParameter(overdrive::dynamics, "Dynamics", {0, 1, 0}, .35f, percentFormat()));
+        l.add(floatParameter(overdrive::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(overdrive::output, "Output", {-24, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *drive{}, *tone{}, *dynamics{}, *mix{}, *output{};
+    dsp::Overdrive engine;
+};
+
 // INTEL-01: pitch correction to a key and scale (PitchCorrect.h). Key and scale are numbered choices (C = 0; the
 // scales in the Piano Roll's order, chromatic last). It reports the shifter's delay as its latency.
 class PitchCorrectEffect final : public Effect {
@@ -1038,6 +1160,9 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[15].id) return std::make_unique<MultibandEffect>();
     if (id == catalog[16].id) return std::make_unique<ConvolutionEffect>();
     if (id == catalog[17].id) return std::make_unique<PitchCorrectEffect>();
+    if (id == catalog[19].id) return std::make_unique<UtilityEffect>();
+    if (id == catalog[20].id) return std::make_unique<AutoPanEffect>();
+    if (id == catalog[21].id) return std::make_unique<OverdriveEffect>();
     return {};
 }
 

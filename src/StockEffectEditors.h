@@ -902,6 +902,63 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 5, area.getWidth() / 5); }
 };
 
+class UtilityEditor final : public EffectEditor {
+public:
+    explicit UtilityEditor(UtilityEffect& e) : EffectEditor(e, ui::colours::accent, 640, 260) {
+        addKnob(utility::gain, "Gain"); addKnob(utility::balance, "Balance"); addKnob(utility::width, "Width");
+        mono.setButtonText("Mono"); invertLeft.setButtonText("Invert L"); invertRight.setButtonText("Invert R");
+        for (auto* b : {&mono, &invertLeft, &invertRight}) { b->setClickingTogglesState(true); addAndMakeVisible(*b); }
+        monoAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, utility::mono, mono);
+        leftAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, utility::invertLeft, invertLeft);
+        rightAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, utility::invertRight, invertRight);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        layoutKnobs(area.removeFromTop(140), 0, 3, area.getWidth() / 3);
+        area.removeFromTop(8);
+        auto row = area.removeFromTop(28);
+        const int w = row.getWidth() / 3;
+        mono.setBounds(row.removeFromLeft(w).reduced(4, 0));
+        invertLeft.setBounds(row.removeFromLeft(w).reduced(4, 0));
+        invertRight.setBounds(row.reduced(4, 0));
+    }
+private:
+    juce::ToggleButton mono, invertLeft, invertRight;
+    std::unique_ptr<Attachments::ButtonAttachment> monoAttachment, leftAttachment, rightAttachment;
+};
+
+class AutoPanEditor final : public EffectEditor {
+public:
+    explicit AutoPanEditor(AutoPanEffect& e) : EffectEditor(e, ui::colours::accent, 560, 260) {
+        addKnob(autopan::rate, "Rate"); addKnob(autopan::depth, "Depth"); addKnob(autopan::phase, "Phase");
+        addKnob(autopan::mix, "Mix");
+        shape.addItemList(autopan::shapeNames(), 1); shape.setTitle("Shape");
+        addAndMakeVisible(shape);
+        shapeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, autopan::shape, shape);
+        follow(shape, autopan::shape);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        shape.setBounds(area.removeFromTop(28).removeFromLeft(160));
+        area.removeFromTop(8);
+        layoutKnobs(area, 0, 4, area.getWidth() / 4);
+    }
+private:
+    juce::ComboBox shape;
+    std::unique_ptr<Attachments::ComboBoxAttachment> shapeAttachment;
+};
+
+class OverdriveEditor final : public EffectEditor {
+public:
+    explicit OverdriveEditor(OverdriveEffect& e) : EffectEditor(e, ui::colours::accent, 560, 220) {
+        addKnob(overdrive::drive, "Drive"); addKnob(overdrive::tone, "Tone"); addKnob(overdrive::dynamics, "Dynamics");
+        addKnob(overdrive::mix, "Mix"); addKnob(overdrive::output, "Output"); finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 5, area.getWidth() / 5); }
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1060,6 +1117,9 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[16].id) return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
     if (id == catalog[17].id) return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
     if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
+    if (id == catalog[19].id) return new UtilityEditor(static_cast<UtilityEffect&>(effect));
+    if (id == catalog[20].id) return new AutoPanEditor(static_cast<AutoPanEffect&>(effect));
+    if (id == catalog[21].id) return new OverdriveEditor(static_cast<OverdriveEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
