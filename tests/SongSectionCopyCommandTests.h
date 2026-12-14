@@ -47,8 +47,20 @@ static void songSectionCopyCommandChecks() {
     };
     const auto originalsStay = [&] {
         for (const auto& r : base.timeline.regions) if (song.find(r.id) == nullptr || *song.find(r.id) != r) return false;
-        return song.chords == base.timeline.chords && song.markers == base.timeline.markers && song.loopStart == base.timeline.loopStart
+        for (const auto& chord : base.timeline.chords) if (song.findChord(chord.id) == nullptr || *song.findChord(chord.id) != chord) return false;
+        return song.markers == base.timeline.markers && song.loopStart == base.timeline.loopStart
             && song.loopEnd == base.timeline.loopEnd && song.findSection(verse.section) != nullptr && *song.findSection(verse.section) == *base.timeline.findSection(verse.section);
+    };
+    const auto chordCopiedAt = [&](std::int64_t delta) {
+        require(base.timeline.chords.size() == 1, "fixture has one chord");
+        const auto& original = base.timeline.chords.front();
+        int copies = 0;
+        for (const auto& chord : song.chords) {
+            if (chord.id == original.id) continue;
+            if (chord.start == original.start + delta && chord.end == original.end + delta
+                && chord.root == original.root && chord.quality == original.quality) ++copies;
+        }
+        return copies;
     };
 
     // Every edit: Preview changes nothing live, execute does what Preview said, one named Undo step, and Undo restores it.
@@ -57,22 +69,25 @@ static void songSectionCopyCommandChecks() {
         const auto preview = commands.preview(edit);
         require(preview.ok && preview.changed && historyOf(c) == history && alien::sameContent(base, c.document()), what);
         const auto result = commands.execute(edit);
-        require(result.ok && result.changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Copy section and clips" && happened(), what);
+        require(result.ok && result.changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Copy section, clips and chords" && happened(), what);
         require(c.undo() && alien::sameContent(base, c.document()) && c.redo() && happened(), what);
         require(c.undo() && alien::sameContent(base, c.document()), what);
     };
 
-    // A copy at bar 11: a second Verse with the same colour and copies of its three clips; everything else stays.
+    // A copy at bar 11: a second Verse with the same colour, copies of its three clips and its chord; originals stay.
     step(cmd::CopySongSection{verse.section, 10 * bar}, [&] {
         const auto verses = sectionsNamed("Verse");
         return verses.size() == 2 && verses[1].start == 10 * bar && verses[1].end == 12 * bar && verses[1].colour == verse.colour
-            && verses[1].id != verse.section && copiesAt(8 * bar) == 3 && song.regions.size() == base.timeline.regions.size() + 3 && originalsStay();
-    }, "CopySongSection adds a copy of the section and its clips");
+            && verses[1].id != verse.section && copiesAt(8 * bar) == 3 && chordCopiedAt(8 * bar) == 1
+            && song.regions.size() == base.timeline.regions.size() + 3 && song.chords.size() == base.timeline.chords.size() + 1
+            && originalsStay();
+    }, "CopySongSection adds a copy of the section, its clips and chords");
     // An empty section is copied on its own.
     step(cmd::CopySongSection{outro.section, 12 * bar}, [&] {
         const auto outros = sectionsNamed("Outro");
         return outros.size() == 2 && outros[1].start == 12 * bar && outros[1].colour == outro.colour
-            && song.regions.size() == base.timeline.regions.size() && originalsStay();
+            && song.regions.size() == base.timeline.regions.size() && song.chords.size() == base.timeline.chords.size()
+            && originalsStay();
     }, "an empty section is copied on its own");
     const auto idAt = [&](const alien::timeline::Timeline& t, int row, std::int64_t start) {
         for (const auto& r : t.regions) if (r.row == row && r.start == start) return r.id;

@@ -48,9 +48,16 @@ static void songSectionMoveCommandChecks() {
         return s != nullptr && s->start == start && s->end == end;
     };
     const auto restAsBefore = [&] {
-        return shifted(after, 0) && shifted(outside, 0) && shifted(first, 0) && song.regions.size() == 6 && song.chords == base.timeline.chords
+        return shifted(after, 0) && shifted(outside, 0) && shifted(first, 0) && song.regions.size() == 6
             && song.markers == base.timeline.markers && song.loopStart == base.timeline.loopStart && song.loopEnd == base.timeline.loopEnd
             && song.lengthBars == base.timeline.lengthBars && sectionAt(intro.section, 0, bar);
+    };
+    const auto chordShifted = [&](std::int64_t delta) {
+        require(base.timeline.chords.size() == 1, "fixture has one chord");
+        const auto& was = base.timeline.chords.front();
+        const auto* now = song.findChord(was.id);
+        return now != nullptr && now->start == was.start + delta && now->end == was.end + delta
+            && now->root == was.root && now->quality == was.quality;
     };
 
     // Every edit: Preview changes nothing live, execute does what Preview said, one named Undo step, and Undo restores it.
@@ -60,23 +67,26 @@ static void songSectionMoveCommandChecks() {
         const auto preview = commands.preview(edit);
         require(preview.ok && preview.changed && historyOf(c) == history && alien::sameContent(before, c.document()), what);
         const auto result = commands.execute(edit);
-        require(result.ok && result.changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Move section and clips" && happened(), what);
+        require(result.ok && result.changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Move section, clips and chords" && happened(), what);
         require(c.undo() && alien::sameContent(before, c.document()) && c.redo() && happened(), what);
         require(c.undo() && alien::sameContent(base, c.document()), what);
     };
 
-    // The section and its three clips move together; the clip that starts at its end, the others, the chord and the loop stay.
+    // The section, its three clips and the wholly-contained chord move together; the clip that starts at its end, the
+    // others and the loop stay.
     step(cmd::MoveSongSection{verse.section, 10 * bar}, [&] {
         return sectionAt(verse.section, 10 * bar, 12 * bar) && shifted(a, 8 * bar) && shifted(b, 8 * bar) && shifted(p, 8 * bar)
-            && sectionAt(outro.section, 8 * bar, 9 * bar) && restAsBefore();
-    }, "MoveSongSection moves the section and the clips inside it");
+            && chordShifted(8 * bar) && sectionAt(outro.section, 8 * bar, 9 * bar) && restAsBefore();
+    }, "MoveSongSection moves the section, clips and chords inside it");
     // A short move lands on where the section was, right after the adjacent Intro.
     step(cmd::MoveSongSection{verse.section, bar}, [&] {
-        return sectionAt(verse.section, bar, 3 * bar) && shifted(a, -bar) && shifted(b, -bar) && shifted(p, -bar) && restAsBefore();
+        return sectionAt(verse.section, bar, 3 * bar) && shifted(a, -bar) && shifted(b, -bar) && shifted(p, -bar)
+            && chordShifted(-bar) && restAsBefore();
     }, "a move that overlaps the section's old place");
     // An empty section moves alone.
     step(cmd::MoveSongSection{outro.section, 12 * bar}, [&] {
-        return sectionAt(outro.section, 12 * bar, 13 * bar) && shifted(a, 0) && shifted(b, 0) && shifted(p, 0) && restAsBefore();
+        return sectionAt(outro.section, 12 * bar, 13 * bar) && shifted(a, 0) && shifted(b, 0) && shifted(p, 0)
+            && chordShifted(0) && restAsBefore();
     }, "an empty section moves on its own");
 
     // An unchanged start adds no step and keeps Redo.
@@ -113,6 +123,12 @@ static void songSectionMoveCommandChecks() {
         run(cmd::MoveSongClips{{first}, bar + bar / 2}, "fixture: a clip across the section's start");
         says(cmd::MoveSongSection{verse.section, 10 * bar}, "crosses");
         require(c.undo(), "undo the crossing fixture");
+        // A chord that crosses either edge.
+        const auto chordId = base.timeline.chords.front().id;
+        require(commands.execute(cmd::EditSongChord{chordId, 2 * bar, 4 * bar + bar / 2, 0, alien::ChordType::major}).changed,
+                "fixture: a chord across the section's end");
+        says(cmd::MoveSongSection{verse.section, 10 * bar}, "chord crosses");
+        require(c.undo() && alien::sameContent(base, c.document()), "undo the crossing chord fixture");
         // A group that reaches outside the section.
         run(cmd::GroupSongClips{{a, outside}}, "fixture: a group across the section");
         says(cmd::MoveSongSection{verse.section, 10 * bar}, "grouped");
