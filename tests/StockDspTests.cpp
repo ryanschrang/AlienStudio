@@ -968,6 +968,88 @@ static void deesserTests() {
     check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "de-esser sanitises invalid inputs and settings");
 }
 
+static void utilityTests() {
+    const auto inputL = noise(48000, .4, 3), inputR = noise(48000, .4, 7);
+    const auto render = [&](Utility::Settings settings, int block) {
+        Utility e; e.prepare(rate); auto l = inputL, r = inputR;
+        for (int at = 0; at < 48000; at += block) e.process(l.data() + at, r.data() + at, std::min(block, 48000 - at), settings);
+        return std::pair{l, r};
+    };
+    check(render({}, 37) == std::pair{inputL, inputR}, "utility defaults are exact identity");
+    {
+        auto out = render({.gainDb = -6}, 64);
+        near(peakOf(out.first, 0, 48000), peakOf(inputL, 0, 48000) * dbToGain(-6), 1e-3, "utility gain scales both channels");
+    }
+    {
+        auto out = render({.mono = true}, 64);
+        bool same = true; for (int i = 0; i < 48000; ++i) same = same && out.first[static_cast<std::size_t>(i)] == out.second[static_cast<std::size_t>(i)];
+        check(same, "utility mono folds left and right together");
+    }
+    {
+        auto out = render({.invertLeft = true, .invertRight = true}, 64);
+        bool flipped = true;
+        for (int i = 0; i < 48000; ++i)
+            flipped = flipped && out.first[static_cast<std::size_t>(i)] == -inputL[static_cast<std::size_t>(i)]
+                && out.second[static_cast<std::size_t>(i)] == -inputR[static_cast<std::size_t>(i)];
+        check(flipped, "utility polarity invert flips both channels");
+    }
+    {
+        auto out = render({.width = 0}, 64);
+        bool mono = true; for (int i = 0; i < 48000; ++i) mono = mono && out.first[static_cast<std::size_t>(i)] == out.second[static_cast<std::size_t>(i)];
+        check(mono, "utility zero width collapses to mid");
+    }
+    for (int block : {1, 37, 1024}) check(render({.gainDb = 3, .balance = .25, .width = 1.4}, block) == render({.gainDb = 3, .balance = .25, .width = 1.4}, 512),
+                                          "utility independent of host block size");
+}
+
+static void autoPanTests() {
+    std::vector<float> input(48000, .5f);
+    const auto render = [&](AutoPan::Settings settings, int block) {
+        AutoPan e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 48000; at += block) e.process(l.data() + at, r.data() + at, std::min(block, 48000 - at), settings);
+        return std::pair{l, r};
+    };
+    check(render({1, 0, 180, 1}, 37) == std::pair{input, input}, "auto pan zero depth is exact dry");
+    check(render({1, .8, 180, 0}, 37) == std::pair{input, input}, "auto pan zero mix is exact dry");
+    {
+        auto out = render({2, 1, 180, 1}, 64);
+        int leftLouder = 0, rightLouder = 0;
+        for (int i = 0; i < 48000; ++i) {
+            if (out.first[static_cast<std::size_t>(i)] > out.second[static_cast<std::size_t>(i)] + 1e-4f) ++leftLouder;
+            if (out.second[static_cast<std::size_t>(i)] > out.first[static_cast<std::size_t>(i)] + 1e-4f) ++rightLouder;
+        }
+        check(leftLouder > 1000 && rightLouder > 1000, "auto pan with 180 phase swings between left and right");
+    }
+    for (int block : {1, 37, 512}) check(render({1.5, .7, 90, 1}, block) == render({1.5, .7, 90, 1}, 256),
+                                         "auto pan independent of host block size");
+}
+
+static void overdriveTests() {
+    const auto input = sine(220, .4, 48000);
+    const auto render = [&](Overdrive::Settings settings, int block) {
+        Overdrive e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 48000; at += block) e.process(l.data() + at, r.data() + at, std::min(block, 48000 - at), settings);
+        return std::pair{l, r};
+    };
+    check(render({0, 20000, 0, 0, 0}, 37) == std::pair{input, input}, "overdrive zero mix is exact dry");
+    {
+        auto clean = render({0, 20000, 0, 1, 0}, 64), driven = render({24, 20000, 0, 1, 0}, 64);
+        check(peakOf(driven.first, 1000, 40000) > peakOf(clean.first, 1000, 40000), "overdrive drive raises the wet level before trim");
+        bool richer = false;
+        for (int i = 1000; i < 40000; ++i)
+            if (std::abs(driven.first[static_cast<std::size_t>(i)]) != std::abs(clean.first[static_cast<std::size_t>(i)])) richer = true;
+        check(richer, "overdrive changes the waveform");
+    }
+    {
+        Overdrive e; e.prepare(rate); std::vector<float> l(48000, .9f), r = l;
+        e.process(l.data(), r.data(), 48000, {36, 8000, .8, 1, 0});
+        bool valid = true; for (float v : l) valid = valid && finite(v) && std::abs(v) <= 1.01f;
+        check(valid, "overdrive stays bounded with heavy drive and dynamics");
+    }
+    for (int block : {1, 37, 1024}) check(render({18, 5000, .4, .8, -3}, block) == render({18, 5000, .4, .8, -3}, 256),
+                                          "overdrive independent of host block size");
+}
+
 #include "MultibandDspTests.h"
 #include "ConvolutionDspTests.h"
 int main() {
@@ -980,6 +1062,9 @@ int main() {
     transientTests();
     phaserTests();
     chorusTests();
+    utilityTests();
+    autoPanTests();
+    overdriveTests();
     smootherTests();
     biquadTests();
     eqTests();
@@ -992,6 +1077,6 @@ int main() {
     filterTests();
     saturatorTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator)");
+    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive)");
     return 0;
 }

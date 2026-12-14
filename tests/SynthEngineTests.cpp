@@ -852,6 +852,67 @@ static void bowTests() {
     std::cout << "PASS: bow pressure and speed" << std::endl;
 }
 
+// INST-11: PWM pulse and unison supersaw (FX-03 batch).
+static void pwmUnisonTests() {
+    using namespace alien;
+    require(presetCount >= 56 && std::string(presetNames[50]) == "PWM Lead" && std::string(presetNames[55]) == "Unison Pad"
+            && presets[50].waveform == Waveform::pulse && presets[53].waveform == Waveform::unison
+            && presets[49].waveform == Waveform::string,
+            "PWM and unison presets append after earlier ones");
+    require(presets[50].pulseWidth == 0.25 && presets[51].pwmDepth > 0.0 && presets[53].unisonDetune == 18.0,
+            "PWM and unison presets expose their shaping controls");
+    {
+        SynthEngine narrow, wide;
+        Patch n{Waveform::pulse, 0.001, 0.01, 1.0, 0.05, 20000.0}; n.pulseWidth = 0.1; n.pwmDepth = 0;
+        Patch w{Waveform::pulse, 0.001, 0.01, 1.0, 0.05, 20000.0}; w.pulseWidth = 0.5; w.pwmDepth = 0;
+        for (auto* s : {&narrow, &wide}) { s->prepare(48000); }
+        narrow.setPatch(n); wide.setPatch(w);
+        narrow.noteOn(69, 1); wide.noteOn(69, 1);
+        const auto a = render(narrow, 48000), b = render(wide, 48000);
+        const double narrowFund = levelAt(a, 440, 48000), wideFund = levelAt(b, 440, 48000);
+        require(narrowFund > 0.04 && wideFund > 0.1, "pulse presets keep a clear fundamental");
+        require(levelAt(a, 440 * 3, 48000) / narrowFund > 1.5 * levelAt(b, 440 * 3, 48000) / wideFund,
+                "a thinner pulse is brighter than a square relative to its fundamental");
+    }
+    {
+        SynthEngine plain, swept;
+        Patch p{Waveform::pulse, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.pulseWidth = 0.35; p.pwmDepth = 0; p.pwmRate = 4;
+        Patch s{Waveform::pulse, 0.001, 0.01, 1.0, 0.05, 20000.0}; s.pulseWidth = 0.35; s.pwmDepth = 0.8; s.pwmRate = 4;
+        plain.prepare(48000); swept.prepare(48000); plain.setPatch(p); swept.setPatch(s);
+        plain.noteOn(69, 1); swept.noteOn(69, 1);
+        // Half a PWM cycle apart (4 Hz at 48 kHz => 6000 samples), the modulated pulse's spectrum moves while a fixed pulse stays put.
+        auto window = [](SynthEngine& eng, int skip, int count) {
+            for (int i = 0; i < skip; ++i) eng.nextSample();
+            std::vector<float> out(static_cast<std::size_t>(count));
+            for (auto& v : out) v = eng.nextSample();
+            return out;
+        };
+        const auto plainA = window(plain, 2000, 4000), plainB = window(plain, 2000, 4000);
+        const auto sweptA = window(swept, 2000, 4000), sweptB = window(swept, 2000, 4000);
+        const double plainShift = std::abs(levelAt(plainA, 440 * 3, 48000) - levelAt(plainB, 440 * 3, 48000));
+        const double sweptShift = std::abs(levelAt(sweptA, 440 * 3, 48000) - levelAt(sweptB, 440 * 3, 48000));
+        require(sweptShift > plainShift + 0.002, "PWM depth modulates the pulse over time");
+    }
+    {
+        SynthEngine mono, fat;
+        Patch m{Waveform::unison, 0.001, 0.01, 1.0, 0.05, 20000.0}; m.unisonDetune = 0;
+        Patch f{Waveform::unison, 0.001, 0.01, 1.0, 0.05, 20000.0}; f.unisonDetune = 35;
+        mono.prepare(48000); fat.prepare(48000); mono.setPatch(m); fat.setPatch(f);
+        mono.noteOn(69, 1); fat.noteOn(69, 1);
+        const auto a = render(mono, 48000), b = render(fat, 48000);
+        require(levelAt(a, 440, 48000) > 0.05 && levelAt(b, 440, 48000) > 0.005,
+                "unison keeps energy near the note");
+        require(levelAt(b, 440 * 1.02, 48000) > 2.0 * levelAt(a, 440 * 1.02, 48000),
+                "detuned unison spreads energy off the centre pitch");
+    }
+    for (int preset = 50; preset < presetCount; ++preset) {
+        SynthEngine s; s.prepare(48000); s.setPatch(presets[static_cast<std::size_t>(preset)]);
+        const auto before = allocations;
+        s.noteOn(60, 1); s.setPitchWheel(0, 8192 + 2048); energy(s, 2048); s.noteOff(60); energy(s, 8192);
+        require(allocations == before, "PWM and unison presets play bent without allocating");
+    }
+}
+
 int main() {
     using namespace alien;
     mpeInstrumentTests();
@@ -868,6 +929,7 @@ int main() {
     wavetableTests();
     modalTests();
     drumTests();
+    pwmUnisonTests();
     StepClock clock;
     int stepCount = 0;
     for (int sample = 0; sample < 480000; ++sample) {

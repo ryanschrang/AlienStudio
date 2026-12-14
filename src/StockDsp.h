@@ -1152,4 +1152,149 @@ private:
     bool ready{}, snapNext{true};
 };
 
+// ---- Utility (Ableton Utility / Fruity Balance style) ---------------------------
+// Gain, balance, mid/side width, mono fold and per-channel polarity. Zero mix of
+// unusual settings is not needed: every control has a true bypass value so a
+// default rack insert leaves the signal untouched. No delay or generated tail.
+class Utility {
+public:
+    struct Settings { double gainDb{}, balance{}, width{1}; bool mono{}, invertLeft{}, invertRight{}; };
+    void prepare(double sampleRate) noexcept {
+        const double rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&gain, &balance, &width}) control->configure(rate, 5);
+        reset();
+    }
+    void reset() noexcept { snapNext = true; }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.gainDb = bounded(s.gainDb, -60, 24, 0); s.balance = bounded(s.balance, -1, 1, 0); s.width = bounded(s.width, 0, 2, 1);
+        if (snapNext) { gain.reset(s.gainDb); balance.reset(s.balance); width.reset(s.width); snapNext = false; }
+        gain.setTarget(s.gainDb); balance.setTarget(s.balance); width.setTarget(s.width);
+        for (int i = 0; i < samples; ++i) {
+            double l = finite(left[i]) ? left[i] : 0, r = finite(right[i]) ? right[i] : 0;
+            if (s.invertLeft) l = -l;
+            if (s.invertRight) r = -r;
+            const double widthNow = width.advance(1);
+            if (s.mono) { const double m = 0.5 * (l + r); l = r = m; }
+            else {
+                const double mid = 0.5 * (l + r), side = 0.5 * (l - r) * widthNow;
+                l = mid + side; r = mid - side;
+            }
+            const double pan = balance.advance(1), g = dbToGain(gain.advance(1));
+            // Constant-power balance: centre is exact unity on both (shared gain, not cos/sin of pi/4,
+            // which are not bit-identical and would break mono/zero-width equality).
+            if (pan == 0.0) {
+                left[i] = static_cast<float>(l * g);
+                right[i] = static_cast<float>(r * g);
+            } else {
+                const double angle = (pan + 1) * 0.25 * pi;
+                left[i] = static_cast<float>(l * g * std::cos(angle) * std::sqrt(2.0));
+                right[i] = static_cast<float>(r * g * std::sin(angle) * std::sqrt(2.0));
+            }
+        }
+    }
+private:
+    Smoother gain, balance, width;
+    bool snapNext{true};
+};
+
+// ---- Auto pan (Ableton Auto Pan style) ----------------------------------------
+// Amplitude LFO on left/right with optional quadrature (phase) offset. Shape is
+// sine or triangle. Mix zero is exact dry; depth zero is unity gain. No delay.
+class AutoPan {
+public:
+    enum class Shape { sine, triangle };
+    struct Settings { double rateHz{1}, depth{.7}, phaseDegrees{180}, mix{1}; Shape shape{Shape::sine}; };
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        coefficient = 1 - std::exp(-1 / (.02 * rate));
+        ready = true; reset();
+    }
+    void reset() noexcept { phase = 0; initialised = false; }
+    void process(float* left, float* right, int count, Settings s) noexcept {
+        if (!ready || count <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.rateHz = bounded(s.rateHz, .05, 10, 1); s.depth = bounded(s.depth, 0, 1, .7);
+        s.phaseDegrees = bounded(s.phaseDegrees, 0, 180, 180); s.mix = bounded(s.mix, 0, 1, 1);
+        if (!initialised) { speed = s.rateHz; depth = s.depth; offset = s.phaseDegrees; mix = s.mix; initialised = true; }
+        const auto smooth = [&](double& value, double target) {
+            value += coefficient * (target - value); if (std::abs(value - target) < 1e-9) value = target;
+        };
+        const auto wave = [&](double p) {
+            const double wrapped = p - std::floor(p);
+            if (s.shape == Shape::triangle) return wrapped < 0.5 ? 4 * wrapped - 1 : 3 - 4 * wrapped;
+            return std::sin(2 * pi * wrapped);
+        };
+        for (int i = 0; i < count; ++i) {
+            smooth(speed, s.rateHz); smooth(depth, s.depth); smooth(offset, s.phaseDegrees); smooth(mix, s.mix);
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            // depth 0 keeps unity gain; depth 1 swings each side from silence to full.
+            const double leftMod = 1.0 - depth + depth * (0.5 + 0.5 * wave(phase));
+            const double rightMod = 1.0 - depth + depth * (0.5 + 0.5 * wave(phase + offset / 360.0));
+            left[i] = static_cast<float>(dryL * (1 - mix) + dryL * leftMod * mix);
+            right[i] = static_cast<float>(dryR * (1 - mix) + dryR * rightMod * mix);
+            phase += speed / rate; if (phase >= 1) phase -= std::floor(phase);
+        }
+    }
+private:
+    double rate{44100}, coefficient{}, phase{}, speed{}, depth{}, offset{}, mix{};
+    bool ready{}, initialised{};
+};
+
+// ---- Overdrive (Ableton Overdrive style; not the oversampled saturator) -------
+// Pre-emphasis tone into an asymmetric soft clip, optional input compression
+// (dynamics) so loud signals hit the curve more evenly, then a post low-pass and
+// parallel mix. No fixed latency: dry and wet share the same sample index.
+class Overdrive {
+public:
+    struct Settings { double driveDb{12}, toneHz{6500}, dynamics{.35}, mix{1}, outputDb{}; };
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&drive, &tone, &dynamics, &mix, &output}) control->configure(rate, 10);
+        envelopeFall = std::exp(-1 / (.05 * rate));
+        ready = true; reset();
+    }
+    void reset() noexcept { envelope = 0; toneState = {}; snapNext = true; }
+    void process(float* left, float* right, int count, Settings s) noexcept {
+        if (!ready || count <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.driveDb = bounded(s.driveDb, 0, 40, 12); s.toneHz = bounded(s.toneHz, 500, 20000, 6500);
+        s.dynamics = bounded(s.dynamics, 0, 1, .35); s.mix = bounded(s.mix, 0, 1, 1); s.outputDb = bounded(s.outputDb, -24, 12, 0);
+        if (snapNext) {
+            drive.reset(s.driveDb); tone.reset(std::log(s.toneHz)); dynamics.reset(s.dynamics);
+            mix.reset(s.mix); output.reset(s.outputDb); snapNext = false;
+        }
+        drive.setTarget(s.driveDb); tone.setTarget(std::log(s.toneHz)); dynamics.setTarget(s.dynamics);
+        mix.setTarget(s.mix); output.setTarget(s.outputDb);
+        for (int i = 0; i < count; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            const double peak = std::max(std::abs(dryL), std::abs(dryR));
+            envelope = peak > envelope ? peak : envelope + envelopeFall * (peak - envelope);
+            const double dyn = dynamics.advance(1);
+            const double compressed = envelope > 1e-6 ? std::pow(envelope, -dyn) : 1.0;
+            const double gain = dbToGain(drive.advance(1)) * compressed;
+            // Asymmetric soft clip: positive side softer (even harmonics), like a diode stage.
+            auto shape = [](double x) {
+                const double y = x >= 0 ? std::tanh(x) : std::tanh(1.4 * x) / 1.4;
+                return y;
+            };
+            double wetL = shape(dryL * gain), wetR = shape(dryR * gain);
+            const double toneHz = std::exp(tone.advance(1));
+            const double coeff = toneHz >= 19999.0 ? 1.0 : 1.0 - std::exp(-2.0 * pi * toneHz / rate);
+            toneState[0] += coeff * (wetL - toneState[0]);
+            toneState[1] += coeff * (wetR - toneState[1]);
+            if (coeff != 1.0) { wetL = toneState[0]; wetR = toneState[1]; }
+            const double amount = mix.advance(1), out = dbToGain(output.advance(1));
+            left[i] = static_cast<float>((dryL * (1 - amount) + wetL * amount) * out);
+            right[i] = static_cast<float>((dryR * (1 - amount) + wetR * amount) * out);
+        }
+    }
+private:
+    double rate{44100}, envelopeFall{}, envelope{};
+    std::array<double, 2> toneState{};
+    Smoother drive, tone, dynamics, mix, output;
+    bool ready{}, snapNext{true};
+};
+
 } // namespace alien::dsp
