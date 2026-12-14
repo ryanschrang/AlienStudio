@@ -9,6 +9,6 @@ files: src/SandboxProtocol.h, src/SandboxPlugin.h, src/SandboxPluginWorkerMain.c
 format-bump: none
 depends-on: PLUG-01 (#778 transport)
 blocked-by: none
-next: wait Windows CI on #799; then MIDI/instruments or crash-restore as follow-up
-updated: 2026-12-14T10:35:00-05:00
-notes: Draft PR #799 claims B7. SandboxTransport now used for opt-in VST3 effects via AlienPluginWorker. Residual A4 note: worker remains VST3-oriented. Instruments/editors/crash-restore deferred.
+next: review/merge of #799; follow-up slices for MIDI/instruments or crash-restore
+updated: 2026-12-14T11:30:00-05:00
+notes: PR #799 ready for review — Windows Debug CI green, mergeable clean. SandboxTransport used for opt-in VST3 effects via AlienPluginWorker. Residual A4 note: worker remains VST3-oriented. Instruments/editors/crash-restore deferred.
