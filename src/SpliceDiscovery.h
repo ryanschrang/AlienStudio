@@ -229,20 +229,55 @@ inline bool assetMatches(const Asset& asset, const Query& query) {
     return true;
 }
 
+// Build an offline Asset without juce::StringArray brace-init (MSVC can pick the
+// null-terminated varargs ctor and walk off the stack when the list has no nullptr).
+inline Asset makeOfflineAsset(const juce::String& id,
+                              const juce::String& title,
+                              const juce::String& description,
+                              double bpm,
+                              int keyRoot,
+                              bool minor,
+                              bool hasKey,
+                              std::initializer_list<const char*> tags,
+                              int creditCost,
+                              const juce::String& packRelativePath,
+                              bool remoteOnly) {
+    Asset asset;
+    asset.id = id;
+    asset.title = title;
+    asset.description = description;
+    asset.bpm = bpm;
+    asset.keyRoot = keyRoot;
+    asset.minor = minor;
+    asset.hasKey = hasKey;
+    for (const char* tag : tags) asset.tags.add(tag);
+    asset.creditCost = creditCost;
+    asset.packRelativePath = packRelativePath;
+    asset.remoteOnly = remoteOnly;
+    return asset;
+}
+
 // Offline demo catalog: Starter Pack one-shots with Splice-shaped metadata, plus
 // a few remote-only placeholders that need a later download slice.
 inline std::vector<Asset> offlineCatalog() {
-    std::vector<Asset> assets = {
-        {"offline_kick", "Punchy Kick", "Starter Pack kick one-shot", 0, -1, false, false, {"kick", "one-shot", "drums"}, 0, "Drums/Kicks/Kick.wav", false},
-        {"offline_kick_soft", "Soft Kick", "Softer kick for quieter grooves", 0, -1, false, false, {"kick", "soft", "one-shot"}, 0, "Drums/Kicks/Kick Soft.wav", false},
-        {"offline_snare", "Studio Snare", "Starter Pack snare one-shot", 0, -1, false, false, {"snare", "one-shot", "drums"}, 0, "Drums/Snares/Snare.wav", false},
-        {"offline_hat", "Closed Hat", "Tight closed hi-hat", 0, -1, false, false, {"hat", "closed", "one-shot"}, 0, "Drums/Hats/Hat Closed.wav", false},
-        {"offline_clap", "Room Clap", "Hand clap one-shot", 0, -1, false, false, {"clap", "one-shot"}, 0, "Drums/Claps/Clap.wav", false},
-        {"offline_crash", "Crash Cymbal", "Crash one-shot", 0, -1, false, false, {"crash", "cymbal"}, 0, "Drums/Cymbals/Crash.wav", false},
-        {"remote_dusty_snare", "Dusty Snare 90", "Remote marketplace placeholder (needs Splice download)", 90, 2, true, true, {"snare", "dusty", "one-shot"}, 1, {}, true},
-        {"remote_warm_pad", "Warm Pad Loop", "Remote marketplace placeholder (needs Splice download)", 120, 0, false, true, {"pad", "loop", "warm"}, 1, {}, true},
+    return {
+        makeOfflineAsset("offline_kick", "Punchy Kick", "Starter Pack kick one-shot", 0, -1, false, false,
+                         {"kick", "one-shot", "drums"}, 0, "Drums/Kicks/Kick.wav", false),
+        makeOfflineAsset("offline_kick_soft", "Soft Kick", "Softer kick for quieter grooves", 0, -1, false, false,
+                         {"kick", "soft", "one-shot"}, 0, "Drums/Kicks/Kick Soft.wav", false),
+        makeOfflineAsset("offline_snare", "Studio Snare", "Starter Pack snare one-shot", 0, -1, false, false,
+                         {"snare", "one-shot", "drums"}, 0, "Drums/Snares/Snare.wav", false),
+        makeOfflineAsset("offline_hat", "Closed Hat", "Tight closed hi-hat", 0, -1, false, false,
+                         {"hat", "closed", "one-shot"}, 0, "Drums/Hats/Hat Closed.wav", false),
+        makeOfflineAsset("offline_clap", "Room Clap", "Hand clap one-shot", 0, -1, false, false,
+                         {"clap", "one-shot"}, 0, "Drums/Claps/Clap.wav", false),
+        makeOfflineAsset("offline_crash", "Crash Cymbal", "Crash one-shot", 0, -1, false, false,
+                         {"crash", "cymbal"}, 0, "Drums/Cymbals/Crash.wav", false),
+        makeOfflineAsset("remote_dusty_snare", "Dusty Snare 90", "Remote marketplace placeholder (needs Splice download)",
+                         90, 2, true, true, {"snare", "dusty", "one-shot"}, 1, {}, true),
+        makeOfflineAsset("remote_warm_pad", "Warm Pad Loop", "Remote marketplace placeholder (needs Splice download)",
+                         120, 0, false, true, {"pad", "loop", "warm"}, 1, {}, true),
     };
-    return assets;
 }
 
 inline SearchResult searchOffline(const Query& query, const std::vector<Asset>& catalog = offlineCatalog()) {

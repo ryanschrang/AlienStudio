@@ -28,10 +28,13 @@ int main() {
 
     {
         const auto request = buildDownloadAssetRequest(3, "asset_dusty_snare_90");
-        const auto* params = juce::JSON::parse(request).getDynamicObject()->getProperty("params").getDynamicObject();
-        require(params->getProperty("name").toString() == toolDownloadAsset, "download tool name");
-        require(params->getProperty("arguments").getDynamicObject()->getProperty("asset_id").toString() == "asset_dusty_snare_90",
-                "download asset_id");
+        const auto root = juce::JSON::parse(request);
+        const auto* object = root.getDynamicObject();
+        require(object != nullptr, "download request is an object");
+        const auto* params = object->getProperty("params").getDynamicObject();
+        require(params != nullptr && params->getProperty("name").toString() == toolDownloadAsset, "download tool name");
+        const auto* args = params->getProperty("arguments").getDynamicObject();
+        require(args != nullptr && args->getProperty("asset_id").toString() == "asset_dusty_snare_90", "download asset_id");
     }
 
     {

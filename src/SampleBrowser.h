@@ -22,10 +22,13 @@ public:
         setName("Local sample browser");
         for (auto* component : std::initializer_list<juce::Component*>{&localMode, &discoverMode, &connectSplice, &folder, &starter, &search, &placeFilter, &collectionFilter, &keyFilter, &bpmFilter, &similarButton, &list, &preview, &stopButton, &session, &song, &status, &empty, &dragDestination, &matchTempo, &sourceTempo, &detectTempo, &tempoLabel, &matchKey, &sourceKey, &targetKey, &detectKey}) addAndMakeVisible(component);
         localMode.setButtonText("Local"); localMode.setName("Sample browser local mode"); localMode.setClickingTogglesState(true); localMode.setRadioGroupId(9101); localMode.setToggleState(true, juce::dontSendNotification);
-        localMode.setTooltip("Browse pinned folders and the Starter Pack."); localMode.onClick = [this] { setDiscoverMode(false); };
+        localMode.setTooltip("Browse pinned folders and the Starter Pack.");
+        // Only react when this radio becomes selected. Deselecting the other radio also
+        // fires onClick; without the toggle guard Discover would flip back to Local.
+        localMode.onClick = [this] { if (localMode.getToggleState()) setDiscoverMode(false); };
         discoverMode.setButtonText("Discover"); discoverMode.setName("Sample browser discover mode"); discoverMode.setClickingTogglesState(true); discoverMode.setRadioGroupId(9101);
         discoverMode.setTooltip("Splice-style discovery. Offline catalog works without sign-in; live Splice MCP needs a later OAuth slice.");
-        discoverMode.onClick = [this] { setDiscoverMode(true); };
+        discoverMode.onClick = [this] { if (discoverMode.getToggleState()) setDiscoverMode(true); };
         connectSplice.setButtonText("Connect Splice"); connectSplice.setName("Connect Splice");
         connectSplice.setTooltip("OAuth sign-in and credit downloads ship in later Splice slices (S2–S4). Offline Discover works now.");
         connectSplice.setEnabled(false);
