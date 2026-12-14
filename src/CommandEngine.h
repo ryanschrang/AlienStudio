@@ -296,7 +296,7 @@ struct LoadRackSample { int channel{-1}; juce::String path, name; std::shared_pt
 // A multisample (T2-01): several decoded files on one channel's keys, laid out by rack_channel::multisampleLayout
 // (each file on the note its name says, the keys between split halfway; or one key each from C4 when a name says
 // none). `clips` are the decoded `paths`, in the same order.
-struct LoadRackMultisample { int channel{-1}; std::vector<juce::String> paths; juce::String name; std::vector<std::shared_ptr<SessionAudioClip>> clips; };
+struct LoadRackMultisample { int channel{-1}; std::vector<juce::String> paths; juce::String name; std::vector<std::shared_ptr<const SessionAudioClip>> clips; bool share{}; };   // `share`: the clips are already held (Session or Song audio)
 // Song markers and the loop range. A marker is named by its id, which lasts while the project is open
 // (a project gives its markers new ids when it opens). AddSongMarker carries its new marker's id, so Preview and execute agree.
 struct AddSongMarker { std::int64_t tick{}; juce::String name; int colour{}; std::uint32_t marker{timeline::newId()}; };
@@ -699,6 +699,15 @@ std::vector<Command> performanceCommands(const ProjectDocument& d, const std::ve
 Result recordPerformanceToSong(ProjectController& controller, const std::vector<performance::Take>& takes);
 
 Result quickSampleToRack(ProjectController& controller, const SessionClip& source, bool granular = false);
+// T2-01: the clip's decoded audio shared with a new sampler channel, plus `count` (2 to 16) equal slices of it as the channels
+// after it (the whole sample stays on the first), all in one Undo step. Audio that is not decoded, or too short to cut, changes nothing and says why.
+Result quickSliceToRack(ProjectController& controller, const SessionClip& source, int count);
+// T2-01: 2 to 16 decoded audio clips as one multisample on a new sampler channel's keys, sharing their audio (each clip's file name
+// gives its note, as for files). Clips that are not decoded, share a file, or a rack without room change nothing and say why.
+Result quickMultisampleToRack(ProjectController& controller, const std::vector<SessionClip>& sources);
+// T2-01: Quick sample of the clip (one Undo step), then its attacks are found on a worker and the sample is cut into a channel per
+// attack (a second Undo step; up to 16, or the rack's room). With no useful attacks the sampler stays whole and the status says so.
+Result quickSliceAtAttacks(ProjectController& controller, const SessionClip& source);
 
 // PARITY-28: "Split by channel and place on Song". The commands that split rack pattern `pattern` into one pattern for each
 // channel that plays and put each, together, on its own rack lane from the next whole bar after what the Song already holds.
@@ -788,7 +797,7 @@ void loadRackSample(ProjectController& controller, const juce::File& file, int c
 
 // Gives a rack channel the decoded files of a multisample and tells the person what happened.
 Result loadDecodedRackMultisample(ProjectController& controller, const std::vector<juce::File>& files, int channel,
-                                  std::vector<std::shared_ptr<SessionAudioClip>> clips);
+                                  std::vector<std::shared_ptr<const SessionAudioClip>> clips);
 
 // Decodes a multisample's files off the message thread, then runs LoadRackMultisample on them.
 void loadRackMultisample(ProjectController& controller, std::vector<juce::File> files, int channel);

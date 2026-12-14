@@ -774,7 +774,7 @@ public:
     juce::String sharedRackSampleRefusal(const juce::String& path, const std::shared_ptr<const SessionAudioClip>& clip) const;
     bool applyRackSampleCommand(const rack_channel::Edit& e, const std::shared_ptr<const SessionAudioClip>& clip, bool share = false);
     // Live side of LoadRackMultisample (T2-01): `clips` are the decoded `e.files`, in the same order.
-    bool applyRackMultisampleCommand(const rack_channel::Edit& e, const std::vector<std::shared_ptr<SessionAudioClip>>& clips);
+    bool applyRackMultisampleCommand(const rack_channel::Edit& e, const std::vector<std::shared_ptr<const SessionAudioClip>>& clips, bool share = false);
     // A new decode of a file the channel already names: no edit and no Undo step, but it is what plays from now on.
     bool replaceRackSampleAudio(const std::string& path, const std::shared_ptr<SessionAudioClip>& clip);
     // After a commit: the host rebuilds if which channel holds which plugin has changed.

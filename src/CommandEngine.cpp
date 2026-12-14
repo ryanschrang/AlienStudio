@@ -1058,7 +1058,13 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
                 if (const auto why = controller.sharedRackSampleRefusal(s->path, s->clip); why.isNotEmpty()) return refused(why);
             } else audioBytes += s->clip->decodedBytes();
         }
-        else if (const auto* m = std::get_if<LoadRackMultisample>(&command)) { for (const auto& clip : m->clips) audioBytes += clip->decodedBytes(); }
+        else if (const auto* m = std::get_if<LoadRackMultisample>(&command)) {
+            for (std::size_t k = 0; k < m->clips.size(); ++k) {
+                if (!m->share) audioBytes += m->clips[k]->decodedBytes();
+                else if (k < m->paths.size())
+                    if (const auto why = controller.sharedRackSampleRefusal(m->paths[k], m->clips[k]); why.isNotEmpty()) return refused(why);
+            }
+        }
         else if (const auto* k = std::get_if<LoadDrumSample>(&command)) audioBytes += k->clip->decodedBytes();
         else if (const auto* a = std::get_if<ImportSongAudio>(&command)) audioBytes += a->request.clip->decodedBytes();
         else if (const auto* t = std::get_if<RecordAudioTakes>(&command)) {
@@ -1141,7 +1147,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto edit = songClipEdit(command)) return controller.applySongClipCommand(*edit);
     if (const auto edit = automationEdit(command)) return controller.applyAutomationCommand(*edit);
     if (const auto* c = std::get_if<LoadRackSample>(&command)) return controller.applyRackSampleCommand(*rackChannelEdit(command), c->clip, c->share);
-    if (const auto* c = std::get_if<LoadRackMultisample>(&command)) return controller.applyRackMultisampleCommand(*rackChannelEdit(command), c->clips);
+    if (const auto* c = std::get_if<LoadRackMultisample>(&command)) return controller.applyRackMultisampleCommand(*rackChannelEdit(command), c->clips, c->share);
     if (const auto edit = rackChannelEdit(command)) return controller.applyRackChannelCommand(*edit);
     if (const auto edit = rackPatternEdit(command)) return controller.applyRackPatternCommand(*edit);
     if (const auto edit = clipNotesEdit(command)) return controller.applyClipNotesCommand(*edit);
@@ -1674,6 +1680,59 @@ Result quickSampleToRack(ProjectController& controller, const SessionClip& sourc
     return CommandEngine(controller).batch(commands, granular ? "Quick granular sample" : "Quick sample");
 }
 
+Result quickSliceToRack(ProjectController& controller, const SessionClip& source, int count) {
+    if (!controller.canEditMidiClips())
+        return {false, "Finish the current operation before creating a sampler."};
+    if (!source.audio || source.audio->streamed() || source.audio->frames == 0)
+        return {false, "Quick slice needs the clip's audio decoded in memory."};
+    if (count < 2 || count > rack_channel::maxSlices)
+        return {false, "Slice into 2 to " + juce::String(rack_channel::maxSlices) + " parts."};
+    if (controller.document().channelRack.channelCount + count + 1 > rack::maxChannels)
+        return {false, "The Channel Rack has no room for the sample and " + juce::String(count) + " slices."};
+    const auto bounds = rack_channel::equalSlices(0, static_cast<std::int64_t>(source.audio->frames), count);
+    if (bounds.empty()) return {false, "That audio is too short to cut into " + juce::String(count) + " slices."};
+    const auto name = juce::File::createFileWithoutCheckingPath(source.audioFilePath).getFileNameWithoutExtension();
+    const int channel = controller.document().channelRack.channelCount;
+    return CommandEngine(controller).batch({AddRackChannel{}, LoadRackSample{channel, source.audioFilePath, name, source.audio, true},
+                                            SliceRackChannel{channel, bounds}}, "Quick slice");
+}
+
+Result quickSliceAtAttacks(ProjectController& controller, const SessionClip& source) {
+    if (!source.audio || source.audio->streamed() || source.audio->frames == 0)
+        return {false, "Slicing at attacks needs the clip's audio decoded in memory."};
+    if (static_cast<double>(source.audio->frames) / source.audio->sampleRate > 60.0)
+        return {false, "Attack slicing looks at one minute of audio at most; trim the clip or use Quick slice."};
+    if (controller.document().channelRack.channelCount + 3 > rack::maxChannels)
+        return {false, "The Channel Rack has no room for the sample and two slices."};
+    const int channel = controller.document().channelRack.channelCount;
+    auto result = quickSampleToRack(controller, source, false);
+    if (!result.ok || !result.changed) return result;
+    controller.findRackAttacks(channel, [&controller, channel](const std::vector<std::int64_t>& bounds) {
+        CommandEngine(controller).batch({SliceRackChannel{channel, bounds}}, "Quick slice at attacks");
+    });
+    return result;
+}
+
+Result quickMultisampleToRack(ProjectController& controller, const std::vector<SessionClip>& sources) {
+    if (!controller.canEditMidiClips())
+        return {false, "Finish the current operation before creating a sampler."};
+    if (sources.size() < 2 || sources.size() > static_cast<std::size_t>(rack::maxKeyZones))
+        return {false, "Choose 2 to " + juce::String(rack::maxKeyZones) + " audio clips for a multisample."};
+    if (controller.document().channelRack.channelCount >= rack::maxChannels)
+        return {false, "The Channel Rack has no room for another channel."};
+    std::vector<juce::String> paths;
+    std::vector<std::shared_ptr<const SessionAudioClip>> clips;
+    for (const auto& source : sources) {
+        if (!source.audio || source.audio->streamed() || source.audioFilePath.isEmpty())
+            return {false, "A multisample's clips must be decoded in memory."};
+        paths.push_back(source.audioFilePath);
+        clips.push_back(source.audio);
+    }
+    const int channel = controller.document().channelRack.channelCount;
+    const auto name = rack_channel::multisampleName(rack_channel::fileStems(paths));
+    return CommandEngine(controller).batch({AddRackChannel{}, LoadRackMultisample{channel, paths, name, clips, true}}, "Quick multisample");
+}
+
 Result quickResynthesisToRack(ProjectController& controller, const SessionClip& source) {
     if (!controller.canEditMidiClips())
         return {false, "Finish the current operation before creating a sampler."};
@@ -1882,7 +1941,7 @@ void loadRackSample(ProjectController& controller, const juce::File& file, int c
 }
 
 Result loadDecodedRackMultisample(ProjectController& controller, const std::vector<juce::File>& files, int channel,
-                                  std::vector<std::shared_ptr<SessionAudioClip>> clips) {
+                                  std::vector<std::shared_ptr<const SessionAudioClip>> clips) {
     std::vector<juce::String> paths;
     for (const auto& file : files) paths.push_back(file.getFullPathName());
     const auto stems = rack_channel::fileStems(paths);
@@ -1903,7 +1962,7 @@ void loadRackMultisample(ProjectController& controller, std::vector<juce::File> 
         controller.reportAudioImportRefusal("Choose 2 to " + juce::String(rack::maxKeyZones) + " files for a multisample.", files.front()); return;
     }
     controller.decodeRackSamples(files, [&controller, files, channel](const std::vector<AudioClipImportResult>& decoded) {
-        std::vector<std::shared_ptr<SessionAudioClip>> clips;
+        std::vector<std::shared_ptr<const SessionAudioClip>> clips;
         for (std::size_t k = 0; k < decoded.size(); ++k) {
             if (!decoded[k].clip) { controller.reportAudioImportRefusal("Could not load " + files[k].getFileName() + ": " + decoded[k].error, files[k]); return; }
             clips.push_back(decoded[k].clip);

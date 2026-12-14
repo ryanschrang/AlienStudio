@@ -1204,6 +1204,7 @@ public:
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
+                   cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
@@ -1981,6 +1982,17 @@ private:
         scrollX = std::clamp(scrollX, 0.0, maxScrollTicks());
         repaint(); notifyView(); stateChanged();
     }
+    // The decoded audio of each selected audio placement, in selection order (placements with none are left out).
+    std::vector<SessionClip> selectedAudioSources() const {
+        std::vector<SessionClip> found;
+        for (const auto id : selected) {
+            const auto* r = committed().find(id);
+            if (r == nullptr || r->isPattern() || !isAudioRegion(*r)) continue;
+            auto clip = controller.document().placementContent(*r);
+            if (clip.audio && !clip.audio->streamed()) found.push_back(std::move(clip));
+        }
+        return found;
+    }
     void say(const juce::String& text) { if (onMessage) onMessage(text); }
     void stateChanged() { repaint(); if (onStateChanged) onStateChanged(); }
     void notifyView() { if (onViewChanged) onViewChanged(); }
@@ -2030,6 +2042,18 @@ private:
                     menu.addItem(cmdQuickSampleSource, "Quick sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickGranularSource, "Quick granular sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickResynthesisSource, "Quick resynthesis of source to Channel Rack", canSample && source.audio != nullptr);
+                    juce::PopupMenu slices;
+                    for (const int n : {4, 8, 16})
+                        slices.addItem(cmdQuickSliceBase + n, "Into " + juce::String(n) + " channels", canSample
+                            && doc.channelRack.channelCount + n + 1 <= rack::maxChannels && source.audio != nullptr && !source.audio->streamed());
+                    slices.addItem(cmdQuickSliceBase + 99, "At attacks (finds them first)", canSample && source.audio != nullptr && !source.audio->streamed());
+                    menu.addSubMenu("Quick slice source to Channel Rack", slices, canSample && source.audio != nullptr);
+                    {   // T2-01: two or more selected audio clips become one multisample
+                        const auto clips = selectedAudioSources();
+                        menu.addItem(cmdQuickSliceBase, "Multisample the " + juce::String(static_cast<int>(clips.size())) + " selected clips to Channel Rack",
+                                     controller.canEditMidiClips() && doc.channelRack.channelCount < rack::maxChannels && clips.size() >= 2
+                                         && clips.size() <= static_cast<std::size_t>(rack::maxKeyZones));
+                    }
                     menu.addItem(cmdClipPitch, "Transpose and detune...");
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     juce::PopupMenu warpMode;
@@ -2148,7 +2172,32 @@ private:
                     else say("The Song selection changed while the menu was open.");
                     break;
                 case cmdFitChords: fitNotesToChords(region); break;
-                default: break;
+                default:
+                    if (id == cmdQuickSliceBase) {
+                        if (scope != controller.document().identityScope || selected != chordSelection) { say("The Song selection changed while the menu was open."); break; }
+                        const auto result = command::quickMultisampleToRack(controller, selectedAudioSources());
+                        if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                        say(result.ok ? juce::String("Added a multisample to Channel Rack.") : result.error);
+                        break;
+                    }
+                    if (id > cmdQuickSliceBase && id <= cmdQuickSliceBase + 99) {
+                        const auto& current = controller.document();
+                        const auto* placement = committed().find(region);
+                        if (scope != current.identityScope || placement == nullptr || placement->isPattern()) { say("That Song clip changed while the menu was open."); break; }
+                        const auto clip = current.placementContent(*placement);
+                        if (!audio || clip.audio != audio || clip.audioFilePath != path) { say("That Song clip's audio changed while the menu was open."); break; }
+                        if (controller.isTrackFrozen(placement->row)) { say("Unfreeze the track before creating a sampler."); break; }
+                        if (id == cmdQuickSliceBase + 99) {
+                            const auto result = command::quickSliceAtAttacks(controller, clip);
+                            if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                            say(result.ok ? juce::String("Added the sampler to Channel Rack; finding its attacks...") : result.error);
+                            break;
+                        }
+                        const auto result = command::quickSliceToRack(controller, clip, id - cmdQuickSliceBase);
+                        if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                        say(result.ok ? "Added " + juce::String(id - cmdQuickSliceBase) + " slice channels to Channel Rack." : result.error);
+                    }
+                    break;
                 }
             });
         } else if (hit.zone == Zone::lane && hit.displayRow >= 0) {

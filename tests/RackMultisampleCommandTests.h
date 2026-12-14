@@ -51,7 +51,7 @@ static void rackMultisampleCommandChecks() {
     };
     const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien multisample");
     const std::vector<juce::File> files{folder.getChildFile("Keys_C4.wav"), folder.getChildFile("Keys_C3.wav"), folder.getChildFile("Keys_G3.wav")};
-    const std::vector<std::shared_ptr<alien::SessionAudioClip>> clips{level(8000, 0.6f), level(16000, 0.2f), level(44100, 0.4f)};
+    const std::vector<std::shared_ptr<const alien::SessionAudioClip>> clips{level(8000, 0.6f), level(16000, 0.2f), level(44100, 0.4f)};
     const auto path = [&](std::size_t k) { return files[k].getFullPathName().toStdString(); };
     const auto infoAt = [&](int ch) { return rack.info[static_cast<std::size_t>(ch)]; };
     c.markAsNewBaseline();

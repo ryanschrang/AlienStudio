@@ -1114,6 +1114,60 @@ static void sliceSessionAudioMenu() {
     require(c.undoLabel() == "Quick granular sample" && c.undo()
         && c.document().channelRack.channelCount == channel && c.document().clip(0, 0).audio == current,
         "one Undo removes the granular sampler and keeps the Session clip");
+    // Quick slice (T2-01): the whole sample on one channel and four equal slices of it after, in one Undo step.
+    rig.view.showLinkMenu();
+    choose(3200 + 4);
+    require(c.document().channelRack.channelCount == channel + 5, "Quick slice adds the sampler and four slices");
+    require(c.undoLabel() == "Quick slice", "as one Undo step");
+    require(c.rackChannelAudio(channel) == current.get(), "sharing the clip's decoded audio");
+    require(c.availableAudioBytes() == bytes, "without decoding it again");
+    require(c.document().channelRack.info[static_cast<std::size_t>(channel + 1)].sliceStart == 0
+        && c.document().channelRack.info[static_cast<std::size_t>(channel + 4)].sliceEnd == static_cast<std::int64_t>(current->frames),
+        "and the slices cover the whole clip");
+    require(c.undo() && c.document().channelRack.channelCount == channel && c.document().clip(0, 0).audio == current,
+            "one Undo removes the sampler and every slice");
+    require(c.redo() && c.document().channelRack.channelCount == channel + 5, "Redo restores them");
+    require(c.undo(), "remove the slices again");
+    {
+        SessionClip streamed; streamed.audioFilePath = "C:/tones/none.wav";
+        require(!command::quickSliceToRack(c, streamed, 4).ok, "audio that is not decoded is refused");
+        SessionClip clip = c.document().clip(0, 0);
+        require(!command::quickSliceToRack(c, clip, 1).ok && !command::quickSliceToRack(c, clip, 17).ok, "fewer than two or more than sixteen slices are refused");
+        require(c.document().channelRack.channelCount == channel, "refusals change nothing");
+    }
+    // Quick multisample (T2-01): two decoded clips share their audio as zones on one new channel's keys.
+    {
+        const auto make = [](float level) {
+            auto clip = std::make_shared<SessionAudioClip>();
+            clip->sampleRate = 8000; clip->channels = 1; clip->frames = 800; clip->left.assign(800, level);
+            clip->buildWaveform();
+            return clip;
+        };
+        const auto lowPath = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Keys C3.wav");
+        const auto highPath = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Keys C5.wav");
+        require(alien::command::installDecodedAudio(c, lowPath, 1, 0, make(0.2f)).ok && alien::command::installDecodedAudio(c, highPath, 2, 0, make(0.4f)).ok,
+                "install two clips for a multisample");
+        const auto before = c.document().channelRack.channelCount;
+        const auto bytesBefore = c.availableAudioBytes();
+        const auto result = command::quickMultisampleToRack(c, {c.document().clip(1, 0), c.document().clip(2, 0)});
+        require(result.ok && result.changed && c.document().channelRack.channelCount == before + 1 && c.undoLabel() == "Quick multisample",
+                "Quick multisample adds one channel as one Undo step");
+        require(c.availableAudioBytes() == bytesBefore, "and shares the clips' audio instead of decoding it again");
+        require(c.undo() && c.document().channelRack.channelCount == before, "one Undo removes it");
+        // From the menu: the scene's audio clips (the selected cell's, and the two installed above) become one multisample.
+        rig.view.showLinkMenu();
+        choose(3300);
+        require(c.document().channelRack.channelCount == before + 1 && c.undoLabel() == "Quick multisample",
+                "the clip menu's Multisample this scene's clips makes one channel");
+        require(c.undo() && c.document().channelRack.channelCount == before, "and one Undo removes it");
+        rig.view.showLinkMenu();
+        choose(3301);
+        require(c.document().channelRack.channelCount == before, "a track with one audio clip is not a multisample");
+        require(!command::quickMultisampleToRack(c, {c.document().clip(1, 0)}).ok, "one clip is not a multisample");
+        require(!command::quickMultisampleToRack(c, {c.document().clip(1, 0), c.document().clip(1, 0)}).ok, "the same file twice is refused");
+        require(c.document().channelRack.channelCount == before, "refusals change nothing");
+        require(c.undo() && c.undo(), "remove the two installs");
+    }
     // Quick resynthesis (T2-01): this fixture is 80 frames of a flat level, with no pitch, so nothing changes.
     const auto label = c.undoLabel();
     rig.view.showLinkMenu();

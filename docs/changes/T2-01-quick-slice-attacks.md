@@ -1,0 +1,4 @@
+roadmap-id: T2-01
+roadmap: Quick slice at attacks: a Session clip or Song audio source becomes a Channel Rack sampler sliced into a channel per detected attack (no format change, Windows listening pending)
+checklist-id: INST-07
+checklist: Quick slice > At attacks (Session clip menu, Song source menu) adds the sampler sharing the clip's decoded audio as one Undo step, finds the attacks on a worker with the pads' detector, then cuts a channel per attack (up to 16 or the rack's room) as a second Undo step (`quickSliceAtAttacks`). No useful attacks leaves the whole sampler and the status line says so; audio that is not decoded or longer than a minute is refused. ChannelRackViewTests covers the two steps, Undo and the refusal with synthetic hits; real-recording detection, the menus and Windows listening are pending.
