@@ -3,7 +3,7 @@ title: MPK mini IV DAW knob CCs and naming
 agent: grok
 branch: cursor/midi-01-mpk-iv-knob-ccs-1dcb
 status: in-review
-pr: pending-after-create
+pr: https://github.com/ryanschrang/AlienStudio/pull/783
 cloud-agent: bc-bce3d86c-6a00-53da-9f4f-79d8693e1dcb
 files: src/MidiControllerProfile.h, src/MidiInputPanel.h, src/MidiPadBankPanel.h, tests/MidiControllerProfileTests.cpp, tests/MidiInputPanelTests.h, docs/MIDI_PAD_BANK.md, docs/changes/MIDI-01-mpk-mini-iv-knob-ccs.md
 format-bump: none
