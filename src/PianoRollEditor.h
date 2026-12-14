@@ -545,6 +545,11 @@ public:
     std::function<void(const juce::File&)> onImportMidiFile;
     static constexpr int exportMidiActionId = 52;
     std::function<void(const juce::File&)> onExportMidiFile;
+    // MusicXML clip I/O (C1). Same importNotes path as MIDI; the owner parses/writes MusicXmlClip.h.
+    static constexpr int importMusicXmlActionId = 53;
+    static constexpr int exportMusicXmlActionId = 54;
+    std::function<void(const juce::File&)> onImportMusicXmlFile;
+    std::function<void(const juce::File&)> onExportMusicXmlFile;
     std::function<juce::String()> queryExportName;
     // Capture MIDI (MIDI-04). With this set, the Edit menu offers "Capture MIDI"; the owner turns what was just
     // played into notes (MidiCapture.h) and answers with importNotes, like an import.
@@ -1986,8 +1991,10 @@ public:
             add(50, "Import MIDI clip...", "", !locked);
             menu.addSubMenu("Import from Starter Pack", starterClipMenu(), !locked);
         }
+        if (onImportMusicXmlFile) add(importMusicXmlActionId, "Import MusicXML clip...", "", !locked);
         if (onExportMidiFile) add(exportMidiActionId, "Export MIDI clip...", "", !pattern.empty());
-        if (onImportMidiFile || onExportMidiFile) menu.addSeparator();
+        if (onExportMusicXmlFile) add(exportMusicXmlActionId, "Export MusicXML clip...", "", !pattern.empty());
+        if (onImportMidiFile || onExportMidiFile || onImportMusicXmlFile || onExportMusicXmlFile) menu.addSeparator();
         juce::PopupMenu labels;
         labels.addItem(30, "C notes only", true, keyLabels == KeyLabels::cNotes);
         labels.addItem(31, "All notes", true, keyLabels == KeyLabels::all);
@@ -2045,6 +2052,8 @@ private:
                 else if (action == 50) safe->chooseMidiFile();
                 else if (action == 51) safe->captureMidi();
                 else if (action == exportMidiActionId) safe->chooseMidiExportFile();
+                else if (action == importMusicXmlActionId) safe->chooseMusicXmlFile();
+                else if (action == exportMusicXmlActionId) safe->chooseMusicXmlExportFile();
                 else if (action == slideAction || action == resetDeviationAction
                         || (action >= colourAction && action <= colourAction + 16)) {
                     safe->beginEdit();
@@ -2170,6 +2179,32 @@ private:
             [safe](const juce::FileChooser& chooser) {
                 if (safe != nullptr && chooser.getResult() != juce::File{} && safe->onExportMidiFile)
                     safe->onExportMidiFile(chooser.getResult());
+            });
+    }
+    void chooseMusicXmlFile() {
+        midiChooser = std::make_unique<juce::FileChooser>("Import a MusicXML clip at the cursor",
+                                                          juce::File{}, "*.musicxml;*.xml");
+        juce::Component::SafePointer<PianoRollEditor> safe(this);
+        midiChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe](const juce::FileChooser& chooser) {
+                if (safe != nullptr && chooser.getResult().existsAsFile() && safe->onImportMusicXmlFile)
+                    safe->onImportMusicXmlFile(chooser.getResult());
+            });
+    }
+    void chooseMusicXmlExportFile() {
+        if (pattern.empty() || !onExportMusicXmlFile) return;
+        const auto rawName = queryExportName ? queryExportName() : juce::String("Clip");
+        auto stem = juce::File::createLegalFileName(rawName.trim()).trimCharactersAtStart(". ").trimCharactersAtEnd(". ");
+        if (stem.isEmpty()) stem = "Clip";
+        const auto suggested = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+            .getChildFile(stem + ".musicxml");
+        midiChooser = std::make_unique<juce::FileChooser>("Export MusicXML clip", suggested, "*.musicxml");
+        juce::Component::SafePointer<PianoRollEditor> safe(this);
+        midiChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe](const juce::FileChooser& chooser) {
+                if (safe != nullptr && chooser.getResult() != juce::File{} && safe->onExportMusicXmlFile)
+                    safe->onExportMusicXmlFile(chooser.getResult());
             });
     }
     void prepareClipboardAction() {

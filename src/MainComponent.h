@@ -9,6 +9,7 @@
 #include "PianoRollGhostSources.h"
 #include "MidiClipImport.h"
 #include "MidiClipExport.h"
+#include "MusicXmlClip.h"
 #include "MidiCapture.h"
 #include "CompactWorkspace.h"
 #include "TrackMixerPanel.h"
@@ -1278,6 +1279,30 @@ private:
             opts.channel = isDrumTrack ? alien::midi_export::gmDrumChannel : 1;
             const auto result = alien::midi_export::exportClipToFile(target, pianoRoll.getPattern(), opts);
             const auto msg = alien::midi_export::describeExport(result, target);
+            pianoRoll.showStatus(msg);
+            statusBar.setProjectStatus(msg, result.ok ? target.getFullPathName() : result.error);
+        };
+        // Edit > Import/Export MusicXML clip (C1): note data only, same insert path as MIDI import.
+        pianoRoll.onImportMusicXmlFile = [this](const juce::File& file) {
+            const auto clip = alien::musicxml::read(file);
+            if (!clip.ok()) { pianoRoll.showStatus("No changes: " + clip.error); return; }
+            const auto notes = alien::musicxml::pianoRollNotes(clip);
+            const bool growable = !rollTarget.rack && rollTarget.placement == 0 && !multiClip.active();
+            const auto growth = alien::musicxml::loopGrowth(clip);
+            const auto result = pianoRoll.importNotes(notes, growable ? &growth : nullptr);
+            pianoRoll.showStatus(alien::musicxml::describe(clip, result, file.getFileNameWithoutExtension()));
+        };
+        pianoRoll.onExportMusicXmlFile = [this](const juce::File& file) {
+            const auto target = alien::musicxml::ensureMusicXmlExtension(file);
+            const auto& d = controller.document();
+            const auto meter = d.timeline.meterMap().meterAtBar(0);
+            alien::musicxml::ClipOptions opts;
+            opts.partName = pianoRoll.queryExportName ? pianoRoll.queryExportName() : juce::String("Clip");
+            opts.bpm = static_cast<double>(d.bpm);
+            opts.numerator = meter.numerator;
+            opts.denominator = meter.denominator;
+            const auto result = alien::musicxml::exportClipToFile(target, pianoRoll.getPattern(), opts);
+            const auto msg = alien::musicxml::describeExport(result, target);
             pianoRoll.showStatus(msg);
             statusBar.setProjectStatus(msg, result.ok ? target.getFullPathName() : result.error);
         };
