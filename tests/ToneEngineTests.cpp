@@ -938,6 +938,36 @@ static void drumPadRoutingTests() {
         require(e.returns[0].peak.load() == 0.0f, "a send to a return that does not exist goes nowhere");
     }
 }
+static void drumPadInsertRoutingTests() {
+    auto offline = std::make_unique<OfflineEngine>();
+    auto& e = offline->engine;
+    alien::SessionAudioClip sample;
+    sample.sampleRate = 48000; sample.channels = 1; sample.frames = 1024;
+    sample.left.assign(sample.frames, 0.25f); sample.buildWaveform();
+    e.tracks[0].instrument.store(1);
+    e.returns[0].active.store(true);
+    e.drumKits[0].samples[127].store(&sample);
+    alien::DrumPadSettings pad;
+    pad.output = 2;
+    pad.send[0] = 0.5f;
+    e.drumKits[0].pads[127].store(pad);
+    e.drumAuditions[0].push(alien::drumNoteForPad(127), 1);
+    offline->render(1024);
+    const auto dryOutput = e.tracks[1].peak.load();
+    const auto dryReturn = e.returns[0].peak.load();
+    require(dryOutput > 0.0f && dryReturn > 0.0f, "pad 128 reaches the destination track and return");
+    e.notes.panic.store(true);
+    offline->render(256);
+    pad.inserts[0] = {alien::DrumPadEffect::saturation, 100};
+    const auto before = allocationCount;
+    e.drumKits[0].pads[127].store(pad);
+    e.drumAuditions[0].push(alien::drumNoteForPad(127), 1);
+    offline->render(256);
+    require(e.tracks[0].peak.load() == 0.0f && e.tracks[1].peak.load() > 2.0f * dryOutput
+        && e.returns[0].peak.load() > 2.0f * dryReturn && allocationCount == before,
+        "the real callback sends effected audio to the destination and return without allocating");
+}
+
 static void drumTrackIntegrationTests() {
     alien::SessionAudioClip sample;
     sample.sampleRate = 48000; sample.channels = 1; sample.frames = 48000;
@@ -1531,6 +1561,7 @@ int main() {
     arrangementCaptureRealtimeTests();
     drumTrackIntegrationTests();
     drumPadRoutingTests();
+    drumPadInsertRoutingTests();
     independentTrackMixerTests();
     trackSoundSettingsTests();
     perStepPitchAndVelocityTests();

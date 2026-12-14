@@ -828,6 +828,23 @@ static void drumPadSoundProjectTests() {
     source.drumPads[1][5].layerOf = 1; source.drumPads[1][5].velMin = 40; source.drumPads[1][5].velMax = 90;
     json = alien::serializeSessionProject(source);
     require(alien::parseSessionProject(json, parsed, error) && parsed.drumPads == source.drumPads, "a velocity layer roundtrips");
+    source.drumPads[0][127].inserts[0] = {alien::DrumPadEffect::mono, 50};
+    source.drumPads[0][127].inserts[2] = {alien::DrumPadEffect::saturation, 75};
+    json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, parsed, error) && parsed.drumPads == source.drumPads,
+        "pad 128 reopens with the same ordered insert slots");
+    auto badFx = juce::JSON::parse(json);
+    auto* rootFx = badFx.getDynamicObject();
+    auto* kitFx = (*rootFx->getProperty("drumPads").getArray())[0].getArray();
+    auto* inserts = (*kitFx)[127].getDynamicObject()->getProperty("inserts").getArray();
+    (*inserts)[2].getDynamicObject()->setProperty("amount", 356);
+    require(!alien::parseSessionProject(juce::JSON::toString(badFx), parsed, error)
+        && parsed.drumPads == source.drumPads, "malformed insert strength leaves the previous project intact");
+    source.drumPads[0][127].inserts = {};
+    auto previous = juce::JSON::parse(alien::serializeSessionProject(source));
+    previous.getDynamicObject()->setProperty("version", 98);
+    require(alien::parseSessionProject(juce::JSON::toString(previous), parsed, error)
+        && !parsed.drumPads[0][127].hasInserts(), "an earlier project opens with empty pad slots");
     source.drumPads[1][1].layerOf = 6;
     require(alien::serializeSessionProject(source).isEmpty(), "a layer of a layer cannot be saved");
     source.drumPads[1][1].layerOf = 0; source.drumPads[1][5].velMin = 91;
@@ -1333,8 +1350,10 @@ int main() {
     require(!alien::parseSessionProject("{ broken", restored, error)
         && error.isNotEmpty() && restored.clips[1][2].pattern->notes[0].pitch == unchanged,
         "malformed JSON fails without partially mutating the current project");
-    require(!alien::parseSessionProject("{\"format\":\"AlienStudioSession\",\"version\":99}",
-        restored, error) && error.contains("version"), "unknown project versions are rejected");
+    auto future = juce::JSON::parse(json);
+    future.getDynamicObject()->setProperty("version", alien::sessionProjectFormatVersion + 1);
+    require(!alien::parseSessionProject(juce::JSON::toString(future), restored, error)
+        && error.contains("version"), "unknown project versions are rejected");
     auto legacy = juce::JSON::parse(json);
     auto* legacyObject = legacy.getDynamicObject();
     legacyObject->setProperty("version", 1);

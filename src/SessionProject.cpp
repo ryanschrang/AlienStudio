@@ -2,6 +2,7 @@
 // moved out of SessionProject.h unchanged so that each file including the header no longer compiles them.
 // Built into the app and AlienCore; see ALIEN_SESSION_PROJECT_TESTS in CMakeLists.txt.
 #include "SessionProject.h"
+#include "DrumPadFxJson.h"
 #include "ControllerMappingJson.h"
 
 namespace alien {
@@ -723,6 +724,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     if (s.gate) o->setProperty("gate", true);   // format 90
                     if (s.output != 0) o->setProperty("output", s.output);   // format 97
                     if (s.sends()) { juce::Array<juce::var> sends; for (const float level : s.send) sends.add(static_cast<double>(level)); o->setProperty("send", juce::var(sends)); }
+                    if (s.hasInserts()) o->setProperty("inserts", drumPadInsertsToVar(s.inserts));
                     pads.add(pad);
                 }
                 banks.add(juce::var(pads));
@@ -1828,6 +1830,11 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 if (o->hasProperty("gate")) {   // format 90
                     if (!o->getProperty("gate").isBool()) { error = "Invalid drum pad settings."; return false; }
                     s.gate = static_cast<bool>(o->getProperty("gate"));
+                }
+                if (o->hasProperty("inserts")) {
+                    const auto chain = drumPadInsertsFromVar(o->getProperty("inserts"));
+                    if (formatVersion < 99 || !chain) { error = "Invalid drum pad insert FX."; return false; }
+                    s.inserts = *chain;
                 }
                 if (!s.valid()) { error = "Invalid drum pad settings."; return false; }
                 parsed.drumPads[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)] = s;

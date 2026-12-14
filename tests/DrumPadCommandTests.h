@@ -294,7 +294,10 @@ static void drumPadSoundChecks() {
     const auto before = c.document();
     require(alien::drumPadCount == 128 && d.tracks[0].drumPads == alien::initialDrumPads() && d.tracks[0].drumPads[2].choke == 1 && d.tracks[0].drumPads[3].choke == 1,
             "a track has 128 pads, the hat pair in choke group 1");
-    const cmd::SetDrumPadSound sound{0, 9, 0.5, -0.25, 7.0, true, 5.0, 100.0, 0.5, 20.0, 1, 2500.0, 4};
+    cmd::SetDrumPadSound sound{0, 9, 0.5, -0.25, 7.0, true, 5.0, 100.0, 0.5, 20.0, 1, 2500.0, 4};
+    sound.inserts = alien::DrumPadInsertChain{};
+    (*sound.inserts)[0] = {alien::DrumPadEffect::saturation, 75};
+    (*sound.inserts)[2] = {alien::DrumPadEffect::bitCrusher, 50};
     const auto preview = commands.preview(cmd::Command{sound});
     require(preview.ok && preview.changed && alien::sameContent(before, c.document()), "SetDrumPadSound Preview changes nothing");
     const auto result = commands.execute(sound);
@@ -303,7 +306,18 @@ static void drumPadSoundChecks() {
     require(pad.volume == 0.5f && pad.pan == -0.25f && pad.tune == 7.0f && pad.reverse && pad.attackMs == 5.0f && pad.decayMs == 100.0f && pad.sustain == 0.5f
             && pad.releaseMs == 20.0f && pad.filter == 1 && pad.cutoff == 2500.0f && pad.choke == 4, "the pad holds its sound");
     const auto live = engine->drumKits[0].pads[9].load();
-    require(live == pad && engine->drumKits[0].pads[8].load() == alien::DrumPadSettings::initial(8), "the engine has it, and only that pad's");
+    require(live == pad && live.inserts == *sound.inserts
+        && engine->drumKits[0].pads[8].load() == alien::DrumPadSettings::initial(8), "only the edited pad receives the insert chain");
+    auto older = sound;
+    older.inserts.reset();
+    older.volume = 1.0;
+    require(commands.execute(older).ok && d.tracks[0].drumPads[9].inserts == *sound.inserts,
+        "an older sound command leaves existing inserts in place");
+    require(c.undo(), "undo older sound edit");
+    auto clear = sound;
+    clear.inserts = alien::DrumPadInsertChain{};
+    require(commands.execute(clear).ok && !d.tracks[0].drumPads[9].hasInserts(), "an explicit empty chain clears the inserts");
+    require(c.undo(), "undo clearing the inserts");
     require(!commands.execute(sound).changed, "the same sound again changes nothing");
     require(cmd::describe(c.document(), sound).contains("pad 10"), "the description names the pad");
     for (const cmd::Command bad : {cmd::Command{cmd::SetDrumPadSound{0, 128}}, cmd::Command{cmd::SetDrumPadSound{0, -1}}, cmd::Command{cmd::SetDrumPadSound{99, 0}},
@@ -326,5 +340,9 @@ static void drumPadSoundChecks() {
     const auto args = cmd::arguments(cmd::Command{sound});
     const auto round = cmd::parse("SetDrumPadSound", juce::JSON::parse(juce::JSON::toString(args)), scriptError);
     const auto* back = round ? std::get_if<cmd::SetDrumPadSound>(&*round) : nullptr;
-    require(back != nullptr && back->pad == 9 && back->tune == 7.0 && back->choke == 4 && back->reverse, "the arguments round-trip through a script");
+    require(back != nullptr && back->pad == 9 && back->tune == 7.0 && back->choke == 4 && back->reverse
+        && back->inserts == sound.inserts, "ordered insert arguments round-trip through a script");
+    auto bad = cmd::arguments(cmd::Command{sound});
+    bad.getDynamicObject()->setProperty("inserts", juce::var(juce::Array<juce::var>()));
+    require(!cmd::parse("SetDrumPadSound", bad, scriptError), "an invalid script chain length is refused");
 }
