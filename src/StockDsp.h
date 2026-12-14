@@ -3,6 +3,7 @@
 // the maths can be tested exactly. Nothing here allocates after prepare(); every
 // process() call is real-time safe (no locks, no I/O, no heap use).
 #include "StockSampleDsp.h"
+#include "TruePeak48k.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -646,27 +647,35 @@ private:
 // Look-ahead peak limiter. The gain needed for each upcoming sample is held at
 // its minimum over the look-ahead window and then smoothed by a window-long
 // average, so the gain is already low when a peak reaches the output: the
-// output never exceeds the ceiling (sample peaks; not an inter-sample/true-peak
-// limiter). Release is applied afterwards and can only raise the gain slowly.
+// output never exceeds the ceiling. With `truePeak` the level it holds is the one the
+// export's meter reports (ITU-R BS.1770-5 Annex 2, four interpolated points between
+// samples), so a master limited to -1 reads -1 dBTP, not just -1 dBFS at the samples.
+// Release is applied afterwards and can only raise the gain slowly.
 class Limiter {
 public:
-    struct Settings { double inputGainDb{0}, ceilingDb{-0.3}, releaseMs{100}; };
+    struct Settings { double inputGainDb{0}, ceilingDb{-0.3}, releaseMs{100}; bool truePeak{false}; };
     static constexpr double lookaheadMs = 2.0;
+    // The interpolation filter places its points 5 to 6 samples behind the newest input, so every
+    // level is read from there and the hold and averaging windows are that much shorter: each needed
+    // gain still lands exactly where the audio reaches the output, and the latency does not change.
+    static constexpr int detectorLag = 6;
 
     void prepare(double sampleRate) {
         rate = sampleRate;
         window = std::max(2, static_cast<int>(std::lround(lookaheadMs * 0.001 * rate)));
+        hold = std::max(2, window - detectorLag);
         delayLeft.assign(static_cast<std::size_t>(window), 0.0); delayRight.assign(static_cast<std::size_t>(window), 0.0);
-        box.assign(static_cast<std::size_t>(window), 1.0);
-        minimum.prepare(window);
+        box.assign(static_cast<std::size_t>(hold), 1.0);
+        minimum.prepare(hold);
         reset();
     }
     int latencySamples() const noexcept { return window - 1; }
     void reset() noexcept {
         std::fill(delayLeft.begin(), delayLeft.end(), 0.0); std::fill(delayRight.begin(), delayRight.end(), 0.0);
         std::fill(box.begin(), box.end(), 1.0);
-        boxSum = window; boxPosition = 0; delayPosition = 0; gain = 1.0; lastReduction = 0;
+        boxSum = hold; boxPosition = 0; delayPosition = 0; gain = 1.0; lastReduction = 0;
         minimum.reset();
+        for (auto& probe : probes) probe.reset();
     }
     // Largest gain reduction applied during the last block, in dB (>= 0).
     double lastBlockReductionDb() const noexcept { return lastReduction; }
@@ -678,15 +687,16 @@ public:
         double lowest = 1.0;
         for (int i = 0; i < count; ++i) {
             const double xl = left[i] * drive, xr = right[i] * drive;
-            const double peak = std::max(std::abs(xl), std::abs(xr));
+            probes[0].push(xl); probes[1].push(xr);
+            const double peak = std::max(probes[0].level(s.truePeak), probes[1].level(s.truePeak));
             const double needed = peak > ceiling ? ceiling / peak : 1.0;
             const double held = minimum.push(needed);
             boxSum += held - box[static_cast<std::size_t>(boxPosition)];
             box[static_cast<std::size_t>(boxPosition)] = held;
-            if (++boxPosition == window) { // recompute exactly once per window so rounding never accumulates
+            if (++boxPosition == hold) { // recompute exactly once per window so rounding never accumulates
                 boxPosition = 0; boxSum = 0; for (double v : box) boxSum += v;
             }
-            const double target = std::min(1.0, boxSum / window);
+            const double target = std::min(1.0, boxSum / hold);
             gain = target < gain ? target : gain + (target - gain) * (1.0 - release);
             delayLeft[static_cast<std::size_t>(delayPosition)] = xl; delayRight[static_cast<std::size_t>(delayPosition)] = xr;
             delayPosition = delayPosition + 1 == window ? 0 : delayPosition + 1; // the oldest entry is `window - 1` samples old
@@ -698,10 +708,36 @@ public:
     }
 
 private:
+    // The newest samples of one channel. `level` is the largest magnitude among the sample detectorLag back
+    // and, with true peak on, the four BS.1770 interpolated points between it and the next sample.
+    class Probe {
+    public:
+        static constexpr int taps = TruePeak48k::taps;
+        void reset() noexcept { history = {}; newest = 0; }
+        void push(double x) noexcept {
+            newest = newest == 0 ? taps - 1 : newest - 1;
+            history[static_cast<std::size_t>(newest)] = history[static_cast<std::size_t>(newest + taps)] = x;
+        }
+        double level(bool truePeak) const noexcept {
+            double peak = std::abs(history[static_cast<std::size_t>(newest + detectorLag)]);
+            if (truePeak)
+                for (const auto& phase : TruePeak48k::coefficients) {
+                    double v = 0;
+                    for (int tap = 0; tap < taps; ++tap) v += phase[tap] * history[static_cast<std::size_t>(newest + tap)];
+                    peak = std::max(peak, std::abs(v) / 8192.0);
+                }
+            return peak;
+        }
+    private:
+        std::array<double, static_cast<std::size_t>(taps) * 2> history{};
+        int newest{};
+    };
+
     double rate{44100}, boxSum{}, gain{1}, lastReduction{};
-    int window{2}, boxPosition{}, delayPosition{};
+    int window{2}, hold{2}, boxPosition{}, delayPosition{};
     std::vector<double> delayLeft, delayRight, box;
     SlidingMinimum minimum;
+    std::array<Probe, 2> probes;
 };
 
 // ---- Saturator ---------------------------------------------------------------

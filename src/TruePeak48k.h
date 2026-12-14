@@ -27,7 +27,7 @@ public:
         return finished.maximum;
     }
 
-private:
+    // The interpolation filter, shared with the stock Limiter so its true-peak mode measures what this meter reports.
     static constexpr int taps = 12;
     static constexpr int coefficients[4][taps] = {
         { 14, 90, -161, 272, -487, 1125, 7964, -838, 390, -218, 122, -68 },
@@ -35,6 +35,8 @@ private:
         { -155, 271, -477, 832, -1641, 6388, 3810, -1364, 730, -424, 240, -239 },
         { -68, 122, -218, 390, -838, 7964, 1125, -487, 272, -161, 90, 14 },
     };
+
+private:
     std::array<double, taps * 2> history{};
     int newest{};
     double maximum{};

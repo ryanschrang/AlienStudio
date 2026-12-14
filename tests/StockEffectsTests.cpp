@@ -234,6 +234,26 @@ static void processingTests() {
         check(dynamic_cast<stock::LimiterEffect&>(*e).gainReductionDb() > 10.0f, "limiter reports gain reduction");
         auto e44 = make("limiter", 44100); check(e44->getLatencySamples() == 87, "limiter latency follows the sample rate");
     }
+    // Limiter true peak: off by default, saved with the state, and it holds the ceiling between samples.
+    {
+        auto e = make("limiter");
+        check(getParam(*e, stock::limiter::truePeak) == 0.0, "limiter true peak is off by default, so an older project sounds as it did");
+        setParam(*e, stock::limiter::ceiling, -1); setParam(*e, stock::limiter::truePeak, 1);
+        check(e->getLatencySamples() == 95, "true peak does not change the reported latency");
+        std::vector<float> l(48000), r;
+        for (int i = 0; i < 48000; ++i) l[static_cast<std::size_t>(i)] = static_cast<float>(std::sin(3.14159265358979323846 * 0.5 * i + 3.14159265358979323846 / 4.0));
+        r = l; process(*e, l, r, 211);
+        double truePeak = 0;   // steady section only: a dead stop makes the filter ring
+        for (int i = 24012; i < 48000; ++i)
+            for (const auto& phase : alien::TruePeak48k::coefficients) {
+                double v = 0; for (int tap = 0; tap < alien::TruePeak48k::taps; ++tap) v += phase[tap] * l[static_cast<std::size_t>(i - tap)];
+                truePeak = std::max(truePeak, std::abs(v) / 8192.0);
+            }
+        check(truePeak <= dsp::dbToGain(-1) * 1.012 && truePeak > dsp::dbToGain(-1) * 0.97, "limiter true peak holds the ceiling between samples through the processor");
+        juce::MemoryBlock saved; e->getStateInformation(saved);
+        auto restored = make("limiter"); restored->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+        check(getParam(*restored, stock::limiter::truePeak) == 1.0, "limiter true peak survives the saved state");
+    }
     // Reverb.
     {
         auto e = make("reverb"); setParam(*e, stock::reverb::mix, 1); setParam(*e, stock::reverb::preDelay, 20); setParam(*e, stock::reverb::width, 1);
@@ -467,6 +487,7 @@ static void stateTests() {
         juce::MemoryBlock block; juce::AudioProcessor::copyXmlToBinary(root, block);
         e->setStateInformation(block.getData(), static_cast<int>(block.getSize()));
         check(getParam(*e, stock::limiter::ceiling) <= 0.0, "an out-of-range saved value cannot raise the ceiling above 0 dBFS");
+        check(getParam(*e, stock::limiter::truePeak) == 0.0, "a saved state without true peak leaves it off");
     }
 }
 

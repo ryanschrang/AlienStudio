@@ -510,26 +510,37 @@ public:
     explicit LimiterEditor(LimiterEffect& e) : EffectEditor(e, juce::Colour(0xffff6f9f), 460, 300), meter(18.0) {
         addAndMakeVisible(meter);
         addKnob(limiter::gain, "Gain"); addKnob(limiter::ceiling, "Ceiling"); addKnob(limiter::release, "Release");
+        truePeak.setButtonText("True peak");
+        truePeak.setTooltip("Holds the ceiling between samples too, as the export's true-peak meter reads it (ITU-R BS.1770). Use it for the last limiter before export.");
+        addAndMakeVisible(truePeak);
+        truePeakAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, limiter::truePeak, truePeak);
+        follow(truePeak, limiter::truePeak);
         finishSetup();
     }
+    juce::ToggleButton& truePeakButton() { return truePeak; }
     void resized() override {
         auto area = content();
         meter.setBounds(area.removeFromRight(80));
         area.removeFromRight(12);
         const int cell = area.getWidth() / 3;
         layoutKnobs(area.removeFromTop(150).withTrimmedTop(8), 0, 3, cell);
-        noteArea = area.withTrimmedTop(10);
+        truePeak.setBounds(area.removeFromTop(32).removeFromLeft(140));
+        noteArea = area.withTrimmedTop(6);
     }
     void paint(juce::Graphics& g) override {
         EffectEditor::paint(g);
         g.setColour(ui::colours::textFaint);
         g.setFont(ui::font(12.0f));
-        g.drawFittedText("Sample peaks never pass the ceiling. The 2 ms look-ahead adds latency, which Alien Studio compensates on every other track.",
+        g.drawFittedText(truePeak.getToggleState()
+                             ? "True peak: the level between samples is held to the ceiling too, so the export reports it in dBTP. The 2 ms look-ahead adds latency, which Alien Studio compensates on every other track."
+                             : "Sample peaks never pass the ceiling; the level between samples can. The 2 ms look-ahead adds latency, which Alien Studio compensates on every other track.",
                          noteArea, juce::Justification::topLeft, 3);
     }
     void tick() override { meter.setReduction(static_cast<LimiterEffect&>(effect).gainReductionDb()); }
 private:
     ReductionMeter meter;
+    juce::ToggleButton truePeak;
+    std::unique_ptr<Attachments::ButtonAttachment> truePeakAttachment;
     juce::Rectangle<int> noteArea;
 };
 
