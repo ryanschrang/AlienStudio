@@ -9,6 +9,6 @@ files: src/UserScript.h, src/UserScript.cpp, src/ScriptConsole.h, tests/CommandE
 format-bump: none
 depends-on: none
 blocked-by: none
-next: wait for Windows CI; mark ready when green
-updated: 2026-12-14T12:35:00-05:00
-notes: Draft PR #803 — session/mixer allowlist (61 commands) + Save/Examples/Commands UI. Lua/JS and cloud still open.
+next: ready for review/merge; Windows Debug CI green on e5a6d59
+updated: 2026-12-14T13:50:00-05:00
+notes: PR #803 ready for review — session/mixer allowlist (61 commands) + Save/Examples/Commands UI. Debug CI green. Lua/JS and cloud still open.
