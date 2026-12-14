@@ -471,7 +471,14 @@ juce::var arguments(const Command& command) {
         if (edit->kind != scene_edit::Kind::create) object->setProperty("scene", edit->scene);
         if (edit->kind == scene_edit::Kind::move) object->setProperty("to", edit->to);
         if (edit->kind == scene_edit::Kind::rename) object->setProperty("name", edit->name);
-        if (edit->kind == scene_edit::Kind::follow) { object->setProperty("action", followActionName(edit->follow.action)); object->setProperty("bars", edit->follow.bars); }
+        if (edit->kind == scene_edit::Kind::follow) {
+            object->setProperty("action", followActionName(edit->follow.action));
+            object->setProperty("bars", edit->follow.bars);
+            if (edit->follow.hasDual()) {
+                object->setProperty("actionB", followActionName(edit->follow.actionB));
+                object->setProperty("chance", edit->follow.chanceA);
+            }
+        }
         if (edit->kind == scene_edit::Kind::trigger) { object->setProperty("tempo", edit->trigger.tempo); object->setProperty("numerator", edit->trigger.numerator); object->setProperty("denominator", edit->trigger.denominator); }
         return result;
     }
@@ -574,7 +581,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "description", "low", "high", "gain", "velocityLow", "velocityHigh", "transpose"}, juce::StringArray{"track", "layer"},
         juce::StringArray{"track", "layer", "low", "high", "gain", "velocityLow", "velocityHigh", "transpose"},
         juce::StringArray{"track", "layer", "description"}, juce::StringArray{"track", "layer", "effect"},
-        juce::StringArray{"channel", "on", "position", "fundamental", "partials"}, juce::StringArray{"scene", "action", "bars"},
+        juce::StringArray{"channel", "on", "position", "fundamental", "partials"}, juce::StringArray{"scene", "action", "bars", "actionB", "chance"},
         juce::StringArray{"stage", "rack", "name", "variation"}, juce::StringArray{"stage", "rack", "variation"},
         juce::StringArray{"track", "scene", "loop"}, juce::StringArray{"track", "scene", "action", "bars", "actionB", "chance"},
         juce::StringArray{"pattern", "channel", "length"}, juce::StringArray{"pattern", "channel", "rate"},
@@ -1306,8 +1313,15 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 181: {
             const int s = integer("scene"); const auto name = text("action"); const int bars = integer("bars");
             const auto action = followActionNamed(name.toStdString());
-            if (ok && !action) { error = commandName + " needs an \"action\" of none, next, previous, first, last, other or stop."; ok = false; }
-            command = SetSceneFollowAction{s, action.value_or(FollowAction::none), bars}; break;
+            if (ok && !action) { error = commandName + " needs an \"action\" of none, next, previous, first, last, other, stop or again."; ok = false; }
+            SetSceneFollowAction follow{s, action.value_or(FollowAction::none), bars};
+            if (ok && object->hasProperty("actionB")) {
+                const auto b = followActionNamed(text("actionB").toStdString());
+                if (!b) { error = commandName + " needs an \"actionB\" of none, next, previous, first, last, other, stop or again."; ok = false; }
+                else follow.actionB = *b;
+            }
+            if (ok && object->hasProperty("chance")) follow.chanceA = integer("chance");
+            command = follow; break;
         }
         case 16: command = DeleteScene{integer("scene")}; break;
         case 17: { const int t = integer("track"), s = integer("scene"); command = DeleteClip{t, s}; break; }

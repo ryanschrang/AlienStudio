@@ -50,8 +50,8 @@ public:
 // the top while the clip grid scrolls in both directions, so any number of tracks and scenes fits the window.
 class SessionView final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget {
 public:
-    // Scene menu ids for follow actions (T2-05): an action each, then a bar count each.
-    static constexpr int followActionBase = 100, followBarsBase = 200;
+    // Scene menu ids for follow actions (T2-05): an action each, a bar count, a second action and a chance.
+    static constexpr int followActionBase = 100, followBarsBase = 200, followActionBBase = 300, followChanceBase = 400;
     static constexpr std::array<std::array<int, 2>, 12> sceneMeters{{{2, 4}, {3, 4}, {4, 4}, {5, 4}, {6, 4}, {7, 4}, {3, 8}, {5, 8}, {6, 8}, {7, 8}, {9, 8}, {12, 8}}};
     static constexpr std::array<int, 12> followBarChoices{1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, SceneFollow::maxBars};
 
@@ -66,7 +66,7 @@ public:
             return a == FollowAction::none ? juce::String("play on") : clip ? clipFollowTitle(a) : juce::String(followActionTitle(a));
         };
         const auto bars = juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars");
-        if (clip && follow.chanceA < 100 && follow.actionB != follow.action)
+        if (follow.chanceA < 100 && follow.actionB != follow.action)
             return "Follow action: " + juce::String(follow.chanceA) + "% " + name(follow.action) + ", else " + name(follow.actionB) + " after " + bars;
         return "Follow action: " + name(follow.action) + " after " + bars;
     }
@@ -1278,16 +1278,24 @@ private:
         // Follow action (T2-05): what this scene launches by itself after playing a number of bars.
         {
             const auto& follow = d.scenes[static_cast<std::size_t>(scene)].follow;
-            juce::PopupMenu then, after;
+            juce::PopupMenu then, after, otherwise, chance;
             for (std::size_t i = 0; i < followActions.size(); ++i)
                 then.addItem(followActionBase + static_cast<int>(i), followActionTitle(followActions[i]), true, follow.action == followActions[i]);
             after = followDurationMenu(followBarsBase, follow.bars);
             then.addSeparator();
             then.addSubMenu("After", after);
-            menu.addSubMenu(followSummary(follow, false), then, idle, nullptr, follow.action != FollowAction::none);
-            if (follow.action != FollowAction::none)
+            for (std::size_t i = 0; i < followActions.size(); ++i)
+                otherwise.addItem(followActionBBase + static_cast<int>(i), followActions[i] == FollowAction::none ? juce::String("Play on") : followActionTitle(followActions[i]),
+                    true, follow.actionB == followActions[i]);
+            for (int percent = 0; percent <= 100; percent += 10)
+                chance.addItem(followChanceBase + percent, juce::String(percent) + "% first action, " + juce::String(100 - percent) + "% second", true, follow.chanceA == percent);
+            then.addSeparator();
+            then.addSubMenu("Otherwise", otherwise);
+            then.addSubMenu("Chance of the first action", chance);
+            menu.addSubMenu(followSummary(follow, false), then, idle, nullptr, follow.follows());
+            if (follow.follows())
                 menu.addItem(disableSceneFollow, "Disable follow action", idle);
-            if (previousFollow.action != FollowAction::none)
+            if (previousFollow.follows())
                 menu.addItem(copyPreviousFollow, "Copy follow action from previous scene", idle && previousFollow != targetFollow);
         }
         // 7.4 part 3: a scene can set the tempo and time signature the Session plays at once it starts.
@@ -1342,23 +1350,34 @@ private:
             }
             else if (result == disableSceneFollow) {
                 const auto follow = current.scenes[static_cast<std::size_t>(scene)].follow;
-                if (follow.action != FollowAction::none)
+                if (follow.follows())
                     safe->executeTrackCommand(command::SetSceneFollowAction{scene, FollowAction::none, follow.bars});
             }
             else if (result == copyPreviousFollow) {
-                if (scene == 0 || previousFollow.action == FollowAction::none || previousFollow == targetFollow) return;
+                if (scene == 0 || !previousFollow.follows() || previousFollow == targetFollow) return;
                 const auto& source = current.scenes[static_cast<std::size_t>(scene - 1)];
                 if (source.id != previousId || source.follow != previousFollow
                     || current.scenes[static_cast<std::size_t>(scene)].follow != targetFollow) return;
-                safe->executeTrackCommand(command::SetSceneFollowAction{scene, previousFollow.action, previousFollow.bars});
+                safe->executeTrackCommand(command::SetSceneFollowAction{scene, previousFollow.action, previousFollow.bars, previousFollow.actionB, previousFollow.chanceA});
             }
-            else if (result >= followActionBase && result < followActionBase + static_cast<int>(followActions.size())) {
-                const auto bars = current.scenes[static_cast<std::size_t>(scene)].follow.bars;
-                safe->executeTrackCommand(command::SetSceneFollowAction{scene, followActions[static_cast<std::size_t>(result - followActionBase)], bars});
-            } else if (result > followBarsBase && result <= followBarsBase + SceneFollow::maxBars) {
-                auto action = current.scenes[static_cast<std::size_t>(scene)].follow.action;
-                if (action == FollowAction::none) action = FollowAction::next;   // choosing a length means following on
-                safe->executeTrackCommand(command::SetSceneFollowAction{scene, action, result - followBarsBase});
+            else if ((result >= followActionBase && result < followActionBase + static_cast<int>(followActions.size()))
+                || (result > followBarsBase && result <= followBarsBase + SceneFollow::maxBars)
+                || (result >= followActionBBase && result < followActionBBase + static_cast<int>(followActions.size()))
+                || (result >= followChanceBase && result <= followChanceBase + 100)) {
+                auto follow = current.scenes[static_cast<std::size_t>(scene)].follow;
+                if (result >= followChanceBase) {
+                    follow.chanceA = result - followChanceBase;
+                    if (!follow.follows()) return;
+                } else if (result >= followActionBBase) {
+                    follow.actionB = followActions[static_cast<std::size_t>(result - followActionBBase)];
+                    if (follow.action == FollowAction::none && follow.actionB != FollowAction::none && follow.chanceA == 100) follow.chanceA = 50;
+                } else if (result > followBarsBase) {
+                    follow.bars = result - followBarsBase;
+                    if (!follow.follows()) follow.action = FollowAction::next;   // choosing a length means following on
+                } else {
+                    follow.action = followActions[static_cast<std::size_t>(result - followActionBase)];
+                }
+                safe->executeTrackCommand(command::SetSceneFollowAction{scene, follow.action, follow.bars, follow.actionB, follow.chanceA});
             }
         };
         if (sceneMenuLauncher) { sceneMenuLauncher(std::move(menu), std::move(done)); return; }

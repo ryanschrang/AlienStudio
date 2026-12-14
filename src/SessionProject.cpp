@@ -666,13 +666,17 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
     juce::Array<juce::var> sceneNames;
     for (const auto& name : project.sceneNames) sceneNames.add(name);
     rootObject->setProperty("sceneNames", juce::var(sceneNames));
-    // Scene follow actions (format 47), written only when a scene has one.
+    // Scene follow actions (format 47; A/B split format 102), written only when a scene has one.
     if (std::any_of(project.sceneFollows.begin(), project.sceneFollows.end(), [](const SceneFollow& f) { return !f.isDefault(); })) {
         juce::Array<juce::var> follows;
         for (const auto& f : project.sceneFollows) {
             auto entry = juce::var(new juce::DynamicObject());
             entry.getDynamicObject()->setProperty("action", followActionName(f.action));
             entry.getDynamicObject()->setProperty("bars", f.bars);
+            if (f.hasDual()) {   // format 102
+                entry.getDynamicObject()->setProperty("actionB", followActionName(f.actionB));
+                entry.getDynamicObject()->setProperty("chance", f.chanceA);
+            }
             follows.add(entry);
         }
         rootObject->setProperty("sceneFollows", juce::var(follows));
@@ -1745,10 +1749,20 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (formatVersion < 47 || follows == nullptr || follows->size() != sceneCount) { error = "Scene follow actions are invalid."; return false; }
         for (int i = 0; i < sceneCount; ++i) {
             const auto* entry = (*follows)[i].getDynamicObject();
-            const auto action = entry != nullptr ? followActionNamed(entry->getProperty("action").toString().toStdString()) : std::nullopt;
+            const auto action = entry != nullptr && entry->getProperty("action").isString()
+                ? followActionNamed(entry->getProperty("action").toString().toStdString()) : std::nullopt;
             const auto bars = entry != nullptr ? entry->getProperty("bars") : juce::var{};
-            if (!action || !entry->getProperty("action").isString() || !bars.isInt()) { error = "Scene follow actions are invalid."; return false; }
+            if (!action || !bars.isInt()) { error = "Scene follow actions are invalid."; return false; }
             SceneFollow f{*action, static_cast<int>(bars)};
+            if (entry->hasProperty("actionB") || entry->hasProperty("chance")) {   // format 102
+                if (formatVersion < 102) { error = "Scene A/B follow actions require format 102."; return false; }
+                const auto b = entry->getProperty("actionB").isString()
+                    ? followActionNamed(entry->getProperty("actionB").toString().toStdString()) : std::nullopt;
+                const auto chance = entry->getProperty("chance");
+                if (!b || !chance.isInt()) { error = "Scene follow actions are invalid."; return false; }
+                f.actionB = *b;
+                f.chanceA = static_cast<int>(chance);
+            }
             if (!f.valid()) { error = "Scene follow actions are invalid."; return false; }
             parsed.sceneFollows[static_cast<std::size_t>(i)] = f;
         }
@@ -1961,6 +1975,9 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         for (const auto& f : parsed.sceneFollows)
             if (f.action == FollowAction::again) { error = "The scene follow action \"again\" requires format 94."; return false; }
     }
+    if (formatVersion < 102)
+        for (const auto& f : parsed.sceneFollows)
+            if (f.hasDual()) { error = "Scene A/B follow actions require format 102."; return false; }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }

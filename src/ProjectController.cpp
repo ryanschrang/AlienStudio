@@ -1294,10 +1294,15 @@ int ProjectController::runFollowActions() {
     const int scene = followedScene();
     if (scene < 0) { followSceneId = 0; return follow::nothing; }   // the scene was deleted
     const auto& f = doc.scenes[static_cast<std::size_t>(scene)].follow;
-    if (f.action == FollowAction::none || !follow::due(followStart, now, f.bars, doc.launchQuantizationSteps, sessionBeatsPerBar)) return follow::nothing;
-    followRequested = true;
+    if (!f.follows() || !follow::due(followStart, now, f.bars, doc.launchQuantizationSteps, sessionBeatsPerBar)) return follow::nothing;
+    // One draw chooses between the two actions, a second one picks among the scenes for "any other".
     followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
-    const int target = follow::target(f.action, scene, doc.sceneCount(), followRandom);
+    const auto chosen = follow::pick(f, followRandom);
+    followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
+    if (chosen == FollowAction::none) { followStart += f.bars * sessionBeatsPerBar; return follow::nothing; }   // this time the scene plays on
+    const int target = follow::target(chosen, scene, doc.sceneCount(), followRandom);
+    if (target == follow::nothing) { followStart += f.bars * sessionBeatsPerBar; return follow::nothing; }
+    followRequested = true;
     if (target == follow::stopAll) stopAllTracks();
     else if (target >= 0) launchScene(target);
     return target;

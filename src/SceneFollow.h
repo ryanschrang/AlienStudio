@@ -46,8 +46,9 @@ struct SceneFollow {
     static constexpr int minBars = 1, maxBars = 64;
     FollowAction action{FollowAction::none};
     int bars{4};
-    // 7.4 (format 94, Session clips only): a second action and the chance, in percent, that `action` is the one taken at
-    // each follow point; `actionB` is taken otherwise. 100 keeps the single action. A `none` that is chosen plays on.
+    // 7.4 (format 94 for Session clips, format 102 for scenes): a second action and the chance, in percent, that
+    // `action` is the one taken at each follow point; `actionB` is taken otherwise. 100 keeps the single action.
+    // A `none` that is chosen plays on.
     FollowAction actionB{FollowAction::none};
     int chanceA{100};
     bool operator==(const SceneFollow&) const = default;

@@ -199,8 +199,8 @@ struct DuplicateScene { int scene{-1}; };
 struct MoveScene { int scene{-1}, to{-1}; };
 struct RenameScene { int scene{-1}; juce::String name; };
 // What a scene launches by itself after playing `bars` bars (T2-05): "none", "next", "previous", "first", "last",
-// "other" (any other scene) or "stop" (every clip).
-struct SetSceneFollowAction { int scene{-1}; FollowAction action{FollowAction::none}; int bars{4}; };
+// "other" (any other scene), "stop" (every clip) or "again" (the same scene), with an optional second action and split.
+struct SetSceneFollowAction { int scene{-1}; FollowAction action{FollowAction::none}; int bars{4}; FollowAction actionB{FollowAction::none}; int chanceA{100}; };
 // What a Session clip launches on its own track after playing `bars` bars (T2-05): the same actions as a scene's,
 // among the track's clips ("stop" stops the track).
 struct SetClipFollowAction { int track{-1}, scene{-1}; FollowAction action{FollowAction::none}; int bars{4}; FollowAction actionB{FollowAction::none}; int chanceA{100}; };
