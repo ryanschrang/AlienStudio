@@ -2927,6 +2927,122 @@ static void deviceAutomationFollowsSongEdits() {
     require(rig->oneUndoRestores(before), "the right trim is one undo step");
     require(commands.execute(cmd::TrimSongClipEnd{rig->id.a, 2 * bar, true}).changed && pointsAre(points),
         "extending a clip keeps the automation already in place");
+    require(rig->oneUndoRestores(before), "undo the extension");
+    rig->press(rig->at(bar / 4, 0));
+    require(rig->c.copySelection() && rig->c.paste(3 * bar), "clipboard paste carries track device automation");
+    auto pasted = points;
+    for (std::size_t i = 0; i < 3; ++i) {
+        auto point = points[i];
+        point.tick += 3 * bar;
+        pasted.push_back(point);
+    }
+    require(pointsAre(pasted), "clipboard copies device points and leaves the master lane and read bypass alone");
+    require(rig->oneUndoRestores(before), "paste and its device automation undo together");
+}
+
+static void automationClipboardTracksAndCut() {
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    namespace cmd = alien::command;
+    cmd::CommandEngine commands(rig->controller);
+    const automation_edit::LaneRef volume{0, automation::Parameter::volume};
+    require(commands.batch({
+        cmd::AddAutomationPoint{volume, 0, 0.25f, automation::Curve::hold},
+        cmd::AddAutomationPoint{volume, bar / 2, 0.5f, automation::Curve::bezier, 0.1f, 0.8f},
+        cmd::AddAutomationPoint{volume, bar, 0.75f, automation::Curve::linear}}, "Seed clipboard automation").changed,
+        "seed the clip and exclusive end boundary");
+    auto* follow = childNamed<juce::TextButton>(rig->view, "Automation follows clips");
+    require(follow != nullptr, "find the follow-clips control");
+    clickButton(*follow);
+    rig->press(rig->at(bar / 4, 0));
+    const auto before = rig->t();
+    require(rig->c.cutSelection(), "cut a Song clip using the real view");
+    const auto& original = before.automationLanes[0].points;
+    require(!rig->has(rig->id.a) && rig->t().automationLanes[0].points == std::vector<automation::Point>{original.back()},
+        "cut removes the included automation with the clip");
+    require(rig->oneUndoRestores(before, true), "cut restores both the clip and points in one undo step");
+
+    const auto owner = rig->controller.document().trackId(TrackRole::session, 0);
+    require(rig->controller.moveTrack(0, 1), "reorder tracks after cutting");
+    rig->controller.commit("Move track");
+    rig->view.refresh();
+    const auto beforePaste = rig->t();
+    require(rig->controller.document().trackSlot(owner, TrackRole::session) == 1 && rig->c.paste(3 * bar), "paste after a track reorder");
+    const auto& lane = rig->t().automationLanes[0];
+    auto first = original[0]; first.tick += 3 * bar;
+    auto second = original[1]; second.tick += 3 * bar;
+    require(lane.track == 1 && lane.points == std::vector<automation::Point>{original.back(), first, second}
+        && rig->regionsOnRow(1) == 1, "the clip and its original point shapes follow their track identity");
+    require(rig->oneUndoRestores(beforePaste), "paste restores the pre-paste timeline in one undo");
+    clickButton(*follow);
+    require(rig->c.paste(3 * bar) && rig->t().automationLanes == beforePaste.automationLanes,
+        "pasting with Follow disabled keeps the target lanes as they were");
+}
+
+static void automationClipboardSkipsDeletedSources() {
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    namespace cmd = alien::command;
+    cmd::CommandEngine commands(rig->controller);
+    const automation_edit::LaneRef volume{1, automation::Parameter::volume};
+    require(commands.execute(cmd::AddAutomationPoint{volume, bar + bar / 2, 0.5f, automation::Curve::hold}).changed,
+        "seed automation on the later clip");
+    auto* follow = childNamed<juce::TextButton>(rig->view, "Automation follows clips");
+    require(follow != nullptr, "find the follow-clips toggle");
+    clickButton(*follow);
+    rig->press(rig->at(bar / 4, 0));
+    rig->press(rig->at(bar + bar / 4, 1), shiftLeft);
+    require(rig->selectionIs({rig->id.a, rig->id.b}) && rig->c.copySelection(), "copy clips at different starts");
+    require(rig->deleteTrack(0), "delete the clipboard's earliest source");
+    rig->view.refresh();
+    require(rig->c.paste(5 * bar), "paste the remaining clip");
+    const auto& points = rig->t().automationLanes[0].points;
+    require(points.size() == 2 && points.back().tick == 5 * bar + bar / 2
+        && points.back().curve == automation::Curve::hold, "automation rebases by the same offset as the surviving clip");
+}
+
+static void inlineAutomationAlignment() {
+    auto rig = std::make_unique<Rig>();
+    rig->song();
+    auto& editor = rig->view.trackAutomation();
+    auto* open = childNamed<juce::TextButton>(rig->view, "Show automation lanes");
+    auto* track = childNamed<juce::ComboBox>(editor, "Automation track");
+    require(open && track, "the Song view has the automation toggle and target chooser");
+    track->setSelectedId(2, juce::sendNotificationSync);
+    const int unexpanded = rig->c.contentHeight();
+    clickButton(*open);
+    const auto top = [&] { return editor.getY() + editor.getParentComponent()->getY(); };
+    require(editor.isVisible() && editor.getParentComponent() != &rig->view
+        && top() == rig->c.rowBounds(1).getBottom()
+        && rig->c.rowTop(2) == top() + TimelineCanvas::inlineAutomationHeight
+        && rig->c.contentHeight() == unexpanded + TimelineCanvas::inlineAutomationHeight,
+        "the editor opens directly below its track and expands scroll geometry");
+
+    rig->c.setScrollTicks(bar);
+    const auto expectedTick = bar + tl::ticksPerBeat;
+    const auto position = juce::Point<int>{juce::roundToInt(rig->c.xForTick(expectedTick)), 70};
+    editor.mouseDown(mouse(editor, position));
+    editor.mouseUp(mouse(editor, position));
+    require(rig->t().automationLanes.size() == 1 && rig->t().automationLanes[0].track == 1
+        && rig->t().automationLanes[0].points[0].tick == expectedTick,
+        "editing the inline graph uses the same scrolled ruler and track as the clip grid");
+    require(rig->controller.undo() && rig->t().automationLanes.empty(), "inline points use normal undo");
+
+    track->setSelectedId(3, juce::sendNotificationSync);
+    require(top() == rig->c.rowBounds(2).getBottom() && rig->c.contentHeight() == unexpanded + TimelineCanvas::inlineAutomationHeight,
+        "switching targets moves the expanded row without growing a second lane");
+    require(rig->controller.moveTrack(2, -1), "move the track with the open automation lane");
+    rig->controller.commit("Move track");
+    rig->view.refresh();
+    require(track->getSelectedId() == 2 && top() == rig->c.rowBounds(1).getBottom(),
+        "the open lane follows the track identity through reordering");
+    editor.pluginTargets = [] { return std::vector<std::pair<int, juce::String>>{{PluginRuntime::masterIndex, "Master"}}; };
+    editor.refresh();
+    track->setSelectedId(TrackAutomationEditor::targetBase + PluginRuntime::masterIndex, juce::sendNotificationSync);
+    require(editor.isVisible() && editor.getParentComponent() == &rig->view && rig->c.contentHeight() == unexpanded,
+        "global targets use the bottom editor and consume no inline row space");
+    clickButton(*open);
+    require(!editor.isVisible() && rig->c.contentHeight() == unexpanded, "closing automation restores the original row geometry");
 }
 
 int main() {
@@ -2958,6 +3074,9 @@ int main() {
     sendAutomationEditorChecks();
     automationFollowsSongClips();
     deviceAutomationFollowsSongEdits();
+    automationClipboardTracksAndCut();
+    automationClipboardSkipsDeletedSources();
+    inlineAutomationAlignment();
     takeCompChecks();
     takeLaneChecks();
     loopPassLaneChecks();
