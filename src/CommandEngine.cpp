@@ -282,19 +282,19 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::moveSection: {
             const auto* section = d.timeline.findSection(edit->section);
             return "Move " + (section != nullptr ? "the section \"" + juce::String::fromUTF8(section->name.c_str()) + "\"" : "section " + juce::String(static_cast<juce::int64>(edit->section)))
-                 + " and the clips inside it to tick " + ticks;
+                 + " and the clips and chords inside it to tick " + ticks;
         }
         case Kind::swapSections: {
             const auto name = [&](std::uint32_t id) {
                 const auto* section = d.timeline.findSection(id);
                 return section != nullptr ? "the section \"" + juce::String::fromUTF8(section->name.c_str()) + "\"" : "section " + juce::String(static_cast<juce::int64>(id));
             };
-            return "Swap " + name(edit->section) + " and " + name(edit->other) + ", with their clips and what lies between them";
+            return "Swap " + name(edit->section) + " and " + name(edit->other) + ", with their clips, chords and what lies between them";
         }
         case Kind::copySection: {
             const auto* section = d.timeline.findSection(edit->section);
             return "Copy " + (section != nullptr ? "the section \"" + juce::String::fromUTF8(section->name.c_str()) + "\"" : "section " + juce::String(static_cast<juce::int64>(edit->section)))
-                 + " and the clips inside it to tick " + ticks;
+                 + " and the clips and chords inside it to tick " + ticks;
         }
         case Kind::paste: {
             const int pasted = edit->pasted != nullptr ? static_cast<int>(edit->pasted->clips.regions.size()) : 0;

@@ -98,7 +98,8 @@ bool SessionProjectData::valid() const noexcept {
     if ((launchQuantizationSteps != 4 && launchQuantizationSteps != 16)
         || selectedTrack < 0 || selectedTrack >= tracks
         || selectedScene < 0 || selectedScene >= scenes
-        || bpm < 60 || bpm > 200 || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain) || !musicalScale.valid()
+        || bpm < 60 || bpm > 200 || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
+        || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
         || !recording.valid() || !tuning.valid() || !exportSettings.valid()
         || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns))
         return false;
@@ -541,6 +542,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
     if (!project.synthDrum.isDefault()) rootObject->setProperty("synthDrum", rack::detail::drumToVar(project.synthDrum));   // format 60
     if (!project.synthStrings.isDefault()) rootObject->setProperty("synthStrings", rack::detail::stringsToVar(project.synthStrings));
     rootObject->setProperty("masterGain", project.masterGain);
+    if (project.crossfadePosition != 0.0f) rootObject->setProperty("crossfadePosition", project.crossfadePosition); // format 101
     {
         auto recordingVar = juce::var(new juce::DynamicObject());
         auto* recordingObject = recordingVar.getDynamicObject();
@@ -620,6 +622,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             splitObject->setProperty("enabled", track.splitPan.enabled);
             object->setProperty("splitPan", split);
         }
+        if (track.crossfade != CrossfadeSide::off) object->setProperty("crossfade", juce::String(crossfadeSideName(track.crossfade))); // format 101
         object->setProperty("mute", track.mute);
         object->setProperty("solo", track.solo);
         object->setProperty("freezeScene",track.freezeScene);
@@ -1550,6 +1553,15 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
     } else if (!masterGain.isVoid()) {
         error = "The project's master volume is invalid."; return false;
     }
+    const auto crossfadePosition = rootObject->getProperty("crossfadePosition");
+    if (!crossfadePosition.isVoid()) {
+        if (formatVersion < 101) { error = "Session crossfader position requires format 101."; return false; }
+        const auto position = static_cast<double>(crossfadePosition);
+        if ((!crossfadePosition.isDouble() && !crossfadePosition.isInt()) || !validCrossfadePosition(static_cast<float>(position))) {
+            error = "The project's Session crossfader position is out of range."; return false;
+        }
+        parsed.crossfadePosition = static_cast<float>(position);
+    }
     const auto recordingValue = rootObject->getProperty("recording");
     if (!recordingValue.isVoid()) {
         auto* recordingObject = recordingValue.getDynamicObject();
@@ -1623,6 +1635,14 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 const auto inverted = object->getProperty("invertPolarity");
                 if (!inverted.isBool()) { error = "Invalid track polarity."; return false; }
                 track.invertPolarity = static_cast<bool>(inverted);
+            }
+            if (object->hasProperty("crossfade")) {
+                if (formatVersion < 101) { error = "Session crossfader assignments require format 101."; return false; }
+                const auto side = object->getProperty("crossfade");
+                if (!side.isString()) { error = "Invalid track crossfader assignment."; return false; }
+                const auto parsedSide = crossfadeSideNamed(side.toString().toStdString());
+                if (!parsedSide || *parsedSide == CrossfadeSide::off) { error = "Invalid track crossfader assignment."; return false; }
+                track.crossfade = *parsedSide;
             }
             if (object->hasProperty("instrument")) {
                 const auto instrument = object->getProperty("instrument");

@@ -655,34 +655,35 @@ and a 65th section or 257th chord. Sections and chords do not change what plays,
 The section and chord strips' Add, Edit (rename, recolour, resize, root and quality) and Delete menu items run these
 commands with their old Undo names. Their Loop items run `SetSongLoop` named "Loop Song section" and "Loop Song chord".
 
-`MoveSongSection {section, start}` (index 156, Undo name "Move section and clips") moves a section so it starts at
-`start`, together with every Song clip that lies wholly inside it (MIDI, audio and rack patterns), by the same number of
-ticks. Lanes, lengths, sources, groups and the space between the clips are kept. Tempo and time signature changes,
-chords, markers, automation, recorded takes and the loop stay where they are. It is an edit of the Song clip reducer
-(`SongClipCommands.h`), so Preview and the live edit agree. An unchanged start changes nothing and keeps Redo.
+`MoveSongSection {section, start}` (index 156, Undo name "Move section, clips and chords") moves a section so it
+starts at `start`, together with every Song clip and chord that lies wholly inside it (MIDI, audio and rack patterns),
+by the same number of ticks. Lanes, lengths, sources, groups and the space between the clips are kept. Tempo and time
+signature changes, markers, automation, recorded takes and the loop stay where they are. It is an edit of the Song clip
+reducer (`SongClipCommands.h`), so Preview and the live edit agree. An unchanged start changes nothing and keeps Redo.
 
-Refused: a section that is not in the song, a destination outside the song or on another section, a clip that crosses
-either edge of the section, a clip inside it that is grouped with one outside it, a clip outside the section in the way
-where one of its clips would land (the section's own clips are not in the way, so a short move may overlap where it
-was), a frozen track's clips, a busy project and recording. The Song section menu's "Move section and clips to
-playhead" runs it with the play position as it was when the menu opened.
+Refused: a section that is not in the song, a destination outside the song or on another section, a clip or chord that
+crosses either edge of the section, a clip inside it that is grouped with one outside it, a clip or chord outside the
+section in the way where one of its clips or chords would land (the section's own clips and chords are not in the way,
+so a short move may overlap where it was), a frozen track's clips, a busy project and recording. The Song section
+menu's "Move section, clips and chords to playhead" runs it with the play position as it was when the menu opened.
 
-`CopySongSection {section, start}` (index 169, Undo name "Copy section and clips", T2-04) leaves the section where it
-is and adds a new section with the same name and colour starting at `start`, holding a copy of every Song clip wholly
-inside the original, at the same distance. Copies keep their lanes, lengths, sources and groups (as new groups of their
-own), and a copied placement or rack-pattern clip plays the same notes, as `CopySongClips` does. Chords, tempo and time
-signature changes, markers, automation, takes and the loop are not copied. It shares the move's refusals, and also
-refuses a copy that would overlap the section it copies and a 65th section. The section menu's "Copy section and clips
-to playhead" runs it, enabled only where the copy would clear the section.
+`CopySongSection {section, start}` (index 169, Undo name "Copy section, clips and chords", T2-04) leaves the section
+where it is and adds a new section with the same name and colour starting at `start`, holding a copy of every Song clip
+and chord wholly inside the original, at the same distance. Copies keep their lanes, lengths, sources and groups (as
+new groups of their own), and a copied placement or rack-pattern clip plays the same notes, as `CopySongClips` does.
+Tempo and time signature changes, markers, automation, takes and the loop are not copied. It shares the move's
+refusals, and also refuses a copy that would overlap the section it copies, a 65th section, or more chords than the
+Song can hold. The section menu's "Copy section, clips and chords to playhead" runs it, enabled only where the copy
+would clear the section.
 
 `SwapSongSections {first, second}` (index 171, Undo name "Swap sections", T2-04) reorders the arrangement: with A the
 earlier of the two sections and B the later, the stretch from A's start to B's end becomes B, then whatever lay between
-them, then A. Each part's clips and sections move with it, so the stretch keeps its length and nothing outside it moves;
-the order the two are named in does not matter. Tempo and time signature changes, chords, markers, automation, takes and
-the loop stay where they are, as for a move. Refused: a section that is not in the song, the same section twice, a clip
-that crosses the edge of either section, a group that reaches outside the stretch or would be pulled apart by it, a
-frozen track's clips, a busy project and recording. The section menu's "Swap with previous section" and "Swap with next
-section" run it with the section's neighbour.
+them, then A. Each part's clips, chords and sections move with it, so the stretch keeps its length and nothing outside
+it moves; the order the two are named in does not matter. Tempo and time signature changes, markers, automation, takes
+and the loop stay where they are, as for a move. Refused: a section that is not in the song, the same section twice, a
+clip or chord that crosses the edge of either section, a group that reaches outside the stretch or would be pulled
+apart by it, a frozen track's clips, a busy project and recording. The section menu's "Swap with previous section" and
+"Swap with next section" run it with the section's neighbour.
 
 ## Song length command
 

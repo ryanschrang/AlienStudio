@@ -164,20 +164,20 @@ public:
         if (scope != controller.document().identityScope || !current || *current != expected) return false;
         return songCommand(command::RemoveSongSection{expected.id}).changed;
     }
-    // The section and the clips wholly inside it, moved so the section starts at `tick`. A refusal is said.
+    // The section and the clips and chords wholly inside it, moved so the section starts at `tick`. A refusal is said.
     bool moveSectionTo(const timeline::Section& expected, std::int64_t tick, std::uint32_t scope) {
         const auto* current = committed().findSection(expected.id);
         if (scope != controller.document().identityScope || !current || *current != expected) return false;
         return clipCommand(command::MoveSongSection{expected.id, tick}).changed;
     }
-    // Two sections trade places with their clips and what lies between them (T2-04). A refusal is said.
+    // Two sections trade places with their clips, chords and what lies between them (T2-04). A refusal is said.
     bool swapSections(const timeline::Section& expected, const timeline::Section& other, std::uint32_t scope) {
         const auto* current = committed().findSection(expected.id);
         const auto* neighbour = committed().findSection(other.id);
         if (scope != controller.document().identityScope || !current || *current != expected || !neighbour || *neighbour != other) return false;
         return clipCommand(command::SwapSongSections{expected.id, other.id}).changed;
     }
-    // A copy of the section and the clips wholly inside it, starting at `tick` (T2-04). A refusal is said.
+    // A copy of the section and the clips and chords wholly inside it, starting at `tick` (T2-04). A refusal is said.
     bool copySectionTo(const timeline::Section& expected, std::int64_t tick, std::uint32_t scope) {
         const auto* current = committed().findSection(expected.id);
         if (scope != controller.document().identityScope || !current || *current != expected) return false;
@@ -2222,16 +2222,24 @@ private:
                 else if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
             });
         } else if (hit.zone == Zone::chordStrip) {
-            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, selectChordClips, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
+            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, selectChordClips,
+                   moveChord, swapPreviousChord, swapNextChord, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500,
+                   bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
             constexpr int zoomChord = 8050, copyChord = 8051;
             const auto playPosition = cursor;
             const auto* found = committed().findChord(hit.chord);
             const auto expected = found ? *found : timeline::SongChord{};
-            const auto* nextChord = found ? committed().chordAt(expected.end) : nullptr;
-            const auto adjacent = nextChord && nextChord->start == expected.end
-                && nextChord->root == expected.root && nextChord->quality == expected.quality
-                ? *nextChord : timeline::SongChord{};
+            const auto* joinCandidate = found ? committed().chordAt(expected.end) : nullptr;
+            const auto adjacent = joinCandidate && joinCandidate->start == expected.end
+                && joinCandidate->root == expected.root && joinCandidate->quality == expected.quality
+                ? *joinCandidate : timeline::SongChord{};
+            timeline::SongChord previousNeighbour{}, nextNeighbour{};
+            if (found)
+                for (const auto& chord : committed().chords) {
+                    if (chord.end <= expected.start) previousNeighbour = chord;
+                    if (chord.start >= expected.end && nextNeighbour.id == 0) nextNeighbour = chord;
+                }
             const auto start = committed().loopStart, end = committed().loopEnd;
             const auto& key = controller.document().musicalScale;
             const int createRoot = key.defined && key.valid() ? key.rootPitchClass : 0;
@@ -2260,6 +2268,13 @@ private:
                 const auto copyEnd = playPosition + (expected.end - expected.start);
                 menu.addItem(copyChord, "Copy chord to playhead", committed().chords.size() < timeline::maxChords
                              && copyEnd <= committed().length() && committed().chordsOverlapping(playPosition, copyEnd).empty());
+                const auto moveEnd = playPosition + (expected.end - expected.start);
+                const auto moveBlocked = committed().chordsOverlapping(playPosition, moveEnd);
+                const bool moveClear = moveEnd <= committed().length()
+                    && (moveBlocked.empty() || (moveBlocked.size() == 1 && moveBlocked.front().id == expected.id));
+                menu.addItem(moveChord, "Move chord to playhead", playPosition != expected.start && moveClear);
+                menu.addItem(swapPreviousChord, "Swap with previous chord", previousNeighbour.id != 0);
+                menu.addItem(swapNextChord, "Swap with next chord", nextNeighbour.id != 0);
                 menu.addItem(zoomChord, "Zoom to chord");
                 menu.addItem(loop, "Loop this chord");
                 menu.addItem(splitChord, "Split chord at play position",
@@ -2273,7 +2288,8 @@ private:
                                  && selectedRange != std::pair{expected.start, expected.end});
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, playPosition, adjacent, selectedRange, tracks = std::move(tracks)](int id) {
+            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, playPosition, adjacent,
+                                           previousNeighbour, nextNeighbour, selectedRange, tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addChordFromLoop(createRoot);
@@ -2292,6 +2308,41 @@ private:
                     if (cursor != playPosition) return;
                     songCommand(command::AddSongChord{playPosition, playPosition + (expected.end - expected.start),
                                                        expected.root, expected.quality}, "Copy Song chord");
+                }
+                else if (id == moveChord) {
+                    if (cursor != playPosition || playPosition == expected.start) return;
+                    next.start = playPosition;
+                    next.end = playPosition + (expected.end - expected.start);
+                    songCommand(command::EditSongChord{next.id, next.start, next.end, next.root, next.quality}, "Move Song chord");
+                }
+                else if (id == swapPreviousChord || id == swapNextChord) {
+                    const auto neighbour = id == swapPreviousChord ? previousNeighbour : nextNeighbour;
+                    const auto* currentNeighbour = committed().findChord(neighbour.id);
+                    if (!currentNeighbour || *currentNeighbour != neighbour) return;
+                    const auto& earlier = expected.start < neighbour.start ? expected : neighbour;
+                    const auto& later = expected.start < neighbour.start ? neighbour : expected;
+                    const auto lengthEarlier = earlier.end - earlier.start, lengthLater = later.end - later.start;
+                    const auto gap = later.start - earlier.end;
+                    const auto laterStart = earlier.start;
+                    const auto earlierStart = earlier.start + lengthLater + gap;
+                    const auto laterEnd = laterStart + lengthLater, earlierEnd = earlierStart + lengthEarlier;
+                    for (const auto& chord : committed().chords) {
+                        if (chord.id == earlier.id || chord.id == later.id) continue;
+                        if ((chord.start < laterEnd && chord.end > laterStart)
+                            || (chord.start < earlierEnd && chord.end > earlierStart)) {
+                            say("Another chord is in the way of that swap.");
+                            return;
+                        }
+                    }
+                    // Remove both first so neither temporary range overlaps the other.
+                    const auto result = command::CommandEngine(controller).batch({
+                        command::RemoveSongChord{earlier.id},
+                        command::RemoveSongChord{later.id},
+                        command::AddSongChord{laterStart, laterEnd, later.root, later.quality, later.id},
+                        command::AddSongChord{earlierStart, earlierEnd, earlier.root, earlier.quality, earlier.id}},
+                        "Swap Song chords");
+                    if (!result.ok) say(result.error);
+                    else if (result.changed) afterEdit();
                 }
                 else if (id == zoomChord) zoomToRange(expected.start, expected.end);
                 else if (id == loop) loopChord(expected, scope);
@@ -2377,9 +2428,9 @@ private:
                 menu.addItem(fitSectionToClips, "Fit section to selected clips",
                              selectedRange.first < selectedRange.second
                                  && selectedRange != std::pair{expected.start, expected.end});
-                // Only the section and its clips move: chords, tempo, time signature, markers, automation and the loop stay.
-                menu.addItem(moveHere, "Move section and clips to playhead (chords, tempo and automation stay)", target != found->start);
-                menu.addItem(copyHere, "Copy section and clips to playhead", target >= found->end || target + (found->end - found->start) <= found->start);
+                // The section, its clips and wholly-contained chords move; tempo, markers, automation and the loop stay.
+                menu.addItem(moveHere, "Move section, clips and chords to playhead (tempo and automation stay)", target != found->start);
+                menu.addItem(copyHere, "Copy section, clips and chords to playhead", target >= found->end || target + (found->end - found->start) <= found->start);
                 // Reordering (T2-04): the sections are kept in Song order, so the neighbours are the ones on either side.
                 menu.addItem(swapPrevious, "Swap with previous section", neighbours.first.id != 0);
                 menu.addItem(swapNext, "Swap with next section", neighbours.second.id != 0);

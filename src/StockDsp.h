@@ -3,6 +3,7 @@
 // the maths can be tested exactly. Nothing here allocates after prepare(); every
 // process() call is real-time safe (no locks, no I/O, no heap use).
 #include "StockSampleDsp.h"
+#include "TruePeak48k.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -646,27 +647,35 @@ private:
 // Look-ahead peak limiter. The gain needed for each upcoming sample is held at
 // its minimum over the look-ahead window and then smoothed by a window-long
 // average, so the gain is already low when a peak reaches the output: the
-// output never exceeds the ceiling (sample peaks; not an inter-sample/true-peak
-// limiter). Release is applied afterwards and can only raise the gain slowly.
+// output never exceeds the ceiling. With `truePeak` the level it holds is the one the
+// export's meter reports (ITU-R BS.1770-5 Annex 2, four interpolated points between
+// samples), so a master limited to -1 reads -1 dBTP, not just -1 dBFS at the samples.
+// Release is applied afterwards and can only raise the gain slowly.
 class Limiter {
 public:
-    struct Settings { double inputGainDb{0}, ceilingDb{-0.3}, releaseMs{100}; };
+    struct Settings { double inputGainDb{0}, ceilingDb{-0.3}, releaseMs{100}; bool truePeak{false}; };
     static constexpr double lookaheadMs = 2.0;
+    // The interpolation filter places its points 5 to 6 samples behind the newest input, so every
+    // level is read from there and the hold and averaging windows are that much shorter: each needed
+    // gain still lands exactly where the audio reaches the output, and the latency does not change.
+    static constexpr int detectorLag = 6;
 
     void prepare(double sampleRate) {
         rate = sampleRate;
         window = std::max(2, static_cast<int>(std::lround(lookaheadMs * 0.001 * rate)));
+        hold = std::max(2, window - detectorLag);
         delayLeft.assign(static_cast<std::size_t>(window), 0.0); delayRight.assign(static_cast<std::size_t>(window), 0.0);
-        box.assign(static_cast<std::size_t>(window), 1.0);
-        minimum.prepare(window);
+        box.assign(static_cast<std::size_t>(hold), 1.0);
+        minimum.prepare(hold);
         reset();
     }
     int latencySamples() const noexcept { return window - 1; }
     void reset() noexcept {
         std::fill(delayLeft.begin(), delayLeft.end(), 0.0); std::fill(delayRight.begin(), delayRight.end(), 0.0);
         std::fill(box.begin(), box.end(), 1.0);
-        boxSum = window; boxPosition = 0; delayPosition = 0; gain = 1.0; lastReduction = 0;
+        boxSum = hold; boxPosition = 0; delayPosition = 0; gain = 1.0; lastReduction = 0;
         minimum.reset();
+        for (auto& probe : probes) probe.reset();
     }
     // Largest gain reduction applied during the last block, in dB (>= 0).
     double lastBlockReductionDb() const noexcept { return lastReduction; }
@@ -678,15 +687,16 @@ public:
         double lowest = 1.0;
         for (int i = 0; i < count; ++i) {
             const double xl = left[i] * drive, xr = right[i] * drive;
-            const double peak = std::max(std::abs(xl), std::abs(xr));
+            probes[0].push(xl); probes[1].push(xr);
+            const double peak = std::max(probes[0].level(s.truePeak), probes[1].level(s.truePeak));
             const double needed = peak > ceiling ? ceiling / peak : 1.0;
             const double held = minimum.push(needed);
             boxSum += held - box[static_cast<std::size_t>(boxPosition)];
             box[static_cast<std::size_t>(boxPosition)] = held;
-            if (++boxPosition == window) { // recompute exactly once per window so rounding never accumulates
+            if (++boxPosition == hold) { // recompute exactly once per window so rounding never accumulates
                 boxPosition = 0; boxSum = 0; for (double v : box) boxSum += v;
             }
-            const double target = std::min(1.0, boxSum / window);
+            const double target = std::min(1.0, boxSum / hold);
             gain = target < gain ? target : gain + (target - gain) * (1.0 - release);
             delayLeft[static_cast<std::size_t>(delayPosition)] = xl; delayRight[static_cast<std::size_t>(delayPosition)] = xr;
             delayPosition = delayPosition + 1 == window ? 0 : delayPosition + 1; // the oldest entry is `window - 1` samples old
@@ -698,10 +708,36 @@ public:
     }
 
 private:
+    // The newest samples of one channel. `level` is the largest magnitude among the sample detectorLag back
+    // and, with true peak on, the four BS.1770 interpolated points between it and the next sample.
+    class Probe {
+    public:
+        static constexpr int taps = TruePeak48k::taps;
+        void reset() noexcept { history = {}; newest = 0; }
+        void push(double x) noexcept {
+            newest = newest == 0 ? taps - 1 : newest - 1;
+            history[static_cast<std::size_t>(newest)] = history[static_cast<std::size_t>(newest + taps)] = x;
+        }
+        double level(bool truePeak) const noexcept {
+            double peak = std::abs(history[static_cast<std::size_t>(newest + detectorLag)]);
+            if (truePeak)
+                for (const auto& phase : TruePeak48k::coefficients) {
+                    double v = 0;
+                    for (int tap = 0; tap < taps; ++tap) v += phase[tap] * history[static_cast<std::size_t>(newest + tap)];
+                    peak = std::max(peak, std::abs(v) / 8192.0);
+                }
+            return peak;
+        }
+    private:
+        std::array<double, static_cast<std::size_t>(taps) * 2> history{};
+        int newest{};
+    };
+
     double rate{44100}, boxSum{}, gain{1}, lastReduction{};
-    int window{2}, boxPosition{}, delayPosition{};
+    int window{2}, hold{2}, boxPosition{}, delayPosition{};
     std::vector<double> delayLeft, delayRight, box;
     SlidingMinimum minimum;
+    std::array<Probe, 2> probes;
 };
 
 // ---- Saturator ---------------------------------------------------------------
@@ -1279,6 +1315,227 @@ private:
     std::array<double, 2> toneState{};
     Smoother drive, tone, dynamics, mix, output;
     bool ready{}, snapNext{true};
+};
+
+// Ring modulator: multiply each channel by a sine carrier (Ableton Frequency Shifter
+// ring-mod mode / Fruity Frequency Shifter). Stereo width offsets the right carrier phase.
+// Zero mix is exact dry; no delay, allocation only in prepare, no crossfeed.
+class RingModulator {
+public:
+    struct Settings { double frequencyHz{200}, fineHz{}, width{1}, mix{1}; };
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&frequency, &fine, &width, &mix}) control->configure(rate, 20);
+        reset();
+    }
+    void reset() noexcept { phase = 0; snapNext = true; }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.frequencyHz = bounded(s.frequencyHz, 0.1, 8000, 200);
+        s.fineHz = bounded(s.fineHz, -100, 100, 0);
+        s.width = bounded(s.width, 0, 1, 1);
+        s.mix = bounded(s.mix, 0, 1, 1);
+        if (snapNext) {
+            frequency.reset(s.frequencyHz); fine.reset(s.fineHz); width.reset(s.width); mix.reset(s.mix);
+            snapNext = false;
+        }
+        frequency.setTarget(s.frequencyHz); fine.setTarget(s.fineHz); width.setTarget(s.width); mix.setTarget(s.mix);
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            const double hz = std::clamp(frequency.advance(1) + fine.advance(1), 0.0, rate * .45);
+            const double stereo = width.advance(1), amount = mix.advance(1);
+            const double carrierL = std::sin(phase);
+            const double carrierR = std::sin(phase + stereo * pi);
+            left[i] = static_cast<float>(dryL + amount * (dryL * carrierL - dryL));
+            right[i] = static_cast<float>(dryR + amount * (dryR * carrierR - dryR));
+            phase += 2 * pi * hz / rate;
+            if (phase >= 2 * pi) phase -= 2 * pi;
+        }
+    }
+private:
+    double rate{44100}, phase{};
+    Smoother frequency, fine, width, mix;
+    bool snapNext{true};
+};
+
+// Mastering-friendly soft clip without oversampling. Drive into a tanh knee scaled
+// to a ceiling (dB); distinct from the oversampled Saturator and asymmetric Overdrive.
+class SoftClipper {
+public:
+    struct Settings { double driveDb{6}, ceilingDb{-0.3}, mix{1}, outputDb{}; };
+    void prepare(double sampleRate) noexcept {
+        const double rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&drive, &ceiling, &mix, &output}) control->configure(rate, 10);
+        reset();
+    }
+    void reset() noexcept { snapNext = true; }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.driveDb = bounded(s.driveDb, 0, 36, 6);
+        s.ceilingDb = bounded(s.ceilingDb, -24, 0, -0.3);
+        s.mix = bounded(s.mix, 0, 1, 1);
+        s.outputDb = bounded(s.outputDb, -24, 12, 0);
+        if (snapNext) {
+            drive.reset(s.driveDb); ceiling.reset(s.ceilingDb); mix.reset(s.mix); output.reset(s.outputDb);
+            snapNext = false;
+        }
+        drive.setTarget(s.driveDb); ceiling.setTarget(s.ceilingDb); mix.setTarget(s.mix); output.setTarget(s.outputDb);
+        for (int i = 0; i < samples; ++i) {
+            const double gain = dbToGain(drive.advance(1));
+            const double ceilLin = dbToGain(ceiling.advance(1));
+            const double amount = mix.advance(1), trim = dbToGain(output.advance(1));
+            for (float* sample : {left + i, right + i}) {
+                const double dry = finite(*sample) ? *sample : 0;
+                const double driven = dry * gain;
+                const double wet = ceilLin * std::tanh(driven / std::max(ceilLin, 1.0e-6)) * trim;
+                *sample = static_cast<float>(dry + amount * (wet - dry));
+            }
+        }
+    }
+private:
+    Smoother drive, ceiling, mix, output;
+    bool snapNext{true};
+};
+
+// Vinyl / wow & flutter character: short delay modulated by slow wow and faster flutter
+// LFOs, plus optional filtered crackle noise (Ableton Vinyl Distortion lite).
+class Vinyl {
+public:
+    struct Settings { double wow{0.35}, flutter{0.2}, noise{0.15}, mix{0.5}; };
+    static constexpr double baseDelayMs = 8.0, wowMs = 3.0, flutterMs = 0.45, tailSeconds = 0.02;
+    void prepare(double sampleRate) {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        const int capacity = static_cast<int>(std::ceil(rate * (baseDelayMs + wowMs + flutterMs) * 0.001)) + 16;
+        leftLine.prepare(capacity); rightLine.prepare(capacity);
+        for (auto* control : {&wow, &flutter, &noise, &mix}) control->configure(rate, 25);
+        noiseTone = 1.0 - std::exp(-2.0 * pi * 1800.0 / rate);
+        reset();
+    }
+    void reset() noexcept {
+        leftLine.clear(); rightLine.clear();
+        wowPhase = flutterPhase = 0; noiseState = 0; noiseFilter = 0; snapNext = true;
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.wow = bounded(s.wow, 0, 1, 0.35);
+        s.flutter = bounded(s.flutter, 0, 1, 0.2);
+        s.noise = bounded(s.noise, 0, 1, 0.15);
+        s.mix = bounded(s.mix, 0, 1, 0.5);
+        if (snapNext) {
+            wow.reset(s.wow); flutter.reset(s.flutter); noise.reset(s.noise); mix.reset(s.mix);
+            snapNext = false;
+        }
+        wow.setTarget(s.wow); flutter.setTarget(s.flutter); noise.setTarget(s.noise); mix.setTarget(s.mix);
+        const double baseDelay = rate * baseDelayMs * 0.001;
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            const double wowAmt = wow.advance(1), flutterAmt = flutter.advance(1);
+            const double noiseAmt = noise.advance(1), amount = mix.advance(1);
+            const double delay = baseDelay
+                + rate * 0.001 * wowMs * wowAmt * std::sin(wowPhase)
+                + rate * 0.001 * flutterMs * flutterAmt * std::sin(flutterPhase);
+            leftLine.push(static_cast<float>(dryL));
+            rightLine.push(static_cast<float>(dryR));
+            const double wetL = leftLine.read(delay), wetR = rightLine.read(delay);
+            // xorshift32 white noise, then a gentle low-pass for vinyl crackle colour.
+            noiseState ^= noiseState << 13; noiseState ^= noiseState >> 17; noiseState ^= noiseState << 5;
+            if (noiseState == 0) noiseState = 0xA5A5A5A5u;
+            const double white = (static_cast<double>(noiseState) / 4294967295.0) * 2.0 - 1.0;
+            noiseFilter += noiseTone * (white - noiseFilter);
+            const double crackle = noiseFilter * noiseAmt * 0.08;
+            left[i] = static_cast<float>(dryL + amount * (wetL + crackle - dryL));
+            right[i] = static_cast<float>(dryR + amount * (wetR + crackle * 0.85 - dryR));
+            wowPhase += 2 * pi * 0.65 / rate; if (wowPhase >= 2 * pi) wowPhase -= 2 * pi;
+            flutterPhase += 2 * pi * 12.0 / rate; if (flutterPhase >= 2 * pi) flutterPhase -= 2 * pi;
+        }
+    }
+private:
+    FractionalDelayLine leftLine, rightLine;
+    double rate{44100}, wowPhase{}, flutterPhase{}, noiseTone{}, noiseFilter{};
+    std::uint32_t noiseState{0xC001D00Du};
+    Smoother wow, flutter, noise, mix;
+    bool snapNext{true};
+};
+
+// Auto Filter: MultimodeFilter response with a free-running LFO on log-frequency
+// (Ableton Auto Filter lite). Depth is bipolar octaves around the centre cutoff.
+// Zero mix / zero depth leave the filter path exact; mode/slope switches clear state.
+class AutoFilter {
+public:
+    enum class Shape { sine, triangle };
+    struct Settings {
+        FilterMode mode{FilterMode::lowPass};
+        bool steep{false};
+        double frequency{1000}, resonance{MultimodeFilter::butterworthQ};
+        double rateHz{1}, depthOctaves{1};
+        Shape shape{Shape::sine};
+        double mix{1}, outputDb{};
+    };
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&frequency, &resonance, &lfoRate, &depth, &mix, &output}) control->configure(rate, 20);
+        reset();
+    }
+    void reset() noexcept {
+        for (auto& c : state) for (auto& s : c) s = {};
+        phase = 0; mode = FilterMode::lowPass; steep = false; snapNext = true; redesign(1000, MultimodeFilter::butterworthQ);
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.frequency = bounded(s.frequency, 20, 20000, 1000);
+        s.resonance = bounded(s.resonance, 0.1, 20, MultimodeFilter::butterworthQ);
+        s.rateHz = bounded(s.rateHz, .05, 20, 1);
+        s.depthOctaves = bounded(s.depthOctaves, 0, 4, 1);
+        s.mix = bounded(s.mix, 0, 1, 1);
+        s.outputDb = bounded(s.outputDb, -12, 12, 0);
+        if (snapNext) {
+            frequency.reset(std::log(s.frequency)); resonance.reset(s.resonance);
+            lfoRate.reset(s.rateHz); depth.reset(s.depthOctaves); mix.reset(s.mix); output.reset(s.outputDb);
+            mode = s.mode; steep = s.steep; snapNext = false;
+            redesign(s.frequency, s.resonance);
+        }
+        if (s.mode != mode || s.steep != steep) {
+            mode = s.mode; steep = s.steep;
+            for (auto& c : state) for (auto& st : c) st = {};
+        }
+        frequency.setTarget(std::log(s.frequency)); resonance.setTarget(s.resonance);
+        lfoRate.setTarget(s.rateHz); depth.setTarget(s.depthOctaves); mix.setTarget(s.mix); output.setTarget(s.outputDb);
+        for (int i = 0; i < samples; ++i) {
+            const double centre = std::exp(frequency.advance(1));
+            const double q = resonance.advance(1);
+            const double speed = lfoRate.advance(1), octaves = depth.advance(1);
+            const double amount = mix.advance(1), gain = dbToGain(output.advance(1));
+            const double wave = s.shape == Shape::triangle ? triangle(phase) : std::sin(phase);
+            const double hz = std::clamp(centre * std::pow(2.0, octaves * wave), 20.0, rate * .45);
+            redesign(hz, q);
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            double wetL = state[0][0].process(coeffs[0], dryL), wetR = state[1][0].process(coeffs[0], dryR);
+            if (steep) { wetL = state[0][1].process(coeffs[1], wetL); wetR = state[1][1].process(coeffs[1], wetR); }
+            left[i] = static_cast<float>((dryL * (1.0 - amount) + wetL * amount) * gain);
+            right[i] = static_cast<float>((dryR * (1.0 - amount) + wetR * amount) * gain);
+            phase += 2 * pi * speed / rate; if (phase >= 2 * pi) phase -= 2 * pi;
+        }
+    }
+private:
+    static double triangle(double p) noexcept {
+        const double x = p / pi; // 0..2
+        return x < 1.0 ? 2.0 * x - 1.0 : 3.0 - 2.0 * x;
+    }
+    void redesign(double hz, double q) noexcept {
+        const auto stages = MultimodeFilter::stageQ(steep, q);
+        coeffs[0] = designFilter(mode, hz, stages[0], rate);
+        coeffs[1] = designFilter(mode, hz, stages[1], rate);
+    }
+    double rate{44100}, phase{};
+    Smoother frequency, resonance, lfoRate, depth, mix, output;
+    FilterMode mode{FilterMode::lowPass};
+    bool steep{false}, snapNext{true};
+    std::array<BiquadCoefficients, 2> coeffs{};
+    std::array<std::array<BiquadState, 2>, 2> state{};
 };
 
 } // namespace alien::dsp

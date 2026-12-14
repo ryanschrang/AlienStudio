@@ -583,6 +583,7 @@ void ProjectController::pushDocumentToEngine() {
     }
     for (std::size_t t = 0; t < engine.tracks.size(); ++t)
         engine.tracks[t].set(t < doc.tracks.size() ? doc.tracks[t].settings : TrackSettings{});
+    engine.crossfadePosition.store(doc.crossfadePosition, std::memory_order_relaxed);
     engine.setActiveTracks(doc.trackCount());
     for (std::size_t t = 0; t < engine.tracks.size(); ++t) {   // PARITY-09: each track's MIDI FX chain (none for a slot not in use)
         if (t < doc.tracks.size()) engine.midiFxChains[t].publish(doc.tracks[t].settings.midiFx);
@@ -959,6 +960,28 @@ bool ProjectController::editTrackSplitPan(int track, SplitPanSettings splitPan, 
     settings.splitPan = splitPan;
     engine.tracks[index].setSplitPan(splitPan);
     commit(modeChanged ? "Change pan mode" : "Change split stereo pan", -1, -1, gesture, gesture.isNotEmpty());
+    return true;
+}
+
+bool ProjectController::editTrackCrossfade(int track, CrossfadeSide side) {
+    if (busy || track < 0 || track >= doc.trackCount()
+        || (side != CrossfadeSide::off && side != CrossfadeSide::a && side != CrossfadeSide::b))
+        return false;
+    const auto index = static_cast<std::size_t>(track);
+    auto& settings = doc.tracks[index].settings;
+    if (settings.crossfade == side) return false;
+    settings.crossfade = side;
+    engine.tracks[index].crossfadeSide.store(side, std::memory_order_relaxed);
+    commit("Change track crossfader assignment");
+    return true;
+}
+
+bool ProjectController::editCrossfadePosition(float position, const juce::String& gesture) {
+    if (busy || !validCrossfadePosition(position)) return false;
+    if (doc.crossfadePosition == position) return false;
+    doc.crossfadePosition = position;
+    engine.crossfadePosition.store(position, std::memory_order_relaxed);
+    commit("Move Session crossfader", -1, -1, gesture, gesture.isNotEmpty());
     return true;
 }
 
@@ -1821,7 +1844,7 @@ juce::String ProjectController::songEditRefusal(const song_edit::Edit& e) const 
 juce::String ProjectController::songClipRefusal(const song_clip::Edit& e) const {
     if(!isRecording() && engine.recording.phase.load()==RecordControls::idle)return {};
     if(song_clip::takeEdit(e.kind))return e.kind==song_clip::Kind::comp?"Stop recording before comping a take.":"Stop recording before forgetting a take.";
-    if(e.kind==song_clip::Kind::moveSection)return "Stop recording before moving a section and its clips.";
+    if(e.kind==song_clip::Kind::moveSection)return "Stop recording before moving a section and its clips and chords.";
     timeline::id_stream::Scope asking;   // a split or copy's new ids are the live edit's to take
     const auto o=song_clip::outcome(doc,e);
     if(!o.next)return {};

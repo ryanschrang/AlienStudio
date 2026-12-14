@@ -129,6 +129,7 @@ static void masteringAssistantChecks() {
     require(std::abs(masteringValue(*eq, eq::lowGain) + 2.0) < 1e-3 && std::abs(masteringValue(*eq, eq::m1Gain) + 0.5) < 1e-3
             && std::abs(masteringValue(*eq, eq::highGain) - 1.5) < 1e-3 && masteringValue(*eq, eq::m2Gain) == 0.0, "the EQ carries the suggested moves");
     require(std::abs(masteringValue(*limiter, limiter::gain) - 4.5) < 1e-3 && masteringValue(*limiter, limiter::ceiling) <= -1.0 + 1e-3, "the limiter carries the gain and keeps a -1 dBFS ceiling");
+    require(masteringValue(*limiter, limiter::truePeak) == 1.0, "...and holds it as true peak, as the export's meter reads it");
     masteringSettingsHold(*masteringEffect(devices[1]), mastering::compressorSettings);
     require(mastering::describe(suggestion).contains("-18.5 LUFS") && mastering::describe(suggestion).contains("+4.5 dB"), "the summary says what was heard and done");
 
@@ -196,6 +197,7 @@ static void masteringChainChecks() {
         require(masteringValue(*eq, eq::lowGain) == 0.0 && masteringValue(*eq, eq::m2Gain) == 0.0 && masteringValue(*eq, eq::m1Gain) < 0.0 && masteringValue(*eq, eq::highGain) > 0.0, "a low-mid trim and a little air; the rest is flat");
         require(masteringValue(*compressor, comp::ratio) <= 2.0 && masteringValue(*compressor, comp::makeup) == 0.0 && masteringValue(*compressor, comp::attack) >= 20.0 && masteringValue(*compressor, comp::mix) == 1.0, "low ratio, slow attack, no make-up gain");
         require(masteringValue(*limiter, limiter::gain) == 0.0 && masteringValue(*limiter, limiter::ceiling) <= -1.0 + 1.0e-3, "the limiter adds no gain and holds a -1 dBFS ceiling");
+        require(masteringValue(*limiter, limiter::truePeak) == 1.0, "the preset limiter holds true peak");
     }
 
     // What it does to audio: a quiet signal passes almost untouched; a hot one stays under the ceiling.

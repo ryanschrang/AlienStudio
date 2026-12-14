@@ -354,6 +354,9 @@ public:
     bool setTrackPan(int track, double pan);
     bool editTrackStereo(int track, float width, bool invert, const juce::String& gesture = {});
     bool editTrackSplitPan(int track, SplitPanSettings splitPan, const juce::String& gesture = {});
+    // Session crossfader (T2-05): track A/B assignment and the live blend position, both saved with the project.
+    bool editTrackCrossfade(int track, CrossfadeSide side);
+    bool editCrossfadePosition(float position, const juce::String& gesture = {});
 
     bool setTrackMute(int track, bool muted);
     // Live side of SetTrackSound. CommandEngine owns the history entry.

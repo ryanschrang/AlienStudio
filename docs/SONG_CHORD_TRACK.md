@@ -37,6 +37,14 @@ another style: an arpeggio puts a sixteenth note on each step, rising through th
 and starting again; a bass line holds each chord's root at C2 for the chord. The clip's name says its style, and the
 range, track and Undo rules are the same as for held chords.
 
+**Move chord to playhead** shifts an existing chord so it starts at the play
+position, keeping its duration, root and quality, in one Undo step. It is
+refused when the destination is outside the Song or overlaps another chord
+(other than itself). **Swap with previous chord** and **Swap with next chord**
+trade places with the neighbouring chord on either side, each keeping its own
+length and harmony; a chord lying in the way of the new ranges refuses the swap.
+**Copy chord to playhead** remains the non-destructive counterpart.
+
 Open a Song-owned MIDI placement in Piano Roll, then choose **Chord stamp** and
 enable **Use Song chord**. The source cursor maps to its first occurrence inside
 the opened placement, accounting for left trim and source repeats. The chord
@@ -57,9 +65,10 @@ until it is made unique, so the Session clip stays as it is.
 Creation requires an empty range on the destination track and supports up to
 256 sixteenth notes. Recording, busy or frozen targets refuse the operation.
 The menu resolves the chosen track by identity, including after track reorder.
-Automatic accompaniment, chord-command wrappers and section-driven clip
-rearrangement remain follow-ups. Annotation edits are excluded from playback
-equality. Choosing Loop this chord explicitly changes the playback loop.
+Section move/copy/swap carry wholly-contained chords with the arrangement.
+Automatic accompaniment and deeper INTEL-01 consumers remain Tier 3 follow-ups.
+Annotation edits are excluded from playback equality. Choosing Loop this chord
+explicitly changes the playback loop.
 
 Format 36 saves required `timeline.chords` objects with integer start/exclusive end,
 root and quality. Runtime identities regenerate on load like sections/markers.

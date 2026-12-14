@@ -45,10 +45,10 @@ static void sectionProgressionChecks() {
     require(rig.t().regions.empty(), "stale progression menu refuses changed chord context");
 }
 
-// The section menu's "Move section and clips to playhead".
+// The section menu's "Move section, clips and chords to playhead".
 static void sectionMoveChecks() {
     Rig rig; auto& c = rig.c;
-    const juce::String label = "Move section and clips to playhead (chords, tempo and automation stay)";
+    const juce::String label = "Move section, clips and chords to playhead (tempo and automation stay)";
     const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(c.xForTick(tick)), TimelineCanvas::sectionTop + 8}; };
     const auto item = [&] {
         for (const auto& i : rig.menu.items()) if (i.text == label) return i;
@@ -73,9 +73,9 @@ static void sectionMoveChecks() {
     { auto done = rig.menu.done; done(item().id); }
     require(rig.t().sections[0].id == section.id && rig.t().sections[0].start == 8 * bar && rig.t().sections[0].end == 10 * bar
         && startOf(0, 8 * bar) && startOf(1, 9 * bar) && startOf(0, 5 * bar) && rig.t().regions.size() == 3
-        && rig.controller.undoLabel() == "Move section and clips", "the menu moves the section and its clips to the play position");
+        && rig.controller.undoLabel() == "Move section, clips and chords", "the menu moves the section, its clips and chords to the play position");
     rig.controller.undo(); rig.view.refresh();
-    require(rig.t() == before, "one Undo puts the section and its clips back");
+    require(rig.t() == before, "one Undo puts the section, its clips and chords back");
     // A blocked move says why and changes nothing.
     const auto messages = rig.messages.size();
     c.setCursor(5 * bar, false);
@@ -91,10 +91,10 @@ static void sectionMoveChecks() {
     require(rig.t().sections[0].start == bar && startOf(0, bar) && startOf(1, 2 * bar), "a stale section menu moves nothing");
 }
 
-// The section menu's "Copy section and clips to playhead" (T2-04).
+// The section menu's "Copy section, clips and chords to playhead" (T2-04).
 static void sectionCopyChecks() {
     Rig rig; auto& c = rig.c;
-    const juce::String label = "Copy section and clips to playhead";
+    const juce::String label = "Copy section, clips and chords to playhead";
     const auto at = [&](std::int64_t tick) { return juce::Point<int>{juce::roundToInt(c.xForTick(tick)), TimelineCanvas::sectionTop + 8}; };
     const auto item = [&] {
         for (const auto& i : rig.menu.items()) if (i.text == label) return i;
@@ -118,7 +118,7 @@ static void sectionCopyChecks() {
     { auto done = rig.menu.done; done(item().id); }
     require(rig.t().sections.size() == 2 && rig.t().sections[1].start == 8 * bar && rig.t().sections[1].name == "Verse"
         && startOf(0, bar) && startOf(1, 2 * bar) && startOf(0, 8 * bar) && startOf(1, 9 * bar) && rig.t().regions.size() == 5
-        && rig.controller.undoLabel() == "Copy section and clips", "the menu copies the section and its clips to the play position");
+        && rig.controller.undoLabel() == "Copy section, clips and chords", "the menu copies the section, its clips and chords to the play position");
     rig.controller.undo(); rig.view.refresh();
     require(rig.t() == before, "one Undo removes the copy");
     const auto messages = rig.messages.size();
