@@ -655,6 +655,22 @@ static void hostTests() {
         check(!instantiatePlugin(badState, false, 48000, error) && error.isNotEmpty(), "corrupt saved state is reported");
         juce::PluginDescription vst; vst.name = "x"; vst.pluginFormatName = "VST3"; vst.fileOrIdentifier = "/missing.vst3";
         check(!instantiatePlugin({vst.createXml()->toString(), {}, false}, false, 48000, error) && error.isNotEmpty(), "a missing VST3 still fails cleanly");
+        juce::PluginDescription clap; clap.name = "x"; clap.pluginFormatName = "CLAP"; clap.fileOrIdentifier = "/x.clap";
+        check(!instantiatePlugin({clap.createXml()->toString(), {}, false}, false, 48000, error)
+              && error.containsIgnoreCase("hosted"), "CLAP descriptions are refused until a CLAP host path exists");
+        juce::PluginDescription au; au.name = "x"; au.pluginFormatName = "AudioUnit"; au.fileOrIdentifier = "AudioUnit:Demo/aufx,demo,Alns";
+       #if JUCE_PLUGINHOST_AU
+        check(isHostedPluginFormat(au.pluginFormatName), "AudioUnit is a hosted format when AU hosting is compiled in");
+        // No real AU binary in CI; a fake factory proves the gate accepts the format name.
+        auto factory = [](const juce::PluginDescription&, double, int, juce::String& err) -> std::unique_ptr<juce::AudioProcessor> {
+            err = "probe-only"; return {};
+        };
+        check(!instantiatePlugin({au.createXml()->toString(), {}, false}, false, 48000, error, factory)
+              && error == "probe-only", "AudioUnit descriptions pass the hosted-format gate");
+       #else
+        check(!instantiatePlugin({au.createXml()->toString(), {}, false}, false, 48000, error)
+              && error.containsIgnoreCase("hosted"), "AudioUnit descriptions are refused when AU hosting is off");
+       #endif
     }
     // An effect this build does not know stays in the project untouched and does not stop the rest of the rack.
     {

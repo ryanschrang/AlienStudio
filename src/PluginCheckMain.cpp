@@ -84,7 +84,7 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) raw.add(argv[i]);
 
     // Hidden modes: this program is also the helper process that the scan and the checks run in.
-    if (raw.size() == 3 && raw[0] == "--scan-vst3") return alien::scan::scanBundleInChild(raw[1], juce::File(raw[2]));
+    if (raw.size() == 3 && alien::scan::isScanPluginArgument(raw[0])) return alien::scan::scanBundleInChild(raw[1], juce::File(raw[2]));
     if (raw.size() == 5 && raw[0] == "--check-vst3") return alien::check::checkVst3InChild(juce::File(raw[1]), juce::File(raw[2]), raw[3] == "quick", raw[4] == "editor");
 
     const auto args = parseArguments(raw);
@@ -105,7 +105,7 @@ int main(int argc, char* argv[]) {
         else if (p.exists()) options.bundles.push_back(p);
         else { say("Not found: " + p.getFullPathName()); return 2; }
     }
-    if (args.paths.empty()) options.folders = alien::scan::standardVst3Folders();
+    if (args.paths.empty()) options.folders = alien::scan::standardPluginFolders();
     say("AlienPluginCheck " + juce::String(toolVersion) + " on " + juce::SystemStats::getOperatingSystemName() + (juce::SystemStats::isOperatingSystem64Bit() ? " (64-bit)" : ""));
     for (const auto& f : options.folders) say("Searching (including subfolders): " + f.getFullPathName());
     for (const auto& b : options.bundles) say("Plugin: " + b.getFullPathName());

@@ -1,4 +1,4 @@
-// Stands in for "Alien Studio --scan-vst3 <bundle> <result.xml>" in the scanner tests. It speaks the
+// Stands in for "Alien Studio --scan-plugin <bundle> <result.xml>" in the scanner tests. It speaks the
 // same protocol (stage markers, redirected output, exit codes) but misbehaves on request: the
 // behaviour is chosen by the start of the bundle's file name.
 #include "PluginScan.h"
@@ -15,7 +15,7 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
    #endif
     juce::ScopedJuceInitialiser_GUI juceInit;
-    if (argc != 4 || juce::String(argv[1]) != "--scan-vst3") return alien::scan::exitBadArguments;
+    if (argc != 4 || !alien::scan::isScanPluginArgument(argv[1])) return alien::scan::exitBadArguments;
     const juce::String bundle = argv[2];
     const juce::File output(argv[3]);
     const auto name = juce::File(bundle).getFileName();
