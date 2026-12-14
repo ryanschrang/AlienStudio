@@ -8,7 +8,7 @@
 // signature changes. The controller and command Preview share them, so what Preview
 // predicts is what the live edit does, including frozen tracks being unfrozen first.
 namespace alien::tempo_edit {
-inline constexpr int minProjectBpm = 60, maxProjectBpm = 200;
+inline constexpr int minProjectBpm = 20, maxProjectBpm = 999;
 
 enum class Kind { projectTempo, setChange, moveChange, removeChange, clearChanges, setMeter, removeMeter, clearMeters };
 struct Edit {
@@ -75,9 +75,9 @@ inline bool editSong(timeline::Timeline& song, const Edit& e) {
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     switch (e.kind) {
     case Kind::projectTempo:
-        return e.bpm >= minProjectBpm && e.bpm <= maxProjectBpm ? juce::String{} : "The project tempo must be a whole number from 60 to 200 BPM.";
+        return e.bpm >= minProjectBpm && e.bpm <= maxProjectBpm ? juce::String{} : "The project tempo must be a whole number from 20 to 999 BPM.";
     case Kind::setChange:
-        if (!timeline::validTempo(e.changeBpm)) return "A tempo change must be from 60 to 200 BPM.";
+        if (!timeline::validTempo(e.changeBpm)) return "A tempo change must be from 20 to 999 BPM.";
         if (e.tick <= 0) return "A tempo change must come after the start of the song; the project tempo sets the start.";
         break;
     case Kind::moveChange:

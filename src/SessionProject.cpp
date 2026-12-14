@@ -98,7 +98,7 @@ bool SessionProjectData::valid() const noexcept {
     if ((launchQuantizationSteps != 4 && launchQuantizationSteps != 16)
         || selectedTrack < 0 || selectedTrack >= tracks
         || selectedScene < 0 || selectedScene >= scenes
-        || bpm < 60 || bpm > 200 || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
+        || bpm < timeline::minTempo || bpm > timeline::maxTempo || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
         || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
         || !recording.valid() || !tuning.valid() || !exportSettings.valid()
         || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns))

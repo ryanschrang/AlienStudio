@@ -718,8 +718,8 @@ static void tempoMapTests() {
     check(t.setTempoChange(2 * bar, 70.0) && t.tempoChanges.size() == 2 && t.tempoAt(2 * bar) == 70.0, "setting an existing change replaces its tempo");
     check(!t.setTempoChange(2 * bar, 70.0), "setting the same tempo again changes nothing");
     check(!t.setTempoChange(0, 100.0) && !t.setTempoChange(-1, 100.0), "tick 0 belongs to the project tempo");
-    check(!t.setTempoChange(bar, 59.9) && !t.setTempoChange(bar, 200.1) && !t.setTempoChange(bar, std::nan("")),
-          "tempos outside 60-200 BPM are refused");
+    check(!t.setTempoChange(bar, 19.9) && !t.setTempoChange(bar, 999.1) && !t.setTempoChange(bar, std::nan("")),
+          "tempos outside 20-999 BPM are refused");
     check(!t.setTempoChange(t.length() + 1, 100.0) && t.setTempoChange(t.length(), 100.0), "a change must be inside the song");
     check(t.removeTempoChange(t.length()) && !t.removeTempoChange(t.length()), "a change can be removed once");
     check(t.moveTempoChange(4 * bar, 3 * bar) && t.tempoAt(3 * bar) == 180.0 && t.tempoChanges.size() == 2, "a change can move");

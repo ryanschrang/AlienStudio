@@ -6,6 +6,7 @@
 #include "MidiRecording.h"
 #include "ViewModes.h"
 #include "Tuning.h"
+#include "TapTempo.h"
 #include <algorithm>
 #include <array>
 #include <functional>
@@ -66,6 +67,24 @@ public:
                             "Off: Play plays the pattern or clips of the view you are in.");
         songMode.setColour(juce::TextButton::buttonOnColourId, col::accent.withAlpha(0.35f));
         songMode.onClick = [this] { if (onSongModeToggled) onSongModeToggled(songMode.getToggleState()); };
+        addAndMakeVisible(tapTempoButton);
+        tapTempoButton.setButtonText("Tap");
+        tapTempoButton.setName("Tap tempo");
+        tapTempoButton.setTooltip("Tap on the beat; the tempo follows the last eight taps. A pause of two and a half seconds starts over.");
+        tapTempoButton.onClick = [this] {
+            const double bpm = tapTracker.tap(juce::Time::getMillisecondCounterHiRes());
+            if (bpm > 0.0) tempo.setValue(std::round(bpm), juce::sendNotificationSync);
+        };
+        addAndMakeVisible(nudgeDownButton);
+        nudgeDownButton.setButtonText("-");
+        nudgeDownButton.setName("Tempo nudge down");
+        nudgeDownButton.setTooltip("Slow the tempo by 1 BPM. Hold Shift for 5.");
+        nudgeDownButton.onClick = [this] { nudgeTempo(-1); };
+        addAndMakeVisible(nudgeUpButton);
+        nudgeUpButton.setButtonText("+");
+        nudgeUpButton.setName("Tempo nudge up");
+        nudgeUpButton.setTooltip("Speed the tempo up by 1 BPM. Hold Shift for 5.");
+        nudgeUpButton.onClick = [this] { nudgeTempo(1); };
         addAndMakeVisible(syncSource);
         syncSource.addItem("Sync: Internal", 1);
         syncSource.addItem("Sync: MIDI Clock", 2);
@@ -122,12 +141,12 @@ public:
         addAndMakeVisible(transportDisplay);
         tempo.setSliderStyle(juce::Slider::LinearBarVertical);
         tempo.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        tempo.setRange(60, 200, 1);
+        tempo.setRange(alien::tap_tempo::minBpm, alien::tap_tempo::maxBpm, 1);
         tempo.setValue(120, juce::dontSendNotification);
         tempo.setName("Tempo");
-        tempo.setTooltip("Tempo in beats per minute. Drag up/down or use the mouse wheel; double-click resets to 120.");
+        tempo.setTooltip("Tempo in beats per minute. Drag up/down or use the mouse wheel; double-click resets to 120. Range 20 to 999.");
         tempo.setDoubleClickReturnValue(true, 120.0);
-        tempo.setMouseDragSensitivity(220);
+        tempo.setMouseDragSensitivity(900);   // about one BPM per pixel across 20 to 999
         tempo.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         tempo.onValueChange = [this] { if (onTempoChanged) onTempoChanged(static_cast<int>(tempo.getValue())); };
         tempo.onDragEnd = [this] { if (onTempoCommitted) onTempoCommitted(); };
@@ -249,6 +268,12 @@ public:
     void setPosition(int step, bool running, const juce::String& source, const juce::String& position = {}, const juce::String& meter = "4/4") {
         transportDisplay.setPosition(step, running, source, position, meter);
     }
+    // One nudge step is 1 BPM, or 5 with Shift held; the change goes through the same path as a drag.
+    void nudgeTempo(int direction) {
+        const int step = juce::ModifierKeys::currentModifiers.isShiftDown() ? 5 : 1;
+        tempo.setValue(alien::tap_tempo::nudged(static_cast<int>(tempo.getValue()), direction * step), juce::sendNotificationSync);
+    }
+    void tapTempo() { tapTempoButton.onClick(); }
     void setTempo(int bpm) { tempo.setValue(bpm, juce::dontSendNotification); }
     bool isTempoDragging() const { return tempo.isMouseButtonDown(); }
     int tempoValue() const { return static_cast<int>(tempo.getValue()); }
@@ -272,6 +297,9 @@ public:
         extraViews.setBounds(12, 62, 155, 24);
         songMode.setBounds(175, 62, 104, 24);
         syncSource.setBounds(288, 62, 150, 24);
+        tapTempoButton.setBounds(446, 62, 52, 24);
+        nudgeDownButton.setBounds(504, 62, 30, 24);
+        nudgeUpButton.setBounds(538, 62, 30, 24);
         auto top = getLocalBounds().withHeight(58).reduced(12, 0);
         // Six view buttons plus the full-size file buttons need about 1440 pixels before the clock is still whole.
         const bool compact = getWidth() < 1440;
@@ -511,6 +539,8 @@ private:
     std::array<ui::GlyphButton, viewCount> viewButtons;
     ui::GlyphButton songMode;
     juce::ComboBox syncSource;
+    ui::GlyphButton tapTempoButton, nudgeDownButton, nudgeUpButton;
+    alien::tap_tempo::Tracker tapTracker;
     ui::GlyphButton play, record, metronome, recordOptions, newButton, openButton, saveButton, portableButton, undoButton, redoButton;
     RecordSettings recordSettings;
     int playInKey{}, noteRepeat{};

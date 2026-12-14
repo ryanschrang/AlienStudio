@@ -81,6 +81,41 @@ static void viewSwitch() {
     std::cout << "PASS: six view buttons in order, with the Song after Session\n";
 }
 
+// ---- tempo range, Tap and nudge (PARITY-24) --------------------------------------------------
+static juce::Button* namedButton(TopBar& bar, const char* name) {
+    for (auto* child : bar.getChildren())
+        if (auto* b = dynamic_cast<juce::Button*>(child); b != nullptr && b->getName() == name) return b;
+    return nullptr;
+}
+static void tempoControls() {
+    TopBar bar;
+    bar.setSize(1400, TopBar::height);
+    int last = -1, changes = 0;
+    bar.onTempoChanged = [&](int bpm) { last = bpm; ++changes; };
+    auto* down = namedButton(bar, "Tempo nudge down");
+    auto* up = namedButton(bar, "Tempo nudge up");
+    auto* tap = namedButton(bar, "Tap tempo");
+    require(down != nullptr && up != nullptr && tap != nullptr, "the top bar has Tap and nudge buttons");
+    require(down->isShowing() || down->isVisible(), "the nudge buttons are visible");
+    bar.setTempo(120);
+    clickButton(*up);
+    require(last == 121 && bar.tempoValue() == 121, "the + button raises the tempo by one");
+    clickButton(*down); clickButton(*down);
+    require(last == 119 && bar.tempoValue() == 119, "the - button lowers it by one");
+    bar.setTempo(20);
+    changes = 0; clickButton(*down);
+    require(bar.tempoValue() == 20 && changes == 0, "the tempo cannot go below 20");
+    bar.setTempo(999);
+    changes = 0; clickButton(*up);
+    require(bar.tempoValue() == 999 && changes == 0, "the tempo cannot go above 999");
+    bar.setTempo(45);
+    require(bar.tempoValue() == 45, "a slow tempo below the old 60 limit is accepted");
+    bar.setTempo(174);
+    changes = 0; clickButton(*tap);
+    require(changes == 0 && bar.tempoValue() == 174, "a single tap does not change the tempo");
+    std::cout << "PASS: tempo range 20-999, Tap and nudge buttons\n";
+}
+
 // ---- More... ----------------------------------------------------------------------------------
 static void moreListContents() {
     TopBar bar;
@@ -215,6 +250,7 @@ int main(int argc,char** argv) {
     viewSwitch();
     moreListContents();
     songModeSwitch();
+    tempoControls();
     ::layout();
     progressionEditorChecks(argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]) : juce::File{});
     randomizeScaleEditorChecks();

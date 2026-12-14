@@ -867,12 +867,12 @@ public:
         if (tick > committed().length()) { say("A tempo change must be inside the song."); return; }
         const double now = controller.songTempo().tempoAt(static_cast<double>(tick));
         const juce::String where = "Bar " + barBeat(tick);
-        askForName("Tempo from " + where + " (60-200 BPM)", juce::String(now, std::abs(now - std::round(now)) < 0.005 ? 0 : 2),
+        askForName("Tempo from " + where + " (20-999 BPM)", juce::String(now, std::abs(now - std::round(now)) < 0.005 ? 0 : 2),
             [this, tick](const juce::String& text) {
                 const auto value = text.trim().upToFirstOccurrenceOf(" ", false, true);
                 const double bpm = value.getDoubleValue();
                 if (value.isEmpty() || !value.containsOnly("0123456789.") || !timeline::validTempo(bpm)) {
-                    say("Enter a tempo from 60 to 200 BPM.");
+                    say("Enter a tempo from 20 to 999 BPM.");
                     return;
                 }
                 if (const auto done = songCommand(command::SetTempoChange{tick, bpm}); done.ok && !done.changed)

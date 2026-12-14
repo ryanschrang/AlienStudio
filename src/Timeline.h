@@ -96,7 +96,7 @@ struct TempoChange {
     bool operator==(const TempoChange&) const = default;
 };
 inline constexpr std::size_t maxTempoChanges = 1024;
-inline constexpr double minTempo = 60.0, maxTempo = 200.0;   // the project tempo's range
+inline constexpr double minTempo = 20.0, maxTempo = 999.0;   // the project tempo's range (was 60-200 before PARITY-24)
 inline bool validTempo(double bpm) noexcept { return std::isfinite(bpm) && bpm >= minTempo && bpm <= maxTempo; }
 
 // Reads a tempo map: `changes` (ascending, as in Timeline::tempoChanges) after the

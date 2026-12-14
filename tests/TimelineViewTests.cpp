@@ -1532,7 +1532,7 @@ static void tempoChecks() {
     const auto before = rig.t();
     // Double-click on the ruler asks for the tempo from there.
     rig.doubleClick(rig.ruler(4 * bar));
-    require(rig.asked && rig.askTitle == "Tempo from Bar 5.1 (60-200 BPM)" && rig.askCurrent == "120", "double-click on the ruler asks for the tempo there");
+    require(rig.asked && rig.askTitle == "Tempo from Bar 5.1 (20-999 BPM)" && rig.askCurrent == "120", "double-click on the ruler asks for the tempo there");
     rig.answer("90");
     require(rig.t().tempoChanges.size() == 1 && rig.t().tempoChanges[0].tick == 4 * bar && rig.t().tempoChanges[0].bpm == 90.0,
         "and adds a tempo change, snapped");
@@ -1540,13 +1540,13 @@ static void tempoChecks() {
     require(c.hitTest(flag(4 * bar)).zone == Zone::ruler && c.hitTest(flag(4 * bar)).tempo == 4 * bar
         && c.hitTest(rig.ruler(2 * bar)).tempo == -1, "the change is a flag on the ruler");
     // Bad answers change nothing and say why.
-    for (const char* bad : {"fast", "500", "59", "", "-90"}) {
+    for (const char* bad : {"fast", "1000", "19", "", "-90"}) {
         rig.asked = false; rig.messages.clear();
         rig.doubleClick(flag(4 * bar));
         require(rig.asked && rig.askCurrent == "90", "double-click on a flag asks for its tempo");
         rig.answer(bad);
         require(rig.t().tempoChanges.size() == 1 && rig.t().tempoChanges[0].bpm == 90.0 && !rig.messages.empty(),
-            "a tempo outside 60-200 BPM is refused with a message");
+            "a tempo outside 20-999 BPM is refused with a message");
     }
     rig.asked = false;
     rig.doubleClick(flag(4 * bar));

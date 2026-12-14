@@ -22,7 +22,7 @@ static void tempoCommandChecks() {
     require(c.redo() && c.document().bpm == 133 && engine->bpm.load() == 133 && c.undo(), "SetTempo redoes");
     const auto redo = historyOf(c);
     require(commands.execute(cmd::SetTempo{startBpm}).ok && historyOf(c) == redo, "an unchanged tempo preserves redo");
-    for (const int bpm : {59, 201, -1, 0})
+    for (const int bpm : {19, 1000, -1, 0})
         require(!commands.execute(cmd::SetTempo{bpm}).ok && c.document().bpm == startBpm && engine->bpm.load() == startBpm && historyOf(c) == redo,
             "a tempo outside the range is refused, not clamped");
 
@@ -34,8 +34,8 @@ static void tempoCommandChecks() {
     const auto dragHistory = historyOf(c);
     c.auditionTempo(150);
     require(engine->bpm.load() == 150 && c.document().bpm == startBpm && historyOf(c) == dragHistory, "a tempo drag is heard and is not an edit yet");
-    c.auditionTempo(999);
-    require(engine->bpm.load() == 200, "a drag stays in range");
+    c.auditionTempo(1500);
+    require(engine->bpm.load() == 999, "a drag stays in range");
     require(cmd::setProjectTempo(c, 150).changed && c.document().bpm == 150 && engine->bpm.load() == 150 && c.undo() && !c.canUndo() && c.document().bpm == startBpm,
         "its release is one Undo step");
     c.markAsNewBaseline();
@@ -70,7 +70,7 @@ static void tempoCommandChecks() {
     const auto refusedHistory = historyOf(c);
     const auto refusedSong = c.timeline();
     const auto songEnd = c.timeline().length();
-    for (const cmd::Command bad : std::vector<cmd::Command>{cmd::SetTempoChange{0, 90.0}, cmd::SetTempoChange{songEnd + 1, 90.0}, cmd::SetTempoChange{bar, 59.0}, cmd::SetTempoChange{bar, 201.0},
+    for (const cmd::Command bad : std::vector<cmd::Command>{cmd::SetTempoChange{0, 90.0}, cmd::SetTempoChange{songEnd + 1, 90.0}, cmd::SetTempoChange{bar, 19.0}, cmd::SetTempoChange{bar, 1000.0},
                                                             cmd::SetTempoChange{bar, std::numeric_limits<double>::quiet_NaN()}, cmd::MoveTempoChange{77, bar}, cmd::SetMeterChange{-1, 3, 4},
                                                             cmd::SetMeterChange{c.timeline().lengthBars, 3, 4}, cmd::SetMeterChange{0, 3, 5}, cmd::SetMeterChange{0, 0, 4}})
         require(!commands.execute(bad).ok && c.timeline() == refusedSong && historyOf(c) == refusedHistory, "a bad tempo or time signature edit changes nothing");
