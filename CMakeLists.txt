@@ -50,7 +50,12 @@ set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/Comm
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
 set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp)
 target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES})
-target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
+# A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple. CLAP/ARA remain deferred.
+set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1)
+if(APPLE)
+    list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_AU=1)
+endif()
+target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES})
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
     target_sources(AlienStudio PRIVATE src/OnnxStemModelCompile.cpp)
     target_compile_definitions(AlienStudio PRIVATE ALIEN_ENABLE_ONNX_STEM_SEPARATION=1)
@@ -92,7 +97,7 @@ target_link_libraries(AlienHostToolsJuceShared PRIVATE
     juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors
     juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra)
 target_compile_definitions(AlienHostToolsJuceShared
-    PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1
+    PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 ${ALIEN_PLUGIN_HOST_DEFINES}
     INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,COMPILE_DEFINITIONS>)
 target_include_directories(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,INCLUDE_DIRECTORIES>)
 target_compile_options(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,COMPILE_OPTIONS>)
@@ -574,7 +579,7 @@ if(BUILD_TESTING)
         add_executable(PluginEndToEndTests tests/PluginEndToEndTests.cpp)
         add_dependencies(PluginEndToEndTests AlienTestPlugin_VST3 AlienPluginCheck)
         target_include_directories(PluginEndToEndTests PRIVATE src tests)
-        target_compile_definitions(PluginEndToEndTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+        target_compile_definitions(PluginEndToEndTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES} JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(PluginEndToEndTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
         add_test(NAME PluginEndToEndTests COMMAND PluginEndToEndTests "$<TARGET_FILE:AlienPluginCheck>" "${ALIEN_TEST_VST3_FILE}")
         set_tests_properties(PluginEndToEndTests PROPERTIES TIMEOUT 900)

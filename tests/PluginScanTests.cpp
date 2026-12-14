@@ -442,12 +442,64 @@ static void realProcessTests(const juce::File& tmp) {
       auto r = runChildProcess(request); check(classify(r, 0, 1000).status == Status::couldNotStart, "a missing scanner program is reported as such"); }
 }
 
+// ---- hosted formats (A4 / PARITY-38) --------------------------------------------------------
+static void hostedFormatTests(const juce::File& tmp) {
+    check(isHostedPluginFormat(vst3FormatName), "VST3 is always a hosted format");
+    check(!isHostedPluginFormat("AlienStock") && !isHostedPluginFormat("CLAP") && !isHostedPluginFormat("ARA"),
+          "stock, CLAP and ARA are not hosted formats in this build");
+   #if JUCE_PLUGINHOST_AU
+    check(audioUnitHostingEnabled() && isHostedPluginFormat(audioUnitFormatName), "Audio Unit hosting is compiled in");
+    check(hostedFormatCount() == 2, "VST3 and Audio Unit formats are registered");
+   #elif JUCE_PLUGINHOST_VST3
+    check(!audioUnitHostingEnabled() && !isHostedPluginFormat(audioUnitFormatName), "Audio Unit hosting is off off-Apple builds");
+    check(hostedFormatCount() == 1, "only VST3 is registered off Apple");
+   #else
+    check(!audioUnitHostingEnabled() && !isHostedPluginFormat(audioUnitFormatName), "Audio Unit hosting is off without the AU flag");
+    check(hostedFormatCount() == 0, "scan-test binary may omit host formats; gates still treat VST3 as hosted");
+   #endif
+
+   #if JUCE_PLUGINHOST_VST3
+    juce::AudioPluginFormatManager formats;
+    addHostingFormats(formats);
+    check(formats.getNumFormats() == hostedFormatCount(), "addHostingFormats registers every compiled host format");
+   #endif
+
+    auto root = tmp.getChildFile("au-tree"); root.createDirectory();
+    auto component = root.getChildFile("Demo.component");
+    component.getChildFile("Contents").getChildFile("MacOS").getChildFile("Demo").getParentDirectory().createDirectory();
+    component.getChildFile("Contents").getChildFile("MacOS").getChildFile("Demo").replaceWithText("binary");
+    root.getChildFile("Other.vst3").replaceWithText("vst3");
+    root.getChildFile("Notes.txt").replaceWithText("x");
+
+    const auto auOnly = discoverAuBundles({root});
+    check(auOnly.bundles.size() == 1 && auOnly.bundles.front().getFileName() == "Demo.component",
+          "AU discovery finds .component bundles and ignores VST3");
+    const auto mixed = discoverPluginBundles({root});
+   #if JUCE_PLUGINHOST_AU
+    check(mixed.bundles.size() == 2, "plugin discovery includes AU when hosting is enabled");
+   #else
+    check(mixed.bundles.size() == 1 && mixed.bundles.front().hasFileExtension("vst3"),
+          "plugin discovery stays VST3-only when AU hosting is off");
+   #endif
+
+    const auto pluginFolders = standardPluginFolders();
+    const auto vst3Folders = standardVst3Folders();
+    check(pluginFolders.size() >= vst3Folders.size(), "standard plugin folders include at least the VST3 roots");
+   #if JUCE_PLUGINHOST_AU
+    check(pluginFolders.size() == vst3Folders.size() + standardAuFolders().size(),
+          "standard plugin folders append the Audio Unit Components roots on Apple");
+   #else
+    check(pluginFolders.size() == vst3Folders.size(), "standard plugin folders match VST3 roots off Apple");
+   #endif
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juceInit;
     auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-scan-test", "", false); tmp.createDirectory();
     discoveryTests(tmp); inspectTests(tmp); classifyTests(); databaseTests(tmp); uniqueOutputTests(tmp); scanTests(tmp); fullTextTests(); realProcessTests(tmp);
+    hostedFormatTests(tmp);
     tmp.deleteRecursively();
     if (failures != 0) { std::cerr << failures << " check(s) failed\n"; return 1; }
-    std::cout << "PASS: discovery, bundle inspection, crash/hang/timeout classification, scan database, whole-scan scenarios and real child processes\n";
+    std::cout << "PASS: discovery, bundle inspection, crash/hang/timeout classification, scan database, whole-scan scenarios, hosted formats and real child processes\n";
     return 0;
 }

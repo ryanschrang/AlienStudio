@@ -101,7 +101,7 @@ public:
         };
         masteringTarget.setSelectedId(1,juce::dontSendNotification);
         masteringTarget.setTooltip("What Analyse and master leans toward: the loudness the limiter's gain aims for and the broad tonal balance the EQ moves toward. These are starting points, not measured genre curves.");
-        scan.setButtonText("Scan VST3..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
+        scan.setButtonText("Scan plugins..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
         open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
         target.setName("Plugin destination track, return or master"); slot.setName("Instrument or FX slot");
         liveInput.setName("Live MIDI destination");
@@ -123,7 +123,7 @@ public:
         browser.onChoose=[this](int choice,bool instrument){
             if(!(instrument?addInstrument:addEffect).isEnabled()){
                 const auto* chosen=browser.selected();
-                setStatus(chosen!=nullptr && chosen->blocked?chosen->name+" is blocked because it crashed earlier. Allow it again from Scan VST3 > Blocked plugins."
+                setStatus(chosen!=nullptr && chosen->blocked?chosen->name+" is blocked because it crashed earlier. Allow it again from Scan plugins > Blocked plugins."
                          :"Master FX, returns and buses take effects only. Choose a track to use an instrument.");
                 return;
             }
@@ -563,7 +563,7 @@ public:
     }
     void showScanMenu(){
         juce::PopupMenu menu;
-        menu.addItem(1,"Scan the standard VST3 folders",!scanning);
+        menu.addItem(1,"Scan the standard plugin folders",!scanning);
         menu.addItem(2,"Scan a folder (including subfolders)...",!scanning);
         menu.addItem(3,"Add a single plugin file...",!scanning);
         menu.addSeparator();

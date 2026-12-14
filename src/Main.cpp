@@ -13,7 +13,7 @@ public:
     void initialise(const juce::String& commandLine) override {
         auto args = juce::StringArray::fromTokens(commandLine, true);
         args.removeEmptyStrings();
-        if (args.size() == 3 && args[0] == "--scan-vst3") {
+        if (args.size() == 3 && alien::scan::isScanPluginArgument(args[0])) {
             setApplicationReturnValue(alien::scan::scanBundleInChild(args[1].unquoted(), juce::File(args[2].unquoted())));
             quit(); return;
         }
