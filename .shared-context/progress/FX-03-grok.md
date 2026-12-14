@@ -9,6 +9,6 @@ files: src/StockDsp.h, src/StockEffects.h, src/StockEffectEditors.h, src/SynthEn
 format-bump: none
 depends-on: none
 blocked-by: none
-next: wait for Windows CI; fix if red
-updated: 2026-12-13T22:45:00-05:00
-notes: PR #782 ready for review. Local StockDspTests + SynthEngineTests passed. Follow-ups in plans/new-instruments-effects.plan.md and internal/fx-03-follow-up-devices.md.
+next: wait for Windows CI after pad-count fix
+updated: 2026-12-13T22:25:00-05:00
+notes: PR #782. Debug CI failed SongFlowTests (pad search expected 6, now 8). Fixed PresetBrowserTests.h; pushed fa0d2b0. Follow-ups in plans/new-instruments-effects.plan.md and internal/fx-03-follow-up-devices.md.
