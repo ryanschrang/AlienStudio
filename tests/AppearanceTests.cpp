@@ -1,4 +1,6 @@
 #include "AppearancePrefs.h"
+#include "AppearancePanel.h"
+#include "Branding.h"
 #include "Keymap.h"
 #include <cstdlib>
 #include <iostream>
@@ -10,6 +12,7 @@ static void require(bool value, const char* message) {
 static juce::KeyPress chord(int code, int mods) { return {code, juce::ModifierKeys(mods), 0}; }
 
 int main() {
+    juce::ScopedJuceInitialiser_GUI gui;
     const auto stock = alien::keys::Keymap::stock();
     require(stock.shortcutFor(alien::keys::Action::commandPalette) == "Ctrl+K", "the command palette default is Ctrl+K");
     require(stock.shortcutFor(alien::keys::Action::save) == "Ctrl+S", "save default is Ctrl+S");
@@ -93,6 +96,84 @@ int main() {
     require(!resolved.usedFallback && resolved.palette.window == juce::Colour(0xff112233), "a readable custom skin resolves");
     appearance.customPath = dir.getChildFile("missing-skin.json").getFullPathName();
     require(alien::prefs::resolveTheme(appearance).usedFallback, "a missing custom skin falls back");
+
+    const auto palettesEqual = [](const alien::ui::Palette& a, const alien::ui::Palette& b) {
+        return a.window == b.window && a.surface == b.surface && a.raised == b.raised
+            && a.control == b.control && a.hover == b.hover && a.inset == b.inset
+            && a.line == b.line && a.lineStrong == b.lineStrong
+            && a.text == b.text && a.textDim == b.textDim && a.textFaint == b.textFaint
+            && a.accent == b.accent && a.accentInk == b.accentInk
+            && a.warning == b.warning && a.danger == b.danger
+            && a.mute == b.mute && a.solo == b.solo
+            && a.lcd == b.lcd && a.lcdText == b.lcdText
+            && a.titleBar == b.titleBar && a.titleBarText == b.titleBarText
+            && a.thumb == b.thumb;
+    };
+
+    for (const auto& opt : alien::prefs::builtinThemes) {
+        require(alien::prefs::themeFromId(alien::prefs::themeId(opt.id)) == opt.id, "theme id round-trips");
+        alien::prefs::Appearance app;
+        app.theme = opt.id;
+        app.scale = 1.25f;
+        const auto appFile = dir.getChildFile(juce::String(opt.key) + "-appearance.json");
+        require(alien::prefs::saveAppearance(app, appFile), "built-in appearance file writes");
+        bool themeOk = false;
+        const auto loadedApp = alien::prefs::loadAppearance(appFile, &themeOk);
+        require(themeOk && loadedApp.theme == opt.id && loadedApp.scale == 1.25f, "built-in appearance round-trips");
+
+        const auto res = alien::prefs::resolveTheme(app);
+        require(!res.usedFallback, "built-in theme resolves without fallback");
+        require(res.palette.window != res.palette.text, "theme text contrasts with window");
+        require(res.palette.accent != res.palette.accentInk, "theme accentInk contrasts with accent");
+
+        alien::ui::applyPalette(res.palette);
+        require(alien::ui::colours::window == res.palette.window, "applyPalette publishes built-in window colour");
+        require(alien::ui::colours::accent == res.palette.accent, "applyPalette publishes built-in accent colour");
+
+        const auto exportedSkin = dir.getChildFile(juce::String(opt.key) + ".alienstudio-theme.json");
+        require(alien::prefs::saveThemeFile(res.palette, exportedSkin), "saveThemeFile writes theme JSON");
+        const auto reimported = alien::prefs::paletteFromThemeFile(exportedSkin);
+        require(reimported && palettesEqual(*reimported, res.palette), "saved theme JSON round-trips all 22 swatches");
+    }
+    alien::ui::applyPalette(alien::ui::graphitePalette());
+
+    {
+        alien::AppearancePanel panel(alien::prefs::Appearance{}, stock);
+        require(panel.themeBox().getNumItems() == 10, "AppearancePanel lists all 9 built-in themes plus Custom skin");
+    }
+
+    {
+        require(alien::branding::SplashWindow::stepLedCount == 16, "SplashWindow defines 16 step LEDs");
+        alien::branding::SplashWindow splash("0.1.0");
+        splash.setMilestone(1, 4, "Loading appearance and keymap", 0.25f);
+        require(splash.telemetryText() == "[01/04] Loading appearance and keymap", "telemetry formats milestone prefix");
+        splash.stepAnimationForTest(60);
+        require(splash.litStepCount() == 4, "0.25 progress lights 4 of 16 step LEDs");
+
+        splash.setMilestone(4, 4, "Studio ready", 1.0f);
+        splash.stepAnimationForTest(90);
+        require(splash.litStepCount() == 16, "1.00 progress lights all 16 step LEDs");
+
+        const auto countNonUniform = [](const juce::Image& img) {
+            const auto corner = img.getPixelAt(20, 20);
+            int varied = 0;
+            for (int y = 0; y < img.getHeight(); y += 4)
+                for (int x = 0; x < img.getWidth(); x += 4)
+                    if (img.getPixelAt(x, y) != corner) ++varied;
+            return varied;
+        };
+
+        alien::ui::applyPalette(alien::ui::nebulaPalette());
+        const auto nebulaShot = splash.createComponentSnapshot(splash.getLocalBounds(), false, 1.0f);
+        require(nebulaShot.getWidth() == 720 && nebulaShot.getHeight() == 380, "Nebula splash snapshot is 720x380");
+        require(countNonUniform(nebulaShot) > 1000, "Nebula splash renders varied pixels");
+
+        alien::ui::applyPalette(alien::ui::frostStudioPalette());
+        const auto frostShot = splash.createComponentSnapshot(splash.getLocalBounds(), false, 1.0f);
+        require(frostShot.getWidth() == 720 && frostShot.getHeight() == 380, "Frost splash snapshot is 720x380");
+        require(countNonUniform(frostShot) > 1000, "Frost splash renders varied pixels");
+        alien::ui::applyPalette(alien::ui::graphitePalette());
+    }
 
     dir.deleteRecursively();
     std::cout << "AppearanceTests passed\n";

@@ -2,6 +2,7 @@
 #include "MainComponent.h"
 #include "PluginCheck.h"
 #include "Branding.h"
+#include "AppearancePrefs.h"
 #include "WindowChrome.h"
 
 // Application entry point: startup splash, main window and lifetime.
@@ -22,13 +23,18 @@ public:
             setApplicationReturnValue(alien::check::checkVst3InChild(juce::File(args[1].unquoted()), juce::File(args[2].unquoted()), args[3].unquoted() == "quick", args[4].unquoted() == "editor"));
             quit(); return;
         }
+        const auto startupAppearance = alien::prefs::loadAppearance(alien::prefs::appearanceFile());
+        alien::ui::applyPalette(alien::prefs::resolveTheme(startupAppearance).palette);
         splash = std::make_unique<alien::branding::SplashWindow>(getApplicationVersion());
         splash->onClick = [this, alive = this->alive] { if (*alive) finishStartup(); };
-        splash->setStatus("Loading interface and audio engine");
-        splash->setProgress(0.55f);
+        splash->setMilestone(1, 4, "Loading appearance and keymap", 0.25f);
         splash->showCentred();
         startedAt = juce::Time::getMillisecondCounter();
         // Let the splash paint before the (synchronous) main window construction.
+        juce::Timer::callAfterDelay(45, [this, alive = this->alive] {
+            if (*alive && splash != nullptr && window == nullptr)
+                splash->setMilestone(2, 4, "Preparing 32-track real-time engine", 0.55f);
+        });
         juce::Timer::callAfterDelay(90, [this, alive = this->alive] { if (*alive) createMainWindow(); });
     }
     void shutdown() override { *alive = false; splash.reset(); window.reset(); }
@@ -48,12 +54,13 @@ private:
 
     void createMainWindow() {
         if (window != nullptr) return;
+        if (splash != nullptr) splash->setMilestone(3, 4, "Opening audio and MIDI ports", 0.82f);
         window = std::make_unique<Window>(getApplicationName());
         // Keep it hidden behind the splash. JUCE's Linux peer can map the native
         // window while it is being sized, so hide the peer explicitly as well.
         window->setVisible(false);
         if (auto* peer = window->getPeer()) peer->setVisible(false);
-        if (splash != nullptr) { splash->setStatus("Ready"); splash->setProgress(1.0f); }
+        if (splash != nullptr) splash->setMilestone(4, 4, "Studio ready", 1.0f);
         const auto elapsed = juce::Time::getMillisecondCounter() - startedAt;
         const int remaining = elapsed >= minimumSplashMs ? 0 : static_cast<int>(minimumSplashMs - elapsed);
         juce::Timer::callAfterDelay(remaining, [this, alive = this->alive] { if (*alive) finishStartup(); });

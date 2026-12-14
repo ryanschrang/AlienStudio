@@ -15,16 +15,19 @@ public:
         addAndMakeVisible(themeLabel); themeLabel.setText("Theme", juce::dontSendNotification);
         addAndMakeVisible(theme);
         theme.setName("Theme");
-        theme.addItem("Graphite (dark)", 1);
-        theme.addItem("Light", 2);
-        theme.addItem("High contrast", 3);
-        theme.addItem("Custom skin", 4);
-        theme.setSelectedId(themeIdFor(appearance.theme), juce::dontSendNotification);
+        for (int i = 0; i < static_cast<int>(prefs::builtinThemes.size()); ++i)
+            theme.addItem(prefs::builtinThemes[static_cast<std::size_t>(i)].label, i + 1);
+        theme.addItem("Custom skin", customComboId());
+        theme.setSelectedId(comboIdFor(appearance.theme), juce::dontSendNotification);
         theme.onChange = [this] { themePicked(); };
         addAndMakeVisible(customFile);
         customFile.setButtonText("Open skin...");
         customFile.setName("Open custom skin");
         customFile.onClick = [this] { browseSkin(); };
+        addAndMakeVisible(saveSkinButton);
+        saveSkinButton.setButtonText("Save skin...");
+        saveSkinButton.setName("Save theme skin");
+        saveSkinButton.onClick = [this] { saveSkin(); };
         addAndMakeVisible(scaleLabel); scaleLabel.setText("Display scaling", juce::dontSendNotification);
         addAndMakeVisible(scale);
         scale.setName("Display scaling");
@@ -53,6 +56,8 @@ public:
         setSize(560, 460);
     }
 
+    const juce::ComboBox& themeBox() const noexcept { return theme; }
+
     bool keyPressed(const juce::KeyPress& key) override { return keyPressed(key, nullptr); }
 
     ~AppearancePanel() override {
@@ -71,8 +76,10 @@ public:
         auto area = getLocalBounds().reduced(16);
         auto row = area.removeFromTop(28);
         themeLabel.setBounds(row.removeFromLeft(120));
-        customFile.setBounds(row.removeFromRight(120));
-        row.removeFromRight(8);
+        saveSkinButton.setBounds(row.removeFromRight(104));
+        row.removeFromRight(6);
+        customFile.setBounds(row.removeFromRight(104));
+        row.removeFromRight(6);
         theme.setBounds(row);
         area.removeFromTop(8);
         row = area.removeFromTop(28);
@@ -91,14 +98,21 @@ public:
     }
 
 private:
-    static int themeIdFor(prefs::ThemeId theme) {
-        switch (theme) {
-            case prefs::ThemeId::light: return 2;
-            case prefs::ThemeId::highContrast: return 3;
-            case prefs::ThemeId::custom: return 4;
-            case prefs::ThemeId::graphite: break;
-        }
+    static constexpr int customComboId() noexcept { return static_cast<int>(prefs::builtinThemes.size()) + 1; }
+
+    static int comboIdFor(prefs::ThemeId theme) {
+        if (theme == prefs::ThemeId::custom) return customComboId();
+        for (int i = 0; i < static_cast<int>(prefs::builtinThemes.size()); ++i)
+            if (prefs::builtinThemes[static_cast<std::size_t>(i)].id == theme) return i + 1;
         return 1;
+    }
+
+    static prefs::ThemeId themeForComboId(int id) {
+        if (id == customComboId()) return prefs::ThemeId::custom;
+        const int idx = id - 1;
+        if (idx >= 0 && idx < static_cast<int>(prefs::builtinThemes.size()))
+            return prefs::builtinThemes[static_cast<std::size_t>(idx)].id;
+        return prefs::ThemeId::graphite;
     }
 
     static int scaleIdFor(float value) {
@@ -114,12 +128,7 @@ private:
     }
 
     void themePicked() {
-        switch (theme.getSelectedId()) {
-            case 2: appearance.theme = prefs::ThemeId::light; break;
-            case 3: appearance.theme = prefs::ThemeId::highContrast; break;
-            case 4: appearance.theme = prefs::ThemeId::custom; break;
-            default: appearance.theme = prefs::ThemeId::graphite; break;
-        }
+        appearance.theme = themeForComboId(theme.getSelectedId());
         const auto resolved = prefs::resolveTheme(appearance);
         publish(resolved.usedFallback ? "Custom skin could not be read. Showing Graphite." : "Theme updated.");
     }
@@ -139,9 +148,29 @@ private:
                 if (!file.existsAsFile()) return;
                 appearance.customPath = file.getFullPathName();
                 appearance.theme = prefs::ThemeId::custom;
-                theme.setSelectedId(4, juce::dontSendNotification);
+                theme.setSelectedId(customComboId(), juce::dontSendNotification);
                 const auto resolved = prefs::resolveTheme(appearance);
                 publish(resolved.usedFallback ? "That skin could not be read. Showing Graphite." : "Custom skin applied.");
+            });
+    }
+
+    void saveSkin() {
+        const auto defaultName = prefs::themeId(appearance.theme) + ".alienstudio-theme.json";
+        const auto initial = juce::File(appearance.customPath).getParentDirectory().isDirectory()
+            ? juce::File(appearance.customPath).getParentDirectory().getChildFile(defaultName)
+            : prefs::appearanceFile().getParentDirectory().getChildFile(defaultName);
+        chooser = std::make_unique<juce::FileChooser>("Save current theme as JSON skin", initial, "*.json");
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::warnAboutOverwriting,
+            [this](const juce::FileChooser& dialog) {
+                auto file = dialog.getResult();
+                if (file == juce::File()) return;
+                if (file.getFileExtension().isEmpty()) file = file.withFileExtension(".json");
+                const auto palette = prefs::resolveTheme(appearance).palette;
+                if (prefs::saveThemeFile(palette, file))
+                    status.setText("Saved skin to " + file.getFileName() + ".", juce::dontSendNotification);
+                else
+                    status.setText("Could not write that skin file.", juce::dontSendNotification);
             });
     }
 
@@ -200,7 +229,7 @@ private:
     keys::Keymap keymap;
     juce::Label themeLabel, scaleLabel, status;
     juce::ComboBox theme, scale;
-    juce::TextButton customFile, setKey, clearKey, resetKeys;
+    juce::TextButton customFile, saveSkinButton, setKey, clearKey, resetKeys;
     juce::ListBox list;
     std::unique_ptr<juce::FileChooser> chooser;
     bool capturing{false};

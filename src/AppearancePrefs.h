@@ -1,5 +1,6 @@
 #pragma once
 #include "StudioTheme.h"
+#include <array>
 #include <cmath>
 #include <optional>
 
@@ -9,7 +10,36 @@ namespace alien::prefs {
 inline constexpr const char* appearanceFormat = "AlienStudioAppearance";
 inline constexpr const char* themeFormat = "AlienStudioTheme";
 
-enum class ThemeId { graphite, light, highContrast, custom };
+enum class ThemeId {
+    graphite,
+    nebula,
+    roswell,
+    deepSpaceOled,
+    analog1984,
+    outrunSynthwave,
+    frostStudio,
+    light,
+    highContrast,
+    custom
+};
+
+struct ThemeOption {
+    ThemeId id;
+    const char* key;
+    const char* label;
+};
+
+inline constexpr std::array<ThemeOption, 9> builtinThemes{{
+    {ThemeId::graphite, "graphite", "Graphite (dark)"},
+    {ThemeId::nebula, "nebula", "Nebula Cyan-Magenta"},
+    {ThemeId::roswell, "roswell", "Roswell Bio-Lab"},
+    {ThemeId::deepSpaceOled, "deepSpaceOled", "Deep Space OLED"},
+    {ThemeId::analog1984, "analog1984", "Analog Hardware 1984"},
+    {ThemeId::outrunSynthwave, "outrunSynthwave", "Outrun Synthwave"},
+    {ThemeId::frostStudio, "frostStudio", "Frost Studio"},
+    {ThemeId::light, "light", "Light"},
+    {ThemeId::highContrast, "highContrast", "High contrast"}
+}};
 
 inline constexpr std::array<float, 6> uiScales{{0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f}};
 
@@ -28,20 +58,24 @@ inline juce::String scaleLabel(float scale) {
 }
 
 inline juce::String themeId(ThemeId theme) {
-    switch (theme) {
-        case ThemeId::graphite: return "graphite";
-        case ThemeId::light: return "light";
-        case ThemeId::highContrast: return "highContrast";
-        case ThemeId::custom: return "custom";
-    }
+    if (theme == ThemeId::custom) return "custom";
+    for (const auto& option : builtinThemes)
+        if (option.id == theme) return option.key;
     return "graphite";
 }
 
 inline ThemeId themeFromId(const juce::String& id) {
-    if (id == "light") return ThemeId::light;
-    if (id == "highContrast") return ThemeId::highContrast;
     if (id == "custom") return ThemeId::custom;
+    for (const auto& option : builtinThemes)
+        if (id == option.key) return option.id;
     return ThemeId::graphite;
+}
+
+inline juce::String themeLabel(ThemeId theme) {
+    if (theme == ThemeId::custom) return "Custom skin";
+    for (const auto& option : builtinThemes)
+        if (option.id == theme) return option.label;
+    return "Graphite (dark)";
 }
 
 struct Appearance {
@@ -63,6 +97,45 @@ inline std::optional<juce::Colour> colourFromHex(juce::String text) {
     for (auto character : text)
         if (juce::CharacterFunctions::getHexDigitValue(character) < 0) return std::nullopt;
     return juce::Colour(static_cast<juce::uint32>(text.getHexValue64()));
+}
+
+inline juce::String colourToHex(juce::Colour colour) {
+    const auto rgb = static_cast<unsigned int>(colour.getARGB() & 0x00ffffffu);
+    return "#" + juce::String::toHexString(static_cast<int>(rgb)).paddedLeft('0', 6).toLowerCase();
+}
+
+inline juce::var paletteToThemeVar(const ui::Palette& palette) {
+    auto* root = new juce::DynamicObject();
+    root->setProperty("format", themeFormat);
+    root->setProperty("version", 1);
+    root->setProperty("window", colourToHex(palette.window));
+    root->setProperty("surface", colourToHex(palette.surface));
+    root->setProperty("raised", colourToHex(palette.raised));
+    root->setProperty("control", colourToHex(palette.control));
+    root->setProperty("hover", colourToHex(palette.hover));
+    root->setProperty("inset", colourToHex(palette.inset));
+    root->setProperty("line", colourToHex(palette.line));
+    root->setProperty("lineStrong", colourToHex(palette.lineStrong));
+    root->setProperty("text", colourToHex(palette.text));
+    root->setProperty("textDim", colourToHex(palette.textDim));
+    root->setProperty("textFaint", colourToHex(palette.textFaint));
+    root->setProperty("accent", colourToHex(palette.accent));
+    root->setProperty("accentInk", colourToHex(palette.accentInk));
+    root->setProperty("warning", colourToHex(palette.warning));
+    root->setProperty("danger", colourToHex(palette.danger));
+    root->setProperty("mute", colourToHex(palette.mute));
+    root->setProperty("solo", colourToHex(palette.solo));
+    root->setProperty("lcd", colourToHex(palette.lcd));
+    root->setProperty("lcdText", colourToHex(palette.lcdText));
+    root->setProperty("titleBar", colourToHex(palette.titleBar));
+    root->setProperty("titleBarText", colourToHex(palette.titleBarText));
+    root->setProperty("thumb", colourToHex(palette.thumb));
+    return juce::var(root);
+}
+
+inline bool saveThemeFile(const ui::Palette& palette, const juce::File& file) {
+    file.getParentDirectory().createDirectory();
+    return file.replaceWithText(juce::JSON::toString(paletteToThemeVar(palette)));
 }
 
 // A custom skin starts from Graphite. Named colours replace one swatch each. A bad file is refused.
@@ -103,6 +176,12 @@ struct ResolvedTheme {
 
 inline ResolvedTheme resolveTheme(const Appearance& appearance) {
     switch (appearance.theme) {
+        case ThemeId::nebula: return {ui::nebulaPalette(), false};
+        case ThemeId::roswell: return {ui::roswellPalette(), false};
+        case ThemeId::deepSpaceOled: return {ui::deepSpaceOledPalette(), false};
+        case ThemeId::analog1984: return {ui::analog1984Palette(), false};
+        case ThemeId::outrunSynthwave: return {ui::outrunSynthwavePalette(), false};
+        case ThemeId::frostStudio: return {ui::frostStudioPalette(), false};
         case ThemeId::light: return {ui::lightPalette(), false};
         case ThemeId::highContrast: return {ui::highContrastPalette(), false};
         case ThemeId::custom: {

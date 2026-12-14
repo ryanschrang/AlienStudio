@@ -51,6 +51,72 @@ inline Palette highContrastPalette() {
     };
 }
 
+inline Palette nebulaPalette() {
+    return {
+        juce::Colour(0xff0b0d18), juce::Colour(0xff111526), juce::Colour(0xff181e34), juce::Colour(0xff212946),
+        juce::Colour(0xff2b365b), juce::Colour(0xff080a13), juce::Colour(0xff263052), juce::Colour(0xff435387),
+        juce::Colour(0xffeef4ff), juce::Colour(0xffa9b8d9), juce::Colour(0xff7687ad),
+        juce::Colour(0xff00e5ff), juce::Colour(0xff021b22), juce::Colour(0xffffb84d), juce::Colour(0xffff4d6d),
+        juce::Colour(0xffffcc4d), juce::Colour(0xffff44ec), juce::Colour(0xff060a14), juce::Colour(0xff6df3ff),
+        juce::Colour(0xff0e1224), juce::Colour(0xffeef4ff), juce::Colour(0xffe8f7ff)
+    };
+}
+
+inline Palette roswellPalette() {
+    return {
+        juce::Colour(0xff0b100d), juce::Colour(0xff121a15), juce::Colour(0xff19241d), juce::Colour(0xff223127),
+        juce::Colour(0xff2c4033), juce::Colour(0xff080c09), juce::Colour(0xff25362b), juce::Colour(0xff3f5c49),
+        juce::Colour(0xffebf7ee), juce::Colour(0xffa7c2ae), juce::Colour(0xff76917d),
+        juce::Colour(0xff65ff3b), juce::Colour(0xff072104), juce::Colour(0xffffc145), juce::Colour(0xffff5964),
+        juce::Colour(0xffffd152), juce::Colour(0xffa678ff), juce::Colour(0xff061108), juce::Colour(0xff8dff6e),
+        juce::Colour(0xff0f1712), juce::Colour(0xffebf7ee), juce::Colour(0xffe8fbe9)
+    };
+}
+
+inline Palette deepSpaceOledPalette() {
+    return {
+        juce::Colour(0xff050608), juce::Colour(0xff0b0d12), juce::Colour(0xff12161e), juce::Colour(0xff1a202c),
+        juce::Colour(0xff242c3c), juce::Colour(0xff020304), juce::Colour(0xff1d2432), juce::Colour(0xff364258),
+        juce::Colour(0xffe9eef5), juce::Colour(0xff9ca8ba), juce::Colour(0xff687588),
+        juce::Colour(0xff38d9a9), juce::Colour(0xff041c15), juce::Colour(0xfff7b731), juce::Colour(0xffff5252),
+        juce::Colour(0xfff5c542), juce::Colour(0xff4dabf7), juce::Colour(0xff030507), juce::Colour(0xff7ef7d4),
+        juce::Colour(0xff080a0e), juce::Colour(0xffe9eef5), juce::Colour(0xffdce4ef)
+    };
+}
+
+inline Palette analog1984Palette() {
+    return {
+        juce::Colour(0xff171513), juce::Colour(0xff211e1b), juce::Colour(0xff2b2723), juce::Colour(0xff38322d),
+        juce::Colour(0xff463f38), juce::Colour(0xff12100e), juce::Colour(0xff3b352f), juce::Colour(0xff5e544a),
+        juce::Colour(0xfff5efe6), juce::Colour(0xffc4b8a8), juce::Colour(0xff8f8375),
+        juce::Colour(0xffff9f2e), juce::Colour(0xff241200), juce::Colour(0xffffd166), juce::Colour(0xffef476f),
+        juce::Colour(0xfff4c44e), juce::Colour(0xff3bc9db), juce::Colour(0xff130f08), juce::Colour(0xffffd073),
+        juce::Colour(0xff1e1b18), juce::Colour(0xfff5efe6), juce::Colour(0xffede3d5)
+    };
+}
+
+inline Palette outrunSynthwavePalette() {
+    return {
+        juce::Colour(0xff11091c), juce::Colour(0xff190f2a), juce::Colour(0xff23163a), juce::Colour(0xff2f1e4d),
+        juce::Colour(0xff3c2762), juce::Colour(0xff0b0513), juce::Colour(0xff352257), juce::Colour(0xff5a3b8c),
+        juce::Colour(0xfff9eefc), juce::Colour(0xffc7b0d9), juce::Colour(0xff8f75a6),
+        juce::Colour(0xffff2e97), juce::Colour(0xff240011), juce::Colour(0xffff9e3b), juce::Colour(0xffff4757),
+        juce::Colour(0xffffc048), juce::Colour(0xff00f0ff), juce::Colour(0xff0c0517), juce::Colour(0xffff7ac6),
+        juce::Colour(0xff160c26), juce::Colour(0xfff9eefc), juce::Colour(0xffffe6f4)
+    };
+}
+
+inline Palette frostStudioPalette() {
+    return {
+        juce::Colour(0xffdfe4ec), juce::Colour(0xffeef1f6), juce::Colour(0xffffffff), juce::Colour(0xffd5dce6),
+        juce::Colour(0xffc6d0de), juce::Colour(0xffe6ebf2), juce::Colour(0xffc2cbd8), juce::Colour(0xff9aa7ba),
+        juce::Colour(0xff141923), juce::Colour(0xff4b5565), juce::Colour(0xff758195),
+        juce::Colour(0xff0077b6), juce::Colour(0xfff2fbff), juce::Colour(0xffb35c00), juce::Colour(0xffc92a2a),
+        juce::Colour(0xff9c6500), juce::Colour(0xff5c4dff), juce::Colour(0xff121923), juce::Colour(0xff72efdd),
+        juce::Colour(0xff1b2838), juce::Colour(0xffffffff), juce::Colour(0xff243042)
+    };
+}
+
 namespace colours {
 // Neutral graphite surfaces, darkest to lightest. Reassigned when the user picks another theme.
 inline juce::Colour window   = graphitePalette().window;
