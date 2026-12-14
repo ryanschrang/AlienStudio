@@ -444,6 +444,85 @@ static void limiterTests() {
     }
 }
 
+// The export's true-peak meter (BS.1770-5 Annex 2) over one channel: what a limiter in true-peak mode must hold.
+// Measured over the steady section only (no zero tail: stopping a signal dead makes the filter ring, which is not the limiter's doing).
+static double truePeakOf(const std::vector<float>& x, int from = 0) {
+    constexpr int taps = alien::TruePeak48k::taps;
+    double peak = 0;
+    for (std::size_t i = static_cast<std::size_t>(from) + taps; i < x.size(); ++i) {
+        peak = std::max(peak, static_cast<double>(std::abs(x[i])));
+        for (const auto& phase : alien::TruePeak48k::coefficients) {
+            double v = 0;
+            for (int tap = 0; tap < taps; ++tap) v += phase[tap] * x[i - static_cast<std::size_t>(tap)];
+            peak = std::max(peak, std::abs(v) / 8192.0);
+        }
+    }
+    return peak;
+}
+
+static void truePeakLimiterTests() {
+    const double ceilingDb = -1.0, ceiling = dbToGain(ceilingDb);
+    // A tone at a quarter of the sample rate, 45 degrees in: every sample reads 0.707 of the amplitude, but the
+    // waveform between them reaches the full amplitude. Samples stay under the ceiling; the true peak does not.
+    const auto quarterTone = [](double sampleRate, int count) {
+        std::vector<float> x(static_cast<std::size_t>(count));
+        for (int i = 0; i < count; ++i) x[static_cast<std::size_t>(i)] = static_cast<float>(std::sin(2.0 * pi * (sampleRate / 4.0) * i / sampleRate + pi / 4.0));
+        return x;
+    };
+    for (double sampleRate : {44100.0, 48000.0, 96000.0}) {
+        const int count = static_cast<int>(sampleRate);
+        const std::string at = " at " + std::to_string(static_cast<int>(sampleRate)) + " Hz";
+        auto in = quarterTone(sampleRate, count);
+        {
+            Limiter lim; lim.prepare(sampleRate);
+            auto l = in, r = in; lim.process(l.data(), r.data(), count, {0, ceilingDb, 100, false});
+            check(peakOf(l, count / 2, count) <= ceiling && truePeakOf(l, count / 2) > ceiling * 1.05,
+                  "without true peak a quarter-rate tone passes its sample ceiling but not its true-peak ceiling" + at);
+        }
+        {
+            Limiter lim; lim.prepare(sampleRate);
+            auto l = in, r = in; lim.process(l.data(), r.data(), count, {0, ceilingDb, 100, true});
+            check(truePeakOf(l, count / 2) <= ceiling * 1.012, "true peak holds a quarter-rate tone to the ceiling (0.1 dB)" + at);
+            check(truePeakOf(l, count / 2) >= ceiling * 0.97, "...without pulling it down further than it must" + at);
+        }
+    }
+    // Hot noise, any block size: the sample peak never passes the ceiling and the true peak stays within 0.1 dB of it.
+    for (int block : {1, 7, 64, 480, 1000}) {
+        Limiter lim; lim.prepare(48000);
+        auto l = noise(48000, 4.0, 71), r = noise(48000, 4.0, 72);
+        const auto out = runLimiter(lim, l, r, {3, ceilingDb, 80, true}, block);
+        const std::vector<float> left(out.begin(), out.begin() + 48000), right(out.begin() + 48000, out.end());
+        check(peakOf(left, 0, 48000) <= ceiling && peakOf(right, 0, 48000) <= ceiling, "true peak keeps the sample ceiling, block " + std::to_string(block));
+        check(truePeakOf(left) <= ceiling * 1.012 && truePeakOf(right) <= ceiling * 1.012, "true peak holds noise to the ceiling (0.1 dB), block " + std::to_string(block));
+    }
+    // The latency is the look-ahead in both modes, and block size changes nothing.
+    {
+        Limiter lim; lim.prepare(48000);
+        check(lim.latencySamples() == 95, "true peak adds no latency");
+        auto l = noise(9600, 3.0, 81), r = noise(9600, 3.0, 82);
+        Limiter a, b; a.prepare(48000); b.prepare(48000);
+        check(runLimiter(a, l, r, {0, -3.0, 100, true}, 9600) == runLimiter(b, l, r, {0, -3.0, 100, true}, 113), "true peak is block-size independent");
+    }
+    // A quiet signal is left alone, whichever mode.
+    {
+        Limiter lim; lim.prepare(48000);
+        auto l = sine(1000, 0.1, 9600), r = l;
+        lim.process(l.data(), r.data(), 9600, {0, -1.0, 100, true});
+        near(peakOf(l, 4800, 9600), 0.1, 2e-4, "true peak leaves a quiet tone alone");
+        check(lim.lastBlockReductionDb() < 0.01, "...and reports no reduction");
+    }
+    // Switching the mode while audio plays is click-free: the same sine, toggled every block, stays smooth and under the ceiling.
+    {
+        Limiter lim; lim.prepare(48000);
+        auto l = quarterTone(48000, 48000), r = l;
+        for (int pos = 0, n = 0; pos < 48000; pos += 480, ++n) lim.process(l.data() + pos, r.data() + pos, 480, {0, ceilingDb, 100, n % 2 == 0});
+        double largestStep = 0; bool finite = true;
+        for (int i = 24001; i < 48000; ++i) { largestStep = std::max(largestStep, std::abs(double(l[static_cast<std::size_t>(i)]) - l[static_cast<std::size_t>(i - 1)])); finite = finite && std::isfinite(l[static_cast<std::size_t>(i)]); }
+        check(finite && peakOf(l, 24000, 48000) <= ceiling, "toggling true peak mid-stream stays finite and under the ceiling");
+        check(largestStep < 1.6, "...with no step bigger than the tone's own swing");
+    }
+}
+
 static void filterTests() {
     using Mode = FilterMode;
     const double fc = 1000.0;
@@ -1188,6 +1267,7 @@ int main() {
     delayTests();
     slidingMinimumTests();
     limiterTests();
+    truePeakLimiterTests();
     filterTests();
     saturatorTests();
     ringModTests();

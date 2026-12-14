@@ -125,7 +125,7 @@ inline constexpr const char *time = "time", *sync = "sync", *division = "divisio
     *pingPong = "pingPong", *tone = "tone", *mix = "mix";
 }
 namespace limiter {
-inline constexpr const char *gain = "gain", *ceiling = "ceiling", *release = "release";
+inline constexpr const char *gain = "gain", *ceiling = "ceiling", *release = "release", *truePeak = "truePeak";
 }
 namespace filter {
 inline constexpr const char *mode = "mode", *slope = "slope", *cutoff = "cutoff", *resonance = "resonance",
@@ -613,6 +613,7 @@ class LimiterEffect final : public Effect {
 public:
     LimiterEffect() : Effect(catalog[4], layout()) {
         gain = source(limiter::gain); ceiling = source(limiter::ceiling); release = source(limiter::release);
+        truePeak = parameters.getParameter(limiter::truePeak);
     }
     void prepareToPlay(double sampleRate, int) override {
         rate = sampleRate; engine.prepare(sampleRate);
@@ -629,7 +630,7 @@ public:
         reduction.store(static_cast<float>(engine.lastBlockReductionDb()), std::memory_order_relaxed);
     }
     double getTailLengthSeconds() const override { return dsp::Limiter::lookaheadMs * 0.001; }
-    dsp::Limiter::Settings settings() const noexcept { return {value(gain), value(ceiling), value(release)}; }
+    dsp::Limiter::Settings settings() const noexcept { return {value(gain), value(ceiling), value(release), truePeak->getValue() >= 0.5f}; }
     float gainReductionDb() const noexcept { return reduction.load(std::memory_order_relaxed); }
 
 private:
@@ -638,9 +639,12 @@ private:
         l.add(floatParameter(limiter::gain, "Gain", {0, 24, 0}, 0, dbFormat()));
         l.add(floatParameter(limiter::ceiling, "Ceiling", {-12, 0, 0}, -0.3f, dbFormat(" dBFS")));
         l.add(floatParameter(limiter::release, "Release", {10, 1000, 100}, 100, millisecondsFormat()));
+        // Off by default so a saved project (which has no such parameter) sounds as it did.
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{limiter::truePeak, 1}, "True peak", false));
         return l;
     }
     Source gain, ceiling, release;
+    juce::RangedAudioParameter* truePeak{};
     std::atomic<float> reduction{0.0f};
     dsp::Limiter engine;
 };

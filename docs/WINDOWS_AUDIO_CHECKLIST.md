@@ -708,3 +708,7 @@ Native listening and display checks remain pending.
   button reports the missing slots. While recording or counting in it refuses.
 - Save, reopen, Save portable and Song WAV export keep the chain and its settings.
 - The button shows only for Master FX and fits at minimum window width and 100/150/200% DPI.
+- Limiter true peak: open the mastering chain's Alien Limiter (it should have **True peak** on). On a loud,
+  bright mix, export the Song to WAV and read the true peak in the export report: it should be at or under
+  -1.0 dBTP. Turn **True peak** off, export again: the true peak may read above -1.0 while the sample peak
+  still does not. Turn it on and off during playback: no click, and the reported latency does not change.
