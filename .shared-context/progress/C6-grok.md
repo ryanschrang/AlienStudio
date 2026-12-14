@@ -9,7 +9,7 @@ files: src/UiLocale.h, src/AppearancePrefs.h, src/AppearancePanel.h, src/Applica
 format-bump: none
 depends-on: none
 blocked-by: none
-next: ready to merge — Windows Debug CI green on c701981 (UiLocale.h rename)
-updated: 2026-12-14T13:27:00-05:00
-notes: C6 residual after keymaps/themes. Language is user-local in Appearance.json. Editors and most panels stay English until later slices. Renamed Locale.h to UiLocale.h so Windows tests do not pick up CRT locale.h.
+next: wait for CI after rebase onto main (post-#799 B7 merge)
+updated: 2026-12-14T13:33:00-05:00
+notes: Rebased onto origin/main after #799 merged; CMakeLists + MainComponent.h auto-merged cleanly (LocalisationTests + sandbox wiring both present). Renamed Locale.h to UiLocale.h so Windows tests do not pick up CRT locale.h.
 
