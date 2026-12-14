@@ -162,7 +162,15 @@ public:
         applyModeVisibility();
         if (enabled) {
             // Drop in-flight Local scan / similar / library-index jobs so their completions
-            // cannot overwrite Discover status or re-enable similar results.
+            // cannot overwrite Discover status or re-enable similar results. Remember what to
+            // resume when returning to Local (scan clears files immediately; index may never merge).
+            // Prefer an in-flight scan's root (already in resumeFolderScan) over a stale folderRoot.
+            if (!libraryView && files.empty() && !resumeFolderScan.isDirectory()) {
+                if (folderRoot.isDirectory()) resumeFolderScan = folderRoot;
+                else if (starterFolder.isDirectory()) resumeFolderScan = starterFolder;
+            }
+            if (watchLibrary && catalog.placeCount() > 0 && catalog.recordCount() == 0)
+                resumeLibraryIndex = true;
             cancelled->store(true);
             cancelled = std::make_shared<std::atomic<bool>>(false);
             clearSimilarList();
@@ -170,13 +178,27 @@ public:
             rebuildDiscover();
         } else {
             discoveryHits.clear();
-            if (libraryView) showLibraryResults();
-            else {
+            const auto folderToRescan = resumeFolderScan;
+            const bool indexAgain = resumeLibraryIndex;
+            resumeFolderScan = {};
+            if (libraryView) {
+                resumeLibraryIndex = false;
+                showLibraryResults();
+            } else if (folderToRescan.isDirectory() && files.empty()) {
+                // Keep resumeLibraryIndex so the watch timer can finish first-time indexing
+                // after this folder scan (indexPlaceAsync would cancel the scan if started now).
+                resumeLibraryIndex = indexAgain;
+                scan(folderToRescan);
+            } else {
+                resumeLibraryIndex = false;
                 refreshLibraryCombos();
                 rebuild();
                 if (!folderRoot.isDirectory()) setStatus("Choose a folder to browse local samples.");
                 else setStatus(juce::String(static_cast<int>(files.size())) + " local files. Preview is isolated.");
+                if (watchLibrary && catalog.placeCount() > 0 && (indexAgain || catalog.recordCount() == 0))
+                    indexPlaceAsync(-1, true);
             }
+            if (watchLibrary && catalog.placeCount() > 0) startTimer(3000);
         }
         resized();
     }
@@ -254,7 +276,7 @@ public:
     }
     void scan(const juce::File& root) {
         stop(); cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
-        libraryView = false; placeScope = -1; clearSimilarList();
+        libraryView = false; placeScope = -1; clearSimilarList(); resumeFolderScan = root;
         const auto cancel = cancelled; files.clear(); refreshLibraryCombos(); rebuild(); setStatus("Searching sample folder...");
         juce::Component::SafePointer<SampleBrowser> safe(this);
         pool.addJob([safe, root, cancel] {
@@ -268,6 +290,7 @@ public:
             std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.getFullPathName().compareNatural(b.getFullPathName()) < 0; });
             juce::MessageManager::callAsync([safe, root, cancel, found = std::move(found)]() mutable {
                 if (!safe || cancel->load() || safe->discoverActive) return;
+                safe->resumeFolderScan = {};
                 safe->folderRoot = root; safe->files = std::move(found); safe->refreshLibraryCombos(); safe->rebuild();
                 const auto clips = static_cast<int>(std::count_if(safe->files.begin(), safe->files.end(), [](const auto& f) { return mididrag::supported(f); }));
                 safe->setStatus(juce::String(static_cast<int>(safe->files.size()) - clips) + " samples" + (clips > 0 ? " and " + juce::String(clips) + " MIDI clips" : juce::String())
@@ -539,6 +562,10 @@ private:
     }
     void timerCallback() override {
         if (discoverActive || !watchLibrary || !isShowing() || catalog.placeCount() == 0 || pool.getNumJobs() > 0) return;
+        if (resumeLibraryIndex) {
+            indexPlaceAsync(-1, true);
+            return;
+        }
         indexPlaceAsync(-1, false);
     }
     void clearSimilarList() { similarActive = false; similarPaths.clear(); similarButton.setButtonText("Find similar"); }
@@ -567,6 +594,7 @@ private:
         if (index < 0) { for (int i = 0; i < catalog.placeCount(); ++i) roots.push_back(catalog.placeAt(i).path); }
         else if (juce::isPositiveAndBelow(index, catalog.placeCount())) roots.push_back(catalog.placeAt(index).path);
         if (roots.empty()) return;
+        if (showAllWhenDone) resumeLibraryIndex = true;
         cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
         const auto cancel = cancelled;
         juce::Component::SafePointer<SampleBrowser> safe(this);
@@ -587,6 +615,7 @@ private:
                 bool changed = false;
                 for (const auto& batch : batches) changed = safe->catalog.mergePlace(batch.root, batch.files, batch.exhaustive) || changed;
                 if (changed) safe->saveCatalog();
+                if (showAllWhenDone) safe->resumeLibraryIndex = false;
                 if (safe->discoverActive) return;
                 if (showAllWhenDone) { safe->showLibraryResults(); if (safe->watchLibrary) safe->startTimer(3000); return; }
                 if (changed && safe->libraryView) { safe->replaceVisibleLibraryFiles(); safe->setStatus(safe->libraryStatus()); }
@@ -767,6 +796,8 @@ private:
     splice::Client discoveryClient;
     std::vector<splice::Asset> discoveryHits;
     bool discoverActive = false;
+    juce::File resumeFolderScan;
+    bool resumeLibraryIndex = false;
     juce::File catalogFile, folderRoot, starterFolder{starterPack::folder()};
     std::vector<juce::File> files, matches;
     std::vector<juce::String> similarPaths;
