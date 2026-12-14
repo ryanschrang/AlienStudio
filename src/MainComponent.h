@@ -41,6 +41,7 @@
 #include "StreamingTempoWarp.h"
 #include "WavExport.h"
 #include "AudioDeviceSettings.h"
+#include "SurroundMonitor.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
 #endif
@@ -397,8 +398,11 @@ public:
         };
         hintTracker = std::make_unique<alien::HintTracker>(hintBar, *this);
         keyboardState.addListener(this);
+        const auto monitorLayout = alien::loadSurroundMonitorLayout();
+        engine.surroundMonitor.set(monitorLayout);
         const auto savedAudio = alien::loadAudioDeviceSettings(alien::audioDeviceSettingsFile());
-        const auto audioError = alien::initialiseStartupAudio(audio, savedAudio.get());
+        const auto audioError = alien::initialiseStartupAudio(audio, savedAudio.get(),
+                                                              alien::channel_layout::channelCount(monitorLayout));
         audio.addChangeListener(this);
         audio.addAudioCallback(&engine);
         syncViewButtons();
@@ -2436,11 +2440,51 @@ private:
     void showAudioSettings() {
         if(projectBusy || activeCapture) return;
         if(audioSettingsWindow){audioSettingsWindow->toFront(true);return;}
-        auto* selector=new juce::AudioDeviceSelectorComponent(audio,0,alien::maxTrackInputs,0,alien::physicalOutputLimit,false,false,true,false);
-        selector->setSize(560,420);
-        juce::DialogWindow::LaunchOptions options;options.content.setOwned(selector);
-        options.dialogTitle="Audio input & output";options.dialogBackgroundColour=alien::ui::colours::surface;
-        options.useNativeTitleBar=true;options.resizable=false;audioSettingsWindow=options.launchAsync();
+        struct Panel final : juce::Component {
+            Panel(juce::AudioDeviceManager& manager, ToneEngine& engineRef)
+                : audio(manager), engine(engineRef),
+                  selector(manager, 0, alien::maxTrackInputs, 0, alien::physicalOutputLimit, false, false, true, false) {
+                layoutLabel.setText("Monitor layout", juce::dontSendNotification);
+                layoutLabel.attachToComponent(&layout, true);
+                for (const auto& info : alien::channel_layout::infos)
+                    layout.addItem(info.label, static_cast<int>(info.id) + 1);
+                layout.setSelectedId(static_cast<int>(engine.surroundMonitor.get()) + 1, juce::dontSendNotification);
+                layout.onChange = [this] {
+                    const auto id = alien::channel_layout::clamp(layout.getSelectedId() - 1);
+                    engine.surroundMonitor.set(id);
+                    alien::saveSurroundMonitorLayout(id);
+                    const auto error = alien::applySurroundMonitorOutputs(audio, id);
+                    if (error.isNotEmpty()) status.setText(error, juce::dontSendNotification);
+                    else status.setText(alien::channel_layout::isSurround(id)
+                                            ? "Front L/R carry the stereo mix; other speakers stay silent until multichannel buses ship."
+                                            : juce::String{},
+                                        juce::dontSendNotification);
+                };
+                status.setJustificationType(juce::Justification::centredLeft);
+                status.setColour(juce::Label::textColourId, alien::ui::colours::textDim);
+                addAndMakeVisible(layout);
+                addAndMakeVisible(status);
+                addAndMakeVisible(selector);
+                setSize(560, 480);
+            }
+            void resized() override {
+                auto area = getLocalBounds().reduced(12);
+                auto row = area.removeFromTop(28);
+                row.removeFromLeft(110);
+                layout.setBounds(row.removeFromLeft(160));
+                status.setBounds(area.removeFromTop(36).reduced(0, 4));
+                selector.setBounds(area);
+            }
+            juce::AudioDeviceManager& audio;
+            ToneEngine& engine;
+            juce::Label layoutLabel, status;
+            juce::ComboBox layout;
+            juce::AudioDeviceSelectorComponent selector;
+        };
+        auto* panel = new Panel(audio, engine);
+        juce::DialogWindow::LaunchOptions options; options.content.setOwned(panel);
+        options.dialogTitle = "Audio input & output"; options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.useNativeTitleBar = true; options.resizable = false; audioSettingsWindow = options.launchAsync();
     }
     void chooseRecording() {
         if(activeCapture){finishRecording();return;}

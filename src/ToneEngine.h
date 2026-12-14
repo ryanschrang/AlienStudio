@@ -21,6 +21,7 @@
 #include "MidiInputEngine.h"
 #include "MidiOutputEngine.h"
 #include "CueOutput.h"
+#include "SurroundMonitor.h"
 #include "ExternalSyncEngine.h"
 #include "MidiClockSync.h"
 #include "ParameterAutomation.h"
@@ -149,6 +150,8 @@ public:
     std::unique_ptr<alien::StemCapture> stemCapture; // Idle offline engine only; never set on live engine.
     alien::MasterControls masterControls;
     alien::CueOutputControls cueOutput;
+    // Discrete monitor layout (C3): stereo master feeds front L/R; other speakers stay silent for now.
+    alien::SurroundMonitorControls surroundMonitor;
     // Live crossfader position: -1 is A, 0 is centre, +1 is B.
     std::atomic<float> crossfadePosition{0.0f};
     // Record, count-in and metronome state shared with the GUI, and the delay the
