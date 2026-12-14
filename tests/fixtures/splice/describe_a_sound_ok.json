@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "[\n  {\n    \"id\": \"asset_dusty_snare_90\",\n    \"title\": \"Dusty Snare 90\",\n    \"description\": \"Tight dusty snare one-shot\",\n    \"bpm\": 90,\n    \"key\": \"Dmin\",\n    \"tags\": [\"snare\", \"dusty\", \"one-shot\"],\n    \"credit_cost\": 1\n  },\n  {\n    \"id\": \"asset_warm_pad_120\",\n    \"title\": \"Warm Pad Loop\",\n    \"description\": \"Soft analog pad loop\",\n    \"bpm\": 120,\n    \"key\": \"Cmaj\",\n    \"tags\": [\"pad\", \"loop\", \"warm\"],\n    \"credit_cost\": 1\n  }\n]\n"
+      }
+    ]
+  }
+}

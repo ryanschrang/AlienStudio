@@ -499,5 +499,39 @@ static void sampleBrowserChecks() {
         bpm->setText({}, false); bpm->onTextChange();
         require(browser.resultCount() == 2, "clearing the bpm filter restores both places");
     }
+    {
+        // C9 / BROWSE-01: Discover tab offline catalog (no Splice credentials).
+        alien::SampleBrowser browser;
+        browser.setSize(360, 420);
+        browser.addToDesktop(0);
+        browser.setVisible(true);
+        browser.setStarterFolder(alien::starterPack::folder());
+        juce::Button* discover = nullptr;
+        juce::Button* local = nullptr;
+        juce::Button* connect = nullptr;
+        for (auto* child : browser.getChildren()) {
+            if (child->getName() == "Sample browser discover mode") discover = dynamic_cast<juce::Button*>(child);
+            if (child->getName() == "Sample browser local mode") local = dynamic_cast<juce::Button*>(child);
+            if (child->getName() == "Connect Splice") connect = dynamic_cast<juce::Button*>(child);
+            require(browser.getLocalBounds().contains(child->getBounds()), "discover mode controls fit compact layout");
+        }
+        require(discover && local && connect && !connect->isEnabled() && !browser.isDiscoverMode(), "Discover/Local toggle and disabled Connect Splice");
+        discover->triggerClick();
+        require(browser.isDiscoverMode() && browser.resultCount() == static_cast<int>(alien::splice::offlineCatalog().size()),
+                "Discover shows the offline catalog");
+        juce::TextEditor* search = nullptr;
+        for (auto* child : browser.getChildren())
+            if (child->getName() == "Sample search") search = dynamic_cast<juce::TextEditor*>(child);
+        require(search != nullptr, "discover search field");
+        search->setText("dusty", false);
+        search->onTextChange();
+        require(browser.resultCount() == 1 && browser.selectedFile() == juce::File{},
+                "remote Discover placeholder has no local file yet");
+        search->setText("kick", false);
+        search->onTextChange();
+        require(browser.resultCount() >= 1, "offline Discover filters Starter Pack kicks");
+        local->triggerClick();
+        require(!browser.isDiscoverMode(), "Local restores folder browsing");
+    }
     require(root.deleteRecursively(), "remove sample fixtures");
 }
