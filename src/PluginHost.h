@@ -735,6 +735,12 @@ public:
                     collect(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],
                             r, PluginRuntime::layerEffectSlot(l, e));
         }
+        for (int c = 0; c < PluginRuntime::maxRackChannels; ++c)
+            collect(runtime.rackChannels[static_cast<std::size_t>(c)], PluginRuntime::channelBase + c, -1);
+        for (auto& pad : runtime.padChains)
+            if (pad != nullptr)
+                for (std::size_t i = 0; i < pad->slots.size(); ++i)
+                    collect(pad->slots[i], pad->address, static_cast<int>(i));
         // A plugin may report more latency while playing than when it was loaded: grow the alignment
         // stages that are now too short (allocated here, adopted by the callback; T1-04 D).
         runtime.reserveAlignment();

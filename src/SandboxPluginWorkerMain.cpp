@@ -21,9 +21,9 @@ using namespace alien;
 using namespace alien::sandbox;
 using namespace alien::sandbox::proto;
 
-void replyOk(Channel& channel) {
+void replyOk(Channel& channel, const void* payload = nullptr, std::uint32_t payloadBytes = 0) {
     std::vector<std::uint8_t> frame;
-    encode(Msg::ok, nullptr, 0, frame);
+    encode(Msg::ok, payload, payloadBytes, frame);
     channel.workerToHostEvents().tryPush(frame.data(), static_cast<std::uint32_t>(frame.size()));
 }
 
@@ -96,7 +96,10 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
                 continue;
             }
             prepared = true;
-            replyOk(channel);
+            PrepareInfo info;
+            info.latencySamples = plugin->getLatencySamples();
+            info.tailSeconds = static_cast<float>(plugin->getTailLengthSeconds());
+            replyOk(channel, &info, static_cast<std::uint32_t>(sizeof info));
         }
     }
     return plugin != nullptr && prepared;
@@ -131,7 +134,7 @@ int workerMain(const std::string& channelName) {
         port.beat();
         const std::uint64_t hb = port.hostBeat();
         if (hb != lastHostBeat) { lastHostBeat = hb; lastHostChange = nowMicros(); }
-        else if (nowMicros() - lastHostChange > 1'500'000) return 3;
+        else if (nowMicros() - lastHostChange > 10'000'000) return 3;   // 10s: host may block on another plugin load
 
         handleEvents(*channel, plugin, sampleRate, blockSize, prepared, work);
         if (plugin != nullptr && prepared)
@@ -153,11 +156,21 @@ int workerMain(const std::string& channelName) {
 
         const int channels = static_cast<int>(block.channels);
         const int frames = static_cast<int>(block.frames);
-        if (work.getNumSamples() < frames || work.getNumChannels() < std::max(2, channels))
-            work.setSize(std::max(2, channels), frames, false, false, true);
+        const int pluginIns = plugin->getTotalNumInputChannels();
+        const int pluginOuts = plugin->getTotalNumOutputChannels();
+        if (work.getNumSamples() < frames || work.getNumChannels() < std::max({2, channels, pluginIns, pluginOuts}))
+            work.setSize(std::max({2, channels, pluginIns, pluginOuts}), frames, false, false, true);
         work.clear();
-        for (int c = 0; c < channels; ++c)
-            work.copyFrom(c, 0, block.samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), frames);
+        // Host always sends stereo. Mirror PluginRuntime's mono fold: L+R on channel 0 for mono-in plugins.
+        if (pluginIns == 1 && channels >= 2) {
+            auto* dest = work.getWritePointer(0);
+            const float* left = block.samples;
+            const float* right = block.samples + static_cast<std::size_t>(frames);
+            for (int i = 0; i < frames; ++i) dest[i] = 0.5f * (left[i] + right[i]);
+        } else {
+            for (int c = 0; c < std::min(channels, pluginIns > 0 ? pluginIns : channels); ++c)
+                work.copyFrom(c, 0, block.samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), frames);
+        }
 
         juce::MidiBuffer midi;
         fault::Fault fault;
@@ -170,11 +183,19 @@ int workerMain(const std::string& channelName) {
             return 4;
         }
 
-        for (int c = 0; c < channels; ++c) {
-            const float* src = c < work.getNumChannels() ? work.getReadPointer(c) : nullptr;
-            float* dst = planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames);
-            if (src) std::memcpy(dst, src, sizeof(float) * static_cast<std::size_t>(frames));
-            else std::memset(dst, 0, sizeof(float) * static_cast<std::size_t>(frames));
+        // Mono-out plugins: copy channel 0 to both host channels (same as PluginRuntime).
+        if (pluginOuts == 1) {
+            const float* src = work.getReadPointer(0);
+            for (int c = 0; c < channels; ++c)
+                std::memcpy(planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames),
+                            src, sizeof(float) * static_cast<std::size_t>(frames));
+        } else {
+            for (int c = 0; c < channels; ++c) {
+                const float* src = c < work.getNumChannels() ? work.getReadPointer(c) : nullptr;
+                float* dst = planar.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames);
+                if (src) std::memcpy(dst, src, sizeof(float) * static_cast<std::size_t>(frames));
+                else std::memset(dst, 0, sizeof(float) * static_cast<std::size_t>(frames));
+            }
         }
         port.respond(block.sequence, block.channels, block.frames, planar.data());
     }

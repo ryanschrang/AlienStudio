@@ -3,7 +3,8 @@
 //
 // Owns a Sandbox supervisor, loads one VST3 into AlienPluginWorker over the event rings, and
 // exchanges audio blocks on the audio thread. Stock devices and instruments stay in-process in
-// this part (MIDI / editors / crash-restore come later). Opt-in via PluginHost::sandboxEnabled.
+// this part (MIDI / editors / crash-restore / sidechain buses come later). Opt-in via
+// PluginHost::sandboxEnabled.
 #include "PluginRuntime.h"
 #include "PluginState.h"
 #include "SandboxProtocol.h"
@@ -34,40 +35,70 @@ public:
 
     SandboxedPlugin(std::unique_ptr<sandbox::Sandbox> owned,
                     juce::PluginDescription descriptionToKeep,
+                    juce::MemoryBlock initialState,
                     double preparedRate,
-                    int preparedBlock)
+                    int preparedBlock,
+                    int latencySamples,
+                    float tailSeconds)
         : juce::AudioProcessor(BusesProperties()
                                    .withInput("Input", juce::AudioChannelSet::stereo(), true)
                                    .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
           sandbox(std::move(owned)),
           description(std::move(descriptionToKeep)),
+          cachedState(std::move(initialState)),
           sampleRate(preparedRate),
-          blockSize(preparedBlock) {
+          blockSize(preparedBlock),
+          latency(latencySamples),
+          tail(tailSeconds) {
         scratch.resize(static_cast<std::size_t>(2) * static_cast<std::size_t>(std::max(preparedBlock, 512)));
+        setLatencySamples(latency);
+        if (sandbox != nullptr) sandbox::proto::registerSandbox(sandbox.get());
     }
 
-    ~SandboxedPlugin() override { sandbox.reset(); }
+    ~SandboxedPlugin() override {
+        if (sandbox != nullptr) sandbox::proto::unregisterSandbox(sandbox.get());
+        sandbox.reset();
+    }
 
     const juce::String getName() const override { return description.name; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override { return tail; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
-    void getStateInformation(juce::MemoryBlock&) override {}
-    void setStateInformation(const void*, int) override {}
+    // Until getState is on the event ring, keep the bytes we loaded (and any setState) so snapshots
+    // do not wipe the project's plugin state.
+    void getStateInformation(juce::MemoryBlock& dest) override { dest = cachedState; }
+    void setStateInformation(const void* data, int sizeInBytes) override {
+        cachedState.replaceAll(data, static_cast<size_t>(std::max(0, sizeInBytes)));
+    }
     bool hasEditor() const override { return false; }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
 
     void prepareToPlay(double rate, int samplesPerBlock) override {
-        sampleRate = rate;
-        blockSize = samplesPerBlock;
         const auto need = static_cast<std::size_t>(2) * static_cast<std::size_t>(std::max(samplesPerBlock, 1));
         if (scratch.size() < need) scratch.resize(need);
+        const bool changed = rate != sampleRate || samplesPerBlock != blockSize;
+        sampleRate = rate;
+        blockSize = samplesPerBlock;
+        if (!changed || sandbox == nullptr || failed.load(std::memory_order_acquire)) return;
+        // Device rate/block changes: tell the worker (message thread; audio is detached for prepareSlot).
+        if (!sandbox::proto::pushPrepare(*sandbox, rate, samplesPerBlock)) {
+            failed.store(true, std::memory_order_release);
+            return;
+        }
+        auto reply = sandbox::proto::waitReply(*sandbox, 30'000'000);
+        if (!reply.ok) {
+            failed.store(true, std::memory_order_release);
+            return;
+        }
+        latency = reply.info.latencySamples;
+        tail = reply.info.tailSeconds;
+        setLatencySamples(latency);
     }
     void releaseResources() override {}
 
@@ -77,6 +108,8 @@ public:
             buffer.clear();
             throw std::runtime_error("sandboxed plugin worker is unavailable");
         }
+        // Audio-thread heartbeat: keeps this worker alive even if the message thread is blocked in a load.
+        sandbox->hostPort()->beat();
         const int channels = std::min(2, buffer.getNumChannels());
         const int frames = buffer.getNumSamples();
         if (channels <= 0 || frames <= 0) return;
@@ -87,9 +120,7 @@ public:
         for (int c = 0; c < channels; ++c)
             std::memcpy(scratchPtrs[c], ins[c], sizeof(float) * static_cast<std::size_t>(frames));
         const auto result = sandbox->hostPort()->exchange(scratchPtrs, channels, outs, channels, frames, exchangeWaitMicros);
-        if (result != sandbox::HostPort::Result::ok && result != sandbox::HostPort::Result::unavailable) {
-            // Dropouts stay silent for this block; a dead worker is reported from service().
-        }
+        juce::ignoreUnused(result);
         for (int c = channels; c < buffer.getNumChannels(); ++c)
             buffer.clear(c, 0, frames);
     }
@@ -111,8 +142,11 @@ public:
 private:
     std::unique_ptr<sandbox::Sandbox> sandbox;
     juce::PluginDescription description;
+    juce::MemoryBlock cachedState;
     double sampleRate{44100.0};
     int blockSize{512};
+    int latency{0};
+    float tail{0.0f};
     std::vector<float> scratch;
     std::atomic<bool> failed{false};
 };
@@ -134,11 +168,18 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
     if (stock::isStock(description)) { error = "Stock devices stay in-process"; return {}; }
     if (description.isInstrument) { error = "Choose an effect for out-of-process hosting"; return {}; }
 
+    const auto loadPayload = sandbox::proto::makeLoadPayload(
+        state.descriptionXml.toStdString(), state.stateBase64.toStdString(), false);
+    // One event frame must hold the whole load payload (description + state). Size the ring for it.
+    const auto needEvents = static_cast<std::uint32_t>(sizeof(sandbox::proto::Envelope) + loadPayload.size() + 64);
+    constexpr std::uint32_t minEvents = 256 * 1024;
+    const std::uint32_t eventBytes = std::max(minEvents, needEvents);
+
     sandbox::Sandbox::Settings settings;
     settings.channel.maxChannels = 2;
     settings.channel.maxFrames = static_cast<std::uint32_t>(PluginRuntime::blockSize);
     settings.channel.audioBlocks = 4;
-    settings.channel.eventBytes = 64 * 1024;
+    settings.channel.eventBytes = eventBytes;
     settings.watchdog.startMillis = 15000;
     settings.watchdog.stallMillis = 2000;
     settings.executable = workerExecutable.getFullPathName().toStdString();
@@ -149,58 +190,83 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
         error = "Could not start the plugin worker (" + juce::String(transportError) + ")";
         return {};
     }
+    sandbox::proto::registerSandbox(sandbox.get());
 
     // Wait until the process is up enough to accept a Load (heartbeat / starting).
     {
         const auto deadline = sandbox::nowMicros() + 10'000'000;
         while (sandbox::nowMicros() < deadline) {
+            sandbox::proto::beatAllSandboxes();
             sandbox->poll(sandbox::Sandbox::nowMillis(), false);
             if (sandbox->workerAlive()) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         if (!sandbox->workerAlive()) {
+            sandbox::proto::unregisterSandbox(sandbox.get());
             error = "Plugin worker did not start";
             return {};
         }
     }
 
-    if (!sandbox::proto::pushLoad(*sandbox,
-                                  state.descriptionXml.toStdString(),
-                                  state.stateBase64.toStdString(),
-                                  false)) {
-        error = "Could not send the plugin description to the worker (event ring full)";
-        return {};
+    {
+        std::vector<std::uint8_t> frame;
+        sandbox::proto::encode(sandbox::proto::Msg::load, loadPayload.data(),
+                               static_cast<std::uint32_t>(loadPayload.size()), frame);
+        if (!sandbox->tryPushHostEvent(frame.data(), static_cast<std::uint32_t>(frame.size()))) {
+            sandbox::proto::unregisterSandbox(sandbox.get());
+            error = "Could not send the plugin description to the worker (event ring too small for this plugin's state)";
+            return {};
+        }
     }
     auto reply = sandbox::proto::waitReply(*sandbox, 60'000'000);
-    if (!reply.ok) { error = juce::String(reply.error); return {}; }
+    if (!reply.ok) {
+        sandbox::proto::unregisterSandbox(sandbox.get());
+        error = juce::String(reply.error);
+        return {};
+    }
 
     if (!sandbox::proto::pushPrepare(*sandbox, rate, PluginRuntime::blockSize)) {
+        sandbox::proto::unregisterSandbox(sandbox.get());
         error = "Could not send prepare to the worker";
         return {};
     }
     reply = sandbox::proto::waitReply(*sandbox, 30'000'000);
-    if (!reply.ok) { error = juce::String(reply.error); return {}; }
+    if (!reply.ok) {
+        sandbox::proto::unregisterSandbox(sandbox.get());
+        error = juce::String(reply.error);
+        return {};
+    }
 
     // Wait until the worker marks itself ready so HostPort becomes available.
     {
         const auto deadline = sandbox::nowMicros() + 5'000'000;
         while (sandbox::nowMicros() < deadline) {
+            sandbox::proto::beatAllSandboxes();
             const auto health = sandbox->poll(sandbox::Sandbox::nowMillis(), false);
             if (health == sandbox::Health::healthy && sandbox->workerReady()) break;
             if (health == sandbox::Health::dead || health == sandbox::Health::stalled) {
+                sandbox::proto::unregisterSandbox(sandbox.get());
                 error = "Plugin worker died while becoming ready";
                 return {};
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         if (!sandbox->workerReady()) {
+            sandbox::proto::unregisterSandbox(sandbox.get());
             error = "Plugin worker never became ready";
             return {};
         }
     }
 
-    auto plugin = std::make_unique<SandboxedPlugin>(std::move(sandbox), description, rate, PluginRuntime::blockSize);
-    plugin->prepareToPlay(rate, PluginRuntime::blockSize);
+    juce::MemoryBlock initialState;
+    if (state.stateBase64.isNotEmpty())
+        initialState.fromBase64Encoding(state.stateBase64);
+
+    // Constructor registers again (harmless duplicate check) and takes ownership of the sandbox pointer.
+    sandbox::proto::unregisterSandbox(sandbox.get());
+    auto plugin = std::make_unique<SandboxedPlugin>(std::move(sandbox), description, std::move(initialState),
+                                                    rate, PluginRuntime::blockSize,
+                                                    reply.info.latencySamples, reply.info.tailSeconds);
     return plugin;
 }
 

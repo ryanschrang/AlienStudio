@@ -5,7 +5,10 @@
 // the host loads and prepares a VST3 in the worker; the worker answers Ok or Error.
 // MIDI, parameter automation, editors and crash-restore are later parts.
 #include "SandboxTransport.h"
+#include <algorithm>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace alien::sandbox::proto {
@@ -13,7 +16,7 @@ namespace alien::sandbox::proto {
 enum class Msg : std::uint32_t {
     load = 1,       // host -> worker: VST3 description XML + optional state
     prepare = 2,    // host -> worker: sample rate + block size
-    ok = 100,       // worker -> host
+    ok = 100,       // worker -> host (optional PrepareInfo after prepare)
     error = 101,    // worker -> host: utf-8 reason
 };
 
@@ -86,7 +89,46 @@ struct PreparePayload {
     double sampleRate{44100.0};
     std::int32_t blockSize{512};
 };
+struct PrepareInfo {
+    std::int32_t latencySamples{0};
+    float tailSeconds{0.0f};
+};
 #pragma pack(pop)
+
+// Live supervisors: beat them while a load/prepare wait blocks the message thread so sibling
+// workers do not think the host died (their orphan timeout is short).
+namespace detail {
+struct KeepAlive {
+    std::mutex mutex;
+    std::vector<Sandbox*> live;
+};
+inline KeepAlive& keepAlive() {
+    static KeepAlive state;
+    return state;
+}
+} // namespace detail
+
+inline void registerSandbox(Sandbox* sandbox) {
+    if (sandbox == nullptr) return;
+    auto& state = detail::keepAlive();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (std::find(state.live.begin(), state.live.end(), sandbox) == state.live.end())
+        state.live.push_back(sandbox);
+}
+
+inline void unregisterSandbox(Sandbox* sandbox) {
+    auto& state = detail::keepAlive();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.live.erase(std::remove(state.live.begin(), state.live.end(), sandbox), state.live.end());
+}
+
+inline void beatAllSandboxes() {
+    auto& state = detail::keepAlive();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    for (auto* sandbox : state.live)
+        if (sandbox != nullptr && sandbox->hostPort() != nullptr)
+            sandbox->hostPort()->beat();
+}
 
 inline bool push(Sandbox& sandbox, Msg type, const void* payload, std::uint32_t payloadBytes) {
     std::vector<std::uint8_t> frame;
@@ -107,14 +149,17 @@ inline bool pushPrepare(Sandbox& sandbox, double sampleRate, int blockSize) {
 struct Reply {
     bool ok{false};
     std::string error;
+    PrepareInfo info{};
 };
 
 // Spins on the worker event ring until Ok/Error or the deadline. Message thread only.
+// Beats every registered sandbox so a long load cannot orphan siblings.
 inline Reply waitReply(Sandbox& sandbox, std::int64_t waitMicros) {
     Reply reply;
     std::vector<std::uint8_t> frame(sandbox.sharedChannel() ? sandbox.sharedChannel()->header().eventCapacity : 16 * 1024);
     const std::int64_t deadline = nowMicros() + waitMicros;
     while (nowMicros() < deadline) {
+        beatAllSandboxes();
         sandbox.poll(Sandbox::nowMillis(), false);
         std::uint32_t size = 0;
         if (!sandbox.tryPopWorkerEvent(frame.data(), static_cast<std::uint32_t>(frame.size()), size) || size == 0) {
@@ -125,7 +170,12 @@ inline Reply waitReply(Sandbox& sandbox, std::int64_t waitMicros) {
         const std::uint8_t* payload = nullptr;
         std::uint32_t payloadBytes = 0;
         if (!decode(frame.data(), size, type, payload, payloadBytes)) continue;
-        if (type == Msg::ok) { reply.ok = true; return reply; }
+        if (type == Msg::ok) {
+            reply.ok = true;
+            if (payloadBytes >= sizeof(PrepareInfo) && payload != nullptr)
+                std::memcpy(&reply.info, payload, sizeof(PrepareInfo));
+            return reply;
+        }
         if (type == Msg::error) {
             reply.error.assign(reinterpret_cast<const char*>(payload), payloadBytes);
             if (reply.error.empty()) reply.error = "worker reported an error";
