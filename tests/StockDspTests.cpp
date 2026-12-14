@@ -1132,6 +1132,38 @@ static void vinylTests() {
     check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "vinyl sanitises invalid inputs and settings");
 }
 
+static void autoFilterTests() {
+    const auto input = sine(880, .5, 24000);
+    const auto render = [&](AutoFilter::Settings settings, int block = 512) {
+        AutoFilter e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 24000;) {
+            const int n = std::min(block, 24000 - at);
+            e.process(l.data() + at, r.data() + at, n, settings); at += n;
+        }
+        return std::pair{l, r};
+    };
+    AutoFilter::Settings dry{}; dry.mix = 0;
+    check(render(dry) == std::pair{input, input}, "auto filter zero mix is exact dry");
+    AutoFilter::Settings staticFilter{}; staticFilter.depthOctaves = 0; staticFilter.frequency = 400; staticFilter.mix = 1;
+    const auto filtered = render(staticFilter);
+    check(filtered.first != input && peakOf(filtered.first, 1000, 24000) < peakOf(input, 1000, 24000), "auto filter with zero depth still filters");
+    AutoFilter::Settings moving = staticFilter; moving.depthOctaves = 2; moving.rateHz = 4;
+    const auto modulated = render(moving);
+    check(modulated.first != filtered.first, "auto filter LFO depth modulates the cutoff");
+    AutoFilter::Settings triangle = moving; triangle.shape = AutoFilter::Shape::triangle;
+    check(render(triangle).first != modulated.first, "auto filter triangle shape differs from sine");
+    const auto reference = render(moving, 512);
+    for (int block : {1, 37, 1024}) check(render(moving, block) == reference, "auto filter independent of host block size");
+    AutoFilter e; e.prepare(rate); auto l = input, r = input; e.process(l.data(), r.data(), 24000, moving); const auto first = l;
+    e.reset(); l = input; r = input; e.process(l.data(), r.data(), 24000, moving); check(l == first, "auto filter reset clears LFO phase, filter state and control history");
+    AutoFilter::Settings steep = moving; steep.steep = true; steep.mode = FilterMode::highPass;
+    check(render(steep).first != modulated.first, "auto filter mode and slope change the response");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    AutoFilter::Settings bad{}; bad.frequency = std::numeric_limits<double>::quiet_NaN(); bad.rateHz = -1; bad.depthOctaves = 99; bad.mix = 2;
+    e.process(l.data(), r.data(), 3, bad);
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "auto filter sanitises invalid inputs and settings");
+}
+
 #include "MultibandDspTests.h"
 #include "ConvolutionDspTests.h"
 int main() {
@@ -1161,7 +1193,8 @@ int main() {
     ringModTests();
     softClipTests();
     vinylTests();
+    autoFilterTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive, ring mod, soft clip, vinyl)");
+    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive, ring mod, soft clip, vinyl, auto filter)");
     return 0;
 }

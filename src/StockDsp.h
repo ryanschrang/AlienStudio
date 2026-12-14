@@ -1424,4 +1424,82 @@ private:
     bool snapNext{true};
 };
 
+// Auto Filter: MultimodeFilter response with a free-running LFO on log-frequency
+// (Ableton Auto Filter lite). Depth is bipolar octaves around the centre cutoff.
+// Zero mix / zero depth leave the filter path exact; mode/slope switches clear state.
+class AutoFilter {
+public:
+    enum class Shape { sine, triangle };
+    struct Settings {
+        FilterMode mode{FilterMode::lowPass};
+        bool steep{false};
+        double frequency{1000}, resonance{MultimodeFilter::butterworthQ};
+        double rateHz{1}, depthOctaves{1};
+        Shape shape{Shape::sine};
+        double mix{1}, outputDb{};
+    };
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&frequency, &resonance, &lfoRate, &depth, &mix, &output}) control->configure(rate, 20);
+        reset();
+    }
+    void reset() noexcept {
+        for (auto& c : state) for (auto& s : c) s = {};
+        phase = 0; mode = FilterMode::lowPass; steep = false; snapNext = true; redesign(1000, MultimodeFilter::butterworthQ);
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+        s.frequency = bounded(s.frequency, 20, 20000, 1000);
+        s.resonance = bounded(s.resonance, 0.1, 20, MultimodeFilter::butterworthQ);
+        s.rateHz = bounded(s.rateHz, .05, 20, 1);
+        s.depthOctaves = bounded(s.depthOctaves, 0, 4, 1);
+        s.mix = bounded(s.mix, 0, 1, 1);
+        s.outputDb = bounded(s.outputDb, -12, 12, 0);
+        if (snapNext) {
+            frequency.reset(std::log(s.frequency)); resonance.reset(s.resonance);
+            lfoRate.reset(s.rateHz); depth.reset(s.depthOctaves); mix.reset(s.mix); output.reset(s.outputDb);
+            mode = s.mode; steep = s.steep; snapNext = false;
+            redesign(s.frequency, s.resonance);
+        }
+        if (s.mode != mode || s.steep != steep) {
+            mode = s.mode; steep = s.steep;
+            for (auto& c : state) for (auto& st : c) st = {};
+        }
+        frequency.setTarget(std::log(s.frequency)); resonance.setTarget(s.resonance);
+        lfoRate.setTarget(s.rateHz); depth.setTarget(s.depthOctaves); mix.setTarget(s.mix); output.setTarget(s.outputDb);
+        for (int i = 0; i < samples; ++i) {
+            const double centre = std::exp(frequency.advance(1));
+            const double q = resonance.advance(1);
+            const double speed = lfoRate.advance(1), octaves = depth.advance(1);
+            const double amount = mix.advance(1), gain = dbToGain(output.advance(1));
+            const double wave = s.shape == Shape::triangle ? triangle(phase) : std::sin(phase);
+            const double hz = std::clamp(centre * std::pow(2.0, octaves * wave), 20.0, rate * .45);
+            redesign(hz, q);
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            double wetL = state[0][0].process(coeffs[0], dryL), wetR = state[1][0].process(coeffs[0], dryR);
+            if (steep) { wetL = state[0][1].process(coeffs[1], wetL); wetR = state[1][1].process(coeffs[1], wetR); }
+            left[i] = static_cast<float>((dryL * (1.0 - amount) + wetL * amount) * gain);
+            right[i] = static_cast<float>((dryR * (1.0 - amount) + wetR * amount) * gain);
+            phase += 2 * pi * speed / rate; if (phase >= 2 * pi) phase -= 2 * pi;
+        }
+    }
+private:
+    static double triangle(double p) noexcept {
+        const double x = p / pi; // 0..2
+        return x < 1.0 ? 2.0 * x - 1.0 : 3.0 - 2.0 * x;
+    }
+    void redesign(double hz, double q) noexcept {
+        const auto stages = MultimodeFilter::stageQ(steep, q);
+        coeffs[0] = designFilter(mode, hz, stages[0], rate);
+        coeffs[1] = designFilter(mode, hz, stages[1], rate);
+    }
+    double rate{44100}, phase{};
+    Smoother frequency, resonance, lfoRate, depth, mix, output;
+    FilterMode mode{FilterMode::lowPass};
+    bool steep{false}, snapNext{true};
+    std::array<BiquadCoefficients, 2> coeffs{};
+    std::array<std::array<BiquadState, 2>, 2> state{};
+};
+
 } // namespace alien::dsp

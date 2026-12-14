@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 25> catalog{{
+inline constexpr std::array<Info, 26> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -52,6 +52,7 @@ inline constexpr std::array<Info, 25> catalog{{
     {"ringmod", "Alien Ring Modulator", "Sine-carrier ring modulation with frequency, fine tune, stereo width and mix"},
     {"softclip", "Alien Soft Clipper", "Mastering soft clip with drive, ceiling, mix and output trim (no oversampling)"},
     {"vinyl", "Alien Vinyl", "Wow, flutter and crackle noise for vinyl-style character"},
+    {"autofilter", "Alien Auto Filter", "Resonant multimode filter with free-running LFO on cutoff, depth, shape, mix and output"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -140,6 +141,11 @@ inline constexpr const char *drive = "drive", *ceiling = "ceiling", *mix = "mix"
 }
 namespace vinyl {
 inline constexpr const char *wow = "wow", *flutter = "flutter", *noise = "noise", *mix = "mix";
+}
+namespace autofilter {
+inline constexpr const char *mode = "mode", *slope = "slope", *cutoff = "cutoff", *resonance = "resonance",
+    *rate = "rate", *depth = "depth", *shape = "shape", *mix = "mix", *output = "output";
+inline const juce::StringArray& shapeNames() { static const juce::StringArray n{"Sine", "Triangle"}; return n; }
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -1231,6 +1237,56 @@ private:
     dsp::Vinyl engine;
 };
 
+class AutoFilterEffect final : public Effect {
+public:
+    AutoFilterEffect() : Effect(catalog[25], layout()) {
+        mode = source(autofilter::mode); slope = source(autofilter::slope); shape = source(autofilter::shape);
+        cutoff = source(autofilter::cutoff); resonance = source(autofilter::resonance);
+        speed = source(autofilter::rate); depth = source(autofilter::depth);
+        mix = source(autofilter::mix); output = source(autofilter::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        float* left = buffer.getWritePointer(0);
+        float* right = buffer.getWritePointer(1);
+        sanitise(left, right, buffer.getNumSamples());
+        engine.process(left, right, buffer.getNumSamples(), settings());
+    }
+    double getTailLengthSeconds() const override {
+        const auto s = settings();
+        return dsp::filterTailSeconds(s.frequency, s.resonance, s.steep);
+    }
+    dsp::AutoFilter::Settings settings() const noexcept {
+        dsp::AutoFilter::Settings s;
+        s.mode = static_cast<dsp::FilterMode>(std::clamp(static_cast<int>(value(mode) + 0.5), 0, 3));
+        s.steep = value(slope) > 0.5;
+        s.frequency = value(cutoff); s.resonance = value(resonance);
+        s.rateHz = value(speed); s.depthOctaves = value(depth);
+        s.shape = static_cast<int>(value(shape) + 0.5) == 0 ? dsp::AutoFilter::Shape::sine : dsp::AutoFilter::Shape::triangle;
+        s.mix = value(mix); s.outputDb = value(output);
+        return s;
+    }
+private:
+    static Layout layout() {
+        Layout l;
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{autofilter::mode, 1}, "Mode", filter::modeNames(), 0));
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{autofilter::slope, 1}, "Slope", filter::slopeNames(), 0));
+        l.add(floatParameter(autofilter::cutoff, "Cutoff", {20, 20000, 1000}, 1000, frequencyFormat()));
+        l.add(floatParameter(autofilter::resonance, "Resonance (Q)", {0.5f, 10, 1.5f}, 0.7071f, plainFormat()));
+        l.add(floatParameter(autofilter::rate, "Rate", {.05f, 20, 1}, 1, plainFormat(" Hz")));
+        l.add(floatParameter(autofilter::depth, "Depth", {0, 4, 1}, 1, plainFormat(" oct", 1)));
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{autofilter::shape, 1}, "Shape", autofilter::shapeNames(), 0));
+        l.add(floatParameter(autofilter::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(autofilter::output, "Output", {-12, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    Source mode, slope, shape, cutoff, resonance, speed, depth, mix, output;
+    dsp::AutoFilter engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1266,6 +1322,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[22].id) return std::make_unique<RingModEffect>();
     if (id == catalog[23].id) return std::make_unique<SoftClipEffect>();
     if (id == catalog[24].id) return std::make_unique<VinylEffect>();
+    if (id == catalog[25].id) return std::make_unique<AutoFilterEffect>();
     return {};
 }
 
