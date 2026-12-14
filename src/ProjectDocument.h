@@ -168,6 +168,7 @@ struct ProjectDocument {
     bool legacyRackSceneLaunch{};
     int launchQuantizationSteps{16};
     float masterGain{1.0f}; // whole-mix level, 0..maxMasterGain
+    float crossfadePosition{}; // Session mixer crossfader (-1 A .. +1 B); format 101
     RecordSettings recording; // metronome, count-in and recording options
     int livePreset{};
     DrumSettings liveDrum;       // how the live synth plays a drum preset (format 60)
@@ -598,6 +599,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
     auto sameSettings = [](const TrackSettings& x, const TrackSettings& y) {
         return x.preset == y.preset && x.gain == y.gain && x.pan == y.pan
             && x.stereoWidth == y.stereoWidth && x.invertPolarity == y.invertPolarity && x.splitPan == y.splitPan
+            && x.crossfade == y.crossfade
             && x.mute == y.mute && x.solo == y.solo && x.instrument == y.instrument
             && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor
             && x.midiInputSource == y.midiInputSource && x.midiInputChannel == y.midiInputChannel
@@ -605,7 +607,8 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             && x.auxInput == y.auxInput && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.vca == y.vca;
     };
     if (!a.trackRegistry.sameOwners(b.trackRegistry)) return false;
-    if (a.masterPlugins != b.masterPlugins || a.masterGain != b.masterGain || !(a.recording == b.recording) || a.returns != b.returns
+    if (a.masterPlugins != b.masterPlugins || a.masterGain != b.masterGain || a.crossfadePosition != b.crossfadePosition
+        || !(a.recording == b.recording) || a.returns != b.returns
         || a.buses != b.buses || a.vcas != b.vcas) return false;
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
@@ -668,6 +671,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.legacyRackSceneLaunch = doc.legacyRackSceneLaunch;
     data.launchQuantizationSteps = doc.launchQuantizationSteps;
     data.masterGain = doc.masterGain;
+    data.crossfadePosition = doc.crossfadePosition;
     data.recording = doc.recording;
     data.selectedTrack = doc.selectedTrack;
     data.selectedScene = doc.selectedScene;
@@ -746,6 +750,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.legacyRackSceneLaunch = data.legacyRackSceneLaunch;
     doc.launchQuantizationSteps = data.launchQuantizationSteps;
     doc.masterGain = data.masterGain;
+    doc.crossfadePosition = data.crossfadePosition;
     doc.recording = data.recording;
     doc.selectedTrack = data.selectedTrack;
     doc.selectedScene = data.selectedScene;
