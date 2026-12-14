@@ -9,8 +9,8 @@ Open **Devices > MIDI > Pad Bank**. Choose **Session clips**, **Drum samples**, 
 
 ## Akai MPK mini IV
 
-1. Choose **Connect MPK** in the Pad Bank. It opens the performance MIDI port. On Windows this may simply be named **MPK mini IV**. Akai lists the performance and DAW control ports separately. [Akai MPK mini IV port guide](https://support.akaipro.com/en/support/solutions/articles/69000872348-mpk-mini-iv-frequently-asked-questions)
-2. Set the hardware pads to send **notes**. The automatic mapping recognizes channel 10, notes 36–51, on the MPK performance port. Choose **16 pads** to use both groups of eight.
+1. Choose **Connect Mini IV** in the Pad Bank. It opens the performance MIDI port. On Windows this is usually named **MPK mini IV**. Akai lists the performance and DAW control ports separately. [Akai MPK mini IV port guide](https://support.akaipro.com/en/support/solutions/articles/69000872348-mpk-mini-iv-frequently-asked-questions)
+2. Set the hardware pads to send **notes**. The automatic mapping recognizes channel 10, notes 36–51, on the MPK mini IV performance port. Choose **16 pads** to use both groups of eight.
 3. If your hardware program sends different notes or uses another channel, click the desired on-screen pad, choose **MIDI Learn**, then tap the hardware pad. Learn takes priority over the automatic layout.
 
 For clip launch, choose **Session clips**, select a populated slot in Session, and click **Use selected clip**. Tap the first mapped hardware pad. Use the on-screen pad to check the clip and track independently of the hardware mapping.

@@ -49,7 +49,7 @@ public:
         layout.addItem("Akai APC Mini MK2 (Session)", 1);
         layout.addItem("Akai MPD218 (channel 10, notes 36-43)", 2);
         layout.addItem("Novation Launchpad (Programmer)", 3);
-        layout.addItem("Akai MPK mini (Ch 10, 36-51)", 4);
+        layout.addItem("Akai MPK mini IV (Ch 10, 36-51)", 4);
         layout.setTooltip("Replaces MIDI assignments. Use MIDI Learn for other channels or pad layouts.");
         layout.onChange = [this] {
             const int id = layout.getSelectedId();
@@ -61,7 +61,7 @@ public:
             layout.setSelectedId(0, juce::dontSendNotification);
             status.setText("Controller layout loaded.", juce::dontSendNotification);
         };
-        connect.setTooltip("Enable the MPK mini performance MIDI port.");
+        connect.setTooltip("Enable the MPK mini IV performance MIDI port.");
         connect.onClick = [this] {
             if (onConnectMpk) status.setText(onConnectMpk(), juce::dontSendNotification);
         };
@@ -126,7 +126,7 @@ public:
             auto& pad = pads[i];
             pad.setVisible(i < static_cast<std::size_t>(input.count()));
             const int key = input.binding(static_cast<int>(i));
-            const auto binding = key == MidiPadBank::unassigned ? juce::String("Auto MPK / MIDI Learn")
+            const auto binding = key == MidiPadBank::unassigned ? juce::String("Auto Mini IV / MIDI Learn")
                 : key == MidiPadBank::unmapped ? juce::String("Unmapped") : "Ch " + juce::String(key / 128 + 1) + " / " + juce::String(key % 128);
             const auto paint = ui::trackColour(padColours[i]);
             const auto face = flash ? paint.brighter(0.18f) : paint.darker(i == static_cast<std::size_t>(selected) ? 0.10f : 0.45f);
@@ -207,7 +207,7 @@ private:
     std::array<std::uint32_t, MidiPadBank::size> flashUntil{};
     int selected{}, firstScene{}, displayedScenes{-1}, displayedCount{-1}, displayedScene{-1};
     juce::ComboBox mode, colour, layout, banks, padCount;
-    juce::TextButton selectedScene{"Use selected clip"}, connect{"Connect MPK"};
+    juce::TextButton selectedScene{"Use selected clip"}, connect{"Connect Mini IV"};
     juce::Label track, status;
     juce::TextButton browse{"Browse..."}, play{"Play"}, learn{"MIDI Learn"}, clear{"Unmap"};
 };

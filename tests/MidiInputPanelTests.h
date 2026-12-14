@@ -62,7 +62,7 @@ static void checkMidiInputPanel() {
     backend.devices.push_back({"daw", "MIDIIN2 (MPK mini IV)"});
     backend.devices.push_back({"performance", "MPK mini IV"});
     require(panel.connectMpkPads().contains("connected") && backend.lastOpened == "performance",
-            "Connect MPK chooses the Windows performance endpoint");
+            "Connect Mini IV chooses the Windows performance endpoint");
     for (auto* c : panel.getChildren()) if (c->isVisible())
         require(panel.getLocalBounds().contains(c->getBounds()), "MIDI controls fit the smallest app width");
     host.removeFromDesktop();
