@@ -870,9 +870,7 @@ static void padVst3ProjectTests() {
     using namespace alien;
     SessionProjectData source;
     source.resize(2, 1);
-    juce::PluginDescription description;
-    description.name = "Pad VST3"; description.pluginFormatName = "VST3";
-    const PluginState plugin{description.createXml()->toString(), {}, true};
+    const PluginState plugin{R"(<PLUGIN name="Pad VST3" format="VST3" isInstrument="0"/>)", {}, true};
     source.plugins[1].padInserts.push_back({127, 2, plugin});
     source.drumPads[1][127].inserts[0] = {DrumPadEffect::saturation, 75};
     const auto json = serializeSessionProject(source);
