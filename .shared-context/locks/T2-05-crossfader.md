@@ -4,6 +4,6 @@ paths: src/TrackMixer.h, src/TrackMixerPanel.h, src/SessionProject.h, src/Sessio
 intent: Persist Session crossfader A/B assignments and position; MIDI Learn target
 expires: 2026-12-15T12:00:00-05:00
 updated: 2026-12-14T01:00:00-05:00
-pr:
+pr: https://github.com/ryanschrang/AlienStudio/pull/791
 cloud-agent: bc-d2b1192c-b1e7-5d8b-9fa5-961f12ee3dc9
-notes: advisory only; stale locks expected
+notes: advisory only; stale locks expected; hard claim is draft PR #791
