@@ -185,12 +185,12 @@ public:
             resumeFolderScan = {};
             if (libraryView) {
                 // Keep a single pinned place selected across Discover; showLibraryResults()
-                // always resets placeScope to All places.
-                if (placeScope >= 0 && placeScope < catalog.placeCount())
-                    showPlaceResults(placeScope);
-                else
-                    showLibraryResults();
-                if (indexAgain) indexPlaceAsync(-1, true);
+                // always resets placeScope to All places. Resume the interrupted index without
+                // showAllWhenDone when a place is selected, so add-place can still force All.
+                const bool keepPlace = placeScope >= 0 && placeScope < catalog.placeCount();
+                if (keepPlace) showPlaceResults(placeScope);
+                else showLibraryResults();
+                if (indexAgain) indexPlaceAsync(-1, !keepPlace);
             } else if (folderToRescan.isDirectory() && files.empty()) {
                 // scan() clears pendingShowAllIndex; restore so the watch timer can finish
                 // the interrupted show-all index after the folder scan (starting index now
@@ -636,15 +636,9 @@ private:
                 if (changed) safe->saveCatalog();
                 if (showAllWhenDone) safe->pendingShowAllIndex = false;
                 if (safe->discoverActive) return;
-                if (showAllWhenDone) {
-                    // Do not wipe a pinned place the user already restored (e.g. after Discover).
-                    if (safe->libraryView && safe->placeScope >= 0 && safe->placeScope < safe->catalog.placeCount())
-                        safe->showPlaceResults(safe->placeScope);
-                    else
-                        safe->showLibraryResults();
-                    if (safe->watchLibrary) safe->startTimer(3000);
-                    return;
-                }
+                // showAllWhenDone means switch to All places (add-place / first index). A Discover
+                // return that kept a pinned place resumes with showAllWhenDone=false instead.
+                if (showAllWhenDone) { safe->showLibraryResults(); if (safe->watchLibrary) safe->startTimer(3000); return; }
                 if (changed && safe->libraryView) { safe->replaceVisibleLibraryFiles(); safe->setStatus(safe->libraryStatus()); }
             });
         });
