@@ -15,7 +15,7 @@
 
 namespace alien {
 // What the Scan menu can ask for.
-enum class ScanCommand { standardFolders, folder, singleFile, retryFailed, rescanAll, openScanLog, openProblemLog, recheckBlocked, togglePreflight,
+enum class ScanCommand { standardFolders, folder, singleFile, retryFailed, rescanAll, openScanLog, openProblemLog, recheckBlocked, togglePreflight, toggleSandbox,
                          toggleStartupScan };
 
 class PluginPanel final : public juce::Component {
@@ -531,11 +531,14 @@ public:
     bool isScanning() const{return scanning;}
     void setPreflightEnabled(bool on){preflightEnabled=on;}
     bool preflightIsEnabled() const{return preflightEnabled;}
+    void setSandboxEnabled(bool on){sandboxEnabled=on;}
+    bool sandboxIsEnabled() const{return sandboxEnabled;}
     void setStartupScanEnabled(bool on){startupScan=on;}
     bool startupScanIsEnabled() const{return startupScan;}
     // Runs a Scan menu command (the menu items call this; tests do too).
     void perform(ScanCommand command){
         if(command==ScanCommand::togglePreflight)preflightEnabled=!preflightEnabled;
+        if(command==ScanCommand::toggleSandbox)sandboxEnabled=!sandboxEnabled;
         if(command==ScanCommand::toggleStartupScan)startupScan=!startupScan;
         if(onScanCommand)onScanCommand(command);
     }
@@ -556,8 +559,8 @@ public:
     }
     // A choice from the Scan menu, by item id (the menu calls this; tests do too).
     void chooseScanItem(int id){
-        static constexpr ScanCommand commands[]={ScanCommand::standardFolders,ScanCommand::folder,ScanCommand::singleFile,ScanCommand::retryFailed,ScanCommand::rescanAll,ScanCommand::recheckBlocked,ScanCommand::togglePreflight,ScanCommand::openScanLog,ScanCommand::openProblemLog,ScanCommand::toggleStartupScan};
-        if(id>=1&&id<=10){perform(commands[id-1]);return;}
+        static constexpr ScanCommand commands[]={ScanCommand::standardFolders,ScanCommand::folder,ScanCommand::singleFile,ScanCommand::retryFailed,ScanCommand::rescanAll,ScanCommand::recheckBlocked,ScanCommand::togglePreflight,ScanCommand::openScanLog,ScanCommand::openProblemLog,ScanCommand::toggleStartupScan,ScanCommand::toggleSandbox};
+        if(id>=1&&id<=11){perform(commands[id-1]);return;}
         if(id==allowAllBlocked){if(onAllowBlocked)onAllowBlocked(-1);return;}
         if(id>=blockedBase&&onAllowBlocked)onAllowBlocked(id-blockedBase);
     }
@@ -573,6 +576,7 @@ public:
         menu.addSubMenu("Blocked plugins (crashed while playing)",blockedMenu());
         menu.addSeparator();
         menu.addItem(7,"Check plugins before loading them (recommended)",true,preflightEnabled);
+        menu.addItem(11,"Run effect plugins in a separate process (experimental)",true,sandboxEnabled);
         menu.addItem(10,"Look for new plugins when Alien Studio starts",true,startupScan);
         menu.addItem(8,"Show the last scan log",true);
         menu.addItem(9,"Show the plugin problem log",true);
@@ -855,6 +859,6 @@ private:
     std::array<juce::String,maxReturns> keyReturnNames{};
     std::vector<std::pair<KeySource,int>> keyOf;   // each effect's key, as last shown
     juce::Label status;
-    bool scanning{},preflightEnabled{true},startupScan{true};
+    bool scanning{},preflightEnabled{true},sandboxEnabled{false},startupScan{true};
 };
 }

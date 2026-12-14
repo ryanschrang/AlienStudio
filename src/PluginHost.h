@@ -5,6 +5,7 @@
 #include "PluginPresets.h"
 #include "PluginState.h"
 #include "ParameterAutomation.h"
+#include "SandboxPlugin.h"
 #include "StockEffectEditors.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <functional>
@@ -213,6 +214,10 @@ public:
         std::function<juce::String(std::uint64_t instance)> status;
     };
     LearnHooks learnHooks;
+    // B7 / roadmap 8.2 part 2: when true and sandboxWorker exists, third-party VST3 *effects* load in
+    // AlienPluginWorker (out-of-process). Instruments and stock devices stay in-process. Off by default.
+    bool sandboxEnabled{false};
+    juce::File sandboxWorker;   // AlienPluginWorker beside the app; empty = defaultSandboxWorkerExecutable()
     // A plug-in's editor under a slim bar: MIDI Learn, Clear, and what is mapped. The editor keeps its own size and
     // gesture handling; the bar only shows the owner's state.
     struct EditorFrame final : juce::Component, private juce::Timer, private juce::ComponentListener {
@@ -701,14 +706,27 @@ public:
     // Message thread, from the UI timer: reports any plugin the audio thread has switched off.
     void poll() {
         // Hardware devices: take up a finished latency ping or a changed offset before the lines are sized.
-        const auto collect = [](PluginRuntime::Slot& slot) {
+        // Sandboxed slots: run the worker watchdog (no auto-restart until crash-restore exists).
+        const auto collect = [this](PluginRuntime::Slot& slot, int rack, int index) {
             if (!slot.processor || slot.faulted.get()) return;
             if (auto* device = dynamic_cast<stock::ExternalLink*>(slot.processor.get())) device->collectPing();
+            if (auto* sandboxed = dynamic_cast<SandboxedPlugin*>(slot.processor.get())) {
+                if (sandboxed->service() && !slot.faulted.get()) {
+                    fault::Fault fault;
+                    fault.kind = fault::Kind::cppException;
+                    runtime.markFaulted(slot, rack, index, PluginPhase::process, fault);
+                    log.write("fault", slot.name + " (" + where(rack, index) + "): sandboxed plugin worker died or stalled");
+                }
+            }
         };
-        for (auto& rack : runtime.racks) {
-            collect(rack.instrument);
-            for (auto& slot : rack.effects) collect(slot);
-            for (auto& layer : rack.layerEffects) for (auto& slot : layer) collect(slot);
+        for (int r = 0; r < PluginRuntime::rackCount; ++r) {
+            auto& rack = runtime.racks[static_cast<std::size_t>(r)];
+            collect(rack.instrument, r, -1);
+            for (std::size_t i = 0; i < rack.effects.size(); ++i) collect(rack.effects[i], r, static_cast<int>(i));
+            for (int l = 0; l < maxInstrumentLayers; ++l)
+                for (int e = 0; e < maxLayerEffects; ++e)
+                    collect(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],
+                            r, PluginRuntime::layerEffectSlot(l, e));
         }
         // A plugin may report more latency while playing than when it was loaded: grow the alignment
         // stages that are now too short (allocated here, adopted by the callback; T1-04 D).
@@ -1011,7 +1029,22 @@ private:
             }
         }
         const bool keepAux = instrument && index == -1 && rack >= 0 && rack < maxSessionTracks;
-        slot.processor=instantiatePlugin(state,instrument,rate,error,factory,&fault,keepAux); slot.bypass=state.bypass;
+        const auto worker = sandboxWorker.existsAsFile() ? sandboxWorker : defaultSandboxWorkerExecutable();
+        bool usedSandbox = false;
+        if (sandboxEnabled && !instrument) {
+            juce::PluginDescription description;
+            if (auto xml = juce::parseXML(state.descriptionXml); xml && description.loadFromXml(*xml)
+                && description.pluginFormatName == "VST3" && !stock::isStock(description)) {
+                usedSandbox = true;
+                if (!worker.existsAsFile())
+                    error = "Out-of-process plugins are enabled, but AlienPluginWorker was not found beside the app";
+                else
+                    slot.processor = instantiateSandboxedPlugin(state, instrument, rate, worker, error);
+            }
+        }
+        if (!usedSandbox)
+            slot.processor=instantiatePlugin(state,instrument,rate,error,factory,&fault,keepAux);
+        slot.bypass=state.bypass;
         if (!slot.processor) {
             errors+=error+"\n";
             loadProblems[{rack,index}]=fault.occurred()?"crashed while loading":"could not be loaded";
