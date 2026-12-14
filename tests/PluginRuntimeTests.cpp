@@ -350,7 +350,62 @@ static void hostedPadChecks() {
         "removing the last VST3 slot releases that pad's hosted chain");
 }
 
-int main(){
+// Optional native smoke test using an installed VST3 effect bundle.
+static void nativePadPluginSmoke(const juce::String& path) {
+    using namespace alien;
+    juce::ScopedJuceInitialiser_GUI juce;
+    juce::AudioPluginFormatManager formats;
+    addHostingFormats(formats);
+    juce::OwnedArray<juce::PluginDescription> types;
+    for (auto* format : formats.getFormats())
+        if (format->getName() == "VST3") format->findAllTypesForFile(types, path);
+    const auto effect = std::find_if(types.begin(), types.end(), [](const auto* type) { return !type->isInstrument; });
+    require(effect != types.end(), "the supplied bundle contains a VST3 audio effect");
+
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    PluginHost host(*engine->plugins);
+    std::vector<PluginRackState> tracks(2);
+    tracks[0].padInserts.push_back({127, 1, {(*effect)->createXml()->toString(), {}}});
+    const int address = PluginRuntime::padAddress(0, 127);
+    const auto error = host.restore(tracks, {}, 48000);
+    if (error.isNotEmpty()) std::cerr << error << '\n';
+    const auto* processor = host.processorAt(address, 1);
+    require(error.isEmpty() && processor != nullptr, "a native VST3 loads in the selected pad slot");
+
+    SessionAudioClip sample;
+    sample.sampleRate = 48000; sample.channels = 1; sample.frames = 512;
+    sample.left.assign(sample.frames, 0.5f);
+    sample.buildWaveform();
+    engine->tracks[0].instrument.store(1);
+    engine->drumKits[0].samples[127].store(&sample);
+    std::array<float, 512> left{}, right{};
+    float* outputs[]{left.data(), right.data()};
+    const auto run = [&] {
+        engine->drumAuditions[0].push(drumNoteForPad(127), 1);
+        engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 512, {});
+        return engine->tracks[0].peak.load();
+    };
+    const auto before = run();
+    require(before > 0.0f && !engine->plugins->padChain(address)->slots[1].faulted.get(),
+        "native VST3 pad slot processes audio");
+    for (auto* parameter : processor->getParameters()) {
+        if (!parameter->getName(32).containsIgnoreCase("gain")) continue;
+        parameter->setValueNotifyingHost(parameter->getValue() > 0.25f ? 0.0f : 1.0f);
+        const auto after = run();
+        require(std::abs(after - before) > 0.001f, "a native VST3 parameter changes the pad's rendered audio");
+        break;
+    }
+    PluginRackState master;
+    host.snapshot(tracks, master);
+    require(tracks[0].padInserts[0].plugin.stateBase64.isNotEmpty()
+        && host.restore(tracks, {}, 48000).isEmpty() && run() > 0.0f,
+        "native VST3 pad state can be saved and restored");
+    std::cout << "PASS: native VST3 pad slot (" << (*effect)->name << ")\n";
+}
+
+int main(int argc, char** argv){
+    if (argc == 2) { nativePadPluginSmoke(juce::String::fromUTF8(argv[1])); return 0; }
     hostedPadChecks();
     instrumentAuxChecks();
     slotMixChecks();
