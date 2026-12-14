@@ -87,6 +87,8 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
             juce::MidiBuffer empty;
             fault::Fault fault;
             const bool ok = fault::guarded([&] {
+                // JUCE expects releaseResources before a second prepare (device rate/block changes).
+                if (prepared) plugin->releaseResources();
                 plugin->setNonRealtime(false);
                 plugin->prepareToPlay(sampleRate, blockSize);
             }, fault);
@@ -161,12 +163,15 @@ int workerMain(const std::string& channelName) {
         if (work.getNumSamples() < frames || work.getNumChannels() < std::max({2, channels, pluginIns, pluginOuts}))
             work.setSize(std::max({2, channels, pluginIns, pluginOuts}), frames, false, false, true);
         work.clear();
-        // Host always sends stereo. Mirror PluginRuntime's mono fold: L+R on channel 0 for mono-in plugins.
+        // Host always sends stereo. Mirror PluginRuntime: mono-in hears L+R on both buffer channels
+        // (mono-in/stereo-out plugins still receive a stereo buffer with the same average on L and R).
         if (pluginIns == 1 && channels >= 2) {
-            auto* dest = work.getWritePointer(0);
+            auto* leftOut = work.getWritePointer(0);
+            auto* rightOut = work.getWritePointer(1);
             const float* left = block.samples;
             const float* right = block.samples + static_cast<std::size_t>(frames);
-            for (int i = 0; i < frames; ++i) dest[i] = 0.5f * (left[i] + right[i]);
+            for (int i = 0; i < frames; ++i)
+                leftOut[i] = rightOut[i] = 0.5f * (left[i] + right[i]);
         } else {
             for (int c = 0; c < std::min(channels, pluginIns > 0 ? pluginIns : channels); ++c)
                 work.copyFrom(c, 0, block.samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), frames);
