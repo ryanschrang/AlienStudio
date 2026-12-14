@@ -3324,6 +3324,8 @@ private:
             else if (action == 3) entries.erase(found);
             safe->controller.setPluginRacks(racks, safe->controller.document().masterPlugins);
             safe->restorePlugins();
+            const auto problem = safe->pluginHost.health(alien::PluginRuntime::padAddress(track, pad), slot);
+            if (problem.isNotEmpty()) safe->statusBar.setProjectStatus(problem, problem);
         };
         juce::PopupMenu menu;
         menu.addSectionHeader("Pad " + juce::String(pad + 1) + " VST3 inserts");
@@ -3343,7 +3345,8 @@ private:
                     effects.addItem(description.name, [=] { edit(slot, 1, description); });
             if (effects.getNumItems() == 0) effects.addItem(1, "Scan VST3 in the Plugins view first", false);
             actions.addSubMenu(loaded ? "Replace with" : "Choose an effect", effects);
-            const auto name = loaded ? alien::pluginDisplayName(found->plugin) : juce::String("No VST3 effect");
+            auto name = loaded ? alien::pluginDisplayName(found->plugin) : juce::String("No VST3 effect");
+            if (loaded && found->plugin.bypass) name += " (bypassed)";
             menu.addSubMenu("Slot " + juce::String(slot + 1) + " / " + name, actions);
         }
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&drumPanel));

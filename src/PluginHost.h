@@ -674,8 +674,15 @@ public:
         if (!created) { brokenEditors.insert(processor); return report("error",label+" failed while opening its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable."); }
         if (editor==nullptr) return report("error",label+" did not provide an editor.");
         const bool shown=fault::guarded([&]{
-            auto* frame=new EditorFrame(editor,learnHooks,[this,processor]()->std::uint64_t{ const auto f=findSlot(processor); return f&&f->slot?f->slot->instanceId:0; });
-            window->setContentOwned(frame,true); window->setResizable(editor->isResizable(),false);
+            if (PluginRuntime::isPad(track)) window->setContentOwned(editor, true);
+            else {
+                auto* frame = new EditorFrame(editor, learnHooks, [this, processor]() -> std::uint64_t {
+                    const auto found = findSlot(processor);
+                    return found && found->slot ? found->slot->instanceId : 0;
+                });
+                window->setContentOwned(frame, true);
+            }
+            window->setResizable(editor->isResizable(), false);
             window->centreWithSize(window->getWidth(),window->getHeight()); window->setVisible(true);
         },fault);
         if (!shown) {
