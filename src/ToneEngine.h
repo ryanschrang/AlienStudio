@@ -174,6 +174,7 @@ public:
     // reads where the song is from timelinePosition. Both count ticks (960 to a
     // quarter note); -1 means "no request" and "not playing".
     std::atomic<std::int64_t> timelineSeek{-1}, timelinePosition{-1};
+    std::atomic<std::int64_t> timecodePosition{-1};   // MTC can locate the playhead while stopped
     // Export only: a tick before the end of the song where playback stops (-1: the song's end).
     std::atomic<std::int64_t> timelineEnd{-1};
     // P0 WS-5: the track automation lanes being written now, one mask per track (bit `parameter`: volume 0, pan 1,
@@ -619,13 +620,17 @@ private:
     double rateForTempo(double tempo) const noexcept {
         return sampleRate > 0.0 ? tempo * static_cast<double>(alien::timeline::ticksPerBeat) / (sampleRate * 60.0) : 0.0;
     }
+    bool followsSongTempoMap() const noexcept {
+        const auto source = syncSource.load(std::memory_order_relaxed);
+        return source == alien::SyncSource::internal || source == alien::SyncSource::mtc;
+    }
     double songRate(double tick) const noexcept {
-        return rateForTempo(syncSource.load(std::memory_order_relaxed) == alien::SyncSource::internal
+        return rateForTempo(followsSongTempoMap()
             ? songTempo().tempoAt(tick) : static_cast<double>(bpm.load()));
     }
     // The tempo the click and count-in run at: the song's where the playhead is in the Song view, else the project's.
     double clockTempo(int mode) const noexcept {
-        return mode == 2 && syncSource.load(std::memory_order_relaxed) == alien::SyncSource::internal
+        return mode == 2 && followsSongTempoMap()
             ? songTempo().tempoAt(timelineTick) : static_cast<double>(bpm.load());
     }
     void setTimelineTick(double tick) noexcept;
@@ -648,7 +653,7 @@ private:
     void resetRecordingForDeviceChange() noexcept;
     void beginRecording() noexcept;
     void handleRecording() noexcept;
-    void consumeExternalSync() noexcept;
+    void consumeExternalSync(double nowMs) noexcept;
     void followLinkSession() noexcept;
     // Loop recording (T2-05): once the clip is looping, note the first pass that starts at its loop's start (the one
     // now, if the clip has only just begun), and end the take when `passes` passes have played.
