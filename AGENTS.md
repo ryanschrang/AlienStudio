@@ -20,6 +20,7 @@ Alien Studio is an original, free/open-source Windows 11 DAW written in C++20 wi
 - Keep all branding, artwork, and code original; check JUCE and other dependency licenses before releases.
 - Never commit credentials, tokens, or generated build artifacts.
 - Do not edit `docs/ROADMAP.md` or `docs/FEATURE_CHECKLIST.md` in a feature pull request. Add one new note file in `docs/changes/` instead (format in `docs/changes/README.md`); a separate docs-only pull request folds the notes in with `tools/fold_change_notes.py`. This keeps parallel pull requests from conflicting over the same table rows.
+- When a pull request finishes, advances or retracts an item shown on the status page (a `PARITY-nn` backlog item, a `T1-nn`/`T2-nn` workstream or a checklist ID), add or replace one file `docs/status-updates/<ID>.md` (format in `docs/status-updates/README.md`). Do not edit `docs/ROADMAP_STATUS.md`, `docs/roadmap-code-status.html` or `docs/roadmap_status_overrides.json` in a feature pull request; they are generated or shared. `done` means the code and its automated tests exist; a listening or hardware check still waiting on a person does not stop it. Validate with `python tools/roadmap_status.py --check`.
 
 ## Implementation order
 1. Polyphonic synth engine: oscillators, velocity, voice stealing, ADSR, filter, and preset scaffolding.
