@@ -1,0 +1,162 @@
+#include "Midi2Ump.h"
+#include "MidiInputEngine.h"
+#include <array>
+#include <cstdlib>
+#include <iostream>
+
+static void require(bool ok, const char* message) {
+    if (!ok) { std::cerr << message << '\n'; std::exit(1); }
+}
+
+static void wordCountTests() {
+    using namespace alien::midi2;
+    require(wordCount(0x0) == 1 && wordCount(0x2) == 1 && wordCount(0x4) == 2 && wordCount(0x5) == 4,
+        "UMP message-type word counts match the UMP Format table");
+    require(wordCount(0xb) == 3 && wordCount(0xf) == 4, "reserved multi-word types keep stated sizes");
+}
+
+static void midi1ParseRouteTests() {
+    using namespace alien::midi2;
+    Packet packet{};
+    const std::uint32_t noteOn = midi1Word(1, 0x92, 60, 100);
+    require(parse(&noteOn, 1, packet) && packet.kind == Kind::midi1ChannelVoice
+        && packet.group == 1 && packet.status == 0x92 && packet.index == 60 && packet.detail == 100,
+        "MIDI 1.0 channel-voice UMP parses status/data");
+    const auto m = toMidi1(packet);
+    require(m.valid && m.status == 0x92 && m.data1 == 60 && m.data2 == 100,
+        "MIDI 1.0 UMP round-trips to a MIDI 1.0 triple");
+}
+
+static void midi2NoteAndPressureTests() {
+    using namespace alien::midi2;
+    Packet packet{};
+    const std::array<std::uint32_t, 2> noteOn{
+        midi2Word0(0, 0x9, 2, 64, 0),
+        (std::uint32_t{0x8000} << 16) // velocity mid-scale → ~64
+    };
+    require(parse(noteOn.data(), noteOn.size(), packet) && packet.kind == Kind::midi2ChannelVoice
+        && packet.opcode == 0x9 && packet.channel == 2 && packet.index == 64 && packet.value16 == 0x8000,
+        "MIDI 2.0 note-on UMP parses opcode, channel, note, velocity");
+    auto m = toMidi1(packet);
+    require(m.valid && m.status == 0x92 && m.data1 == 64 && m.data2 == scale16To7(0x8000),
+        "MIDI 2.0 note-on downscales velocity to 7-bit");
+
+    const std::array<std::uint32_t, 2> poly{
+        midi2Word0(3, 0xa, 0, 60, 0),
+        0xffffffffu
+    };
+    require(parse(poly.data(), poly.size(), packet) && packet.opcode == 0xa,
+        "MIDI 2.0 poly pressure parses");
+    m = toMidi1(packet);
+    require(m.valid && m.status == 0xa0 && m.data1 == 60 && m.data2 == 127,
+        "MIDI 2.0 poly pressure downscales to 0xA0 aftertouch");
+}
+
+static void midi2ProgramBankOrderTests() {
+    using namespace alien::midi2;
+    // Bank-valid flag in detail bit0; word2: reserved | program | bankMSB | bankLSB
+    const std::array<std::uint32_t, 2> pc{
+        midi2Word0(0, 0xc, 4, 0, 0x01),
+        (std::uint32_t{0} << 24) | (std::uint32_t{17} << 16) | (std::uint32_t{2} << 8) | 3
+    };
+    Packet packet{};
+    require(parse(pc.data(), pc.size(), packet), "MIDI 2.0 program change parses");
+    std::array<std::array<int, 3>, 8> out{};
+    std::size_t n = 0;
+    routeMidi1(packet, [&](int status, int a, int b) noexcept {
+        if (n < out.size()) out[n++] = {status, a, b};
+    });
+    require(n == 3 && out[0][0] == 0xb4 && out[0][1] == 0 && out[0][2] == 2
+        && out[1][0] == 0xb4 && out[1][1] == 32 && out[1][2] == 3
+        && out[2][0] == 0xc4 && out[2][1] == 17 && out[2][2] == 0,
+        "bank-valid program change emits CC0, CC32, then program change in order");
+}
+
+static void midi2PitchBendAndCcTests() {
+    using namespace alien::midi2;
+    Packet packet{};
+    const std::array<std::uint32_t, 2> bend{
+        midi2Word0(0, 0xe, 1, 0, 0),
+        0x80000000u // centre
+    };
+    require(parse(bend.data(), bend.size(), packet), "MIDI 2.0 pitch bend parses");
+    auto m = toMidi1(packet);
+    require(m.valid && m.status == 0xe1 && m.data1 == 0 && m.data2 == 0x40,
+        "MIDI 2.0 centre pitch bend maps to MIDI 1.0 0x2000");
+
+    const std::array<std::uint32_t, 2> cc{
+        midi2Word0(0, 0xb, 0, 7, 0),
+        0xfffffffeu
+    };
+    require(parse(cc.data(), cc.size(), packet) && toMidi1(packet).valid
+        && toMidi1(packet).status == 0xb0 && toMidi1(packet).data1 == 7 && toMidi1(packet).data2 == 127,
+        "MIDI 2.0 CC7 downscales to MIDI 1.0");
+}
+
+static void streamRouteAndPipeTests() {
+    using namespace alien::midi2;
+    const std::array<std::uint32_t, 4> stream{
+        midi1Word(0, 0x90, 60, 100),
+        midi2Word0(0, 0x9, 0, 64, 0),
+        (std::uint32_t{0xffff} << 16),
+        systemWord(0, 0xf8)
+    };
+    std::size_t packets = 0;
+    std::array<std::array<int, 3>, 8> midi{};
+    std::size_t midiCount = 0;
+    const auto seen = route(stream.data(), stream.size(),
+        [&](const Packet&) noexcept { ++packets; },
+        [&](int status, int a, int b) noexcept {
+            if (midiCount < midi.size()) midi[midiCount++] = {status, a, b};
+        });
+    require(seen == 3 && packets == 3, "stream route consumes three complete packets");
+    require(midiCount == 3 && midi[0][0] == 0x90 && midi[1][0] == 0x90 && midi[1][1] == 64
+        && midi[1][2] == 127 && midi[2][0] == 0xf8,
+        "stream route emits MIDI 1.0 note-on then clock");
+
+    // Feed downscaled MIDI 2.0 note + poly pressure into the existing live pipe.
+    alien::MidiInputPipe pipe;
+    const auto token = pipe.beginSession();
+    require(pipe.push(token, midi[1][0], midi[1][1], midi[1][2]), "pipe accepts downscaled MIDI 2.0 note-on");
+    Packet poly{};
+    const std::array<std::uint32_t, 2> polyWords{midi2Word0(0, 0xa, 0, 64, 0), 0x80000000u};
+    require(parse(polyWords.data(), polyWords.size(), poly), "poly packet for pipe");
+    int voiceStatus = -1, voiceA = -1, voiceB = -1;
+    std::array<int, 3> note{-1, -1, -1};
+    routeMidi1(poly, [&](int status, int a, int b) noexcept {
+        require(pipe.push(token, status, a, b), "pipe accepts downscaled poly pressure");
+    });
+    pipe.processRoutedWithToken(
+        [&](int n, float, int ch, std::uint8_t) noexcept { note = {n, 1, ch}; },
+        [](int, int, int, std::uint8_t, alien::MidiInputPipe::Token) noexcept {},
+        [](int, int, bool) noexcept { return false; },
+        [&](int status, int a, int b, std::uint8_t) noexcept { voiceStatus = status; voiceA = a; voiceB = b; });
+    require(note[0] == 64 && voiceStatus == 0xa0 && voiceA == 64 && voiceB == scale32To7(0x80000000u),
+        "UMP→MIDI1 route reaches note gates and channel-voice (poly pressure) path");
+}
+
+static void refusalTests() {
+    using namespace alien::midi2;
+    Packet packet{};
+    require(!parse(nullptr, 1, packet), "null buffer refused");
+    const std::uint32_t midi2 = midi2Word0(0, 0x9, 0, 60, 0);
+    require(!parse(&midi2, 1, packet), "short MIDI 2.0 packet refused");
+    const std::array<std::uint32_t, 2> perNote{
+        midi2Word0(0, 0x0, 0, 60, 0), // registered per-note controller — not in this slice
+        0x12345678u
+    };
+    require(parse(perNote.data(), perNote.size(), packet) && !toMidi1(packet).valid,
+        "per-note controllers parse but do not downscale in this slice");
+}
+
+int main() {
+    wordCountTests();
+    midi1ParseRouteTests();
+    midi2NoteAndPressureTests();
+    midi2ProgramBankOrderTests();
+    midi2PitchBendAndCcTests();
+    streamRouteAndPipeTests();
+    refusalTests();
+    std::cout << "Midi2UmpTests passed\n";
+    return 0;
+}
