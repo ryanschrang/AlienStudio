@@ -516,6 +516,13 @@ if(BUILD_TESTING)
     target_link_libraries(SandboxTransportTests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME SandboxTransportTests COMMAND SandboxTransportTests)
 
+    # Discrete channel layouts and surround monitor prefs (C3 slice 1; Atmos deferred).
+    add_executable(ChannelLayoutTests tests/ChannelLayoutTests.cpp)
+    target_include_directories(ChannelLayoutTests PRIVATE src)
+    target_compile_definitions(ChannelLayoutTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(ChannelLayoutTests PRIVATE juce::juce_core juce::juce_audio_devices)
+    add_test(NAME ChannelLayoutTests COMMAND ChannelLayoutTests)
+
     # The host surviving plugins that crash, throw or emit NaN (test plugins that really do).
     # Plugin blocklist (T1-09): crashed plugins remembered and refused, allowed again, startup-scan switch.
     add_executable(PluginBlocklistTests tests/PluginBlocklistTests.cpp)

@@ -138,8 +138,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     // asking is then what this block adopts (T1-04 D5).
     const auto releaseAsked = audioReleaseRequest.load(std::memory_order_acquire);
     const auto editedAsked = editedAudioRequest.load(std::memory_order_acquire);
-    // Outputs past the first two carry only what hardware devices send in this block.
-    for (int c = 2; c < channels; ++c)
+    // Clear every device buffer for this slice. Master assigns front L/R (or mono);
+    // cue / direct outs / hardware devices add afterwards. Surround speakers past L/R
+    // stay silent until multichannel buses feed them (C3).
+    for (int c = 0; c < channels; ++c)
         if (outputs[c]) std::fill_n(outputs[c] + outputOffset, samples, 0.0f);
     // Slots reserved since the last block are adopted now (pointers only): their players get their stream
     // voices, and their note state may be read. A slot not yet adopted is never processed.
@@ -940,9 +942,31 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             masterStereo.push(left, right);
         }
         const float clickSample = clickBuffer[static_cast<std::size_t>(i)];
-        for (int c = 0; c < std::min(channels, 2); ++c) if (outputs[c]) {
-            const float sample = (c == 0 ? left : right) + (cueOnMain ? clickSample : 0.0f);
-            outputs[c][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
+        // C3 surround monitor: the mix is still stereo. Front L/R of the chosen discrete layout
+        // carry it; remaining layout speakers stay silent (cleared above). Atmos is deferred.
+        const auto monitorLayout = surroundMonitor.get();
+        const int layoutChannels = alien::channel_layout::channelCount(monitorLayout);
+        const bool layoutReady = alien::channel_layout::layoutOutputsActive(activeOutputs, monitorLayout)
+            && layoutChannels <= channels;
+        if (layoutReady && monitorLayout == alien::channel_layout::Id::mono) {
+            const int dest = alien::channel_layout::callbackChannel(activeOutputs, monitorLayout, 0);
+            if (dest >= 0 && dest < channels && outputs[dest]) {
+                const float sample = 0.5f * (left + right) + (cueOnMain ? clickSample : 0.0f);
+                outputs[dest][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
+            }
+        } else {
+            const int leftIndex = layoutReady
+                ? alien::channel_layout::callbackChannel(activeOutputs, monitorLayout, 0) : 0;
+            const int rightIndex = layoutReady
+                ? alien::channel_layout::callbackChannel(activeOutputs, monitorLayout, 1) : 1;
+            if (leftIndex >= 0 && leftIndex < channels && outputs[leftIndex]) {
+                const float sample = left + (cueOnMain ? clickSample : 0.0f);
+                outputs[leftIndex][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
+            }
+            if (rightIndex >= 0 && rightIndex < channels && outputs[rightIndex]) {
+                const float sample = right + (cueOnMain ? clickSample : 0.0f);
+                outputs[rightIndex][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
+            }
         }
         if (cueAvailable) {
             for (int c = 0; c < 2; ++c) {
