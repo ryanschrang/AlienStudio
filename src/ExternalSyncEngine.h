@@ -13,8 +13,10 @@ enum class SyncSource : std::uint8_t {
 };
 
 enum class SyncAction : std::uint8_t {
-    start, stop, continuePlayback, setTempo, setPosition, setBeatPhase
+    start, stop, continuePlayback, setTempo, setPosition, setBeatPhase, setTimecode
 };
+
+inline constexpr std::uint32_t timecodeRolling = 1u;
 
 struct SyncCommand {
     std::uint64_t generation{};
@@ -84,7 +86,7 @@ private:
     }
 
     static constexpr bool validAction(SyncAction action) noexcept {
-        return action >= SyncAction::start && action <= SyncAction::setBeatPhase;
+        return action >= SyncAction::start && action <= SyncAction::setTimecode;
     }
 
     std::array<SyncCommand, Capacity> commands_{};
