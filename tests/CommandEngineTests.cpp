@@ -1002,7 +1002,8 @@ static void userScriptSessionAllowlistChecks() {
         ]
     })";
     const auto review = script.preview(controller, session);
-    require(review.canApply && review.text.contains("Add \"") && review.text.contains("Intro"),
+    require(review.canApply && review.text.contains("Add \"") && review.text.contains("Add scene")
+            && review.text.contains("Rename scene") && review.text.contains("Create an empty MIDI clip"),
             "session setup scripts preview track and scene edits");
     require(script.apply(controller).changed
             && controller.document().trackCount() == tracksBefore + 1
