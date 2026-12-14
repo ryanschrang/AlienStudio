@@ -135,6 +135,37 @@ static void streamRouteAndPipeTests() {
         "UMP→MIDI1 route reaches note gates and channel-voice (poly pressure) path");
 }
 
+static void zeroVelocityNoteOnTests() {
+    using namespace alien::midi2;
+    Packet packet{};
+    const std::array<std::uint32_t, 2> quiet{
+        midi2Word0(0, 0x9, 3, 61, 0),
+        0u // MIDI 2.0 note-on velocity 0
+    };
+    require(parse(quiet.data(), quiet.size(), packet), "zero-velocity MIDI 2.0 note-on parses");
+    const auto m = toMidi1(packet);
+    require(m.valid && m.status == 0x93 && m.data1 == 61 && m.data2 == 1,
+        "MIDI 2.0 note-on velocity 0 downscales to MIDI 1.0 velocity 1 (not note-off)");
+}
+
+static void invalidPacketSkipsTests() {
+    using namespace alien::midi2;
+    // MIDI 1.0 channel-voice mt with invalid status 0x70, then a valid note-on.
+    const std::array<std::uint32_t, 2> stream{
+        midi1Word(0, 0x70, 0, 0),
+        midi1Word(0, 0x90, 60, 100)
+    };
+    Packet rejected{};
+    require(!parse(stream.data(), 1, rejected), "invalid MIDI 1.0 status is rejected by parse");
+    std::size_t packets = 0;
+    std::array<int, 3> midi{-1, -1, -1};
+    const auto seen = route(stream.data(), stream.size(),
+        [&](const Packet&) noexcept { ++packets; },
+        [&](int status, int a, int b) noexcept { midi = {status, a, b}; });
+    require(seen == 1 && packets == 1 && midi[0] == 0x90 && midi[1] == 60 && midi[2] == 100,
+        "route skips a complete invalid packet and still delivers the next valid one");
+}
+
 static void refusalTests() {
     using namespace alien::midi2;
     Packet packet{};
@@ -156,6 +187,8 @@ int main() {
     midi2ProgramBankOrderTests();
     midi2PitchBendAndCcTests();
     streamRouteAndPipeTests();
+    zeroVelocityNoteOnTests();
+    invalidPacketSkipsTests();
     refusalTests();
     std::cout << "Midi2UmpTests passed\n";
     return 0;

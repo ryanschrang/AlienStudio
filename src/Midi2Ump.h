@@ -159,8 +159,9 @@ inline Midi1Message toMidi1(const Packet& packet) noexcept {
     case 0x8: // note off
         m = {0x80 | ch, packet.index & 0x7f, scale16To7(packet.value16), true};
         return m;
-    case 0x9: { // note on (velocity 0 stays a MIDI 1.0 note-on with velocity 0)
-        const int vel = scale16To7(packet.value16);
+    case 0x9: { // MIDI 2.0 note-on with velocity 0 is still a note start; MIDI 1.0 0x90/vel0 is note-off.
+        int vel = scale16To7(packet.value16);
+        if (vel == 0) vel = 1;
         m = {0x90 | ch, packet.index & 0x7f, vel, true};
         return m;
     }
@@ -214,13 +215,20 @@ void routeMidi1(const Packet& packet, Emit&& emit) noexcept {
 
 // Walk a word stream; for each complete packet call `onPacket`, and also route
 // channel-voice / selected system messages through `onMidi1(status, d1, d2)`.
+// A complete-but-invalid packet (bad MIDI 1.0 status, etc.) is skipped by its
+// UMP word count so later packets in the same buffer still run.
 template<class OnPacket, class OnMidi1>
 std::size_t route(const std::uint32_t* words, std::size_t count, OnPacket&& onPacket, OnMidi1&& onMidi1) noexcept {
     if (words == nullptr || count == 0) return 0;
     std::size_t i = 0, packets = 0;
     while (i < count) {
         Packet packet{};
-        if (!parse(words + i, count - i, packet)) break;
+        if (!parse(words + i, count - i, packet)) {
+            const auto need = wordCount(messageTypeOf(words[i]));
+            if (count - i < need) break; // truncated packet — wait for more words
+            i += need;                   // skip a complete but rejected packet
+            continue;
+        }
         onPacket(packet);
         routeMidi1(packet, onMidi1);
         i += packet.wordCount;
