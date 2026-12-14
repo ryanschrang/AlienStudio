@@ -292,6 +292,11 @@ public:
     }
     juce::String restore(const std::vector<PluginRackState>& tracks, const PluginRackState& master, const ReturnRacks& returns,
                          const BusRacks& buses, double rate) {
+        // Attribute queued processing faults to the processors that are still
+        // installed, before any address can name a replacement.
+        juce::String previous;
+        drain(previous);
+        if (previous.isNotEmpty() && onProblem) onProblem(previous);
         closeEditors(); clearListeners();
         runtime.clearPadChains();
 

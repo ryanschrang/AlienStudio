@@ -345,9 +345,13 @@ static void hostedPadChecks() {
     require(engine->plugins->padChain(address)->slots[0].faulted.get(), "a bad pad plugin is faulted through the host");
     require(engine->plugins->padChain(address)->buffer.getSample(0, 0) == 0.125f,
         "a failed pad plug-in falls back to the dry input for the rest of its chain");
+    juce::String faultReport;
+    host.onProblem = [&](const auto& message) { faultReport = message; };
     tracks[0].padInserts.clear();
     require(host.restore(tracks, {}, 48000).isEmpty() && engine->plugins->padChain(address) == nullptr,
         "removing the last VST3 slot releases that pad's hosted chain");
+    require(faultReport.contains("Pad effect") && faultReport.contains("pad 128"),
+        "queued faults are attributed before the pad address is removed or reused");
 }
 
 int main(){
