@@ -9,6 +9,6 @@ files: src/StockDsp.h, src/StockEffects.h, src/StockEffectEditors.h, tests/Stock
 format-bump: none
 depends-on: none
 blocked-by: FX-03 open PR #782 (Utility/Auto Pan/Overdrive + PWM/Unison); do not duplicate those devices
-next: open PR; wait for Windows CI; rebase catalog append order if FX-03 merges first
-updated: 2026-12-14T03:36:00Z
-notes: Shipped Ring Modulator, Soft Clipper, Vinyl. Local Linux StockDspTests + StockEffectsTests PASS. Catalog size 22 (append after external).
+next: wait for Windows CI; rebase catalog append order if FX-03 merges first; FX-05 (#786) stacked on this PR
+updated: 2026-12-14T03:42:00Z
+notes: Shipped Ring Modulator, Soft Clipper, Vinyl. Local Linux StockDspTests + StockEffectsTests PASS. Catalog size 22 (append after external). FX-05 Auto Filter stacked as #786.
