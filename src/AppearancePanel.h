@@ -2,7 +2,7 @@
 #include "AppearancePrefs.h"
 #include "Keymap.h"
 
-// Options panel for the theme, the UI scale and the window keymap. Edits apply as soon as they are made.
+// Options panel for language, theme, UI scale and the window keymap. Edits apply as soon as they are made.
 namespace alien {
 
 class AppearancePanel final : public juce::Component, private juce::ListBoxModel, private juce::KeyListener {
@@ -11,24 +11,27 @@ public:
 
     AppearancePanel(prefs::Appearance appearanceIn, keys::Keymap keymapIn)
         : appearance(std::move(appearanceIn)), keymap(std::move(keymapIn)) {
-        setName("Theme, shortcuts and scaling");
-        addAndMakeVisible(themeLabel); themeLabel.setText("Theme", juce::dontSendNotification);
+        locale::setLanguage(appearance.language);
+        addAndMakeVisible(languageLabel);
+        addAndMakeVisible(language);
+        language.setName("Language");
+        for (int i = 0; i < static_cast<int>(locale::languages.size()); ++i)
+            language.addItem(locale::languageLabel(locale::languages[static_cast<std::size_t>(i)].id), i + 1);
+        language.setSelectedId(languageIdFor(appearance.language), juce::dontSendNotification);
+        language.onChange = [this] { languagePicked(); };
+        addAndMakeVisible(themeLabel);
         addAndMakeVisible(theme);
         theme.setName("Theme");
         for (int i = 0; i < static_cast<int>(prefs::builtinThemes.size()); ++i)
             theme.addItem(prefs::builtinThemes[static_cast<std::size_t>(i)].label, i + 1);
-        theme.addItem("Custom skin", customComboId());
+        theme.addItem(locale::tr(locale::Id::appearanceCustomSkin), customComboId());
         theme.setSelectedId(comboIdFor(appearance.theme), juce::dontSendNotification);
         theme.onChange = [this] { themePicked(); };
         addAndMakeVisible(customFile);
-        customFile.setButtonText("Open skin...");
-        customFile.setName("Open custom skin");
         customFile.onClick = [this] { browseSkin(); };
         addAndMakeVisible(saveSkinButton);
-        saveSkinButton.setButtonText("Save skin...");
-        saveSkinButton.setName("Save theme skin");
         saveSkinButton.onClick = [this] { saveSkin(); };
-        addAndMakeVisible(scaleLabel); scaleLabel.setText("Display scaling", juce::dontSendNotification);
+        addAndMakeVisible(scaleLabel);
         addAndMakeVisible(scale);
         scale.setName("Display scaling");
         for (int i = 0; i < static_cast<int>(prefs::uiScales.size()); ++i)
@@ -40,23 +43,29 @@ public:
         list.setModel(this);
         list.setRowHeight(28);
         list.setColour(juce::ListBox::backgroundColourId, ui::colours::inset);
-        addAndMakeVisible(setKey); setKey.setButtonText("Set shortcut"); setKey.setName("Set shortcut");
+        addAndMakeVisible(setKey);
         setKey.onClick = [this] { beginCapture(); };
-        addAndMakeVisible(clearKey); clearKey.setButtonText("Clear"); clearKey.setName("Clear shortcut");
+        addAndMakeVisible(clearKey);
         clearKey.onClick = [this] { clearSelected(); };
-        addAndMakeVisible(resetKeys); resetKeys.setButtonText("Reset shortcuts"); resetKeys.setName("Reset shortcuts");
-        resetKeys.onClick = [this] { keymap = keys::Keymap::stock(); list.updateContent(); publish("Shortcuts reset."); };
+        addAndMakeVisible(resetKeys);
+        resetKeys.onClick = [this] {
+            keymap = keys::Keymap::stock();
+            list.updateContent();
+            publish(locale::tr(locale::Id::appearanceStatusShortcutsReset));
+        };
         addAndMakeVisible(status);
         status.setName("Appearance status");
         status.setJustificationType(juce::Justification::centredLeft);
+        applyStaticLabels();
         const auto resolved = prefs::resolveTheme(appearance);
-        if (resolved.usedFallback) status.setText("Custom skin could not be read. Showing Graphite.", juce::dontSendNotification);
-        else status.setText("Saved on this computer. Song files are unchanged. Editors keep their own keys.", juce::dontSendNotification);
+        if (resolved.usedFallback) status.setText(locale::tr(locale::Id::appearanceStatusFallback), juce::dontSendNotification);
+        else status.setText(locale::tr(locale::Id::appearanceStatusSaved), juce::dontSendNotification);
         setWantsKeyboardFocus(true);
-        setSize(560, 460);
+        setSize(560, 500);
     }
 
     const juce::ComboBox& themeBox() const noexcept { return theme; }
+    const juce::ComboBox& languageBox() const noexcept { return language; }
 
     bool keyPressed(const juce::KeyPress& key) override { return keyPressed(key, nullptr); }
 
@@ -69,12 +78,16 @@ public:
         g.fillAll(ui::colours::surface);
         g.setColour(ui::colours::textDim);
         g.setFont(ui::font(12.0f));
-        g.drawText("Shortcuts", 16, 78, 200, 18, juce::Justification::centredLeft);
+        g.drawText(locale::tr(locale::Id::appearanceShortcutsHeading), 16, 114, 200, 18, juce::Justification::centredLeft);
     }
 
     void resized() override {
         auto area = getLocalBounds().reduced(16);
         auto row = area.removeFromTop(28);
+        languageLabel.setBounds(row.removeFromLeft(120));
+        language.setBounds(row.removeFromLeft(200));
+        area.removeFromTop(8);
+        row = area.removeFromTop(28);
         themeLabel.setBounds(row.removeFromLeft(120));
         saveSkinButton.setBounds(row.removeFromRight(104));
         row.removeFromRight(6);
@@ -100,6 +113,19 @@ public:
 private:
     static constexpr int customComboId() noexcept { return static_cast<int>(prefs::builtinThemes.size()) + 1; }
 
+    static int languageIdFor(locale::Language language) {
+        for (int i = 0; i < static_cast<int>(locale::languages.size()); ++i)
+            if (locale::languages[static_cast<std::size_t>(i)].id == language) return i + 1;
+        return 1;
+    }
+
+    static locale::Language languageForComboId(int id) {
+        const int idx = id - 1;
+        if (idx >= 0 && idx < static_cast<int>(locale::languages.size()))
+            return locale::languages[static_cast<std::size_t>(idx)].id;
+        return locale::Language::english;
+    }
+
     static int comboIdFor(prefs::ThemeId theme) {
         if (theme == prefs::ThemeId::custom) return customComboId();
         for (int i = 0; i < static_cast<int>(prefs::builtinThemes.size()); ++i)
@@ -122,26 +148,60 @@ private:
         return 2;
     }
 
+    void applyStaticLabels() {
+        setName(locale::tr(locale::Id::appearanceTitle));
+        languageLabel.setText(locale::tr(locale::Id::appearanceLanguage), juce::dontSendNotification);
+        themeLabel.setText(locale::tr(locale::Id::appearanceTheme), juce::dontSendNotification);
+        scaleLabel.setText(locale::tr(locale::Id::appearanceDisplayScaling), juce::dontSendNotification);
+        customFile.setButtonText(locale::tr(locale::Id::appearanceOpenSkin));
+        customFile.setName(locale::tr(locale::Id::appearanceOpenSkin));
+        saveSkinButton.setButtonText(locale::tr(locale::Id::appearanceSaveSkin));
+        saveSkinButton.setName(locale::tr(locale::Id::appearanceSaveSkin));
+        setKey.setButtonText(locale::tr(locale::Id::appearanceSetShortcut));
+        setKey.setName(locale::tr(locale::Id::appearanceSetShortcut));
+        clearKey.setButtonText(locale::tr(locale::Id::appearanceClear));
+        clearKey.setName(locale::tr(locale::Id::appearanceClear));
+        resetKeys.setButtonText(locale::tr(locale::Id::appearanceResetShortcuts));
+        resetKeys.setName(locale::tr(locale::Id::appearanceResetShortcuts));
+        const int customId = theme.getSelectedId();
+        theme.clear(juce::dontSendNotification);
+        for (int i = 0; i < static_cast<int>(prefs::builtinThemes.size()); ++i)
+            theme.addItem(prefs::builtinThemes[static_cast<std::size_t>(i)].label, i + 1);
+        theme.addItem(locale::tr(locale::Id::appearanceCustomSkin), customComboId());
+        theme.setSelectedId(customId > 0 ? customId : comboIdFor(appearance.theme), juce::dontSendNotification);
+        list.updateContent();
+        repaint();
+    }
+
     void publish(const juce::String& note) {
         status.setText(note, juce::dontSendNotification);
         if (onChanged) onChanged(appearance, keymap);
     }
 
+    void languagePicked() {
+        appearance.language = languageForComboId(language.getSelectedId());
+        locale::setLanguage(appearance.language);
+        applyStaticLabels();
+        publish(locale::tr(locale::Id::appearanceStatusSaved));
+    }
+
     void themePicked() {
         appearance.theme = themeForComboId(theme.getSelectedId());
         const auto resolved = prefs::resolveTheme(appearance);
-        publish(resolved.usedFallback ? "Custom skin could not be read. Showing Graphite." : "Theme updated.");
+        publish(resolved.usedFallback ? locale::tr(locale::Id::appearanceStatusFallback)
+                                      : locale::tr(locale::Id::appearanceStatusThemeUpdated));
     }
 
     void scalePicked() {
         const int id = scale.getSelectedId();
         if (id < 1 || id > static_cast<int>(prefs::uiScales.size())) return;
         appearance.scale = prefs::uiScales[static_cast<std::size_t>(id - 1)];
-        publish("Display scaling set to " + prefs::scaleLabel(appearance.scale) + ".");
+        publish(locale::tr(locale::Id::appearanceStatusScaleSet) + prefs::scaleLabel(appearance.scale) + ".");
     }
 
     void browseSkin() {
-        chooser = std::make_unique<juce::FileChooser>("Open a theme skin", juce::File(appearance.customPath), "*.json");
+        chooser = std::make_unique<juce::FileChooser>(locale::tr(locale::Id::appearanceOpenSkinDialog),
+                                                      juce::File(appearance.customPath), "*.json");
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [this](const juce::FileChooser& dialog) {
                 const auto file = dialog.getResult();
@@ -150,7 +210,8 @@ private:
                 appearance.theme = prefs::ThemeId::custom;
                 theme.setSelectedId(customComboId(), juce::dontSendNotification);
                 const auto resolved = prefs::resolveTheme(appearance);
-                publish(resolved.usedFallback ? "That skin could not be read. Showing Graphite." : "Custom skin applied.");
+                publish(resolved.usedFallback ? locale::tr(locale::Id::appearanceStatusSkinBad)
+                                              : locale::tr(locale::Id::appearanceStatusSkinApplied));
             });
     }
 
@@ -159,7 +220,7 @@ private:
         const auto initial = juce::File(appearance.customPath).getParentDirectory().isDirectory()
             ? juce::File(appearance.customPath).getParentDirectory().getChildFile(defaultName)
             : prefs::appearanceFile().getParentDirectory().getChildFile(defaultName);
-        chooser = std::make_unique<juce::FileChooser>("Save current theme as JSON skin", initial, "*.json");
+        chooser = std::make_unique<juce::FileChooser>(locale::tr(locale::Id::appearanceSaveSkinDialog), initial, "*.json");
         chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                  | juce::FileBrowserComponent::warnAboutOverwriting,
             [this](const juce::FileChooser& dialog) {
@@ -168,16 +229,20 @@ private:
                 if (file.getFileExtension().isEmpty()) file = file.withFileExtension(".json");
                 const auto palette = prefs::resolveTheme(appearance).palette;
                 if (prefs::saveThemeFile(palette, file))
-                    status.setText("Saved skin to " + file.getFileName() + ".", juce::dontSendNotification);
+                    status.setText(locale::tr(locale::Id::appearanceStatusSkinSaved) + file.getFileName() + ".",
+                                   juce::dontSendNotification);
                 else
-                    status.setText("Could not write that skin file.", juce::dontSendNotification);
+                    status.setText(locale::tr(locale::Id::appearanceStatusSkinWriteFailed), juce::dontSendNotification);
             });
     }
 
     void beginCapture() {
-        if (list.getSelectedRow() < 0) { status.setText("Select a shortcut first.", juce::dontSendNotification); return; }
+        if (list.getSelectedRow() < 0) {
+            status.setText(locale::tr(locale::Id::appearanceStatusSelectShortcut), juce::dontSendNotification);
+            return;
+        }
         capturing = true;
-        status.setText("Press the new shortcut. Escape cancels.", juce::dontSendNotification);
+        status.setText(locale::tr(locale::Id::appearanceStatusCapture), juce::dontSendNotification);
         if (auto* top = getTopLevelComponent()) top->addKeyListener(this);
         grabKeyboardFocus();
     }
@@ -189,17 +254,21 @@ private:
 
     void clearSelected() {
         const int row = list.getSelectedRow();
-        if (row < 0) { status.setText("Select a shortcut first.", juce::dontSendNotification); return; }
+        if (row < 0) {
+            status.setText(locale::tr(locale::Id::appearanceStatusSelectShortcut), juce::dontSendNotification);
+            return;
+        }
         keymap.clear(row);
         list.updateContent();
-        publish(keys::actionLabel(keymap.bindings[static_cast<std::size_t>(row)].action) + " has no shortcut.");
+        publish(keys::actionLabel(keymap.bindings[static_cast<std::size_t>(row)].action)
+                + locale::tr(locale::Id::appearanceStatusNoShortcut));
     }
 
     bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
         if (!capturing) return false;
         if (key.getKeyCode() == juce::KeyPress::escapeKey) {
             endCapture();
-            status.setText("Shortcut unchanged.", juce::dontSendNotification);
+            status.setText(locale::tr(locale::Id::appearanceStatusUnchanged), juce::dontSendNotification);
             return true;
         }
         const int row = list.getSelectedRow();
@@ -207,7 +276,9 @@ private:
         if (!result.ok) { status.setText(result.message, juce::dontSendNotification); return true; }
         endCapture();
         list.updateContent();
-        publish(keys::actionLabel(keymap.bindings[static_cast<std::size_t>(row)].action) + " is now " + keys::shortcutText(keymap.bindings[static_cast<std::size_t>(row)]) + ".");
+        publish(keys::actionLabel(keymap.bindings[static_cast<std::size_t>(row)].action)
+                + locale::tr(locale::Id::appearanceStatusNowBound)
+                + keys::shortcutText(keymap.bindings[static_cast<std::size_t>(row)]) + ".");
         return true;
     }
 
@@ -222,13 +293,13 @@ private:
         g.drawText(keys::actionLabel(binding.action), area.removeFromLeft(area.getWidth() / 2), juce::Justification::centredLeft, true);
         const auto text = keys::shortcutText(binding);
         g.setColour(ui::colours::textDim);
-        g.drawText(text.isEmpty() ? "None" : text, area, juce::Justification::centredLeft, true);
+        g.drawText(text.isEmpty() ? locale::tr(locale::Id::appearanceNone) : text, area, juce::Justification::centredLeft, true);
     }
 
     prefs::Appearance appearance;
     keys::Keymap keymap;
-    juce::Label themeLabel, scaleLabel, status;
-    juce::ComboBox theme, scale;
+    juce::Label languageLabel, themeLabel, scaleLabel, status;
+    juce::ComboBox language, theme, scale;
     juce::TextButton customFile, saveSkinButton, setKey, clearKey, resetKeys;
     juce::ListBox list;
     std::unique_ptr<juce::FileChooser> chooser;

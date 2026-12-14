@@ -86,7 +86,14 @@ int main() {
     const auto appearancePath = dir.getChildFile("Appearance.json");
     require(alien::prefs::saveAppearance(appearance, appearancePath), "appearance file writes");
     const auto readBack = alien::prefs::loadAppearance(appearancePath, &ok);
-    require(ok && readBack.theme == alien::prefs::ThemeId::light && readBack.scale == 1.5f, "appearance round-trips theme and scale");
+    require(ok && readBack.theme == alien::prefs::ThemeId::light && readBack.scale == 1.5f
+                && readBack.language == alien::prefs::Appearance{}.language,
+            "appearance round-trips theme and scale with default language");
+    appearance.language = alien::locale::Language::spanish;
+    require(alien::prefs::saveAppearance(appearance, appearancePath), "appearance with spanish writes");
+    const auto spanishBack = alien::prefs::loadAppearance(appearancePath, &ok);
+    require(ok && spanishBack.language == alien::locale::Language::spanish, "appearance round-trips spanish language");
+    appearance.language = alien::locale::Language::english;
     appearancePath.replaceWithText("{\"format\":\"AlienStudioAppearance\",\"version\":1,\"theme\":\"sepia\",\"scale\":1}");
     const auto unknown = alien::prefs::loadAppearance(appearancePath, &ok);
     require(ok && unknown.theme == alien::prefs::ThemeId::graphite && unknown.scale == 1.0f, "an unknown theme name falls back to Graphite");

@@ -1,4 +1,5 @@
 #pragma once
+#include "Locale.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <optional>
 #include <vector>
@@ -25,19 +26,23 @@ inline juce::String actionId(Action action) {
     return {};
 }
 
-inline juce::String actionLabel(Action action) {
+inline locale::Id actionLocaleId(Action action) {
     switch (action) {
-        case Action::newProject: return "New project";
-        case Action::openProject: return "Open project";
-        case Action::save: return "Save";
-        case Action::saveAs: return "Save as";
-        case Action::undo: return "Undo";
-        case Action::redo: return "Redo";
-        case Action::audioSettings: return "Audio settings";
-        case Action::commandPalette: return "Command palette";
-        case Action::openMenus: return "Open menus";
+        case Action::newProject: return locale::Id::actionNewProject;
+        case Action::openProject: return locale::Id::actionOpenProject;
+        case Action::save: return locale::Id::actionSave;
+        case Action::saveAs: return locale::Id::actionSaveAs;
+        case Action::undo: return locale::Id::actionUndo;
+        case Action::redo: return locale::Id::actionRedo;
+        case Action::audioSettings: return locale::Id::actionAudioSettings;
+        case Action::commandPalette: return locale::Id::actionCommandPalette;
+        case Action::openMenus: return locale::Id::actionOpenMenus;
     }
-    return {};
+    return locale::Id::actionSave;
+}
+
+inline juce::String actionLabel(Action action) {
+    return locale::tr(actionLocaleId(action));
 }
 
 inline std::optional<Action> actionFromId(const juce::String& id) {
