@@ -986,6 +986,35 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
 };
 
+class AutoFilterEditor final : public EffectEditor {
+public:
+    explicit AutoFilterEditor(AutoFilterEffect& e) : EffectEditor(e, juce::Colour(0xff4fe0b6), 720, 280) {
+        addKnob(autofilter::cutoff, "Cutoff"); addKnob(autofilter::resonance, "Resonance");
+        addKnob(autofilter::rate, "Rate"); addKnob(autofilter::depth, "Depth");
+        addKnob(autofilter::mix, "Mix"); addKnob(autofilter::output, "Output");
+        mode.addItemList(filter::modeNames(), 1); slope.addItemList(filter::slopeNames(), 1); shape.addItemList(autofilter::shapeNames(), 1);
+        mode.setTitle("Filter mode"); slope.setTitle("Filter slope"); shape.setTitle("LFO shape");
+        addAndMakeVisible(mode); addAndMakeVisible(slope); addAndMakeVisible(shape);
+        modeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, autofilter::mode, mode);
+        slopeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, autofilter::slope, slope);
+        shapeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, autofilter::shape, shape);
+        follow(mode, autofilter::mode); follow(slope, autofilter::slope); follow(shape, autofilter::shape);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        auto menus = area.removeFromTop(36);
+        mode.setBounds(menus.removeFromLeft(menus.getWidth() / 3).reduced(4, 2));
+        slope.setBounds(menus.removeFromLeft(menus.getWidth() / 2).reduced(4, 2));
+        shape.setBounds(menus.reduced(4, 2));
+        area.removeFromTop(8);
+        layoutKnobs(area, 0, 6, area.getWidth() / 6);
+    }
+private:
+    juce::ComboBox mode, slope, shape;
+    std::unique_ptr<Attachments::ComboBoxAttachment> modeAttachment, slopeAttachment, shapeAttachment;
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1150,6 +1179,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[22].id) return new RingModEditor(static_cast<RingModEffect&>(effect));
     if (id == catalog[23].id) return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
     if (id == catalog[24].id) return new VinylEditor(static_cast<VinylEffect&>(effect));
+    if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
