@@ -48,6 +48,38 @@ struct SplitPanSettings {
     bool operator==(const SplitPanSettings&) const = default;
 };
 
+enum class CrossfadeSide { off, a, b };
+
+inline constexpr const char* crossfadeSideName(CrossfadeSide side) noexcept {
+    switch (side) {
+    case CrossfadeSide::a: return "a";
+    case CrossfadeSide::b: return "b";
+    case CrossfadeSide::off: break;
+    }
+    return "off";
+}
+inline std::optional<CrossfadeSide> crossfadeSideNamed(std::string_view name) noexcept {
+    if (name == "a") return CrossfadeSide::a;
+    if (name == "b") return CrossfadeSide::b;
+    if (name == "off") return CrossfadeSide::off;
+    return std::nullopt;
+}
+// Not constexpr: MSVC's std::isfinite is not a constant expression.
+inline bool validCrossfadePosition(float position) noexcept {
+    return std::isfinite(position) && position >= -1.0f && position <= 1.0f;
+}
+
+// At the centre both sides play at unity. Unassigned tracks always play at unity.
+inline float crossfadeGain(CrossfadeSide side, float position) noexcept {
+    const float x = validCrossfadePosition(position) ? position : 0.0f;
+    switch (side) {
+    case CrossfadeSide::a: return 1.0f - std::max(0.0f, x);
+    case CrossfadeSide::b: return 1.0f + std::min(0.0f, x);
+    case CrossfadeSide::off: return 1.0f;
+    }
+    return 1.0f;
+}
+
 struct TrackSettings {
     int preset{};
     float gain{1.0f}, pan{};
@@ -101,37 +133,6 @@ struct TrackSettings {
 static_assert(std::atomic<float>::is_always_lock_free, "Track audio controls require lock-free floats");
 static_assert(std::atomic<int>::is_always_lock_free, "Track audio controls require lock-free integers");
 static_assert(std::atomic<char>::is_always_lock_free, "Track audio device identifiers require lock-free bytes");
-
-enum class CrossfadeSide { off, a, b };
-
-inline constexpr const char* crossfadeSideName(CrossfadeSide side) noexcept {
-    switch (side) {
-    case CrossfadeSide::a: return "a";
-    case CrossfadeSide::b: return "b";
-    case CrossfadeSide::off: break;
-    }
-    return "off";
-}
-inline std::optional<CrossfadeSide> crossfadeSideNamed(std::string_view name) noexcept {
-    if (name == "a") return CrossfadeSide::a;
-    if (name == "b") return CrossfadeSide::b;
-    if (name == "off") return CrossfadeSide::off;
-    return std::nullopt;
-}
-inline constexpr bool validCrossfadePosition(float position) noexcept {
-    return std::isfinite(position) && position >= -1.0f && position <= 1.0f;
-}
-
-// At the centre both sides play at unity. Unassigned tracks always play at unity.
-inline float crossfadeGain(CrossfadeSide side, float position) noexcept {
-    const float x = validCrossfadePosition(position) ? position : 0.0f;
-    switch (side) {
-    case CrossfadeSide::a: return 1.0f - std::max(0.0f, x);
-    case CrossfadeSide::b: return 1.0f + std::min(0.0f, x);
-    case CrossfadeSide::off: return 1.0f;
-    }
-    return 1.0f;
-}
 
 // Drum settings (tune, decay, punch, noise, tone) and string settings (position, brightness, ring, stiffness, pressure,
 // speed) as one atomic each, so the GUI can change them while the audio thread reads them once per block.
