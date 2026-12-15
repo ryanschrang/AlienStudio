@@ -300,6 +300,17 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
     if (clip.rackClip != 0) clipObject->setProperty("rackClip", instanceIdString(clip.rackClip));
     const PianoRollPattern& pattern = clip.pattern;
     clipObject->setProperty("loopSteps", pattern.loopSteps);
+    if (!(pattern.groove == ClipGroove{})) {   // PARITY-29 part 2 (format 106): the clip's live groove
+        auto grooveValue = juce::var(new juce::DynamicObject());
+        auto* g = grooveValue.getDynamicObject();
+        juce::Array<juce::var> cells;
+        for (const auto& cell : pattern.groove.grid) cells.add(juce::Array<juce::var>{cell.timingTicks, cell.velocityDelta});
+        g->setProperty("grid", cells);
+        g->setProperty("timing", pattern.groove.timing); g->setProperty("velocity", pattern.groove.velocity);
+        g->setProperty("random", pattern.groove.random); g->setProperty("amount", pattern.groove.amount);
+        g->setProperty("seed", static_cast<juce::int64>(pattern.groove.seed));
+        clipObject->setProperty("groove", grooveValue);
+    }
     if (!pattern.controllers.empty()) {
         juce::Array<juce::var> points;
         for (auto point : pattern.controllers) {
@@ -956,6 +967,28 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
     built->loopSteps = static_cast<int>(loopSteps);
     if (built->loopSteps < 1 || built->loopSteps > PianoRollPattern::maxLoopSteps) {
         error = "A project clip has an unsupported loop length."; return false;
+    }
+    if (clipObject->hasProperty("groove")) {
+        const auto value = clipObject->getProperty("groove");
+        const auto* g = value.getDynamicObject();
+        const auto cells = g != nullptr ? g->getProperty("grid") : juce::var();
+        const auto* grid = cells.getArray();
+        const auto integer = [g](const char* name) { return g->hasProperty(name) && g->getProperty(name).isInt() ? static_cast<int>(g->getProperty(name)) : -1; };
+        if (g == nullptr || grid == nullptr || grid->size() != ClipGroove::cells || integer("timing") < 0 || integer("velocity") < 0
+            || integer("random") < 0 || integer("amount") < 0 || !(g->getProperty("seed").isInt64() || g->getProperty("seed").isInt())) {
+            error = "A project clip has an invalid groove."; return false;
+        }
+        for (int i = 0; i < ClipGroove::cells; ++i) {
+            const auto* cell = (*grid)[i].getArray();
+            if (cell == nullptr || cell->size() != 2 || !(*cell)[0].isInt() || !((*cell)[1].isDouble() || (*cell)[1].isInt())) {
+                error = "A project clip has an invalid groove."; return false;
+            }
+            built->groove.grid[static_cast<std::size_t>(i)] = {static_cast<int>((*cell)[0]), static_cast<double>((*cell)[1])};
+        }
+        built->groove.timing = integer("timing"); built->groove.velocity = integer("velocity");
+        built->groove.random = integer("random"); built->groove.amount = integer("amount");
+        built->groove.seed = static_cast<std::uint32_t>(static_cast<juce::int64>(g->getProperty("seed")));
+        if (!built->groove.valid()) { error = "A project clip has an invalid groove."; return false; }
     }
     if (clipObject->hasProperty("controllers")) {
         const auto value = clipObject->getProperty("controllers");
@@ -1995,6 +2028,11 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             error = "A macro LFO requires format 104.";
             return false;
         }
+    }
+    if (formatVersion < 106) {   // before 106 a MIDI clip had no live groove
+        for (const auto& row : parsed.clips)
+            for (const auto& clip : row)
+                if (static_cast<const PianoRollPattern&>(clip.pattern).groove.on()) { error = "A clip groove requires format 106."; return false; }
     }
     if (formatVersion < 105) {   // before 105 a macro had no envelope follower
         const auto hasFollower = [](const PluginRackState& rack) {

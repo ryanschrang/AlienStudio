@@ -1224,6 +1224,27 @@ static void macroFollowerFormatChecks() {
     parsed.getDynamicObject()->setProperty("version", 104);
     require(alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro with only an LFO still loads from format 104");
 }
+// PARITY-29 part 2 (format 106): a clip's live groove survives save and load, and an older format refuses it.
+static void clipGrooveProjectTests() {
+    alien::SessionProjectData source, loaded;
+    auto pattern = std::make_shared<alien::PianoRollPattern>();
+    pattern->loopSteps = 16;
+    pattern->add(60, 1.0, 1.0);
+    pattern->groove.grid[1] = {30, -0.25};
+    pattern->groove.timing = 80; pattern->groove.velocity = 60; pattern->groove.random = 10; pattern->groove.amount = 90; pattern->groove.seed = 5;
+    source.clips[0][0].pattern = pattern;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error), "a project with a clip groove loads");
+    require(loaded.clips[0][0].pattern->groove == pattern->groove, "the clip groove survives save and load");
+    require(loaded.clips[0][0].pattern->notes[0].startStep == 1.0, "the notes are as written");
+    auto old = json.replace("\"version\": 106", "\"version\": 105").replace("\"version\":106", "\"version\":105");
+    alien::SessionProjectData refused;
+    require(old != json && !alien::parseSessionProject(old, refused, error), "format 105 refuses a clip groove");
+    alien::SessionProjectData plain, plainLoaded;
+    require(alien::parseSessionProject(alien::serializeSessionProject(plain), plainLoaded, error) && plainLoaded.clips[0][0].pattern->groove == alien::ClipGroove{}, "a clip without a groove loads as before");
+}
+
 int main() {
     macroFollowerFormatChecks();
     macroLfoFormatChecks();
@@ -1271,6 +1292,7 @@ int main() {
     pluginStateLimitTests();
     parameterPersistenceTests();
     portableProjectTests();
+    clipGrooveProjectTests();
     alien::SessionProjectData source;
     source.launchQuantizationSteps = 4;
     source.selectedTrack = 2;
