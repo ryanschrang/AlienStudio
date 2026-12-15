@@ -65,7 +65,7 @@ endif()
 # executable icon is embedded separately from the ICO below).
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
-target_link_libraries(AlienStudio PRIVATE AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
+target_link_libraries(AlienStudio PRIVATE AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc)
 juce_generate_juce_header(AlienStudio)
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
@@ -493,6 +493,13 @@ if(BUILD_TESTING)
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME MixerRoutingTests COMMAND MixerRoutingTests)
 
+    add_executable(OscControlTests tests/OscControlTests.cpp)
+    target_include_directories(OscControlTests PRIVATE src)
+    target_compile_definitions(OscControlTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(OscControlTests PRIVATE juce::juce_osc juce::juce_events juce::juce_core juce::juce_gui_basics)
+    add_test(NAME OscControlTests COMMAND OscControlTests)
+    set_tests_properties(OscControlTests PROPERTIES TIMEOUT 120)
+
     # Sidechain inputs (MIX-04): the stock compressor keyed by another track.
     add_executable(StockEffectAllocationTests tests/StockEffectAllocationTests.cpp)
     target_include_directories(StockEffectAllocationTests PRIVATE src)
@@ -865,7 +872,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
     add_library(AlienJuceShared STATIC)
     target_link_libraries(AlienJuceShared PRIVATE
         juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors
-        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra)
+        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra juce::juce_osc)
     target_compile_definitions(AlienJuceShared
         PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         INTERFACE $<TARGET_PROPERTY:AlienJuceShared,COMPILE_DEFINITIONS>)

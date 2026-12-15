@@ -41,6 +41,7 @@
 #include "StreamingTempoWarp.h"
 #include "WavExport.h"
 #include "AudioDeviceSettings.h"
+#include "OscRemote.h"
 #include "SurroundMonitor.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
@@ -411,9 +412,17 @@ public:
                                                               alien::channel_layout::channelCount(monitorLayout));
         audio.addChangeListener(this);
         audio.addAudioCallback(&engine);
+        // Opt-in OSC remote control (OscRemote.xml in the application-data folder); off unless that file turns it on.
+        oscRemote.trackCount = [this] { return controller.document().trackCount(); };
+        oscRemote.onAction = [this](const alien::osc_control::Action& action) { applyOscAction(action); };
+        juce::String oscStatus;
+        if (const auto osc = alien::loadOscSettings(alien::oscSettingsFile()); osc.enabled)
+            oscStatus = oscRemote.start(osc.port) ? "OSC remote control is on: UDP port " + juce::String(osc.port) + ", no password, anyone on the network can send it."
+                                                  : "OSC remote control could not listen on UDP port " + juce::String(osc.port) + ".";
         syncViewButtons();
         startTimerHz(20);
         resized();
+        if (oscStatus.isNotEmpty()) statusBar.setProjectStatus(oscStatus, oscStatus);
         if (audioError.isNotEmpty())
             showAudioErrorWhenVisible(juce::Component::SafePointer<MainComponent>(this), audioError);
         if (alien::ProjectController::hasRecoverableSession())
@@ -598,6 +607,25 @@ private:
         const auto level = settings.gain > 0 ? juce::String(juce::Decibels::gainToDecibels(settings.gain), 1) : juce::String("-inf");
         return {document.trackId(alien::TrackRole::session, row).value, name.toStdString(), level.toStdString(),
                 settings.gain, settings.pan, settings.mute, settings.solo, document.selectedTrack == row};
+    }
+
+    // PARITY-19 slice 1: one accepted OSC message, on the message thread, through the same commands a mapped MIDI
+    // control uses (a fader move within the history's coalescing time is one Undo step; transport and tempo are plain).
+    void applyOscAction(const alien::osc_control::Action& action) {
+        using Kind = alien::osc_control::Kind;
+        using namespace alien::command;
+        const bool countIn = engine.recording.phase.load() == alien::RecordControls::countIn;
+        CommandEngine commands(controller);
+        const auto key = "OSC " + juce::String(static_cast<int>(action.kind)) + " " + juce::String(action.track);
+        switch (action.kind) {
+        case Kind::play: if (!engine.playing.load() && !countIn) togglePlay(); return;
+        case Kind::stop: if (engine.playing.load() || countIn) togglePlay(); return;
+        case Kind::tempo: commands.execute(SetTempo{static_cast<int>(action.value)}); return;
+        case Kind::trackVolume: commands.execute(SetTrackVolume{action.track, action.value}, key); return;
+        case Kind::trackPan: commands.execute(SetTrackPan{action.track, action.value}, key); return;
+        case Kind::trackMute: commands.execute(SetTrackMute{action.track, action.value > 0.5}); return;
+        case Kind::masterVolume: commands.execute(SetMasterVolume{action.value}, key); return;
+        }
     }
 
     void performMcuAction(const alien::mcu::Action& action) {
@@ -4328,6 +4356,7 @@ private:
     double mtcSelectedAt{};
     alien::capture::CaptureHistory captureHistory;   // notes played live, for Edit > Capture MIDI (MIDI-04)
     juce::AudioDeviceManager audio;
+    alien::OscRemote oscRemote;
     juce::MidiKeyboardState keyboardState;
     alien::ProjectController controller{engine};
     alien::PluginMidiLearn pluginLearn;
