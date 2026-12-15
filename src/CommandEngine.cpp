@@ -560,9 +560,14 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         if (edit->kind == scene_edit::Kind::create) return "Add scene " + juce::String(d.sceneCount() + 1);
         if (edit->kind == scene_edit::Kind::follow) {
             const auto scene = "scene " + juce::String(edit->scene + 1) + " (" + d.scenes[static_cast<std::size_t>(edit->scene)].name + ")";
-            if (edit->follow.action == FollowAction::none) return "Play " + scene + " until something else is launched";
-            return "After " + juce::String(edit->follow.bars) + (edit->follow.bars == 1 ? " bar" : " bars") + " of " + scene + ", "
-                + juce::String(followActionTitle(edit->follow.action)).toLowerCase();
+            const auto& f = edit->follow;
+            if (!f.follows()) return "Play " + scene + " until something else is launched";
+            const auto say = [](FollowAction a) -> juce::String {
+                return a == FollowAction::none ? juce::String("play on") : juce::String(followActionTitle(a)).toLowerCase();
+            };
+            const juce::String bars = juce::String(f.bars) + (f.bars == 1 ? " bar" : " bars");
+            if (f.chanceA >= 100 || f.actionB == f.action) return "After " + bars + " of " + scene + ", " + say(f.action);
+            return "After " + bars + " of " + scene + ", " + juce::String(f.chanceA) + "% " + say(f.action) + ", otherwise " + say(f.actionB);
         }
         if (edit->kind == scene_edit::Kind::trigger) {
             const auto scene = "scene " + juce::String(edit->scene + 1) + " (" + d.scenes[static_cast<std::size_t>(edit->scene)].name + ")";
@@ -1551,7 +1556,7 @@ std::optional<scene_edit::Edit> sceneEdit(const Command& command) {
     if (const auto* c = std::get_if<MoveScene>(&command)) return scene_edit::Edit{Kind::move, c->scene, c->to};
     if (const auto* c = std::get_if<RenameScene>(&command)) return scene_edit::Edit{Kind::rename, c->scene, -1, c->name};
     if (const auto* c = std::get_if<DeleteScene>(&command)) return scene_edit::Edit{Kind::remove, c->scene};
-    if (const auto* c = std::get_if<SetSceneFollowAction>(&command)) return scene_edit::Edit{Kind::follow, c->scene, -1, {}, SceneFollow{c->action, c->bars}};
+    if (const auto* c = std::get_if<SetSceneFollowAction>(&command)) return scene_edit::Edit{Kind::follow, c->scene, -1, {}, SceneFollow{c->action, c->bars, c->actionB, c->chanceA}};
     if (const auto* c = std::get_if<SetSceneTrigger>(&command)) return scene_edit::Edit{Kind::trigger, c->scene, -1, {}, {}, SceneTrigger{c->tempo, c->numerator, c->denominator}};
     return {};
 }

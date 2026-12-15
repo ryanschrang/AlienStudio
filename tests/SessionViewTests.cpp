@@ -1452,6 +1452,67 @@ static void sceneMenuCommands() {
     require(c.document().scenes[1].follow == targetFollow, "the menu refuses to copy stale source settings");
     require(c.undo(), "restore source fixture");
     require(c.undo() && c.undo() && c.document().scenes[0].follow.isDefault(), "each choice is one Undo step");
+
+    // 7.4 (format 102): dual A/B probabilistic scene follow submenus.
+    const auto hasMenuItemText = [&](const juce::String& wanted) {
+        for (juce::PopupMenu::MenuItemIterator item(menu, true); item.next();)
+            if (item.getItem().text == wanted) return true;
+        return false;
+    };
+    const auto isTicked = [&](int itemId) {
+        for (juce::PopupMenu::MenuItemIterator item(menu, true); item.next();)
+            if (item.getItem().itemID == itemId) return item.getItem().isTicked;
+        return false;
+    };
+    open(0);
+    require(hasMenuItemText("Otherwise") && hasMenuItemText("Chance of the first action"),
+            "scene follow menu includes Otherwise and Chance of the first action submenus");
+    choose(SessionView::followActionBase + 7);   // Play this scene again
+    open(0); choose(SessionView::followActionBBase + 1);   // Otherwise: Next scene
+    open(0); choose(SessionView::followChanceBase + 70);   // 70%
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::again, 4, alien::FollowAction::next, 70},
+            "scene follow menu configures dual A/B actions and chance");
+    open(0);
+    require(isTicked(SessionView::followActionBase + 7) && isTicked(SessionView::followActionBBase + 1)
+            && isTicked(SessionView::followChanceBase + 70),
+            "scene follow menu ticks active action, actionB and chance");
+    require(hasMenuItemText("Follow action: 70% Play this scene again, else Next scene after 4 bars"),
+            "scene follow menu summarizes dual A/B split");
+    choose(SessionView::followBarsBase + 2);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::again, 2, alien::FollowAction::next, 70},
+            "changing bar duration preserves actionB and chanceA");
+    open(1);
+    int copyDual = 0;
+    for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+        if (item.getItem().text == "Copy follow action from previous scene" && item.getItem().isEnabled)
+            copyDual = item.getItem().itemID;
+    require(copyDual != 0, "next scene can copy dual follow action from previous scene");
+    choose(copyDual);
+    require(c.document().scenes[1].follow == alien::SceneFollow{alien::FollowAction::again, 2, alien::FollowAction::next, 70},
+            "Copy follow action from previous scene copies dual fields");
+    require(c.undo() && c.document().scenes[1].follow.isDefault(),
+            "one Undo restores destination scene from dual copy");
+    open(0);
+    int disableDual = 0;
+    for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+        if (item.getItem().text == "Disable follow action" && item.getItem().isEnabled)
+            disableDual = item.getItem().itemID;
+    require(disableDual != 0, "disable action is available for dual follow");
+    choose(disableDual);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::none, 2, alien::FollowAction::none, 100}
+            && !c.document().scenes[0].follow.follows(),
+            "Disable follow action clears both action and actionB and resets chanceA");
+    require(c.undo() && c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::again, 2, alien::FollowAction::next, 70},
+            "one Undo restores the dual follow action");
+    // Reset to default (4 bars, no follow), then pick Otherwise -> Stop all clips directly.
+    require(c.undo() && c.undo() && c.undo() && c.undo() && c.document().scenes[0].follow.isDefault(),
+            "undo back to default scene follow");
+    open(0); choose(SessionView::followActionBBase + 6);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::none, 4, alien::FollowAction::stop, 50},
+            "choosing Otherwise on an unconfigured scene sets 50% chance");
+    open(0);
+    require(hasMenuItemText("Follow action: 50% play on, else Stop all clips after 4 bars"),
+            "menu summarizes 50% play on, else Stop all clips");
 }
 
 static void masterFaderCommandHistory() {
