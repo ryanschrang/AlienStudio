@@ -289,6 +289,28 @@ static void geometryChecks() {
 }
 
 // ---- snapping ----------------------------------------------------------------------------
+// ---- track height ------------------------------------------------------------------------
+static void trackHeightChecks() {
+    Rig rig;
+    auto& c = rig.c;
+    require(c.rowHeightPx() == TimelineCanvas::rowHeight, "rows start at the Normal height");
+    c.cycleRowHeight();
+    require(c.rowHeightPx() == TimelineCanvas::largeRowHeight, "Normal goes to Large");
+    for (int d = 1; d < c.displayRowCount(); ++d) require(c.rowTop(d) - c.rowTop(d - 1) == TimelineCanvas::largeRowHeight, "rows tile at the Large height");
+    require(c.displayRowAt(c.rowTop(3) + TimelineCanvas::largeRowHeight - 1) == 3 && c.displayRowAt(c.rowTop(3) + TimelineCanvas::largeRowHeight) == 4, "a click maps to the taller row");
+    c.cycleRowHeight();
+    require(c.rowHeightPx() == TimelineCanvas::smallRowHeight, "Large goes to Small");
+    c.cycleRowHeight();
+    require(c.rowHeightPx() == TimelineCanvas::rowHeight, "Small goes back to Normal");
+    c.setRowHeight(5);
+    require(c.rowHeightPx() == TimelineCanvas::minRowHeight, "a row cannot be made smaller than the minimum");
+    c.setRowHeight(5000);
+    require(c.rowHeightPx() == TimelineCanvas::maxRowHeight, "a row cannot be made taller than the maximum");
+    c.setScrollY(c.maxScrollY());
+    c.setRowHeight(TimelineCanvas::smallRowHeight);
+    require(c.scrollY() <= c.maxScrollY(), "shrinking the rows keeps the scroll position in range");
+}
+
 static void snapChecks() {
     Rig rig;
     auto& c = rig.c;
@@ -3048,6 +3070,7 @@ static void inlineAutomationAlignment() {
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
+    trackHeightChecks();
     chordDetectViewChecks();
     chordFitViewChecks();
     sectionViewChecks();
