@@ -263,7 +263,8 @@ inline void collectPianoRollNotes(const PianoRollPattern& pattern,
     const std::int64_t lastPass = std::max(firstPass, (cEnd - 1) / loopTicks);
     for (std::int64_t pass = firstPass; pass <= lastPass; ++pass) {
         const std::int64_t passOffset = pass * loopTicks;
-        for (const auto& note : pattern.notes) {
+        for (const auto& written : pattern.notes) {
+            const auto note = pattern.groove.shape(written, pattern.loopSteps);   // PARITY-29: the file has the notes as they play
             if (note.performance.portamento || note.probability <= 0.0f) continue;
             const std::int64_t rawStart = passOffset + PianoRollPattern::toTicks(note.startStep);
             const std::int64_t rawEnd = rawStart + std::max<std::int64_t>(1, PianoRollPattern::toTicks(note.lengthSteps));

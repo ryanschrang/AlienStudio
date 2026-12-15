@@ -1135,6 +1135,7 @@ public:
         status += "  |  " + juce::String(static_cast<int>(selection.count)) + " selected";
         status += "  |  Edit cursor: step " + juce::String(insertionStep + 1.0, 3);
         if (editingClips > 1) status += "  |  editing " + juce::String(editingClips) + " clips";
+        if (pattern.groove.on()) status += "  |  Groove on: notes play shifted, shown as written";
         if (ghostSource != GhostNoteSource::off) {
             const auto ghosts = static_cast<int>(ghostNoteCount());
             status += "  |  " + juce::String(ghosts) + (ghosts == 1 ? " ghost note" : " ghost notes");
@@ -1970,6 +1971,12 @@ public:
             pool.addItem(extractGrooveAction, "Extract groove from clip", singleClip && grooves.size() < maxGrooves);
             for (std::size_t i = 0; i < grooves.size(); ++i)
                 pool.addItem(grooveActionBase + static_cast<int>(i), "Commit " + grooves[i].name + "...", singleClip && !locked);
+            // PARITY-29 part 2: a groove the clip carries and plays live, leaving its notes as written.
+            for (std::size_t i = 0; i < grooves.size(); ++i)
+                pool.addItem(liveGrooveActionBase + static_cast<int>(i), "Play " + grooves[i].name + " live...", singleClip && !locked);
+            pool.addItem(editLiveGrooveAction, "Edit live groove...", editingClips == 1 && !locked && pattern.groove.on());
+            pool.addItem(bakeLiveGrooveAction, "Bake the live groove into the notes", editingClips == 1 && !locked && pattern.groove.on());
+            pool.addItem(removeLiveGrooveAction, "Remove the live groove", editingClips == 1 && !locked && !(pattern.groove == ClipGroove{}));
             if (!grooves.empty()) {
                 pool.addSeparator();
                 pool.addItem(clearGroovesAction, "Clear groove pool");
@@ -2069,13 +2076,19 @@ private:
                 else if (action == extractGrooveAction) safe->extractClipGroove();
                 else if (action == clearGroovesAction) { safe->grooves.clear(); safe->showStatus("Groove Pool cleared."); }
                 else if (action >= grooveActionBase && action < grooveActionBase + static_cast<int>(maxGrooves))
-                    safe->askCommitGroove(static_cast<std::size_t>(action - grooveActionBase));
+                    safe->askCommitGroove(static_cast<std::size_t>(action - grooveActionBase), false);
+                else if (action >= liveGrooveActionBase && action < liveGrooveActionBase + static_cast<int>(maxGrooves))
+                    safe->askCommitGroove(static_cast<std::size_t>(action - liveGrooveActionBase), true);
+                else if (action == editLiveGrooveAction) safe->askEditLiveGroove();
+                else if (action == bakeLiveGrooveAction) safe->bakeLiveGroove();
+                else if (action == removeLiveGrooveAction) safe->removeLiveGroove();
                 else if (action >= starterClipBase) safe->importStarterClip(static_cast<std::size_t>(action - starterClipBase));
                 if (action != 0) safe->grabKeyboardFocus();
             });
     }
     static constexpr int slideAction = 170, resetDeviationAction = 171, colourAction = 180;
-    static constexpr int extractGrooveAction = 80, clearGroovesAction = 81, grooveActionBase = 100;
+    static constexpr int extractGrooveAction = 80, clearGroovesAction = 81, bakeLiveGrooveAction = 82, removeLiveGrooveAction = 83, editLiveGrooveAction = 84,
+                         grooveActionBase = 100, liveGrooveActionBase = 140;
     static constexpr std::size_t maxGrooves = 32;
     struct NamedGroove { juce::String name; groove::Template value; };
     std::vector<NamedGroove> grooves;
@@ -2092,28 +2105,91 @@ private:
         }
     }
 
-    void askCommitGroove(std::size_t index) {
-        if (locked || editingClips != 1 || index >= grooves.size() || pattern.notes.empty()) return;
+    // Writes the clip's live groove into its notes and drops it, as one Undo step.
+    void bakeLiveGroove() {
+        if (locked || editingClips != 1 || !pattern.groove.on()) return;
+        beginEdit();
+        const auto shaper = pattern.groove;
+        for (auto& note : pattern.notes) note = shaper.shape(note, pattern.loopSteps);
+        pattern.groove = {};
+        changed();
+        endEdit();
+        showStatus("The live groove is now in the notes.");
+    }
+    // Changes the percentages of the groove the clip already plays; its template stays.
+    void askEditLiveGroove() {
+        if (locked || editingClips != 1 || !pattern.groove.on()) return;
+        const auto current = pattern.groove;
+        auto* dialog = new juce::AlertWindow("Edit Live Groove", "The template stays; change how much of it plays.", juce::MessageBoxIconType::NoIcon, this);
+        dialog->addTextEditor("timing", juce::String(current.timing), "Timing %");
+        dialog->addTextEditor("velocity", juce::String(current.velocity), "Velocity %");
+        dialog->addTextEditor("random", juce::String(current.random), "Humanize %");
+        dialog->addTextEditor("amount", juce::String(current.amount), "Groove Amount %");
+        for (const auto* field : {"timing", "velocity", "random", "amount"})
+            dialog->getTextEditor(field)->setInputRestrictions(3, "0123456789");
+        dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<PianoRollEditor> safe(this);
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, current](int action) {
+            if (!safe || action != 1 || safe->locked || safe->editingClips != 1 || !(safe->pattern.groove == current)) return;
+            const auto percent = [dialog](const char* field) {
+                const auto value = dialog->getTextEditorContents(field);
+                return value.isNotEmpty() && value.containsOnly("0123456789") ? value.getIntValue() : -1;
+            };
+            auto edited = current;
+            edited.timing = percent("timing"); edited.velocity = percent("velocity"); edited.random = percent("random"); edited.amount = percent("amount");
+            if (!edited.valid()) { safe->showStatus("Enter percentages from 0 to 100."); return; }
+            if (edited == current) { safe->showStatus("The groove is unchanged."); return; }
+            safe->beginEdit();
+            safe->pattern.groove = edited;
+            safe->changed();
+            safe->endEdit();
+        }), true);
+    }
+    void removeLiveGroove() {
+        if (locked || editingClips != 1 || pattern.groove == ClipGroove{}) return;
+        beginEdit();
+        pattern.groove = {};
+        changed();
+        endEdit();
+        showStatus("The live groove is removed; the notes were never changed.");
+    }
+    // `live`: the clip carries the groove and plays it, notes untouched; otherwise Commit writes it into the notes.
+    void askCommitGroove(std::size_t index, bool live) {
+        if (locked || editingClips != 1 || index >= grooves.size() || (!live && pattern.notes.empty())) return;
         const auto selectedGroove = grooves[index].value;
         const auto revision = grooveTargetRevision;
-        auto* dialog = new juce::AlertWindow("Commit Groove", grooves[index].name, juce::MessageBoxIconType::NoIcon, this);
+        auto* dialog = new juce::AlertWindow(live ? "Play Groove Live" : "Commit Groove", grooves[index].name, juce::MessageBoxIconType::NoIcon, this);
         dialog->addTextEditor("timing", "100", "Timing %");
         dialog->addTextEditor("velocity", "100", "Velocity %");
         dialog->addTextEditor("random", "0", "Humanize %");
         dialog->addTextEditor("amount", "100", "Groove Amount %");
         for (const auto* field : {"timing", "velocity", "random", "amount"})
             dialog->getTextEditor(field)->setInputRestrictions(3, "0123456789");
-        dialog->addButton("Commit", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton(live ? "Apply" : "Commit", 1, juce::KeyPress(juce::KeyPress::returnKey));
         dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<PianoRollEditor> safe(this);
-        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, selectedGroove, revision](int action) {
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, dialog, selectedGroove, revision, live](int action) {
             if (!safe || action != 1 || safe->locked || safe->editingClips != 1 || revision != safe->grooveTargetRevision) return;
             const auto percent = [dialog](const char* field) {
                 const auto value = dialog->getTextEditorContents(field);
                 return value.isNotEmpty() && value.containsOnly("0123456789") ? value.getIntValue() : -1;
             };
-            const auto adjusted = groove::apply(safe->pattern, selectedGroove,
-                {percent("timing"), percent("velocity"), percent("random"), percent("amount")});
+            const groove::Settings entered{percent("timing"), percent("velocity"), percent("random"), percent("amount")};
+            if (live) {
+                if (!entered.valid()) { safe->showStatus("Enter percentages from 0 to 100."); return; }
+                const auto carried = groove::toClipGroove(selectedGroove, entered);
+                if (!carried.valid()) { safe->showStatus("That groove cannot be played live."); return; }
+                if (safe->pattern.groove == carried) { safe->showStatus("The clip already plays that groove."); return; }
+                safe->beginEdit();
+                safe->pattern.groove = carried;
+                safe->changed();
+                safe->endEdit();
+                safe->showStatus("The clip now plays the groove live; its notes are as written.");
+                return;
+            }
+            if (safe->pattern.groove.on()) safe->showStatus("The clip's live groove was replaced by this Commit.");
+            const auto adjusted = groove::apply(safe->pattern, selectedGroove, entered);
             if (!adjusted) { safe->showStatus("Enter percentages from 0 to 100."); return; }
             if (samePianoRollPattern(safe->pattern, *adjusted)) { safe->showStatus("Groove made no changes."); return; }
             safe->beginEdit();
