@@ -823,6 +823,8 @@ private:
     int deviceInputCount{};
     std::array<bool, sessionTracks> audioClipMode{};
     double sampleRate{44100.0};
+    std::array<float, alien::maxMacroFollowers> followerLevels{};   // audio thread only: each envelope follower's smoothed level
+    std::array<float, alien::maxSessionTracks> lastTrackPeaks{};   // each Session track's peak in the block before
     double lfoSeconds{}, lfoBeats{};   // audio thread only: how long the macro LFOs have been running (PARITY-34)
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes
     bool wasPlaying{}, midiClockContinuePending{};

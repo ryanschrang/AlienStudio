@@ -1180,6 +1180,7 @@ int main() {
     pluginPresetCommandChecks();
     rackMacroCommandChecks();
     macroLfoChecks();
+    macroFollowerChecks();
     rackMacroAutomationChecks();
     rackPresetChecks();
     instrumentRackPresetChecks();
