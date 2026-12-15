@@ -1205,7 +1205,27 @@ static void macroLfoFormatChecks() {
     parsed.getDynamicObject()->setProperty("version", 103);
     require(alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro with no LFO still loads from format 103");
 }
+static void macroFollowerFormatChecks() {
+    auto source = std::make_unique<alien::SessionProjectData>();
+    auto& f = source->masterPlugins.macros[4].follower;
+    f.on = true; f.source = 0x0123456789abcdefULL; f.attackMs = 4.0f; f.releaseMs = 321.0f; f.depth = -0.75f; f.gain = 3.0f;
+    auto restored = std::make_unique<alien::SessionProjectData>();
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(*source), *restored, error) && restored->masterPlugins.macros[4].follower == f
+            && restored->masterPlugins == source->masterPlugins, "a macro envelope follower round-trips through a project file");
+    auto parsed = juce::JSON::parse(alien::serializeSessionProject(*source));
+    parsed.getDynamicObject()->setProperty("version", 104);
+    require(!alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro envelope follower in a format 104 file is refused");
+    source->masterPlugins.macros[4].follower.source = 0;
+    require(!source->valid(), "a follower that is on needs a track");
+    auto plain = std::make_unique<alien::SessionProjectData>();
+    plain->masterPlugins.macros[0].lfo.on = true;
+    parsed = juce::JSON::parse(alien::serializeSessionProject(*plain));
+    parsed.getDynamicObject()->setProperty("version", 104);
+    require(alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro with only an LFO still loads from format 104");
+}
 int main() {
+    macroFollowerFormatChecks();
     macroLfoFormatChecks();
     manyEffectsFormatChecks();
     instrumentAuxFormatChecks();

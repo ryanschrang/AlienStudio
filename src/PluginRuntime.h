@@ -666,15 +666,23 @@ public:
         }
         return changed;
     }
-    // Audio thread: each macro whose LFO is on (PARITY-34 part 1) moves the parameters it is mapped to, to the knob's
+    // Audio thread: each macro whose LFO or envelope follower is on (PARITY-34) moves the parameters it is mapped to, to the knob's
     // value moved by the LFO `seconds` and `beats` into its run. `skip` names the macros left out (a Song lane that
     // plays them). The knob itself and the document do not change, so this adds no Undo step. No allocation, no lock.
     template <class Skip>
-    int applyMacroLfos(const std::vector<automation::MacroLfoPlayback>& lfos, double seconds, double beats, Skip&& skip) noexcept {
+    int applyMacroLfos(const std::vector<automation::MacroLfoPlayback>& lfos, double seconds, double beats, Skip&& skip,
+                       const float* followerLevels = nullptr, std::size_t levelCount = 0) noexcept {
         int changed = 0;
+        std::size_t index = 0;
         for (const auto& macro : lfos) {
-            if (!macro.lfo.on || skip(macro)) continue;
-            const float value = macro.lfo.apply(macro.base, seconds, beats);
+            const auto at = index++;
+            // PARITY-34 part 2: an envelope follower adds the level it follows (0 to 1, smoothed by the caller) times its depth.
+            const bool following = macro.follower.on && macro.source >= 0 && followerLevels != nullptr && at < levelCount;
+            if ((!macro.lfo.on && !following) || skip(macro)) continue;
+            float value = macro.base;
+            if (macro.lfo.on) value += lfoShape(macro.lfo.shape, macro.lfo.position(seconds, beats)) * macro.lfo.depth;
+            if (following) value += followerLevels[at] * macro.follower.depth;
+            value = std::clamp(value, 0.0f, 1.0f);
             for (const auto& target : macro.targets)
                 changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
         }

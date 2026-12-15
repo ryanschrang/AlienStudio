@@ -727,6 +727,7 @@ static void relinkAudioCommandChecks() {
 #include "ControlSurfaceTests.h"
 #include "AutomationWriterTests.h"
 #include "TempoRampTests.h"
+#include "AutomationToolsTests.h"
 #include "SongLengthCommandTests.h"
 #include "SongTakeCommandTests.h"
 #include "RecordedTakeCommandTests.h"
@@ -1170,6 +1171,7 @@ int main() {
     controlSurfaceChecks();
     automationWriterChecks();
     tempoRampChecks();
+    automationToolsChecks();
     removeClipAudioChecks();
     sendCommandChecks();
     returnCommandChecks();
@@ -1182,6 +1184,7 @@ int main() {
     pluginPresetCommandChecks();
     rackMacroCommandChecks();
     macroLfoChecks();
+    macroFollowerChecks();
     rackMacroAutomationChecks();
     rackPresetChecks();
     instrumentRackPresetChecks();

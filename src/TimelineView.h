@@ -10,6 +10,7 @@
 #include "ChordDetect.h"
 #include "ChordDetectAudio.h"
 #include "ChordFit.h"
+#include "AutomationTools.h"
 #include "CommandEngine.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
@@ -3424,7 +3425,10 @@ public:
     explicit TrackAutomationEditor(ProjectController& owner) : controller(owner) {
         setName("Track automation");
         addAndMakeVisible(trackBox); addAndMakeVisible(parameterBox); addAndMakeVisible(curveBox);
-        addAndMakeVisible(enableButton); addAndMakeVisible(modeBox); addAndMakeVisible(hint);
+        addAndMakeVisible(enableButton); addAndMakeVisible(modeBox); addAndMakeVisible(toolsButton); addAndMakeVisible(hint);
+        toolsButton.setButtonText("Tools"); toolsButton.setName("Automation tools");
+        toolsButton.setTooltip("Reshape this lane: thin out points, scale or compress it, or stamp an LFO. Works on the Song loop range when a loop is set, otherwise on the whole lane");
+        toolsButton.onClick = [this] { showToolsMenu(); };
         // P0 WS-5: how the lane records the mixer's moves while the Song plays. Off is the read mode: it plays only.
         modeBox.setName("Automation mode");
         modeBox.addItem("Off", 1); modeBox.addItem("Write", 2); modeBox.addItem("Latch", 3); modeBox.addItem("Touch", 4);
@@ -3508,6 +3512,7 @@ public:
         const auto lane = laneRef();
         modeBox.setSelectedId(lane && armable() ? static_cast<int>(automation_edit::laneMode(d, *lane)) + 1 : 1, juce::dontSendNotification);
         modeBox.setEnabled(lane.has_value() && armable() && !controller.isBusy());
+        toolsButton.setEnabled(lane.has_value() && !controller.isBusy());
         repaint();
     }
     void resized() override {
@@ -3523,6 +3528,7 @@ public:
         }
         enableButton.setBounds(bar.removeFromLeft(60)); bar.removeFromLeft(6);
         modeBox.setBounds(bar.removeFromLeft(80)); bar.removeFromLeft(6);
+        toolsButton.setBounds(bar.removeFromLeft(56)); bar.removeFromLeft(6);
         hint.setBounds(bar);
     }
     void paint(juce::Graphics& g) override {
@@ -3600,6 +3606,67 @@ public:
     void mouseUp(const juce::MouseEvent&) override { if (preview) finish(); }
 private:
     inline static const juce::String helpText{"Click to add; drag to move; right-click a point to delete. Values are absolute."};
+    // PARITY-33 part 1: reshapes the Song loop range of the lane (the whole lane when no loop is set): thin out points,
+    // scale or compress the values, stamp an LFO. Each is one WriteAutomationLane, so one Undo step.
+    void showToolsMenu() {
+        const auto lane = laneRef();
+        if (!lane || controller.isBusy()) return;
+        juce::PopupMenu menu, thin, scale, stamp;
+        static constexpr const char* tolerance[] = {"Light", "Medium", "Strong"};
+        static constexpr double factors[] = {0.25, 0.5, 0.75, 1.25, 1.5, 2.0};
+        static constexpr const char* shapes[] = {"Sine", "Triangle", "Saw", "Square"};
+        static constexpr double cycles[] = {1.0, 2.0, 4.0, 8.0};
+        for (int i = 0; i < 3; ++i) thin.addItem(100 + i, tolerance[i]);
+        for (int i = 0; i < 6; ++i) scale.addItem(200 + i, juce::String(juce::roundToInt(factors[i] * 100.0)) + "%");
+        for (int s = 0; s < 4; ++s) {
+            juce::PopupMenu shape;
+            for (int c = 0; c < 4; ++c) shape.addItem(300 + s * 10 + c, juce::String(static_cast<int>(cycles[c])) + (c == 0 ? " cycle" : " cycles"));
+            stamp.addSubMenu(shapes[s], shape);
+        }
+        menu.addSubMenu("Thin out points", thin);
+        menu.addSubMenu("Scale or compress", scale);
+        menu.addSubMenu("Stamp an LFO (needs a loop)", stamp);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&toolsButton), [this, safe = juce::Component::SafePointer<TrackAutomationEditor>(this), lane = *lane](int id) {
+            if (safe == nullptr || id == 0) return;
+            applyTool(lane, id);
+        });
+    }
+    void applyTool(const automation_edit::LaneRef& lane, int id) {
+        if (controller.isBusy()) return;
+        static constexpr double tolerances[] = {0.005, 0.02, 0.05};
+        static constexpr double factors[] = {0.25, 0.5, 0.75, 1.25, 1.5, 2.0};
+        static constexpr double cycles[] = {1.0, 2.0, 4.0, 8.0};
+        const auto& d = controller.document();
+        const auto* held = automation_edit::pointsOf(d, lane);
+        const bool limited = !normalized();
+        const float low = limited ? automation::minimum(selectedParameter()) : 0.0f, high = limited ? automation::maximum(selectedParameter()) : 1.0f;
+        std::int64_t from = 0, to = 0;
+        if (d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart) { from = d.timeline.loopStart; to = d.timeline.loopEnd; }
+        else if (held != nullptr && !held->empty()) { from = held->front().tick; to = held->back().tick; }
+        std::vector<automation::Point> result;
+        juce::String name;
+        if (id >= 300) {
+            if (!(d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart)) { tell("Set a loop range on the Song first: an LFO is stamped across it."); return; }
+            const int shape = (id - 300) / 10, cycle = (id - 300) % 10;
+            if (shape < 0 || shape > 3 || cycle < 0 || cycle > 3) return;
+            float centre = (low + high) / 2.0f;
+            if (held != nullptr) {
+                const auto inside = automation_tools::within(*held, from, to);
+                if (!inside.empty()) { double sum = 0.0; for (const auto& p : inside) sum += p.value; centre = static_cast<float>(sum / static_cast<double>(inside.size())); }
+            }
+            // The waves in the menu are Sine, Triangle, Saw, Square: LfoShape's first four.
+            result = automation_tools::stampLfo(from, to, shape, cycles[cycle], 0.5, centre, low, high);
+            name = "Stamp LFO";
+        } else {
+            if (held == nullptr || held->empty()) { tell("This lane has no points to reshape yet."); return; }
+            if (id >= 200) { const int i = id - 200; if (i < 0 || i > 5) return; result = automation_tools::scale(*held, from, to, factors[i], low, high); name = "Scale automation"; }
+            else { const int i = id - 100; if (i < 0 || i > 2) return; result = automation_tools::thin(*held, from, to, tolerances[i] * static_cast<double>(high - low)); name = "Thin automation"; }
+        }
+        if (result.empty()) { tell("Nothing to change in that range."); return; }
+        const auto why = command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, from, to, std::make_shared<const std::vector<automation::Point>>(std::move(result))}}, name).error;
+        refresh();
+        tell(why);
+    }
     // Shows why an automation command was refused in place of the help line, or the help line again.
     void tell(const juce::String& why) { hint.setText(why.isNotEmpty() ? why : helpText, juce::dontSendNotification); }
     // The chosen lane, as the automation commands name it, or none where there is no plugin parameter to choose.
@@ -3844,7 +3911,7 @@ private:
     juce::ComboBox trackBox, parameterBox, curveBox, modeBox;
     juce::Slider handle1, handle2;
     juce::Label handle1Label, handle2Label;
-    juce::TextButton enableButton;
+    juce::TextButton enableButton, toolsButton;
     juce::Label hint;
     std::optional<timeline::Timeline> preview, base;
     std::optional<automation::Point> origin;   // the point a drag moves, or none when it adds one

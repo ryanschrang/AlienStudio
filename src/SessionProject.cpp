@@ -1996,6 +1996,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
+    if (formatVersion < 105) {   // before 105 a macro had no envelope follower
+        const auto hasFollower = [](const PluginRackState& rack) {
+            return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return !m.follower.isDefault(); });
+        };
+        if (hasFollower(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), hasFollower)
+            || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), hasFollower) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), hasFollower)) {
+            error = "A macro envelope follower requires format 105.";
+            return false;
+        }
+    }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }

@@ -1,5 +1,6 @@
 #pragma once
 #include "DrumPadFx.h"
+#include "MacroFollower.h"
 #include "MacroLfo.h"
 #include "SessionCapacity.h"
 #include <juce_core/juce_core.h>
@@ -102,11 +103,12 @@ struct RackMacro {
     juce::String name;   // empty: "Macro N"
     float value{};
     std::vector<MacroTarget> targets;
+    MacroFollower follower;   // PARITY-34 part 2, format 105: also moves the value with a track's level
     MacroLfo lfo;   // PARITY-34 part 1, format 104: moves the value around the knob while the audio runs
     bool operator==(const RackMacro&) const = default;
-    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault(); }
+    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault() && follower.isDefault(); }
     bool valid() const {
-        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid()
+        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid() || !follower.valid()
             || targets.size() > static_cast<std::size_t>(maxMacroTargets)) return false;
         for (std::size_t i = 0; i < targets.size(); ++i) {
             if (!targets[i].valid()) return false;
@@ -422,6 +424,13 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 lo->setProperty("depth", static_cast<double>(m.lfo.depth)); lo->setProperty("phase", static_cast<double>(m.lfo.phase));
                 mo->setProperty("lfo", lfo);
             }
+            if (!m.follower.isDefault()) {   // format 105
+                auto follower = juce::var(new juce::DynamicObject()); auto* fo = follower.getDynamicObject();
+                fo->setProperty("on", m.follower.on); fo->setProperty("source", instanceIdString(m.follower.source));
+                fo->setProperty("attackMs", static_cast<double>(m.follower.attackMs)); fo->setProperty("releaseMs", static_cast<double>(m.follower.releaseMs));
+                fo->setProperty("depth", static_cast<double>(m.follower.depth)); fo->setProperty("gain", static_cast<double>(m.follower.gain));
+                mo->setProperty("follower", follower);
+            }
             macros.add(macro);
         }
         o->setProperty("macros", macros);
@@ -581,6 +590,15 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 l.shape = static_cast<int>(lo->getProperty("shape")); l.division = static_cast<int>(lo->getProperty("division"));
                 if (!number(lo->getProperty("rate"), l.rate) || !number(lo->getProperty("depth"), l.depth) || !number(lo->getProperty("phase"), l.phase)
                     || !l.valid()) return false;
+            }
+            if (mo->hasProperty("follower")) {   // format 105
+                const auto* fo = mo->getProperty("follower").getDynamicObject();
+                if (!fo || !fo->getProperty("on").isBool()) return false;
+                auto& f = macro.follower;
+                f.on = static_cast<bool>(fo->getProperty("on"));
+                if (!parseInstanceId(fo->getProperty("source"), f.source) || !number(fo->getProperty("attackMs"), f.attackMs)
+                    || !number(fo->getProperty("releaseMs"), f.releaseMs) || !number(fo->getProperty("depth"), f.depth)
+                    || !number(fo->getProperty("gain"), f.gain) || !f.valid()) return false;
             }
         }
     }
