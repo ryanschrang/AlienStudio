@@ -305,6 +305,10 @@ juce::var arguments(const Command& command) {
         object->setProperty("stage", detail::stageName(edit->stage)); object->setProperty("rack", edit->rack); object->setProperty("macro", edit->macro);
         if (const auto* c = std::get_if<SetRackMacro>(&command)) object->setProperty("value", c->value);
         if (const auto* c = std::get_if<RenameRackMacro>(&command)) object->setProperty("name", c->name);
+        if (const auto* c = std::get_if<SetMacroLfo>(&command)) {
+            object->setProperty("on", c->on); object->setProperty("shape", c->shape); object->setProperty("sync", c->sync); object->setProperty("rate", c->rate);
+            object->setProperty("division", c->division); object->setProperty("depth", c->depth); object->setProperty("phase", c->phase);
+        }
         if (const auto* c = std::get_if<MapRackMacro>(&command)) {
             object->setProperty("instance", instanceIdString(c->instance)); object->setProperty("parameter", c->parameter);
             object->setProperty("from", c->from); object->setProperty("to", c->to);
@@ -612,6 +616,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
     allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
     allowed[217] = juce::StringArray{"scene", "tempo", "numerator", "denominator"};
+    allowed[218] = juce::StringArray{"stage", "rack", "macro", "on", "shape", "sync", "rate", "division", "depth", "phase"};
     allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send", "inserts"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
@@ -1068,6 +1073,16 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 218: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), macro = integer("macro"), shape = integer("shape"), division = integer("division");
+            const bool on = boolean("on"), sync = boolean("sync");
+            const double rate = number("rate"), depth = number("depth"), phase = number("phase");
+            if (!ok) break;
+            const auto stage = detail::stageNamed(stageText);
+            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
+            command = SetMacroLfo{*stage, rack, macro, on, shape, sync, rate, division, depth, phase};
+            break;
+        }
         case 217: command = SetSceneTrigger{integer("scene"), integer("tempo"), integer("numerator"), integer("denominator")}; break;
         case 216: {
             const int t = integer("track"), s = integer("scene"); const auto name = text("mode");

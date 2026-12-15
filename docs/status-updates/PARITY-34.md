@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: this PR adds the first modulator: an LFO on each rack macro (five shapes, free or tempo-synced, depth and phase; project format 104) with MacroLfo tests (shapes, timing), the SetMacroLfo command tests (Preview, Undo, refusals, script form), a no-allocation audio-path test and a save/load test. Envelope follower, audio-to-CV shaper and formula remapper, and modulators that drive any parameter directly, are not started. Windows listening and CPU checks not run.

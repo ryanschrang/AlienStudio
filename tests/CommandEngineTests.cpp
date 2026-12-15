@@ -1179,6 +1179,7 @@ int main() {
     deviceCommandChecks();
     pluginPresetCommandChecks();
     rackMacroCommandChecks();
+    macroLfoChecks();
     rackMacroAutomationChecks();
     rackPresetChecks();
     instrumentRackPresetChecks();

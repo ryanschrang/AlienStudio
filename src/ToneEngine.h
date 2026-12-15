@@ -823,6 +823,7 @@ private:
     int deviceInputCount{};
     std::array<bool, sessionTracks> audioClipMode{};
     double sampleRate{44100.0};
+    double lfoSeconds{}, lfoBeats{};   // audio thread only: how long the macro LFOs have been running (PARITY-34)
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes
     bool wasPlaying{}, midiClockContinuePending{};
     int wasMode{};

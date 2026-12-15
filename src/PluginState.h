@@ -1,5 +1,6 @@
 #pragma once
 #include "DrumPadFx.h"
+#include "MacroLfo.h"
 #include "SessionCapacity.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
@@ -101,10 +102,11 @@ struct RackMacro {
     juce::String name;   // empty: "Macro N"
     float value{};
     std::vector<MacroTarget> targets;
+    MacroLfo lfo;   // PARITY-34 part 1, format 104: moves the value around the knob while the audio runs
     bool operator==(const RackMacro&) const = default;
-    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty(); }
+    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault(); }
     bool valid() const {
-        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1
+        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid()
             || targets.size() > static_cast<std::size_t>(maxMacroTargets)) return false;
         for (std::size_t i = 0; i < targets.size(); ++i) {
             if (!targets[i].valid()) return false;
@@ -413,6 +415,13 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 targets.add(target);
             }
             mo->setProperty("targets", targets);
+            if (!m.lfo.isDefault()) {   // format 104
+                auto lfo = juce::var(new juce::DynamicObject()); auto* lo = lfo.getDynamicObject();
+                lo->setProperty("on", m.lfo.on); lo->setProperty("shape", m.lfo.shape); lo->setProperty("sync", m.lfo.sync);
+                lo->setProperty("rate", static_cast<double>(m.lfo.rate)); lo->setProperty("division", m.lfo.division);
+                lo->setProperty("depth", static_cast<double>(m.lfo.depth)); lo->setProperty("phase", static_cast<double>(m.lfo.phase));
+                mo->setProperty("lfo", lfo);
+            }
             macros.add(macro);
         }
         o->setProperty("macros", macros);
@@ -562,6 +571,16 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                     || !number(to->getProperty("from"), t.from) || !number(to->getProperty("to"), t.to)) return false;
                 t.parameterId = to->getProperty("parameter").toString();
                 macro.targets.push_back(std::move(t));
+            }
+            if (mo->hasProperty("lfo")) {   // format 104
+                const auto* lo = mo->getProperty("lfo").getDynamicObject();
+                if (!lo || !lo->getProperty("on").isBool() || !lo->getProperty("sync").isBool() || !lo->getProperty("shape").isInt()
+                    || !lo->getProperty("division").isInt()) return false;
+                auto& l = macro.lfo;
+                l.on = static_cast<bool>(lo->getProperty("on")); l.sync = static_cast<bool>(lo->getProperty("sync"));
+                l.shape = static_cast<int>(lo->getProperty("shape")); l.division = static_cast<int>(lo->getProperty("division"));
+                if (!number(lo->getProperty("rate"), l.rate) || !number(lo->getProperty("depth"), l.depth) || !number(lo->getProperty("phase"), l.phase)
+                    || !l.valid()) return false;
             }
         }
     }

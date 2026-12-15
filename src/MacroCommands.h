@@ -6,7 +6,7 @@
 // them, so what Preview predicts is what the live edit does. They change only the document: the host then sets the
 // mapped parameters of the loaded plugins from the macros (PluginHost::applyMacros).
 namespace alien::macro_edit {
-enum class Kind { value, rename, map, unmap, storeVariation, removeVariation, renameVariation };
+enum class Kind { value, rename, map, unmap, storeVariation, removeVariation, renameVariation, lfo };
 struct Edit {
     Kind kind{Kind::value};
     RackStage stage{RackStage::track};
@@ -16,6 +16,7 @@ struct Edit {
     juce::String name;     // rename: empty gives the macro its default name again
     MacroTarget target;    // map: the parameter and its range; unmap: the parameter (its range is ignored)
     int variation{-1};     // update, rename or remove: which, from 0 (storeVariation keeps the macros' values under `name`)
+    MacroLfo lfo;          // lfo: the macro's new LFO settings
 };
 
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
@@ -55,6 +56,9 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return "A macro moves at most " + juce::String(maxMacroTargets) + " parameters.";
         break;
     }
+    case Kind::lfo:
+        if (!e.lfo.valid()) return "An LFO needs a shape 0 to " + juce::String(lfoShapeCount - 1) + ", a division 0 to " + juce::String(lfoDivisionCount - 1) + ", a rate of " + juce::String(minLfoRate) + " to " + juce::String(maxLfoRate) + " Hz, and a depth and phase from 0 to 1.";
+        break;
     case Kind::unmap:
         if (std::none_of(macro.targets.begin(), macro.targets.end(), [&](const MacroTarget& t) { return t.instance == e.target.instance && t.parameterId == e.target.parameterId; }))
             return macroDisplayName(macro, e.macro) + " does not move that parameter.";
@@ -87,6 +91,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         else macro.targets.push_back(e.target);
         break;
     case Kind::unmap: std::erase_if(macro.targets, same); break;
+    case Kind::lfo: macro.lfo = e.lfo; break;
     case Kind::storeVariation: case Kind::removeVariation: case Kind::renameVariation: break;   // handled above
     }
     return {};
