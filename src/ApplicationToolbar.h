@@ -22,6 +22,7 @@ public:
         audioSettings, midiSettings, recordingOptions, plugins, recoverTakes, shortcuts, about,
         detachView, dockView, dockAllViews, saveWindowLayout, resetWindowLayout, keepVersionHistory,
         separateAudioStems,
+        addStemsFromFolder,
         newEmptyProject, saveTemplate, saveDefaultTemplate, clearDefaultTemplate, clearRecentProjects,
         commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
         scriptConsole, publishSnapshot, openSharedSnapshot,
@@ -108,7 +109,7 @@ public:
             case newProject: case openProject: case save: case saveAs: case savePortable:
             case newEmptyProject: case saveTemplate: case saveDefaultTemplate: case clearDefaultTemplate: case clearRecentProjects:
             case saveWindowLayout: case resetWindowLayout: return idle;
-            case separateAudioStems: case scriptConsole: case publishSnapshot: case openSharedSnapshot: return idle;
+            case separateAudioStems: case addStemsFromFolder: case scriptConsole: case publishSnapshot: case openSharedSnapshot: return idle;
             case exportSong: return idle && s.hasSong;
             case exportLoop: return idle && s.hasSong && s.hasLoop;
             case exportMidi: return idle && s.hasSong;
@@ -218,6 +219,7 @@ public:
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
                 item(separateAudioStems, locale::tr(locale::Id::separateAudioStems));
 #endif
+                item(addStemsFromFolder, locale::tr(locale::Id::addStemsFromFolder));
                 menu.addSeparator(); item(quit, locale::tr(locale::Id::exitApp)); break;
             case 1:
                 item(undo, s.undoLabel.isEmpty() ? locale::tr(locale::Id::undo)

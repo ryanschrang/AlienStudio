@@ -45,6 +45,7 @@
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
 #endif
+#include "StemImportPlan.h"
 #include "ExportRange.h"
 #include "PluginHost.h"
 #include "PluginMidiLearn.h"
@@ -762,6 +763,7 @@ private:
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
                 case Menu::separateAudioStems:chooseAudioForSeparation();break;
 #endif
+                case Menu::addStemsFromFolder:chooseStemFolder();break;
                 case Menu::exportSong:showView(5);chooseWavExport();break;
                 case Menu::exportLoop:showView(5);chooseWavExport(controller.timeline().loopStart,controller.timeline().loopEnd);break;
                 case Menu::exportMidi:showView(5);chooseMidiSongExport();break;
@@ -2907,13 +2909,14 @@ private:
         timelineView.setStatus("Separating audio into stems. Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
         std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, manifest, output, cancel] {
-            const auto status = alien::stem_separation::exportWithOnnx(source, manifest, output, *cancel);
-            juce::MessageManager::callAsync([safe, status] {
+            const auto done = alien::stem_separation::exportWithOnnxFolder(source, manifest, output, *cancel);
+            juce::MessageManager::callAsync([safe, status = done.status, directory = done.directory] {
                 if (!safe) return;
                 safe->exportCancellation.reset();
                 safe->setProjectBusy(false);
                 safe->timelineView.setExporting(false);
                 safe->timelineView.setStatus(status);
+                if (directory != juce::File{}) safe->offerStemsOnSong(directory);   // PARITY-35 part 1
             });
             return juce::ThreadPoolJob::jobHasFinished;
         };
@@ -2921,6 +2924,56 @@ private:
     }
     std::unique_ptr<juce::FileChooser> stemFileChooser;
 #endif
+
+    // PARITY-35 part 1: after a separation, offers to put the four stems on four new Song tracks, all starting at the
+    // beginning so they stay lined up with each other. The tracks and names are one Undo step; each stem then loads
+    // like any Song sample (decoded off the message thread).
+    void offerStemsOnSong(const juce::File& directory) {
+        const auto stems = alien::stem_import::plan(directory);
+        if (stems.empty()) return;
+        auto options = juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
+            .withTitle("Add the stems to the Song?")
+            .withMessage("Create four tracks (Drums, Bass, Other, Vocals) and place each stem at the start of the Song?")
+            .withButton("Add tracks").withButton("Not now").withAssociatedComponent(this);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        juce::AlertWindow::showAsync(options, [safe, stems](int choice) {
+            if (safe && choice == 1) safe->addStemsToSong(stems);
+        });
+    }
+    // The same four tracks from a folder of stems made elsewhere (Drums.wav, Bass.wav, Other.wav, Vocals.wav).
+    void chooseStemFolder() {
+        if (projectBusy || controller.isBusy() || stemFolderChooser) return;
+        stemFolderChooser = std::make_unique<juce::FileChooser>("Choose the folder with Drums.wav, Bass.wav, Other.wav and Vocals.wav", juce::File{}, "*");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        stemFolderChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+            [safe](const juce::FileChooser& chooser) {
+                const auto folder = chooser.getResult();
+                juce::MessageManager::callAsync([safe, folder] {
+                    if (!safe) return;
+                    safe->stemFolderChooser.reset();
+                    if (folder == juce::File{}) return;
+                    const auto stems = alien::stem_import::plan(folder);
+                    if (stems.empty()) { safe->timelineView.setStatus("That folder needs Drums.wav, Bass.wav, Other.wav and Vocals.wav."); return; }
+                    safe->addStemsToSong(stems);
+                });
+            });
+    }
+    std::unique_ptr<juce::FileChooser> stemFolderChooser;
+    void addStemsToSong(const std::vector<alien::stem_import::Entry>& stems) {
+        if (projectBusy || controller.isBusy()) { timelineView.setStatus("Finish the current operation, then add the stems from the stem folder."); return; }
+        using namespace alien::command;
+        const int first = controller.document().trackCount();
+        std::vector<Command> commands;
+        for (std::size_t i = 0; i < stems.size(); ++i) {
+            commands.push_back(CreateTrack{});
+            commands.push_back(RenameTrack{first + static_cast<int>(i), stems[i].trackName});
+        }
+        const auto result = CommandEngine(controller).batch(commands, "Add separated stems");
+        if (!result.changed) { timelineView.setStatus(result.error.isNotEmpty() ? result.error : "Could not add the stem tracks."); return; }
+        refreshExtraViews();
+        for (std::size_t i = 0; i < stems.size(); ++i) importSampleToSong(controller, stems[i].file, first + static_cast<int>(i), 0, true);
+        timelineView.setStatus("Added four stem tracks; the audio loads onto them now.");
+    }
 
     void chooseStemExport(std::int64_t from, std::int64_t to) {
         if (exportCancellation) { exportCancellation->store(true); return; }
