@@ -746,7 +746,8 @@ private:
             else if(op==2&&onRemoveLayerEffect)onRemoveLayerEffect(layer,effect);
             return;
         }
-        if(onAction && slot.getSelectedId()>0)onAction(op,slot.getSelectedId()-2);
+        // Opening an editor names a plugin by its slot number; every other action names the FX by its index.
+        if(onAction && slot.getSelectedId()>0){const int at=slot.getSelectedId()-2;onAction(op,op==0?fxSlotCode(at):at);}
     }
 public:
     // Opens the keys-and-level dialog for the selected layer (Layer keys...). Keys are MIDI notes 0 to 127; velocities

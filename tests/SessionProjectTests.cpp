@@ -1160,7 +1160,32 @@ static void instrumentAuxFormatChecks() {
     require(alien::serializeSessionProject(*source).isEmpty(), "a project cannot route an auxiliary bus to its source track");
 }
 
+static void manyEffectsFormatChecks() {
+    auto source = std::make_unique<alien::SessionProjectData>();
+    for (int i = 0; i < alien::maxEffectSlots; ++i) {
+        source->masterPlugins.effects.emplace_back(R"(<PLUGIN name="Many FX test" format="VST3"/>)", juce::String{});
+        source->masterPlugins.effects.back().instanceId = static_cast<std::uint64_t>(i + 1);
+        source->masterPlugins.effects.back().wet = i % 2 == 0 ? 1.0f : 0.25f;
+    }
+    auto restored = std::make_unique<alien::SessionProjectData>();
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(*source), *restored, error) && restored->masterPlugins.effects.size() == 32
+            && restored->masterPlugins.effects[31].wet == 0.25f && restored->masterPlugins == source->masterPlugins, "a rack of 32 FX round-trips through a project file");
+    source->masterPlugins.effects.emplace_back(R"(<PLUGIN name="One too many" format="VST3"/>)", juce::String{});
+    source->masterPlugins.effects.back().instanceId = 33;
+    require(!source->valid(), "33 FX in a rack is not a valid project");
+    // A file that says it is format 102 cannot hold more than eight FX in a rack.
+    source->masterPlugins.effects.resize(9);
+    auto text = alien::serializeSessionProject(*source);
+    auto parsed = juce::JSON::parse(text);
+    require(parsed.getDynamicObject() != nullptr, "the project is a JSON object");
+    parsed.getDynamicObject()->setProperty("version", 102);
+    require(!alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "nine FX in a format 102 file are refused");
+    parsed.getDynamicObject()->setProperty("version", alien::sessionProjectFormatVersion);
+    require(alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error) && restored->masterPlugins.effects.size() == 9, "nine FX load in the current format");
+}
 int main() {
+    manyEffectsFormatChecks();
     instrumentAuxFormatChecks();
     slotMixFormatChecks();
     midiFxLaneFormatTests();

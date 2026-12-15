@@ -1978,6 +1978,14 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
     if (formatVersion < 102)
         for (const auto& f : parsed.sceneFollows)
             if (f.hasDual()) { error = "Scene A/B follow actions require format 102."; return false; }
+    if (formatVersion < 103) {   // before 103 a rack held at most eight FX
+        const auto tooMany = [](const PluginRackState& rack) { return rack.effects.size() > static_cast<std::size_t>(baseEffectSlots); };
+        if (tooMany(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), tooMany)
+            || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), tooMany) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), tooMany)) {
+            error = "More than eight FX in a rack require format 103.";
+            return false;
+        }
+    }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }

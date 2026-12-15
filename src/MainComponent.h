@@ -308,7 +308,7 @@ public:
                     return;
                 }
             }
-            const int index = layer < 0 ? effect : alien::PluginRuntime::layerEffectSlot(layer, effect);
+            const int index = layer < 0 ? alien::fxSlotCode(effect) : alien::PluginRuntime::layerEffectSlot(layer, effect);
             auto& live = engine.plugins->racks[static_cast<std::size_t>(pluginTarget())].slotAt(index);
             if (live.instanceId == instance) live.wet.set(wet);
             if (commit) refreshPlugins();
@@ -3666,9 +3666,10 @@ private:
         if(projectBusy || controller.isBusy())return;
         const int rack=pluginTarget();
         alien::plugin_presets::Found found; std::uint64_t instance=0;
-        const auto problem=pluginHost.presets(rack,slot,found,instance);
+        const int hostSlot=alien::fxSlotCode(slot);   // the host names an FX by its slot number
+        const auto problem=pluginHost.presets(rack,hostSlot,found,instance);
         if(problem.isNotEmpty()){pluginPanel.setStatus(problem);refreshPlugins();return;}
-        const auto* processor=pluginHost.processorAt(rack,slot);
+        const auto* processor=pluginHost.processorAt(rack,hostSlot);
         const auto name=processor!=nullptr?processor->getName():juce::String("Plugin");
         const auto [stage, address] = pluginRackAddress();
         const auto target = alien::preset_edit::capture(controller.document(), stage, address, slot);

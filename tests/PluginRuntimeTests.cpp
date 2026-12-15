@@ -164,7 +164,8 @@ static void busLayoutChecks() {
     require(!alien::detail::configureVst3(*stereoInstrument, {}, true, error), "an instrument needs a stereo output");
 
     // Played by the runtime: a mono effect hears L+R and plays on both sides; the instrument fills both sides.
-    alien::PluginRuntime runtime;
+    const auto runtimeOwner = std::make_unique<alien::PluginRuntime>();   // a runtime is too large for the stack
+    auto& runtime = *runtimeOwner;
     runtime.prepare(48000);
     runtime.useTracks(4);
     const auto put = [&](int track, std::unique_ptr<juce::AudioProcessor> processor, bool instrument) {
@@ -248,6 +249,36 @@ static void instrumentAuxChecks() {
             "the raw stereo auxiliary bus preserves channel separation");
 }
 
+static void manyEffectSlotChecks() {
+    using alien::PluginRuntime;
+    // The numbers older projects use for the first eight FX, the layers and their FX do not move; FX 9 to 32 follow them.
+    require(PluginRuntime::fxSlot(0) == 0 && PluginRuntime::fxSlot(7) == 7, "the first eight FX keep their slot numbers");
+    require(PluginRuntime::fxSlot(8) == PluginRuntime::extraEffectSlotBase && PluginRuntime::fxSlot(8) == 23, "FX 9 is bound after the layers' own FX");
+    require(PluginRuntime::fxSlot(31) == alien::automation::maxBoundSlot - 1, "FX 32 is the last bindable slot");
+    require(PluginRuntime::fxSlot(-1) == -1, "the instrument stays slot -1");
+    for (int i = 0; i < PluginRuntime::maxEffectSlots; ++i)
+        require(PluginRuntime::fxIndex(PluginRuntime::fxSlot(i)) == i && !PluginRuntime::isLayerSlot(PluginRuntime::fxSlot(i))
+                && !PluginRuntime::isLayerEffectSlot(PluginRuntime::fxSlot(i)), "every FX slot number maps back to its FX and is no layer");
+    require(PluginRuntime::fxIndex(PluginRuntime::layerSlotBase) == -1 && PluginRuntime::fxIndex(PluginRuntime::layerEffectSlot(0, 0)) == -1
+            && PluginRuntime::fxIndex(alien::automation::maxBoundSlot) == -1, "layer slots and out-of-range numbers are no FX");
+
+    auto runtime = std::make_unique<alien::PluginRuntime>();
+    auto& rack = runtime->racks[PluginRuntime::masterIndex];
+    require(&rack.slotAt(PluginRuntime::fxSlot(20)) == &rack.effects[20] && &rack.slotAt(PluginRuntime::fxSlot(3)) == &rack.effects[3],
+            "slotAt reaches an FX past the eighth by its slot number");
+    // An effect in the twelfth slot is processed after eleven others that do nothing.
+    rack.effectCount = 12;
+    for (int i = 0; i < 12; ++i) rack.effects[static_cast<std::size_t>(i)].processor = std::make_unique<TestProcessor>(false, i == 11 ? 2.0f : 1.0f);
+    runtime->prepare(48000);
+    runtime->begin(16, 120, true, 0);
+    runtime->master.setSample(0, 0, 1.0f);
+    runtime->master.setSample(1, 0, 1.0f);
+    const auto before = allocations;
+    runtime->processMaster(16);
+    require(allocations == before, "a twelve-effect rack allocates nothing in the audio callback");
+    require(std::abs(runtime->master.getSample(0, 0) - 2.0f) < 1e-6f && std::abs(runtime->master.getSample(1, 0) - 2.0f) < 1e-6f,
+            "the twelfth effect processes the mix");
+}
 static void slotMixChecks() {
     auto runtime = std::make_unique<alien::PluginRuntime>();
     auto& rack = runtime->racks[alien::PluginRuntime::masterIndex];
@@ -355,6 +386,7 @@ static void hostedPadChecks() {
 }
 
 int main(){
+    manyEffectSlotChecks();
     hostedPadChecks();
     instrumentAuxChecks();
     slotMixChecks();

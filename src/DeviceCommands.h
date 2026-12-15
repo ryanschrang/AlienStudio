@@ -8,7 +8,7 @@
 // touch a plugin: the host captures live state first and rebuilds the racks afterwards.
 namespace alien::device_edit {
 inline constexpr int instrumentSlot = -1;
-inline constexpr int maxEffects = 8;
+inline constexpr int maxEffects = maxEffectSlots;
 
 // addLayer, removeLayer and setLayer edit a track's instrument layers (instrument racks part 2): `slot` is the layer.
 // addLayerEffect and removeLayerEffect edit a layer's own FX (part 3): `slot` is the layer, `to` the effect removed.
@@ -117,7 +117,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             if (!instrument) return "Select an instrument for the instrument slot, or an FX plugin for Add FX.";
         } else {
             if (instrument) return "Select an instrument for the instrument slot, or an FX plugin for Add FX.";
-            if (count >= maxEffects) return "Each rack supports eight FX slots.";
+            if (count >= maxEffects) return "Each rack supports 32 FX slots.";
             if (e.slot < 0 || e.slot > count) return "An effect goes in FX slot 1 to " + juce::String(count + 1) + " of this rack.";
         }
         return identityUsed(d, e.device.instanceId) ? "That device is already in the project." : juce::String{};
