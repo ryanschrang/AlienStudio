@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: PARITY-24 slice 1 widens the project and Song tempo range to 20-999 whole BPM and adds Tap tempo (src/TapTempo.h, TapTempoTests: averaging, outlier, restart and clamp cases) and +/- nudge buttons on the top bar (SongFlowTests). Fractional BPM and tempo ramps are not done; the Session scene tempo list stays 60-200 and sample-preview tempo matching stays 60-200. Windows listening not run.

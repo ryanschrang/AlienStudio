@@ -656,7 +656,7 @@ static void tempoMapControllerTests() {
     using alien::command::SetTempoChange; using alien::command::MoveTempoChange;
     require(tempo(SetTempoChange{2 * bar, 60.0}) && c.undoLabel() == "Tempo change" && published() == base + 1,
         "a tempo change is one undo step and republishes the song");
-    require(!tempo(SetTempoChange{0, 90.0}) && !tempo(SetTempoChange{bar, 300.0}) && !tempo(SetTempoChange{2 * bar, 60.0}),
+    require(!tempo(SetTempoChange{0, 90.0}) && !tempo(SetTempoChange{bar, 1000.0}) && !tempo(SetTempoChange{2 * bar, 60.0}),
         "tick 0, out-of-range tempos and repeats are refused");
     require(tempo(MoveTempoChange{2 * bar, bar}) && c.timeline().tempoAt(bar) == 60.0 && c.undoLabel() == "Move tempo change", "a change moves");
     require(c.undo() && c.timeline().tempoAt(bar) == 120.0 && c.timeline().tempoAt(2 * bar) == 60.0, "and the move undoes");
