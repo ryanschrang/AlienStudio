@@ -236,6 +236,7 @@ artwork stay original.
 | MIDI-07 | Note repeat (Logic Step Sequencer) | Planned | Tempo-synced from live input |
 | MIDI-08 | MPE recording and editing | Planned | Per-note pitch bend, pressure and slide |
 | MIDI-09 | Alternative tuning systems | Planned | Tuning files applied to built-in instruments |
+| MIDI-10 | MIDI 2.0 (UMP, MIDI-CI) through Windows MIDI Services | Planned | Not started. Input and output use JUCE's MIDI 1.0 path today, with no UMP handling (COMPETITIVE_AUDIT C10). Windows MIDI Services (microsoft/MIDI, MIT) is the Windows MIDI 2.0 stack, with compatibility for MIDI 1.0 apps. Waits on a MIDI 2.0 device to test with; would add a Windows-only second input/output path beside JUCE's. |
 | WARP-04 | Real-time clip warping that follows the song tempo (Live Warp, Logic Flex Time) | Partial | Song warp markers follow tempo changes through background-prepared pitch-preserving caches (WARP-03). Continuous live stretching while the tempo is being changed remains future work. |
 | TEMPO-02 | Tempo detection for imported audio (Logic Smart Tempo) | Planned | Background analysis; never on the audio thread |
 | PITCH-01 | Pitch correction and note-level pitch editing (Logic Flex Pitch, FL Newtone) | Planned | |
