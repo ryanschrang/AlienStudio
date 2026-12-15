@@ -306,11 +306,11 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     struct RestoreOfflineFlags {
         PluginRuntime& runtime;
         std::array<bool,PluginRuntime::rackCount> frozen{};
-        std::array<std::array<bool,8>,PluginRuntime::rackCount> bypass{};
+        std::array<std::array<bool,PluginRuntime::maxEffectSlots>,PluginRuntime::rackCount> bypass{};
         explicit RestoreOfflineFlags(PluginRuntime& owner) : runtime(owner) {
-            for(std::size_t r=0;r<frozen.size();++r){frozen[r]=runtime.racks[r].frozen;for(std::size_t i=0;i<8;++i)bypass[r][i]=runtime.racks[r].effects[i].bypass;}
+            for(std::size_t r=0;r<frozen.size();++r){frozen[r]=runtime.racks[r].frozen;for(std::size_t i=0;i<bypass[r].size();++i)bypass[r][i]=runtime.racks[r].effects[i].bypass;}
         }
-        ~RestoreOfflineFlags(){for(std::size_t r=0;r<frozen.size();++r){runtime.racks[r].frozen=frozen[r];for(std::size_t i=0;i<8;++i)runtime.racks[r].effects[i].bypass=bypass[r][i];}}
+        ~RestoreOfflineFlags(){for(std::size_t r=0;r<frozen.size();++r){runtime.racks[r].frozen=frozen[r];for(std::size_t i=0;i<bypass[r].size();++i)runtime.racks[r].effects[i].bypass=bypass[r][i];}}
     } restoreFlags(*engine->plugins);
     if (capture) {
         engine->stemCapture = std::make_unique<StemCapture>();engine->stemCapture->freezeTrack=options.freezeTrack;

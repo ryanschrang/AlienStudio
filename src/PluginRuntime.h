@@ -93,19 +93,29 @@ public:
         KeySource keyFrom{KeySource::track};
     };
     // A track's instrument layers (instrument racks part 2) are reported and bound as slots layerSlotBase + layer,
-    // past the eight FX slots; -1 stays the instrument.
+    // past the first eight FX slots; -1 stays the instrument.
     static constexpr int layerSlotBase = 8;
     static constexpr bool isLayerSlot(int index) noexcept { return index >= layerSlotBase && index < layerSlotBase + maxInstrumentLayers; }
     // A layer's own FX (part 3): slot layerEffectSlotBase + layer * maxLayerEffects + effect.
     static constexpr int layerEffectSlotBase = layerSlotBase + maxInstrumentLayers;
     static constexpr int layerEffectSlot(int layer, int effect) noexcept { return layerEffectSlotBase + layer * maxLayerEffects + effect; }
     static constexpr bool isLayerEffectSlot(int index) noexcept { return index >= layerEffectSlotBase && index < layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects; }
-    static_assert(layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects == automation::maxBoundSlot, "automation binds every layer slot");
+    // FX slots 9 to 32 (format 103) are bound after the layers' own FX, so the numbers every older project and binding
+    // uses for the first eight FX, the layers and their FX stay the same. fxSlot() turns an FX index into its slot number.
+    static constexpr int baseEffectSlots = alien::baseEffectSlots, maxEffectSlots = alien::maxEffectSlots;
+    static constexpr int extraEffectSlotBase = alien::extraEffectSlotBase;
+    static constexpr int fxSlot(int effect) noexcept { return fxSlotCode(effect); }
+    static constexpr bool isExtraEffectSlot(int index) noexcept { return index >= extraEffectSlotBase && index < extraEffectSlotBase + maxEffectSlots - baseEffectSlots; }
+    // The FX index a slot number names, or -1 when it is not an FX slot.
+    static constexpr int fxIndex(int index) noexcept {
+        return index >= 0 && index < baseEffectSlots ? index : isExtraEffectSlot(index) ? index - extraEffectSlotBase + baseEffectSlots : -1;
+    }
+    static_assert(extraEffectSlotBase + maxEffectSlots - baseEffectSlots == automation::maxBoundSlot, "automation binds every slot");
     struct LayerSettings { int lowKey{0}, highKey{127}; float gain{1.0f}; int lowVelocity{1}, highVelocity{127}, transpose{0}; };
     struct Rack {
         Slot instrument;
         bool instrumentAssigned{}, frozen{};
-        std::array<Slot,8> effects;
+        std::array<Slot,maxEffectSlots> effects;
         int effectCount{};
         std::array<Slot,maxInstrumentLayers> layers;   // a track's extra instruments, set by the host while detached
         std::array<LayerSettings,maxInstrumentLayers> layerSettings;
@@ -115,7 +125,7 @@ public:
         // Parallel chains (ROADMAP 6.3): which chain each FX slot belongs to and how the chains mix. `parallel.chains` of 0
         // is the ordinary serial rack. The mix is set by the host while detached; the audio thread keeps the levels it
         // last used, to ramp from them.
-        std::array<std::uint8_t,8> effectChain{};
+        std::array<std::uint8_t,maxEffectSlots> effectChain{};
         ParallelRack parallel;
         std::array<float,maxParallelChains> chainLevel{};
         bool chainLevelKnown{};
@@ -126,7 +136,7 @@ public:
                 const int at = index - layerEffectSlotBase;
                 return layerEffects[static_cast<std::size_t>(at / maxLayerEffects)][static_cast<std::size_t>(at % maxLayerEffects)];
             }
-            return effects[static_cast<std::size_t>(index)];
+            return effects[static_cast<std::size_t>(isExtraEffectSlot(index) ? fxIndex(index) : index)];
         }
     };
     struct PadChain {
@@ -211,7 +221,7 @@ public:
         for (auto& stage : channelStages) { delete stage.pending.exchange(nullptr); delete stage.retired.exchange(nullptr); }
         for (int r=0;r<rackCount;++r) {
             destroy(racks[static_cast<std::size_t>(r)].instrument,r,-1);
-            for (int i=0;i<static_cast<int>(racks[static_cast<std::size_t>(r)].effects.size());++i) destroy(racks[static_cast<std::size_t>(r)].effects[static_cast<std::size_t>(i)],r,i);
+            for (int i=0;i<static_cast<int>(racks[static_cast<std::size_t>(r)].effects.size());++i) destroy(racks[static_cast<std::size_t>(r)].effects[static_cast<std::size_t>(i)],r,fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) destroy(racks[static_cast<std::size_t>(r)].layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
             for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
                 destroy(racks[static_cast<std::size_t>(r)].layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],r,layerEffectSlot(l,e));
@@ -275,7 +285,7 @@ public:
         for (int r=0;r<rackCount;++r) {
             auto& rack=racks[static_cast<std::size_t>(r)];
             prepareSlot(rack.instrument,r,-1);
-            for (int i=0;i<static_cast<int>(rack.effects.size());++i) prepareSlot(rack.effects[static_cast<std::size_t>(i)],r,i);
+            for (int i=0;i<static_cast<int>(rack.effects.size());++i) prepareSlot(rack.effects[static_cast<std::size_t>(i)],r,fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) prepareSlot(rack.layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
             for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
                 prepareSlot(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],r,layerEffectSlot(l,e));
@@ -597,7 +607,7 @@ public:
     void runEffects(Rack& rack, int rackIndex, juce::AudioBuffer<float>& buffer, int samples) {
         if (rack.frozen) return;
         if (!rack.parallel.active()) {
-            for (int i = 0; i < rack.effectCount; ++i) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, i, buffer, emptyMidi, samples); }
+            for (int i = 0; i < rack.effectCount; ++i) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, fxSlot(i), buffer, emptyMidi, samples); }
             return;
         }
         samples = std::min(samples, blockSize);
@@ -607,7 +617,7 @@ public:
         for (int c = 0; c < rack.parallel.chains; ++c) {
             for (int ch = 0; ch < 2; ++ch) chainScratch.copyFrom(ch, 0, buffer, ch, 0, samples);
             for (int i = 0; i < rack.effectCount; ++i)
-                if (rack.effectChain[static_cast<std::size_t>(i)] == c) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, i, chainScratch, emptyMidi, samples); }
+                if (rack.effectChain[static_cast<std::size_t>(i)] == c) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, fxSlot(i), chainScratch, emptyMidi, samples); }
             align(lines[static_cast<std::size_t>(c)], chainScratch, samples, slowest - chainLatency(rack, c));
             const float target = rack.parallel.level(c);
             const float from = rack.chainLevelKnown ? rack.chainLevel[static_cast<std::size_t>(c)] : target;
@@ -999,12 +1009,12 @@ public:
                 double longestChain = 0;
                 for (int c=0;c<rack.parallel.chains;++c) {
                     double chainTail = 0;
-                    for (int i=0;i<rack.effectCount;++i) if (rack.effectChain[static_cast<std::size_t>(i)]==c) chainTail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,i);
+                    for (int i=0;i<rack.effectCount;++i) if (rack.effectChain[static_cast<std::size_t>(i)]==c) chainTail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,fxSlot(i));
                     longestChain = std::max(longestChain, chainTail);
                 }
                 tail += longestChain;
             } else
-                for (int i=0;i<rack.effectCount;++i) tail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,i);
+                for (int i=0;i<rack.effectCount;++i) tail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,fxSlot(i));
             return std::isfinite(tail) ? std::clamp(tail,0.0,30.0) : 30.0;
         };
         double longest=0, busTail=0, returnTail=0;

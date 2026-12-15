@@ -124,8 +124,10 @@ struct MacroPlayback {
     bool operator==(const MacroPlayback&) const = default;
 };
 // A binding's slot: -1 for an instrument, 0 to 7 for an FX slot, 8 to 10 for a track's instrument layers
-// (PluginRuntime::layerSlotBase), 11 to 22 for the layers' own FX (layerEffectSlotBase); anything else binds nothing.
-inline constexpr int maxBoundSlot = 23;
+// (PluginRuntime::layerSlotBase), 11 to 22 for the layers' own FX (layerEffectSlotBase), 23 to 46 for FX slots 9 to 32
+// (PluginRuntime::extraEffectSlotBase; format 103). The first eight keep their numbers so older bindings still point at
+// the same plugin. Anything else binds nothing.
+inline constexpr int maxBoundSlot = 47;
 // Rebuilt off the audio thread. Own IDs so snapshots survive metadata reloads.
 struct ParameterBinding {
     std::uint64_t instance{};

@@ -77,7 +77,8 @@ static void effectTests() {
 
 // A compressor on track 1 keyed by track 0, run through the plugin runtime.
 static void runtimeTests() {
-    alien::PluginRuntime runtime;
+    const auto runtimeOwner = std::make_unique<alien::PluginRuntime>();   // a runtime is too large for the stack
+    auto& runtime = *runtimeOwner;
     auto& rack = runtime.racks[1];
     rack.effects[0].processor = alien::stock::create(alien::stock::catalog[1].id);
     alien::PluginHost::applySidechain(rack.effects[0], compressorState(0), 0);

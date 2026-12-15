@@ -676,6 +676,9 @@ static void rackQueueTests() {
             + static_cast<std::size_t>(alien::maxSessionTracks) * sizeof(alien::DrumKitControls)
             // ROADMAP 6.2 part 5: each pad's eight sends and its output are also held in the sampler's own copy of the pad's settings
             + static_cast<std::size_t>(alien::maxSessionTracks) * static_cast<std::size_t>(alien::drumPadCount) * (alien::DrumPadSettings::sendCount * sizeof(float) + sizeof(int)) * 2
+            // PARITY-25: every rack holds up to 32 FX slots instead of 8, each with its mix state and chain number
+            + static_cast<std::size_t>(alien::PluginRuntime::rackCount) * static_cast<std::size_t>(alien::maxEffectSlots - alien::baseEffectSlots)
+                * (sizeof(alien::PluginRuntime::Slot) + sizeof(std::uint8_t))
             // ROADMAP 7.2: the rings and views that let a track record the master, a track or a bus (two channels per tap)
             + static_cast<std::size_t>(alien::internalTapCount) * 2 * (3 * static_cast<std::size_t>(alien::PluginRuntime::blockSize)) * sizeof(float)
             // FX-03 / INST-11: PWM + unison fields on every synth voice (live + Session tracks + Channel Rack pool)

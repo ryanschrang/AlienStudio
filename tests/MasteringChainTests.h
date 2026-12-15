@@ -236,13 +236,16 @@ static void masteringChainChecks() {
         require(commands.batch(list, mastering::undoLabel).changed && alien::sameContent(preview.after, c.document()) && c.undo(), "the batch matches Preview");
     }
 
-    // Existing devices keep their slots, identities and state; the chain goes after them. Five plus three fills the rack.
+    // Existing devices keep their slots, identities and state; the chain goes after them. The rack's limit minus three, plus three, fills it.
     cmd::CommandEngine commands(c);
-    for (int i = 0; i < 5; ++i) require(commands.execute(cmd::InsertDevice{RackStage::master, 0, i, deviceEffect("Mine " + juce::String(i + 1))}).changed, "existing master effects");
+    const int existing = alien::device_edit::maxEffects - 3;
+    juce::String mine;
+    for (int i = 0; i < existing; ++i) mine += "Mine " + juce::String(i + 1) + ",";
+    for (int i = 0; i < existing; ++i) require(commands.execute(cmd::InsertDevice{RackStage::master, 0, i, deviceEffect("Mine " + juce::String(i + 1))}).changed, "existing master effects");
     require(commands.execute(cmd::SetDeviceBypass{RackStage::master, 0, 1, true}).changed, "one of them bypassed");
     const auto five = c.document();
-    require(add().changed && names(master()) == "Mine 1,Mine 2,Mine 3,Mine 4,Mine 5," + chainNames, "the chain follows what was there");
-    for (std::size_t i = 0; i < 5; ++i) require(master().effects[i] == five.masterPlugins.effects[i], "an existing device is untouched");
+    require(add().changed && names(master()) == mine + chainNames, "the chain follows what was there");
+    for (std::size_t i = 0; i < static_cast<std::size_t>(existing); ++i) require(master().effects[i] == five.masterPlugins.effects[i], "an existing device is untouched");
     require(static_cast<int>(master().effects.size()) == alien::device_edit::maxEffects && alien::toProjectData(c.document()).valid(), "a full master rack saves");
 
     // Not enough room refuses before anything is captured, and leaves the project and its history alone.
@@ -255,9 +258,9 @@ static void masteringChainChecks() {
     };
     expectRefusal("none is");
     require(c.undo() && alien::sameContent(five, c.document()), "one Undo takes the chain off again, leaving the five");
-    require(commands.execute(cmd::InsertDevice{RackStage::master, 0, 5, deviceEffect("Mine 6")}).changed, "six in the rack");
+    require(commands.execute(cmd::InsertDevice{RackStage::master, 0, existing, deviceEffect("Mine extra 1")}).changed, "six in the rack");
     expectRefusal("only two are");
-    require(commands.execute(cmd::InsertDevice{RackStage::master, 0, 6, deviceEffect("Mine 7")}).changed, "seven in the rack");
+    require(commands.execute(cmd::InsertDevice{RackStage::master, 0, existing + 1, deviceEffect("Mine extra 2")}).changed, "seven in the rack");
     expectRefusal("only one is");
     require(mastering::refusal(empty).isEmpty() && mastering::refusal(five).isEmpty(), "three free slots are enough");
 
@@ -289,8 +292,16 @@ static void masteringChainChecks() {
     {
         auto freshEngine = std::make_unique<ToneEngine>(); alien::ProjectController fresh(*freshEngine);
         fresh.pushDocumentToEngine(); fresh.markAsNewBaseline();
-        require(mastering::add(fresh).changed && mastering::add(fresh).changed && names(fresh.document().masterPlugins) == chainNames + "," + chainNames, "a second chain fits after the first");
-        require(!mastering::add(fresh).ok && fresh.undo() && fresh.undo() && !fresh.canUndo(), "a third does not, and each chain is its own Undo step");
+        const int chains = alien::device_edit::maxEffects / 3;   // each chain is three FX
+        juce::String expected;
+        for (int i = 0; i < chains; ++i) {
+            require(mastering::add(fresh).changed, "another chain fits after the first");
+            expected += (i == 0 ? "" : ",") + chainNames;
+        }
+        require(names(fresh.document().masterPlugins) == expected, "the chains follow one another");
+        require(!mastering::add(fresh).ok, "one more does not fit");
+        for (int i = 0; i < chains; ++i) require(fresh.undo(), "each chain is its own Undo step");
+        require(!fresh.canUndo(), "and nothing else was recorded");
     }
     std::cout << "PASS: mastering chain\n";
 }

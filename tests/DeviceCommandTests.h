@@ -98,10 +98,11 @@ static void deviceCommandChecks() {
              cmd::SetDeviceBypass{RackStage::track, 1, -1, true}})
         require(!commands.execute(bad).ok && alien::sameContent(steady, c.document()), "an impossible device edit refuses");
 
-    // Eight FX is the limit.
+    // 32 FX is the limit (eight before project format 103).
     for (int i = 3; i < alien::device_edit::maxEffects; ++i) require(commands.execute(cmd::InsertDevice{RackStage::track, 0, i, deviceEffect()}).changed, "filling the rack");
-    const auto full = commands.execute(cmd::InsertDevice{RackStage::track, 0, 8, deviceEffect()});
-    require(!full.ok && full.error.contains("eight"), "a ninth effect refuses");
+    const auto full = commands.execute(cmd::InsertDevice{RackStage::track, 0, alien::device_edit::maxEffects, deviceEffect()});
+    require(!full.ok && full.error.contains("32"), "a 33rd effect refuses");
+    require(alien::device_edit::maxEffects == 32, "a rack holds 32 FX");
     require(alien::toProjectData(c.document()).valid(), "a full rack saves");
     for (int i = 3; i < alien::device_edit::maxEffects; ++i) require(c.undo(), "emptying the rack");
 

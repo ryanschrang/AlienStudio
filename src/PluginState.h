@@ -142,7 +142,7 @@ private:
 };
 
 // A macro variation (RACK-01, T2-02, format 48): the eight macro values of a rack, kept under a name so the rack's
-// sound can be stored and recalled (and the recall undone). A rack keeps at most eight.
+// sound can be stored and recalled (and the recall undone). A rack keeps at most 32 (eight before format 103).
 inline constexpr int maxMacroVariations = 8;
 struct MacroVariation {
     juce::String name;
@@ -156,6 +156,12 @@ struct MacroVariation {
 
 inline constexpr int maxInstrumentLayers = 3;
 inline constexpr int maxLayerEffects = 4;
+// A rack holds up to 32 FX (format 103; 8 before). An FX is bound and reported by a slot number: 0 to 7 for the first
+// eight, the layers and their FX after those (8 to 22), then 23 to 46 for FX 9 to 32, so no number an older project used
+// changes. fxSlotCode() is that number for an FX index.
+inline constexpr int baseEffectSlots = 8, maxEffectSlots = 32;
+inline constexpr int extraEffectSlotBase = baseEffectSlots + maxInstrumentLayers + maxInstrumentLayers * maxLayerEffects;
+inline constexpr int fxSlotCode(int effect) noexcept { return effect < baseEffectSlots ? effect : extraEffectSlotBase + effect - baseEffectSlots; }
 // One more instrument on a track (instrument racks part 2, format 44): it plays the track's notes from lowKey to
 // highKey and is mixed in with the track's instrument at `gain`, before the track's FX. Its own effects (part 3) run
 // on it alone, in order, before it is mixed in; they take no sidechain key. It plays only notes struck from lowVelocity
@@ -283,7 +289,7 @@ struct PluginRackState {
         return copy;
     }
     bool valid() const {
-        if (!instrument.valid() || effects.size() > 8 || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
+        if (!instrument.valid() || effects.size() > static_cast<std::size_t>(maxEffectSlots) || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         if (!parallel.valid() || instrument.chain != 0) return false;
         std::array<std::array<bool, drumPadInsertCount>, drumPadCount> seenPads{};
         if (padInserts.size() > drumPadCount * drumPadInsertCount) return false;
@@ -479,7 +485,7 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
         }
     }
     const auto effects = o->getProperty("effects"); const auto* list = effects.getArray();
-    if (!list || list->size() > 8) return false;
+    if (!list || list->size() > static_cast<std::size_t>(maxEffectSlots)) return false;
     for (const auto& v : *list) { PluginState p; if (!pluginFromVar(v,p)) return false; rack.effects.push_back(std::move(p)); }
     if (o->hasProperty("layers")) {   // absent before format 44, and on a rack without layers
         const auto* saved = o->getProperty("layers").getArray();
