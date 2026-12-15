@@ -27,3 +27,11 @@ Ableton Link 4.1.1 is fetched at configure time for network tempo, beat-phase an
 transport synchronization (<https://github.com/Ableton/link>). Link is licensed
 under GNU GPL version 2 or later. Its bundled standalone Asio submodule is
 licensed separately; see the fetched source tree for its license terms.
+
+## Signalsmith Stretch and Signalsmith Linear (`third_party/signalsmith-stretch`)
+
+Header-only time-stretch and pitch-shift library, Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd.
+(<https://github.com/Signalsmith-Audio/signalsmith-stretch>, version 1.3.2, commit 88061fd), and the Signalsmith
+Linear FFT library it uses, Copyright (c) 2025 Signalsmith Audio (<https://github.com/Signalsmith-Audio/linear>,
+commit 7bb1c8f). Both are MIT licensed; the license texts are beside the code. Used only by the optional
+`ALIEN_WARP_ENGINE=signalsmith` warp engine (prototype).
