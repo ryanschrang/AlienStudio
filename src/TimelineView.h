@@ -11,6 +11,7 @@
 #include "ChordDetectAudio.h"
 #include "ChordFit.h"
 #include "AutomationTools.h"
+#include "AutomationClips.h"
 #include "CommandEngine.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
@@ -3626,13 +3627,111 @@ private:
         menu.addSubMenu("Thin out points", thin);
         menu.addSubMenu("Scale or compress", scale);
         menu.addSubMenu("Stamp an LFO (needs a loop)", stamp);
+        // PARITY-18 part 1: reusable automation clips, kept in the user's own folder so every project can use them.
+        menu.addSeparator();
+        menu.addItem(400, "Save range as automation clip...");
+        const auto clips = automation_clips::list(clipFolder());
+        static constexpr const char* stampWhere[] = {"Across the loop range (or this lane)", "Loop range, repeated twice", "Loop range, repeated 4 times",
+                                                     "1 bar from the loop start", "2 bars from the loop start", "4 bars from the loop start", "8 bars from the loop start"};
+        juce::PopupMenu stampClip, renameClip, deleteClip;
+        for (std::size_t i = 0; i < clips.size() && i < maxClipsListed; ++i) {
+            juce::PopupMenu where;
+            for (int w = 0; w < 7; ++w) where.addItem(1000 + static_cast<int>(i) * 10 + w, stampWhere[w]);
+            stampClip.addSubMenu(juce::String(clips[i].name), where);
+            renameClip.addItem(600 + static_cast<int>(i), juce::String(clips[i].name));
+            deleteClip.addItem(700 + static_cast<int>(i), juce::String(clips[i].name));
+        }
+        menu.addSubMenu("Stamp automation clip", stampClip, !clips.empty());
+        menu.addSubMenu("Rename automation clip", renameClip, !clips.empty());
+        menu.addSubMenu("Delete automation clip", deleteClip, !clips.empty());
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&toolsButton), [this, safe = juce::Component::SafePointer<TrackAutomationEditor>(this), lane = *lane](int id) {
             if (safe == nullptr || id == 0) return;
             applyTool(lane, id);
         });
     }
+    static constexpr std::size_t maxClipsListed = 40;
+    static juce::File clipFolder() {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("AutomationClips");
+    }
+    // The range a tool works on: the Song loop range, or the whole lane when no loop is set.
+    bool toolRange(const std::vector<automation::Point>* held, std::int64_t& from, std::int64_t& to) const {
+        const auto& d = controller.document();
+        if (d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart) { from = d.timeline.loopStart; to = d.timeline.loopEnd; return true; }
+        if (held != nullptr && !held->empty()) { from = held->front().tick; to = held->back().tick; return to > from; }
+        return false;
+    }
+    // Asks for a clip name, then calls `done` with it.
+    void askClipName(const juce::String& title, const juce::String& initial, std::function<void(std::string)> done) {
+        auto* dialog = new juce::AlertWindow(title, "Names are kept in your own automation clip folder.", juce::MessageBoxIconType::NoIcon, this);
+        dialog->addTextEditor("name", initial, "Name");
+        dialog->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<TrackAutomationEditor>(this), dialog, done = std::move(done)](int result) {
+            if (safe == nullptr || result != 1) return;
+            done(dialog->getTextEditorContents("name").trim().toStdString());
+        }), true);
+    }
+    void applyClipTool(const automation_edit::LaneRef& lane, int id) {
+        const auto folder = clipFolder();
+        const auto clips = automation_clips::list(folder);
+        const auto& d = controller.document();
+        const auto* held = automation_edit::pointsOf(d, lane);
+        const bool limited = !normalized();
+        const float low = limited ? automation::minimum(selectedParameter()) : 0.0f, high = limited ? automation::maximum(selectedParameter()) : 1.0f;
+        if (id == 400) {
+            std::int64_t from = 0, to = 0;
+            if (held == nullptr || !toolRange(held, from, to)) { tell("This lane has no shape to save yet: draw some points, or set a loop range."); return; }
+            askClipName("Save automation clip", "My shape", [this, lane, folder, low, high](std::string name) {
+                const auto* points = automation_edit::pointsOf(controller.document(), lane);
+                std::int64_t a = 0, b = 0;
+                if (points == nullptr || !toolRange(points, a, b)) return;
+                const auto clip = automation_clips::capture(*points, a, b, low, high, name);
+                if (!clip) { tell("That range has no points to save, or the name is empty."); return; }
+                tell(automation_clips::save(folder, *clip) ? "Saved automation clip " + juce::String(name) + "." : juce::String("The automation clip could not be saved."));
+            });
+            return;
+        }
+        if (id >= 600 && id < 700) {
+            const auto i = static_cast<std::size_t>(id - 600);
+            if (i >= clips.size()) return;
+            const auto from = clips[i].name;
+            askClipName("Rename automation clip", juce::String(from), [this, folder, from](std::string to) {
+                tell(automation_clips::rename(folder, from, to) ? "Renamed to " + juce::String(to) + "." : juce::String("Could not rename: the name is empty or already used."));
+            });
+            return;
+        }
+        if (id >= 700 && id < 800) {
+            const auto i = static_cast<std::size_t>(id - 700);
+            if (i >= clips.size()) return;
+            tell(automation_clips::remove(folder, clips[i].name) ? "Deleted " + juce::String(clips[i].name) + "." : juce::String("Could not delete the automation clip."));
+            return;
+        }
+        // Stamp: 1000 + clip * 10 + where.
+        const auto index = static_cast<std::size_t>((id - 1000) / 10);
+        const int where = (id - 1000) % 10;
+        if (index >= clips.size() || where < 0 || where > 6) return;
+        std::int64_t from = 0, to = 0;
+        const bool haveRange = toolRange(held, from, to);
+        std::int64_t start = 0, span = 0;
+        int repeats = 1;
+        if (where <= 2) {
+            if (!haveRange) { tell("Set a loop range on the Song first, or draw points to stamp across."); return; }
+            start = from; span = to - from; repeats = where == 0 ? 1 : where == 1 ? 2 : 4;
+        } else {
+            const bool loop = d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart;
+            start = loop ? d.timeline.loopStart : 0;
+            static constexpr std::int64_t bars[] = {1, 2, 4, 8};
+            span = bars[where - 3] * timeline::ticksPerBar;
+        }
+        const auto placed = automation_clips::place(clips[index], start, span, repeats, low, high);
+        if (placed.empty()) { tell("That automation clip does not fit there."); return; }
+        const auto why = command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, start, start + span, std::make_shared<const std::vector<automation::Point>>(placed)}}, "Stamp automation clip").error;
+        refresh();
+        tell(why);
+    }
     void applyTool(const automation_edit::LaneRef& lane, int id) {
         if (controller.isBusy()) return;
+        if (id >= 400) { applyClipTool(lane, id); return; }
         static constexpr double tolerances[] = {0.005, 0.02, 0.05};
         static constexpr double factors[] = {0.25, 0.5, 0.75, 1.25, 1.5, 2.0};
         static constexpr double cycles[] = {1.0, 2.0, 4.0, 8.0};
