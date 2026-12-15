@@ -493,6 +493,11 @@ if(BUILD_TESTING)
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME MixerRoutingTests COMMAND MixerRoutingTests)
 
+    add_executable(AudioOutputFallbackTests tests/AudioOutputFallbackTests.cpp)
+    target_include_directories(AudioOutputFallbackTests PRIVATE src)
+    add_test(NAME AudioOutputFallbackTests COMMAND AudioOutputFallbackTests)
+    set_tests_properties(AudioOutputFallbackTests PROPERTIES TIMEOUT 60)
+
     # Sidechain inputs (MIX-04): the stock compressor keyed by another track.
     add_executable(StockEffectAllocationTests tests/StockEffectAllocationTests.cpp)
     target_include_directories(StockEffectAllocationTests PRIVATE src)
