@@ -756,6 +756,17 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     [this](const alien::automation::MacroLane& lane) { return macroLaneWriting(lane.track, lane.macro); });
                 break;
             }
+    // Macro LFOs (PARITY-34 part 1): the knob's value moved by the LFO, once per block, in every view. A macro a Song
+    // lane is playing takes the lane's value instead. The LFO's clocks run only while an LFO is on.
+    if (song != nullptr && !song->lfos.empty() && sampleRate > 0.0) {
+        plugins->applyMacroLfos(song->lfos, lfoSeconds, lfoBeats, [&](const alien::automation::MacroLfoPlayback& m) {
+            return modeNow == 2 && std::any_of(song->macros.begin(), song->macros.end(), [&](const alien::automation::MacroPlayback& p) {
+                return p.lane.enabled && !p.lane.points.empty() && p.lane.track == m.track && p.lane.macro == m.macro; });
+        });
+        const double block = samples / sampleRate;
+        lfoSeconds += block;
+        lfoBeats += block * clockTempo(modeNow) / 60.0;
+    }
     plugins->instruments(samples);
     for (std::size_t t = 0; t < blockTracks; ++t)
         for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c,0,clipBuffers[t],c,0,samples);

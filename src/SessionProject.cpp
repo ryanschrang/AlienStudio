@@ -1986,6 +1986,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
+    if (formatVersion < 104) {   // before 104 a macro had no LFO
+        const auto hasLfo = [](const PluginRackState& rack) {
+            return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return !m.lfo.isDefault(); });
+        };
+        if (hasLfo(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), hasLfo)
+            || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), hasLfo) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), hasLfo)) {
+            error = "A macro LFO requires format 104.";
+            return false;
+        }
+    }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }

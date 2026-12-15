@@ -424,6 +424,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case macro_edit::Kind::value: return "Set " + title + " to " + juce::String(edit->value, 3);
         case macro_edit::Kind::rename: return "Rename " + title + (edit->name.trim().isEmpty() ? juce::String(" back to its number") : " to \"" + edit->name.trim() + "\"");
         case macro_edit::Kind::map: return "Let " + title + " move " + device + "'s \"" + edit->target.parameterId + "\" from " + juce::String(edit->target.from, 3) + " to " + juce::String(edit->target.to, 3);
+        case macro_edit::Kind::lfo: return juce::String(edit->lfo.on ? "Turn on" : "Turn off") + " the LFO of " + title + " (" + juce::String(edit->lfo.sync ? "synced, " : "") + "depth " + juce::String(edit->lfo.depth, 2) + ")";
         case macro_edit::Kind::unmap: return "Stop " + title + " moving " + device + "'s \"" + edit->target.parameterId + "\"";
         }
     }
@@ -1322,6 +1323,13 @@ std::optional<macro_edit::Edit> macroEdit(const Command& command) {
         e.kind = Kind::map; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro;
         e.target = {c->instance, c->parameter, static_cast<float>(c->from), static_cast<float>(c->to)};
         if (!std::isfinite(c->from) || !std::isfinite(c->to)) e.target.from = -1;   // refused as out of range
+        return e;
+    }
+    if (const auto* c = std::get_if<SetMacroLfo>(&command)) {
+        e.kind = Kind::lfo; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro;
+        e.lfo.on = c->on; e.lfo.shape = c->shape; e.lfo.sync = c->sync; e.lfo.division = c->division;
+        const auto finite = [](double v, float fallback) { return std::isfinite(v) ? static_cast<float>(v) : fallback; };
+        e.lfo.rate = finite(c->rate, -1.0f); e.lfo.depth = finite(c->depth, -1.0f); e.lfo.phase = finite(c->phase, -1.0f);   // refused as out of range
         return e;
     }
     if (const auto* c = std::get_if<UnmapRackMacro>(&command)) { e.kind = Kind::unmap; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro; e.target = {c->instance, c->parameter}; return e; }

@@ -1184,7 +1184,29 @@ static void manyEffectsFormatChecks() {
     parsed.getDynamicObject()->setProperty("version", alien::sessionProjectFormatVersion);
     require(alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error) && restored->masterPlugins.effects.size() == 9, "nine FX load in the current format");
 }
+static void macroLfoFormatChecks() {
+    auto source = std::make_unique<alien::SessionProjectData>();
+    auto& lfo = source->masterPlugins.macros[2].lfo;
+    lfo.on = true; lfo.shape = static_cast<int>(alien::LfoShape::triangle); lfo.sync = false; lfo.rate = 2.5f;
+    lfo.division = 4; lfo.depth = 0.75f; lfo.phase = 0.25f;
+    auto restored = std::make_unique<alien::SessionProjectData>();
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(*source), *restored, error) && restored->masterPlugins.macros[2].lfo == lfo
+            && restored->masterPlugins == source->masterPlugins, "a macro LFO round-trips through a project file");
+    auto parsed = juce::JSON::parse(alien::serializeSessionProject(*source));
+    require(parsed.getDynamicObject() != nullptr, "the project is a JSON object");
+    parsed.getDynamicObject()->setProperty("version", 103);
+    require(!alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro LFO in a format 103 file is refused");
+    source->masterPlugins.macros[2].lfo.depth = 2.0f;
+    require(!source->valid(), "an LFO depth above 1 is not a valid project");
+    auto plain = std::make_unique<alien::SessionProjectData>();
+    plain->masterPlugins.macros[0].value = 0.5f;
+    parsed = juce::JSON::parse(alien::serializeSessionProject(*plain));
+    parsed.getDynamicObject()->setProperty("version", 103);
+    require(alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro with no LFO still loads from format 103");
+}
 int main() {
+    macroLfoFormatChecks();
     manyEffectsFormatChecks();
     instrumentAuxFormatChecks();
     slotMixFormatChecks();

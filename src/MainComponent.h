@@ -3587,11 +3587,42 @@ private:
             menu.addSubMenu("Reverse a parameter's range", reverse);
             menu.addSubMenu("Stop moving", stop);
         }
+        {   // PARITY-34 part 1: an LFO that moves the macro around the knob while the audio runs
+            static constexpr const char* shapeNames[alien::lfoShapeCount] = {"Sine", "Triangle", "Saw", "Square", "Random"};
+            static constexpr const char* divisionNames[alien::lfoDivisionCount] = {"1/16 note", "1/8 note", "1/4 note", "1/2 note", "1 bar", "2 bars", "4 bars", "8 bars"};
+            static constexpr float rates[] = {0.1f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f};
+            static constexpr float depths[] = {0.1f, 0.25f, 0.5f, 0.75f, 1.0f};
+            const auto& lfo = current.lfo;
+            juce::PopupMenu lfoMenu, shape, rate, depth;
+            lfoMenu.addItem(10, "On", true, lfo.on);
+            for (int s = 0; s < alien::lfoShapeCount; ++s) shape.addItem(20 + s, shapeNames[s], true, lfo.shape == s);
+            lfoMenu.addSubMenu("Shape", shape);
+            lfoMenu.addItem(30, "Synced to the tempo", true, lfo.sync);
+            if (lfo.sync) for (int d = 0; d < alien::lfoDivisionCount; ++d) rate.addItem(40 + d, divisionNames[d], true, lfo.division == d);
+            else for (int r = 0; r < 7; ++r) rate.addItem(60 + r, juce::String(rates[r]) + " Hz", true, std::abs(lfo.rate - rates[r]) < 0.001f);
+            lfoMenu.addSubMenu(lfo.sync ? "Cycle length" : "Rate", rate);
+            for (int d = 0; d < 5; ++d) depth.addItem(80 + d, juce::String(juce::roundToInt(depths[d] * 100.0f)) + "%", true, std::abs(lfo.depth - depths[d]) < 0.001f);
+            lfoMenu.addSubMenu("Depth", depth);
+            menu.addSubMenu(lfo.on ? "LFO (on)" : "LFO", lfoMenu);
+        }
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.macroName(macro)),
             [safe, macro, stage, rack, where, choices, current](int id) {
             if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
             namespace cmd = alien::command;
+            if (id >= 10 && id < 100) {
+                static constexpr float rates[] = {0.1f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f};
+                static constexpr float depths[] = {0.1f, 0.25f, 0.5f, 0.75f, 1.0f};
+                auto lfo = current.lfo;
+                if (id == 10) lfo.on = !lfo.on;
+                else if (id >= 20 && id < 30) { lfo.shape = id - 20; lfo.on = true; }
+                else if (id == 30) lfo.sync = !lfo.sync;
+                else if (id >= 40 && id < 60) { lfo.division = id - 40; lfo.sync = true; }
+                else if (id >= 60 && id < 80) { lfo.rate = rates[id - 60]; lfo.sync = false; }
+                else if (id >= 80 && id < 90) { lfo.depth = depths[id - 80]; lfo.on = true; }
+                safe->runMacroCommands({cmd::SetMacroLfo{stage, rack, macro, lfo.on, lfo.shape, lfo.sync, lfo.rate, lfo.division, lfo.depth, lfo.phase}}, "Change macro LFO");
+                return;
+            }
             if (id == 1) {
                 auto* window = new juce::AlertWindow("Rename macro", "", juce::MessageBoxIconType::NoIcon, safe.getComponent());
                 window->addTextEditor("name", current.name);

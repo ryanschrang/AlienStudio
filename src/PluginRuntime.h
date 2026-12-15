@@ -666,6 +666,20 @@ public:
         }
         return changed;
     }
+    // Audio thread: each macro whose LFO is on (PARITY-34 part 1) moves the parameters it is mapped to, to the knob's
+    // value moved by the LFO `seconds` and `beats` into its run. `skip` names the macros left out (a Song lane that
+    // plays them). The knob itself and the document do not change, so this adds no Undo step. No allocation, no lock.
+    template <class Skip>
+    int applyMacroLfos(const std::vector<automation::MacroLfoPlayback>& lfos, double seconds, double beats, Skip&& skip) noexcept {
+        int changed = 0;
+        for (const auto& macro : lfos) {
+            if (!macro.lfo.on || skip(macro)) continue;
+            const float value = macro.lfo.apply(macro.base, seconds, beats);
+            for (const auto& target : macro.targets)
+                changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
+        }
+        return changed;
+    }
     // Audio thread: plays one block of a rack channel's plugin instrument. `notes` are this block's notes for it
     // (sample offset, MIDI note, velocity; velocity 0 ends the note). Returns the plugin's stereo output (the
     // channel's fader and pan are the caller's), or nullptr when the channel has no working instrument. A plugin

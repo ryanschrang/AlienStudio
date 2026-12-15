@@ -2280,6 +2280,7 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
     }
     for (const auto id : doc.placementClips()) song->placements.push_back({id, {doc.contentOf(alien::library::ClipId{id}).pattern, nullptr}});
     song->macros = automation_edit::macroPlayback(doc);
+    song->lfos = automation_edit::macroLfoPlayback(doc);
     return song;
 }
 
@@ -2298,6 +2299,7 @@ bool ProjectController::songDiffersFromPublished() const {
         if (published.placements[i] != doc.contentOf(alien::library::ClipId{ids[i]}).pattern) return true;
     if (!doc.timeline.macroLanes.empty() || !published.macros.empty())
         if (automation_edit::macroPlayback(doc) != published.macros) return true;
+    if (automation_edit::macroLfoPlayback(doc) != published.lfos) return true;
     return false;
 }
 
@@ -2315,6 +2317,7 @@ void ProjectController::rememberPublishedSong() {
     published.placements.clear();
     for (const auto id : doc.placementClips()) published.placements.push_back(doc.contentOf(alien::library::ClipId{id}).pattern);
     published.macros = automation_edit::macroPlayback(doc);
+    published.lfos = automation_edit::macroLfoPlayback(doc);
 }
 
 void ProjectController::publishArrangement() {
