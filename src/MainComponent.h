@@ -42,6 +42,7 @@
 #include "WavExport.h"
 #include "AudioDeviceSettings.h"
 #include "OscRemote.h"
+#include "AudioOutputFallback.h"
 #include "SurroundMonitor.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
 #include "OnnxStemExport.h"
@@ -408,8 +409,10 @@ public:
         const auto monitorLayout = alien::loadSurroundMonitorLayout();
         engine.surroundMonitor.set(monitorLayout);
         const auto savedAudio = alien::loadAudioDeviceSettings(alien::audioDeviceSettingsFile());
-        const auto audioError = alien::initialiseStartupAudio(audio, savedAudio.get(),
-                                                              alien::channel_layout::channelCount(monitorLayout));
+        auto audioError = alien::initialiseStartupAudio(audio, savedAudio.get(),
+                                                        alien::channel_layout::channelCount(monitorLayout));
+        juce::String audioFallbackNote;
+        if (audioError.isNotEmpty()) audioFallbackNote = tryOtherOutputDevices(audioError);
         audio.addChangeListener(this);
         audio.addAudioCallback(&engine);
         // Opt-in OSC remote control (OscRemote.xml in the application-data folder); off unless that file turns it on.
@@ -422,7 +425,8 @@ public:
         syncViewButtons();
         startTimerHz(20);
         resized();
-        if (oscStatus.isNotEmpty()) statusBar.setProjectStatus(oscStatus, oscStatus);
+        const auto startupNote = (audioFallbackNote + " " + oscStatus).trim();
+        if (startupNote.isNotEmpty()) statusBar.setProjectStatus(startupNote, startupNote);
         if (audioError.isNotEmpty())
             showAudioErrorWhenVisible(juce::Component::SafePointer<MainComponent>(this), audioError);
         if (alien::ProjectController::hasRecoverableSession())
@@ -1913,6 +1917,37 @@ private:
         statusBar.setEngineStatus(text);
         if (auto* device = audio.getCurrentAudioDevice(); device != nullptr && device->getCurrentSampleRate() > 0)
             topBar.setOutputLatencyMs(1000.0 * device->getOutputLatencyInSamples() / device->getCurrentSampleRate());
+    }
+
+    // The default or saved output could not be opened: try the other output devices (current driver first) and keep
+    // the first that works. Returns a status line when one opened (and clears the error), empty when none did.
+    juce::String tryOtherOutputDevices(juce::String& error) {
+        juce::AudioDeviceManager::AudioDeviceSetup failed;
+        audio.getAudioDeviceSetup(failed);
+        std::vector<alien::audio_fallback::TypeDevices> types;
+        for (auto* type : audio.getAvailableDeviceTypes()) {
+            type->scanForDevices();
+            alien::audio_fallback::TypeDevices group{type->getTypeName().toStdString(), {}};
+            for (const auto& name : type->getDeviceNames(false)) group.devices.push_back(name.toStdString());
+            types.push_back(std::move(group));
+        }
+        const auto current = audio.getCurrentAudioDeviceType().toStdString();
+        const auto list = alien::audio_fallback::candidates(current, failed.outputDeviceName.toStdString(), types);
+        const auto chosen = alien::audio_fallback::openFirstWorking(list, [this](const alien::audio_fallback::Candidate& c) {
+            audio.setCurrentAudioDeviceType(juce::String(c.type), true);
+            juce::AudioDeviceManager::AudioDeviceSetup setup;
+            audio.getAudioDeviceSetup(setup);
+            setup.outputDeviceName = juce::String(c.device);
+            setup.inputDeviceName = {};
+            setup.useDefaultInputChannels = false;
+            setup.inputChannels.clear();
+            setup.useDefaultOutputChannels = true;
+            const auto result = audio.setAudioDeviceSetup(setup, true);
+            return audio.getCurrentAudioDevice() != nullptr ? std::string() : (result.isNotEmpty() ? result.toStdString() : std::string("no device"));
+        });
+        if (chosen < 0) return {};
+        error = {};
+        return "The saved or default audio output could not be opened, so Alien Studio is using " + juce::String(list[static_cast<std::size_t>(chosen)].device) + ". Change it in Audio settings.";
     }
 
     // The main window stays hidden while the startup splash is up, so wait
