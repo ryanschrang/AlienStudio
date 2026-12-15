@@ -61,6 +61,16 @@ inline std::optional<Template> extract(const PianoRollPattern& source) noexcept 
 // seed humanization so rendering again, sorting notes, or committing gives the
 // same musical result. At full random strength the limits are +/-30 ticks and
 // +/-8 MIDI velocity units.
+// The groove a clip carries: this template with these settings (PARITY-29 part 2). Playback and apply() shape notes
+// with the same function, so what plays is what Commit writes.
+inline ClipGroove toClipGroove(const Template& groove, const Settings& settings) noexcept {
+    ClipGroove out;
+    for (std::size_t i = 0; i < groove.grid.size(); ++i) out.grid[i] = {groove.grid[i].timingTicks, groove.grid[i].velocityDelta};
+    out.timing = settings.timingPercent; out.velocity = settings.velocityPercent; out.random = settings.randomPercent;
+    out.amount = settings.amountPercent; out.seed = settings.seed;
+    return out;
+}
+
 inline std::optional<PianoRollPattern> apply(const PianoRollPattern& source, const Template& groove, Settings settings) {
     using namespace piano_roll_processing_detail;
     if (!source.valid() || !settings.valid()) return std::nullopt;
@@ -70,20 +80,9 @@ inline std::optional<PianoRollPattern> apply(const PianoRollPattern& source, con
     }
 
     auto result = source;
-    const double amount = settings.amountPercent / 100.0;
-    const double timing = amount * settings.timingPercent / 100.0;
-    const double velocity = amount * settings.velocityPercent / 100.0;
-    const double humanize = amount * settings.randomPercent / 100.0;
-    for (auto& note : result.notes) {
-        const int tick = source.toTicks(note.startStep);
-        const auto& cell = groove.grid[static_cast<std::size_t>(nearestSixteenth(tick) % Template::cells)];
-        Random random(settings.seed ^ (note.id * 0x9e3779b9u));
-        const int timingOffset = static_cast<int>(std::lround(cell.timingTicks * timing + random.signedUnit() * 30.0 * humanize));
-        const double velocityOffset = cell.velocityDelta * velocity + random.signedUnit() * (8.0 / 127.0) * humanize;
-        setStart(note, tick + timingOffset, source);
-        if (velocityOffset != 0.0)
-            note.velocity = static_cast<float>(std::clamp(note.velocity + velocityOffset, 1.0 / 127.0, 1.0));
-    }
+    result.groove = {};   // a Commit writes the groove into the notes; the clip no longer carries it
+    const auto shaper = toClipGroove(groove, settings);
+    for (auto& note : result.notes) note = shaper.shape(note, source.loopSteps);
     return result;
 }
 

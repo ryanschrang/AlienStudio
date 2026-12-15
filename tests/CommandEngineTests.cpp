@@ -727,6 +727,7 @@ static void relinkAudioCommandChecks() {
 #include "ControlSurfaceTests.h"
 #include "AutomationWriterTests.h"
 #include "AutomationClipsTests.h"
+#include "ClipGrooveTests.h"
 #include "TempoRampTests.h"
 #include "AutomationToolsTests.h"
 #include "SongLengthCommandTests.h"
@@ -1172,6 +1173,7 @@ int main() {
     controlSurfaceChecks();
     automationWriterChecks();
     automationClipsChecks();
+    clipGrooveChecks();
     tempoRampChecks();
     automationToolsChecks();
     removeClipAudioChecks();
