@@ -1,0 +1,3 @@
+# PARITY-18 part 1: reusable automation clips saved in your own folder (no format change).
+checklist-id: AUTO-03
+checklist: Reusable automation clips (PARITY-18 part 1): the Song automation editor's Tools menu saves the loop range of a lane (or the whole lane) as a named clip, stamps a saved clip onto any lane across the loop range, repeated twice or four times, or for 1, 2, 4 or 8 bars, scaled to that lane's range as one Undo step, and renames or deletes clips; clips are small JSON files in the user's own Alien Studio AutomationClips folder, so every project can use them; not heard on Windows
