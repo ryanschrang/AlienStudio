@@ -487,7 +487,7 @@ static void tempoMapFormatTests() {
         change(*changes);
         return juce::JSON::toString(broken);
     };
-    require(!alien::parseSessionProject(damage([](auto& c) { c.getReference(0).getDynamicObject()->setProperty("bpm", 20); }), loaded, error)
+    require(!alien::parseSessionProject(damage([](auto& c) { c.getReference(0).getDynamicObject()->setProperty("bpm", 19); }), loaded, error)
         && loaded.timeline == prior, "an out-of-range tempo is rejected without changing the loaded project");
     require(!alien::parseSessionProject(damage([](auto& c) { c.swap(0, 1); }), loaded, error), "changes out of order are rejected");
     require(!alien::parseSessionProject(damage([](auto& c) { c.getReference(0).getDynamicObject()->setProperty("tick", 0); }), loaded, error),
