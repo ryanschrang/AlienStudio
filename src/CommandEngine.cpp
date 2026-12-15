@@ -424,6 +424,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case macro_edit::Kind::value: return "Set " + title + " to " + juce::String(edit->value, 3);
         case macro_edit::Kind::rename: return "Rename " + title + (edit->name.trim().isEmpty() ? juce::String(" back to its number") : " to \"" + edit->name.trim() + "\"");
         case macro_edit::Kind::map: return "Let " + title + " move " + device + "'s \"" + edit->target.parameterId + "\" from " + juce::String(edit->target.from, 3) + " to " + juce::String(edit->target.to, 3);
+        case macro_edit::Kind::follower: return juce::String(edit->follower.on ? "Make " : "Stop ") + title + (edit->follower.on ? " follow track " + juce::String(edit->followerTrack + 1) : juce::String(" following a track"));
         case macro_edit::Kind::lfo: return juce::String(edit->lfo.on ? "Turn on" : "Turn off") + " the LFO of " + title + " (" + juce::String(edit->lfo.sync ? "synced, " : "") + "depth " + juce::String(edit->lfo.depth, 2) + ")";
         case macro_edit::Kind::unmap: return "Stop " + title + " moving " + device + "'s \"" + edit->target.parameterId + "\"";
         }
@@ -1323,6 +1324,13 @@ std::optional<macro_edit::Edit> macroEdit(const Command& command) {
         e.kind = Kind::map; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro;
         e.target = {c->instance, c->parameter, static_cast<float>(c->from), static_cast<float>(c->to)};
         if (!std::isfinite(c->from) || !std::isfinite(c->to)) e.target.from = -1;   // refused as out of range
+        return e;
+    }
+    if (const auto* c = std::get_if<SetMacroFollower>(&command)) {
+        e.kind = Kind::follower; e.stage = c->stage; e.rack = c->rack; e.macro = c->macro; e.followerTrack = c->track;
+        e.follower.on = c->on;
+        const auto finite = [](double v) { return std::isfinite(v) ? static_cast<float>(v) : -100.0f; };   // refused as out of range
+        e.follower.attackMs = finite(c->attackMs); e.follower.releaseMs = finite(c->releaseMs); e.follower.depth = finite(c->depth); e.follower.gain = finite(c->gain);
         return e;
     }
     if (const auto* c = std::get_if<SetMacroLfo>(&command)) {

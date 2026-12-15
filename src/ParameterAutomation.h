@@ -1,5 +1,6 @@
 #pragma once
 #include "Automation.h"
+#include "MacroFollower.h"
 #include "MacroLfo.h"
 #include <string>
 #include <string_view>
@@ -124,7 +125,7 @@ struct MacroPlayback {
     std::vector<Target> targets;
     bool operator==(const MacroPlayback&) const = default;
 };
-// What the audio thread plays for one macro that has its LFO on (PARITY-34 part 1): the knob's value when the Song was
+// What the audio thread plays for one macro that has its LFO or envelope follower on (PARITY-34): the knob's value when the Song was
 // published, the LFO, and the parameters the macro moves. `track` and `macro` name the macro like a lane does, so a
 // Song lane that plays the same macro takes it over while it plays.
 struct MacroLfoPlayback {
@@ -132,6 +133,8 @@ struct MacroLfoPlayback {
     int macro{-1};
     float base{};
     MacroLfo lfo;
+    MacroFollower follower;   // PARITY-34 part 2
+    int source{-1};           // the Session track the follower listens to now, or -1 when it is gone
     std::vector<MacroPlayback::Target> targets;
     bool operator==(const MacroLfoPlayback&) const = default;
 };

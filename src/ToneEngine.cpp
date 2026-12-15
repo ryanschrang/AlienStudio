@@ -759,11 +759,19 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     // Macro LFOs (PARITY-34 part 1): the knob's value moved by the LFO, once per block, in every view. A macro a Song
     // lane is playing takes the lane's value instead. The LFO's clocks run only while an LFO is on.
     if (song != nullptr && !song->lfos.empty() && sampleRate > 0.0) {
+        const double block = samples / sampleRate;
+        // PARITY-34 part 2: each follower's level moves toward the peak its track had in the block before.
+        const auto followers = std::min(song->lfos.size(), followerLevels.size());
+        for (std::size_t i = 0; i < followers; ++i) {
+            const auto& f = song->lfos[i];
+            const auto source = static_cast<std::size_t>(std::max(f.source, 0));
+            followerLevels[i] = f.follower.on && f.source >= 0 && source < lastTrackPeaks.size()
+                ? f.follower.follow(followerLevels[i], lastTrackPeaks[source], block) : 0.0f;
+        }
         plugins->applyMacroLfos(song->lfos, lfoSeconds, lfoBeats, [&](const alien::automation::MacroLfoPlayback& m) {
             return modeNow == 2 && std::any_of(song->macros.begin(), song->macros.end(), [&](const alien::automation::MacroPlayback& p) {
                 return p.lane.enabled && !p.lane.points.empty() && p.lane.track == m.track && p.lane.macro == m.macro; });
-        });
-        const double block = samples / sampleRate;
+        }, followerLevels.data(), followers);
         lfoSeconds += block;
         lfoBeats += block * clockTempo(modeNow) / 60.0;
     }
@@ -1012,6 +1020,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     pianoRollPosition.store(static_cast<int>(rolls[0].positionStep() * 1000.0));
     for (std::size_t track = 0; track < blockTracks; ++track) {
         tracks[track].peak.store(peaks[track]);
+        if (track < lastTrackPeaks.size()) lastTrackPeaks[track] = peaks[track];
         sessionTrackPositions[track].store(static_cast<int>(rolls[track].positionStep() * 1000.0));
         const bool loopPlaying = recordedLoopScene[track] >= 0 && audioClipMode[track] && audioPlayers[track].isPlaying();
         if (recordedLoopScene[track] >= 0 && !loopPlaying) recordedLoopScene[track] = -1;

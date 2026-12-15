@@ -321,9 +321,10 @@ inline std::vector<automation::MacroLfoPlayback> macroLfoPlayback(const ProjectD
         if (rack == nullptr || !rack->macros.touched()) return;
         for (int m = 0; m < rackMacroCount; ++m) {
             const auto& macro = rack->macros[static_cast<std::size_t>(m)];
-            if (!macro.lfo.on || macro.targets.empty()) continue;
+            if ((!macro.lfo.on && !macro.follower.on) || macro.targets.empty()) continue;
             automation::MacroLfoPlayback playback;
-            playback.track = d.trackId(roleOf(stage), index).value; playback.macro = m; playback.base = macro.value; playback.lfo = macro.lfo;
+            playback.track = d.trackId(roleOf(stage), index).value; playback.macro = m; playback.base = macro.value; playback.lfo = macro.lfo; playback.follower = macro.follower;
+            if (macro.follower.on) playback.source = d.trackSlot(TrackId{macro.follower.source}, TrackRole::session);
             for (const auto& t : macro.targets) playback.targets.push_back({{t.instance, t.parameterId.toStdString()}, t.from, t.to});
             result.push_back(std::move(playback));
         }

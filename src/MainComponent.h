@@ -3605,11 +3605,45 @@ private:
             lfoMenu.addSubMenu("Depth", depth);
             menu.addSubMenu(lfo.on ? "LFO (on)" : "LFO", lfoMenu);
         }
+        {   // PARITY-34 part 2: an envelope follower that moves the macro with a track's level
+            static constexpr float attacks[] = {1.0f, 5.0f, 20.0f, 100.0f}, releases[] = {50.0f, 150.0f, 500.0f, 2000.0f};
+            static constexpr float depths[] = {-1.0f, -0.5f, 0.25f, 0.5f, 1.0f}, gains[] = {0.5f, 1.0f, 2.0f, 4.0f};
+            const auto& f = current.follower;
+            const auto& document = controller.document();
+            const auto sourceSlot = document.trackSlot(alien::TrackId{f.source}, alien::TrackRole::session);
+            juce::PopupMenu follow, source, attack, release, depth, gain;
+            follow.addItem(100, "On", f.source != 0 || document.trackCount() > 0, f.on);
+            for (int t = 0; t < document.trackCount(); ++t) source.addItem(110 + t, document.tracks[static_cast<std::size_t>(t)].name, true, t == sourceSlot);
+            follow.addSubMenu("Follow track", source);
+            for (int i = 0; i < 4; ++i) attack.addItem(150 + i, juce::String(attacks[i]) + " ms", true, std::abs(f.attackMs - attacks[i]) < 0.01f);
+            follow.addSubMenu("Attack", attack);
+            for (int i = 0; i < 4; ++i) release.addItem(160 + i, juce::String(releases[i]) + " ms", true, std::abs(f.releaseMs - releases[i]) < 0.01f);
+            follow.addSubMenu("Release", release);
+            for (int i = 0; i < 5; ++i) depth.addItem(170 + i, juce::String(juce::roundToInt(depths[i] * 100.0f)) + "%", true, std::abs(f.depth - depths[i]) < 0.001f);
+            follow.addSubMenu("Depth (negative moves it down)", depth);
+            for (int i = 0; i < 4; ++i) gain.addItem(180 + i, "x" + juce::String(gains[i]), true, std::abs(f.gain - gains[i]) < 0.001f);
+            follow.addSubMenu("Sensitivity", gain);
+            menu.addSubMenu(f.on ? "Envelope follower (on)" : "Envelope follower", follow);
+        }
         juce::Component::SafePointer<MainComponent> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&pluginPanel.macroName(macro)),
             [safe, macro, stage, rack, where, choices, current](int id) {
             if (safe == nullptr || id == 0 || safe->pluginTarget() != where) return;
             namespace cmd = alien::command;
+            if (id >= 100 && id < 200) {
+                static constexpr float attacks[] = {1.0f, 5.0f, 20.0f, 100.0f}, releases[] = {50.0f, 150.0f, 500.0f, 2000.0f};
+                static constexpr float depths[] = {-1.0f, -0.5f, 0.25f, 0.5f, 1.0f}, gains[] = {0.5f, 1.0f, 2.0f, 4.0f};
+                auto f = current.follower;
+                int track = -1;
+                if (id == 100) f.on = !f.on;
+                else if (id >= 110 && id < 150) { track = id - 110; f.on = true; }
+                else if (id >= 150 && id < 160) f.attackMs = attacks[id - 150];
+                else if (id >= 160 && id < 170) f.releaseMs = releases[id - 160];
+                else if (id >= 170 && id < 180) { f.depth = depths[id - 170]; f.on = true; }
+                else if (id >= 180 && id < 190) f.gain = gains[id - 180];
+                safe->runMacroCommands({cmd::SetMacroFollower{stage, rack, macro, f.on, track, f.attackMs, f.releaseMs, f.depth, f.gain}}, "Change macro follower");
+                return;
+            }
             if (id >= 10 && id < 100) {
                 static constexpr float rates[] = {0.1f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f};
                 static constexpr float depths[] = {0.1f, 0.25f, 0.5f, 0.75f, 1.0f};
