@@ -494,6 +494,13 @@ if(BUILD_TESTING)
     add_test(NAME MixerRoutingTests COMMAND MixerRoutingTests)
 
     # Sidechain inputs (MIX-04): the stock compressor keyed by another track.
+    add_executable(StockEffectAllocationTests tests/StockEffectAllocationTests.cpp)
+    target_include_directories(StockEffectAllocationTests PRIVATE src)
+    target_compile_definitions(StockEffectAllocationTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(StockEffectAllocationTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
+        juce::juce_audio_formats juce::juce_audio_basics)
+    add_test(NAME StockEffectAllocationTests COMMAND StockEffectAllocationTests)
+    set_tests_properties(StockEffectAllocationTests PROPERTIES TIMEOUT 120)
     add_executable(SidechainTests tests/SidechainTests.cpp)
     target_include_directories(SidechainTests PRIVATE src)
     target_compile_definitions(SidechainTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
