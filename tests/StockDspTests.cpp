@@ -444,6 +444,85 @@ static void limiterTests() {
     }
 }
 
+// The export's true-peak meter (BS.1770-5 Annex 2) over one channel: what a limiter in true-peak mode must hold.
+// Measured over the steady section only (no zero tail: stopping a signal dead makes the filter ring, which is not the limiter's doing).
+static double truePeakOf(const std::vector<float>& x, int from = 0) {
+    constexpr int taps = alien::TruePeak48k::taps;
+    double peak = 0;
+    for (std::size_t i = static_cast<std::size_t>(from) + taps; i < x.size(); ++i) {
+        peak = std::max(peak, static_cast<double>(std::abs(x[i])));
+        for (const auto& phase : alien::TruePeak48k::coefficients) {
+            double v = 0;
+            for (int tap = 0; tap < taps; ++tap) v += phase[tap] * x[i - static_cast<std::size_t>(tap)];
+            peak = std::max(peak, std::abs(v) / 8192.0);
+        }
+    }
+    return peak;
+}
+
+static void truePeakLimiterTests() {
+    const double ceilingDb = -1.0, ceiling = dbToGain(ceilingDb);
+    // A tone at a quarter of the sample rate, 45 degrees in: every sample reads 0.707 of the amplitude, but the
+    // waveform between them reaches the full amplitude. Samples stay under the ceiling; the true peak does not.
+    const auto quarterTone = [](double sampleRate, int count) {
+        std::vector<float> x(static_cast<std::size_t>(count));
+        for (int i = 0; i < count; ++i) x[static_cast<std::size_t>(i)] = static_cast<float>(std::sin(2.0 * pi * (sampleRate / 4.0) * i / sampleRate + pi / 4.0));
+        return x;
+    };
+    for (double sampleRate : {44100.0, 48000.0, 96000.0}) {
+        const int count = static_cast<int>(sampleRate);
+        const std::string at = " at " + std::to_string(static_cast<int>(sampleRate)) + " Hz";
+        auto in = quarterTone(sampleRate, count);
+        {
+            Limiter lim; lim.prepare(sampleRate);
+            auto l = in, r = in; lim.process(l.data(), r.data(), count, {0, ceilingDb, 100, false});
+            check(peakOf(l, count / 2, count) <= ceiling && truePeakOf(l, count / 2) > ceiling * 1.05,
+                  "without true peak a quarter-rate tone passes its sample ceiling but not its true-peak ceiling" + at);
+        }
+        {
+            Limiter lim; lim.prepare(sampleRate);
+            auto l = in, r = in; lim.process(l.data(), r.data(), count, {0, ceilingDb, 100, true});
+            check(truePeakOf(l, count / 2) <= ceiling * 1.012, "true peak holds a quarter-rate tone to the ceiling (0.1 dB)" + at);
+            check(truePeakOf(l, count / 2) >= ceiling * 0.97, "...without pulling it down further than it must" + at);
+        }
+    }
+    // Hot noise, any block size: the sample peak never passes the ceiling and the true peak stays within 0.1 dB of it.
+    for (int block : {1, 7, 64, 480, 1000}) {
+        Limiter lim; lim.prepare(48000);
+        auto l = noise(48000, 4.0, 71), r = noise(48000, 4.0, 72);
+        const auto out = runLimiter(lim, l, r, {3, ceilingDb, 80, true}, block);
+        const std::vector<float> left(out.begin(), out.begin() + 48000), right(out.begin() + 48000, out.end());
+        check(peakOf(left, 0, 48000) <= ceiling && peakOf(right, 0, 48000) <= ceiling, "true peak keeps the sample ceiling, block " + std::to_string(block));
+        check(truePeakOf(left) <= ceiling * 1.012 && truePeakOf(right) <= ceiling * 1.012, "true peak holds noise to the ceiling (0.1 dB), block " + std::to_string(block));
+    }
+    // The latency is the look-ahead in both modes, and block size changes nothing.
+    {
+        Limiter lim; lim.prepare(48000);
+        check(lim.latencySamples() == 95, "true peak adds no latency");
+        auto l = noise(9600, 3.0, 81), r = noise(9600, 3.0, 82);
+        Limiter a, b; a.prepare(48000); b.prepare(48000);
+        check(runLimiter(a, l, r, {0, -3.0, 100, true}, 9600) == runLimiter(b, l, r, {0, -3.0, 100, true}, 113), "true peak is block-size independent");
+    }
+    // A quiet signal is left alone, whichever mode.
+    {
+        Limiter lim; lim.prepare(48000);
+        auto l = sine(1000, 0.1, 9600), r = l;
+        lim.process(l.data(), r.data(), 9600, {0, -1.0, 100, true});
+        near(peakOf(l, 4800, 9600), 0.1, 2e-4, "true peak leaves a quiet tone alone");
+        check(lim.lastBlockReductionDb() < 0.01, "...and reports no reduction");
+    }
+    // Switching the mode while audio plays is click-free: the same sine, toggled every block, stays smooth and under the ceiling.
+    {
+        Limiter lim; lim.prepare(48000);
+        auto l = quarterTone(48000, 48000), r = l;
+        for (int pos = 0, n = 0; pos < 48000; pos += 480, ++n) lim.process(l.data() + pos, r.data() + pos, 480, {0, ceilingDb, 100, n % 2 == 0});
+        double largestStep = 0; bool finite = true;
+        for (int i = 24001; i < 48000; ++i) { largestStep = std::max(largestStep, std::abs(double(l[static_cast<std::size_t>(i)]) - l[static_cast<std::size_t>(i - 1)])); finite = finite && std::isfinite(l[static_cast<std::size_t>(i)]); }
+        check(finite && peakOf(l, 24000, 48000) <= ceiling, "toggling true peak mid-stream stays finite and under the ceiling");
+        check(largestStep < 1.6, "...with no step bigger than the tone's own swing");
+    }
+}
+
 static void filterTests() {
     using Mode = FilterMode;
     const double fc = 1000.0;
@@ -968,6 +1047,202 @@ static void deesserTests() {
     check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "de-esser sanitises invalid inputs and settings");
 }
 
+static void utilityTests() {
+    const auto inputL = noise(48000, .4, 3), inputR = noise(48000, .4, 7);
+    const auto render = [&](Utility::Settings settings, int block) {
+        Utility e; e.prepare(rate); auto l = inputL, r = inputR;
+        for (int at = 0; at < 48000; at += block) e.process(l.data() + at, r.data() + at, std::min(block, 48000 - at), settings);
+        return std::pair{l, r};
+    };
+    check(render({}, 37) == std::pair{inputL, inputR}, "utility defaults are exact identity");
+    {
+        auto out = render({.gainDb = -6}, 64);
+        near(peakOf(out.first, 0, 48000), peakOf(inputL, 0, 48000) * dbToGain(-6), 1e-3, "utility gain scales both channels");
+    }
+    {
+        auto out = render({.mono = true}, 64);
+        bool same = true; for (int i = 0; i < 48000; ++i) same = same && out.first[static_cast<std::size_t>(i)] == out.second[static_cast<std::size_t>(i)];
+        check(same, "utility mono folds left and right together");
+    }
+    {
+        auto out = render({.invertLeft = true, .invertRight = true}, 64);
+        bool flipped = true;
+        for (int i = 0; i < 48000; ++i)
+            flipped = flipped && out.first[static_cast<std::size_t>(i)] == -inputL[static_cast<std::size_t>(i)]
+                && out.second[static_cast<std::size_t>(i)] == -inputR[static_cast<std::size_t>(i)];
+        check(flipped, "utility polarity invert flips both channels");
+    }
+    {
+        auto out = render({.width = 0}, 64);
+        bool mono = true; for (int i = 0; i < 48000; ++i) mono = mono && out.first[static_cast<std::size_t>(i)] == out.second[static_cast<std::size_t>(i)];
+        check(mono, "utility zero width collapses to mid");
+    }
+    for (int block : {1, 37, 1024}) check(render({.gainDb = 3, .balance = .25, .width = 1.4}, block) == render({.gainDb = 3, .balance = .25, .width = 1.4}, 512),
+                                          "utility independent of host block size");
+}
+
+static void autoPanTests() {
+    std::vector<float> input(48000, .5f);
+    const auto render = [&](AutoPan::Settings settings, int block) {
+        AutoPan e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 48000; at += block) e.process(l.data() + at, r.data() + at, std::min(block, 48000 - at), settings);
+        return std::pair{l, r};
+    };
+    check(render({1, 0, 180, 1}, 37) == std::pair{input, input}, "auto pan zero depth is exact dry");
+    check(render({1, .8, 180, 0}, 37) == std::pair{input, input}, "auto pan zero mix is exact dry");
+    {
+        auto out = render({2, 1, 180, 1}, 64);
+        int leftLouder = 0, rightLouder = 0;
+        for (int i = 0; i < 48000; ++i) {
+            if (out.first[static_cast<std::size_t>(i)] > out.second[static_cast<std::size_t>(i)] + 1e-4f) ++leftLouder;
+            if (out.second[static_cast<std::size_t>(i)] > out.first[static_cast<std::size_t>(i)] + 1e-4f) ++rightLouder;
+        }
+        check(leftLouder > 1000 && rightLouder > 1000, "auto pan with 180 phase swings between left and right");
+    }
+    for (int block : {1, 37, 512}) check(render({1.5, .7, 90, 1}, block) == render({1.5, .7, 90, 1}, 256),
+                                         "auto pan independent of host block size");
+}
+
+static void overdriveTests() {
+    const auto input = sine(220, .4, 48000);
+    const auto render = [&](Overdrive::Settings settings, int block) {
+        Overdrive e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 48000; at += block) e.process(l.data() + at, r.data() + at, std::min(block, 48000 - at), settings);
+        return std::pair{l, r};
+    };
+    check(render({0, 20000, 0, 0, 0}, 37) == std::pair{input, input}, "overdrive zero mix is exact dry");
+    {
+        auto clean = render({0, 20000, 0, 1, 0}, 64), driven = render({24, 20000, 0, 1, 0}, 64);
+        check(peakOf(driven.first, 1000, 40000) > peakOf(clean.first, 1000, 40000), "overdrive drive raises the wet level before trim");
+        bool richer = false;
+        for (int i = 1000; i < 40000; ++i)
+            if (std::abs(driven.first[static_cast<std::size_t>(i)]) != std::abs(clean.first[static_cast<std::size_t>(i)])) richer = true;
+        check(richer, "overdrive changes the waveform");
+    }
+    {
+        Overdrive e; e.prepare(rate); std::vector<float> l(48000, .9f), r = l;
+        e.process(l.data(), r.data(), 48000, {36, 8000, .8, 1, 0});
+        bool valid = true; for (float v : l) valid = valid && finite(v) && std::abs(v) <= 1.01f;
+        check(valid, "overdrive stays bounded with heavy drive and dynamics");
+    }
+    for (int block : {1, 37, 1024}) check(render({18, 5000, .4, .8, -3}, block) == render({18, 5000, .4, .8, -3}, 256),
+                                          "overdrive independent of host block size");
+}
+
+static void ringModTests() {
+    const auto input = sine(440, .5, 24000);
+    const auto render = [&](RingModulator::Settings settings, int block = 512) {
+        RingModulator e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 24000;) {
+            const int n = std::min(block, 24000 - at);
+            e.process(l.data() + at, r.data() + at, n, settings); at += n;
+        }
+        return std::pair{l, r};
+    };
+    check(render({200, 0, 1, 0}) == std::pair{input, input}, "ring mod zero mix is exact dry");
+    const auto wet = render({200, 0, 1, 1});
+    check(wet.first != input && wet.second != input, "ring mod wet path changes both channels");
+    bool stereo = false;
+    for (int i = 1000; i < 24000; ++i) if (std::abs(wet.first[static_cast<std::size_t>(i)] - wet.second[static_cast<std::size_t>(i)]) > 1e-6f) { stereo = true; break; }
+    check(stereo, "ring mod width offsets the right carrier phase");
+    const auto mono = render({200, 0, 0, 1});
+    bool matched = true;
+    for (int i = 0; i < 24000; ++i) matched = matched && std::abs(mono.first[static_cast<std::size_t>(i)] - mono.second[static_cast<std::size_t>(i)]) < 1e-6f;
+    check(matched, "ring mod zero width keeps stereo carriers in phase");
+    const auto reference = render({440, 10, .5, .8}, 512);
+    for (int block : {1, 37, 1024}) check(render({440, 10, .5, .8}, block) == reference, "ring mod independent of host block size");
+    RingModulator e; e.prepare(rate); auto l = input, r = input; e.process(l.data(), r.data(), 24000, {300, 0, 1, 1}); const auto first = l;
+    e.reset(); l = input; r = input; e.process(l.data(), r.data(), 24000, {300, 0, 1, 1}); check(l == first, "ring mod reset clears carrier phase and control history");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    e.process(l.data(), r.data(), 3, {std::numeric_limits<double>::quiet_NaN(), 1000, -1, 2});
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "ring mod sanitises invalid inputs and settings");
+}
+
+static void softClipTests() {
+    const auto quiet = sine(440, .1, 24000), loud = sine(440, .9, 24000);
+    const auto render = [&](const std::vector<float>& in, SoftClipper::Settings settings) {
+        SoftClipper e; e.prepare(rate); auto l = in, r = in; e.process(l.data(), r.data(), static_cast<int>(l.size()), settings); return std::pair{l, r};
+    };
+    check(render(quiet, {0, 0, 0, 0}) == std::pair{quiet, quiet}, "soft clip zero mix is exact dry");
+    const auto clipped = render(loud, {18, -6, 1, 0});
+    check(peakOf(clipped.first, 1000, 24000) < peakOf(loud, 1000, 24000) * .95, "soft clip reduces peaks under drive and ceiling");
+    check(peakOf(clipped.first, 1000, 24000) <= dbToGain(-6) + 1e-3, "soft clip respects the ceiling envelope");
+    SoftClipper e; e.prepare(rate); auto l = loud, r = loud;
+    for (int at = 0; at < 24000;) {
+        const int n = std::min(37, 24000 - at);
+        e.process(l.data() + at, r.data() + at, n, {12, -3, 1, -6}); at += n;
+    }
+    const auto blocked = l;
+    e.reset(); l = loud; r = loud;
+    for (int at = 0; at < 24000;) {
+        const int n = std::min(512, 24000 - at);
+        e.process(l.data() + at, r.data() + at, n, {12, -3, 1, -6}); at += n;
+    }
+    check(l == blocked, "soft clip reset clears control history and is block-size independent after reset");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    e.process(l.data(), r.data(), 3, {100, 10, -1, 50});
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "soft clip sanitises invalid inputs and settings");
+}
+
+static void vinylTests() {
+    const auto input = sine(220, .4, 24000);
+    const auto render = [&](Vinyl::Settings settings, int block = 512) {
+        Vinyl e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 24000;) {
+            const int n = std::min(block, 24000 - at);
+            e.process(l.data() + at, r.data() + at, n, settings); at += n;
+        }
+        return std::pair{l, r};
+    };
+    check(render({1, 1, 1, 0}) == std::pair{input, input}, "vinyl zero mix is exact dry");
+    const auto wet = render({.8, .5, 0, 1});
+    check(wet.first != input, "vinyl wow/flutter wet path changes the signal");
+    bool delayed = false;
+    for (int i = 0; i < 400; ++i) if (std::abs(wet.first[static_cast<std::size_t>(i)]) < 1e-4f) { delayed = true; break; }
+    check(delayed, "vinyl wet path starts from the delay line (leading silence)");
+    const auto noisy = render({0, 0, 1, 1});
+    check(noisy.first != input, "vinyl noise alone colours the wet path");
+    const auto reference = render({.4, .3, .2, .7}, 512);
+    for (int block : {1, 37, 1024}) check(render({.4, .3, .2, .7}, block) == reference, "vinyl independent of host block size");
+    Vinyl e; e.prepare(rate); auto l = input, r = input; e.process(l.data(), r.data(), 24000, {.5, .4, .1, 1}); const auto first = l;
+    e.reset(); l = input; r = input; e.process(l.data(), r.data(), 24000, {.5, .4, .1, 1}); check(l == first, "vinyl reset clears delay, LFOs, noise and control history");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    e.process(l.data(), r.data(), 3, {2, -1, 5, -2});
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "vinyl sanitises invalid inputs and settings");
+}
+
+static void autoFilterTests() {
+    const auto input = sine(880, .5, 24000);
+    const auto render = [&](AutoFilter::Settings settings, int block = 512) {
+        AutoFilter e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 24000;) {
+            const int n = std::min(block, 24000 - at);
+            e.process(l.data() + at, r.data() + at, n, settings); at += n;
+        }
+        return std::pair{l, r};
+    };
+    AutoFilter::Settings dry{}; dry.mix = 0;
+    check(render(dry) == std::pair{input, input}, "auto filter zero mix is exact dry");
+    AutoFilter::Settings staticFilter{}; staticFilter.depthOctaves = 0; staticFilter.frequency = 400; staticFilter.mix = 1;
+    const auto filtered = render(staticFilter);
+    check(filtered.first != input && peakOf(filtered.first, 1000, 24000) < peakOf(input, 1000, 24000), "auto filter with zero depth still filters");
+    AutoFilter::Settings moving = staticFilter; moving.depthOctaves = 2; moving.rateHz = 4;
+    const auto modulated = render(moving);
+    check(modulated.first != filtered.first, "auto filter LFO depth modulates the cutoff");
+    AutoFilter::Settings triangle = moving; triangle.shape = AutoFilter::Shape::triangle;
+    check(render(triangle).first != modulated.first, "auto filter triangle shape differs from sine");
+    const auto reference = render(moving, 512);
+    for (int block : {1, 37, 1024}) check(render(moving, block) == reference, "auto filter independent of host block size");
+    AutoFilter e; e.prepare(rate); auto l = input, r = input; e.process(l.data(), r.data(), 24000, moving); const auto first = l;
+    e.reset(); l = input; r = input; e.process(l.data(), r.data(), 24000, moving); check(l == first, "auto filter reset clears LFO phase, filter state and control history");
+    AutoFilter::Settings steep = moving; steep.steep = true; steep.mode = FilterMode::highPass;
+    check(render(steep).first != modulated.first, "auto filter mode and slope change the response");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    AutoFilter::Settings bad{}; bad.frequency = std::numeric_limits<double>::quiet_NaN(); bad.rateHz = -1; bad.depthOctaves = 99; bad.mix = 2;
+    e.process(l.data(), r.data(), 3, bad);
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "auto filter sanitises invalid inputs and settings");
+}
+
 #include "MultibandDspTests.h"
 #include "ConvolutionDspTests.h"
 int main() {
@@ -980,6 +1255,9 @@ int main() {
     transientTests();
     phaserTests();
     chorusTests();
+    utilityTests();
+    autoPanTests();
+    overdriveTests();
     smootherTests();
     biquadTests();
     eqTests();
@@ -989,9 +1267,14 @@ int main() {
     delayTests();
     slidingMinimumTests();
     limiterTests();
+    truePeakLimiterTests();
     filterTests();
     saturatorTests();
+    ringModTests();
+    softClipTests();
+    vinylTests();
+    autoFilterTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator)");
+    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive, ring mod, soft clip, vinyl, auto filter)");
     return 0;
 }

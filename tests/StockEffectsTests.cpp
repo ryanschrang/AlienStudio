@@ -81,7 +81,7 @@ static bool allFinite(const std::vector<float>& x) { for (float v : x) if (!dsp:
 
 // ---------------------------------------------------------------------------
 static void catalogueTests() {
-    check(stock::catalog.size() == 19, "nineteen stock effects");
+    check(stock::catalog.size() == 26, "twenty-six stock effects");
     std::set<juce::String> names, ids;
     for (const auto& info : stock::catalog) {
         auto e = stock::create(info.id);
@@ -233,6 +233,26 @@ static void processingTests() {
         check(peak(l, 0, 48000) <= dsp::dbToGain(-6) + 1e-6 && peak(r, 0, 48000) <= dsp::dbToGain(-6) + 1e-6, "limiter ceiling through the processor");
         check(dynamic_cast<stock::LimiterEffect&>(*e).gainReductionDb() > 10.0f, "limiter reports gain reduction");
         auto e44 = make("limiter", 44100); check(e44->getLatencySamples() == 87, "limiter latency follows the sample rate");
+    }
+    // Limiter true peak: off by default, saved with the state, and it holds the ceiling between samples.
+    {
+        auto e = make("limiter");
+        check(getParam(*e, stock::limiter::truePeak) == 0.0, "limiter true peak is off by default, so an older project sounds as it did");
+        setParam(*e, stock::limiter::ceiling, -1); setParam(*e, stock::limiter::truePeak, 1);
+        check(e->getLatencySamples() == 95, "true peak does not change the reported latency");
+        std::vector<float> l(48000), r;
+        for (int i = 0; i < 48000; ++i) l[static_cast<std::size_t>(i)] = static_cast<float>(std::sin(3.14159265358979323846 * 0.5 * i + 3.14159265358979323846 / 4.0));
+        r = l; process(*e, l, r, 211);
+        double truePeak = 0;   // steady section only: a dead stop makes the filter ring
+        for (int i = 24012; i < 48000; ++i)
+            for (const auto& phase : alien::TruePeak48k::coefficients) {
+                double v = 0; for (int tap = 0; tap < alien::TruePeak48k::taps; ++tap) v += phase[tap] * l[static_cast<std::size_t>(i - tap)];
+                truePeak = std::max(truePeak, std::abs(v) / 8192.0);
+            }
+        check(truePeak <= dsp::dbToGain(-1) * 1.012 && truePeak > dsp::dbToGain(-1) * 0.97, "limiter true peak holds the ceiling between samples through the processor");
+        juce::MemoryBlock saved; e->getStateInformation(saved);
+        auto restored = make("limiter"); restored->setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+        check(getParam(*restored, stock::limiter::truePeak) == 1.0, "limiter true peak survives the saved state");
     }
     // Reverb.
     {
@@ -467,6 +487,7 @@ static void stateTests() {
         juce::MemoryBlock block; juce::AudioProcessor::copyXmlToBinary(root, block);
         e->setStateInformation(block.getData(), static_cast<int>(block.getSize()));
         check(getParam(*e, stock::limiter::ceiling) <= 0.0, "an out-of-range saved value cannot raise the ceiling above 0 dBFS");
+        check(getParam(*e, stock::limiter::truePeak) == 0.0, "a saved state without true peak leaves it off");
     }
 }
 
@@ -634,6 +655,22 @@ static void hostTests() {
         check(!instantiatePlugin(badState, false, 48000, error) && error.isNotEmpty(), "corrupt saved state is reported");
         juce::PluginDescription vst; vst.name = "x"; vst.pluginFormatName = "VST3"; vst.fileOrIdentifier = "/missing.vst3";
         check(!instantiatePlugin({vst.createXml()->toString(), {}, false}, false, 48000, error) && error.isNotEmpty(), "a missing VST3 still fails cleanly");
+        juce::PluginDescription clap; clap.name = "x"; clap.pluginFormatName = "CLAP"; clap.fileOrIdentifier = "/x.clap";
+        check(!instantiatePlugin({clap.createXml()->toString(), {}, false}, false, 48000, error)
+              && error.containsIgnoreCase("hosted"), "CLAP descriptions are refused until a CLAP host path exists");
+        juce::PluginDescription au; au.name = "x"; au.pluginFormatName = "AudioUnit"; au.fileOrIdentifier = "AudioUnit:Demo/aufx,demo,Alns";
+       #if JUCE_PLUGINHOST_AU
+        check(isHostedPluginFormat(au.pluginFormatName), "AudioUnit is a hosted format when AU hosting is compiled in");
+        // No real AU binary in CI; a fake factory proves the gate accepts the format name.
+        auto factory = [](const juce::PluginDescription&, double, int, juce::String& err) -> std::unique_ptr<juce::AudioProcessor> {
+            err = "probe-only"; return {};
+        };
+        check(!instantiatePlugin({au.createXml()->toString(), {}, false}, false, 48000, error, factory)
+              && error == "probe-only", "AudioUnit descriptions pass the hosted-format gate");
+       #else
+        check(!instantiatePlugin({au.createXml()->toString(), {}, false}, false, 48000, error)
+              && error.containsIgnoreCase("hosted"), "AudioUnit descriptions are refused when AU hosting is off");
+       #endif
     }
     // An effect this build does not know stays in the project untouched and does not stop the rest of the rack.
     {

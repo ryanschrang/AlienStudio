@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 19> catalog{{
+inline constexpr std::array<Info, 26> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -44,6 +44,15 @@ inline constexpr std::array<Info, 19> catalog{{
     {"convolution", "Alien Convolution Reverb", "Original built-in stereo chamber impulse response with tone, wet output and aligned dry/wet mix"},
     {"pitchcorrect", "Alien Pitch Correct", "Pulls a monophonic voice or instrument to the nearest note of a key and scale, with retune speed and mix"},
     {"external", "External Audio Effect", "Sends the chain to outboard hardware and brings it back, delay compensated"},
+    // FX-03: everyday Ableton Utility / Auto Pan / Overdrive gaps (append-only; earlier ids keep their indices).
+    {"utility", "Alien Utility", "Gain, balance, stereo width, mono fold and polarity invert"},
+    {"autopan", "Alien Auto Pan", "Stereo amplitude LFO with rate, depth, shape, phase offset and mix"},
+    {"overdrive", "Alien Overdrive", "Asymmetric soft-clip overdrive with tone, dynamics, mix and output trim"},
+    // FX-04: ring mod, soft clip, vinyl (append after FX-03).
+    {"ringmod", "Alien Ring Modulator", "Sine-carrier ring modulation with frequency, fine tune, stereo width and mix"},
+    {"softclip", "Alien Soft Clipper", "Mastering soft clip with drive, ceiling, mix and output trim (no oversampling)"},
+    {"vinyl", "Alien Vinyl", "Wow, flutter and crackle noise for vinyl-style character"},
+    {"autofilter", "Alien Auto Filter", "Resonant multimode filter with free-running LFO on cutoff, depth, shape, mix and output"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -90,6 +99,17 @@ inline constexpr const char *attack = "attack", *sustain = "sustain", *mix = "mi
 namespace chorus {
 inline constexpr const char *rate = "rate", *depth = "depth", *mix = "mix";
 }
+namespace utility {
+inline constexpr const char *gain = "gain", *balance = "balance", *width = "width", *mono = "mono",
+    *invertLeft = "invertLeft", *invertRight = "invertRight";
+}
+namespace autopan {
+inline constexpr const char *rate = "rate", *depth = "depth", *phase = "phase", *shape = "shape", *mix = "mix";
+inline const juce::StringArray& shapeNames() { static const juce::StringArray n{"Sine", "Triangle"}; return n; }
+}
+namespace overdrive {
+inline constexpr const char *drive = "drive", *tone = "tone", *dynamics = "dynamics", *mix = "mix", *output = "output";
+}
 namespace gate {
 inline constexpr const char *threshold = "threshold", *range = "range", *attack = "attack", *hold = "hold", *release = "release";
 }
@@ -105,13 +125,27 @@ inline constexpr const char *time = "time", *sync = "sync", *division = "divisio
     *pingPong = "pingPong", *tone = "tone", *mix = "mix";
 }
 namespace limiter {
-inline constexpr const char *gain = "gain", *ceiling = "ceiling", *release = "release";
+inline constexpr const char *gain = "gain", *ceiling = "ceiling", *release = "release", *truePeak = "truePeak";
 }
 namespace filter {
 inline constexpr const char *mode = "mode", *slope = "slope", *cutoff = "cutoff", *resonance = "resonance",
     *mix = "mix", *output = "output";
 inline const juce::StringArray& modeNames() { static const juce::StringArray n{"Low-pass", "High-pass", "Band-pass", "Notch"}; return n; }
 inline const juce::StringArray& slopeNames() { static const juce::StringArray n{"12 dB/oct", "24 dB/oct"}; return n; }
+}
+namespace ringmod {
+inline constexpr const char *frequency = "frequency", *fine = "fine", *width = "width", *mix = "mix";
+}
+namespace softclip {
+inline constexpr const char *drive = "drive", *ceiling = "ceiling", *mix = "mix", *output = "output";
+}
+namespace vinyl {
+inline constexpr const char *wow = "wow", *flutter = "flutter", *noise = "noise", *mix = "mix";
+}
+namespace autofilter {
+inline constexpr const char *mode = "mode", *slope = "slope", *cutoff = "cutoff", *resonance = "resonance",
+    *rate = "rate", *depth = "depth", *shape = "shape", *mix = "mix", *output = "output";
+inline const juce::StringArray& shapeNames() { static const juce::StringArray n{"Sine", "Triangle"}; return n; }
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -579,6 +613,7 @@ class LimiterEffect final : public Effect {
 public:
     LimiterEffect() : Effect(catalog[4], layout()) {
         gain = source(limiter::gain); ceiling = source(limiter::ceiling); release = source(limiter::release);
+        truePeak = parameters.getParameter(limiter::truePeak);
     }
     void prepareToPlay(double sampleRate, int) override {
         rate = sampleRate; engine.prepare(sampleRate);
@@ -595,7 +630,7 @@ public:
         reduction.store(static_cast<float>(engine.lastBlockReductionDb()), std::memory_order_relaxed);
     }
     double getTailLengthSeconds() const override { return dsp::Limiter::lookaheadMs * 0.001; }
-    dsp::Limiter::Settings settings() const noexcept { return {value(gain), value(ceiling), value(release)}; }
+    dsp::Limiter::Settings settings() const noexcept { return {value(gain), value(ceiling), value(release), truePeak->getValue() >= 0.5f}; }
     float gainReductionDb() const noexcept { return reduction.load(std::memory_order_relaxed); }
 
 private:
@@ -604,9 +639,12 @@ private:
         l.add(floatParameter(limiter::gain, "Gain", {0, 24, 0}, 0, dbFormat()));
         l.add(floatParameter(limiter::ceiling, "Ceiling", {-12, 0, 0}, -0.3f, dbFormat(" dBFS")));
         l.add(floatParameter(limiter::release, "Release", {10, 1000, 100}, 100, millisecondsFormat()));
+        // Off by default so a saved project (which has no such parameter) sounds as it did.
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{limiter::truePeak, 1}, "True peak", false));
         return l;
     }
     Source gain, ceiling, release;
+    juce::RangedAudioParameter* truePeak{};
     std::atomic<float> reduction{0.0f};
     dsp::Limiter engine;
 };
@@ -962,6 +1000,113 @@ private:
     dsp::ConvolutionReverb engine;
 };
 
+// ---- Utility / Auto Pan / Overdrive (FX-03) ------------------------------------
+
+class UtilityEffect final : public Effect {
+public:
+    UtilityEffect() : Effect(catalog[19], layout()) {
+        gain = parameter(utility::gain); balance = parameter(utility::balance); width = parameter(utility::width);
+        mono = parameters.getParameter(utility::mono); invertLeft = parameters.getParameter(utility::invertLeft);
+        invertRight = parameters.getParameter(utility::invertRight);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    dsp::Utility::Settings settings() const noexcept {
+        return {gain->get(), balance->get(), width->get(), mono->getValue() >= 0.5f, invertLeft->getValue() >= 0.5f,
+                invertRight->getValue() >= 0.5f};
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(utility::gain, "Gain", {-60, 24, 0}, 0, dbFormat()));
+        l.add(floatParameter(utility::balance, "Balance", {-1, 1, 0}, 0, percentFormat()));
+        l.add(floatParameter(utility::width, "Width", {0, 2, 0}, 1, percentFormat()));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{utility::mono, 1}, "Mono", false));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{utility::invertLeft, 1}, "Invert left", false));
+        l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{utility::invertRight, 1}, "Invert right", false));
+        return l;
+    }
+    juce::AudioParameterFloat *gain{}, *balance{}, *width{};
+    juce::RangedAudioParameter *mono{}, *invertLeft{}, *invertRight{};
+    dsp::Utility engine;
+};
+
+class AutoPanEffect final : public Effect {
+public:
+    AutoPanEffect() : Effect(catalog[20], layout()) {
+        speed = parameter(autopan::rate); depth = parameter(autopan::depth); phase = parameter(autopan::phase);
+        mix = parameter(autopan::mix); shape = parameters.getParameter(autopan::shape);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    dsp::AutoPan::Settings settings() const noexcept {
+        return {speed->get(), depth->get(), phase->get(), mix->get(),
+                shape->getValue() >= 0.5f ? dsp::AutoPan::Shape::triangle : dsp::AutoPan::Shape::sine};
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(autopan::rate, "Rate", {.05f, 10, 1}, 1, plainFormat(" Hz")));
+        l.add(floatParameter(autopan::depth, "Depth", {0, 1, 0}, .7f, percentFormat()));
+        l.add(floatParameter(autopan::phase, "Phase", {0, 180, 0}, 180, plainFormat(" deg", 0)));
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{autopan::shape, 1}, "Shape", autopan::shapeNames(), 0));
+        l.add(floatParameter(autopan::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *speed{}, *depth{}, *phase{}, *mix{};
+    juce::RangedAudioParameter* shape{};
+    dsp::AutoPan engine;
+};
+
+class OverdriveEffect final : public Effect {
+public:
+    OverdriveEffect() : Effect(catalog[21], layout()) {
+        drive = parameter(overdrive::drive); tone = parameter(overdrive::tone); dynamics = parameter(overdrive::dynamics);
+        mix = parameter(overdrive::mix); output = parameter(overdrive::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { rate = sampleRate; engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    dsp::Overdrive::Settings settings() const noexcept {
+        return {drive->get(), tone->get(), dynamics->get(), mix->get(), output->get()};
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(overdrive::drive, "Drive", {0, 40, 12}, 12, dbFormat()));
+        l.add(floatParameter(overdrive::tone, "Tone", {500, 20000, 4000}, 6500,
+            Format{[](float v, int) { return v >= 19999.0f ? juce::String("Open") : formatFrequency(v); },
+                   [](const juce::String& t) { return t.containsIgnoreCase("open") ? 20000.0f : parseFrequency(t); }}));
+        l.add(floatParameter(overdrive::dynamics, "Dynamics", {0, 1, 0}, .35f, percentFormat()));
+        l.add(floatParameter(overdrive::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(overdrive::output, "Output", {-24, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *drive{}, *tone{}, *dynamics{}, *mix{}, *output{};
+    dsp::Overdrive engine;
+};
+
 // INTEL-01: pitch correction to a key and scale (PitchCorrect.h). Key and scale are numbered choices (C = 0; the
 // scales in the Piano Roll's order, chromatic last). It reports the shifter's delay as its latency.
 class PitchCorrectEffect final : public Effect {
@@ -1009,6 +1154,143 @@ private:
     dsp::PitchCorrector engine;
 };
 
+class RingModEffect final : public Effect {
+public:
+    RingModEffect() : Effect(catalog[22], layout()) {
+        frequency = parameter(ringmod::frequency); fine = parameter(ringmod::fine);
+        width = parameter(ringmod::width); mix = parameter(ringmod::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
+                           {frequency->get(), fine->get(), width->get(), mix->get()});
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(ringmod::frequency, "Frequency", {.1f, 8000, 200}, 200, frequencyFormat()));
+        l.add(floatParameter(ringmod::fine, "Fine", {-100, 100, 0}, 0, plainFormat(" Hz", 1)));
+        l.add(floatParameter(ringmod::width, "Width", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(ringmod::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *frequency{}, *fine{}, *width{}, *mix{};
+    dsp::RingModulator engine;
+};
+
+class SoftClipEffect final : public Effect {
+public:
+    SoftClipEffect() : Effect(catalog[23], layout()) {
+        drive = parameter(softclip::drive); ceiling = parameter(softclip::ceiling);
+        mix = parameter(softclip::mix); output = parameter(softclip::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
+                           {drive->get(), ceiling->get(), mix->get(), output->get()});
+    }
+    double getTailLengthSeconds() const override { return 0; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(softclip::drive, "Drive", {0, 36, 12}, 6, dbFormat()));
+        l.add(floatParameter(softclip::ceiling, "Ceiling", {-24, 0, -6}, -.3f, dbFormat()));
+        l.add(floatParameter(softclip::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(softclip::output, "Output", {-24, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *drive{}, *ceiling{}, *mix{}, *output{};
+    dsp::SoftClipper engine;
+};
+
+class VinylEffect final : public Effect {
+public:
+    VinylEffect() : Effect(catalog[24], layout()) {
+        wow = parameter(vinyl::wow); flutter = parameter(vinyl::flutter);
+        noise = parameter(vinyl::noise); mix = parameter(vinyl::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (prepared && buffer.getNumChannels() >= 2)
+            engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(),
+                           {wow->get(), flutter->get(), noise->get(), mix->get()});
+    }
+    double getTailLengthSeconds() const override { return dsp::Vinyl::tailSeconds; }
+private:
+    juce::AudioParameterFloat* parameter(const char* id) { return static_cast<juce::AudioParameterFloat*>(parameters.getParameter(id)); }
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(vinyl::wow, "Wow", {0, 1, 0}, .35f, percentFormat()));
+        l.add(floatParameter(vinyl::flutter, "Flutter", {0, 1, 0}, .2f, percentFormat()));
+        l.add(floatParameter(vinyl::noise, "Noise", {0, 1, 0}, .15f, percentFormat()));
+        l.add(floatParameter(vinyl::mix, "Mix", {0, 1, 0}, .5f, percentFormat()));
+        return l;
+    }
+    juce::AudioParameterFloat *wow{}, *flutter{}, *noise{}, *mix{};
+    dsp::Vinyl engine;
+};
+
+class AutoFilterEffect final : public Effect {
+public:
+    AutoFilterEffect() : Effect(catalog[25], layout()) {
+        mode = source(autofilter::mode); slope = source(autofilter::slope); shape = source(autofilter::shape);
+        cutoff = source(autofilter::cutoff); resonance = source(autofilter::resonance);
+        speed = source(autofilter::rate); depth = source(autofilter::depth);
+        mix = source(autofilter::mix); output = source(autofilter::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        float* left = buffer.getWritePointer(0);
+        float* right = buffer.getWritePointer(1);
+        sanitise(left, right, buffer.getNumSamples());
+        engine.process(left, right, buffer.getNumSamples(), settings());
+    }
+    double getTailLengthSeconds() const override {
+        const auto s = settings();
+        return dsp::filterTailSeconds(s.frequency, s.resonance, s.steep);
+    }
+    dsp::AutoFilter::Settings settings() const noexcept {
+        dsp::AutoFilter::Settings s;
+        s.mode = static_cast<dsp::FilterMode>(std::clamp(static_cast<int>(value(mode) + 0.5), 0, 3));
+        s.steep = value(slope) > 0.5;
+        s.frequency = value(cutoff); s.resonance = value(resonance);
+        s.rateHz = value(speed); s.depthOctaves = value(depth);
+        s.shape = static_cast<int>(value(shape) + 0.5) == 0 ? dsp::AutoFilter::Shape::sine : dsp::AutoFilter::Shape::triangle;
+        s.mix = value(mix); s.outputDb = value(output);
+        return s;
+    }
+private:
+    static Layout layout() {
+        Layout l;
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{autofilter::mode, 1}, "Mode", filter::modeNames(), 0));
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{autofilter::slope, 1}, "Slope", filter::slopeNames(), 0));
+        l.add(floatParameter(autofilter::cutoff, "Cutoff", {20, 20000, 1000}, 1000, frequencyFormat()));
+        l.add(floatParameter(autofilter::resonance, "Resonance (Q)", {0.5f, 10, 1.5f}, 0.7071f, plainFormat()));
+        l.add(floatParameter(autofilter::rate, "Rate", {.05f, 20, 1}, 1, plainFormat(" Hz")));
+        l.add(floatParameter(autofilter::depth, "Depth", {0, 4, 1}, 1, plainFormat(" oct", 1)));
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{autofilter::shape, 1}, "Shape", autofilter::shapeNames(), 0));
+        l.add(floatParameter(autofilter::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(autofilter::output, "Output", {-12, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    Source mode, slope, shape, cutoff, resonance, speed, depth, mix, output;
+    dsp::AutoFilter engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1038,6 +1320,13 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[15].id) return std::make_unique<MultibandEffect>();
     if (id == catalog[16].id) return std::make_unique<ConvolutionEffect>();
     if (id == catalog[17].id) return std::make_unique<PitchCorrectEffect>();
+    if (id == catalog[19].id) return std::make_unique<UtilityEffect>();
+    if (id == catalog[20].id) return std::make_unique<AutoPanEffect>();
+    if (id == catalog[21].id) return std::make_unique<OverdriveEffect>();
+    if (id == catalog[22].id) return std::make_unique<RingModEffect>();
+    if (id == catalog[23].id) return std::make_unique<SoftClipEffect>();
+    if (id == catalog[24].id) return std::make_unique<VinylEffect>();
+    if (id == catalog[25].id) return std::make_unique<AutoFilterEffect>();
     return {};
 }
 

@@ -162,7 +162,7 @@ static void undoTests() {
     require(restored == 5, "every undo/redo notifies the views");
 
     // Rapid continuous edits merge into one step.
-    for (int bpm = 131; bpm < 140; ++bpm) { alien::command::CommandEngine(c).execute(alien::command::SetTempo{bpm}, "tempo"); }
+    for (int bpm = 131; bpm < 140; ++bpm) { alien::command::CommandEngine(c).execute(alien::command::SetTempo{static_cast<double>(bpm)}, "tempo"); }
     require(c.undo() && d.bpm == 130, "coalesced tempo changes undo in one step");
 
     // Undo of a reorder keeps playing slots consistent.
@@ -656,7 +656,7 @@ static void tempoMapControllerTests() {
     using alien::command::SetTempoChange; using alien::command::MoveTempoChange;
     require(tempo(SetTempoChange{2 * bar, 60.0}) && c.undoLabel() == "Tempo change" && published() == base + 1,
         "a tempo change is one undo step and republishes the song");
-    require(!tempo(SetTempoChange{0, 90.0}) && !tempo(SetTempoChange{bar, 300.0}) && !tempo(SetTempoChange{2 * bar, 60.0}),
+    require(!tempo(SetTempoChange{0, 90.0}) && !tempo(SetTempoChange{bar, 1000.0}) && !tempo(SetTempoChange{2 * bar, 60.0}),
         "tick 0, out-of-range tempos and repeats are refused");
     require(tempo(MoveTempoChange{2 * bar, bar}) && c.timeline().tempoAt(bar) == 60.0 && c.undoLabel() == "Move tempo change", "a change moves");
     require(c.undo() && c.timeline().tempoAt(bar) == 120.0 && c.timeline().tempoAt(2 * bar) == 60.0, "and the move undoes");

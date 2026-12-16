@@ -163,11 +163,13 @@ struct ProjectDocument {
     ProjectMusicalScale musicalScale;
     ProjectTuning tuning;   // MIDI-09
     ExportFileSettings exportSettings;   // P0-04: what Export song offers first
+    TrackFolders trackFolders;           // PARITY-32: collapsible track folders (Session tracks, by stable id)
     std::vector<controller_map::Mapping> controllerMappings;   // P0-03 (WS-3): MIDI controls bound to targets
-    int bpm{120};
+    double bpm{120.0};
     bool legacyRackSceneLaunch{};
     int launchQuantizationSteps{16};
     float masterGain{1.0f}; // whole-mix level, 0..maxMasterGain
+    float crossfadePosition{}; // Session mixer crossfader (-1 A .. +1 B); format 101
     RecordSettings recording; // metronome, count-in and recording options
     int livePreset{};
     DrumSettings liveDrum;       // how the live synth plays a drum preset (format 60)
@@ -254,7 +256,7 @@ struct ProjectDocument {
     }
     bool bindRackClip(int track, int scene, std::uint64_t id) {
         if (!isValidCell(track, scene) || rackPatternForClip(id) < 0) return false;
-        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes})
+        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes, &timeline.parked})
             for (const auto& r : *list)
                 if (r.playsCell() && r.row == track && r.source == scene) return false;
         if (cellClip(track, scene).value == id) return false;
@@ -328,7 +330,7 @@ struct ProjectDocument {
     // Every placement clip the song uses (its regions and frozen originals), each once, ascending.
     std::vector<std::uint64_t> placementClips() const {
         std::vector<std::uint64_t> ids;
-        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals})
+        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.parked})
             for (const auto& r : *list) if (r.ownsClip()) ids.push_back(r.clip);
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -598,6 +600,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
     auto sameSettings = [](const TrackSettings& x, const TrackSettings& y) {
         return x.preset == y.preset && x.gain == y.gain && x.pan == y.pan
             && x.stereoWidth == y.stereoWidth && x.invertPolarity == y.invertPolarity && x.splitPan == y.splitPan
+            && x.crossfade == y.crossfade
             && x.mute == y.mute && x.solo == y.solo && x.instrument == y.instrument
             && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor
             && x.midiInputSource == y.midiInputSource && x.midiInputChannel == y.midiInputChannel
@@ -605,12 +608,13 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             && x.auxInput == y.auxInput && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.vca == y.vca;
     };
     if (!a.trackRegistry.sameOwners(b.trackRegistry)) return false;
-    if (a.masterPlugins != b.masterPlugins || a.masterGain != b.masterGain || !(a.recording == b.recording) || a.returns != b.returns
+    if (a.masterPlugins != b.masterPlugins || a.masterGain != b.masterGain || a.crossfadePosition != b.crossfadePosition
+        || !(a.recording == b.recording) || a.returns != b.returns
         || a.buses != b.buses || a.vcas != b.vcas) return false;
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
-    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
+    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
         || a.steps.on != b.steps.on || a.steps.pitch != b.steps.pitch || a.steps.velocity != b.steps.velocity
         || a.tracks.size() != b.tracks.size() || a.scenes.size() != b.scenes.size())
         return false;
@@ -668,6 +672,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.legacyRackSceneLaunch = doc.legacyRackSceneLaunch;
     data.launchQuantizationSteps = doc.launchQuantizationSteps;
     data.masterGain = doc.masterGain;
+    data.crossfadePosition = doc.crossfadePosition;
     data.recording = doc.recording;
     data.selectedTrack = doc.selectedTrack;
     data.selectedScene = doc.selectedScene;
@@ -675,6 +680,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.musicalScale = doc.musicalScale;
     data.tuning = doc.tuning;
     data.exportSettings = doc.exportSettings;
+    data.trackFolders = doc.trackFolders;
     data.controllerMappings = doc.controllerMappings;
     data.synthPreset = doc.livePreset; data.synthDrum = doc.liveDrum; data.synthStrings = doc.liveStrings;
     for (int t = 0; t < doc.trackCount(); ++t) {
@@ -746,6 +752,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.legacyRackSceneLaunch = data.legacyRackSceneLaunch;
     doc.launchQuantizationSteps = data.launchQuantizationSteps;
     doc.masterGain = data.masterGain;
+    doc.crossfadePosition = data.crossfadePosition;
     doc.recording = data.recording;
     doc.selectedTrack = data.selectedTrack;
     doc.selectedScene = data.selectedScene;
@@ -753,6 +760,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.musicalScale = data.musicalScale;
     doc.tuning = data.tuning;
     doc.exportSettings = data.exportSettings;
+    doc.trackFolders = data.trackFolders;
     doc.controllerMappings = data.controllerMappings;
     doc.livePreset = data.synthPreset; doc.liveDrum = data.synthDrum; doc.liveStrings = data.synthStrings;
     for (int t = 0; t < data.trackCount(); ++t) {
@@ -805,7 +813,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     std::map<std::uint64_t, std::uint64_t> placed;
     for (const auto& [saved, source] : data.placementClips)
         placed[saved] = doc.addPlacementClip(source.pattern.shared() != nullptr ? source.pattern.shared() : emptyPattern(), source.name).value;
-    for (auto* list : {&doc.timeline.regions, &doc.timeline.frozenOriginals})
+    for (auto* list : {&doc.timeline.regions, &doc.timeline.frozenOriginals, &doc.timeline.parked})
         for (auto& r : *list) if (r.ownsClip()) { const auto found = placed.find(r.clip); r.clip = found != placed.end() ? found->second : 0; }
     {
         std::vector<TrackEntry> entries;
@@ -823,6 +831,15 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.prune();
     doc.clampSelection();
     return doc;
+}
+
+// Why `folders` cannot be this document's: every member must be one of its Session tracks.
+inline juce::String trackFoldersRefusal(const ProjectDocument& d, const TrackFolders& folders) {
+    if (!folders.valid()) return "Track folders hold one to many tracks each, a track in only one folder.";
+    for (const auto& folder : folders.all())
+        for (const auto id : folder.members)
+            if (d.trackSlot(id, TrackRole::session) < 0) return "A track folder names a track the project does not have.";
+    return {};
 }
 
 } // namespace alien

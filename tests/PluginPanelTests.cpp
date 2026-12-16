@@ -571,7 +571,7 @@ int main() {
           "Open editor, Bypass, Remove, Up and Down each report the selected slot");
 
     // Scanning: Scan is disabled, Cancel appears and works.
-    auto* scanButton = button(panel, "Scan VST3..."); auto* cancelButton = button(panel, "Cancel scan");
+    auto* scanButton = button(panel, "Scan plugins..."); auto* cancelButton = button(panel, "Cancel scan");
     check(scanButton && cancelButton && scanButton->isEnabled() && !cancelButton->isVisible() && !panel.isScanning(), "before a scan: Scan is available and Cancel is hidden");
     int cancels = 0; panel.onCancelScan = [&] { ++cancels; };
     panel.setScanning(true);

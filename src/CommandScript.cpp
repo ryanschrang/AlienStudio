@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "DrumPadFxJson.h"
 #include "ControllerMappingJson.h"
 
 namespace alien::command {
@@ -210,6 +211,21 @@ juce::var arguments(const Command& command) {
     }
     if (const auto* c = std::get_if<CompSongTake>(&command)) { object->setProperty("take", static_cast<juce::int64>(c->take)); object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); return result; }
     if (const auto* c = std::get_if<ForgetSongTake>(&command)) { object->setProperty("take", static_cast<juce::int64>(c->take)); return result; }
+    if (const auto* c = std::get_if<EditTrackVersion>(&command)) {
+        static const char* const actions[] = {"add", "play", "rename", "remove"};
+        object->setProperty("track", c->track); object->setProperty("action", actions[static_cast<int>(c->action)]);
+        if (c->action != TrackVersionAction::add) object->setProperty("version", c->version);
+        if (c->action == TrackVersionAction::rename) object->setProperty("name", juce::String::fromUTF8(c->name.c_str()));
+        return result;
+    }
+    if (const auto* c = std::get_if<SetSongClipEnvelope>(&command)) {
+        object->setProperty("clip", static_cast<juce::int64>(c->clip));
+        object->setProperty("target", c->target == timeline::ClipEnvelopeTarget::volume ? "volume" : "pan");
+        juce::Array<juce::var> points;
+        for (const auto& p : c->points) points.add(juce::Array<juce::var>{static_cast<juce::int64>(p.tick), static_cast<double>(p.value)});
+        object->setProperty("points", points);
+        return result;
+    }
     if (const auto edit = songClipEdit(command)) {
         using Kind = song_clip::Kind;
         const auto id = [](std::uint32_t v) { return juce::var(static_cast<juce::int64>(v)); };
@@ -256,7 +272,7 @@ juce::var arguments(const Command& command) {
         if (edit->followAutomation) object->setProperty("followAutomation", true);
         if (song_clip::oneClip(edit->kind)) {
             object->setProperty("clip", id(edit->clips[0]));
-            object->setProperty(edit->kind == Kind::trimStart || edit->kind == Kind::trimEnd ? "tick" : "ticks", static_cast<juce::int64>(edit->ticks));
+            object->setProperty(edit->kind == Kind::trimStart || edit->kind == Kind::trimEnd || edit->kind == Kind::stretch ? "tick" : "ticks", static_cast<juce::int64>(edit->ticks));
             return result;
         }
         juce::Array<juce::var> list;
@@ -304,6 +320,15 @@ juce::var arguments(const Command& command) {
         object->setProperty("stage", detail::stageName(edit->stage)); object->setProperty("rack", edit->rack); object->setProperty("macro", edit->macro);
         if (const auto* c = std::get_if<SetRackMacro>(&command)) object->setProperty("value", c->value);
         if (const auto* c = std::get_if<RenameRackMacro>(&command)) object->setProperty("name", c->name);
+        if (const auto* c = std::get_if<SetMacroFollower>(&command)) {
+            object->setProperty("on", c->on); object->setProperty("track", c->track); object->setProperty("attackMs", c->attackMs);
+            object->setProperty("releaseMs", c->releaseMs); object->setProperty("depth", c->depth); object->setProperty("gain", c->gain);
+            object->setProperty("curve", c->curve); object->setProperty("threshold", c->threshold);
+        }
+        if (const auto* c = std::get_if<SetMacroLfo>(&command)) {
+            object->setProperty("on", c->on); object->setProperty("shape", c->shape); object->setProperty("sync", c->sync); object->setProperty("rate", c->rate);
+            object->setProperty("division", c->division); object->setProperty("depth", c->depth); object->setProperty("phase", c->phase);
+        }
         if (const auto* c = std::get_if<MapRackMacro>(&command)) {
             object->setProperty("instance", instanceIdString(c->instance)); object->setProperty("parameter", c->parameter);
             object->setProperty("from", c->from); object->setProperty("to", c->to);
@@ -367,7 +392,11 @@ juce::var arguments(const Command& command) {
         object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff); object->setProperty("choke", c->choke);
         object->setProperty("layerOf", c->layerOf); object->setProperty("velMin", c->velMin); object->setProperty("velMax", c->velMax); object->setProperty("gate", c->gate);
         object->setProperty("output", c->output);
-        { juce::Array<juce::var> sends; for (const double level : c->send) sends.add(level); object->setProperty("send", juce::var(sends)); } return result;
+        juce::Array<juce::var> sends;
+        for (const double level : c->send) sends.add(level);
+        object->setProperty("send", juce::var(sends));
+        if (c->inserts) object->setProperty("inserts", drumPadInsertsToVar(*c->inserts));
+        return result;
     }
     if (const auto* c = std::get_if<ClearDrumPad>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); return result; }
     if (const auto* c = std::get_if<SetDrumPadSlice>(&command)) { object->setProperty("track", c->track); object->setProperty("pad", c->pad); object->setProperty("start", c->start); object->setProperty("end", c->end); return result; }
@@ -396,6 +425,11 @@ juce::var arguments(const Command& command) {
             mapping->setProperty("keys", keys);
             object->setProperty("mapping", juce::var(mapping));
         }
+        return result;
+    }
+    if (const auto* c = std::get_if<SetTrackFolders>(&command)) {
+        const auto folders = trackFoldersToVar(c->folders);
+        object->setProperty("next", folders.getProperty("next", 1)); object->setProperty("folders", folders.getProperty("folders", juce::var()));
         return result;
     }
     if (const auto* c = std::get_if<SetExportSettings>(&command)) {
@@ -466,7 +500,14 @@ juce::var arguments(const Command& command) {
         if (edit->kind != scene_edit::Kind::create) object->setProperty("scene", edit->scene);
         if (edit->kind == scene_edit::Kind::move) object->setProperty("to", edit->to);
         if (edit->kind == scene_edit::Kind::rename) object->setProperty("name", edit->name);
-        if (edit->kind == scene_edit::Kind::follow) { object->setProperty("action", followActionName(edit->follow.action)); object->setProperty("bars", edit->follow.bars); }
+        if (edit->kind == scene_edit::Kind::follow) {
+            object->setProperty("action", followActionName(edit->follow.action));
+            object->setProperty("bars", edit->follow.bars);
+            if (edit->follow.hasDual()) {
+                object->setProperty("actionB", followActionName(edit->follow.actionB));
+                object->setProperty("chance", edit->follow.chanceA);
+            }
+        }
         if (edit->kind == scene_edit::Kind::trigger) { object->setProperty("tempo", edit->trigger.tempo); object->setProperty("numerator", edit->trigger.numerator); object->setProperty("denominator", edit->trigger.denominator); }
         return result;
     }
@@ -569,7 +610,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray{"track", "description", "low", "high", "gain", "velocityLow", "velocityHigh", "transpose"}, juce::StringArray{"track", "layer"},
         juce::StringArray{"track", "layer", "low", "high", "gain", "velocityLow", "velocityHigh", "transpose"},
         juce::StringArray{"track", "layer", "description"}, juce::StringArray{"track", "layer", "effect"},
-        juce::StringArray{"channel", "on", "position", "fundamental", "partials"}, juce::StringArray{"scene", "action", "bars"},
+        juce::StringArray{"channel", "on", "position", "fundamental", "partials"}, juce::StringArray{"scene", "action", "bars", "actionB", "chance"},
         juce::StringArray{"stage", "rack", "name", "variation"}, juce::StringArray{"stage", "rack", "variation"},
         juce::StringArray{"track", "scene", "loop"}, juce::StringArray{"track", "scene", "action", "bars", "actionB", "chance"},
         juce::StringArray{"pattern", "channel", "length"}, juce::StringArray{"pattern", "channel", "rate"},
@@ -589,6 +630,9 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     for (const int index : {94, 95, 96, 98, 112, 113}) allowed[index].add("followAutomation");
     allowed[203] = juce::StringArray{"track", "source", "channel"};
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
+    allowed[221] = juce::StringArray{"clip", "tick"};
+    allowed[222] = juce::StringArray{"track", "action", "version", "name"};
+    allowed[223] = juce::StringArray{"clip", "target", "points"};
     allowed[205] = juce::StringArray{"track"};
     allowed[206] = juce::StringArray{"track", "devices"};
     allowed[208] = juce::StringArray{"pattern"};
@@ -600,7 +644,10 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
     allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
     allowed[217] = juce::StringArray{"scene", "tempo", "numerator", "denominator"};
-    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send"};
+    allowed[220] = juce::StringArray{"next", "folders"};
+    allowed[219] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "releaseMs", "depth", "gain", "curve", "threshold"};
+    allowed[218] = juce::StringArray{"stage", "rack", "macro", "on", "shape", "sync", "rate", "division", "depth", "phase"};
+    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send", "inserts"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -886,7 +933,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 81: command = SilenceRackChannel{integer("channel")}; break;
         case 82: { const int channel = integer("channel"); command = SetRackChannelSynth{channel, integer("preset")}; break; }
         case 83: { const int channel = integer("channel"); const auto description = text("description"); command = SetRackChannelPlugin{channel, description, text("name")}; break; }
-        case 47: command = SetTempo{integer("bpm")}; break;
+        case 47: command = SetTempo{number("bpm")}; break;
         case 48: { const auto tick = wide("tick"); command = SetTempoChange{tick, number("bpm")}; break; }
         case 49: { const auto tick = wide("tick"); command = MoveTempoChange{tick, wide("to")}; break; }
         case 50: command = RemoveTempoChange{wide("tick")}; break;
@@ -1044,6 +1091,38 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }
         case 203: { command = SetTrackMidiInput{integer("track"), integer("source"), integer("channel")}; break; }
+        case 221: { const auto id = marker("clip"); command = StretchSongClip{id, wide("tick")}; break; }
+        case 223: {   // SetSongClipEnvelope: "points" is a list of [tick, value]
+            SetSongClipEnvelope edit;
+            edit.clip = marker("clip");
+            const auto target = text("target");
+            if (ok && target != "volume" && target != "pan") { error = commandName + " takes the target \"volume\" or \"pan\"."; ok = false; }
+            edit.target = target == "pan" ? timeline::ClipEnvelopeTarget::pan : timeline::ClipEnvelopeTarget::volume;
+            const auto value = object != nullptr ? object->getProperty("points") : juce::var{};
+            const auto* points = value.getArray();
+            bool listed = points != nullptr;
+            if (listed)
+                for (const auto& item : *points) {
+                    const auto* pair = item.getArray();
+                    if (pair == nullptr || pair->size() != 2 || !((*pair)[0].isInt() || (*pair)[0].isInt64()) || !((*pair)[1].isDouble() || (*pair)[1].isInt())) { listed = false; break; }
+                    edit.points.push_back({static_cast<juce::int64>((*pair)[0]), static_cast<float>(static_cast<double>((*pair)[1]))});
+                }
+            if (ok && !listed) { error = commandName + " needs \"points\", a list of [tick, value] pairs."; ok = false; }
+            command = std::move(edit);
+            break;
+        }
+        case 222: {   // EditTrackVersion: "version" for all but "add", "name" for "rename"
+            EditTrackVersion edit;
+            edit.track = integer("track");
+            static const juce::StringArray actions{"add", "play", "rename", "remove"};
+            const auto action = actions.indexOf(text("action"));
+            if (ok && action < 0) { error = commandName + " takes the action \"add\", \"play\", \"rename\" or \"remove\"."; ok = false; }
+            edit.action = static_cast<TrackVersionAction>(juce::jmax(0, action));
+            if (action > 0) edit.version = integer("version");
+            if (edit.action == TrackVersionAction::rename) edit.name = text("name").toStdString();
+            command = std::move(edit);
+            break;
+        }
         case 204: { auto ids = clips("clips"); command = SetSongClipPitch{std::move(ids), integer("semitones"), integer("cents")}; break; }
         case 205: command = FlattenTrack{integer("track")}; break;
         case 206: {
@@ -1056,6 +1135,27 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 213: { const int b = integer("bus"); command = SetBusOutput{b, integer("output")}; break; }
         case 214: command = SetVca{integer("vca"), number("gain"), boolean("muted")}; break;
         case 215: command = SetMemberVca{boolean("bus"), integer("index"), integer("vca")}; break;
+        case 219: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), macro = integer("macro"), track = integer("track");
+            const bool on = boolean("on");
+            const double attack = number("attackMs"), release = number("releaseMs"), depth = number("depth"), gain = number("gain");
+            const double curve = object != nullptr && object->hasProperty("curve") ? number("curve") : 0.0, threshold = object != nullptr && object->hasProperty("threshold") ? number("threshold") : 0.0;
+            if (!ok) break;
+            const auto stage = detail::stageNamed(stageText);
+            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
+            command = SetMacroFollower{*stage, rack, macro, on, track, attack, release, depth, gain, curve, threshold};
+            break;
+        }
+        case 218: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), macro = integer("macro"), shape = integer("shape"), division = integer("division");
+            const bool on = boolean("on"), sync = boolean("sync");
+            const double rate = number("rate"), depth = number("depth"), phase = number("phase");
+            if (!ok) break;
+            const auto stage = detail::stageNamed(stageText);
+            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
+            command = SetMacroLfo{*stage, rack, macro, on, shape, sync, rate, division, depth, phase};
+            break;
+        }
         case 217: command = SetSceneTrigger{integer("scene"), integer("tempo"), integer("numerator"), integer("denominator")}; break;
         case 216: {
             const int t = integer("track"), s = integer("scene"); const auto name = text("mode");
@@ -1079,6 +1179,10 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     if (!(level.isInt() || level.isInt64() || level.isDouble()) || !std::isfinite(static_cast<double>(level))) { error = commandName + " needs \"send\" to be a list of 8 numbers."; ok = false; }
                     else sound.send[static_cast<std::size_t>(k)] = static_cast<double>(level);
                 }
+            }
+            if (ok && object->hasProperty("inserts")) {
+                sound.inserts = drumPadInsertsFromVar(object->getProperty("inserts"));
+                if (!sound.inserts) { error = commandName + " needs three valid insert FX slots."; ok = false; }
             }
             if (ok) command = sound;
             break;
@@ -1214,6 +1318,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             if (object != nullptr && object->hasProperty("normalize")) e.normalize = boolean("normalize");   // optional: off
             command = SetExportSettings{e}; break;
         }
+        case 220: {   // SetTrackFolders: the whole folder state, as the project file writes it
+            auto saved = juce::var(new juce::DynamicObject());
+            if (object != nullptr) { saved.getDynamicObject()->setProperty("next", object->getProperty("next")); saved.getDynamicObject()->setProperty("folders", object->getProperty("folders")); }
+            TrackFolders folders;
+            if (!trackFoldersFromVar(saved, folders)) { error = commandName + " takes \"next\" and a list of \"folders\" (id, name, collapsed, members)."; ok = false; break; }
+            command = SetTrackFolders{std::move(folders)}; break;
+        }
         case 150: {
             RecordSettings r;
             r.metronome = boolean("metronome"); r.metronomeVolume = static_cast<float>(number("metronomeVolume")); r.countInBars = integer("countInBars");
@@ -1297,8 +1408,15 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 181: {
             const int s = integer("scene"); const auto name = text("action"); const int bars = integer("bars");
             const auto action = followActionNamed(name.toStdString());
-            if (ok && !action) { error = commandName + " needs an \"action\" of none, next, previous, first, last, other or stop."; ok = false; }
-            command = SetSceneFollowAction{s, action.value_or(FollowAction::none), bars}; break;
+            if (ok && !action) { error = commandName + " needs an \"action\" of none, next, previous, first, last, other, stop or again."; ok = false; }
+            SetSceneFollowAction follow{s, action.value_or(FollowAction::none), bars};
+            if (ok && object->hasProperty("actionB")) {
+                const auto b = followActionNamed(text("actionB").toStdString());
+                if (!b) { error = commandName + " needs an \"actionB\" of none, next, previous, first, last, other, stop or again."; ok = false; }
+                else follow.actionB = *b;
+            }
+            if (ok && object->hasProperty("chance")) follow.chanceA = integer("chance");
+            command = follow; break;
         }
         case 16: command = DeleteScene{integer("scene")}; break;
         case 17: { const int t = integer("track"), s = integer("scene"); command = DeleteClip{t, s}; break; }

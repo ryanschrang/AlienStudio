@@ -312,6 +312,29 @@ inline std::vector<automation::MacroPlayback> macroPlayback(const ProjectDocumen
     }
     return result;
 }
+// What the audio thread plays for macros whose LFO is on (ArrangementPlayback::lfos): every rack's macros with the LFO
+// on that move something. Message thread.
+inline std::vector<automation::MacroLfoPlayback> macroLfoPlayback(const ProjectDocument& d) {
+    std::vector<automation::MacroLfoPlayback> result;
+    const auto collect = [&](RackStage stage, int index) {
+        const auto* rack = sidechain_edit::rackOf(d, stage, index);
+        if (rack == nullptr || !rack->macros.touched()) return;
+        for (int m = 0; m < rackMacroCount; ++m) {
+            const auto& macro = rack->macros[static_cast<std::size_t>(m)];
+            if ((!macro.lfo.on && !macro.follower.on) || macro.targets.empty()) continue;
+            automation::MacroLfoPlayback playback;
+            playback.track = d.trackId(roleOf(stage), index).value; playback.macro = m; playback.base = macro.value; playback.lfo = macro.lfo; playback.follower = macro.follower;
+            if (macro.follower.on) playback.source = d.trackSlot(TrackId{macro.follower.source}, TrackRole::session);
+            for (const auto& t : macro.targets) playback.targets.push_back({{t.instance, t.parameterId.toStdString()}, t.from, t.to});
+            result.push_back(std::move(playback));
+        }
+    };
+    for (int t = 0; t < d.trackCount(); ++t) collect(RackStage::track, t);
+    for (int r = 0; r < maxReturns; ++r) collect(RackStage::returnTrack, r);
+    for (int b = 0; b < maxBuses; ++b) collect(RackStage::bus, b);
+    collect(RackStage::master, 0);
+    return result;
+}
 // A track's chain changed: lanes of devices it no longer has go with them. Shared by the controller and the command
 // preview, so the preview predicts what the edit does.
 inline void pruneMidiFxLanes(ProjectDocument& d, int track) {

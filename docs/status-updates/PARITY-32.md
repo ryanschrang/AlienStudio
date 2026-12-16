@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: PARITY-32 slice 1 sized every Song track row alike (Height button, Ctrl+Shift+wheel). Slice 2 lets one track have its own height (Ctrl+Alt+wheel over its row, 28 to 120 px; TimelineViewTests perTrackHeightChecks covers the geometry, hit-testing and clearing). Heights are a view setting and are not saved with the project. Collapsible track folders and track playlists/versions are not done. Windows visual check not run.

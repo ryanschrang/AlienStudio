@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: this PR adds OSC remote control in (src/OscControl.h, src/OscRemote.h): opt-in through OscRemote.xml, a fixed whitelist of transport, tempo, track and master messages applied through the Command Engine, with OscControlTests (validation, clamping, refusals, a 127.0.0.1 socket round trip). OSC clock sync, OSC out and feedback, custom address maps and a Settings screen are not done; not tried with a real OSC app.

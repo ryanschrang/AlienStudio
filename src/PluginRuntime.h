@@ -39,6 +39,9 @@ public:
     // Channel Rack channels played by plugin instruments (T1-09): one slot per channel, reported in faults as
     // "rack" channelBase + channel (outside the mixer's racks).
     static constexpr int maxRackChannels = 64, channelBase = 1000;
+    static constexpr int padBase = 2000;
+    static constexpr int padAddress(int track, int pad) noexcept { return padBase + track * drumPadCount + pad; }
+    static constexpr bool isPad(int rack) noexcept { return rack >= padBase && rack < padBase + maxSessionTracks * drumPadCount; }
     // T1-04 D9: the most notes one block gives a rack channel's instrument: the rack player's whole list for the
     // block can belong to one channel, so each channel's MIDI storage holds all of it (no note-off is cut off).
     static constexpr int rackNotesPerBlock = 1024, rackLiveEvents = 256;
@@ -90,19 +93,29 @@ public:
         KeySource keyFrom{KeySource::track};
     };
     // A track's instrument layers (instrument racks part 2) are reported and bound as slots layerSlotBase + layer,
-    // past the eight FX slots; -1 stays the instrument.
+    // past the first eight FX slots; -1 stays the instrument.
     static constexpr int layerSlotBase = 8;
     static constexpr bool isLayerSlot(int index) noexcept { return index >= layerSlotBase && index < layerSlotBase + maxInstrumentLayers; }
     // A layer's own FX (part 3): slot layerEffectSlotBase + layer * maxLayerEffects + effect.
     static constexpr int layerEffectSlotBase = layerSlotBase + maxInstrumentLayers;
     static constexpr int layerEffectSlot(int layer, int effect) noexcept { return layerEffectSlotBase + layer * maxLayerEffects + effect; }
     static constexpr bool isLayerEffectSlot(int index) noexcept { return index >= layerEffectSlotBase && index < layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects; }
-    static_assert(layerEffectSlotBase + maxInstrumentLayers * maxLayerEffects == automation::maxBoundSlot, "automation binds every layer slot");
+    // FX slots 9 to 32 (format 103) are bound after the layers' own FX, so the numbers every older project and binding
+    // uses for the first eight FX, the layers and their FX stay the same. fxSlot() turns an FX index into its slot number.
+    static constexpr int baseEffectSlots = alien::baseEffectSlots, maxEffectSlots = alien::maxEffectSlots;
+    static constexpr int extraEffectSlotBase = alien::extraEffectSlotBase;
+    static constexpr int fxSlot(int effect) noexcept { return fxSlotCode(effect); }
+    static constexpr bool isExtraEffectSlot(int index) noexcept { return index >= extraEffectSlotBase && index < extraEffectSlotBase + maxEffectSlots - baseEffectSlots; }
+    // The FX index a slot number names, or -1 when it is not an FX slot.
+    static constexpr int fxIndex(int index) noexcept {
+        return index >= 0 && index < baseEffectSlots ? index : isExtraEffectSlot(index) ? index - extraEffectSlotBase + baseEffectSlots : -1;
+    }
+    static_assert(extraEffectSlotBase + maxEffectSlots - baseEffectSlots == automation::maxBoundSlot, "automation binds every slot");
     struct LayerSettings { int lowKey{0}, highKey{127}; float gain{1.0f}; int lowVelocity{1}, highVelocity{127}, transpose{0}; };
     struct Rack {
         Slot instrument;
         bool instrumentAssigned{}, frozen{};
-        std::array<Slot,8> effects;
+        std::array<Slot,maxEffectSlots> effects;
         int effectCount{};
         std::array<Slot,maxInstrumentLayers> layers;   // a track's extra instruments, set by the host while detached
         std::array<LayerSettings,maxInstrumentLayers> layerSettings;
@@ -112,7 +125,7 @@ public:
         // Parallel chains (ROADMAP 6.3): which chain each FX slot belongs to and how the chains mix. `parallel.chains` of 0
         // is the ordinary serial rack. The mix is set by the host while detached; the audio thread keeps the levels it
         // last used, to ramp from them.
-        std::array<std::uint8_t,8> effectChain{};
+        std::array<std::uint8_t,maxEffectSlots> effectChain{};
         ParallelRack parallel;
         std::array<float,maxParallelChains> chainLevel{};
         bool chainLevelKnown{};
@@ -123,9 +136,57 @@ public:
                 const int at = index - layerEffectSlotBase;
                 return layerEffects[static_cast<std::size_t>(at / maxLayerEffects)][static_cast<std::size_t>(at % maxLayerEffects)];
             }
-            return effects[static_cast<std::size_t>(index)];
+            return effects[static_cast<std::size_t>(isExtraEffectSlot(index) ? fxIndex(index) : index)];
         }
     };
+    struct PadChain {
+        explicit PadChain(int address) : address(address), buffer(2, blockSize) { buffer.clear(); }
+        int address;
+        std::array<Slot, drumPadInsertCount> slots;
+        juce::AudioBuffer<float> buffer;
+    };
+    // Host-owned, rebuilt with the callback detached. Only configured pads
+    // allocate plugin and audio storage, and the sample loop uses direct lookup.
+    std::vector<std::unique_ptr<PadChain>> padChains;
+    std::array<PadChain*, maxSessionTracks * drumPadCount> padLookup{};
+    PadChain* padChain(int address) noexcept {
+        return isPad(address) ? padLookup[static_cast<std::size_t>(address - padBase)] : nullptr;
+    }
+    PadChain& ensurePadChain(int address) {
+        auto& existing = padLookup[static_cast<std::size_t>(address - padBase)];
+        if (existing == nullptr) {
+            padChains.push_back(std::make_unique<PadChain>(address));
+            existing = padChains.back().get();
+        }
+        return *existing;
+    }
+    void clearPadChains() {
+        for (auto& pad : padChains)
+            for (std::size_t slot = 0; slot < pad->slots.size(); ++slot)
+                destroy(pad->slots[slot], pad->address, static_cast<int>(slot));
+        padChains.clear();
+        padLookup.fill(nullptr);
+    }
+    bool capturePad(std::size_t track, std::size_t pad, int sample, float left, float right) noexcept {
+        auto* chain = padLookup[track * drumPadCount + pad];
+        if (chain == nullptr) return false;
+        chain->buffer.addSample(0, sample, left);
+        chain->buffer.addSample(1, sample, right);
+        return true;
+    }
+    void processPad(PadChain& pad, const DrumPadInsertChain& stock, int samples) {
+        for (std::size_t i = 0; i < pad.slots.size(); ++i) {
+            auto& slot = pad.slots[i];
+            if (slot.description.isNotEmpty()) {
+                emptyMidi.clear();
+                process(slot, pad.address, static_cast<int>(i), pad.buffer, emptyMidi, samples);
+            } else if (stock[i].effect != DrumPadEffect::off) {
+                auto* left = pad.buffer.getWritePointer(0);
+                auto* right = pad.buffer.getWritePointer(1);
+                for (int s = 0; s < samples; ++s) processDrumPadInsert(stock[i], left[s], right[s]);
+            }
+        }
+    }
     std::array<Rack, rackCount> racks;
     std::array<Slot, maxRackChannels> rackChannels;   // the rack's plugin instruments, by channel
     std::array<juce::AudioBuffer<float>, maxSessionTracks> tracks;
@@ -155,11 +216,12 @@ public:
     PluginRuntime(const PluginRuntime&) = delete;
     PluginRuntime& operator=(const PluginRuntime&) = delete;
     ~PluginRuntime() {
+        clearPadChains();
         for (auto& stage : stages) { delete stage.pending.exchange(nullptr); delete stage.retired.exchange(nullptr); }
         for (auto& stage : channelStages) { delete stage.pending.exchange(nullptr); delete stage.retired.exchange(nullptr); }
         for (int r=0;r<rackCount;++r) {
             destroy(racks[static_cast<std::size_t>(r)].instrument,r,-1);
-            for (int i=0;i<static_cast<int>(racks[static_cast<std::size_t>(r)].effects.size());++i) destroy(racks[static_cast<std::size_t>(r)].effects[static_cast<std::size_t>(i)],r,i);
+            for (int i=0;i<static_cast<int>(racks[static_cast<std::size_t>(r)].effects.size());++i) destroy(racks[static_cast<std::size_t>(r)].effects[static_cast<std::size_t>(i)],r,fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) destroy(racks[static_cast<std::size_t>(r)].layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
             for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
                 destroy(racks[static_cast<std::size_t>(r)].layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],r,layerEffectSlot(l,e));
@@ -223,12 +285,15 @@ public:
         for (int r=0;r<rackCount;++r) {
             auto& rack=racks[static_cast<std::size_t>(r)];
             prepareSlot(rack.instrument,r,-1);
-            for (int i=0;i<static_cast<int>(rack.effects.size());++i) prepareSlot(rack.effects[static_cast<std::size_t>(i)],r,i);
+            for (int i=0;i<static_cast<int>(rack.effects.size());++i) prepareSlot(rack.effects[static_cast<std::size_t>(i)],r,fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) prepareSlot(rack.layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
             for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
                 prepareSlot(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],r,layerEffectSlot(l,e));
         }
         for (int c=0;c<maxRackChannels;++c) prepareSlot(rackChannels[static_cast<std::size_t>(c)],channelBase+c,-1);
+        for (auto& pad : padChains)
+            for (std::size_t slot = 0; slot < pad->slots.size(); ++slot)
+                prepareSlot(pad->slots[slot], pad->address, static_cast<int>(slot));
         // Every stage starts empty at its new size; the callback is detached, so adopt it now.
         reserveAlignment(true);
         adoptAlignment();
@@ -398,6 +463,7 @@ public:
     void begin(int samples, double bpm, bool playing, double ppq, double seconds = -1.0,
                int numerator = 4, int denominator = 4, double barStartPpq = -1.0) noexcept {
         for (auto& b : tracks) b.clear(); live.clear(); master.clear();
+        for (auto& pad : padChains) pad->buffer.clear();
         for (auto& b : returns) b.clear();
         for (auto& b : buses) b.clear();
         for (auto& b : busFeed) b.clear();
@@ -541,7 +607,7 @@ public:
     void runEffects(Rack& rack, int rackIndex, juce::AudioBuffer<float>& buffer, int samples) {
         if (rack.frozen) return;
         if (!rack.parallel.active()) {
-            for (int i = 0; i < rack.effectCount; ++i) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, i, buffer, emptyMidi, samples); }
+            for (int i = 0; i < rack.effectCount; ++i) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, fxSlot(i), buffer, emptyMidi, samples); }
             return;
         }
         samples = std::min(samples, blockSize);
@@ -551,7 +617,7 @@ public:
         for (int c = 0; c < rack.parallel.chains; ++c) {
             for (int ch = 0; ch < 2; ++ch) chainScratch.copyFrom(ch, 0, buffer, ch, 0, samples);
             for (int i = 0; i < rack.effectCount; ++i)
-                if (rack.effectChain[static_cast<std::size_t>(i)] == c) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, i, chainScratch, emptyMidi, samples); }
+                if (rack.effectChain[static_cast<std::size_t>(i)] == c) { emptyMidi.clear(); process(rack.effects[static_cast<std::size_t>(i)], rackIndex, fxSlot(i), chainScratch, emptyMidi, samples); }
             align(lines[static_cast<std::size_t>(c)], chainScratch, samples, slowest - chainLatency(rack, c));
             const float target = rack.parallel.level(c);
             const float from = rack.chainLevelKnown ? rack.chainLevel[static_cast<std::size_t>(c)] : target;
@@ -595,6 +661,28 @@ public:
         for (const auto& macro : macros) {
             if (!macro.lane.enabled || macro.lane.points.empty() || skip(macro.lane)) continue;
             const float value = macro.lane.valueAt(tick, 0.0f);
+            for (const auto& target : macro.targets)
+                changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
+        }
+        return changed;
+    }
+    // Audio thread: each macro whose LFO or envelope follower is on (PARITY-34) moves the parameters it is mapped to, to the knob's
+    // value moved by the LFO `seconds` and `beats` into its run. `skip` names the macros left out (a Song lane that
+    // plays them). The knob itself and the document do not change, so this adds no Undo step. No allocation, no lock.
+    template <class Skip>
+    int applyMacroLfos(const std::vector<automation::MacroLfoPlayback>& lfos, double seconds, double beats, Skip&& skip,
+                       const float* followerLevels = nullptr, std::size_t levelCount = 0) noexcept {
+        int changed = 0;
+        std::size_t index = 0;
+        for (const auto& macro : lfos) {
+            const auto at = index++;
+            // PARITY-34 part 2: an envelope follower adds the level it follows (0 to 1, smoothed by the caller) times its depth.
+            const bool following = macro.follower.on && macro.source >= 0 && followerLevels != nullptr && at < levelCount;
+            if ((!macro.lfo.on && !following) || skip(macro)) continue;
+            float value = macro.base;
+            if (macro.lfo.on) value += lfoShape(macro.lfo.shape, macro.lfo.position(seconds, beats)) * macro.lfo.depth;
+            if (following) value += macro.follower.shape(followerLevels[at]) * macro.follower.depth;
+            value = std::clamp(value, 0.0f, 1.0f);
             for (const auto& target : macro.targets)
                 changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });
         }
@@ -916,6 +1004,9 @@ public:
             for (int i = 0; i < rack.effectCount; ++i) if (outside(rack.effects[static_cast<std::size_t>(i)])) return true;
         }
         for (const auto& slot : rackChannels) if (outside(slot)) return true;
+        for (const auto& pad : padChains)
+            if (!racks[static_cast<std::size_t>((pad->address - padBase) / drumPadCount)].frozen)
+                for (const auto& slot : pad->slots) if (!slot.bypass && outside(slot)) return true;
         return false;
     }
     static constexpr const char* stockFormatName = "AlienStock";
@@ -940,17 +1031,26 @@ public:
                 double longestChain = 0;
                 for (int c=0;c<rack.parallel.chains;++c) {
                     double chainTail = 0;
-                    for (int i=0;i<rack.effectCount;++i) if (rack.effectChain[static_cast<std::size_t>(i)]==c) chainTail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,i);
+                    for (int i=0;i<rack.effectCount;++i) if (rack.effectChain[static_cast<std::size_t>(i)]==c) chainTail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,fxSlot(i));
                     longestChain = std::max(longestChain, chainTail);
                 }
                 tail += longestChain;
             } else
-                for (int i=0;i<rack.effectCount;++i) tail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,i);
+                for (int i=0;i<rack.effectCount;++i) tail += slotTail(rack.effects[static_cast<std::size_t>(i)],rackIndex,fxSlot(i));
             return std::isfinite(tail) ? std::clamp(tail,0.0,30.0) : 30.0;
         };
         double longest=0, busTail=0, returnTail=0;
         for(int t=0;t<maxSessionTracks;++t)longest=std::max(longest,rackTail(racks[static_cast<std::size_t>(t)],t));
         for(int c=0;c<maxRackChannels;++c){const double tail=slotTail(rackChannels[static_cast<std::size_t>(c)],channelBase+c,-1);longest=std::max(longest,std::isfinite(tail)?std::clamp(tail,0.0,30.0):30.0);}
+        for (auto& pad : padChains) {
+            const auto track = static_cast<std::size_t>((pad->address - padBase) / drumPadCount);
+            if (racks[track].frozen) continue;
+            double tail = 0;
+            for (std::size_t i = 0; i < pad->slots.size(); ++i)
+                tail += slotTail(pad->slots[i], pad->address, static_cast<int>(i));
+            longest = std::max(longest, (std::isfinite(tail) ? std::clamp(tail, 0.0, 30.0) : 30.0)
+                + rackTail(racks[track], static_cast<int>(track)));
+        }
         // A bus or a return rings on after the track that feeds it, and the master after that.
         for(int b=0;b<maxBuses;++b)busTail=std::max(busTail,rackTail(racks[static_cast<std::size_t>(busIndex(b))],busIndex(b)));
         for(int r=0;r<maxReturns;++r)returnTail=std::max(returnTail,rackTail(racks[static_cast<std::size_t>(returnIndex(r))],returnIndex(r)));

@@ -636,9 +636,18 @@ public:
 
     // The audio thread's handle. Valid between start() and the destructor, and across restarts.
     HostPort* hostPort() noexcept { return port.get(); }
+    Channel* sharedChannel() noexcept { return channel.get(); }
     const Counters& counters() const noexcept { return count; }
     bool workerAlive() noexcept { return process.isAlive(); }
     bool workerReady() const noexcept { return channel && channel->header().workerState.load(std::memory_order_acquire) == static_cast<std::uint32_t>(WorkerState::ready); }
+
+    // Message thread: typed control frames on the event rings (see SandboxProtocol.h).
+    bool tryPushHostEvent(const void* payload, std::uint32_t size) noexcept {
+        return channel && channel->hostToWorkerEvents().tryPush(payload, size);
+    }
+    bool tryPopWorkerEvent(void* dst, std::uint32_t maxSize, std::uint32_t& size) noexcept {
+        return channel && channel->workerToHostEvents().tryPop(dst, maxSize, size);
+    }
 
     // Message thread, about every 50 ms. Beats for the host, judges the worker, and restarts it if it died or stalled.
     // Returns the health it saw before acting.

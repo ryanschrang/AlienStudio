@@ -21,6 +21,7 @@
 #include "MidiInputEngine.h"
 #include "MidiOutputEngine.h"
 #include "CueOutput.h"
+#include "SurroundMonitor.h"
 #include "ExternalSyncEngine.h"
 #include "MidiClockSync.h"
 #include "ParameterAutomation.h"
@@ -149,6 +150,8 @@ public:
     std::unique_ptr<alien::StemCapture> stemCapture; // Idle offline engine only; never set on live engine.
     alien::MasterControls masterControls;
     alien::CueOutputControls cueOutput;
+    // Discrete monitor layout (C3): stereo master feeds front L/R; other speakers stay silent for now.
+    alien::SurroundMonitorControls surroundMonitor;
     // Live crossfader position: -1 is A, 0 is centre, +1 is B.
     std::atomic<float> crossfadePosition{0.0f};
     // Record, count-in and metronome state shared with the GUI, and the delay the
@@ -174,6 +177,7 @@ public:
     // reads where the song is from timelinePosition. Both count ticks (960 to a
     // quarter note); -1 means "no request" and "not playing".
     std::atomic<std::int64_t> timelineSeek{-1}, timelinePosition{-1};
+    std::atomic<std::int64_t> timecodePosition{-1};   // MTC can locate the playhead while stopped
     // Export only: a tick before the end of the song where playback stops (-1: the song's end).
     std::atomic<std::int64_t> timelineEnd{-1};
     // P0 WS-5: the track automation lanes being written now, one mask per track (bit `parameter`: volume 0, pan 1,
@@ -429,7 +433,8 @@ public:
         const juce::AudioIODeviceCallbackContext&) override;
 private:
     void renderBlock(float* const* outputs, int channels, int samples, int outputOffset);
-    std::array<std::array<float, alien::PluginRuntime::blockSize>, 2> bounceBlock{};
+    std::unique_ptr<std::array<std::array<float, alien::PluginRuntime::blockSize>, 2>> bounceBlock =
+        std::make_unique<std::array<std::array<float, alien::PluginRuntime::blockSize>, 2>>();
     bool bounceStarted{};   // audio thread: playback has begun since the sink was set, so every block from here on is the file's   // audio thread: this block's mix for the bounce
 private:
     // The group buses: their FX and alignment (PluginRuntime::processBus), then each bus's strip,
@@ -507,6 +512,17 @@ private:
     // (the region ends, or the next one begins), so the per-sample cost is one
     // comparison per lane; looking regions up costs only at those moments.
     static constexpr int timelineFadeSamples = 64;     // about 1.5 ms: joining or leaving the middle of a waveform
+    // A clip's envelope copied onto the audio thread: fixed size, so starting or editing a clip allocates nothing.
+    struct ClipEnvelope {
+        struct Point { std::int32_t tick; float value; };   // half a saved point: every track holds four envelopes
+        std::array<Point, alien::timeline::maxEnvelopePoints> points{};
+        std::size_t count{};
+        void set(const std::vector<alien::timeline::EnvelopePoint>& source) noexcept {
+            count = std::min(source.size(), points.size());
+            for (std::size_t i = 0; i < count; ++i) points[i] = {static_cast<std::int32_t>(source[i].tick), source[i].value};
+        }
+        double at(double tick, double fallback) const noexcept { return alien::timeline::envelopeValue(points.data(), count, tick, fallback); }
+    };
     struct TimelineLane {
         bool active{}, midi{};
         int source{-1};
@@ -519,6 +535,7 @@ private:
         bool loopSource{}, reversed{};
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // belongs to the current Song snapshot
+        ClipEnvelope volume, pan;      // at content ticks: offset + (tick - start)
         int liveFadeLeft{};
         double boundary{-1.0};         // sync when the playhead reaches this tick
         std::int64_t nextStep{};       // rack lanes: the next pattern step due, counted from the region's content start
@@ -538,6 +555,8 @@ private:
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // rebound on Song publication
         std::int64_t origin{};         // tick at which the clip's audioOffset plays
+        std::int64_t offset{};         // the clip's content tick at `origin`, for its envelopes
+        ClipEnvelope volume, pan;
         double audioOffset{};
         alien::timeline::FadeCurve curve{alien::timeline::FadeCurve::equalPower};   // the crossfade's shape (the incoming region's)
     };
@@ -627,13 +646,17 @@ private:
     double rateForTempo(double tempo) const noexcept {
         return sampleRate > 0.0 ? tempo * static_cast<double>(alien::timeline::ticksPerBeat) / (sampleRate * 60.0) : 0.0;
     }
+    bool followsSongTempoMap() const noexcept {
+        const auto source = syncSource.load(std::memory_order_relaxed);
+        return source == alien::SyncSource::internal || source == alien::SyncSource::mtc;
+    }
     double songRate(double tick) const noexcept {
-        return rateForTempo(syncSource.load(std::memory_order_relaxed) == alien::SyncSource::internal
+        return rateForTempo(followsSongTempoMap()
             ? songTempo().tempoAt(tick) : static_cast<double>(bpm.load()));
     }
     // The tempo the click and count-in run at: the song's where the playhead is in the Song view, else the project's.
     double clockTempo(int mode) const noexcept {
-        return mode == 2 && syncSource.load(std::memory_order_relaxed) == alien::SyncSource::internal
+        return mode == 2 && followsSongTempoMap()
             ? songTempo().tempoAt(timelineTick) : static_cast<double>(bpm.load());
     }
     void setTimelineTick(double tick) noexcept;
@@ -656,7 +679,7 @@ private:
     void resetRecordingForDeviceChange() noexcept;
     void beginRecording() noexcept;
     void handleRecording() noexcept;
-    void consumeExternalSync() noexcept;
+    void consumeExternalSync(double nowMs) noexcept;
     void followLinkSession() noexcept;
     // Loop recording (T2-05): once the clip is looping, note the first pass that starts at its loop's start (the one
     // now, if the clip has only just begun), and end the take when `passes` passes have played.
@@ -744,8 +767,8 @@ private:
     double timelineNextTempo{std::numeric_limits<double>::infinity()};   // the next tempo change after the playhead              // playhead = base + samples * rate since the last jump or tempo change
     std::int64_t timelineSegmentSamples{};
     bool loopArmed{};   // the playhead is before the loop's end, so reaching it wraps (starting past it plays on)
-    std::array<TimelineLane, sessionTracks> trackLanes{};
-    std::array<TimelineLane, alien::timeline::rackLanes> rackLaneState{};
+    FixedHeapArray<TimelineLane, sessionTracks> trackLanes;   // on the heap, like the tails: each lane holds its envelopes
+    FixedHeapArray<TimelineLane, alien::timeline::rackLanes> rackLaneState;
     // At most a reset and four catch-up hits per lane per sample (fireRackSteps' guard).
     FixedHeapArray<alien::rack::RackPlayer::TimelineHit, alien::PluginRuntime::blockSize * alien::timeline::rackLanes * 5> rackHits;
     std::array<std::uint64_t, alien::timeline::rackLanes> rackInstanceRegion{}, rackInstanceSource{};
@@ -823,6 +846,9 @@ private:
     int deviceInputCount{};
     std::array<bool, sessionTracks> audioClipMode{};
     double sampleRate{44100.0};
+    std::array<float, alien::maxMacroFollowers> followerLevels{};   // audio thread only: each envelope follower's smoothed level
+    std::array<float, alien::maxSessionTracks> lastTrackPeaks{};   // each Session track's peak in the block before
+    double lfoSeconds{}, lfoBeats{};   // audio thread only: how long the macro LFOs have been running (PARITY-34)
     double captureClock{}, captureBlockStart{};   // audio thread only; see capturedNotes
     bool wasPlaying{}, midiClockContinuePending{};
     int wasMode{};

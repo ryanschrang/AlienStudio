@@ -1660,6 +1660,31 @@ static void sliceMenuChecks() {
     grid.runChannelCommand(1, ChannelRackGrid::cmdSliceAttacks); wait();
     require(rig.rack().channelCount == maxChannels && is(2, 0, 2000) && is(3, 2000, 8000), "two free channels take two slices");
     require(!entry(entries(grid.channelMenu(1)), ChannelRackGrid::cmdSliceAttacks)->enabled && !c.findRackAttacks(1, none), "a full rack offers no slicing");
+    // Quick slice at attacks (T2-01): a Session clip or Song source becomes a sampler, then a channel per attack.
+    {
+        Rig fresh;
+        auto& k = fresh.controller;
+        const auto settle = [&] {
+            for (int i = 0; i < 600 && k.isBusy(); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+            require(!k.isBusy(), "the attack search finishes");
+        };
+        const auto path = temp.getChildFile("quick attack hits.wav");
+        require(command::loadDecodedRackSample(k, path, 1, hits).changed, "a decoded sample to share");
+        SessionClip source;
+        source.audio = hits; source.audioFilePath = path.getFullPathName();
+        const auto first = k.document().channelRack.channelCount;
+        const auto result = command::quickSliceAtAttacks(k, source);
+        require(result.ok && result.changed, "quick sample runs");
+        require(k.document().channelRack.channelCount == first + 1 && k.undoLabel() == "Quick sample", "the sampler is added at once");
+        require(k.isBusy(), "the attack search starts");
+        settle();
+        require(k.document().channelRack.channelCount == first + 1 + 4 && k.undoLabel() == "Quick slice at attacks",
+                "a channel per attack follows, as a second Undo step");
+        require(k.undo() && k.document().channelRack.channelCount == first + 1 && k.undo() && k.document().channelRack.channelCount == first,
+                "two Undo steps remove them");
+        SessionClip streamed; streamed.audioFilePath = "C:/tones/none.wav";
+        require(!command::quickSliceAtAttacks(k, streamed).ok && k.document().channelRack.channelCount == first, "audio that is not decoded is refused");
+    }
     std::puts("PASS: slicing a sample channel at attacks and in equal parts");
 }
 

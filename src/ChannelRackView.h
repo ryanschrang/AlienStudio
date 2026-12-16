@@ -409,7 +409,7 @@ public:
         const auto names = pluginInstruments ? pluginInstruments() : juce::StringArray();
         for (int i = 0; i < names.size(); ++i)
             instruments.addItem(pluginBase + i, names[i], onChoosePlugin != nullptr, info.hasPlugin() && pluginName(info) == names[i]);
-        if (names.isEmpty()) instruments.addItem(pluginBase - 1, "No VST3 instruments found (Plugins > Scan VST3)", false);
+        if (names.isEmpty()) instruments.addItem(pluginBase - 1, "No scanned instruments found (Plugins > Scan plugins)", false);
         sound.addSubMenu("VST3 instrument", instruments);
         sound.addSubMenu("Starter Pack", starterMenu(info));
         sound.addSeparator();

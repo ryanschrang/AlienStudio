@@ -66,5 +66,11 @@ ALIEN_COMMAND_CONVERSION(SetVca)
 ALIEN_COMMAND_CONVERSION(SetMemberVca)
 ALIEN_COMMAND_CONVERSION(SetClipLaunch)
 ALIEN_COMMAND_CONVERSION(SetSceneTrigger)
-static_assert(std::variant_size_v<CommandVariant> == 218, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(SetMacroLfo)
+ALIEN_COMMAND_CONVERSION(SetMacroFollower)
+ALIEN_COMMAND_CONVERSION(SetTrackFolders)
+ALIEN_COMMAND_CONVERSION(StretchSongClip)
+ALIEN_COMMAND_CONVERSION(EditTrackVersion)
+ALIEN_COMMAND_CONVERSION(SetSongClipEnvelope)
+static_assert(std::variant_size_v<CommandVariant> == 224, "list a new command type above");
 } // namespace alien::command

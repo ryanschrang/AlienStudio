@@ -147,3 +147,193 @@ static void rackMacroCommandChecks() {
             && error.contains("16 hex"), "an instance is 16 hex digits");
     std::puts("PASS: rack macro commands: map, move, rename, unmap, Undo, saving and refusals");
 }
+
+// PARITY-34 part 1: an LFO on a rack macro. The shapes and their timing, the command (Preview, Undo, refusals, the
+// script form), and what the engine is given to play. PluginRuntimeTests checks what the audio thread does with it.
+static void macroLfoChecks() {
+    using alien::RackStage;
+    using alien::LfoShape;
+    // The shapes: each stays in -1 to +1, repeats every cycle, and starts where its name says.
+    {
+        for (int s = 0; s < alien::lfoShapeCount; ++s)
+            for (int i = -40; i <= 400; ++i) {
+                const double p = i * 0.0137;
+                const float v = alien::lfoShape(s, p);
+                require(v >= -1.0f && v <= 1.0f && std::isfinite(v), "an LFO shape stays in -1 to +1");
+                if (s != static_cast<int>(LfoShape::random)) require(std::abs(v - alien::lfoShape(s, p + 3.0)) < 1e-5f, "an LFO shape repeats every cycle");
+            }
+        require(std::abs(alien::lfoShape(0, 0.0)) < 1e-6f && std::abs(alien::lfoShape(0, 0.25) - 1.0f) < 1e-6f && std::abs(alien::lfoShape(0, 0.75) + 1.0f) < 1e-6f, "a sine starts at 0 and peaks a quarter in");
+        require(alien::lfoShape(1, 0.0) == -1.0f && alien::lfoShape(1, 0.5) == 1.0f && alien::lfoShape(2, 0.0) == -1.0f && alien::lfoShape(2, 0.5) == 0.0f, "triangle and saw start low");
+        require(alien::lfoShape(3, 0.25) == 1.0f && alien::lfoShape(3, 0.75) == -1.0f, "a square is high for the first half of a cycle");
+        require(alien::lfoShape(4, 2.1) == alien::lfoShape(4, 2.9) && alien::lfoShape(4, 2.5) == alien::lfoShape(4, 2.5), "a random LFO holds one value for a cycle, the same every time");
+        bool differs = false;
+        for (int c = 1; c < 20; ++c) differs = differs || alien::lfoShape(4, c) != alien::lfoShape(4, 0.0);
+        require(differs, "a random LFO changes from cycle to cycle");
+    }
+    // Timing: free runs in Hz, synced in beats; phase moves the start; the value stays in 0 to 1.
+    {
+        alien::MacroLfo lfo; lfo.on = true; lfo.shape = static_cast<int>(LfoShape::saw); lfo.sync = false; lfo.rate = 2.0f; lfo.depth = 0.5f;
+        require(std::abs(lfo.position(0.25, 99.0) - 0.5) < 1e-9, "a free LFO at 2 Hz is half a cycle in after a quarter second, whatever the tempo");
+        lfo.sync = true; lfo.division = 4;   // one bar
+        require(std::abs(lfo.position(99.0, 2.0) - 0.5) < 1e-9, "a synced LFO of one bar is half a cycle in after two beats, whatever the time");
+        lfo.phase = 0.25f;
+        require(std::abs(lfo.position(0.0, 0.0) - 0.25) < 1e-9, "phase moves where the LFO starts");
+        lfo.shape = static_cast<int>(LfoShape::square); lfo.phase = 0; lfo.depth = 1.0f;
+        require(lfo.apply(0.5f, 0, 0.0) == 1.0f && lfo.apply(0.5f, 0, 3.0) == 0.0f && lfo.apply(0.25f, 0, 0.0) == 1.0f, "the LFO moves the knob's value, kept in 0 to 1");
+        lfo.depth = 0.0f;
+        require(lfo.apply(0.4f, 0, 1.3) == 0.4f, "an LFO with no depth leaves the knob alone");
+        require(lfo.valid() && !alien::MacroLfo{true, 5}.valid() && !alien::MacroLfo{true, 0, true, 1, 8}.valid() && !alien::MacroLfo{true, 0, false, 99.0f}.valid()
+                && !alien::MacroLfo{true, 0, true, 1, 2, 1.5f}.valid() && !alien::MacroLfo{true, 0, true, 1, 2, 0.5f, -0.1f}.valid(), "an LFO's settings must be in range");
+    }
+    auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 0, deviceEffect("Filter")}).changed, "LFO fixture device");
+    const auto filter = c.document().tracks[0].plugins.effects[0].instanceId;
+    c.markAsNewBaseline();
+    const auto before = c.document();
+    const auto lfoOf = [&]() { return c.document().tracks[0].plugins.macros[1].lfo; };
+    const cmd::Command on = cmd::SetMacroLfo{RackStage::track, 0, 1, true, 1, true, 1.0, 4, 0.75, 0.25};
+    const auto preview = commands.preview(on);
+    require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && !c.canUndo(), "SetMacroLfo Preview changes no live state");
+    require(commands.execute(on).changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Set macro LFO", "SetMacroLfo does what Preview said");
+    require(lfoOf().on && lfoOf().shape == 1 && lfoOf().sync && lfoOf().division == 4 && lfoOf().depth == 0.75f && lfoOf().phase == 0.25f, "the LFO's settings are kept");
+    require(cmd::describe(c.document(), on).contains("LFO") && alien::toProjectData(c.document()).valid(), "the command describes itself and the project stays valid");
+    // Nothing is played until the macro moves something.
+    require(alien::automation_edit::macroLfoPlayback(c.document()).empty(), "an LFO on a macro that moves nothing plays nothing");
+    require(commands.execute(cmd::MapRackMacro{RackStage::track, 0, 1, filter, "cutoff", 0.2, 0.8}).changed
+            && commands.execute(cmd::SetRackMacro{RackStage::track, 0, 1, 0.5}).changed, "map the macro and set the knob");
+    {
+        const auto played = alien::automation_edit::macroLfoPlayback(c.document());
+        require(played.size() == 1 && played[0].macro == 1 && played[0].base == 0.5f && played[0].lfo == lfoOf() && played[0].targets.size() == 1
+                && played[0].track == c.document().trackId(alien::TrackRole::session, 0).value, "an LFO on a macro that moves something is played, with the knob's value");
+        require(commands.execute(cmd::SetMacroLfo{RackStage::track, 0, 1, false, 1, true, 1.0, 4, 0.75, 0.25}).changed && alien::automation_edit::macroLfoPlayback(c.document()).empty(),
+                "turning the LFO off plays nothing");
+        require(c.undo() && alien::automation_edit::macroLfoPlayback(c.document()).size() == 1, "Undo turns it back on");
+    }
+    // Refusals say why and change nothing; the same settings again change nothing.
+    for (const cmd::Command& bad : {cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 1, true, 9, true, 1, 2, 0.5, 0}}, cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 1, true, 0, true, 1, 8, 0.5, 0}},
+                                    cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 1, true, 0, false, 50, 2, 0.5, 0}}, cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 1, true, 0, true, 1, 2, 2, 0}},
+                                    cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 1, true, 0, true, 1, 2, 0.5, std::numeric_limits<double>::quiet_NaN()}},
+                                    cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 8, true, 0, true, 1, 2, 0.5, 0}}, cmd::Command{cmd::SetMacroLfo{RackStage::track, 9, 1, true, 0, true, 1, 2, 0.5, 0}}}) {
+        const auto result = commands.preview(bad);
+        require(!result.ok && result.error.isNotEmpty(), "an LFO setting that is out of range, or a macro that is not there, is refused");
+    }
+    require(!commands.execute(on).changed, "setting the LFO it already has changes nothing");
+    // The script form.
+    {
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(on), juce::JSON::parse(juce::JSON::toString(cmd::arguments(on))), error);
+        require(parsed && std::get_if<cmd::SetMacroLfo>(&*parsed) != nullptr && std::get<cmd::SetMacroLfo>(*parsed).division == 4 && std::get<cmd::SetMacroLfo>(*parsed).depth == 0.75, "SetMacroLfo round-trips through its script form");
+        require(!cmd::parse("SetMacroLfo", juce::JSON::parse(R"({"stage": "track", "rack": 0, "macro": 1, "on": true})"), error), "a script that leaves out the LFO's settings is refused");
+    }
+    // A saved project keeps it, and the other racks keep theirs.
+    {
+        auto data = std::make_unique<alien::SessionProjectData>(alien::toProjectData(c.document()));
+        auto restored = std::make_unique<alien::SessionProjectData>();
+        juce::String error;
+        require(alien::parseSessionProject(alien::serializeSessionProject(*data), *restored, error) && restored->plugins[0].macros[1].lfo == lfoOf(), "the LFO is saved with the project");
+    }
+}
+
+// PARITY-34 part 2: an envelope follower on a rack macro: its smoothing, the command (Preview, Undo, refusals, script
+// form), and what the engine is given to play. PluginAutomationPlaybackTests checks what the audio thread does with it.
+static void macroFollowerChecks() {
+    using alien::RackStage;
+    {
+        alien::MacroFollower f; f.on = true; f.source = 1; f.attackMs = 1.0f; f.releaseMs = 1000.0f; f.gain = 1.0f;
+        float env = 0.0f;
+        for (int i = 0; i < 5; ++i) env = f.follow(env, 1.0f, 0.01);   // 50 ms of a loud signal, 1 ms attack
+        require(env > 0.99f && env <= 1.0f, "a fast attack reaches the level within a few blocks");
+        const float held = f.follow(env, 0.0f, 0.01);
+        require(held < env && held > 0.98f, "a slow release lets go gradually");
+        float slow = 0.0f;
+        f.attackMs = 1000.0f;
+        slow = f.follow(slow, 1.0f, 0.01);
+        require(slow > 0.0f && slow < 0.02f, "a slow attack rises gradually");
+        f.gain = 2.0f; f.attackMs = 1.0f;
+        require(f.follow(0.0f, 0.4f, 1.0) > 0.79f && f.follow(0.0f, 0.4f, 1.0) <= 0.8001f, "the sensitivity scales the track's peak");
+        require(f.follow(0.5f, 9.0f, 1.0) <= 1.0f && f.follow(0.5f, -1.0f, 1.0) >= 0.0f, "the level stays in 0 to 1");
+        require(f.valid() && !alien::MacroFollower{true, 0}.valid() && alien::MacroFollower{}.valid() && !alien::MacroFollower{true, 1, 0.0f}.valid()
+                && !alien::MacroFollower{true, 1, 10, 6000}.valid() && !alien::MacroFollower{true, 1, 10, 200, 1.5f}.valid() && !alien::MacroFollower{true, 1, 10, 200, 0.5f, 0.0f}.valid(),
+                "a follower needs a track and settings in range");
+    }
+    {   // PARITY-34 part 3: the response curve and threshold
+        alien::MacroFollower f;
+        require(f.shape(0.0f) == 0.0f && f.shape(1.0f) == 1.0f && f.shape(0.3f) == 0.3f && f.shape(-2.0f) == 0.0f && f.shape(5.0f) == 1.0f, "a straight follower passes the level through, kept in 0 to 1");
+        f.curve = 1.0f;
+        require(std::abs(f.shape(0.25f) - 0.5f) < 1e-5f && f.shape(0.0f) == 0.0f && f.shape(1.0f) == 1.0f, "a curve of 1 is a square root: quiet levels count for more");
+        f.curve = -1.0f;
+        require(std::abs(f.shape(0.5f) - 0.25f) < 1e-5f && f.shape(1.0f) == 1.0f, "a curve of -1 is a square: quiet levels count for less");
+        float last = -1.0f; bool rising = true;
+        for (float c : {-1.0f, -0.4f, 0.4f, 1.0f}) { f.curve = c; f.threshold = 0.2f; last = -1.0f; for (int i = 0; i <= 100; ++i) { const float v = f.shape(static_cast<float>(i) / 100.0f); rising = rising && v >= last; last = v; } }
+        require(rising, "every curve is steady: a louder level never counts for less");
+        f.curve = 0.0f; f.threshold = 0.5f;
+        require(f.shape(0.4f) == 0.0f && f.shape(0.5f) == 0.0f && std::abs(f.shape(0.75f) - 0.5f) < 1e-6f && f.shape(1.0f) == 1.0f, "the threshold ignores low levels and stretches the rest");
+        alien::MacroFollower ok; ok.curve = 1.0f; ok.threshold = 0.9f;
+        alien::MacroFollower badCurve; badCurve.curve = 1.5f; alien::MacroFollower badThreshold; badThreshold.threshold = 0.95f; alien::MacroFollower nan; nan.curve = std::numeric_limits<float>::quiet_NaN();
+        require(ok.valid() && !badCurve.valid() && !badThreshold.valid() && !nan.valid(), "a curve is -1 to 1 and a threshold 0 to 0.9");
+    }
+    auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 0, deviceEffect("Filter")}).changed, "follower fixture device");
+    const auto filter = c.document().tracks[0].plugins.effects[0].instanceId;
+    c.markAsNewBaseline();
+    const auto before = c.document();
+    const auto followerOf = [&]() { return c.document().tracks[0].plugins.macros[2].follower; };
+    const cmd::Command on = cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5.0, 150.0, -0.5, 2.0};
+    const auto preview = commands.preview(on);
+    require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && !c.canUndo(), "SetMacroFollower Preview changes no live state");
+    require(commands.execute(on).changed && alien::sameContent(preview.after, c.document()) && c.undoLabel() == "Set macro follower", "SetMacroFollower does what Preview said");
+    require(followerOf().on && followerOf().source == c.document().trackId(alien::TrackRole::session, 1).value && followerOf().attackMs == 5.0f
+            && followerOf().releaseMs == 150.0f && followerOf().depth == -0.5f && followerOf().gain == 2.0f, "the follower's settings are kept, with the track by its identity");
+    require(cmd::describe(c.document(), on).contains("track 2") && alien::toProjectData(c.document()).valid(), "the command describes itself and the project stays valid");
+    require(alien::automation_edit::macroLfoPlayback(c.document()).empty(), "a follower on a macro that moves nothing plays nothing");
+    require(commands.execute(cmd::MapRackMacro{RackStage::track, 0, 2, filter, "cutoff", 0, 1}).changed, "map the macro");
+    {
+        const auto played = alien::automation_edit::macroLfoPlayback(c.document());
+        require(played.size() == 1 && played[0].macro == 2 && played[0].source == 1 && played[0].follower == followerOf() && !played[0].lfo.on,
+                "a follower on a macro that moves something is played, with the track it listens to");
+        require(commands.execute(cmd::SetMacroFollower{RackStage::track, 0, 2, true, -1, 5.0, 150.0, 1.0, 2.0}).changed && followerOf().depth == 1.0f
+                && followerOf().source == c.document().trackId(alien::TrackRole::session, 1).value, "-1 keeps the track it follows");
+        require(commands.execute(cmd::SetMacroLfo{RackStage::track, 0, 2, true, 0, true, 1, 2, 0.5, 0}).changed
+                && alien::automation_edit::macroLfoPlayback(c.document()).size() == 1, "an LFO and a follower on one macro are one entry");
+        require(commands.execute(cmd::SetMacroLfo{RackStage::track, 0, 2, false, 0, true, 1, 2, 0.5, 0}).changed
+                && commands.execute(cmd::SetMacroFollower{RackStage::track, 0, 2, false, -1, 5.0, 150.0, 1.0, 2.0}).changed
+                && alien::automation_edit::macroLfoPlayback(c.document()).empty(), "turning both off plays nothing");
+    }
+    for (const cmd::Command& bad : {cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 99, 5, 150, 0.5, 1}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 0, 150, 0.5, 1}},
+                                    cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 9000, 0.5, 1}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 2, 1}},
+                                    cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 0}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, std::numeric_limits<double>::quiet_NaN(), 1}},
+                                    cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 9, true, 1, 5, 150, 0.5, 1}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 5, true, -1, 5, 150, 0.5, 1}}}) {
+        const auto result = commands.preview(bad);
+        require(!result.ok && result.error.isNotEmpty(), "a follower setting that is out of range, a track that is not there, or a follower with no track is refused");
+    }
+    {
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(on), juce::JSON::parse(juce::JSON::toString(cmd::arguments(on))), error);
+        require(parsed && std::get_if<cmd::SetMacroFollower>(&*parsed) != nullptr && std::get<cmd::SetMacroFollower>(*parsed).track == 1 && std::get<cmd::SetMacroFollower>(*parsed).depth == -0.5, "SetMacroFollower round-trips through its script form");
+        require(!cmd::parse("SetMacroFollower", juce::JSON::parse(R"({"stage": "track", "rack": 0, "macro": 2, "on": true})"), error), "a script that leaves out the follower's settings is refused");
+    }
+    {   // PARITY-34 part 3: the curve and threshold go through the command, Undo, and the script form
+        const cmd::Command shaped = cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5.0, 150.0, -0.5, 2.0, 0.5, 0.25};
+        const auto shapedPreview = commands.preview(shaped);
+        require(shapedPreview.ok && commands.execute(shaped).changed && alien::sameContent(shapedPreview.after, c.document()) && followerOf().curve == 0.5f && followerOf().threshold == 0.25f,
+                "SetMacroFollower keeps a curve and threshold, as Preview said");
+        require(c.undo() && followerOf().curve == 0.0f && followerOf().threshold == 0.0f, "Undo takes the curve and threshold back");
+        for (const cmd::Command& bad : {cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 1, 1.5, 0}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 1, 0, 0.95}},
+                                        cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 1, std::numeric_limits<double>::quiet_NaN(), 0}}})
+            require(!commands.preview(bad).ok, "a curve or threshold out of range is refused");
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(shaped), juce::JSON::parse(juce::JSON::toString(cmd::arguments(shaped))), error);
+        require(parsed && std::get<cmd::SetMacroFollower>(*parsed).curve == 0.5 && std::get<cmd::SetMacroFollower>(*parsed).threshold == 0.25, "the curve and threshold round-trip through the script form");
+        const auto older = cmd::parse("SetMacroFollower", juce::JSON::parse(R"({"stage": "track", "rack": 0, "macro": 2, "on": true, "track": 1, "attackMs": 5, "releaseMs": 150, "depth": 0.5, "gain": 1})"), error);
+        require(older && std::get<cmd::SetMacroFollower>(*older).curve == 0.0 && std::get<cmd::SetMacroFollower>(*older).threshold == 0.0, "a script from before the curve still parses, with a straight response");
+    }
+    require(commands.execute(on).changed, "turn the follower on again to save it");
+    {
+        auto data = std::make_unique<alien::SessionProjectData>(alien::toProjectData(c.document()));
+        auto restored = std::make_unique<alien::SessionProjectData>();
+        juce::String error;
+        require(alien::parseSessionProject(alien::serializeSessionProject(*data), *restored, error) && restored->plugins[0].macros[2].follower == followerOf(), "the follower is saved with the project");
+    }
+}

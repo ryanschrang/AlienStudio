@@ -1,6 +1,7 @@
 #pragma once
 #include "AudioImportFormats.h"
 #include "DiskRecording.h"
+#include "SignalsmithWarp.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace alien {
@@ -13,6 +14,8 @@ bool streamTempoWarp(std::int64_t length,double rate,int channels,double ratio,
         || !std::isfinite(ratio) || ratio<0.5 || ratio>2 || cancel.load()
         || static_cast<long double>(length)*ratio>static_cast<long double>(INT64_MAX)-8192)return false;
     const auto total=static_cast<std::int64_t>(std::ceil(static_cast<double>(length)*ratio));
+    if(ratio!=1 && warpEngine()==WarpEngine::signalsmith)
+        return streamMappedWarpSignalsmith(length,rate,channels,total,[ratio](std::int64_t pos){return static_cast<double>(pos)/ratio;},cancel,read,write);
     const int grain=std::max(64,static_cast<int>(rate*0.04)),hop=grain/4,seek=std::max(8,static_cast<int>(rate*0.006));
     const int region=grain+2*seek;
     juce::AudioBuffer<float> source(channels,region),previous(channels,grain),sum(channels,grain);
@@ -75,6 +78,7 @@ bool streamMappedTempoWarp(std::int64_t length,double rate,int channels,std::int
                      const std::atomic<bool>& cancel,Read&& read,Write&& write) {
     if(length<=0 || !std::isfinite(rate) || rate<8000 || rate>192000 || channels<1 || channels>2
         || total <= 0 || total > INT64_MAX-8192 || cancel.load())return false;
+    if(warpEngine()==WarpEngine::signalsmith)return streamMappedWarpSignalsmith(length,rate,channels,total,sourceAt,cancel,read,write);
     const int grain=std::max(64,static_cast<int>(rate*0.04)),hop=grain/4,seek=std::max(8,static_cast<int>(rate*0.006));
     const int region=grain+2*seek;
     juce::AudioBuffer<float> source(channels,region),previous(channels,grain),sum(channels,grain);

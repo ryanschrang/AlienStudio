@@ -469,6 +469,21 @@ static void songControllerRoundTrip(const juce::File& root) {
     require(!midi_export::songHasExportableMidi(doc), "a muted controller track follows the same rule as note tracks");
 }
 
+// PARITY-29: a clip with a live groove exports the notes as they play, not as written.
+static void grooveExportChecks() {
+    PianoRollPattern p;
+    p.loopSteps = 16;
+    p.add(60, 1.0, 1.0, 0.8f);
+    p.groove.grid[1] = {60, 0.0};
+    p.groove.timing = 100; p.groove.velocity = 0; p.groove.amount = 100;
+    std::vector<midi_export::ExportNote> shifted, plain;
+    midi_export::detail::collectPianoRollNotes(p, 0, 16 * 240, 0, 1, shifted);
+    p.groove = {};
+    midi_export::detail::collectPianoRollNotes(p, 0, 16 * 240, 0, 1, plain);
+    require(shifted.size() == 1 && plain.size() == 1 && shifted[0].startTicks == plain[0].startTicks + 60 && shifted[0].lengthTicks == plain[0].lengthTicks,
+            "an exported clip carries its live groove: the note starts 60 ticks late and keeps its length");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
@@ -482,6 +497,7 @@ int main() {
     rackPatternExportAndRoundTrip(root);
     songArrangementAndSubRangeExport(root);
     uiMenuEnablementChecks();
+    grooveExportChecks();
 
     root.deleteRecursively();
     return 0;

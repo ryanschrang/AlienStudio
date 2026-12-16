@@ -60,6 +60,34 @@ static void chordViewChecks() {
     require(rig.controller.undo() && alien::sameContent(beforeCopy, rig.controller.document()),
         "one Undo restores the Song before copying");
     rig.view.refresh();
+    const auto beforeMove = rig.controller.document();
+    canvas.setCursor(4 * bar, false);
+    rig.rightClick(at(2 * bar)); choose("Move chord to playhead");
+    require(rig.t().chords.size() == 1 && rig.t().chords.front().id == original.id
+        && rig.t().chords.front().start == 4 * bar && rig.t().chords.front().end == 6 * bar
+        && rig.t().chords.front().root == original.root && rig.t().chords.front().quality == original.quality
+        && rig.controller.undoLabel() == "Move Song chord", "move keeps identity and harmony at the playhead");
+    require(rig.controller.undo() && alien::sameContent(beforeMove, rig.controller.document()),
+        "one Undo restores the Song before moving");
+    rig.view.refresh();
+    require(alien::test::run(rig.controller, {
+        alien::command::AddSongChord{5 * bar, 6 * bar, 7, alien::ChordType::minor}}), "prepare a neighbour chord for swap");
+    rig.view.refresh();
+    const auto beforeSwap = rig.controller.document();
+    const auto neighbour = *rig.t().chordAt(5 * bar);
+    rig.rightClick(at(2 * bar)); choose("Swap with next chord");
+    require(rig.t().chords.size() == 2 && rig.t().findChord(neighbour.id) != nullptr
+        && rig.t().findChord(neighbour.id)->start == original.start
+        && rig.t().findChord(neighbour.id)->end == original.start + (neighbour.end - neighbour.start)
+        && rig.t().findChord(original.id) != nullptr
+        && rig.t().findChord(original.id)->start == neighbour.end - (original.end - original.start)
+        && rig.t().findChord(original.id)->end == neighbour.end
+        && rig.controller.undoLabel() == "Swap Song chords",
+        "swap trades places and keeps each chord's length and harmony");
+    require(rig.controller.undo() && alien::sameContent(beforeSwap, rig.controller.document()),
+        "one Undo restores both chords");
+    require(alien::test::run(rig.controller, {alien::command::RemoveSongChord{neighbour.id}}), "clear the swap neighbour");
+    rig.view.refresh();
     const auto beforeSplit = rig.controller.document();
     canvas.setCursor(2 * bar, false);
     rig.rightClick(at(2 * bar)); choose("Split chord at play position");

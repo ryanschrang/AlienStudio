@@ -15,7 +15,7 @@
 
 namespace alien {
 // What the Scan menu can ask for.
-enum class ScanCommand { standardFolders, folder, singleFile, retryFailed, rescanAll, openScanLog, openProblemLog, recheckBlocked, togglePreflight,
+enum class ScanCommand { standardFolders, folder, singleFile, retryFailed, rescanAll, openScanLog, openProblemLog, recheckBlocked, togglePreflight, toggleSandbox,
                          toggleStartupScan };
 
 class PluginPanel final : public juce::Component {
@@ -101,7 +101,7 @@ public:
         };
         masteringTarget.setSelectedId(1,juce::dontSendNotification);
         masteringTarget.setTooltip("What Analyse and master leans toward: the loudness the limiter's gain aims for and the broad tonal balance the EQ moves toward. These are starting points, not measured genre curves.");
-        scan.setButtonText("Scan VST3..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
+        scan.setButtonText("Scan plugins..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
         open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
         target.setName("Plugin destination track, return or master"); slot.setName("Instrument or FX slot");
         liveInput.setName("Live MIDI destination");
@@ -123,7 +123,7 @@ public:
         browser.onChoose=[this](int choice,bool instrument){
             if(!(instrument?addInstrument:addEffect).isEnabled()){
                 const auto* chosen=browser.selected();
-                setStatus(chosen!=nullptr && chosen->blocked?chosen->name+" is blocked because it crashed earlier. Allow it again from Scan VST3 > Blocked plugins."
+                setStatus(chosen!=nullptr && chosen->blocked?chosen->name+" is blocked because it crashed earlier. Allow it again from Scan plugins > Blocked plugins."
                          :"Master FX, returns and buses take effects only. Choose a track to use an instrument.");
                 return;
             }
@@ -531,11 +531,14 @@ public:
     bool isScanning() const{return scanning;}
     void setPreflightEnabled(bool on){preflightEnabled=on;}
     bool preflightIsEnabled() const{return preflightEnabled;}
+    void setSandboxEnabled(bool on){sandboxEnabled=on;}
+    bool sandboxIsEnabled() const{return sandboxEnabled;}
     void setStartupScanEnabled(bool on){startupScan=on;}
     bool startupScanIsEnabled() const{return startupScan;}
     // Runs a Scan menu command (the menu items call this; tests do too).
     void perform(ScanCommand command){
         if(command==ScanCommand::togglePreflight)preflightEnabled=!preflightEnabled;
+        if(command==ScanCommand::toggleSandbox)sandboxEnabled=!sandboxEnabled;
         if(command==ScanCommand::toggleStartupScan)startupScan=!startupScan;
         if(onScanCommand)onScanCommand(command);
     }
@@ -556,14 +559,14 @@ public:
     }
     // A choice from the Scan menu, by item id (the menu calls this; tests do too).
     void chooseScanItem(int id){
-        static constexpr ScanCommand commands[]={ScanCommand::standardFolders,ScanCommand::folder,ScanCommand::singleFile,ScanCommand::retryFailed,ScanCommand::rescanAll,ScanCommand::recheckBlocked,ScanCommand::togglePreflight,ScanCommand::openScanLog,ScanCommand::openProblemLog,ScanCommand::toggleStartupScan};
-        if(id>=1&&id<=10){perform(commands[id-1]);return;}
+        static constexpr ScanCommand commands[]={ScanCommand::standardFolders,ScanCommand::folder,ScanCommand::singleFile,ScanCommand::retryFailed,ScanCommand::rescanAll,ScanCommand::recheckBlocked,ScanCommand::togglePreflight,ScanCommand::openScanLog,ScanCommand::openProblemLog,ScanCommand::toggleStartupScan,ScanCommand::toggleSandbox};
+        if(id>=1&&id<=11){perform(commands[id-1]);return;}
         if(id==allowAllBlocked){if(onAllowBlocked)onAllowBlocked(-1);return;}
         if(id>=blockedBase&&onAllowBlocked)onAllowBlocked(id-blockedBase);
     }
     void showScanMenu(){
         juce::PopupMenu menu;
-        menu.addItem(1,"Scan the standard VST3 folders",!scanning);
+        menu.addItem(1,"Scan the standard plugin folders",!scanning);
         menu.addItem(2,"Scan a folder (including subfolders)...",!scanning);
         menu.addItem(3,"Add a single plugin file...",!scanning);
         menu.addSeparator();
@@ -573,6 +576,7 @@ public:
         menu.addSubMenu("Blocked plugins (crashed while playing)",blockedMenu());
         menu.addSeparator();
         menu.addItem(7,"Check plugins before loading them (recommended)",true,preflightEnabled);
+        menu.addItem(11,"Run effect plugins in a separate process (experimental)",true,sandboxEnabled);
         menu.addItem(10,"Look for new plugins when Alien Studio starts",true,startupScan);
         menu.addItem(8,"Show the last scan log",true);
         menu.addItem(9,"Show the plugin problem log",true);
@@ -742,7 +746,8 @@ private:
             else if(op==2&&onRemoveLayerEffect)onRemoveLayerEffect(layer,effect);
             return;
         }
-        if(onAction && slot.getSelectedId()>0)onAction(op,slot.getSelectedId()-2);
+        // Opening an editor names a plugin by its slot number; every other action names the FX by its index.
+        if(onAction && slot.getSelectedId()>0){const int at=slot.getSelectedId()-2;onAction(op,op==0?fxSlotCode(at):at);}
     }
 public:
     // Opens the keys-and-level dialog for the selected layer (Layer keys...). Keys are MIDI notes 0 to 127; velocities
@@ -855,6 +860,6 @@ private:
     std::array<juce::String,maxReturns> keyReturnNames{};
     std::vector<std::pair<KeySource,int>> keyOf;   // each effect's key, as last shown
     juce::Label status;
-    bool scanning{},preflightEnabled{true},startupScan{true};
+    bool scanning{},preflightEnabled{true},sandboxEnabled{false},startupScan{true};
 };
 }

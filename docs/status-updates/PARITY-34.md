@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: parts 1 (#816) and 2 added an LFO and an envelope follower on each rack macro; part 3 adds a response curve and threshold for the follower (MacroFollower::shape, SetMacroFollower curve and threshold, project format 107) with tests for the curve, the command and script, save/load and the audio path. No on-screen control for the curve and threshold yet; the formula remapper and modulators that drive any parameter directly are not started; a follower listens to a Session track only. Windows listening and CPU checks not run.

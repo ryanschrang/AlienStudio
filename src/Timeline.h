@@ -96,7 +96,7 @@ struct TempoChange {
     bool operator==(const TempoChange&) const = default;
 };
 inline constexpr std::size_t maxTempoChanges = 1024;
-inline constexpr double minTempo = 60.0, maxTempo = 200.0;   // the project tempo's range
+inline constexpr double minTempo = 20.0, maxTempo = 999.0;   // the project tempo's range (was 60-200 before PARITY-24)
 inline bool validTempo(double bpm) noexcept { return std::isfinite(bpm) && bpm >= minTempo && bpm <= maxTempo; }
 
 // Reads a tempo map: `changes` (ascending, as in Timeline::tempoChanges) after the
@@ -296,6 +296,42 @@ inline constexpr bool validClipPitch(int semitones, int cents) noexcept {
     return semitones >= -24 && semitones <= 24 && cents >= -100 && cents <= 100;
 }
 
+// PARITY-18 part 2: a point of an audio clip's volume or pan envelope. `tick` counts the clip's content, like a
+// warp marker (Region::offset), so trimming or splitting a clip leaves every point over the same audio.
+struct EnvelopePoint {
+    std::int64_t tick{};
+    float value{};
+    bool operator==(const EnvelopePoint&) const = default;
+};
+inline constexpr std::size_t maxEnvelopePoints = 64;
+// Volume multiplies the clip's gain (0 to 2); pan turns one side down (-1 left to 1 right).
+enum class ClipEnvelopeTarget { volume, pan };
+inline bool validEnvelope(const std::vector<EnvelopePoint>& points, ClipEnvelopeTarget target) noexcept {
+    const float low = target == ClipEnvelopeTarget::volume ? 0.0f : -1.0f, high = target == ClipEnvelopeTarget::volume ? 2.0f : 1.0f;
+    if (points.size() > maxEnvelopePoints) return false;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto& p = points[i];
+        if (p.tick < 0 || p.tick > maxLength || !std::isfinite(p.value) || p.value < low || p.value > high || (i > 0 && p.tick <= points[i - 1].tick)) return false;
+    }
+    return true;
+}
+// The envelope's value at content tick `tick`: straight between points, held past the ends, `fallback` with no points.
+// No allocation, so the audio thread may call it.
+template <class Point>
+double envelopeValue(const Point* points, std::size_t count, double tick, double fallback) noexcept {
+    if (count == 0) return fallback;
+    if (tick <= static_cast<double>(points[0].tick)) return points[0].value;
+    for (std::size_t i = 1; i < count; ++i)
+        if (tick < static_cast<double>(points[i].tick)) {
+            const auto& a = points[i - 1]; const auto& b = points[i];
+            return a.value + (static_cast<double>(b.value) - a.value) * (tick - static_cast<double>(a.tick)) / static_cast<double>(b.tick - a.tick);
+        }
+    return points[count - 1].value;
+}
+inline double envelopeValue(const std::vector<EnvelopePoint>& points, double tick, double fallback) noexcept {
+    return envelopeValue(points.data(), points.size(), tick, fallback);
+}
+
 struct Region {
     std::uint32_t id{};
     std::uint32_t group{};            // 0: not grouped. Regions sharing a group move, copy and select together.
@@ -336,8 +372,26 @@ struct Region {
     bool ownsClip() const noexcept { return clip != 0; }
     // Plays a Session cell (row, source), as opposed to a rack pattern or a placement clip.
     bool playsCell() const noexcept { return !isPattern() && clip == 0; }
+    // The parked track version this region belongs to (Timeline::parked); 0 everywhere else.
+    std::uint32_t version{};
+    std::vector<EnvelopePoint> volumeEnvelope, panEnvelope;   // audio clips only
+    bool validEnvelopes() const noexcept {
+        return validEnvelope(volumeEnvelope, ClipEnvelopeTarget::volume) && validEnvelope(panEnvelope, ClipEnvelopeTarget::pan)
+            && (!isPattern() || (volumeEnvelope.empty() && panEnvelope.empty()));
+    }
     bool operator==(const Region&) const = default;
 };
+
+// PARITY-32 part 3b: one named arrangement of a track. A row has either none or at least two, exactly one active.
+// The active version's clips are the row's clips in Timeline::regions; the others' wait in Timeline::parked.
+struct TrackVersion {
+    std::uint32_t id{};
+    int row{};
+    std::string name;
+    bool active{};
+    bool operator==(const TrackVersion&) const = default;
+};
+inline constexpr std::size_t maxVersionsPerTrack = 16, maxVersionNameBytes = 64;
 
 struct Marker {
     std::uint32_t id{};
@@ -388,6 +442,8 @@ struct Timeline {
     std::vector<Region> frozenOriginals; // Original arranged clips, silent until unfreeze.
     int freezeBaseLengthBars{};
     std::vector<Region> takes; // Preserved recording passes, not played directly.
+    std::vector<TrackVersion> versions; // in the order they were made, row by row mixed
+    std::vector<Region> parked;         // clips of the versions not playing
     std::vector<Marker> markers;   // ascending by tick
     std::vector<Section> sections; // ascending, non-overlapping ranges
     std::vector<SongChord> chords; // independent shared harmonic context, ascending/non-overlapping
@@ -459,6 +515,7 @@ struct Timeline {
         std::int64_t end = 0;
         for (const auto& r : regions) end = std::max(end, r.end());
         for (const auto& r : takes) end = std::max(end, r.end());
+        for (const auto& r : parked) end = std::max(end, r.end());
         for (const auto& r : frozenOriginals) end = std::max(end, r.end());
         for (const auto& m : markers) end = std::max(end, m.tick);
         for (const auto& s : sections) end = std::max(end, s.end);
@@ -486,10 +543,11 @@ struct Timeline {
             auto original = *this; original.regions = frozenOriginals; original.frozenOriginals.clear();
             if (!original.valid(tracks,scenes,patterns)) return false;
         }
+        if (!versionsValid(tracks, scenes, patterns)) return false;
         if (takes.size() > maxTakes) return false;
         for (std::size_t i = 0; i < takes.size(); ++i) {
             const auto& r = takes[i];
-            if (!r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes
+            if (!r.validEnvelopes() || !r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes
                 || r.start < 0 || r.start > length() || r.length < 1 || r.length > length() - r.start
                 || r.offset < 0 || r.offset > maxLength || !std::isfinite(r.audioOffset) || r.audioOffset < 0
                 || !std::isfinite(r.gain) || r.gain < 0 || r.gain > 64
@@ -537,7 +595,7 @@ struct Timeline {
         std::vector<const Region*> order;
         order.reserve(regions.size());
         for (const auto& r : regions) {
-            if (!r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || (!r.warp.empty() && r.isPattern()) || r.id == 0 || r.start < 0 || r.length < 1 || r.end() > length() || r.offset < 0
+            if (!r.validEnvelopes() || !r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || (!r.warp.empty() && r.isPattern()) || r.id == 0 || r.start < 0 || r.length < 1 || r.end() > length() || r.offset < 0
                 || !std::isfinite(r.audioOffset) || r.audioOffset < 0.0 || !std::isfinite(r.gain) || r.gain < 0.0 || r.gain > 64.0
                 || r.fadeIn < 0 || r.fadeOut < 0 || r.fadeIn > r.length || r.fadeOut > r.length
                 || r.crossfade < 0 || r.crossfade > r.length
@@ -584,7 +642,7 @@ struct Timeline {
     // Same song, whatever the tempo bookkeeping.
     bool operator==(const Timeline& o) const noexcept {
         return lengthBars == o.lengthBars && loopEnabled == o.loopEnabled && loopStart == o.loopStart
-            && loopEnd == o.loopEnd && regions == o.regions && frozenOriginals == o.frozenOriginals && freezeBaseLengthBars == o.freezeBaseLengthBars && takes == o.takes && markers == o.markers && automationLanes == o.automationLanes && parameterLanes == o.parameterLanes && macroLanes == o.macroLanes && midiFxLanes == o.midiFxLanes
+            && loopEnd == o.loopEnd && regions == o.regions && frozenOriginals == o.frozenOriginals && freezeBaseLengthBars == o.freezeBaseLengthBars && takes == o.takes && versions == o.versions && parked == o.parked && markers == o.markers && automationLanes == o.automationLanes && parameterLanes == o.parameterLanes && macroLanes == o.macroLanes && midiFxLanes == o.midiFxLanes
             && tempoChanges == o.tempoChanges && meterChanges == o.meterChanges && sections == o.sections && chords == o.chords;
     }
     // Would the audio engine play these two identically? Names, colours, ids and
@@ -597,7 +655,7 @@ struct Timeline {
             const auto& a = regions[i]; const auto& b = o.regions[i];
             if (a.row != b.row || a.source != b.source || a.clip != b.clip || a.rackClip != b.rackClip || a.start != b.start || a.length != b.length
                 || a.warp != b.warp || a.warpMode != b.warpMode || a.transpose != b.transpose || a.detune != b.detune || a.offset != b.offset || a.audioOffset != b.audioOffset || a.gain != b.gain
-                || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
+                || a.volumeEnvelope != b.volumeEnvelope || a.panEnvelope != b.panEnvelope || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
                 || a.reversed != b.reversed || a.muted != b.muted
                 || a.fadeInCurve != b.fadeInCurve || a.fadeOutCurve != b.fadeOutCurve || a.crossfadeCurve != b.crossfadeCurve) return false;
         }
@@ -773,6 +831,62 @@ struct Timeline {
         newEnd = std::clamp(newEnd, r->start + 1, highest);
         if (newEnd == r->end()) return false;
         r->length = newEnd - r->start;
+        clampFades(*r);
+        next.ensureLength(newEnd);
+        return adopt(std::move(next));
+    }
+
+    // Moves the right edge of one audio region and time-stretches its audio to fit (PARITY-16): the same part of the
+    // source then fills the new length, through warp markers. The edge cannot pass the next region on its row, and the
+    // audio cannot be stretched past 8x or squeezed past 1/8 of its own running time.
+    // Replaces one of an audio clip's envelopes. No points removes it.
+    bool setEnvelope(std::uint32_t id, ClipEnvelopeTarget target, std::vector<EnvelopePoint> points) {
+        Timeline next = *this;
+        Region* r = next.find(id);
+        if (r == nullptr || r->isPattern()) return false;
+        auto& envelope = target == ClipEnvelopeTarget::volume ? r->volumeEnvelope : r->panEnvelope;
+        if (envelope == points) return false;
+        envelope = std::move(points);
+        return adopt(std::move(next));
+    }
+    bool stretch(std::uint32_t id, std::int64_t newEnd) {
+        Timeline next = *this;
+        Region* r = next.find(id);
+        if (r == nullptr || r->isPattern() || r->loopSource || r->reversed) return false;
+        std::int64_t highest = maxLength;
+        for (const auto& o : next.regions)
+            if (o.id != id && o.row == r->row && o.start >= r->end()) highest = std::min(highest, o.start);
+        newEnd = std::clamp(newEnd, r->start + 1, highest);
+        if (newEnd == r->end()) return false;
+        auto markers = r->warp;
+        if (markers.empty()) {
+            // Unwarped audio plays in real time, so a marker at each tempo change keeps what is heard where it is.
+            const auto at = [&](std::int64_t tick) {
+                return WarpMarker{r->offset + tick - r->start,
+                                  r->audioOffset + secondsBetween(static_cast<double>(r->start), static_cast<double>(tick))};
+            };
+            markers.push_back(at(r->start));
+            for (const auto& change : tempoChanges)
+                if (change.tick > r->start && change.tick < r->end()) markers.push_back(at(change.tick));
+            markers.push_back(at(r->end()));
+        }
+        const std::int64_t length = newEnd - r->start;
+        const double source = warpSeconds(markers, static_cast<double>(r->offset + r->length))
+                              - warpSeconds(markers, static_cast<double>(r->offset));
+        const double ratio = source > 0.0 ? secondsBetween(static_cast<double>(r->start), static_cast<double>(newEnd)) / source : 0.0;
+        if (ratio < 0.125 || ratio > 8.0) return false;
+        const double factor = static_cast<double>(length) / static_cast<double>(r->length);
+        const auto scaled = [factor](std::int64_t tick) { return static_cast<std::int64_t>(std::llround(static_cast<double>(tick) * factor)); };
+        for (auto& m : markers) m.tick = scaled(m.tick);
+        if (!validWarp(markers)) return false;
+        for (auto* envelope : {&r->volumeEnvelope, &r->panEnvelope}) {
+            for (auto& p : *envelope) p.tick = std::min<std::int64_t>(scaled(p.tick), maxLength);
+            envelope->erase(std::unique(envelope->begin(), envelope->end(), [](const EnvelopePoint& a, const EnvelopePoint& b) { return a.tick == b.tick; }), envelope->end());
+        }
+        r->offset = scaled(r->offset);
+        r->length = length;
+        r->warp = std::move(markers);
+        r->audioOffset = std::max(0.0, warpSeconds(r->warp, static_cast<double>(r->offset)));
         clampFades(*r);
         next.ensureLength(newEnd);
         return adopt(std::move(next));
@@ -1232,12 +1346,89 @@ struct Timeline {
         return found;
     }
 
+    // ---- track versions -------------------------------------------------------------------
+    std::vector<const TrackVersion*> versionsOf(int row) const {
+        std::vector<const TrackVersion*> list;
+        for (const auto& v : versions) if (v.row == row) list.push_back(&v);
+        return list;
+    }
+    // Versions are named by their place in the row's list, from 1.
+    bool newVersion(int row) {
+        const auto count = versionsOf(row).size();
+        const auto added = count == 0 ? 2u : 1u;
+        if (!isTrackRow(row) || frozenRow(row) || count + added > maxVersionsPerTrack) return false;
+        Timeline next = *this;
+        if (count == 0) next.versions.push_back({newId(), row, "Version 1", true});
+        std::uint32_t was = 0;
+        for (auto& v : next.versions) if (v.row == row && v.active) { was = v.id; v.active = false; }
+        for (const auto& r : next.regions) if (!r.isPattern() && r.row == row) {
+            auto kept = r; kept.id = newId(); kept.version = was;
+            next.parked.push_back(kept);
+        }
+        int number = static_cast<int>(next.versionsOf(row).size()) + 1;
+        const auto taken = [&](const std::string& name) {
+            return std::any_of(next.versions.begin(), next.versions.end(), [&](const TrackVersion& v) { return v.row == row && v.name == name; });
+        };
+        while (taken("Version " + std::to_string(number))) ++number;
+        next.versions.push_back({newId(), row, "Version " + std::to_string(number), true});
+        if (next.parked.size() > maxRegions) return false;
+        return adopt(std::move(next));
+    }
+    bool switchVersion(int row, int number) {
+        const auto list = versionsOf(row);
+        if (frozenRow(row) || number < 1 || number > static_cast<int>(list.size()) || list[static_cast<std::size_t>(number - 1)]->active) return false;
+        const auto to = list[static_cast<std::size_t>(number - 1)]->id;
+        Timeline next = *this;
+        std::uint32_t from = 0;
+        for (auto& v : next.versions) if (v.row == row) { if (v.active) from = v.id; v.active = v.id == to; }
+        std::vector<Region> playing, waiting;
+        for (const auto& r : next.regions) {
+            if (r.isPattern() || r.row != row) playing.push_back(r);
+            else { auto kept = r; kept.version = from; waiting.push_back(kept); }
+        }
+        for (const auto& r : next.parked) {
+            if (r.version != to) waiting.push_back(r);
+            else { auto back = r; back.version = 0; playing.push_back(back); }
+        }
+        if (playing.size() > maxRegions || waiting.size() > maxRegions) return false;
+        next.regions = std::move(playing); next.parked = std::move(waiting);
+        next.tidyGroups();
+        return adopt(std::move(next));
+    }
+    bool renameVersion(int row, int number, const std::string& name) {
+        const auto list = versionsOf(row);
+        const auto cleaned = cleanName(name);
+        if (number < 1 || number > static_cast<int>(list.size()) || cleaned.empty() || cleaned == list[static_cast<std::size_t>(number - 1)]->name) return false;
+        const auto id = list[static_cast<std::size_t>(number - 1)]->id;
+        for (auto& v : versions) if (v.id == id) v.name = cleaned;
+        return true;
+    }
+    // Deleting the playing version plays the one before it (or after it, for the first).
+    bool deleteVersion(int row, int number) {
+        const auto list = versionsOf(row);
+        if (frozenRow(row) || number < 1 || number > static_cast<int>(list.size())) return false;
+        const auto id = list[static_cast<std::size_t>(number - 1)]->id;
+        Timeline next = *this;
+        if (list[static_cast<std::size_t>(number - 1)]->active && !next.switchVersion(row, number == 1 ? 2 : number - 1)) return false;
+        std::erase_if(next.versions, [&](const TrackVersion& v) { return v.id == id; });
+        std::erase_if(next.parked, [&](const Region& r) { return r.version == id; });
+        if (const auto left = next.versionsOf(row); left.size() == 1) {
+            const auto last = left.front()->id;
+            std::erase_if(next.versions, [&](const TrackVersion& v) { return v.id == last; });
+        }
+        return adopt(std::move(next));
+    }
+
     // ---- keeping references right when the project changes shape ----------------------------
     void trackDeleted(int track) {
         std::erase_if(frozenOriginals,[=](const Region& r){return r.row==track;});
         for(auto& r:frozenOriginals) if(r.row>track)--r.row;
         std::erase_if(takes, [=](const Region& r) { return r.row == track; });
         for (auto& r : takes) if (r.row > track) --r.row;
+        std::erase_if(versions, [=](const TrackVersion& v) { return v.row == track; });
+        for (auto& v : versions) if (v.row > track) --v.row;
+        std::erase_if(parked, [=](const Region& r) { return r.row == track; });
+        for (auto& r : parked) if (r.row > track) --r.row;
         std::erase_if(automationLanes, [=](const automation::Lane& lane) { return lane.track == track; });
         for (auto& lane : automationLanes) if (lane.track > track) --lane.track;
         std::erase_if(midiFxLanes, [=](const automation::MidiFxLane& lane) { return lane.track == track; });
@@ -1249,6 +1440,8 @@ struct Timeline {
     void tracksSwapped(int a, int b) {
         for(auto& r:frozenOriginals){if(r.row==a)r.row=b;else if(r.row==b)r.row=a;}
         for (auto& r : takes) { if (r.row == a) r.row = b; else if (r.row == b) r.row = a; }
+        for (auto& v : versions) { if (v.row == a) v.row = b; else if (v.row == b) v.row = a; }
+        for (auto& r : parked) { if (r.row == a) r.row = b; else if (r.row == b) r.row = a; }
         for (auto& lane : automationLanes) { if (lane.track == a) lane.track = b; else if (lane.track == b) lane.track = a; }
         for (auto& lane : midiFxLanes) { if (lane.track == a) lane.track = b; else if (lane.track == b) lane.track = a; }
         for (auto& r : regions) if (!r.isPattern()) { if (r.row == a) r.row = b; else if (r.row == b) r.row = a; }
@@ -1259,6 +1452,8 @@ struct Timeline {
         for(auto& r:frozenOriginals)if(r.source>scene)--r.source;
         std::erase_if(takes, [=](const Region& r) { return r.source == scene; });
         for (auto& r : takes) if (r.source > scene) --r.source;
+        std::erase_if(parked, [=](const Region& r) { return r.source == scene; });
+        for (auto& r : parked) if (r.source > scene) --r.source;
         std::erase_if(regions, [&](const Region& r) { return !r.isPattern() && r.source == scene; });
         for (auto& r : regions) if (!r.isPattern() && r.source > scene) --r.source;
         tidyGroups();
@@ -1266,11 +1461,13 @@ struct Timeline {
     void scenesSwapped(int a, int b) {
         for(auto& r:frozenOriginals){if(r.source==a)r.source=b;else if(r.source==b)r.source=a;}
         for (auto& r : takes) { if (r.source == a) r.source = b; else if (r.source == b) r.source = a; }
+        for (auto& r : parked) { if (r.source == a) r.source = b; else if (r.source == b) r.source = a; }
         for (auto& r : regions) if (!r.isPattern()) { if (r.source == a) r.source = b; else if (r.source == b) r.source = a; }
     }
     void sceneInserted(int index) {
         for(auto& r:frozenOriginals)if(r.source>=index)++r.source;
         for (auto& r : takes) if (r.source >= index) ++r.source;
+        for (auto& r : parked) if (r.source >= index) ++r.source;
         for (auto& r : regions) if (!r.isPattern() && r.source >= index) ++r.source;
     }
     void patternDeleted(int index) {
@@ -1281,6 +1478,10 @@ struct Timeline {
     // Drops regions that point at a track, scene or pattern that does not exist.
     void prune(int tracks, int scenes, int patterns) {
         std::erase_if(takes, [=](const Region& r) { return r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes; });
+        std::erase_if(versions, [=](const TrackVersion& v) { return v.row < 0 || v.row >= tracks; });
+        std::erase_if(parked, [=](const Region& r) {
+            return r.row < 0 || r.row >= tracks || (!r.ownsClip() && (r.source < 0 || r.source >= scenes));
+        });
         std::erase_if(automationLanes, [=](const automation::Lane& lane) { return lane.track < 0 || lane.track >= tracks; });
         std::erase_if(midiFxLanes, [=](const automation::MidiFxLane& lane) { return lane.track < 0 || lane.track >= tracks; });
         std::erase_if(regions, [&](const Region& r) {
@@ -1292,6 +1493,38 @@ struct Timeline {
     }
 
     // A group of one is not a group.
+    bool frozenRow(int row) const noexcept {
+        return std::any_of(frozenOriginals.begin(), frozenOriginals.end(), [=](const Region& r) { return r.row == row; });
+    }
+    bool versionsValid(int tracks, int scenes, int patterns) const {
+        if (parked.size() > maxRegions) return false;
+        for (const auto& r : regions) if (r.version != 0) return false;
+        std::vector<std::uint32_t> ids;
+        for (const auto& r : regions) ids.push_back(r.id);
+        for (const auto& r : parked) {
+            ids.push_back(r.id);
+            const auto owner = std::find_if(versions.begin(), versions.end(), [&](const TrackVersion& v) { return v.id == r.version; });
+            if (owner == versions.end() || owner->active || r.isPattern() || r.row != owner->row) return false;
+        }
+        std::sort(ids.begin(), ids.end());
+        if (std::adjacent_find(ids.begin(), ids.end()) != ids.end()) return false;
+        for (std::size_t i = 0; i < versions.size(); ++i) {
+            const auto& v = versions[i];
+            if (v.id == 0 || v.row < 0 || v.row >= tracks || v.name.empty() || v.name.size() > maxVersionNameBytes || cleanName(v.name) != v.name) return false;
+            std::size_t onRow = 0, playing = 0;
+            for (const auto& other : versions) if (other.row == v.row) { ++onRow; playing += other.active ? 1u : 0u; }
+            if (onRow < 2 || onRow > maxVersionsPerTrack || playing != 1) return false;
+            for (std::size_t j = 0; j < i; ++j) if (versions[j].id == v.id) return false;
+            if (v.active) continue;
+            // A waiting version must be a lawful arrangement on its own, so switching to it cannot fail.
+            Timeline alone;
+            alone.lengthBars = lengthBars; alone.meterChanges = meterChanges;
+            alone.loopEnd = std::min(alone.loopEnd, alone.length());
+            for (const auto& r : parked) if (r.version == v.id) { alone.regions.push_back(r); alone.regions.back().version = 0; }
+            if (!alone.valid(tracks, scenes, patterns)) return false;
+        }
+        return true;
+    }
     void tidyGroups() {
         for (auto& r : regions) {
             if (r.group == 0) continue;

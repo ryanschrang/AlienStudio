@@ -510,26 +510,37 @@ public:
     explicit LimiterEditor(LimiterEffect& e) : EffectEditor(e, juce::Colour(0xffff6f9f), 460, 300), meter(18.0) {
         addAndMakeVisible(meter);
         addKnob(limiter::gain, "Gain"); addKnob(limiter::ceiling, "Ceiling"); addKnob(limiter::release, "Release");
+        truePeak.setButtonText("True peak");
+        truePeak.setTooltip("Holds the ceiling between samples too, as the export's true-peak meter reads it (ITU-R BS.1770). Use it for the last limiter before export.");
+        addAndMakeVisible(truePeak);
+        truePeakAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, limiter::truePeak, truePeak);
+        follow(truePeak, limiter::truePeak);
         finishSetup();
     }
+    juce::ToggleButton& truePeakButton() { return truePeak; }
     void resized() override {
         auto area = content();
         meter.setBounds(area.removeFromRight(80));
         area.removeFromRight(12);
         const int cell = area.getWidth() / 3;
         layoutKnobs(area.removeFromTop(150).withTrimmedTop(8), 0, 3, cell);
-        noteArea = area.withTrimmedTop(10);
+        truePeak.setBounds(area.removeFromTop(32).removeFromLeft(140));
+        noteArea = area.withTrimmedTop(6);
     }
     void paint(juce::Graphics& g) override {
         EffectEditor::paint(g);
         g.setColour(ui::colours::textFaint);
         g.setFont(ui::font(12.0f));
-        g.drawFittedText("Sample peaks never pass the ceiling. The 2 ms look-ahead adds latency, which Alien Studio compensates on every other track.",
+        g.drawFittedText(truePeak.getToggleState()
+                             ? "True peak: the level between samples is held to the ceiling too, so the export reports it in dBTP. The 2 ms look-ahead adds latency, which Alien Studio compensates on every other track."
+                             : "Sample peaks never pass the ceiling; the level between samples can. The 2 ms look-ahead adds latency, which Alien Studio compensates on every other track.",
                          noteArea, juce::Justification::topLeft, 3);
     }
     void tick() override { meter.setReduction(static_cast<LimiterEffect&>(effect).gainReductionDb()); }
 private:
     ReductionMeter meter;
+    juce::ToggleButton truePeak;
+    std::unique_ptr<Attachments::ButtonAttachment> truePeakAttachment;
     juce::Rectangle<int> noteArea;
 };
 
@@ -902,6 +913,119 @@ public:
     void resized() override { auto area = content(); layoutKnobs(area, 0, 5, area.getWidth() / 5); }
 };
 
+class UtilityEditor final : public EffectEditor {
+public:
+    explicit UtilityEditor(UtilityEffect& e) : EffectEditor(e, ui::colours::accent, 640, 260) {
+        addKnob(utility::gain, "Gain"); addKnob(utility::balance, "Balance"); addKnob(utility::width, "Width");
+        mono.setButtonText("Mono"); invertLeft.setButtonText("Invert L"); invertRight.setButtonText("Invert R");
+        for (auto* b : {&mono, &invertLeft, &invertRight}) { b->setClickingTogglesState(true); addAndMakeVisible(*b); }
+        monoAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, utility::mono, mono);
+        leftAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, utility::invertLeft, invertLeft);
+        rightAttachment = std::make_unique<Attachments::ButtonAttachment>(e.parameters, utility::invertRight, invertRight);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        layoutKnobs(area.removeFromTop(140), 0, 3, area.getWidth() / 3);
+        area.removeFromTop(8);
+        auto row = area.removeFromTop(28);
+        const int w = row.getWidth() / 3;
+        mono.setBounds(row.removeFromLeft(w).reduced(4, 0));
+        invertLeft.setBounds(row.removeFromLeft(w).reduced(4, 0));
+        invertRight.setBounds(row.reduced(4, 0));
+    }
+private:
+    juce::ToggleButton mono, invertLeft, invertRight;
+    std::unique_ptr<Attachments::ButtonAttachment> monoAttachment, leftAttachment, rightAttachment;
+};
+
+class AutoPanEditor final : public EffectEditor {
+public:
+    explicit AutoPanEditor(AutoPanEffect& e) : EffectEditor(e, ui::colours::accent, 560, 260) {
+        addKnob(autopan::rate, "Rate"); addKnob(autopan::depth, "Depth"); addKnob(autopan::phase, "Phase");
+        addKnob(autopan::mix, "Mix");
+        shape.addItemList(autopan::shapeNames(), 1); shape.setTitle("Shape");
+        addAndMakeVisible(shape);
+        shapeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, autopan::shape, shape);
+        follow(shape, autopan::shape);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        shape.setBounds(area.removeFromTop(28).removeFromLeft(160));
+        area.removeFromTop(8);
+        layoutKnobs(area, 0, 4, area.getWidth() / 4);
+    }
+private:
+    juce::ComboBox shape;
+    std::unique_ptr<Attachments::ComboBoxAttachment> shapeAttachment;
+};
+
+class OverdriveEditor final : public EffectEditor {
+public:
+    explicit OverdriveEditor(OverdriveEffect& e) : EffectEditor(e, ui::colours::accent, 560, 220) {
+        addKnob(overdrive::drive, "Drive"); addKnob(overdrive::tone, "Tone"); addKnob(overdrive::dynamics, "Dynamics");
+        addKnob(overdrive::mix, "Mix"); addKnob(overdrive::output, "Output"); finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 5, area.getWidth() / 5); }
+};
+
+class RingModEditor final : public EffectEditor {
+public:
+    explicit RingModEditor(RingModEffect& e) : EffectEditor(e, ui::colours::accent, 520, 220) {
+        addKnob(ringmod::frequency, "Frequency"); addKnob(ringmod::fine, "Fine");
+        addKnob(ringmod::width, "Width"); addKnob(ringmod::mix, "Mix"); finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+};
+
+class SoftClipEditor final : public EffectEditor {
+public:
+    explicit SoftClipEditor(SoftClipEffect& e) : EffectEditor(e, ui::colours::accent, 520, 220) {
+        addKnob(softclip::drive, "Drive"); addKnob(softclip::ceiling, "Ceiling");
+        addKnob(softclip::mix, "Mix"); addKnob(softclip::output, "Output"); finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+};
+
+class VinylEditor final : public EffectEditor {
+public:
+    explicit VinylEditor(VinylEffect& e) : EffectEditor(e, ui::colours::accent, 520, 220) {
+        addKnob(vinyl::wow, "Wow"); addKnob(vinyl::flutter, "Flutter");
+        addKnob(vinyl::noise, "Noise"); addKnob(vinyl::mix, "Mix"); finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+};
+
+class AutoFilterEditor final : public EffectEditor {
+public:
+    explicit AutoFilterEditor(AutoFilterEffect& e) : EffectEditor(e, juce::Colour(0xff4fe0b6), 720, 280) {
+        addKnob(autofilter::cutoff, "Cutoff"); addKnob(autofilter::resonance, "Resonance");
+        addKnob(autofilter::rate, "Rate"); addKnob(autofilter::depth, "Depth");
+        addKnob(autofilter::mix, "Mix"); addKnob(autofilter::output, "Output");
+        mode.addItemList(filter::modeNames(), 1); slope.addItemList(filter::slopeNames(), 1); shape.addItemList(autofilter::shapeNames(), 1);
+        mode.setTitle("Filter mode"); slope.setTitle("Filter slope"); shape.setTitle("LFO shape");
+        addAndMakeVisible(mode); addAndMakeVisible(slope); addAndMakeVisible(shape);
+        modeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, autofilter::mode, mode);
+        slopeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, autofilter::slope, slope);
+        shapeAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, autofilter::shape, shape);
+        follow(mode, autofilter::mode); follow(slope, autofilter::slope); follow(shape, autofilter::shape);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        auto menus = area.removeFromTop(36);
+        mode.setBounds(menus.removeFromLeft(menus.getWidth() / 3).reduced(4, 2));
+        slope.setBounds(menus.removeFromLeft(menus.getWidth() / 2).reduced(4, 2));
+        shape.setBounds(menus.reduced(4, 2));
+        area.removeFromTop(8);
+        layoutKnobs(area, 0, 6, area.getWidth() / 6);
+    }
+private:
+    juce::ComboBox mode, slope, shape;
+    std::unique_ptr<Attachments::ComboBoxAttachment> modeAttachment, slopeAttachment, shapeAttachment;
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1060,6 +1184,13 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[16].id) return new ConvolutionEditor(static_cast<ConvolutionEffect&>(effect));
     if (id == catalog[17].id) return new PitchCorrectEditor(static_cast<PitchCorrectEffect&>(effect));
     if (id == catalog[18].id) return new ExternalEditor(static_cast<ExternalEffect&>(effect));
+    if (id == catalog[19].id) return new UtilityEditor(static_cast<UtilityEffect&>(effect));
+    if (id == catalog[20].id) return new AutoPanEditor(static_cast<AutoPanEffect&>(effect));
+    if (id == catalog[21].id) return new OverdriveEditor(static_cast<OverdriveEffect&>(effect));
+    if (id == catalog[22].id) return new RingModEditor(static_cast<RingModEffect&>(effect));
+    if (id == catalog[23].id) return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
+    if (id == catalog[24].id) return new VinylEditor(static_cast<VinylEffect&>(effect));
+    if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }

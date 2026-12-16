@@ -583,6 +583,7 @@ void ProjectController::pushDocumentToEngine() {
     }
     for (std::size_t t = 0; t < engine.tracks.size(); ++t)
         engine.tracks[t].set(t < doc.tracks.size() ? doc.tracks[t].settings : TrackSettings{});
+    engine.crossfadePosition.store(doc.crossfadePosition, std::memory_order_relaxed);
     engine.setActiveTracks(doc.trackCount());
     for (std::size_t t = 0; t < engine.tracks.size(); ++t) {   // PARITY-09: each track's MIDI FX chain (none for a slot not in use)
         if (t < doc.tracks.size()) engine.midiFxChains[t].publish(doc.tracks[t].settings.midiFx);
@@ -962,6 +963,28 @@ bool ProjectController::editTrackSplitPan(int track, SplitPanSettings splitPan, 
     return true;
 }
 
+bool ProjectController::editTrackCrossfade(int track, CrossfadeSide side) {
+    if (busy || track < 0 || track >= doc.trackCount()
+        || (side != CrossfadeSide::off && side != CrossfadeSide::a && side != CrossfadeSide::b))
+        return false;
+    const auto index = static_cast<std::size_t>(track);
+    auto& settings = doc.tracks[index].settings;
+    if (settings.crossfade == side) return false;
+    settings.crossfade = side;
+    engine.tracks[index].crossfadeSide.store(side, std::memory_order_relaxed);
+    commit("Change track crossfader assignment");
+    return true;
+}
+
+bool ProjectController::editCrossfadePosition(float position, const juce::String& gesture) {
+    if (busy || !validCrossfadePosition(position)) return false;
+    if (doc.crossfadePosition == position) return false;
+    doc.crossfadePosition = position;
+    engine.crossfadePosition.store(position, std::memory_order_relaxed);
+    commit("Move Session crossfader", -1, -1, gesture, gesture.isNotEmpty());
+    return true;
+}
+
 bool ProjectController::setTrackMute(int track, bool muted) {
     if (busy || track < 0 || track >= doc.trackCount()) return false;
     doc.tracks[static_cast<std::size_t>(track)].settings.mute = muted;
@@ -1271,10 +1294,15 @@ int ProjectController::runFollowActions() {
     const int scene = followedScene();
     if (scene < 0) { followSceneId = 0; return follow::nothing; }   // the scene was deleted
     const auto& f = doc.scenes[static_cast<std::size_t>(scene)].follow;
-    if (f.action == FollowAction::none || !follow::due(followStart, now, f.bars, doc.launchQuantizationSteps, sessionBeatsPerBar)) return follow::nothing;
-    followRequested = true;
+    if (!f.follows() || !follow::due(followStart, now, f.bars, doc.launchQuantizationSteps, sessionBeatsPerBar)) return follow::nothing;
+    // One draw chooses between the two actions, a second one picks among the scenes for "any other".
     followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
-    const int target = follow::target(f.action, scene, doc.sceneCount(), followRandom);
+    const auto chosen = follow::pick(f, followRandom);
+    followRandom ^= followRandom << 13; followRandom ^= followRandom >> 17; followRandom ^= followRandom << 5;
+    if (chosen == FollowAction::none) { followStart += f.bars * sessionBeatsPerBar; return follow::nothing; }   // this time the scene plays on
+    const int target = follow::target(chosen, scene, doc.sceneCount(), followRandom);
+    if (target == follow::nothing) { followStart += f.bars * sessionBeatsPerBar; return follow::nothing; }
+    followRequested = true;
     if (target == follow::stopAll) stopAllTracks();
     else if (target >= 0) launchScene(target);
     return target;
@@ -1415,7 +1443,7 @@ ProjectController::RecordStart ProjectController::startAudioLoop(int track, int 
     if (!inputUsable(settings.input, settings.stereoInput, deviceInputs))
         return {false, "This track's audio input is not enabled. Turn it on in Audio settings, or choose another input for the track."};
     if (!folder.createDirectory().wasOk()) return {false, "Cannot create the folder for recordings: " + folder.getFullPathName()};
-    const double seconds = bars * 4.0 * 60.0 / std::max(1, doc.bpm);
+    const double seconds = bars * 4.0 * 60.0 / std::max(1.0, doc.bpm);
     const auto frames = static_cast<std::size_t>(std::llround(seconds * sampleRate));
     auto capture = std::make_unique<SessionLoopCapture>();
     auto clip = std::make_shared<SessionAudioClip>();
@@ -1669,6 +1697,12 @@ bool ProjectController::applyExportSettings(const ExportFileSettings& settings) 
     return true;
 }
 
+bool ProjectController::applyTrackFolders(const TrackFolders& folders) {
+    if (busy || trackFoldersRefusal(doc, folders).isNotEmpty()) return false;
+    doc.trackFolders = folders;
+    return true;
+}
+
 bool ProjectController::applyControllerMappings(std::vector<controller_map::Mapping> table) {
     if (busy || !controller_map::validTable(table, maxSessionScenes, maxReturns)) return false;
     doc.controllerMappings = std::move(table);
@@ -1821,7 +1855,8 @@ juce::String ProjectController::songEditRefusal(const song_edit::Edit& e) const 
 juce::String ProjectController::songClipRefusal(const song_clip::Edit& e) const {
     if(!isRecording() && engine.recording.phase.load()==RecordControls::idle)return {};
     if(song_clip::takeEdit(e.kind))return e.kind==song_clip::Kind::comp?"Stop recording before comping a take.":"Stop recording before forgetting a take.";
-    if(e.kind==song_clip::Kind::moveSection)return "Stop recording before moving a section and its clips.";
+    if(song_clip::versionEdit(e.kind))return "Stop recording before changing track versions.";
+    if(e.kind==song_clip::Kind::moveSection)return "Stop recording before moving a section and its clips and chords.";
     timeline::id_stream::Scope asking;   // a split or copy's new ids are the live edit's to take
     const auto o=song_clip::outcome(doc,e);
     if(!o.next)return {};
@@ -1865,9 +1900,9 @@ bool ProjectController::applyTempoCommand(const tempo_edit::Edit& e) {
     return true;
 }
 
-void ProjectController::auditionTempo(int bpm) {
+void ProjectController::auditionTempo(double bpm) {
     if(busy || tempoLocked())return;
-    const int value=juce::jlimit(tempo_edit::minProjectBpm,tempo_edit::maxProjectBpm,bpm);
+    const double value=tempo_edit::rounded(juce::jlimit<double>(tempo_edit::minProjectBpm,tempo_edit::maxProjectBpm,bpm));
     if(value!=doc.bpm && hasCachedWarpAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
     engine.bpm.store(value);
 }
@@ -2252,6 +2287,7 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
     }
     for (const auto id : doc.placementClips()) song->placements.push_back({id, {doc.contentOf(alien::library::ClipId{id}).pattern, nullptr}});
     song->macros = automation_edit::macroPlayback(doc);
+    song->lfos = automation_edit::macroLfoPlayback(doc);
     return song;
 }
 
@@ -2270,6 +2306,7 @@ bool ProjectController::songDiffersFromPublished() const {
         if (published.placements[i] != doc.contentOf(alien::library::ClipId{ids[i]}).pattern) return true;
     if (!doc.timeline.macroLanes.empty() || !published.macros.empty())
         if (automation_edit::macroPlayback(doc) != published.macros) return true;
+    if (automation_edit::macroLfoPlayback(doc) != published.lfos) return true;
     return false;
 }
 
@@ -2287,6 +2324,7 @@ void ProjectController::rememberPublishedSong() {
     published.placements.clear();
     for (const auto id : doc.placementClips()) published.placements.push_back(doc.contentOf(alien::library::ClipId{id}).pattern);
     published.macros = automation_edit::macroPlayback(doc);
+    published.lfos = automation_edit::macroLfoPlayback(doc);
 }
 
 void ProjectController::publishArrangement() {
@@ -2740,15 +2778,19 @@ bool ProjectController::applyRackSampleCommand(const rack_channel::Edit& e, cons
     return true;
 }
 
-bool ProjectController::applyRackMultisampleCommand(const rack_channel::Edit& e, const std::vector<std::shared_ptr<SessionAudioClip>>& clips) {
+bool ProjectController::applyRackMultisampleCommand(const rack_channel::Edit& e, const std::vector<std::shared_ptr<const SessionAudioClip>>& clips, bool share) {
     if (busy || e.kind != rack_channel::Kind::multisample || clips.size() != e.files.size() || rack_channel::refusal(doc, e).isNotEmpty()) return false;
     std::size_t bytes = 0;
     for (const auto& clip : clips) {
         if (clip == nullptr || clip->streamed()) return false;
         bytes += clip->decodedBytes();
     }
-    if (bytes > availableAudioBytes()) return false;
-    for (const auto& clip : clips) if (!retain(clip)) return false;
+    if (share) {
+        for (std::size_t k = 0; k < clips.size(); ++k) if (sharedRackSampleRefusal(e.files[k], clips[k]).isNotEmpty()) return false;
+    } else {
+        if (bytes > availableAudioBytes()) return false;
+        for (const auto& clip : clips) if (!retain(clip)) return false;
+    }
     if (rack_channel::apply(doc, e).isNotEmpty()) return false;
     for (std::size_t k = 0; k < clips.size(); ++k) rackAudio[e.files[k].toStdString()] = clips[k];
     pushRackToEngine();

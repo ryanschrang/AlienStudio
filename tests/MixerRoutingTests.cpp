@@ -853,6 +853,79 @@ static void splitPanPanelAndProject() {
         && error.contains("split stereo pan"), "invalid split pan positions are rejected");
 }
 
+static void sessionCrossfadePersist() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::TrackMixerPanel panel(controller, engine->tracks, engine->returns, engine->masterControls,
+                                 engine->buses, &engine->crossfadePosition);
+    panel.rebuild();
+    auto* strip = panel.trackStrip(0);
+    juce::ComboBox* assignment = nullptr;
+    for (auto* child : strip->getChildren())
+        if (child->getName() == "Track crossfader assignment") assignment = dynamic_cast<juce::ComboBox*>(child);
+    require(assignment && assignment->isVisible(), "track strips expose a crossfader assignment");
+    juce::Slider* crossfader = nullptr;
+    for (auto* child : panel.getChildren())
+        if (child->getName() == "Session crossfader") crossfader = dynamic_cast<juce::Slider*>(child);
+    require(crossfader && crossfader->isVisible(), "the mixer shows the Session crossfader");
+
+    assignment->setSelectedId(2, juce::sendNotificationSync); // XF: A
+    require(controller.document().tracks[0].settings.crossfade == alien::CrossfadeSide::a
+        && engine->tracks[0].crossfadeSide.load() == alien::CrossfadeSide::a,
+        "assigning A reaches the document and engine");
+    crossfader->onDragStart();
+    crossfader->setValue(0.5, juce::sendNotificationSync);
+    crossfader->setValue(1.0, juce::sendNotificationSync);
+    crossfader->onDragEnd();
+    require(controller.document().crossfadePosition == 1.0f
+        && engine->crossfadePosition.load() == 1.0f, "moving the crossfader updates document and engine");
+    require(controller.undo() && controller.document().crossfadePosition == 0.0f
+        && engine->crossfadePosition.load() == 0.0f, "a crossfader drag is one undo step");
+    require(controller.undo() && controller.document().tracks[0].settings.crossfade == alien::CrossfadeSide::off
+        && engine->tracks[0].crossfadeSide.load() == alien::CrossfadeSide::off,
+        "assignment has its own undo step");
+    require(controller.redo() && controller.redo()
+        && controller.document().tracks[0].settings.crossfade == alien::CrossfadeSide::a
+        && controller.document().crossfadePosition == 1.0f, "both crossfader edits redo");
+
+    const auto data = alien::toProjectData(controller.document());
+    require(data.crossfadePosition == 1.0f && data.trackSettings[0].crossfade == alien::CrossfadeSide::a,
+            "toProjectData keeps crossfader state");
+    juce::String error;
+    const auto json = alien::serializeSessionProject(data);
+    require(juce::JSON::parse(json).getProperty("version", 0) == juce::var(alien::sessionProjectFormatVersion),
+            "crossfader projects use the current format");
+    alien::SessionProjectData loaded;
+    require(alien::parseSessionProject(json, loaded, error)
+        && loaded.crossfadePosition == 1.0f && loaded.trackSettings[0].crossfade == alien::CrossfadeSide::a,
+        "crossfader assignment and position round-trip");
+
+    auto fromData = alien::fromProjectData(loaded);
+    require(fromData.crossfadePosition == 1.0f && fromData.tracks[0].settings.crossfade == alien::CrossfadeSide::a,
+            "fromProjectData restores crossfader state");
+    controller.newProject();
+    panel.rebuild();
+    require(controller.document().crossfadePosition == 0.0f
+        && controller.document().tracks[0].settings.crossfade == alien::CrossfadeSide::off
+        && engine->crossfadePosition.load() == 0.0f
+        && engine->tracks[0].crossfadeSide.load() == alien::CrossfadeSide::off,
+        "a new project centres the crossfader and clears assignments");
+
+    auto damaged = juce::JSON::parse(json);
+    (*damaged.getProperty("trackSettings", {}).getArray())[0].getDynamicObject()->setProperty("crossfade", "left");
+    require(!alien::parseSessionProject(juce::JSON::toString(damaged), loaded, error)
+        && error.contains("crossfader assignment"), "bad assignment strings are refused");
+    damaged = juce::JSON::parse(json);
+    damaged.getDynamicObject()->setProperty("crossfadePosition", 1.5);
+    require(!alien::parseSessionProject(juce::JSON::toString(damaged), loaded, error)
+        && error.contains("crossfader position"), "out-of-range position is refused");
+    auto legacy = juce::JSON::parse(alien::serializeSessionProject(alien::SessionProjectData{}));
+    legacy.getDynamicObject()->setProperty("version", 100);
+    (*legacy.getProperty("trackSettings", {}).getArray())[0].getDynamicObject()->setProperty("crossfade", "a");
+    require(!alien::parseSessionProject(juce::JSON::toString(legacy), loaded, error)
+        && error.contains("format 101"), "format 100 cannot carry crossfader assignments");
+}
+
 static void trackCuePfl() {
     Rig rig;
     rig.engine->cueOutput.activeChannels.store(0b110101);
@@ -913,6 +986,7 @@ int main() {
     splitPanPanelAndProject();
     trackStereoUtilities();
     trackStereoPanelAndProject();
+    sessionCrossfadePersist();
     directOutputMenuAndProject();
     mixerCommandHistory();
     freezeWorkflow();
@@ -926,6 +1000,6 @@ int main() {
     realTimeSafety();
     projectFormat();
     undoAndPanels();
-    std::cout << "PASS: sends (pre/post, mute, solo), return strips and FX, return delay compensation, no allocation, format, undo, panels\n";
+    std::cout << "PASS: sends (pre/post, mute, solo), return strips and FX, return delay compensation, no allocation, format, undo, panels, Session crossfader persist\n";
     return 0;
 }

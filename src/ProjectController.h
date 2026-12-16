@@ -354,6 +354,9 @@ public:
     bool setTrackPan(int track, double pan);
     bool editTrackStereo(int track, float width, bool invert, const juce::String& gesture = {});
     bool editTrackSplitPan(int track, SplitPanSettings splitPan, const juce::String& gesture = {});
+    // Session crossfader (T2-05): track A/B assignment and the live blend position, both saved with the project.
+    bool editTrackCrossfade(int track, CrossfadeSide side);
+    bool editCrossfadePosition(float position, const juce::String& gesture = {});
 
     bool setTrackMute(int track, bool muted);
     // Live side of SetTrackSound. CommandEngine owns the history entry.
@@ -541,6 +544,7 @@ public:
     bool applyRecordSettings(const RecordSettings& settings);
     // P0-04: live side of SetExportSettings (the document only; an export reads it when it starts).
     bool applyExportSettings(const ExportFileSettings& settings);
+    bool applyTrackFolders(const TrackFolders& folders);
     // P0 WS-3: the project's MIDI controller mappings (the engine follows through ControllerDispatcher::sync).
     bool applyControllerMappings(std::vector<controller_map::Mapping> table);
 
@@ -605,7 +609,7 @@ public:
     bool applyTempoCommand(const tempo_edit::Edit& e);
     // While the tempo control is dragged the engine follows it and the project does not change.
     // The drag ends in SetTempo, so frozen tracks are unfrozen and the Undo step made only then.
-    void auditionTempo(int bpm);
+    void auditionTempo(double bpm);
     // Back to the project's tempo, and transport released if a drag returned to its start.
     void endTempoAudition();
     // The song's tempo map: its tempo changes after the project tempo.
@@ -678,13 +682,14 @@ public:
     // reused by a different clip while it is being compared.
     struct PublishedSong {
         bool known{};
-        int bpm{};
+        double bpm{};
         alien::timeline::Timeline timeline;
         int tracks{}, scenes{};
         std::vector<std::shared_ptr<const PianoRollPattern>> patterns;
         std::vector<std::shared_ptr<const SessionAudioClip>> audio;
         std::vector<std::shared_ptr<const PianoRollPattern>> placements;   // by doc.placementClips()
         std::vector<automation::MacroPlayback> macros;   // a macro mapping change republishes the Song
+        std::vector<automation::MacroLfoPlayback> lfos;   // so does a macro LFO change
     };
     bool songDiffersFromPublished() const;
     void rememberPublishedSong();
@@ -774,7 +779,7 @@ public:
     juce::String sharedRackSampleRefusal(const juce::String& path, const std::shared_ptr<const SessionAudioClip>& clip) const;
     bool applyRackSampleCommand(const rack_channel::Edit& e, const std::shared_ptr<const SessionAudioClip>& clip, bool share = false);
     // Live side of LoadRackMultisample (T2-01): `clips` are the decoded `e.files`, in the same order.
-    bool applyRackMultisampleCommand(const rack_channel::Edit& e, const std::vector<std::shared_ptr<SessionAudioClip>>& clips);
+    bool applyRackMultisampleCommand(const rack_channel::Edit& e, const std::vector<std::shared_ptr<const SessionAudioClip>>& clips, bool share = false);
     // A new decode of a file the channel already names: no edit and no Undo step, but it is what plays from now on.
     bool replaceRackSampleAudio(const std::string& path, const std::shared_ptr<SessionAudioClip>& clip);
     // After a commit: the host rebuilds if which channel holds which plugin has changed.
@@ -1012,7 +1017,7 @@ private:
         recorded_take::Target target;
         std::vector<std::pair<int, std::shared_ptr<DiskRecording>>> recordings; // track, its take
         double sampleRate{44100.0};
-        int bpm{120}, offsetMs{};
+        double bpm{120.0}; int offsetMs{};
         std::array<double, maxSessionTracks> internalLatency = [] { std::array<double, maxSessionTracks> a{}; a.fill(-1.0); return a; }();   // samples an internal source is late by; -1: a hardware input
         std::vector<timeline::TempoChange> tempoChanges;   // the song's tempo map when the take began
         bool punch{};

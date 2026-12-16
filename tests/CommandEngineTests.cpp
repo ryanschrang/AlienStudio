@@ -726,6 +726,10 @@ static void relinkAudioCommandChecks() {
 #include "AutomationCommandTests.h"
 #include "ControlSurfaceTests.h"
 #include "AutomationWriterTests.h"
+#include "AutomationClipsTests.h"
+#include "ClipGrooveTests.h"
+#include "TempoRampTests.h"
+#include "AutomationToolsTests.h"
 #include "SongLengthCommandTests.h"
 #include "SongTakeCommandTests.h"
 #include "RecordedTakeCommandTests.h"
@@ -755,6 +759,84 @@ static void freezeCommandChecks() {
         && controller.undoLabel() == "Freeze track", "install matches Preview as one Undo step");
     require(commands.undo() && alien::sameContent(before, controller.document()), "Undo restores original clips");
     require(commands.redo() && alien::sameContent(prediction.after, controller.document()), "Redo restores the freeze");
+}
+
+// PARITY-32 part 3: SetTrackFolders is one Undo step, is refused for a track that is not there, has a script form,
+// and a deleted track leaves its folder.
+static void trackFolderCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& d = c.document();
+    require(c.addTrack() && c.addTrack(), "there are enough tracks");
+    const auto t0 = d.trackId(alien::TrackRole::session, 0), t1 = d.trackId(alien::TrackRole::session, 1), t2 = d.trackId(alien::TrackRole::session, 2);
+    alien::TrackFolders folders;
+    const auto id = folders.create("Strings", {t0, t1, t2});
+    folders.setCollapsed(id, true);
+    const cmd::SetTrackFolders set{folders};
+    require(commands.execute(set).changed && d.trackFolders == folders && c.undoLabel() == "Change track folders", "SetTrackFolders sets the folders");
+    require(c.undo() && d.trackFolders.empty() && c.redo() && d.trackFolders == folders, "one Undo step");
+    require(!commands.execute(cmd::SetTrackFolders{[&] { alien::TrackFolders bad; bad.create("x", {alien::TrackId{987654}}); return bad; }()}).ok && d.trackFolders == folders,
+            "a folder naming a track that is not there is refused");
+    require(alien::toProjectData(d).trackFolders == folders && alien::fromProjectData(alien::toProjectData(d)).trackFolders == folders, "the folders go into the saved project and come back");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetTrackFolders>(&*parsed) : nullptr;
+    require(back && back->folders == folders, "SetTrackFolders round-trips through its script form");
+    require(!cmd::parse("SetTrackFolders", juce::JSON::parse("{\"next\": 1, \"folders\": [{\"id\": 1, \"name\": \"x\", \"collapsed\": false, \"members\": []}]}"), error), "an empty folder in a script is refused");
+    require(commands.execute(cmd::DeleteTrack{1}).changed && d.trackFolders.find(id) && d.trackFolders.find(id)->members.size() == 2 && !d.trackFolders.folderOf(t1),
+            "a deleted track leaves its folder");
+    require(c.undo() && d.trackFolders == folders, "undoing the delete brings the track back into the folder");
+}
+
+// PARITY-32 part 3b: each version change is one Undo step with a script form, and a frozen or missing track refuses.
+static void trackVersionCommandChecks() {
+    using Action = cmd::TrackVersionAction;
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& song = c.document().timeline;
+    require(commands.execute(cmd::PlaceSongClip{0, 0, 0, 3840}).changed, "a clip to version");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::add, 0, {}}).changed && song.versions.size() == 2 && song.parked.size() == 1
+                && c.undoLabel() == "Change track versions", "a new version");
+    require(c.undo() && song.versions.empty() && song.parked.empty() && c.redo() && song.versions.size() == 2, "one Undo step");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::rename, 2, "Sparse"}).changed && song.versions[1].name == "Sparse", "rename");
+    require(commands.execute(cmd::DeleteSongClips{{song.regions[0].id}, false}).changed, "empty the new version");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::play, 1, {}}).changed && song.regions.size() == 1, "the old version still has the clip");
+    const auto same = commands.execute(cmd::EditTrackVersion{0, Action::play, 1, {}});
+    require(same.ok && !same.changed, "playing the playing version changes nothing");
+    require(!commands.execute(cmd::EditTrackVersion{0, Action::play, 3, {}}).ok && !commands.execute(cmd::EditTrackVersion{99, Action::add, 0, {}}).ok
+                && !commands.execute(cmd::EditTrackVersion{0, Action::rename, 1, "  "}).ok, "a missing version, a missing track and a blank name are refused");
+    juce::String error;
+    const cmd::EditTrackVersion rename{0, Action::rename, 2, "Chorus"};
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{rename}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{rename}))), error);
+    if (!parsed) std::cerr << "parse: " << error << " | " << juce::JSON::toString(cmd::arguments(cmd::Command{rename})) << '\n';
+    const auto* back = parsed ? std::get_if<cmd::EditTrackVersion>(&*parsed) : nullptr;
+    require(back && back->track == 0 && back->action == Action::rename && back->version == 2 && back->name == "Chorus", "EditTrackVersion round-trips through its script form");
+    require(!cmd::parse("EditTrackVersion", juce::JSON::parse("{\"track\": 0, \"action\": \"swap\"}"), error), "an unknown action is refused");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::remove, 2, {}}).changed && song.versions.empty(), "delete the other version");
+}
+
+// PARITY-18 part 2: a clip envelope edit has a script form and refuses what is not an audio clip.
+static void clipEnvelopeCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& song = c.document().timeline;
+    require(commands.execute(cmd::PlaceSongClip{0, 0, 0, 3840}).changed, "a MIDI clip");
+    const cmd::SetSongClipEnvelope set{song.regions[0].id, alien::timeline::ClipEnvelopeTarget::pan, {{0, -0.5f}, {960, 0.5f}}};
+    require(!commands.execute(set).ok && song.regions[0].panEnvelope.empty(), "a clip without audio takes no envelope");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetSongClipEnvelope>(&*parsed) : nullptr;
+    require(back && back->clip == set.clip && back->target == set.target && back->points == set.points, "SetSongClipEnvelope round-trips through its script form");
+    require(!cmd::parse("SetSongClipEnvelope", juce::JSON::parse("{\"clip\": 1, \"target\": \"pitch\", \"points\": []}"), error), "an unknown target is refused");
 }
 
 // P0-04: SetExportSettings is one Undo step, is refused out of range and has a script form.
@@ -977,6 +1059,63 @@ static void userExtensionChecks() {
     require(file.deleteFile(), "remove extension fixture");
 }
 
+static void userScriptSessionAllowlistChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController controller(*engine);
+    alien::script::UserScript script;
+    const auto tracksBefore = controller.document().trackCount();
+    const auto scenesBefore = controller.document().sceneCount();
+    const auto api = alien::script::describeSupportedCommands();
+    require(api.contains("Script Console API") && api.contains("CreateTrack") && api.contains("SetTrackSolo")
+            && api.contains("InstallMidiDevice") && !api.contains("SetClipNotes"),
+            "Commands panel lists the public allowlist and keeps note payloads private");
+
+    constexpr auto session = R"({
+        "version": 1,
+        "commands": [
+            {"command":"CreateTrack","args":{}},
+            {"command":"CreateScene","args":{}},
+            {"command":"RenameScene","args":{"scene":0,"name":"Intro"}},
+            {"command":"ColorTrack","args":{"track":0,"colour":2}},
+            {"command":"SetTrackSolo","args":{"track":0,"soloed":true}},
+            {"command":"CreateClip","args":{"track":0,"scene":0}},
+            {"command":"SetLaunchQuantization","args":{"steps":4}},
+            {"command":"SetMasterVolume","args":{"gain":0.9}}
+        ]
+    })";
+    const auto review = script.preview(controller, session);
+    require(review.canApply && review.text.contains("Add \"") && review.text.contains("Add scene")
+            && review.text.contains("Rename scene") && review.text.contains("Create an empty MIDI clip"),
+            "session setup scripts preview track and scene edits");
+    require(script.apply(controller).changed
+            && controller.document().trackCount() == tracksBefore + 1
+            && controller.document().sceneCount() == scenesBefore + 1
+            && controller.document().scenes[0].name == "Intro"
+            && controller.document().tracks[0].settings.solo
+            && controller.document().linkOf(0, 0) != 0
+            && controller.undoLabel() == "Run script",
+            "session allowlist applies create/rename/solo/clip edits as one Run script");
+    require(controller.undo() && controller.document().trackCount() == tracksBefore
+            && controller.document().sceneCount() == scenesBefore
+            && !controller.document().tracks[0].settings.solo,
+            "one undo restores the pre-script session");
+
+    require(!script.preview(controller, R"({"version":1,"commands":[{"command":"PasteClip","args":{"track":0,"scene":0}}]})").canApply,
+            "clipboard paste stays outside the Script Console API");
+    require(!script.preview(controller, R"({"version":1,"commands":[{"command":"ImportClipAudio","args":{}}]})").canApply,
+            "decoded-audio commands stay outside the Script Console API");
+
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("AlienScriptSave", ".alienscript", false);
+    juce::String loaded;
+    require(alien::script::writeScriptFile(file, session).wasOk()
+            && alien::script::readScriptFile(file, loaded).wasOk() && loaded == session,
+            "Save script round-trips UTF-8 script text");
+    require(alien::script::writeScriptFile(file, {}).failed(), "empty scripts are refused on save");
+    require(file.deleteFile(), "remove save fixture");
+    std::cout << "PASS: user script session allowlist" << std::endl;
+}
+
 static void advancedTrackMappingChecks() {
     namespace cm = alien::controller_map;
     auto engine = std::make_unique<ToneEngine>();
@@ -1052,9 +1191,13 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     userScriptChecks();
     userExtensionChecks();
+    userScriptSessionAllowlistChecks();
     advancedTrackMappingChecks();
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
+    trackFolderCommandChecks();
+    trackVersionCommandChecks();
+    clipEnvelopeCommandChecks();
     masterVolumeCommandChecks();
     tempoCommandChecks();
     rackChannelCommandChecks();
@@ -1110,6 +1253,10 @@ int main() {
     automationCommandChecks();
     controlSurfaceChecks();
     automationWriterChecks();
+    automationClipsChecks();
+    clipGrooveChecks();
+    tempoRampChecks();
+    automationToolsChecks();
     removeClipAudioChecks();
     sendCommandChecks();
     returnCommandChecks();
@@ -1121,6 +1268,8 @@ int main() {
     deviceCommandChecks();
     pluginPresetCommandChecks();
     rackMacroCommandChecks();
+    macroLfoChecks();
+    macroFollowerChecks();
     rackMacroAutomationChecks();
     rackPresetChecks();
     instrumentRackPresetChecks();

@@ -55,21 +55,30 @@ static void songSectionSwapCommandChecks() {
     };
 
     // Verse and Chorus: bars 3 to 7 become Chorus (bar 3), the stretch that lay between them (bars 4 and 5, the Bridge
-    // and its clip), then the Verse (bars 6 and 7). Nothing outside bars 3 to 7 moves; the chord and the loop stay.
+    // and its clip), then the Verse (bars 6 and 7). The Verse's chord moves with it; nothing outside bars 3 to 7 moves.
+    const auto chordShifted = [&](std::int64_t delta) {
+        require(base.timeline.chords.size() == 1, "fixture has one chord");
+        const auto& was = base.timeline.chords.front();
+        const auto* now = song.findChord(was.id);
+        return now != nullptr && now->start == was.start + delta && now->end == was.end + delta
+            && now->root == was.root && now->quality == was.quality;
+    };
     const auto swapped = [&] {
         return sectionAt(chorus.section, 2 * bar, 3 * bar) && sectionAt(bridge.section, 3 * bar, 4 * bar) && sectionAt(verse.section, 5 * bar, 7 * bar)
             && sectionAt(intro.section, 0, bar) && shifted(pattern, -4 * bar) && shifted(bridgeClip, -bar) && shifted(verseOne, 3 * bar)
             && shifted(verseTwo, 3 * bar) && shifted(introClip, 0) && shifted(after, 0) && song.regions.size() == 6
-            && song.chords == base.timeline.chords && song.markers == base.timeline.markers && song.loopStart == base.timeline.loopStart
+            && chordShifted(3 * bar) && song.markers == base.timeline.markers && song.loopStart == base.timeline.loopStart
             && song.loopEnd == base.timeline.loopEnd && song.lengthBars == base.timeline.lengthBars
-            && std::is_sorted(song.sections.begin(), song.sections.end(), [](const tl::Section& p, const tl::Section& q) { return p.start < q.start; });
+            && std::is_sorted(song.sections.begin(), song.sections.end(), [](const tl::Section& p, const tl::Section& q) { return p.start < q.start; })
+            && std::is_sorted(song.chords.begin(), song.chords.end(), [](const tl::SongChord& p, const tl::SongChord& q) { return p.start < q.start; });
     };
     step(cmd::SwapSongSections{verse.section, chorus.section}, swapped, "SwapSongSections trades two sections with their clips and what lies between");
     step(cmd::SwapSongSections{chorus.section, verse.section}, swapped, "the order the two are named in does not matter");
-    // Neighbours with nothing between them: Verse and Bridge, the Verse's clips after the Bridge's.
+    // Neighbours with nothing between them: Verse and Bridge, the Verse's clips and chord after the Bridge's.
     step(cmd::SwapSongSections{verse.section, bridge.section}, [&] {
         return sectionAt(bridge.section, 2 * bar, 3 * bar) && sectionAt(verse.section, 3 * bar, 5 * bar) && shifted(bridgeClip, -2 * bar)
-            && shifted(verseOne, bar) && shifted(verseTwo, bar) && shifted(pattern, 0) && sectionAt(chorus.section, 6 * bar, 7 * bar);
+            && shifted(verseOne, bar) && shifted(verseTwo, bar) && chordShifted(bar) && shifted(pattern, 0)
+            && sectionAt(chorus.section, 6 * bar, 7 * bar);
     }, "two touching sections swap");
 
     // Refusals change nothing and say why.

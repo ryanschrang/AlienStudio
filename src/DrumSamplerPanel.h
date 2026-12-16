@@ -75,6 +75,7 @@ public:
     std::function<void(int,int)> onClear, onHit, onSlice;
     std::function<void(int)> onRoute;
     std::function<void(int, int, const DrumPadSettings&)> onPadSound;
+    std::function<void(int, int)> onPadPlugins;
     std::function<bool(const DrumSliceTarget&, DrumSlice)> onApplySlice;
     std::function<void(const DrumSliceTarget&)> onAutoSlice;
     void setSliceTargets(const std::array<std::array<DrumSliceTarget, drumPadCount>, maxSessionTracks>& value) { targets = value; refreshSliceEditor(); }
@@ -98,6 +99,17 @@ public:
             if (level < sendLevels.size()) s.send[static_cast<std::size_t>((id - sendBase) / 10)] = sendLevels[level];
         }
         if (id >= outputBase && id <= outputBase + DrumPadSettings::maxOutput) s.output = id - outputBase;
+        const int insertId = id - insertBase;
+        if (insertId >= 0 && insertId < static_cast<int>(drumPadInsertCount) * insertStride) {
+            auto& slot = s.inserts[static_cast<std::size_t>(insertId / insertStride)];
+            const int choice = insertId % insertStride;
+            if (choice == 0) slot = {};
+            else if (choice <= insertChoices) {
+                const auto effect = static_cast<DrumPadEffect>(1 + (choice - 1) / static_cast<int>(insertAmounts.size()));
+                const auto amount = insertAmounts[static_cast<std::size_t>(choice - 1) % insertAmounts.size()];
+                slot = {effect, amount};
+            }
+        }
         if (id >= velMinBase && id < velMinBase + static_cast<int>(velLows.size())) { s.velMin = velLows[static_cast<std::size_t>(id - velMinBase)]; s.velMax = std::max(s.velMax, s.velMin); }
         if (id >= velMaxBase && id < velMaxBase + static_cast<int>(velHighs.size())) { s.velMax = velHighs[static_cast<std::size_t>(id - velMaxBase)]; s.velMin = std::min(s.velMin, s.velMax); }
         return s;
@@ -130,6 +142,28 @@ public:
         menu.addSubMenu("Attack", attack); menu.addSubMenu("Decay", decay); menu.addSubMenu("Sustain", sustain); menu.addSubMenu("Choke fade-out", release);
         menu.addSubMenu("Filter", filterMenu); menu.addSubMenu("Choke group", choke);
         menu.addSubMenu("Velocity layers / round robin", layer);
+        juce::PopupMenu inserts;
+        for (std::size_t i = 0; i < s.inserts.size(); ++i) {
+            juce::PopupMenu slot;
+            const auto& current = s.inserts[i];
+            const int base = insertBase + static_cast<int>(i) * insertStride;
+            slot.addItem(base, "Off", true, current.effect == DrumPadEffect::off);
+            for (std::size_t type = 1; type < insertLabels.size(); ++type) {
+                juce::PopupMenu amounts;
+                for (std::size_t amount = 0; amount < insertAmounts.size(); ++amount) {
+                    const int id = base + 1 + static_cast<int>((type - 1) * insertAmounts.size() + amount);
+                    amounts.addItem(id, juce::String(static_cast<int>(insertAmounts[amount])) + "%", true,
+                        current.effect == static_cast<DrumPadEffect>(type) && current.amount == insertAmounts[amount]);
+                }
+                slot.addSubMenu(insertLabels[type], amounts);
+            }
+            auto label = "Slot " + juce::String(static_cast<int>(i + 1)) + " / " + insertLabels[static_cast<std::size_t>(current.effect)];
+            if (current.effect != DrumPadEffect::off) label += " " + juce::String(static_cast<int>(current.amount)) + "%";
+            inserts.addSubMenu(label, slot);
+        }
+        inserts.addSeparator();
+        inserts.addItem(cmdPadPlugins, "VST3 effects...", static_cast<bool>(onPadPlugins));
+        menu.addSubMenu("Insert FX", inserts);
         {   // sends to the returns, and an output on another track
             juce::PopupMenu sends, outputs;
             for (int k = 0; k < DrumPadSettings::sendCount; ++k) {
@@ -183,8 +217,13 @@ public:
                 padArea.getY() + (i / 4) * padRowHeight, std::max(0, padWidth - 6), std::max(0, padRowHeight - 10));
     }
 private:
-    static constexpr int cmdReverse = 10, cmdReset = 11, cmdGate = 12, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
+    static constexpr int cmdReverse = 10, cmdReset = 11, cmdGate = 12, cmdPadPlugins = 13, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
                          sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900, layerBase = 2000, velMinBase = 1100, velMaxBase = 1200, sendBase = 3000, outputBase = 3200;
+    static constexpr int insertBase = 4000, insertStride = 16;
+    static constexpr std::array<std::uint8_t, 4> insertAmounts{25, 50, 75, 100};
+    static constexpr std::array insertLabels{"Off", "Saturation", "Bit Crusher", "Mono Blend"};
+    static constexpr int insertChoices = static_cast<int>((insertLabels.size() - 1) * insertAmounts.size());
+    static_assert(insertChoices < insertStride);
     static constexpr std::array<float, 5> sendLevels{0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
     static constexpr std::array<int, 8> velLows{1, 16, 32, 48, 64, 80, 96, 112}, velHighs{15, 31, 47, 63, 79, 95, 111, 127};
     static constexpr std::array<float, 8> volumes{0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
@@ -201,6 +240,7 @@ private:
         soundMenu(sounds[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)], p + 1, t + 1).showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&sound),
             [this, t, p](int id) {
                 if (id == 0) return;
+                if (id == cmdPadPlugins) { if (onPadPlugins) onPadPlugins(t, p); return; }
                 const auto next = choose(sounds[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)], p, id);
                 if (onPadSound) onPadSound(t, p, next);
             });

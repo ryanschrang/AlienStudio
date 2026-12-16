@@ -307,7 +307,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
 
     for (std::size_t t=0;t<project.plugins.size();++t) {
         if(project.trackSettings[t].frozen() || (freezing && static_cast<int>(t)!=options.freezeTrack))continue;
-        const auto& rack=project.plugins[t];hasPlugins=hasPlugins || !rack.instrument.descriptionXml.isEmpty() || !rack.effects.empty();
+        const auto& rack=project.plugins[t];hasPlugins=hasPlugins || !rack.instrument.descriptionXml.isEmpty() || !rack.effects.empty() || !rack.padInserts.empty();
     }
     // The Channel Rack's plugin instruments (T1-09) also need instances prepared on the message thread.
     for (int c=0;c<project.channelRack.channelCount;++c) hasPlugins=hasPlugins || project.channelRack.info[static_cast<std::size_t>(c)].hasPlugin();
@@ -319,11 +319,11 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     struct RestoreOfflineFlags {
         PluginRuntime& runtime;
         std::array<bool,PluginRuntime::rackCount> frozen{};
-        std::array<std::array<bool,8>,PluginRuntime::rackCount> bypass{};
+        std::array<std::array<bool,PluginRuntime::maxEffectSlots>,PluginRuntime::rackCount> bypass{};
         explicit RestoreOfflineFlags(PluginRuntime& owner) : runtime(owner) {
-            for(std::size_t r=0;r<frozen.size();++r){frozen[r]=runtime.racks[r].frozen;for(std::size_t i=0;i<8;++i)bypass[r][i]=runtime.racks[r].effects[i].bypass;}
+            for(std::size_t r=0;r<frozen.size();++r){frozen[r]=runtime.racks[r].frozen;for(std::size_t i=0;i<bypass[r].size();++i)bypass[r][i]=runtime.racks[r].effects[i].bypass;}
         }
-        ~RestoreOfflineFlags(){for(std::size_t r=0;r<frozen.size();++r){runtime.racks[r].frozen=frozen[r];for(std::size_t i=0;i<8;++i)runtime.racks[r].effects[i].bypass=bypass[r][i];}}
+        ~RestoreOfflineFlags(){for(std::size_t r=0;r<frozen.size();++r){runtime.racks[r].frozen=frozen[r];for(std::size_t i=0;i<bypass[r].size();++i)runtime.racks[r].effects[i].bypass=bypass[r][i];}}
     };
     std::optional<RestoreOfflineFlags> restoreFlags;
     if (!live) restoreFlags.emplace(*engine->plugins);   // the live engine's flags are the user's

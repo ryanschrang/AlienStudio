@@ -5,6 +5,7 @@
 #include "PluginPresets.h"
 #include "PluginState.h"
 #include "ParameterAutomation.h"
+#include "SandboxPlugin.h"
 #include "StockEffectEditors.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <functional>
@@ -30,11 +31,15 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateStock(
     }
     error.clear(); return effect;
 }
-// Creates the plugin object. A function, so tests can stand in for the real VST3 loader.
+// Creates the plugin object. A function, so tests can stand in for the real hosted-format loader.
 using PluginFactory = std::function<std::unique_ptr<juce::AudioProcessor>(const juce::PluginDescription&, double rate, int blockSize, juce::String& error)>;
-inline std::unique_ptr<juce::AudioProcessor> createVst3Instance(const juce::PluginDescription& description, double rate, int blockSize, juce::String& error) {
+inline std::unique_ptr<juce::AudioProcessor> createHostedInstance(const juce::PluginDescription& description, double rate, int blockSize, juce::String& error) {
     juce::AudioPluginFormatManager formats; addHostingFormats(formats);
     return formats.createPluginInstance(description,rate,blockSize,error);
+}
+// Historical name kept for call sites and tests; same as createHostedInstance.
+inline std::unique_ptr<juce::AudioProcessor> createVst3Instance(const juce::PluginDescription& description, double rate, int blockSize, juce::String& error) {
+    return createHostedInstance(description, rate, blockSize, error);
 }
 namespace detail {
 // Everything here runs code that belongs to the plugin, so the caller wraps it in a FaultGuard.
@@ -107,7 +112,10 @@ inline std::unique_ptr<juce::AudioProcessor> instantiatePlugin(
     juce::PluginDescription description;
     auto xml = juce::parseXML(state.descriptionXml);
     if (xml && description.loadFromXml(*xml) && stock::isStock(description)) return instantiateStock(description,state,instrument,error);
-    if (!xml || !description.loadFromXml(*xml) || description.pluginFormatName != "VST3") { error="Invalid VST3 description"; return {}; }
+    if (!xml || !description.loadFromXml(*xml) || !isHostedPluginFormat(description.pluginFormatName)) {
+        error = "Invalid hosted plugin description";
+        return {};
+    }
     if (description.isInstrument != instrument) { error="Choose an instrument for the instrument slot, or an effect for FX"; return {}; }
     // From here on the plugin's code is running. The instance is held as a plain pointer: if it
     // faults half way through, no destructor may run on it.
@@ -213,6 +221,10 @@ public:
         std::function<juce::String(std::uint64_t instance)> status;
     };
     LearnHooks learnHooks;
+    // B7 / roadmap 8.2 part 2: when true and sandboxWorker exists, third-party VST3 *effects* load in
+    // AlienPluginWorker (out-of-process). Instruments and stock devices stay in-process. Off by default.
+    bool sandboxEnabled{false};
+    juce::File sandboxWorker;   // AlienPluginWorker beside the app; empty = defaultSandboxWorkerExecutable()
     // A plug-in's editor under a slim bar: MIDI Learn, Clear, and what is mapped. The editor keeps its own size and
     // gesture handling; the bar only shows the owner's state.
     struct EditorFrame final : juce::Component, private juce::Timer, private juce::ComponentListener {
@@ -292,14 +304,20 @@ public:
     }
     juce::String restore(const std::vector<PluginRackState>& tracks, const PluginRackState& master, const ReturnRacks& returns,
                          const BusRacks& buses, double rate) {
+        // Attribute queued processing faults to the processors that are still
+        // installed, before any address can name a replacement.
+        juce::String previous;
+        drain(previous);
+        if (previous.isNotEmpty() && onProblem) onProblem(previous);
         closeEditors(); clearListeners();
+        runtime.clearPadChains();
 
         juce::String errors;
         loadProblems.clear();
         for (int t=0;t<PluginRuntime::rackCount;++t) {
             auto& rack=runtime.racks[static_cast<std::size_t>(t)];
             runtime.destroy(rack.instrument,t,-1);
-            for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,i);
+            for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,PluginRuntime::fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) runtime.destroy(rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l);
             destroyLayerEffects(rack,t);
             rack={};
@@ -307,6 +325,12 @@ public:
             const auto& state=PluginRuntime::isBus(t)?buses[static_cast<std::size_t>(t-PluginRuntime::busBase)]
                              :PluginRuntime::isReturn(t)?returns[static_cast<std::size_t>(t-PluginRuntime::returnBase)]
                              :t==maxSessionTracks?master:t<static_cast<int>(tracks.size())?tracks[static_cast<std::size_t>(t)]:empty;
+            if (t < maxSessionTracks) for (const auto& entry : state.padInserts) {
+                if (!entry.valid()) continue;
+                const int address = PluginRuntime::padAddress(t, entry.pad);
+                auto& chain = runtime.ensurePadChain(address);
+                loadSlot(chain.slots[static_cast<std::size_t>(entry.slot)], entry.plugin, false, rate, errors, address, entry.slot);
+            }
             // Only Session tracks have an instrument; the master, the returns and the buses are effects only.
 
             rack.instrumentAssigned = t < maxSessionTracks && !state.instrument.descriptionXml.isEmpty();
@@ -323,7 +347,7 @@ public:
                     loadSlot(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],layer.effects[static_cast<std::size_t>(e)],false,rate,errors,t,PluginRuntime::layerEffectSlot(l,e));
             }
             rack.effectCount=juce::jmin(static_cast<int>(state.effects.size()),static_cast<int>(rack.effects.size()));
-            for (int i=0;i<rack.effectCount;++i) loadSlot(rack.effects[static_cast<std::size_t>(i)],state.effects[static_cast<std::size_t>(i)],false,rate,errors,t,i);
+            for (int i=0;i<rack.effectCount;++i) loadSlot(rack.effects[static_cast<std::size_t>(i)],state.effects[static_cast<std::size_t>(i)],false,rate,errors,t,PluginRuntime::fxSlot(i));
             int latency = rack.instrument.processor ? rack.instrument.processor->getLatencySamples() : 0;
             for (int l=0;l<rack.layerCount;++l) {
                 int path=0;
@@ -348,7 +372,7 @@ public:
                 for (auto& slot:rack.layers) if(slot.processor) slot.processor->removeListener(this);
                 for (auto& chain:rack.layerEffects) for (auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
                 runtime.destroy(rack.instrument,t,-1);
-                for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,i);
+                for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,PluginRuntime::fxSlot(i));
                 for (int l=0;l<maxInstrumentLayers;++l) runtime.destroy(rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l);
                 destroyLayerEffects(rack,t);
             }
@@ -377,7 +401,7 @@ public:
                                  : PluginRuntime::isLayerSlot(index) ? "Layer " + juce::String(index - PluginRuntime::layerSlotBase + 1) + ": "
                                  : PluginRuntime::isLayerEffectSlot(index) ? "Layer " + juce::String((index - PluginRuntime::layerEffectSlotBase) / maxLayerEffects + 1)
                                      + " FX " + juce::String((index - PluginRuntime::layerEffectSlotBase) % maxLayerEffects + 1) + ": "
-                                 : "FX " + juce::String(index + 1) + ": ") + slot.name;
+                                 : "FX " + juce::String(PluginRuntime::fxIndex(index) + 1) + ": ") + slot.name;
             std::vector<ParameterChoice> found;
             fault::Fault fault;
             if (!fault::guarded([&] {
@@ -401,7 +425,7 @@ public:
             for (int e = 0; e < r.layerEffectCount[static_cast<std::size_t>(l)]; ++e)
                 collect(r.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)], PluginRuntime::layerEffectSlot(l, e));
         }
-        for (int i = 0; i < r.effectCount; ++i) collect(r.effects[static_cast<std::size_t>(i)], i);
+        for (int i = 0; i < r.effectCount; ++i) collect(r.effects[static_cast<std::size_t>(i)], PluginRuntime::fxSlot(i));
         return choices;
     }
     // Sets every macro target of `state` (RACK-01) on rack `rack`'s loaded plugins: each mapped parameter to its place
@@ -434,7 +458,7 @@ public:
             for (int e = 0; e < r.layerEffectCount[static_cast<std::size_t>(l)]; ++e)
                 apply(r.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)], PluginRuntime::layerEffectSlot(l, e));
         }
-        for (int i = 0; i < r.effectCount; ++i) apply(r.effects[static_cast<std::size_t>(i)], i);
+        for (int i = 0; i < r.effectCount; ++i) apply(r.effects[static_cast<std::size_t>(i)], PluginRuntime::fxSlot(i));
         return set;
     }
     // The current value (0 to 1) of a loaded device's parameter, for a new macro target's range. -1 when not loaded.
@@ -456,7 +480,7 @@ public:
             for (int e = 0; e < r.layerEffectCount[static_cast<std::size_t>(l)]; ++e)
                 read(r.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)], PluginRuntime::layerEffectSlot(l, e));
         }
-        for (int i = 0; i < r.effectCount; ++i) read(r.effects[static_cast<std::size_t>(i)], i);
+        for (int i = 0; i < r.effectCount; ++i) read(r.effects[static_cast<std::size_t>(i)], PluginRuntime::fxSlot(i));
         return value;
     }
     // P0 WS-5: what the person is doing to a loaded plugin's parameter, found by identity anywhere (a mixer rack's slot
@@ -564,7 +588,7 @@ public:
                 for (int e = 0; e < rack.layerEffectCount[static_cast<std::size_t>(l)]; ++e)
                     collect(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)], r, PluginRuntime::layerEffectSlot(l, e));
             }
-            for (int i = 0; i < rack.effectCount; ++i) collect(rack.effects[static_cast<std::size_t>(i)], r, i);
+            for (int i = 0; i < rack.effectCount; ++i) collect(rack.effects[static_cast<std::size_t>(i)], r, PluginRuntime::fxSlot(i));
         }
         for (int c = 0; c < PluginRuntime::maxRackChannels; ++c)
             collect(runtime.rackChannels[static_cast<std::size_t>(c)], PluginRuntime::channelBase + c, -1);
@@ -614,6 +638,10 @@ public:
 
                        :t==maxSessionTracks?master:tracks[static_cast<std::size_t>(t)];
             auto& rack=runtime.racks[static_cast<std::size_t>(t)];
+            if (t < maxSessionTracks) for (auto& entry : state.padInserts) {
+                const int address = PluginRuntime::padAddress(t, entry.pad);
+                if (auto* live = slotAt(address, entry.slot)) capture(*live, entry.plugin, address, entry.slot);
+            }
             capture(rack.instrument,state.instrument,t,-1);
             for (std::size_t l=0;l<state.layers.size() && l<static_cast<std::size_t>(rack.layerCount);++l) {
                 capture(rack.layers[l],state.layers[l].instrument,t,PluginRuntime::layerSlotBase+static_cast<int>(l));
@@ -621,7 +649,7 @@ public:
                 for (std::size_t e=0;e<fx.size() && e<static_cast<std::size_t>(rack.layerEffectCount[l]);++e)
                     capture(rack.layerEffects[l][e],fx[e],t,PluginRuntime::layerEffectSlot(static_cast<int>(l),static_cast<int>(e)));
             }
-            for (std::size_t i=0;i<state.effects.size() && i<rack.effects.size();++i) capture(rack.effects[i],state.effects[i],t,static_cast<int>(i));
+            for (std::size_t i=0;i<state.effects.size() && i<rack.effects.size();++i) capture(rack.effects[i],state.effects[i],t,PluginRuntime::fxSlot(static_cast<int>(i)));
         }
     }
     // A keyed effect gets its second input bus switched on in stereo (a stock compressor or gate, or a
@@ -663,8 +691,15 @@ public:
         if (!created) { brokenEditors.insert(processor); return report("error",label+" failed while opening its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable."); }
         if (editor==nullptr) return report("error",label+" did not provide an editor.");
         const bool shown=fault::guarded([&]{
-            auto* frame=new EditorFrame(editor,learnHooks,[this,processor]()->std::uint64_t{ const auto f=findSlot(processor); return f&&f->slot?f->slot->instanceId:0; });
-            window->setContentOwned(frame,true); window->setResizable(editor->isResizable(),false);
+            if (PluginRuntime::isPad(track)) window->setContentOwned(editor, true);
+            else {
+                auto* frame = new EditorFrame(editor, learnHooks, [this, processor]() -> std::uint64_t {
+                    const auto found = findSlot(processor);
+                    return found && found->slot ? found->slot->instanceId : 0;
+                });
+                window->setContentOwned(frame, true);
+            }
+            window->setResizable(editor->isResizable(), false);
             window->centreWithSize(window->getWidth(),window->getHeight()); window->setVisible(true);
         },fault);
         if (!shown) {
@@ -678,15 +713,34 @@ public:
     // Message thread, from the UI timer: reports any plugin the audio thread has switched off.
     void poll() {
         // Hardware devices: take up a finished latency ping or a changed offset before the lines are sized.
-        const auto collect = [](PluginRuntime::Slot& slot) {
+        // Sandboxed slots: run the worker watchdog (no auto-restart until crash-restore exists).
+        const auto collect = [this](PluginRuntime::Slot& slot, int rack, int index) {
             if (!slot.processor || slot.faulted.get()) return;
             if (auto* device = dynamic_cast<stock::ExternalLink*>(slot.processor.get())) device->collectPing();
+            if (auto* sandboxed = dynamic_cast<SandboxedPlugin*>(slot.processor.get())) {
+                if (sandboxed->service() && !slot.faulted.get()) {
+                    fault::Fault fault;
+                    fault.kind = fault::Kind::cppException;
+                    runtime.markFaulted(slot, rack, index, PluginPhase::process, fault);
+                    log.write("fault", slot.name + " (" + where(rack, index) + "): sandboxed plugin worker died or stalled");
+                }
+            }
         };
-        for (auto& rack : runtime.racks) {
-            collect(rack.instrument);
-            for (auto& slot : rack.effects) collect(slot);
-            for (auto& layer : rack.layerEffects) for (auto& slot : layer) collect(slot);
+        for (int r = 0; r < PluginRuntime::rackCount; ++r) {
+            auto& rack = runtime.racks[static_cast<std::size_t>(r)];
+            collect(rack.instrument, r, -1);
+            for (std::size_t i = 0; i < rack.effects.size(); ++i) collect(rack.effects[i], r, PluginRuntime::fxSlot(static_cast<int>(i)));
+            for (int l = 0; l < maxInstrumentLayers; ++l)
+                for (int e = 0; e < maxLayerEffects; ++e)
+                    collect(rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)],
+                            r, PluginRuntime::layerEffectSlot(l, e));
         }
+        for (int c = 0; c < PluginRuntime::maxRackChannels; ++c)
+            collect(runtime.rackChannels[static_cast<std::size_t>(c)], PluginRuntime::channelBase + c, -1);
+        for (auto& pad : runtime.padChains)
+            if (pad != nullptr)
+                for (std::size_t i = 0; i < pad->slots.size(); ++i)
+                    collect(pad->slots[i], pad->address, static_cast<int>(i));
         // A plugin may report more latency while playing than when it was loaded: grow the alignment
         // stages that are now too short (allocated here, adopted by the callback; T1-04 D).
         runtime.reserveAlignment();
@@ -862,14 +916,20 @@ private:
     struct Found { PluginRuntime::Slot* slot; int rack; int index; };
     // A mixer rack's instrument (-1) or effect, or a Channel Rack channel's instrument (channelBase + channel, -1).
     PluginRuntime::Slot* slotAt(int rack,int slot) {
+        if (auto* pad = runtime.padChain(rack))
+            return slot >= 0 && slot < static_cast<int>(pad->slots.size()) ? &pad->slots[static_cast<std::size_t>(slot)] : nullptr;
         if (PluginRuntime::isRackChannel(rack)) return slot==-1 ? &runtime.rackChannels[static_cast<std::size_t>(rack-PluginRuntime::channelBase)] : nullptr;
         if (rack<0 || rack>=PluginRuntime::rackCount) return nullptr;
         auto& r=runtime.racks[static_cast<std::size_t>(rack)];
-        if (PluginRuntime::isLayerSlot(slot) || PluginRuntime::isLayerEffectSlot(slot)) return &r.slotAt(slot);
-        if (slot<-1 || slot>=static_cast<int>(r.effects.size())) return nullptr;
+        if (PluginRuntime::isLayerSlot(slot) || PluginRuntime::isLayerEffectSlot(slot) || PluginRuntime::isExtraEffectSlot(slot)) return &r.slotAt(slot);
+        if (slot<-1 || slot>=PluginRuntime::baseEffectSlots) return nullptr;
         return slot<0 ? &r.instrument : &r.effects[static_cast<std::size_t>(slot)];
     }
     std::optional<Found> findSlot(const juce::AudioProcessor* processor) {
+        if (processor == nullptr) return std::nullopt;
+        for (auto& pad : runtime.padChains)
+            for (std::size_t i = 0; i < pad->slots.size(); ++i)
+                if (pad->slots[i].processor.get() == processor) return Found{&pad->slots[i], pad->address, static_cast<int>(i)};
         for (int c=0;c<PluginRuntime::maxRackChannels;++c)
             if (runtime.rackChannels[static_cast<std::size_t>(c)].processor.get()==processor) return Found{&runtime.rackChannels[static_cast<std::size_t>(c)],PluginRuntime::channelBase+c,-1};
         for (int t=0;t<PluginRuntime::rackCount;++t) {
@@ -880,16 +940,21 @@ private:
             for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
                 if (auto& fx=rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)]; fx.processor.get()==processor) return Found{&fx,t,PluginRuntime::layerEffectSlot(l,e)};
             for (int i=0;i<static_cast<int>(rack.effects.size());++i)
-                if (rack.effects[static_cast<std::size_t>(i)].processor.get()==processor) return Found{&rack.effects[static_cast<std::size_t>(i)],t,i};
+                if (rack.effects[static_cast<std::size_t>(i)].processor.get()==processor) return Found{&rack.effects[static_cast<std::size_t>(i)],t,PluginRuntime::fxSlot(i)};
         }
         return std::nullopt;
     }
     static juce::String where(int rack,int index) {
+        if (PluginRuntime::isPad(rack)) {
+            const int address = rack - PluginRuntime::padBase;
+            return "track " + juce::String(address / drumPadCount + 1) + " pad " + juce::String(address % drumPadCount + 1)
+                + " FX " + juce::String(index + 1);
+        }
         if (PluginRuntime::isRackChannel(rack)) return place(rack);
         if (PluginRuntime::isLayerSlot(index)) return place(rack)+" layer "+juce::String(index-PluginRuntime::layerSlotBase+1);
         if (PluginRuntime::isLayerEffectSlot(index)) return place(rack)+" layer "+juce::String((index-PluginRuntime::layerEffectSlotBase)/maxLayerEffects+1)
             +" FX "+juce::String((index-PluginRuntime::layerEffectSlotBase)%maxLayerEffects+1);
-        return place(rack)+(index<0?(rack<0?"":" instrument"):" FX "+juce::String(index+1));
+        return place(rack)+(index<0?(rack<0?"":" instrument"):" FX "+juce::String(PluginRuntime::fxIndex(index)+1));
     }
     // The chain itself: "track 2", "master", "return A", "bus 1" or "Channel Rack channel 3".
     static juce::String place(int rack) {
@@ -906,7 +971,7 @@ private:
     }
     juce::String report(const juce::String& level,const juce::String& message) { log.write(level,message); return message; }
     static juce::String blockedNote(const juce::String& name) {
-        return name+" is blocked from loading again until it is updated; Scan VST3 > Blocked plugins allows it again.";
+        return name+" is blocked from loading again until it is updated; Scan plugins > Blocked plugins allows it again.";
     }
     // Turns queued runtime faults into text, appends it to `text`, and logs each one.
     void drain(juce::String& text) {
@@ -938,6 +1003,8 @@ private:
             for(auto& chain:rack.layerEffects) for(auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
         }
         for(auto& slot:runtime.rackChannels) if(slot.processor) slot.processor->removeListener(this);
+        for (auto& pad : runtime.padChains)
+            for (auto& slot : pad->slots) if (slot.processor) slot.processor->removeListener(this);
         // No gesture can end now: a control held while its plugin was unloaded is let go.
         for (auto& edit:edits) edit.second.held=false;
     }
@@ -975,7 +1042,22 @@ private:
             }
         }
         const bool keepAux = instrument && index == -1 && rack >= 0 && rack < maxSessionTracks;
-        slot.processor=instantiatePlugin(state,instrument,rate,error,factory,&fault,keepAux); slot.bypass=state.bypass;
+        const auto worker = sandboxWorker.existsAsFile() ? sandboxWorker : defaultSandboxWorkerExecutable();
+        bool usedSandbox = false;
+        if (sandboxEnabled && !instrument) {
+            juce::PluginDescription description;
+            if (auto xml = juce::parseXML(state.descriptionXml); xml && description.loadFromXml(*xml)
+                && description.pluginFormatName == "VST3" && !stock::isStock(description)) {
+                usedSandbox = true;
+                if (!worker.existsAsFile())
+                    error = "Out-of-process plugins are enabled, but AlienPluginWorker was not found beside the app";
+                else
+                    slot.processor = instantiateSandboxedPlugin(state, instrument, rate, worker, error);
+            }
+        }
+        if (!usedSandbox)
+            slot.processor=instantiatePlugin(state,instrument,rate,error,factory,&fault,keepAux);
+        slot.bypass=state.bypass;
         if (!slot.processor) {
             errors+=error+"\n";
             loadProblems[{rack,index}]=fault.occurred()?"crashed while loading":"could not be loaded";
@@ -984,7 +1066,7 @@ private:
                 errors+=blockedNote(slot.name)+"\n";
             return;
         }
-        applySidechain(slot,state,index);
+        if (!PluginRuntime::isPad(rack)) applySidechain(slot,state,index);
         runtime.prepareSlot(slot,rack,index); slot.processor->addListener(this);
     }
     void capture(PluginRuntime::Slot& slot,PluginState& state,int rack,int index) {
@@ -1009,7 +1091,7 @@ private:
     void noteEdit(juce::AudioProcessor* processor,int index,const float* value,int gesture) {
         if (!juce::MessageManager::existsAndIsCurrentThread()) return;
         const auto found=findSlot(processor);
-        if (!found || found->slot->instanceId==0) return;
+        if (!found || PluginRuntime::isPad(found->rack) || found->slot->instanceId==0) return;
         const auto& parameters=processor->getParameters();
         if (index<0 || index>=parameters.size()) return;
         auto* hosted=dynamic_cast<juce::HostedAudioProcessorParameter*>(parameters.getUnchecked(index));
@@ -1044,7 +1126,7 @@ private:
                     if (auto& fx=rack.layerEffects[static_cast<std::size_t>(l)][static_cast<std::size_t>(e)]; match(fx)) return Found{&fx,t,PluginRuntime::layerEffectSlot(l,e)};
             }
             for (int i=0;i<rack.effectCount;++i)
-                if (auto& fx=rack.effects[static_cast<std::size_t>(i)]; match(fx)) return Found{&fx,t,i};
+                if (auto& fx=rack.effects[static_cast<std::size_t>(i)]; match(fx)) return Found{&fx,t,PluginRuntime::fxSlot(i)};
         }
         return std::nullopt;
     }

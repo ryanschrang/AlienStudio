@@ -9,6 +9,7 @@
 #include "SampleDrag.h"
 #include "MidiClipDrag.h"
 #include "SampleLibrary.h"
+#include "SpliceDiscovery.h"
 #include "PianoRollScale.h"
 #include <algorithm>
 #include <functional>
@@ -19,7 +20,18 @@ class SampleBrowser final : public juce::Component, private juce::ListBoxModel, 
 public:
     SampleBrowser() {
         setName("Local sample browser");
-        for (auto* component : std::initializer_list<juce::Component*>{&folder, &starter, &search, &placeFilter, &collectionFilter, &keyFilter, &bpmFilter, &similarButton, &list, &preview, &stopButton, &session, &song, &status, &empty, &dragDestination, &matchTempo, &sourceTempo, &detectTempo, &tempoLabel, &matchKey, &sourceKey, &targetKey, &detectKey}) addAndMakeVisible(component);
+        for (auto* component : std::initializer_list<juce::Component*>{&localMode, &discoverMode, &connectSplice, &folder, &starter, &search, &placeFilter, &collectionFilter, &keyFilter, &bpmFilter, &similarButton, &list, &preview, &stopButton, &session, &song, &status, &empty, &dragDestination, &matchTempo, &sourceTempo, &detectTempo, &tempoLabel, &matchKey, &sourceKey, &targetKey, &detectKey}) addAndMakeVisible(component);
+        localMode.setButtonText("Local"); localMode.setName("Sample browser local mode"); localMode.setClickingTogglesState(true); localMode.setRadioGroupId(9101); localMode.setToggleState(true, juce::dontSendNotification);
+        localMode.setTooltip("Browse pinned folders and the Starter Pack.");
+        // Only react when this radio becomes selected. Deselecting the other radio also
+        // fires onClick; without the toggle guard Discover would flip back to Local.
+        localMode.onClick = [this] { if (localMode.getToggleState()) setDiscoverMode(false); };
+        discoverMode.setButtonText("Discover"); discoverMode.setName("Sample browser discover mode"); discoverMode.setClickingTogglesState(true); discoverMode.setRadioGroupId(9101);
+        discoverMode.setTooltip("Splice-style discovery. Offline catalog works without sign-in; live Splice MCP needs a later OAuth slice.");
+        discoverMode.onClick = [this] { if (discoverMode.getToggleState()) setDiscoverMode(true); };
+        connectSplice.setButtonText("Connect Splice"); connectSplice.setName("Connect Splice");
+        connectSplice.setTooltip("OAuth sign-in and credit downloads ship in later Splice slices (S2–S4). Offline Discover works now.");
+        connectSplice.setEnabled(false);
         dragDestination.setName("Sample drag destination"); dragDestination.addItem("Drag into Session", 1); dragDestination.addItem("Drag into Song", 2); dragDestination.setSelectedId(1);
         dragDestination.setTooltip("Dragging a sample reveals this editor. Drop it onto an empty Session cell or a free Song lane position.");
         list.setTooltip("Drag a sample to import it. Choose Session or Song above; the editor opens when dragging starts. Drag a MIDI clip into the piano roll, or a drum groove onto the Channel Rack.");
@@ -78,6 +90,7 @@ public:
         song.setButtonText("Import to Song cursor"); song.onClick = [this] { if (canImportSong && selectedIsSample() && onImport) { stop(); onImport(selectedFile(), true); } };
         status.setText("Choose a folder to browse local samples.", juce::dontSendNotification);
         updateButtons();
+        applyModeVisibility();
         // Open on the Starter Pack, so there is something to browse before any folder is chosen.
         if (starterFolder.isDirectory()) scan(starterFolder);
     }
@@ -138,6 +151,63 @@ public:
         updateButtons();
     }
     void focusSearch() { search.grabKeyboardFocus(); }
+    bool isDiscoverMode() const noexcept { return discoverActive; }
+    void setDiscoverMode(bool enabled) {
+        if (discoverActive == enabled) {
+            localMode.setToggleState(!enabled, juce::dontSendNotification);
+            discoverMode.setToggleState(enabled, juce::dontSendNotification);
+            return;
+        }
+        stop();
+        discoverActive = enabled;
+        localMode.setToggleState(!enabled, juce::dontSendNotification);
+        discoverMode.setToggleState(enabled, juce::dontSendNotification);
+        applyModeVisibility();
+        if (enabled) {
+            // Drop in-flight Local scan / similar / library-index jobs so their completions
+            // cannot overwrite Discover status or re-enable similar results. Remember what to
+            // resume when returning to Local (scan clears files immediately; a show-all index
+            // may never merge). Prefer an in-flight scan's root over a stale folderRoot.
+            // pendingShowAllIndex stays as set by an in-flight indexPlaceAsync(..., true).
+            if (!libraryView && files.empty() && !resumeFolderScan.isDirectory()) {
+                if (folderRoot.isDirectory()) resumeFolderScan = folderRoot;
+                else if (starterFolder.isDirectory()) resumeFolderScan = starterFolder;
+            }
+            cancelled->store(true);
+            cancelled = std::make_shared<std::atomic<bool>>(false);
+            clearSimilarList();
+            discoveryClient.mode = splice::Mode::offlineDemo;
+            rebuildDiscover();
+        } else {
+            discoveryHits.clear();
+            const auto folderToRescan = resumeFolderScan;
+            const bool indexAgain = pendingShowAllIndex;
+            resumeFolderScan = {};
+            if (libraryView) {
+                // Keep a single pinned place selected across Discover; showLibraryResults()
+                // always resets placeScope to All places. Resume the interrupted index without
+                // showAllWhenDone when a place is selected, so add-place can still force All.
+                const bool keepPlace = placeScope >= 0 && placeScope < catalog.placeCount();
+                if (keepPlace) showPlaceResults(placeScope);
+                else showLibraryResults();
+                if (indexAgain) indexPlaceAsync(-1, !keepPlace);
+            } else if (folderToRescan.isDirectory() && files.empty()) {
+                // scan() clears pendingShowAllIndex; restore so the watch timer can finish
+                // the interrupted show-all index after the folder scan (starting index now
+                // would cancel the scan).
+                scan(folderToRescan);
+                pendingShowAllIndex = indexAgain;
+            } else {
+                refreshLibraryCombos();
+                rebuild();
+                if (!folderRoot.isDirectory()) setStatus("Choose a folder to browse local samples.");
+                else setStatus(juce::String(static_cast<int>(files.size())) + " local files. Preview is isolated.");
+                if (indexAgain) indexPlaceAsync(-1, true);
+            }
+            if (watchLibrary && catalog.placeCount() > 0) startTimer(3000);
+        }
+        resized();
+    }
     void transportSeek() {
         if (!matchTempo.getToggleState()) return;
         matchAgainOrStop("Song position changed. Aligning the preview again...", "Song position changed. ", "Press Preview to align to the new position.", true);
@@ -167,16 +237,39 @@ public:
         refreshLibraryCombos(); rebuild(); setStatus(libraryStatus());
         if (watchLibrary && isShowing()) startTimer(3000);
     }
+    void showPlaceResults(int scope) {
+        if (scope < 0 || scope >= catalog.placeCount()) { showLibraryResults(); return; }
+        stop(); cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
+        libraryView = true; placeScope = scope; clearSimilarList();
+        files.clear();
+        for (const auto& path : catalog.pathsInPlace(placeScope)) files.emplace_back(path);
+        refreshLibraryCombos(); rebuild();
+        setStatus(catalog.placeAt(placeScope).name + " — " + juce::String(static_cast<int>(files.size())) + " files in this place.");
+        if (watchLibrary && isShowing()) startTimer(3000);
+    }
     void setImportEnabled(bool enabled, bool songEnabled) { canImport = enabled; canImportSong = songEnabled; updateButtons(); }
-    juce::File selectedFile() const { const int row = list.getSelectedRow(); return row >= 0 && row < static_cast<int>(matches.size()) ? matches[static_cast<std::size_t>(row)] : juce::File{}; }
+    juce::File selectedFile() const {
+        const int row = list.getSelectedRow();
+        if (discoverActive) {
+            if (row < 0 || row >= static_cast<int>(discoveryHits.size())) return {};
+            return splice::resolvePackFile(discoveryHits[static_cast<std::size_t>(row)], starterFolder);
+        }
+        return row >= 0 && row < static_cast<int>(matches.size()) ? matches[static_cast<std::size_t>(row)] : juce::File{};
+    }
     juce::var dragDescriptionFor(int row) const {
+        if (discoverActive) {
+            if (row < 0 || row >= static_cast<int>(discoveryHits.size())) return {};
+            const auto file = splice::resolvePackFile(discoveryHits[static_cast<std::size_t>(row)], starterFolder);
+            if (file == juce::File{}) return {};
+            return mididrag::supported(file) ? mididrag::encode(file) : sampledrag::encode(file);
+        }
         if (row < 0 || row >= static_cast<int>(matches.size())) return {};
         const auto& file = matches[static_cast<std::size_t>(row)];
         return mididrag::supported(file) ? mididrag::encode(file) : sampledrag::encode(file);
     }
     // The selected row is an audio sample that can be previewed and imported; a MIDI clip is only dragged.
     bool selectedIsSample() const { const auto file = selectedFile(); return file.existsAsFile() && !mididrag::supported(file); }
-    int resultCount() const { return static_cast<int>(matches.size()); }
+    int resultCount() const { return discoverActive ? static_cast<int>(discoveryHits.size()) : static_cast<int>(matches.size()); }
     void setStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
     void stop() {
         previewCancelled->store(true); ++previewGeneration; previewPending = false; followingCourse = false; if (onStop) onStop();
@@ -184,7 +277,13 @@ public:
     }
     void visibilityChanged() override { if (!isShowing()) stop(); }
     void resized() override {
-        auto r = getLocalBounds(); auto top = r.removeFromTop(28); starter.setBounds(top.removeFromRight(110)); top.removeFromRight(6); folder.setBounds(top); r.removeFromTop(4); search.setBounds(r.removeFromTop(24)); r.removeFromTop(4);
+        auto r = getLocalBounds();
+        auto mode = r.removeFromTop(26);
+        localMode.setBounds(mode.removeFromLeft(64)); mode.removeFromLeft(4);
+        discoverMode.setBounds(mode.removeFromLeft(84)); mode.removeFromLeft(6);
+        connectSplice.setBounds(mode.removeFromRight(118));
+        r.removeFromTop(4);
+        auto top = r.removeFromTop(28); starter.setBounds(top.removeFromRight(110)); top.removeFromRight(6); folder.setBounds(top); r.removeFromTop(4); search.setBounds(r.removeFromTop(24)); r.removeFromTop(4);
         auto libraryRow = r.removeFromTop(24); similarButton.setBounds(libraryRow.removeFromRight(86)); libraryRow.removeFromRight(4); bpmFilter.setBounds(libraryRow.removeFromRight(54)); libraryRow.removeFromRight(4); keyFilter.setBounds(libraryRow.removeFromRight(46)); libraryRow.removeFromRight(4); collectionFilter.setBounds(libraryRow.removeFromRight(88)); libraryRow.removeFromRight(4); placeFilter.setBounds(libraryRow); r.removeFromTop(4); dragDestination.setBounds(r.removeFromTop(24)); r.removeFromTop(4);
         tempoLabel.setBounds(r.removeFromTop(18)); auto tempo = r.removeFromTop(26); sourceTempo.setBounds(tempo.removeFromLeft(108)); tempo.removeFromLeft(6); detectTempo.setBounds(tempo.removeFromLeft(84)); tempo.removeFromLeft(6); matchTempo.setBounds(tempo); r.removeFromTop(4);
         auto key = r.removeFromTop(26); sourceKey.setBounds(key.removeFromLeft(64)); key.removeFromLeft(6); targetKey.setBounds(key.removeFromLeft(64)); key.removeFromLeft(6); detectKey.setBounds(key.removeFromLeft(78)); key.removeFromLeft(6); matchKey.setBounds(key); r.removeFromTop(6);
@@ -193,7 +292,9 @@ public:
     }
     void scan(const juce::File& root) {
         stop(); cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
-        libraryView = false; placeScope = -1; clearSimilarList();
+        // A folder browse replaces a waiting show-all library switch; do not revive it later.
+        pendingShowAllIndex = false;
+        libraryView = false; placeScope = -1; clearSimilarList(); resumeFolderScan = root;
         const auto cancel = cancelled; files.clear(); refreshLibraryCombos(); rebuild(); setStatus("Searching sample folder...");
         juce::Component::SafePointer<SampleBrowser> safe(this);
         pool.addJob([safe, root, cancel] {
@@ -206,7 +307,8 @@ public:
             }
             std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.getFullPathName().compareNatural(b.getFullPathName()) < 0; });
             juce::MessageManager::callAsync([safe, root, cancel, found = std::move(found)]() mutable {
-                if (!safe || cancel->load()) return;
+                if (!safe || cancel->load() || safe->discoverActive) return;
+                safe->resumeFolderScan = {};
                 safe->folderRoot = root; safe->files = std::move(found); safe->refreshLibraryCombos(); safe->rebuild();
                 const auto clips = static_cast<int>(std::count_if(safe->files.begin(), safe->files.end(), [](const auto& f) { return mididrag::supported(f); }));
                 safe->setStatus(juce::String(static_cast<int>(safe->files.size()) - clips) + " samples" + (clips > 0 ? " and " + juce::String(clips) + " MIDI clips" : juce::String())
@@ -230,6 +332,7 @@ private:
         });
     }
     void rebuild() {
+        if (discoverActive) { rebuildDiscover(); return; }
         const auto selected = selectedFile(); stop(); matches.clear();
         const auto terms = juce::StringArray::fromTokens(search.getText().toLowerCase(), false);
         const auto bpm = samplelib::parseBpmFilter(bpmFilter.getText());
@@ -256,6 +359,50 @@ private:
         if (!matches.empty()) { const auto found = std::find(matches.begin(), matches.end(), selected); list.selectRow(found == matches.end() ? 0 : static_cast<int>(found - matches.begin())); }
         updateButtons(); repaint();
     }
+    void rebuildDiscover() {
+        const auto previousId = juce::isPositiveAndBelow(list.getSelectedRow(), static_cast<int>(discoveryHits.size()))
+            ? discoveryHits[static_cast<std::size_t>(list.getSelectedRow())].id : juce::String{};
+        stop();
+        const auto bpm = samplelib::parseBpmFilter(bpmFilter.getText());
+        if (!bpm.valid) {
+            discoveryHits.clear();
+            list.updateContent(); list.deselectAllRows();
+            setStatus("BPM filter not understood. Try 128, 120-140, >100 or <90.");
+            updateButtons(); repaint();
+            return;
+        }
+        splice::Query query;
+        query.text = search.getText();
+        query.bpmMin = bpm.min; query.bpmMax = bpm.max;
+        if (keyFilter.getSelectedId() > 1) query.keyRoot = keyFilter.getSelectedId() - 2;
+        const auto result = discoveryClient.search(query);
+        discoveryHits = result.assets;
+        list.updateContent(); list.deselectAllRows();
+        int select = discoveryHits.empty() ? -1 : 0;
+        if (previousId.isNotEmpty()) {
+            for (int i = 0; i < static_cast<int>(discoveryHits.size()); ++i)
+                if (discoveryHits[static_cast<std::size_t>(i)].id == previousId) { select = i; break; }
+        }
+        if (select >= 0) list.selectRow(select);
+        setStatus(result.status);
+        updateButtons();
+        repaint();
+    }
+    void applyModeVisibility() {
+        const bool local = !discoverActive;
+        for (auto* c : std::initializer_list<juce::Component*>{&folder, &starter, &placeFilter, &collectionFilter, &similarButton})
+            c->setVisible(local);
+        // Discover keeps search, key/BPM filters, and the Session/Song drag destination.
+        // Connect stays visible but disabled until S2.
+        dragDestination.setVisible(true);
+        keyFilter.setVisible(true);
+        bpmFilter.setVisible(true);
+        connectSplice.setVisible(true);
+        search.setTextToShowWhenEmpty(discoverActive
+            ? juce::String("Search offline Discover (tags, BPM, key) — Splice live search later")
+            : juce::String("Search ") + audio_import::shortFormatList + " / MIDI, tags, BPM and key",
+            ui::colours::textFaint);
+    }
     juce::String previewProblem() const {
         if (followsProjectKey() && !projectRoot) return missingProjectKey;
         const bool sync = matchTempo.getToggleState();
@@ -267,12 +414,18 @@ private:
     void updateButtons() {
         const bool selected = selectedIsSample();
         const auto problem = previewProblem();
-        starter.setEnabled(starterFolder.isDirectory()); empty.setVisible(matches.empty());
+        starter.setEnabled(starterFolder.isDirectory()); empty.setVisible(resultCount() == 0);
         preview.setEnabled(selected && problem.isEmpty());
-        detectTempo.setEnabled(selected && detecting.isEmpty()); detectKey.setEnabled(selected && detecting.isEmpty());
-        similarButton.setEnabled(similarActive || selected);
+        detectTempo.setEnabled(!discoverActive && selected && detecting.isEmpty());
+        detectKey.setEnabled(!discoverActive && selected && detecting.isEmpty());
+        similarButton.setEnabled(!discoverActive && (similarActive || selected));
         preview.setTooltip(problem.isEmpty() ? "Preview up to five seconds without changing the project" : problem);
         session.setEnabled(selected && canImport); song.setEnabled(selected && canImportSong);
+        if (discoverActive && !selected && juce::isPositiveAndBelow(list.getSelectedRow(), static_cast<int>(discoveryHits.size()))) {
+            const auto& hit = discoveryHits[static_cast<std::size_t>(list.getSelectedRow())];
+            if (hit.remoteOnly)
+                preview.setTooltip("Remote Discover hit — Splice download (S4) is not in this slice. Offline Starter Pack rows still preview.");
+        }
     }
     // One job at a time with preview: it shares the cancel flag and generation, so a new
     // selection, a typed value, Stop or leaving the browser all discard the result.
@@ -376,15 +529,43 @@ public:
     }
 private:
     int getNumRows() override { return resultCount(); }
-    void selectedRowsChanged(int) override { stop(); updateButtons(); if (mididrag::supported(selectedFile())) setStatus(midiHint); }
+    void selectedRowsChanged(int) override {
+        stop(); updateButtons();
+        if (discoverActive) {
+            if (juce::isPositiveAndBelow(list.getSelectedRow(), static_cast<int>(discoveryHits.size()))) {
+                const auto& hit = discoveryHits[static_cast<std::size_t>(list.getSelectedRow())];
+                if (hit.remoteOnly)
+                    setStatus(hit.title + " — remote placeholder. Connect Splice (later) to download with credit confirmation.");
+                else if (selectedFile() == juce::File{})
+                    setStatus(hit.title + " — Starter Pack file missing on disk.");
+                else
+                    setStatus(hit.displayLine() + " — offline Discover (local preview/import).");
+            }
+            return;
+        }
+        if (mididrag::supported(selectedFile())) setStatus(midiHint);
+    }
     void listBoxItemClicked(int row, const juce::MouseEvent& event) override {
-        if (event.mods.isPopupMenu()) { list.selectRow(row); showItemMenu(); }
+        if (event.mods.isPopupMenu()) {
+            if (discoverActive) return;
+            list.selectRow(row); showItemMenu();
+        }
     }
     void listBoxItemDoubleClicked(int, const juce::MouseEvent&) override { audition(); }
     void returnKeyPressed(int) override { audition(); }
     void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override {
         if (row < 0 || row >= resultCount()) return;
         if (selected) g.fillAll(ui::colours::accent.withAlpha(.2f));
+        if (discoverActive) {
+            const auto& hit = discoveryHits[static_cast<std::size_t>(row)];
+            int x = 6;
+            g.setColour(hit.remoteOnly ? ui::colours::warning : ui::colours::accent);
+            g.fillRoundedRectangle(6.f, height * .5f - 5.f, 10.f, 10.f, 2.f);
+            x = 22;
+            g.setColour(ui::colours::text); g.setFont(ui::font(12));
+            g.drawText(hit.displayLine(), x, 0, width - x - 6, height, juce::Justification::centredLeft);
+            return;
+        }
         const auto& file = matches[static_cast<std::size_t>(row)];
         auto text = libraryView ? catalog.displayPath(file) : file.getRelativePathFrom(folderRoot);
         int x = 6;
@@ -398,7 +579,11 @@ private:
         g.setColour(ui::colours::text); g.setFont(ui::font(12)); g.drawText(text, x, 0, width - x - 6, height, juce::Justification::centredLeft);
     }
     void timerCallback() override {
-        if (!watchLibrary || !isShowing() || catalog.placeCount() == 0 || pool.getNumJobs() > 0) return;
+        if (discoverActive || !watchLibrary || !isShowing() || catalog.placeCount() == 0 || pool.getNumJobs() > 0) return;
+        if (pendingShowAllIndex) {
+            indexPlaceAsync(-1, true);
+            return;
+        }
         indexPlaceAsync(-1, false);
     }
     void clearSimilarList() { similarActive = false; similarPaths.clear(); similarButton.setButtonText("Find similar"); }
@@ -427,6 +612,8 @@ private:
         if (index < 0) { for (int i = 0; i < catalog.placeCount(); ++i) roots.push_back(catalog.placeAt(i).path); }
         else if (juce::isPositiveAndBelow(index, catalog.placeCount())) roots.push_back(catalog.placeAt(index).path);
         if (roots.empty()) return;
+        // Only a show-all index may later force All places; timer refreshes must not.
+        pendingShowAllIndex = showAllWhenDone;
         cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
         const auto cancel = cancelled;
         juce::Component::SafePointer<SampleBrowser> safe(this);
@@ -447,6 +634,10 @@ private:
                 bool changed = false;
                 for (const auto& batch : batches) changed = safe->catalog.mergePlace(batch.root, batch.files, batch.exhaustive) || changed;
                 if (changed) safe->saveCatalog();
+                if (showAllWhenDone) safe->pendingShowAllIndex = false;
+                if (safe->discoverActive) return;
+                // showAllWhenDone means switch to All places (add-place / first index). A Discover
+                // return that kept a pinned place resumes with showAllWhenDone=false instead.
                 if (showAllWhenDone) { safe->showLibraryResults(); if (safe->watchLibrary) safe->startTimer(3000); return; }
                 if (changed && safe->libraryView) { safe->replaceVisibleLibraryFiles(); safe->setStatus(safe->libraryStatus()); }
             });
@@ -481,13 +672,8 @@ private:
         }
         if (id == thisFolderItem) { if (folderRoot.isDirectory()) scan(folderRoot); return; }
         if (id == allPlacesItem) { showLibraryResults(); return; }
-        if (id >= placeItemBase && id < placeItemBase + catalog.placeCount()) {
-            libraryView = true; placeScope = id - placeItemBase; clearSimilarList();
-            files.clear();
-            for (const auto& path : catalog.pathsInPlace(placeScope)) files.emplace_back(path);
-            refreshLibraryCombos(); rebuild();
-            setStatus(catalog.placeAt(placeScope).name + " — " + juce::String(static_cast<int>(files.size())) + " files in this place.");
-        }
+        if (id >= placeItemBase && id < placeItemBase + catalog.placeCount())
+            showPlaceResults(id - placeItemBase);
     }
     void collectionChanged() {
         if (libraryEvents) return;
@@ -562,6 +748,7 @@ private:
         std::vector<juce::File> candidates = files;
         if (std::find(candidates.begin(), candidates.end(), file) == candidates.end()) candidates.push_back(file);
         if (static_cast<int>(candidates.size()) > 400) candidates.resize(400);
+        pendingShowAllIndex = false;
         cancelled->store(true); cancelled = std::make_shared<std::atomic<bool>>(false);
         const auto cancel = cancelled;
         const auto source = file.getFullPathName();
@@ -577,7 +764,7 @@ private:
                 ready.emplace_back(candidate.getFullPathName(), *computed);
             }
             juce::MessageManager::callAsync([safe, cancel, source, ready = std::move(ready)] {
-                if (!safe || cancel->load()) return;
+                if (!safe || cancel->load() || safe->discoverActive) return;
                 bool stored = false;
                 for (const auto& item : ready) stored = safe->catalog.storePrint(juce::File(item.first), item.second) || stored;
                 if (stored) safe->saveCatalog();
@@ -600,7 +787,7 @@ private:
             });
         });
     }
-    juce::TextButton folder, starter, preview, stopButton, session, song, detectTempo, similarButton;
+    juce::TextButton localMode, discoverMode, connectSplice, folder, starter, preview, stopButton, session, song, detectTempo, similarButton;
     juce::ToggleButton matchTempo; juce::Slider sourceTempo; juce::Label tempoLabel;
     juce::ToggleButton matchKey; juce::ComboBox sourceKey, targetKey; juce::TextButton detectKey;
     static constexpr int projectKeyId = 13;
@@ -623,6 +810,12 @@ private:
     juce::ComboBox placeFilter, collectionFilter, keyFilter;
     juce::TextEditor search, bpmFilter; juce::ListBox list; juce::Label status, empty;
     samplelib::Library catalog;
+    splice::Client discoveryClient;
+    std::vector<splice::Asset> discoveryHits;
+    bool discoverActive = false;
+    juce::File resumeFolderScan;
+    // Set while a show-all library index is in flight or was interrupted by Discover only.
+    bool pendingShowAllIndex = false;
     juce::File catalogFile, folderRoot, starterFolder{starterPack::folder()};
     std::vector<juce::File> files, matches;
     std::vector<juce::String> similarPaths;

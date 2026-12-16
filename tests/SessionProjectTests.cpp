@@ -471,6 +471,17 @@ static void meterFormatTests() {
         "version 19 projects open in 4/4 throughout");
 }
 
+// PARITY-24 (format 109): the project tempo may have two decimals; an older file holds a whole number.
+static void fractionalTempoFormatTests() {
+    alien::SessionProjectData source, loaded;
+    source.bpm = 174.5;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error) && loaded.bpm == 174.5, "a fractional project tempo round-trips");
+    require(!alien::parseSessionProject(json.replace("\"version\": " + juce::String(alien::sessionProjectFormatVersion), "\"version\": 108"), loaded, error),
+            "a fraction in a pre-109 file is refused");
+}
+
 static void tempoMapFormatTests() {
     alien::SessionProjectData source;
     source.bpm = 100;
@@ -487,7 +498,7 @@ static void tempoMapFormatTests() {
         change(*changes);
         return juce::JSON::toString(broken);
     };
-    require(!alien::parseSessionProject(damage([](auto& c) { c.getReference(0).getDynamicObject()->setProperty("bpm", 20); }), loaded, error)
+    require(!alien::parseSessionProject(damage([](auto& c) { c.getReference(0).getDynamicObject()->setProperty("bpm", 19); }), loaded, error)
         && loaded.timeline == prior, "an out-of-range tempo is rejected without changing the loaded project");
     require(!alien::parseSessionProject(damage([](auto& c) { c.swap(0, 1); }), loaded, error), "changes out of order are rejected");
     require(!alien::parseSessionProject(damage([](auto& c) { c.getReference(0).getDynamicObject()->setProperty("tick", 0); }), loaded, error),
@@ -531,6 +542,54 @@ static void takeFormatTests() {
     old.getDynamicObject()->setProperty("version", 14);
     require(alien::parseSessionProject(juce::JSON::toString(old), loaded, error) && loaded.timeline.takes.empty(),
         "version 14 projects open with no recording archive");
+}
+
+static void trackVersionFormatTests() {
+    alien::SessionProjectData source;
+    require(source.timeline.placeBars(0, 1, 0, 1), "versions format clip");
+    source.clips[1][0].audioFilePath = "C:/versions/loop.wav";
+    require(source.timeline.newVersion(0) && source.timeline.renameVersion(0, 2, "Sparse"), "versions format fixture");
+    require(source.timeline.move({source.timeline.regions[0].id}, 3840), "versions format edit");
+    alien::SessionProjectData loaded; juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(json.isNotEmpty() && alien::parseSessionProject(json, loaded, error), "versions round-trip");
+    require(loaded.timeline.versions.size() == 2 && loaded.timeline.versions[1].name == "Sparse" && loaded.timeline.versions[1].active
+        && loaded.timeline.parked.size() == 1 && loaded.timeline.regions.size() == 1 && loaded.timeline.regions[0].start == 3840, "names, the playing one and each arrangement survive");
+    require(loaded.timeline.switchVersion(0, 1) && loaded.timeline.regions[0].start == 0, "the loaded version 1 plays again");
+    const auto prior = loaded.timeline;
+    const auto damaged = [&](auto edit, const char* why) {
+        auto broken = juce::JSON::parse(json);
+        edit(*broken.getProperty("timeline", {}).getDynamicObject(), *broken.getDynamicObject());
+        require(!alien::parseSessionProject(juce::JSON::toString(broken), loaded, error) && loaded.timeline == prior, why);
+    };
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.getProperty("versions").getArray()->getReference(0).getDynamicObject()->setProperty("active", true); }, "two playing versions are refused");
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { auto* r = t.getProperty("regions").getArray(); r->getReference(r->size() - 1).getDynamicObject()->setProperty("version", 9); }, "a clip of a missing version is refused");
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.removeProperty("versions"); }, "parked clips without their versions are refused");
+    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 109); }, "versions need format 110");
+}
+
+static void clipEnvelopeFormatTests() {
+    alien::SessionProjectData source;
+    require(source.timeline.placeBars(0, 1, 0, 1), "envelope format clip");
+    source.clips[1][0].audioFilePath = "C:/envelopes/loop.wav";
+    const auto id = source.timeline.regions[0].id;
+    const std::vector<alien::timeline::EnvelopePoint> volume{{0, 0.0f}, {960, 1.5f}}, pan{{480, -0.5f}};
+    require(source.timeline.setEnvelope(id, alien::timeline::ClipEnvelopeTarget::volume, volume)
+        && source.timeline.setEnvelope(id, alien::timeline::ClipEnvelopeTarget::pan, pan), "envelope format fixture");
+    alien::SessionProjectData loaded; juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(json.isNotEmpty() && alien::parseSessionProject(json, loaded, error), "envelopes round-trip");
+    require(loaded.timeline.regions[0].volumeEnvelope == volume && loaded.timeline.regions[0].panEnvelope == pan, "both envelopes survive");
+    const auto prior = loaded.timeline;
+    const auto damaged = [&](auto edit, const char* why) {
+        auto broken = juce::JSON::parse(json);
+        auto* clip = broken.getProperty("timeline", {}).getDynamicObject()->getProperty("regions").getArray()->getReference(0).getDynamicObject();
+        edit(*clip, *broken.getDynamicObject());
+        require(!alien::parseSessionProject(juce::JSON::toString(broken), loaded, error) && loaded.timeline == prior, why);
+    };
+    damaged([](juce::DynamicObject& clip, juce::DynamicObject&) { clip.setProperty("volumeEnvelope", "loud"); }, "an envelope that is not a list is refused");
+    damaged([](juce::DynamicObject& clip, juce::DynamicObject&) { clip.getProperty("panEnvelope").getArray()->getReference(0).getArray()->set(1, 3.0); }, "a value out of range is refused");
+    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 110); }, "envelopes need format 111");
 }
 
 static void freezeFormatTests() {
@@ -828,6 +887,23 @@ static void drumPadSoundProjectTests() {
     source.drumPads[1][5].layerOf = 1; source.drumPads[1][5].velMin = 40; source.drumPads[1][5].velMax = 90;
     json = alien::serializeSessionProject(source);
     require(alien::parseSessionProject(json, parsed, error) && parsed.drumPads == source.drumPads, "a velocity layer roundtrips");
+    source.drumPads[0][127].inserts[0] = {alien::DrumPadEffect::mono, 50};
+    source.drumPads[0][127].inserts[2] = {alien::DrumPadEffect::saturation, 75};
+    json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, parsed, error) && parsed.drumPads == source.drumPads,
+        "pad 128 reopens with the same ordered insert slots");
+    auto badFx = juce::JSON::parse(json);
+    auto* rootFx = badFx.getDynamicObject();
+    auto* kitFx = (*rootFx->getProperty("drumPads").getArray())[0].getArray();
+    auto* inserts = (*kitFx)[127].getDynamicObject()->getProperty("inserts").getArray();
+    (*inserts)[2].getDynamicObject()->setProperty("amount", 356);
+    require(!alien::parseSessionProject(juce::JSON::toString(badFx), parsed, error)
+        && parsed.drumPads == source.drumPads, "malformed insert strength leaves the previous project intact");
+    source.drumPads[0][127].inserts = {};
+    auto previous = juce::JSON::parse(alien::serializeSessionProject(source));
+    previous.getDynamicObject()->setProperty("version", 98);
+    require(alien::parseSessionProject(juce::JSON::toString(previous), parsed, error)
+        && !parsed.drumPads[0][127].hasInserts(), "an earlier project opens with empty pad slots");
     source.drumPads[1][1].layerOf = 6;
     require(alien::serializeSessionProject(source).isEmpty(), "a layer of a layer cannot be saved");
     source.drumPads[1][1].layerOf = 0; source.drumPads[1][5].velMin = 91;
@@ -848,6 +924,24 @@ static void drumPadSoundProjectTests() {
             "a kit saved before format 83 loads its eight pads, the other eight empty");
     object->setProperty("version", 83);
     require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error), "format 83 needs all sixteen pads");
+}
+static void padVst3ProjectTests() {
+    using namespace alien;
+    SessionProjectData source;
+    source.resize(2, 1);
+    const PluginState plugin{R"(<PLUGIN name="Pad VST3" format="VST3" isInstrument="0"/>)", {}, true};
+    source.plugins[1].padInserts.push_back({127, 2, plugin});
+    source.drumPads[1][127].inserts[0] = {DrumPadEffect::saturation, 75};
+    const auto json = serializeSessionProject(source);
+    SessionProjectData loaded;
+    juce::String error;
+    require(parseSessionProject(json, loaded, error) && loaded.plugins == source.plugins && loaded.drumPads == source.drumPads,
+        "VST3 state on the last pad and its stock slots survive project round trip");
+    source.plugins[1].padInserts.push_back({127, 2, plugin});
+    require(serializeSessionProject(source).isEmpty(), "duplicate pad slot is refused");
+    source.plugins[1].padInserts.pop_back();
+    source.masterPlugins.padInserts = source.plugins[1].padInserts;
+    require(serializeSessionProject(source).isEmpty(), "pad VST3 slots belong only to Session tracks");
 }
 static void drumSliceProjectTests() {
     alien::SessionProjectData source;
@@ -1125,7 +1219,138 @@ static void instrumentAuxFormatChecks() {
     require(alien::serializeSessionProject(*source).isEmpty(), "a project cannot route an auxiliary bus to its source track");
 }
 
+static void manyEffectsFormatChecks() {
+    auto source = std::make_unique<alien::SessionProjectData>();
+    for (int i = 0; i < alien::maxEffectSlots; ++i) {
+        source->masterPlugins.effects.emplace_back(R"(<PLUGIN name="Many FX test" format="VST3"/>)", juce::String{});
+        source->masterPlugins.effects.back().instanceId = static_cast<std::uint64_t>(i + 1);
+        source->masterPlugins.effects.back().wet = i % 2 == 0 ? 1.0f : 0.25f;
+    }
+    auto restored = std::make_unique<alien::SessionProjectData>();
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(*source), *restored, error) && restored->masterPlugins.effects.size() == 32
+            && restored->masterPlugins.effects[31].wet == 0.25f && restored->masterPlugins == source->masterPlugins, "a rack of 32 FX round-trips through a project file");
+    source->masterPlugins.effects.emplace_back(R"(<PLUGIN name="One too many" format="VST3"/>)", juce::String{});
+    source->masterPlugins.effects.back().instanceId = 33;
+    require(!source->valid(), "33 FX in a rack is not a valid project");
+    // A file that says it is format 102 cannot hold more than eight FX in a rack.
+    source->masterPlugins.effects.resize(9);
+    auto text = alien::serializeSessionProject(*source);
+    auto parsed = juce::JSON::parse(text);
+    require(parsed.getDynamicObject() != nullptr, "the project is a JSON object");
+    parsed.getDynamicObject()->setProperty("version", 102);
+    require(!alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "nine FX in a format 102 file are refused");
+    parsed.getDynamicObject()->setProperty("version", alien::sessionProjectFormatVersion);
+    require(alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error) && restored->masterPlugins.effects.size() == 9, "nine FX load in the current format");
+}
+static void macroLfoFormatChecks() {
+    auto source = std::make_unique<alien::SessionProjectData>();
+    auto& lfo = source->masterPlugins.macros[2].lfo;
+    lfo.on = true; lfo.shape = static_cast<int>(alien::LfoShape::triangle); lfo.sync = false; lfo.rate = 2.5f;
+    lfo.division = 4; lfo.depth = 0.75f; lfo.phase = 0.25f;
+    auto restored = std::make_unique<alien::SessionProjectData>();
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(*source), *restored, error) && restored->masterPlugins.macros[2].lfo == lfo
+            && restored->masterPlugins == source->masterPlugins, "a macro LFO round-trips through a project file");
+    auto parsed = juce::JSON::parse(alien::serializeSessionProject(*source));
+    require(parsed.getDynamicObject() != nullptr, "the project is a JSON object");
+    parsed.getDynamicObject()->setProperty("version", 103);
+    require(!alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro LFO in a format 103 file is refused");
+    source->masterPlugins.macros[2].lfo.depth = 2.0f;
+    require(!source->valid(), "an LFO depth above 1 is not a valid project");
+    auto plain = std::make_unique<alien::SessionProjectData>();
+    plain->masterPlugins.macros[0].value = 0.5f;
+    parsed = juce::JSON::parse(alien::serializeSessionProject(*plain));
+    parsed.getDynamicObject()->setProperty("version", 103);
+    require(alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro with no LFO still loads from format 103");
+}
+static void macroFollowerFormatChecks() {
+    auto source = std::make_unique<alien::SessionProjectData>();
+    auto& f = source->masterPlugins.macros[4].follower;
+    f.on = true; f.source = 0x0123456789abcdefULL; f.attackMs = 4.0f; f.releaseMs = 321.0f; f.depth = -0.75f; f.gain = 3.0f;
+    auto restored = std::make_unique<alien::SessionProjectData>();
+    juce::String error;
+    require(alien::parseSessionProject(alien::serializeSessionProject(*source), *restored, error) && restored->masterPlugins.macros[4].follower == f
+            && restored->masterPlugins == source->masterPlugins, "a macro envelope follower round-trips through a project file");
+    auto parsed = juce::JSON::parse(alien::serializeSessionProject(*source));
+    parsed.getDynamicObject()->setProperty("version", 104);
+    require(!alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro envelope follower in a format 104 file is refused");
+    {   // format 107: the response curve and threshold
+        source->masterPlugins.macros[4].follower.curve = -0.6f; source->masterPlugins.macros[4].follower.threshold = 0.3f;
+        const auto shapedJson = alien::serializeSessionProject(*source);
+        require(alien::parseSessionProject(shapedJson, *restored, error) && restored->masterPlugins.macros[4].follower == source->masterPlugins.macros[4].follower
+                && restored->masterPlugins.macros[4].follower.curve == -0.6f, "a follower's curve and threshold round-trip through a project file");
+        auto old106 = juce::JSON::parse(shapedJson); old106.getDynamicObject()->setProperty("version", 106);
+        require(!alien::parseSessionProject(juce::JSON::toString(old106), *restored, error), "a follower curve in a format 106 file is refused");
+        auto plain105 = juce::JSON::parse(alien::serializeSessionProject(*[&] { auto p = std::make_unique<alien::SessionProjectData>(*source); p->masterPlugins.macros[4].follower.curve = 0; p->masterPlugins.macros[4].follower.threshold = 0; return p; }()));
+        plain105.getDynamicObject()->setProperty("version", 106);
+        require(alien::parseSessionProject(juce::JSON::toString(plain105), *restored, error) && restored->masterPlugins.macros[4].follower.curve == 0.0f, "a straight follower loads from format 106");
+        source->masterPlugins.macros[4].follower.curve = 0; source->masterPlugins.macros[4].follower.threshold = 0;
+    }
+    source->masterPlugins.macros[4].follower.source = 0;
+    require(!source->valid(), "a follower that is on needs a track");
+    auto plain = std::make_unique<alien::SessionProjectData>();
+    plain->masterPlugins.macros[0].lfo.on = true;
+    parsed = juce::JSON::parse(alien::serializeSessionProject(*plain));
+    parsed.getDynamicObject()->setProperty("version", 104);
+    require(alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro with only an LFO still loads from format 104");
+}
+// PARITY-29 part 2 (format 106): a clip's live groove survives save and load, and an older format refuses it.
+static void clipGrooveProjectTests() {
+    alien::SessionProjectData source, loaded;
+    auto pattern = std::make_shared<alien::PianoRollPattern>();
+    pattern->loopSteps = 16;
+    pattern->add(60, 1.0, 1.0);
+    pattern->groove.grid[1] = {30, -0.25};
+    pattern->groove.timing = 80; pattern->groove.velocity = 60; pattern->groove.random = 10; pattern->groove.amount = 90; pattern->groove.seed = 5;
+    source.clips[0][0].pattern = pattern;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error), "a project with a clip groove loads");
+    require(loaded.clips[0][0].pattern->groove == pattern->groove, "the clip groove survives save and load");
+    require(loaded.clips[0][0].pattern->notes[0].startStep == 1.0, "the notes are as written");
+    const juce::String current(alien::sessionProjectFormatVersion);
+    auto old = json.replace("\"version\": " + current, "\"version\": 105").replace("\"version\":" + current, "\"version\":105");
+    alien::SessionProjectData refused;
+    require(old != json && !alien::parseSessionProject(old, refused, error), "format 105 refuses a clip groove");
+    alien::SessionProjectData plain, plainLoaded;
+    require(alien::parseSessionProject(alien::serializeSessionProject(plain), plainLoaded, error) && plainLoaded.clips[0][0].pattern->groove == alien::ClipGroove{}, "a clip without a groove loads as before");
+}
+
+// PARITY-32 part 3 (format 108): track folders survive save and load; damage and older formats are refused.
+static void trackFolderProjectTests() {
+    alien::SessionProjectData source, loaded;
+    juce::String error;
+    require(source.trackRegistry.synchronize(source.trackOwners()), "prepare the stable track identities");
+    const auto t0 = source.trackRegistry.idFor({alien::TrackRole::session, 1});
+    const auto t1 = source.trackRegistry.idFor({alien::TrackRole::session, 2});
+    const auto t2 = source.trackRegistry.idFor({alien::TrackRole::session, 3});
+    const auto id = source.trackFolders.create("Drums", {t0, t1});
+    source.trackFolders.create("Keys", {t2});
+    source.trackFolders.setCollapsed(id, true);
+    require(source.valid(), "a project with folders is valid");
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error) && loaded.trackFolders == source.trackFolders,
+            "folders, their names, members and collapsed state round-trip");
+    require(loaded.trackFolders.hidden(t1) && !loaded.trackFolders.hidden(t0), "a collapsed folder still hides its later members after loading");
+
+    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 107);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "a format 107 file with folders is refused");
+    auto damaged = juce::JSON::parse(json);
+    damaged.getDynamicObject()->getProperty("trackFolders").getDynamicObject()->setProperty("next", 1);
+    require(!alien::parseSessionProject(juce::JSON::toString(damaged), loaded, error), "a folder id at or above the next id is refused");
+    auto unknown = std::make_unique<alien::SessionProjectData>(source);
+    unknown->trackFolders.create("Ghost", {alien::TrackId{999999}});
+    require(!unknown->valid(), "a folder naming a track the project lacks is invalid");
+    alien::SessionProjectData plain, plainLoaded;
+    require(alien::parseSessionProject(alien::serializeSessionProject(plain), plainLoaded, error) && plainLoaded.trackFolders.empty(),
+            "a project without folders loads with none");
+}
+
 int main() {
+    macroFollowerFormatChecks();
+    macroLfoFormatChecks();
+    manyEffectsFormatChecks();
     instrumentAuxFormatChecks();
     slotMixFormatChecks();
     midiFxLaneFormatTests();
@@ -1152,13 +1377,15 @@ int main() {
     }
     drumSliceProjectTests();
     drumPadSoundProjectTests();
+    padVst3ProjectTests();
     capacityRefusalTests();
     songRowFormatTests();
     denseSongFormatTests();
     clipPitchFormatChecks();
     warpFormatChecks();
     freezeFormatTests();
-    takeFormatTests();
+    takeFormatTests(); trackVersionFormatTests(); clipEnvelopeFormatTests();
+    fractionalTempoFormatTests();
     tempoMapFormatTests();
     meterFormatTests();
     automationFormatTests();
@@ -1168,6 +1395,8 @@ int main() {
     pluginStateLimitTests();
     parameterPersistenceTests();
     portableProjectTests();
+    clipGrooveProjectTests();
+    trackFolderProjectTests();
     alien::SessionProjectData source;
     source.launchQuantizationSteps = 4;
     source.selectedTrack = 2;
@@ -1333,8 +1562,10 @@ int main() {
     require(!alien::parseSessionProject("{ broken", restored, error)
         && error.isNotEmpty() && restored.clips[1][2].pattern->notes[0].pitch == unchanged,
         "malformed JSON fails without partially mutating the current project");
-    require(!alien::parseSessionProject("{\"format\":\"AlienStudioSession\",\"version\":99}",
-        restored, error) && error.contains("version"), "unknown project versions are rejected");
+    auto future = juce::JSON::parse(json);
+    future.getDynamicObject()->setProperty("version", alien::sessionProjectFormatVersion + 1);
+    require(!alien::parseSessionProject(juce::JSON::toString(future), restored, error)
+        && error.contains("version"), "unknown project versions are rejected");
     auto legacy = juce::JSON::parse(json);
     auto* legacyObject = legacy.getDynamicObject();
     legacyObject->setProperty("version", 1);

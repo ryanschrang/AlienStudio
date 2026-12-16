@@ -6,7 +6,7 @@
 // them, so what Preview predicts is what the live edit does. They change only the document: the host then sets the
 // mapped parameters of the loaded plugins from the macros (PluginHost::applyMacros).
 namespace alien::macro_edit {
-enum class Kind { value, rename, map, unmap, storeVariation, removeVariation, renameVariation };
+enum class Kind { value, rename, map, unmap, storeVariation, removeVariation, renameVariation, lfo, follower };
 struct Edit {
     Kind kind{Kind::value};
     RackStage stage{RackStage::track};
@@ -16,7 +16,24 @@ struct Edit {
     juce::String name;     // rename: empty gives the macro its default name again
     MacroTarget target;    // map: the parameter and its range; unmap: the parameter (its range is ignored)
     int variation{-1};     // update, rename or remove: which, from 0 (storeVariation keeps the macros' values under `name`)
+    MacroLfo lfo;          // lfo: the macro's new LFO settings
+    MacroFollower follower;   // follower: the new settings (its source is set from followerTrack)
+    int followerTrack{-1}; // follower: the Session track listened to; -1 keeps the one it has
 };
+
+// How many macros have their envelope follower on, in every rack.
+inline int followersOn(const ProjectDocument& d) {
+    int count = 0;
+    const auto add = [&](RackStage stage, int index) {
+        if (const auto* rack = sidechain_edit::rackOf(d, stage, index))
+            for (const auto& m : rack->macros.view()) count += m.follower.on;
+    };
+    for (int t = 0; t < d.trackCount(); ++t) add(RackStage::track, t);
+    for (int r = 0; r < maxReturns; ++r) add(RackStage::returnTrack, r);
+    for (int b = 0; b < maxBuses; ++b) add(RackStage::bus, b);
+    add(RackStage::master, 0);
+    return count;
+}
 
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     const auto* rack = sidechain_edit::rackOf(d, e.stage, e.rack);
@@ -55,6 +72,23 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return "A macro moves at most " + juce::String(maxMacroTargets) + " parameters.";
         break;
     }
+    case Kind::lfo:
+        if (!e.lfo.valid()) return "An LFO needs a shape 0 to " + juce::String(lfoShapeCount - 1) + ", a division 0 to " + juce::String(lfoDivisionCount - 1) + ", a rate of " + juce::String(minLfoRate) + " to " + juce::String(maxLfoRate) + " Hz, and a depth and phase from 0 to 1.";
+        break;
+    case Kind::follower: {
+        auto f = e.follower;
+        const bool hasTrack = e.followerTrack >= 0 && e.followerTrack < d.trackCount();
+        if (e.followerTrack >= d.trackCount() || e.followerTrack < -1) return "There is no track " + juce::String(e.followerTrack) + " to follow.";
+        f.source = hasTrack || macro.follower.source != 0 ? 1 : 0;
+        if (!f.valid())
+            return f.on && f.source == 0 ? juce::String("An envelope follower needs a track to follow.")
+                : "An envelope follower needs an attack of " + juce::String(MacroFollower::minAttackMs) + " to " + juce::String(MacroFollower::maxAttackMs) + " ms, a release of "
+                    + juce::String(MacroFollower::minReleaseMs) + " to " + juce::String(MacroFollower::maxReleaseMs) + " ms, a depth from -1 to 1 and a gain of "
+                    + juce::String(MacroFollower::minGain) + " to " + juce::String(MacroFollower::maxGain) + ", a curve from -1 to 1 and a threshold from 0 to " + juce::String(MacroFollower::maxThreshold) + ".";
+        if (f.on && !macro.follower.on && followersOn(d) >= maxMacroFollowers)
+            return "A project runs at most " + juce::String(maxMacroFollowers) + " envelope followers; turn one off first.";
+        break;
+    }
     case Kind::unmap:
         if (std::none_of(macro.targets.begin(), macro.targets.end(), [&](const MacroTarget& t) { return t.instance == e.target.instance && t.parameterId == e.target.parameterId; }))
             return macroDisplayName(macro, e.macro) + " does not move that parameter.";
@@ -87,6 +121,13 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         else macro.targets.push_back(e.target);
         break;
     case Kind::unmap: std::erase_if(macro.targets, same); break;
+    case Kind::lfo: macro.lfo = e.lfo; break;
+    case Kind::follower: {
+        auto f = e.follower;
+        f.source = e.followerTrack >= 0 && e.followerTrack < d.trackCount() ? d.trackId(TrackRole::session, e.followerTrack).value : macro.follower.source;
+        macro.follower = f;
+        break;
+    }
     case Kind::storeVariation: case Kind::removeVariation: case Kind::renameVariation: break;   // handled above
     }
     return {};

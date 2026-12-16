@@ -289,6 +289,98 @@ static void geometryChecks() {
 }
 
 // ---- snapping ----------------------------------------------------------------------------
+// ---- track height ------------------------------------------------------------------------
+static void trackHeightChecks() {
+    Rig rig;
+    auto& c = rig.c;
+    require(c.rowHeightPx() == TimelineCanvas::rowHeight, "rows start at the Normal height");
+    c.cycleRowHeight();
+    require(c.rowHeightPx() == TimelineCanvas::largeRowHeight, "Normal goes to Large");
+    for (int d = 1; d < c.displayRowCount(); ++d) require(c.rowTop(d) - c.rowTop(d - 1) == TimelineCanvas::largeRowHeight, "rows tile at the Large height");
+    require(c.displayRowAt(c.rowTop(3) + TimelineCanvas::largeRowHeight - 1) == 3 && c.displayRowAt(c.rowTop(3) + TimelineCanvas::largeRowHeight) == 4, "a click maps to the taller row");
+    c.cycleRowHeight();
+    require(c.rowHeightPx() == TimelineCanvas::smallRowHeight, "Large goes to Small");
+    c.cycleRowHeight();
+    require(c.rowHeightPx() == TimelineCanvas::rowHeight, "Small goes back to Normal");
+    c.setRowHeight(5);
+    require(c.rowHeightPx() == TimelineCanvas::minRowHeight, "a row cannot be made smaller than the minimum");
+    c.setRowHeight(5000);
+    require(c.rowHeightPx() == TimelineCanvas::maxRowHeight, "a row cannot be made taller than the maximum");
+    c.setScrollY(c.maxScrollY());
+    c.setRowHeight(TimelineCanvas::smallRowHeight);
+    require(c.scrollY() <= c.maxScrollY(), "shrinking the rows keeps the scroll position in range");
+}
+
+// PARITY-32 part 3: a collapsed folder takes its other members out of the Song view; the rows below close up, a click lands
+// on the right row, focus steps over the hidden rows, and expanding brings everything back.
+// PARITY-32 part 3b: the header menu makes, switches and deletes a track's versions, and the header names the playing one.
+static void trackVersionViewChecks() {
+    Rig rig;
+    auto& c = rig.c;
+    const auto& d = rig.controller.document();
+    const auto plain = d.tracks[0].name;
+    require(c.headerName(0) == plain, "a track without versions shows its name alone");
+    c.versionMenuChosen(0, TimelineCanvas::cmdVersionNew);
+    require(d.timeline.versions.size() == 2 && c.headerName(0) == plain + " [Version 2]", "a new version plays and is named on the header");
+    c.versionMenuChosen(0, TimelineCanvas::cmdVersionBase);
+    require(c.headerName(0) == plain + " [Version 1]", "a version in the list plays it");
+    c.versionMenuChosen(0, TimelineCanvas::cmdVersionDelete);
+    require(d.timeline.versions.empty() && c.headerName(0) == plain, "deleting down to one leaves no versions");
+}
+
+static void trackFolderViewChecks() {
+    Rig rig;
+    auto& c = rig.c;
+    const auto& d = rig.controller.document();
+    const int normal = TimelineCanvas::rowHeight;
+    const int rows = c.displayRowCount();
+    const int top3 = c.rowTop(3), contentBefore = c.contentHeight();
+    require(rows > 4, "there are tracks to group");
+    alien::TrackFolders folders;
+    const auto id = folders.create("Drums", {d.trackId(alien::TrackRole::session, 0), d.trackId(alien::TrackRole::session, 1), d.trackId(alien::TrackRole::session, 2)});
+    require(id != 0 && rig.controller.applyTrackFolders(folders), "a folder of tracks 1 to 3 is accepted");
+    require(!c.rowHidden(1) && !c.rowHidden(2) && c.rowTop(3) == top3, "an open folder hides nothing");
+    folders.setCollapsed(id, true);
+    require(rig.controller.applyTrackFolders(folders), "the folder collapses");
+    require(!c.rowHidden(0) && c.rowHidden(1) && c.rowHidden(2) && !c.rowHidden(3), "all but the first member are hidden");
+    require(c.rowHeightAt(1) == 0 && c.rowHeightAt(2) == 0 && c.rowHeightAt(0) == normal, "hidden rows have no height");
+    require(c.rowTop(3) == top3 - 2 * normal && c.rowTop(1) == c.rowTop(0) + normal, "the rows below close up");
+    require(c.contentHeight() == contentBefore - 2 * normal, "the content shrinks by the hidden rows");
+    require(c.displayRowAt(c.rowTop(0) + normal) == 3 && c.displayRowAt(c.rowTop(3)) == 3, "a click below the folder's row lands on the next visible track");
+    c.setTrackRowHeight(1, 100);
+    require(c.rowTop(3) == top3 - 2 * normal, "a hidden track's own height does not leave a gap");
+    c.setTrackRowHeight(1, 0);
+    c.setFocusRow(0); c.moveFocus(1);
+    require(c.focusRow() == 3, "focus steps over the hidden rows");
+    c.moveFocus(-1);
+    require(c.focusRow() == 0, "and back");
+    folders.setCollapsed(id, false);
+    require(rig.controller.applyTrackFolders(folders) && c.rowTop(3) == top3 && c.rowHeightAt(1) == normal && c.contentHeight() == contentBefore, "expanding restores every row");
+    require(!rig.controller.applyTrackFolders([&] { alien::TrackFolders bad; bad.create("x", {alien::TrackId{987654}}); return bad; }()), "a folder naming a track the project lacks is refused");
+}
+
+// PARITY-32: one track's row can have a height of its own; the rows below move, and a click lands on the right row.
+static void perTrackHeightChecks() {
+    Rig rig;
+    auto& c = rig.c;
+    const int normal = TimelineCanvas::rowHeight;
+    const int rows = c.displayRowCount();
+    require(rows > 3 && c.trackRowHeight(2) == normal, "every row starts at the shared height");
+    const int contentBefore = c.contentHeight(), top3 = c.rowTop(3), top1 = c.rowTop(1), top2 = c.rowTop(2);
+    require(c.setTrackRowHeight(2, 100) && c.trackRowHeight(2) == 100 && c.trackRowHeight(1) == normal && c.trackRowHeight(3) == normal, "one track gets a height of its own");
+    require(c.rowTop(1) == top1 && c.rowTop(2) == top2 && c.rowTop(3) == top3 + (100 - normal), "rows above stay put and rows below move down by the difference");
+    require(c.contentHeight() == contentBefore + (100 - normal), "the content grows by the difference");
+    require(c.rowHeightAt(2) == 100 && c.blockHeight(2) == 100 && c.rowBounds(2).getHeight() == 100, "its block and bounds use the height");
+    require(c.displayRowAt(c.rowTop(2) + 99) == 2 && c.displayRowAt(c.rowTop(2) + 100) == 3 && c.displayRowAt(c.rowTop(3)) == 3, "a click maps to the taller row and to the one below it");
+    require(!c.setTrackRowHeight(2, 100), "setting the same height changes nothing");
+    require(c.setTrackRowHeight(2, 5000) && c.trackRowHeight(2) == TimelineCanvas::maxRowHeight && c.setTrackRowHeight(2, 1) && c.trackRowHeight(2) == TimelineCanvas::minRowHeight, "a track's height stays between the minimum and maximum");
+    require(!c.setTrackRowHeight(-1, 60) && !c.setTrackRowHeight(rows + 5, 60), "a track that is not there is refused");
+    c.setTrackRowHeight(1, 80); c.setTrackRowHeight(2, 0);
+    require(c.trackRowHeight(2) == normal && c.trackRowHeight(1) == 80 && c.rowTop(3) == top3 + (80 - normal), "0 gives a track back to the shared height");
+    c.setRowHeight(TimelineCanvas::largeRowHeight);
+    require(c.trackRowHeight(1) == TimelineCanvas::largeRowHeight && c.rowTop(2) - c.rowTop(1) == TimelineCanvas::largeRowHeight, "sizing every row at once makes them all alike again");
+}
+
 static void snapChecks() {
     Rig rig;
     auto& c = rig.c;
@@ -351,6 +443,36 @@ static void placingChecks() {
     rig.doubleClick(rig.at(0, 2));
     const auto* audio = rig.t().regionAt(2, 0);
     require(audio != nullptr && audio->source == 0 && audio->length == 2 * bar && audio->audioOffset == 0.0, "an audio clip lasts as long as the file at this tempo");
+    // Shift-drag on its right edge stretches the audio instead of trimming it (PARITY-16).
+    {
+        const auto unstretched = rig.t();
+        const auto id = audio->id;
+        const auto edge = rig.at(2 * bar, 2) - juce::Point<int>(2, 0);
+        rig.drag(edge, {edge.withX(rig.at(4 * bar, 2).x - 2)}, shiftLeft);
+        const auto* stretched = rig.t().find(id);
+        require(stretched != nullptr && stretched->length == 4 * bar && stretched->warp.size() == 2 && stretched->warp.back().seconds == 4.0,
+                "Shift-drag stretches the audio over the new length");
+        require(rig.oneUndoRestores(unstretched), "a stretch is one undo step");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        // PARITY-18: the clip's volume envelope is drawn on the clip itself.
+        using Target = alien::timeline::ClipEnvelopeTarget;
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        c.editEnvelope(id, Target::volume);
+        const auto middle = rig.at(bar, 2);
+        rig.press(middle);
+        require(rig.t().find(id)->volumeEnvelope.size() == 1, "a click on the clip adds a point");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        const auto point = c.envelopePointPosition(*rig.t().find(id), rig.t().find(id)->volumeEnvelope[0]).roundToInt();
+        rig.drag(point, {point.withX(rig.at(2 * bar, 2).x)});
+        require(rig.t().find(id)->volumeEnvelope.size() == 1 && rig.t().find(id)->volumeEnvelope[0].tick == 2 * bar, "a point is dragged along the clip");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        rig.rightClick(c.envelopePointPosition(*rig.t().find(id), rig.t().find(id)->volumeEnvelope[0]).roundToInt());
+        require(rig.t().find(id)->volumeEnvelope.empty(), "a right-click removes the point");
+        c.editEnvelope(id, Target::volume);
+        require(c.envelopeEditClip() == 0, "choosing it again puts the envelope away");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        audio = rig.t().regionAt(2, 0);
+    }
     // A track with nothing in it starts a new, empty clip instead (the longer checks are in newClipChecks).
     rig.messages.clear();
     const auto count = rig.t().regions.size();
@@ -1532,7 +1654,7 @@ static void tempoChecks() {
     const auto before = rig.t();
     // Double-click on the ruler asks for the tempo from there.
     rig.doubleClick(rig.ruler(4 * bar));
-    require(rig.asked && rig.askTitle == "Tempo from Bar 5.1 (60-200 BPM)" && rig.askCurrent == "120", "double-click on the ruler asks for the tempo there");
+    require(rig.asked && rig.askTitle == "Tempo from Bar 5.1 (20-999 BPM)" && rig.askCurrent == "120", "double-click on the ruler asks for the tempo there");
     rig.answer("90");
     require(rig.t().tempoChanges.size() == 1 && rig.t().tempoChanges[0].tick == 4 * bar && rig.t().tempoChanges[0].bpm == 90.0,
         "and adds a tempo change, snapped");
@@ -1540,13 +1662,13 @@ static void tempoChecks() {
     require(c.hitTest(flag(4 * bar)).zone == Zone::ruler && c.hitTest(flag(4 * bar)).tempo == 4 * bar
         && c.hitTest(rig.ruler(2 * bar)).tempo == -1, "the change is a flag on the ruler");
     // Bad answers change nothing and say why.
-    for (const char* bad : {"fast", "500", "59", "", "-90"}) {
+    for (const char* bad : {"fast", "1000", "19", "", "-90"}) {
         rig.asked = false; rig.messages.clear();
         rig.doubleClick(flag(4 * bar));
         require(rig.asked && rig.askCurrent == "90", "double-click on a flag asks for its tempo");
         rig.answer(bad);
         require(rig.t().tempoChanges.size() == 1 && rig.t().tempoChanges[0].bpm == 90.0 && !rig.messages.empty(),
-            "a tempo outside 60-200 BPM is refused with a message");
+            "a tempo outside 20-999 BPM is refused with a message");
     }
     rig.asked = false;
     rig.doubleClick(flag(4 * bar));
@@ -3048,6 +3170,10 @@ static void inlineAutomationAlignment() {
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
+    trackHeightChecks();
+    perTrackHeightChecks();
+    trackFolderViewChecks();
+    trackVersionViewChecks();
     chordDetectViewChecks();
     chordFitViewChecks();
     sectionViewChecks();

@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: slices 1 and 2 are in code. Slice 1: tempo 20-999 whole BPM, Tap tempo, nudge. Slice 2: "Ramp tempo from the cursor to here..." on the Song ruler writes a ramp as stepped tempo changes (src/TempoRamp.h, TempoRampTests: line shape, ends, limits, step cap, and the stepped ramp takes the time a straight ramp takes), as one Undo step, with no format change. Curved ramps and a ramp drawn on the ruler are not done; not heard on Windows.

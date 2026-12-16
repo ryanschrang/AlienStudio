@@ -10,9 +10,12 @@
 #include "ChordDetect.h"
 #include "ChordDetectAudio.h"
 #include "ChordFit.h"
+#include "AutomationTools.h"
+#include "AutomationClips.h"
 #include "CommandEngine.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
+#include "TempoRamp.h"
 #include "MidiFxPanel.h"
 #include "ProjectController.h"
 #include "StudioWidgets.h"
@@ -68,6 +71,8 @@ public:
     static constexpr int chordStripHeight = 20, chordTop = sectionTop + sectionStripHeight;
     static constexpr int topHeight = chordTop + chordStripHeight;
     static constexpr int rowHeight = 46, edgeGrab = 6, dragThreshold = 3;
+    static constexpr int minRowHeight = 28, maxRowHeight = 120;   // rowHeight is the Normal size; the height a track row has now is rowHeightPx()
+    static constexpr int smallRowHeight = 30, largeRowHeight = 74;
     static constexpr int inlineAutomationHeight = 124;
     static constexpr int takeLaneHeight = 30;   // one recording take under its track, when the track shows its take lanes
     static constexpr float fadeHandleHeight = 10.0f;   // the top strip of an audio clip where its fade handles are grabbed
@@ -164,20 +169,20 @@ public:
         if (scope != controller.document().identityScope || !current || *current != expected) return false;
         return songCommand(command::RemoveSongSection{expected.id}).changed;
     }
-    // The section and the clips wholly inside it, moved so the section starts at `tick`. A refusal is said.
+    // The section and the clips and chords wholly inside it, moved so the section starts at `tick`. A refusal is said.
     bool moveSectionTo(const timeline::Section& expected, std::int64_t tick, std::uint32_t scope) {
         const auto* current = committed().findSection(expected.id);
         if (scope != controller.document().identityScope || !current || *current != expected) return false;
         return clipCommand(command::MoveSongSection{expected.id, tick}).changed;
     }
-    // Two sections trade places with their clips and what lies between them (T2-04). A refusal is said.
+    // Two sections trade places with their clips, chords and what lies between them (T2-04). A refusal is said.
     bool swapSections(const timeline::Section& expected, const timeline::Section& other, std::uint32_t scope) {
         const auto* current = committed().findSection(expected.id);
         const auto* neighbour = committed().findSection(other.id);
         if (scope != controller.document().identityScope || !current || *current != expected || !neighbour || *neighbour != other) return false;
         return clipCommand(command::SwapSongSections{expected.id, other.id}).changed;
     }
-    // A copy of the section and the clips wholly inside it, starting at `tick` (T2-04). A refusal is said.
+    // A copy of the section and the clips and chords wholly inside it, starting at `tick` (T2-04). A refusal is said.
     bool copySectionTo(const timeline::Section& expected, std::int64_t tick, std::uint32_t scope) {
         const auto* current = committed().findSection(expected.id);
         if (scope != controller.document().identityScope || !current || *current != expected) return false;
@@ -206,16 +211,56 @@ public:
         return std::max<std::int64_t>(t.length(), t.contentEnd()) + timeline::ticksPerBar;
     }
     double maxScrollTicks() const noexcept { return std::max(0.0, static_cast<double>(contentTicks()) - visibleTicks()); }
-    int contentHeight() const noexcept { return displayRowCount() * rowHeight + extraLanesAbove(displayRowCount()); }
+    int rowHeightPx() const noexcept { return rowPx; }
+    // How tall every track row is, in pixels (28 to 120). A view setting, not part of the project; the scroll position stays put.
+    void setRowHeight(int pixels) {
+        pixels = std::clamp(pixels, minRowHeight, maxRowHeight);
+        const bool hadOwn = !trackHeights.empty();
+        trackHeights.clear();   // sizing every row at once makes them all alike again
+        if (pixels == rowPx && !hadOwn) return;
+        rowPx = pixels;
+        scrollYpx = std::clamp(scrollYpx, 0, maxScrollY());
+        repaint(); notifyView();
+    }
+    // Small, Normal, Large and back to Small.
+    void cycleRowHeight() { setRowHeight(rowPx < rowHeight ? rowHeight : rowPx < largeRowHeight ? largeRowHeight : smallRowHeight); }
+    // PARITY-32: one track's own row height, 28 to 120 px (view only, not saved); 0 gives it back to the shared height.
+    int trackRowHeight(int track) const {
+        if (track < 0 || track >= trackCount() || trackHeights.empty()) return rowPx;
+        const auto id = controller.document().trackId(TrackRole::session, track);
+        for (const auto& own : trackHeights) if (own.first == id) return own.second;
+        return rowPx;
+    }
+    bool setTrackRowHeight(int track, int pixels) {
+        if (track < 0 || track >= trackCount()) return false;
+        const auto id = controller.document().trackId(TrackRole::session, track);
+        const int was = trackRowHeight(track);
+        std::erase_if(trackHeights, [&](const auto& own) { return own.first == id; });
+        if (pixels > 0 && std::clamp(pixels, minRowHeight, maxRowHeight) != rowPx) trackHeights.emplace_back(id, std::clamp(pixels, minRowHeight, maxRowHeight));
+        if (trackRowHeight(track) == was) return false;
+        scrollYpx = std::clamp(scrollYpx, 0, maxScrollY());
+        repaint(); notifyView();
+        return true;
+    }
+    // PARITY-32: a track whose folder is collapsed has no row at all (zero height); it still plays.
+    bool rowHidden(int track) const noexcept {
+        const auto& d = controller.document();
+        return !d.trackFolders.empty() && track >= 0 && track < d.trackCount() && d.trackFolders.hidden(d.trackId(TrackRole::session, track));
+    }
+    int rowHeightAt(int displayRow) const {
+        if (displayRow < 0 || displayRow >= trackCount()) return rowPx;
+        return rowHidden(displayRow) ? 0 : trackRowHeight(displayRow);
+    }
+    int contentHeight() const noexcept { return displayRowCount() * rowPx + extraLanesAbove(displayRowCount()); }
     int maxScrollY() const noexcept { return std::max(0, contentHeight() - laneAreaHeight()); }
     double xForTick(double tick) const noexcept { return headerWidth + (tick - scrollX) * ppt; }
     double tickAtX(double x) const noexcept { return scrollX + (x - headerWidth) / ppt; }
-    int rowTop(int displayRow) const noexcept { return topHeight + displayRow * rowHeight + extraLanesAbove(displayRow) - scrollYpx; }
+    int rowTop(int displayRow) const noexcept { return topHeight + displayRow * rowPx + extraLanesAbove(displayRow) - scrollYpx; }
     int blockHeight(int displayRow) const noexcept {
-        return rowHeight + automationHeightAt(displayRow) + takeLaneCount(timelineRow(displayRow)) * takeLaneHeight;
+        return rowHeightAt(displayRow) + automationHeightAt(displayRow) + takeLaneCount(timelineRow(displayRow)) * takeLaneHeight;
     }
     int automationHeightAt(int displayRow) const noexcept {
-        return inlineAutomationRow >= 0 && displayRow == inlineAutomationRow ? inlineAutomationHeight : 0;
+        return inlineAutomationRow >= 0 && displayRow == inlineAutomationRow && !rowHidden(displayRow) ? inlineAutomationHeight : 0;
     }
     void setInlineAutomationTrack(int track) {
         const int row = track >= 0 && track < trackCount() ? displayRowOf(track) : -1;
@@ -226,14 +271,14 @@ public:
     }
     juce::Rectangle<int> inlineAutomationBounds() const noexcept {
         if (inlineAutomationRow < 0) return {};
-        return {0, rowTop(inlineAutomationRow) + rowHeight, getWidth(), inlineAutomationHeight};
+        return {0, rowTop(inlineAutomationRow) + rowHeightAt(inlineAutomationRow), getWidth(), inlineAutomationHeight};
     }
     // The row whose block (with automation and take lanes) is at `y`.
     int displayRowAt(int y) const noexcept {
         if (y < topHeight) return -1;
         const int at = y - topHeight + scrollYpx;
-        if (laneTracks.empty() && inlineAutomationRow < 0) {
-            const int row = at / rowHeight;
+        if (laneTracks.empty() && inlineAutomationRow < 0 && trackHeights.empty() && controller.document().trackFolders.empty()) {
+            const int row = at / rowPx;
             return row >= 0 && row < displayRowCount() ? row : -1;
         }
         for (int d = 0, top = 0; d < displayRowCount(); ++d) {
@@ -242,10 +287,10 @@ public:
         }
         return -1;
     }
-    juce::Rectangle<int> rowBounds(int row) const noexcept { return {0, rowTop(displayRowOf(row)), getWidth(), rowHeight}; }
+    juce::Rectangle<int> rowBounds(int row) const noexcept { return {0, rowTop(displayRowOf(row)), getWidth(), rowHeightAt(displayRowOf(row))}; }
     juce::Rectangle<float> regionBounds(const timeline::Region& r) const noexcept {
         const float x0 = static_cast<float>(xForTick(static_cast<double>(r.start))), x1 = static_cast<float>(xForTick(static_cast<double>(r.end())));
-        return {x0, static_cast<float>(rowTop(displayRowOf(r.row)) + 3), std::max(1.0f, x1 - x0), static_cast<float>(rowHeight - 6)};
+        return {x0, static_cast<float>(rowTop(displayRowOf(r.row)) + 3), std::max(1.0f, x1 - x0), static_cast<float>(rowHeightAt(displayRowOf(r.row)) - 6)};
     }
     juce::Rectangle<float> regionBounds(std::uint32_t id) const noexcept {
         const auto* r = shown().find(id);
@@ -290,13 +335,22 @@ public:
     }
     // How many take lanes are open under a row: none unless its track shows them and has takes.
     int takeLaneCount(int row) const noexcept {
-        if (laneTracks.empty() || !takeLanesShown(row)) return 0;
+        if (laneTracks.empty() || !takeLanesShown(row) || rowHidden(row)) return 0;
         int count = 0;
         for (const auto& take : committed().takes) count += take.row == row ? 1 : 0;
         return count;
     }
     int extraLanesAbove(int displayRow) const noexcept {
-        const int automation = inlineAutomationRow >= 0 && inlineAutomationRow < displayRow ? inlineAutomationHeight : 0;
+        int own = 0;   // the rows above with a height of their own
+        for (const auto& h : trackHeights) {
+            const int slot = controller.document().trackSlot(h.first, TrackRole::session);
+            if (slot >= 0 && slot < displayRow) own += h.second - rowPx;
+        }
+        for (int t = 0, n = std::min(displayRow, trackCount()); t < n; ++t) if (rowHidden(t)) own -= trackRowHeight(t);   // a hidden row gives back its whole slot
+        return own + extraLanesAboveFixed(displayRow);
+    }
+    int extraLanesAboveFixed(int displayRow) const noexcept {
+        const int automation = inlineAutomationRow >= 0 && inlineAutomationRow < displayRow && !rowHidden(inlineAutomationRow) ? inlineAutomationHeight : 0;
         if (laneTracks.empty()) return automation;
         int lanes = 0;
         for (int t = 0, tracks = std::min(displayRow, trackCount()); t < tracks; ++t) lanes += takeLaneCount(t);
@@ -319,7 +373,7 @@ public:
     // Lane `lane` under a track, across the header and the lanes.
     juce::Rectangle<int> takeLaneBounds(int track, int lane) const noexcept {
         const int displayRow = displayRowOf(track);
-        return {0, rowTop(displayRow) + rowHeight + automationHeightAt(displayRow) + lane * takeLaneHeight,
+        return {0, rowTop(displayRow) + rowHeightAt(displayRow) + automationHeightAt(displayRow) + lane * takeLaneHeight,
                 getWidth(), takeLaneHeight};
     }
     // Where a take is drawn in its lane: at its song position, like a clip.
@@ -577,10 +631,11 @@ public:
         if (!markerThere) selectedMarker = 0;
         if (takeById(selectedTake) == nullptr) selectedTake = 0;
         if (laneScope != controller.document().identityScope) {
-            laneTracks.clear(); laneScope = controller.document().identityScope; timeSelection.reset();
+            laneTracks.clear(); trackHeights.clear(); laneScope = controller.document().identityScope; timeSelection.reset();
         }
         if (timeSelection && timeSelection->second > t.length()) timeSelection.reset();
         std::erase_if(laneTracks, [&](TrackId id) { return controller.document().trackSlot(id, TrackRole::session) < 0; });
+        std::erase_if(trackHeights, [&](const auto& own) { return controller.document().trackSlot(own.first, TrackRole::session) < 0; });
         cursor = std::clamp<std::int64_t>(cursor, 0, t.length());
         const int d = displayRowOf(focus);
         if (d < 0 || d >= displayRowCount()) focus = timelineRow(0);
@@ -867,16 +922,38 @@ public:
         if (tick > committed().length()) { say("A tempo change must be inside the song."); return; }
         const double now = controller.songTempo().tempoAt(static_cast<double>(tick));
         const juce::String where = "Bar " + barBeat(tick);
-        askForName("Tempo from " + where + " (60-200 BPM)", juce::String(now, std::abs(now - std::round(now)) < 0.005 ? 0 : 2),
+        askForName("Tempo from " + where + " (20-999 BPM)", juce::String(now, std::abs(now - std::round(now)) < 0.005 ? 0 : 2),
             [this, tick](const juce::String& text) {
                 const auto value = text.trim().upToFirstOccurrenceOf(" ", false, true);
                 const double bpm = value.getDoubleValue();
                 if (value.isEmpty() || !value.containsOnly("0123456789.") || !timeline::validTempo(bpm)) {
-                    say("Enter a tempo from 60 to 200 BPM.");
+                    say("Enter a tempo from 20 to 999 BPM.");
                     return;
                 }
                 if (const auto done = songCommand(command::SetTempoChange{tick, bpm}); done.ok && !done.changed)
                     say("The tempo there is already " + tempoLabel(bpm) + ".");
+            });
+    }
+    // PARITY-24 part 2: a gradual tempo change from `from` (the cursor) to `to`: asks for the tempo it ends on, then
+    // replaces the tempo changes in between with a run of small steps (TempoRamp.h) as one Undo step.
+    void askTempoRamp(std::int64_t from, std::int64_t to) {
+        if (from <= 0 || to <= from) { say("Put the cursor after the start of the song, then ramp to a later point."); return; }
+        if (to > committed().length()) { say("A tempo ramp must end inside the song."); return; }
+        const double start = controller.songTempo().tempoAt(static_cast<double>(from));
+        const double now = controller.songTempo().tempoAt(static_cast<double>(to));
+        askForName("Ramp from " + tempoLabel(start) + " at bar " + barBeat(from) + " to this tempo at bar " + barBeat(to) + " (20-999 BPM)",
+            juce::String(now, std::abs(now - std::round(now)) < 0.005 ? 0 : 2), [this, from, to, start](const juce::String& text) {
+                const auto value = text.trim().upToFirstOccurrenceOf(" ", false, true);
+                const double bpm = value.getDoubleValue();
+                if (value.isEmpty() || !value.containsOnly("0123456789.") || !timeline::validTempo(bpm)) { say("Enter a tempo from 20 to 999 BPM."); return; }
+                const auto ramp = tempo_ramp::steps(from, to, start, bpm);
+                if (ramp.empty()) { say("That ramp cannot be made."); return; }
+                std::vector<command::Command> edits;
+                for (const auto& change : committed().tempoChanges)
+                    if (change.tick >= from && change.tick <= to) edits.push_back(command::RemoveTempoChange{change.tick});
+                for (const auto& step : ramp) edits.push_back(command::SetTempoChange{step.tick, step.bpm});
+                if (committed().tempoChanges.size() + ramp.size() > timeline::maxTempoChanges) { say("There are too many tempo changes for that ramp."); return; }
+                clipCommands(edits, "Ramp tempo");
             });
     }
     // Analyse one or more Song clips in their arrangement positions and commit one chord track edit.
@@ -1018,7 +1095,14 @@ public:
         return clipCommand(command::MoveSongClips{ids, 0, direction}, "Move to another lane").changed;
     }
     void moveFocus(int direction) {
-        const int d = std::clamp(displayRowOf(focus) + direction, 0, displayRowCount() - 1);
+        int d = displayRowOf(focus);
+        const int step = direction < 0 ? -1 : 1;
+        for (int left = std::abs(direction); left > 0; --left) {   // rows inside a collapsed folder are stepped over
+            int next = d + step;
+            while (next >= 0 && next < displayRowCount() && rowHidden(next)) next += step;
+            if (next < 0 || next >= displayRowCount()) break;
+            d = next;
+        }
         setFocusRow(timelineRow(d)); scrollRowIntoView(focus);
     }
     void jumpToAdjacentStart(const auto& ranges, bool forward, const char* rangeName) {
@@ -1117,7 +1201,7 @@ public:
         plan.message = "Drop on a free track lane, to the right of its name.";
         if (!getLocalBounds().contains(pointer) || pointer.x < headerWidth || pointer.y < topHeight) return plan;
         const int displayRow = displayRowAt(pointer.y);
-        if (displayRow < 0 || pointer.y >= rowTop(displayRow) + rowHeight) return plan;
+        if (displayRow < 0 || pointer.y >= rowTop(displayRow) + rowHeightAt(displayRow)) return plan;
         plan.row = timelineRow(displayRow);
         const auto& d = controller.document();
         if (!controller.canImportBrowserSample(plan.row, d.selectedScene, true)) return plan;
@@ -1144,7 +1228,7 @@ public:
     // The clip list's double-click: the item at the play position, on the focused pattern lane or the clip's own track.
     bool placeItemAtCursor(const clipbin::Item& item) {
         const int lane = timeline::isPatternRow(focus) ? focus : timeline::rackRowBase;
-        const auto pointer = juce::Point<int>(juce::roundToInt(xForTick(static_cast<double>(cursor))), rowTop(displayRowOf(lane)) + rowHeight / 2);
+        const auto pointer = juce::Point<int>(juce::roundToInt(xForTick(static_cast<double>(cursor))), rowTop(displayRowOf(lane)) + rowHeightAt(displayRowOf(lane)) / 2);
         auto plan = planDrop(item, {std::max(pointer.x, headerWidth), pointer.y});
         if (!plan.valid) { say(plan.message); return false; }
         plan.tick = cursor;   // exactly where the play position is, not the grid point nearest to a pixel
@@ -1202,9 +1286,13 @@ public:
     // The items of the right-click menus.
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
-                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
+                   cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdStretch, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
+                   cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
+                   cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderDissolve,
+                   cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdVersionBase = 240,
+                   cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeRemove,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
     juce::PopupMenu placeMenu(int row) const {
@@ -1226,7 +1314,7 @@ public:
         return menu;
     }
     void showPlaceMenu(int row, std::int64_t tick) {
-        const auto area = juce::Rectangle<int>(juce::roundToInt(xForTick(static_cast<double>(tick))), rowTop(displayRowOf(row)), 1, rowHeight);
+        const auto area = juce::Rectangle<int>(juce::roundToInt(xForTick(static_cast<double>(tick))), rowTop(displayRowOf(row)), 1, rowHeightAt(displayRowOf(row)));
         launch(placeMenu(row), area, [this, row, tick](int id) {
             if (id == placeNewClip) newClipHere(row, tick);
             else if (id >= placePatternBase && id < placePatternBase + 1000) place(row, id - placePatternBase, tick);
@@ -1374,7 +1462,7 @@ public:
             return hit;
         }
         hit.displayRow = displayRowAt(p.y);
-        if (const int below = hit.displayRow >= 0 ? p.y - rowTop(hit.displayRow) - rowHeight : -1; below >= 0) {
+        if (const int below = hit.displayRow >= 0 ? p.y - rowTop(hit.displayRow) - rowHeightAt(hit.displayRow) : -1; below >= 0) {
             // Under the row: one of its track's take lanes, in the header (its label) or across the lanes.
             const int takeOffset = below - automationHeightAt(hit.displayRow);
             if (takeOffset < 0 || takeLaneCount(timelineRow(hit.displayRow)) == 0) return hit;
@@ -1458,6 +1546,7 @@ public:
         drag.origin = e.getPosition();
         drag.anchorTick = tickAtX(static_cast<double>(e.x));
         drag.mods = e.mods;
+        if (envelopeMouseDown(e)) return;
         if (e.mods.isPopupMenu()) { rightClick(hit, e); drag = {}; return; }
         if (timeSelection) { timeSelection.reset(); repaint(); }
         if (hit.displayRow >= 0 && hit.zone != Zone::header) setFocusRow(timelineRow(hit.displayRow));
@@ -1466,6 +1555,7 @@ public:
         case Zone::header:
             if (hit.displayRow >= 0) {
                 const int row = timelineRow(hit.displayRow);
+                if (!timeline::isPatternRow(row) && isFolderLead(row) && folderToggleRect(hit.displayRow).expanded(2).contains(e.getPosition())) { toggleFolder(row); break; }
                 if (!timeline::isPatternRow(row) && armRect(hit.displayRow).expanded(2).contains(e.getPosition())) { toggleArm(row); break; }
                 if (!takesOf(row).empty() && takeLanesButtonRect(hit.displayRow).expanded(2).contains(e.getPosition())) { toggleTakeLanes(row); break; }
                 setFocusRow(row); scrollRowIntoView(focus);
@@ -1530,10 +1620,12 @@ public:
                 drag.grabbed = hit.region; drag.base = baseTimeline();
                 break;
             }
-            if (hit.edge != Edge::none && !extend) {
+            // Shift on an audio clip's right edge stretches its audio instead of trimming it.
+            const bool stretching = hit.edge == Edge::right && e.mods.isShiftDown() && !e.mods.isCommandDown() && isAudioRegion(*r);
+            if (hit.edge != Edge::none && (!extend || stretching)) {
                 // Resizing is about one clip: select just it.
                 if (!wasSelected || selected.size() > 1) setSelection({hit.region});
-                drag.kind = hit.edge == Edge::left ? DragKind::trimStart : DragKind::trimEnd;
+                drag.kind = stretching ? DragKind::stretch : hit.edge == Edge::left ? DragKind::trimStart : DragKind::trimEnd;
                 drag.grabbed = hit.region; drag.base = baseTimeline();
                 drag.edgeTick = hit.edge == Edge::left ? r->start : r->end();
                 drag.grabOffset = static_cast<double>(drag.edgeTick) - drag.anchorTick;
@@ -1594,6 +1686,7 @@ public:
         const bool bypass = e.mods.isAltDown();
         const double tickNow = tickAtX(static_cast<double>(pos.x));
         switch (drag.kind) {
+        case DragKind::envelope: envelopeMouseDrag(e); break;
         case DragKind::warp: {
             const auto* r=drag.base->find(drag.grabbed); if(!r)break;
             const auto id=drag.grabbed;const auto index=drag.warpIndex;
@@ -1625,7 +1718,7 @@ public:
             if (grabbed == nullptr) break;
             const auto newStart = snapTick(tickNow + drag.grabOffset, bypass);
             const auto delta = newStart - grabbed->start;
-            const int rows = timeline::isPatternRow(grabbed->row) ? static_cast<int>(std::lround(static_cast<double>(pos.y - drag.origin.y) / rowHeight)) : 0;
+            const int rows = timeline::isPatternRow(grabbed->row) ? static_cast<int>(std::lround(static_cast<double>(pos.y - drag.origin.y) / rowPx)) : 0;
             const auto ids = drag.ids;
             if (drag.kind == DragKind::move) {
                 drag.label = ids.size() == 1 ? "Move clip" : "Move clips";
@@ -1651,6 +1744,13 @@ public:
             drag.label = drag.kind == DragKind::trimStart ? "Trim clip start" : "Resize clip";
             if (drag.kind == DragKind::trimStart) { drag.apply = [=](timeline::Timeline& t) { return t.trimStart(id, edgeNow); }; drag.change = command::TrimSongClipStart{id, edgeNow, automationFollowsClips}; }
             else { drag.apply = [=](timeline::Timeline& t) { return t.trimEnd(id, edgeNow); }; drag.change = command::TrimSongClipEnd{id, edgeNow, automationFollowsClips}; }
+            updatePreview(); break;
+        }
+        case DragKind::stretch: {
+            const auto id = drag.grabbed;
+            const auto edgeNow = snapTick(tickNow + drag.grabOffset, bypass);
+            drag.label = "Stretch clip";
+            drag.apply = [=](timeline::Timeline& t) { return t.stretch(id, edgeNow); }; drag.change = command::StretchSongClip{id, edgeNow};
             updatePreview(); break;
         }
         case DragKind::fadeIn: case DragKind::fadeOut: {
@@ -1739,7 +1839,7 @@ public:
         preview.reset();
         switch (kind) {
         case DragKind::move: case DragKind::copy: case DragKind::slip: case DragKind::trimStart: case DragKind::trimEnd:
-        case DragKind::warp: case DragKind::fadeIn: case DragKind::fadeOut:
+        case DragKind::stretch: case DragKind::warp: case DragKind::fadeIn: case DragKind::fadeOut: case DragKind::envelope:
             if (active && finished.apply) {
                 // Clip and warp marker drags run their command.
                 bool done = false, said = false;
@@ -1816,6 +1916,11 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
         const float dy = wheel.isReversed ? -wheel.deltaY : wheel.deltaY;
+        if (e.mods.isCommandDown() && e.mods.isAltDown()) {   // only the track under the pointer
+            if (const int row = displayRowAt(e.y); row >= 0 && row < trackCount()) setTrackRowHeight(row, trackRowHeight(row) + juce::roundToInt(dy * 12.0f));
+            return;
+        }
+        if (e.mods.isCommandDown() && e.mods.isShiftDown()) { setRowHeight(rowPx + juce::roundToInt(dy * 12.0f)); return; }
         if (e.mods.isCommandDown()) { zoomBy(std::pow(1.6, static_cast<double>(dy) * 2.0), e.x); return; }
         if (e.mods.isShiftDown() || wheel.deltaX != 0.0f) {
             const double amount = wheel.deltaX != 0.0f ? static_cast<double>(wheel.deltaX) : static_cast<double>(dy);
@@ -1834,6 +1939,7 @@ public:
         if (mods.isAltDown()) return false;
         const auto letter = juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(code));
         if (code == juce::KeyPress::escapeKey && controller.cancelWarpPreparation()) return true;
+        if (code == juce::KeyPress::escapeKey && envelopeClip != 0) { envelopeClip = 0; repaint(); return true; }
         if (code == juce::KeyPress::escapeKey) {
             if (dragging()) { if (drag.kind == DragKind::timeRange) timeSelection.reset(); drag = {}; preview.reset(); repaint(); return true; }
             clearSelection(); return true;
@@ -1911,11 +2017,14 @@ public:
     }
 
 private:
-    enum class DragKind { warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp };
+    std::uint32_t envelopeClip{};   // 0: no envelope is being edited
+    timeline::ClipEnvelopeTarget envelopeTarget{};
+    enum class DragKind { envelope, stretch, warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp };
     struct Drag {
         DragKind kind{DragKind::none};
         bool active{};
-        std::size_t warpIndex{};
+        std::size_t warpIndex{};   // also the envelope point being dragged
+        std::vector<timeline::EnvelopePoint> envelope;
         std::int64_t tempoTo{};
         std::int64_t fromTick{}, toTick{};   // a marker drag's target tick; a loop drag's range
         juce::Point<int> origin;
@@ -1981,6 +2090,17 @@ private:
         scrollX = std::clamp(scrollX, 0.0, maxScrollTicks());
         repaint(); notifyView(); stateChanged();
     }
+    // The decoded audio of each selected audio placement, in selection order (placements with none are left out).
+    std::vector<SessionClip> selectedAudioSources() const {
+        std::vector<SessionClip> found;
+        for (const auto id : selected) {
+            const auto* r = committed().find(id);
+            if (r == nullptr || r->isPattern() || !isAudioRegion(*r)) continue;
+            auto clip = controller.document().placementContent(*r);
+            if (clip.audio && !clip.audio->streamed()) found.push_back(std::move(clip));
+        }
+        return found;
+    }
     void say(const juce::String& text) { if (onMessage) onMessage(text); }
     void stateChanged() { repaint(); if (onStateChanged) onStateChanged(); }
     void notifyView() { if (onViewChanged) onViewChanged(); }
@@ -1995,7 +2115,7 @@ private:
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(area)), std::move(done));
     }
     void autoScroll(int x) {
-        if (drag.kind == DragKind::marquee || drag.kind == DragKind::move || drag.kind == DragKind::copy || drag.kind == DragKind::slip || drag.kind == DragKind::trimEnd
+        if (drag.kind == DragKind::marquee || drag.kind == DragKind::move || drag.kind == DragKind::copy || drag.kind == DragKind::slip || drag.kind == DragKind::trimEnd || drag.kind == DragKind::stretch
             || drag.kind == DragKind::loopNew || drag.kind == DragKind::loopEnd || drag.kind == DragKind::scrub || drag.kind == DragKind::comp) {
             const int right = getWidth() - 24;
             if (x > right) setScrollTicks(scrollX + std::min(40, x - right) * 0.6 / ppt);
@@ -2030,7 +2150,20 @@ private:
                     menu.addItem(cmdQuickSampleSource, "Quick sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickGranularSource, "Quick granular sample source to Channel Rack", canSample);
                     menu.addItem(cmdQuickResynthesisSource, "Quick resynthesis of source to Channel Rack", canSample && source.audio != nullptr);
+                    juce::PopupMenu slices;
+                    for (const int n : {4, 8, 16})
+                        slices.addItem(cmdQuickSliceBase + n, "Into " + juce::String(n) + " channels", canSample
+                            && doc.channelRack.channelCount + n + 1 <= rack::maxChannels && source.audio != nullptr && !source.audio->streamed());
+                    slices.addItem(cmdQuickSliceBase + 99, "At attacks (finds them first)", canSample && source.audio != nullptr && !source.audio->streamed());
+                    menu.addSubMenu("Quick slice source to Channel Rack", slices, canSample && source.audio != nullptr);
+                    {   // T2-01: two or more selected audio clips become one multisample
+                        const auto clips = selectedAudioSources();
+                        menu.addItem(cmdQuickSliceBase, "Multisample the " + juce::String(static_cast<int>(clips.size())) + " selected clips to Channel Rack",
+                                     controller.canEditMidiClips() && doc.channelRack.channelCount < rack::maxChannels && clips.size() >= 2
+                                         && clips.size() <= static_cast<std::size_t>(rack::maxKeyZones));
+                    }
                     menu.addItem(cmdClipPitch, "Transpose and detune...");
+                    menu.addItem(cmdStretch,"Stretch end to the play position",cursorTick()>r->start && cursorTick()!=r->end() && !r->loopSource && !r->reversed);
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     juce::PopupMenu warpMode;
                     warpMode.addItem(cmdCachedWarp, "Pitch-preserving", !r->needsWarpCache(), r->needsWarpCache());
@@ -2055,6 +2188,9 @@ private:
                     shapes(timeline::FadeEdge::in, "Fade-in shape", r->fadeInCurve);
                     shapes(timeline::FadeEdge::out, "Fade-out shape", r->fadeOutCurve);
                     shapes(timeline::FadeEdge::crossfade, "Crossfade shape", r->crossfadeCurve);
+                    menu.addItem(cmdEnvelopeVolume, "Edit volume envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::volume);
+                    menu.addItem(cmdEnvelopePan, "Edit pan envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::pan);
+                    menu.addItem(cmdEnvelopeRemove, "Remove envelopes", !r->volumeEnvelope.empty() || !r->panEnvelope.empty());
                 }
             }
             menu.addSeparator();
@@ -2110,6 +2246,7 @@ private:
                     break;
                 }
                 case cmdClipPitch: askForClipPitch(chordSelection, scope); break;
+                case cmdStretch: clipCommand(command::StretchSongClip{region, cursorTick()}, "Stretch clip"); break;
                 case cmdWarp: enableWarp(region); break;
                 case cmdCachedWarp:
                 case cmdLiveRepitch:
@@ -2124,6 +2261,13 @@ private:
                 case cmdDisableWarp: clipCommand(command::SetSongClipWarp{region, {}}, "Disable audio warp"); break;
                 case cmdRebuildWarp: controller.retryWarpPreparation();break;
                 case cmdDetectTransients: detectTransients(region); break;
+                case cmdEnvelopeVolume: editEnvelope(region, timeline::ClipEnvelopeTarget::volume); break;
+                case cmdEnvelopePan: editEnvelope(region, timeline::ClipEnvelopeTarget::pan); break;
+                case cmdEnvelopeRemove:
+                    for (const auto target : {timeline::ClipEnvelopeTarget::volume, timeline::ClipEnvelopeTarget::pan})
+                        if (const auto* r = committed().find(region); r != nullptr && !(target == timeline::ClipEnvelopeTarget::volume ? r->volumeEnvelope : r->panEnvelope).empty())
+                            clipCommand(command::SetSongClipEnvelope{region, target, {}});
+                    break;
                 case cmdSplit: splitAtCursor(); break; case cmdMute: toggleMuteSelection(); break;
                 case cmdSlipLeft: slipSelection(-timeline::ticksPerStep); break; case cmdSlipRight: slipSelection(timeline::ticksPerStep); break;
                 case cmdSourceLoop: toggleSourceLoopSelection(); break; case cmdReverse: toggleReverseSelection(); break;
@@ -2148,7 +2292,32 @@ private:
                     else say("The Song selection changed while the menu was open.");
                     break;
                 case cmdFitChords: fitNotesToChords(region); break;
-                default: break;
+                default:
+                    if (id == cmdQuickSliceBase) {
+                        if (scope != controller.document().identityScope || selected != chordSelection) { say("The Song selection changed while the menu was open."); break; }
+                        const auto result = command::quickMultisampleToRack(controller, selectedAudioSources());
+                        if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                        say(result.ok ? juce::String("Added a multisample to Channel Rack.") : result.error);
+                        break;
+                    }
+                    if (id > cmdQuickSliceBase && id <= cmdQuickSliceBase + 99) {
+                        const auto& current = controller.document();
+                        const auto* placement = committed().find(region);
+                        if (scope != current.identityScope || placement == nullptr || placement->isPattern()) { say("That Song clip changed while the menu was open."); break; }
+                        const auto clip = current.placementContent(*placement);
+                        if (!audio || clip.audio != audio || clip.audioFilePath != path) { say("That Song clip's audio changed while the menu was open."); break; }
+                        if (controller.isTrackFrozen(placement->row)) { say("Unfreeze the track before creating a sampler."); break; }
+                        if (id == cmdQuickSliceBase + 99) {
+                            const auto result = command::quickSliceAtAttacks(controller, clip);
+                            if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                            say(result.ok ? juce::String("Added the sampler to Channel Rack; finding its attacks...") : result.error);
+                            break;
+                        }
+                        const auto result = command::quickSliceToRack(controller, clip, id - cmdQuickSliceBase);
+                        if (result.changed && onRackSampleCreated) onRackSampleCreated();
+                        say(result.ok ? "Added " + juce::String(id - cmdQuickSliceBase) + " slice channels to Channel Rack." : result.error);
+                    }
+                    break;
                 }
             });
         } else if (hit.zone == Zone::lane && hit.displayRow >= 0) {
@@ -2173,16 +2342,24 @@ private:
                 else if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
             });
         } else if (hit.zone == Zone::chordStrip) {
-            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, selectChordClips, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500, bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
+            enum { add = 8001, jump, loop, resize, remove, splitChord, joinChord, addChordFromClips, fitChordToClips, selectChordClips,
+                   moveChord, swapPreviousChord, swapNextChord, rootBase = 8100, qualityBase = 8200, trackBase = 8300, arpeggioBase = 8500,
+                   bassBase = 8700, pulsesBase = 8900, descendingBase = 9100, octaveBassBase = 9300, upDownBase = 9700 };
             const auto scope = controller.document().identityScope;
             constexpr int zoomChord = 8050, copyChord = 8051;
             const auto playPosition = cursor;
             const auto* found = committed().findChord(hit.chord);
             const auto expected = found ? *found : timeline::SongChord{};
-            const auto* nextChord = found ? committed().chordAt(expected.end) : nullptr;
-            const auto adjacent = nextChord && nextChord->start == expected.end
-                && nextChord->root == expected.root && nextChord->quality == expected.quality
-                ? *nextChord : timeline::SongChord{};
+            const auto* joinCandidate = found ? committed().chordAt(expected.end) : nullptr;
+            const auto adjacent = joinCandidate && joinCandidate->start == expected.end
+                && joinCandidate->root == expected.root && joinCandidate->quality == expected.quality
+                ? *joinCandidate : timeline::SongChord{};
+            timeline::SongChord previousNeighbour{}, nextNeighbour{};
+            if (found)
+                for (const auto& chord : committed().chords) {
+                    if (chord.end <= expected.start) previousNeighbour = chord;
+                    if (chord.start >= expected.end && nextNeighbour.id == 0) nextNeighbour = chord;
+                }
             const auto start = committed().loopStart, end = committed().loopEnd;
             const auto& key = controller.document().musicalScale;
             const int createRoot = key.defined && key.valid() ? key.rootPitchClass : 0;
@@ -2211,6 +2388,13 @@ private:
                 const auto copyEnd = playPosition + (expected.end - expected.start);
                 menu.addItem(copyChord, "Copy chord to playhead", committed().chords.size() < timeline::maxChords
                              && copyEnd <= committed().length() && committed().chordsOverlapping(playPosition, copyEnd).empty());
+                const auto moveEnd = playPosition + (expected.end - expected.start);
+                const auto moveBlocked = committed().chordsOverlapping(playPosition, moveEnd);
+                const bool moveClear = moveEnd <= committed().length()
+                    && (moveBlocked.empty() || (moveBlocked.size() == 1 && moveBlocked.front().id == expected.id));
+                menu.addItem(moveChord, "Move chord to playhead", playPosition != expected.start && moveClear);
+                menu.addItem(swapPreviousChord, "Swap with previous chord", previousNeighbour.id != 0);
+                menu.addItem(swapNextChord, "Swap with next chord", nextNeighbour.id != 0);
                 menu.addItem(zoomChord, "Zoom to chord");
                 menu.addItem(loop, "Loop this chord");
                 menu.addItem(splitChord, "Split chord at play position",
@@ -2224,7 +2408,8 @@ private:
                                  && selectedRange != std::pair{expected.start, expected.end});
                 menu.addItem(resize, "Use current loop as chord range"); menu.addItem(remove, "Delete chord");
             }
-            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, playPosition, adjacent, selectedRange, tracks = std::move(tracks)](int id) {
+            launch(std::move(menu), area, [this, scope, expected, start, end, createRoot, playPosition, adjacent,
+                                           previousNeighbour, nextNeighbour, selectedRange, tracks = std::move(tracks)](int id) {
                 if (scope != controller.document().identityScope) return;
                 if (id == add) {
                     if (committed().loopStart == start && committed().loopEnd == end) addChordFromLoop(createRoot);
@@ -2243,6 +2428,41 @@ private:
                     if (cursor != playPosition) return;
                     songCommand(command::AddSongChord{playPosition, playPosition + (expected.end - expected.start),
                                                        expected.root, expected.quality}, "Copy Song chord");
+                }
+                else if (id == moveChord) {
+                    if (cursor != playPosition || playPosition == expected.start) return;
+                    next.start = playPosition;
+                    next.end = playPosition + (expected.end - expected.start);
+                    songCommand(command::EditSongChord{next.id, next.start, next.end, next.root, next.quality}, "Move Song chord");
+                }
+                else if (id == swapPreviousChord || id == swapNextChord) {
+                    const auto neighbour = id == swapPreviousChord ? previousNeighbour : nextNeighbour;
+                    const auto* currentNeighbour = committed().findChord(neighbour.id);
+                    if (!currentNeighbour || *currentNeighbour != neighbour) return;
+                    const auto& earlier = expected.start < neighbour.start ? expected : neighbour;
+                    const auto& later = expected.start < neighbour.start ? neighbour : expected;
+                    const auto lengthEarlier = earlier.end - earlier.start, lengthLater = later.end - later.start;
+                    const auto gap = later.start - earlier.end;
+                    const auto laterStart = earlier.start;
+                    const auto earlierStart = earlier.start + lengthLater + gap;
+                    const auto laterEnd = laterStart + lengthLater, earlierEnd = earlierStart + lengthEarlier;
+                    for (const auto& chord : committed().chords) {
+                        if (chord.id == earlier.id || chord.id == later.id) continue;
+                        if ((chord.start < laterEnd && chord.end > laterStart)
+                            || (chord.start < earlierEnd && chord.end > earlierStart)) {
+                            say("Another chord is in the way of that swap.");
+                            return;
+                        }
+                    }
+                    // Remove both first so neither temporary range overlaps the other.
+                    const auto result = command::CommandEngine(controller).batch({
+                        command::RemoveSongChord{earlier.id},
+                        command::RemoveSongChord{later.id},
+                        command::AddSongChord{laterStart, laterEnd, later.root, later.quality, later.id},
+                        command::AddSongChord{earlierStart, earlierEnd, earlier.root, earlier.quality, earlier.id}},
+                        "Swap Song chords");
+                    if (!result.ok) say(result.error);
+                    else if (result.changed) afterEdit();
                 }
                 else if (id == zoomChord) zoomToRange(expected.start, expected.end);
                 else if (id == loop) loopChord(expected, scope);
@@ -2328,9 +2548,9 @@ private:
                 menu.addItem(fitSectionToClips, "Fit section to selected clips",
                              selectedRange.first < selectedRange.second
                                  && selectedRange != std::pair{expected.start, expected.end});
-                // Only the section and its clips move: chords, tempo, time signature, markers, automation and the loop stay.
-                menu.addItem(moveHere, "Move section and clips to playhead (chords, tempo and automation stay)", target != found->start);
-                menu.addItem(copyHere, "Copy section and clips to playhead", target >= found->end || target + (found->end - found->start) <= found->start);
+                // The section, its clips and wholly-contained chords move; tempo, markers, automation and the loop stay.
+                menu.addItem(moveHere, "Move section, clips and chords to playhead (tempo and automation stay)", target != found->start);
+                menu.addItem(copyHere, "Copy section, clips and chords to playhead", target >= found->end || target + (found->end - found->start) <= found->start);
                 // Reordering (T2-04): the sections are kept in Song order, so the neighbours are the ones on either side.
                 menu.addItem(swapPrevious, "Swap with previous section", neighbours.first.id != 0);
                 menu.addItem(swapNext, "Swap with next section", neighbours.second.id != 0);
@@ -2485,6 +2705,7 @@ private:
                 menu.addItem(cmdConsolidate, "Consolidate time selection (Ctrl+J)", timeSelection.has_value() && onConsolidate != nullptr);
                 menu.addSeparator();
                 menu.addItem(cmdTempo, "Add tempo change here...", tick > 0);
+                menu.addItem(cmdRampTempo, "Ramp tempo from the cursor to here...", cursor > 0 && tick > cursor);
                 menu.addItem(cmdRemoveTempo, "Remove all tempo changes", !committed().tempoChanges.empty());
                 menu.addSeparator();
                 const auto bar = static_cast<int>(committed().meterMap().barAt(static_cast<double>(tick)).index);
@@ -2495,6 +2716,7 @@ private:
                 if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
                 else if (id == cmdConsolidate && timeSelection) consolidateSelection();
                 else if (id == cmdTempo) askTempo(tick);
+                else if (id == cmdRampTempo) askTempoRamp(cursor, tick);
                 else if (id == cmdRemoveTempo) songCommand(command::ClearTempoChanges{});
                 else if (id == cmdMeter) askMeter(static_cast<int>(committed().meterMap().barAt(static_cast<double>(tick)).index));
                 else if (id == cmdRemoveMeter) songCommand(command::ClearMeterChanges{});
@@ -2536,6 +2758,89 @@ private:
 public:
     // Enabled audio inputs of the current device, in the order the audio callback receives them. Set by the owner.
     std::function<juce::StringArray()> inputNames;
+    // ---- track folders (PARITY-32) ---------------------------------------------------------------------------
+    juce::Rectangle<int> folderToggleRect(int displayRow) const { return {headerWidth - 50, rowTop(displayRow) + 8, 16, 16}; }
+    bool isFolderLead(int track) const {
+        const auto& d = controller.document();
+        const auto id = d.trackId(TrackRole::session, track);
+        const auto* folder = d.trackFolders.folderOf(id);
+        return folder != nullptr && folder->members.front() == id;
+    }
+    bool setTrackFolders(TrackFolders next, const juce::String& label) {
+        const auto result = command::CommandEngine(controller).batch({command::SetTrackFolders{std::move(next)}}, label);
+        if (!result.ok && result.error.isNotEmpty()) say(result.error);
+        if (result.ok && result.changed) {
+            if (rowHidden(timeline::isPatternRow(focus) ? -1 : focus))   // focus was inside a folder that just closed: move it to the folder's row
+                if (const auto* f = controller.document().trackFolders.folderOf(controller.document().trackId(TrackRole::session, focus)))
+                    if (const int lead = controller.document().trackSlot(f->members.front(), TrackRole::session); lead >= 0) setFocusRow(lead);
+            scrollYpx = std::clamp(scrollYpx, 0, maxScrollY());
+            repaint(); notifyView();
+        }
+        return result.ok && result.changed;
+    }
+    bool toggleFolder(int track) {
+        const auto& d = controller.document();
+        const auto* folder = d.trackFolders.folderOf(d.trackId(TrackRole::session, track));
+        if (folder == nullptr) return false;
+        auto next = d.trackFolders;
+        next.toggle(folder->id);
+        return setTrackFolders(std::move(next), folder->collapsed ? "Expand " + juce::String(folder->name) : "Collapse " + juce::String(folder->name));
+    }
+    void folderMenuChosen(int track, int id) {
+        const auto& d = controller.document();
+        const auto tid = d.trackId(TrackRole::session, track);
+        const auto* mine = d.trackFolders.folderOf(tid);
+        auto next = d.trackFolders;
+        if (id == cmdFolderNew && mine == nullptr) {
+            if (next.create("Folder " + std::to_string(next.all().size() + 1), {tid}) == 0) { say("The project already has the most folders allowed (" + juce::String(static_cast<int>(maxTrackFolders)) + ")."); return; }
+            setTrackFolders(std::move(next), "Start a track folder");
+        } else if (id == cmdFolderAddAbove && mine == nullptr && track > 0) {
+            if (const auto* above = d.trackFolders.folderOf(d.trackId(TrackRole::session, track - 1)); above && next.addMember(above->id, tid))
+                setTrackFolders(std::move(next), "Add a track to a folder");
+        } else if (id == cmdFolderToggle && mine != nullptr) {
+            toggleFolder(track);
+        } else if (id == cmdFolderLeave && mine != nullptr) {
+            next.removeTrack(tid);
+            setTrackFolders(std::move(next), "Take a track out of its folder");
+        } else if (id == cmdFolderDissolve && mine != nullptr) {
+            next.remove(mine->id);
+            setTrackFolders(std::move(next), "Dissolve a track folder");
+        } else if (id == cmdFolderRename && mine != nullptr) {
+            askForName("Rename folder", juce::String(mine->name), [this, folderId = mine->id](const juce::String& text) {
+                auto renamed = controller.document().trackFolders;
+                if (text.isNotEmpty() && renamed.rename(folderId, text.toStdString())) setTrackFolders(std::move(renamed), "Rename a track folder");
+            });
+        }
+    }
+    // ---- track versions (PARITY-32) --------------------------------------------------------------------------
+    // What a row's header says: the folder's name when it stands for a closed folder, else the track's name, with the
+    // version that is playing when the track has several.
+    juce::String headerName(int row) const {
+        if (timeline::isPatternRow(row)) return "Pattern lane " + juce::String(row - timeline::rackRowBase + 1);
+        const auto& d = controller.document();
+        const auto id = d.trackId(TrackRole::session, row);
+        if (const auto* folder = d.trackFolders.folderOf(id); folder != nullptr && folder->collapsed && folder->members.front() == id)
+            return juce::String(folder->name) + " (" + juce::String(static_cast<int>(folder->members.size())) + ")";
+        auto name = d.tracks[static_cast<std::size_t>(row)].name;
+        for (const auto* v : committed().versionsOf(row)) if (v->active) name << " [" << juce::String::fromUTF8(v->name.c_str()) << "]";
+        return name;
+    }
+    void versionMenuChosen(int track, int id) {
+        using Action = command::TrackVersionAction;
+        int playing = 0, number = 0;
+        std::string current;
+        for (const auto* v : controller.timeline().versionsOf(track)) { ++number; if (v->active) { playing = number; current = v->name; } }
+        const auto edit = [this, track](Action action, int version, std::string name = {}) {
+            if (clipCommand(command::EditTrackVersion{track, action, version, std::move(name)}).changed) { repaint(); notifyView(); }
+        };
+        if (id == cmdVersionNew) edit(Action::add, 0);
+        else if (id == cmdVersionDelete && playing > 0) edit(Action::remove, playing);
+        else if (id == cmdVersionRename && playing > 0)
+            askForName("Rename version", juce::String::fromUTF8(current.c_str()), [edit, playing](const juce::String& text) {
+                if (text.trim().isNotEmpty()) edit(Action::rename, playing, text.toStdString());
+            });
+        else if (id >= cmdVersionBase) edit(Action::play, id - cmdVersionBase + 1);
+    }
     juce::Rectangle<int> armRect(int displayRow) const { return {headerWidth - 28, rowTop(displayRow) + 6, 20, 20}; }
     bool toggleArm(int track) {
         const auto& d = controller.document();
@@ -2652,13 +2957,40 @@ private:
         menu.addSubMenu("MIDI input port", midiSource, !s.frozen());
         menu.addSubMenu("MIDI input channel", midiChannel, !s.frozen());
         menu.addSeparator();
+        {   // PARITY-32: track folders
+            const auto id = d.trackId(TrackRole::session, track);
+            const auto* mine = d.trackFolders.folderOf(id);
+            const auto* above = track > 0 ? d.trackFolders.folderOf(d.trackId(TrackRole::session, track - 1)) : nullptr;
+            menu.addItem(cmdFolderNew, "Start a folder with this track", mine == nullptr);
+            menu.addItem(cmdFolderAddAbove, "Add this track to the folder above", mine == nullptr && above != nullptr);
+            menu.addItem(cmdFolderToggle, mine && mine->collapsed ? "Expand folder" : "Collapse folder", mine != nullptr);
+            menu.addItem(cmdFolderRename, "Rename folder...", mine != nullptr);
+            menu.addItem(cmdFolderLeave, "Take this track out of its folder", mine != nullptr);
+            menu.addItem(cmdFolderDissolve, "Dissolve folder", mine != nullptr);
+            menu.addSeparator();
+        }
+        {   // PARITY-32: track versions
+            const auto versions = controller.timeline().versionsOf(track);
+            const bool open = !s.frozen() && !controller.isRecording() && !controller.isBusy();
+            int number = 0;
+            for (const auto* v : versions) {
+                menu.addItem(cmdVersionBase + number, "Play " + juce::String::fromUTF8(v->name.c_str()), open, v->active);
+                ++number;
+            }
+            menu.addItem(cmdVersionNew, "New version of this track", open && versions.size() < timeline::maxVersionsPerTrack);
+            menu.addItem(cmdVersionRename, "Rename version...", open && !versions.empty());
+            menu.addItem(cmdVersionDelete, "Delete this version", open && !versions.empty());
+            menu.addSeparator();
+        }
         const auto takes = takesOf(track).size();
         menu.addItem(cmdTakeLanes, takes == 0 ? juce::String("Show take lanes (no takes yet)") : "Show take lanes (" + juce::String(static_cast<int>(takes)) + ")",
                      takes > 0 || takeLanesShown(track), takeLanesShown(track));
         return menu;
     }
     void recordingMenuChosen(int track, int id) {
-        if (id == cmdTakeLanes) toggleTakeLanes(track);
+        if (id >= cmdFolderNew && id <= cmdFolderDissolve) folderMenuChosen(track, id);
+        else if (id >= cmdVersionNew && id < cmdVersionBase + static_cast<int>(timeline::maxVersionsPerTrack)) versionMenuChosen(track, id);
+        else if (id == cmdTakeLanes) toggleTakeLanes(track);
         else if(id==cmdFreeze){if(onFreezeTrack)onFreezeTrack(track);}
         else if(id==cmdUnfreeze){if(onUnfreezeTrack)onUnfreezeTrack(track);}
         else if (id == cmdFlatten) {
@@ -2722,10 +3054,10 @@ private:
         const int rows = displayRowCount();
         for (int d = 0; d < rows; ++d) {
             const int y = rowTop(d);
-            if (y + blockHeight(d) < topHeight || y > getHeight()) continue;
+            if (rowHidden(d) || y + blockHeight(d) < topHeight || y > getHeight()) continue;
             g.setColour(d % 2 == 0 ? col::surface : col::raised.withAlpha(0.55f));
-            g.fillRect(lanes.getX(), y, lanes.getWidth(), rowHeight);
-            if (d == displayRowOf(focus)) { g.setColour(col::accent.withAlpha(0.05f)); g.fillRect(lanes.getX(), y, lanes.getWidth(), rowHeight); }
+            g.fillRect(lanes.getX(), y, lanes.getWidth(), rowHeightAt(d));
+            if (d == displayRowOf(focus)) { g.setColour(col::accent.withAlpha(0.05f)); g.fillRect(lanes.getX(), y, lanes.getWidth(), rowHeightAt(d)); }
             if (d == trackCount()) { g.setColour(col::lineStrong); g.fillRect(lanes.getX(), y, lanes.getWidth(), 2); }
             for (int lane = 0, count = takeLaneCount(timelineRow(d)); lane < count; ++lane) {   // the take lanes: sunk below the row
                 const int top = takeLaneBounds(timelineRow(d), lane).getY();
@@ -2757,6 +3089,7 @@ private:
         }
         // Regions.
         for (const auto& r : t.regions) {
+            if (rowHidden(r.row)) continue;
             const auto box = regionBounds(r);
             if (box.getRight() < headerWidth || box.getX() > getWidth() || box.getBottom() < topHeight || box.getY() > getHeight()) continue;
             paintRegion(g, r, box, isSelected(r.id));
@@ -2781,7 +3114,7 @@ private:
             // A row from the clip list is being dragged over: show the lane and where its clip would sit.
             const int displayRow = displayRowOf(dropGhost.row);
             g.setColour(col::accent.withAlpha(0.10f));
-            g.fillRect(lanes.getX(), rowTop(displayRow), lanes.getWidth(), rowHeight);
+            g.fillRect(lanes.getX(), rowTop(displayRow), lanes.getWidth(), rowHeightAt(displayRow));
             timeline::Region ghost; ghost.row = dropGhost.row; ghost.source = dropGhost.source; ghost.start = dropGhost.tick; ghost.length = dropGhost.length;
             const auto box = regionBounds(ghost);
             g.setColour(rowColour(ghost.row).withAlpha(0.35f)); g.fillRoundedRectangle(box, 4.0f);
@@ -2843,6 +3176,7 @@ private:
         g.fillRoundedRectangle(box.withWidth(std::min(3.0f, box.getWidth())), 1.5f);
         g.setColour(isSel ? juce::Colours::white : colour.withAlpha(0.65f));
         g.drawRoundedRectangle(box, 4.0f, isSel ? 1.6f : 1.0f);
+        paintEnvelope(g, r, box);
     }
 
     // A take in its lane: its waveform dim, and bright where the arrangement plays it (the range being dragged is outlined).
@@ -2874,6 +3208,108 @@ private:
         }
         g.setColour(isSel ? juce::Colours::white.withAlpha(0.85f) : colour.withAlpha(0.5f));
         g.drawRoundedRectangle(box, 3.0f, isSel ? 1.4f : 1.0f);
+    }
+
+    // ---- clip envelopes (PARITY-18) ------------------------------------------------------------------------------
+public:
+    // Shows one envelope of an audio clip on the clip itself: click adds a point, drag moves it, right-click removes it.
+    // The same choice again, or Escape, puts it away.
+    void editEnvelope(std::uint32_t clip, timeline::ClipEnvelopeTarget target) {
+        const bool same = envelopeClip == clip && envelopeTarget == target;
+        envelopeClip = same ? 0 : clip; envelopeTarget = target;
+        if (!same) say(juce::String(target == timeline::ClipEnvelopeTarget::volume ? "Volume" : "Pan") + " envelope: click to add; drag to move; right-click a point to delete. Escape leaves.");
+        repaint();
+    }
+    std::uint32_t envelopeEditClip() const noexcept { return envelopeClip; }
+    juce::Point<float> envelopePointPosition(const timeline::Region& r, const timeline::EnvelopePoint& p) const {
+        const auto area = envelopeArea(r);
+        const bool volume = envelopeTarget == timeline::ClipEnvelopeTarget::volume;
+        const float part = volume ? p.value / 2.0f : (p.value + 1.0f) / 2.0f;
+        return {static_cast<float>(xForTick(static_cast<double>(r.start + p.tick - r.offset))), area.getBottom() - part * area.getHeight()};
+    }
+private:
+    juce::Rectangle<float> envelopeArea(const timeline::Region& r) const { return regionBounds(r).withTrimmedTop(16.0f).withTrimmedBottom(4.0f); }
+    const std::vector<timeline::EnvelopePoint>& envelopeOf(const timeline::Region& r) const {
+        return envelopeTarget == timeline::ClipEnvelopeTarget::volume ? r.volumeEnvelope : r.panEnvelope;
+    }
+    int envelopePointAt(const timeline::Region& r, juce::Point<int> p) const {
+        const auto& points = envelopeOf(r);
+        for (std::size_t i = 0; i < points.size(); ++i)
+            if (envelopePointPosition(r, points[i]).getDistanceFrom(p.toFloat()) <= 6.0f) return static_cast<int>(i);
+        return -1;
+    }
+    // The point a mouse position stands for, kept between its neighbours.
+    timeline::EnvelopePoint envelopePointFrom(const timeline::Region& r, juce::Point<int> p, bool bypass) const {
+        const auto area = envelopeArea(r);
+        const float part = juce::jlimit(0.0f, 1.0f, (area.getBottom() - static_cast<float>(p.y)) / std::max(1.0f, area.getHeight()));
+        const auto tick = std::clamp(snapTick(tickAtX(static_cast<double>(p.x)), bypass), r.start, r.end());
+        return {r.offset + tick - r.start, envelopeTarget == timeline::ClipEnvelopeTarget::volume ? part * 2.0f : part * 2.0f - 1.0f};
+    }
+    void previewEnvelope(std::vector<timeline::EnvelopePoint> points) {
+        const auto id = envelopeClip; const auto target = envelopeTarget;
+        drag.label = "Edit clip envelope";
+        drag.apply = [=](timeline::Timeline& t) { return t.setEnvelope(id, target, points); };
+        drag.change = command::SetSongClipEnvelope{id, target, points};
+        updatePreview();
+    }
+    // A press on the clip being edited, or on one of its points, belongs to the envelope. False lets it go on as usual.
+    bool envelopeMouseDown(const juce::MouseEvent& e) {
+        const auto clip = envelopeClip;
+        const auto* r = clip != 0 ? committed().find(clip) : nullptr;
+        if (r == nullptr || controller.isBusy() || e.x < headerWidth || e.y < topHeight) return false;
+        auto points = envelopeOf(*r);
+        int at = envelopePointAt(*r, e.getPosition());   // a point on the clip's end reaches past its box
+        if (at < 0 && !envelopeArea(*r).expanded(0.0f, 4.0f).contains(e.position)) return false;
+        if (e.mods.isPopupMenu()) {
+            if (at < 0) return false;
+            points.erase(points.begin() + at);
+            clipCommand(command::SetSongClipEnvelope{clip, envelopeTarget, std::move(points)});
+            repaint();
+            return true;
+        }
+        if (at < 0) {
+            const auto added = envelopePointFrom(*r, e.getPosition(), e.mods.isAltDown());
+            const auto after = std::lower_bound(points.begin(), points.end(), added.tick, [](const timeline::EnvelopePoint& p, std::int64_t tick) { return p.tick < tick; });
+            at = static_cast<int>(after - points.begin());
+            if (after != points.end() && after->tick == added.tick) after->value = added.value;
+            else if (points.size() >= timeline::maxEnvelopePoints) { say("An envelope holds up to 64 points."); return true; }
+            else points.insert(after, added);
+        }
+        drag.kind = DragKind::envelope; drag.grabbed = clip; drag.active = true; drag.base = baseTimeline();
+        drag.warpIndex = static_cast<std::size_t>(at);
+        drag.envelope = std::move(points);
+        previewEnvelope(drag.envelope);
+        return true;
+    }
+    void envelopeMouseDrag(const juce::MouseEvent& e) {
+        const auto* r = drag.base ? drag.base->find(drag.grabbed) : nullptr;
+        const auto at = drag.warpIndex;
+        if (r == nullptr || at >= drag.envelope.size()) return;
+        auto points = drag.envelope;
+        auto moved = envelopePointFrom(*r, e.getPosition(), e.mods.isAltDown());
+        if (at > 0) moved.tick = std::max(moved.tick, points[at - 1].tick + 1);
+        if (at + 1 < points.size()) moved.tick = std::min(moved.tick, points[at + 1].tick - 1);
+        points[at] = moved;
+        previewEnvelope(std::move(points));
+    }
+    void paintEnvelope(juce::Graphics& g, const timeline::Region& r, juce::Rectangle<float> box) {
+        if (r.id != envelopeClip) return;
+        namespace col = ui::colours;
+        const auto& points = envelopeOf(r);
+        const bool volume = envelopeTarget == timeline::ClipEnvelopeTarget::volume;
+        const float plain = volume ? 1.0f : 0.0f;
+        const auto at = [&](std::int64_t contentTick) {
+            const auto value = static_cast<float>(timeline::envelopeValue(points, static_cast<double>(contentTick), plain));
+            return envelopePointPosition(r, {contentTick, value});
+        };
+        juce::Graphics::ScopedSaveState state(g);
+        g.reduceClipRegion(box.toNearestInt());
+        juce::Path line;
+        line.startNewSubPath(at(r.offset));
+        for (const auto& p : points) if (p.tick > r.offset && p.tick < r.offset + r.length) line.lineTo(envelopePointPosition(r, p));
+        line.lineTo(at(r.offset + r.length));
+        g.setColour(col::accent); g.strokePath(line, juce::PathStrokeType(1.6f));
+        for (const auto& p : points) g.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(envelopePointPosition(r, p)));
     }
 
     bool isAudioRegion(const timeline::Region& r) const {
@@ -3049,20 +3485,33 @@ private:
         g.setColour(col::raised); g.fillRect(area);
         for (int i = 0; i < displayRowCount(); ++i) {
             const int y = rowTop(i);
-            if (y + blockHeight(i) < topHeight || y > getHeight()) continue;
+            if (rowHidden(i) || y + blockHeight(i) < topHeight || y > getHeight()) continue;
             const int row = timelineRow(i);
             const bool isLane = timeline::isPatternRow(row);
             g.setColour(i == displayRowOf(focus) ? col::hover : (i % 2 == 0 ? col::raised : col::control.withAlpha(0.5f)));
-            g.fillRect(0, y, headerWidth - 1, rowHeight);
-            g.setColour(rowColour(row)); g.fillRect(0, y, 4, rowHeight);
+            g.fillRect(0, y, headerWidth - 1, rowHeightAt(i));
+            g.setColour(rowColour(row)); g.fillRect(0, y, 4, rowHeightAt(i));
             g.setColour(col::text); g.setFont(ui::font(12.0f, true));
-            const juce::String name = isLane ? "Pattern lane " + juce::String(row - timeline::rackRowBase + 1) : d.tracks[static_cast<std::size_t>(row)].name;
-            const int textWidth = headerWidth - (isLane ? 20 : 48);
+            const auto* folder = isLane ? nullptr : d.trackFolders.folderOf(d.trackId(TrackRole::session, row));
+            const bool folderLead = folder != nullptr && folder->members.front() == d.trackId(TrackRole::session, row);
+            const juce::String name = headerName(row);
+            const int textWidth = headerWidth - (isLane ? 20 : 48) - (folderLead ? 22 : 0);
+            if (folder != nullptr) {   // a rail down the left edge marks every row of a folder; the first row also holds the fold arrow
+                g.setColour(col::accent.withAlpha(0.8f)); g.fillRect(4, y, 2, rowHeightAt(i));
+                if (folderLead) {
+                    const auto r = folderToggleRect(i).toFloat();
+                    juce::Path arrow;
+                    if (folder->collapsed) arrow.addTriangle(r.getX() + 4, r.getY() + 2, r.getX() + 4, r.getBottom() - 2, r.getRight() - 2, r.getCentreY());
+                    else arrow.addTriangle(r.getX() + 2, r.getY() + 4, r.getRight() - 2, r.getY() + 4, r.getCentreX(), r.getBottom() - 2);
+                    g.setColour(col::text); g.fillPath(arrow);
+                }
+                g.setColour(col::text); g.setFont(ui::font(12.0f, true));
+            }
             g.drawText(name, 12, y + 7, textWidth, 16, juce::Justification::centredLeft, true);
             g.setColour(col::textFaint); g.setFont(ui::font(10.5f));
             if (isLane) { g.drawText("Channel Rack", 12, y + 24, textWidth, 14, juce::Justification::centredLeft, true); }
             else paintRecordingControls(g, i, row);
-            g.setColour(col::line); g.fillRect(0, y + rowHeight - 1, headerWidth, 1);
+            g.setColour(col::line); g.fillRect(0, y + rowHeightAt(i) - 1, headerWidth, 1);
             if (!isLane) paintTakeLaneHeaders(g, i, row);
         }
         g.setColour(col::lineStrong); g.fillRect(headerWidth - 1, topHeight, 1, getHeight() - topHeight);
@@ -3115,7 +3564,7 @@ private:
         g.fillEllipse(arm.withSizeKeepingCentre(7.0f, 7.0f));
         if (s.armed || s.monitoring()) {   // input level along the bottom of the row
             const float level = std::min(1.0f, inputLevel(track));
-            const auto meter = juce::Rectangle<float>(12.0f, static_cast<float>(y + rowHeight - 5), static_cast<float>(headerWidth - 24), 2.0f);
+            const auto meter = juce::Rectangle<float>(12.0f, static_cast<float>(y + rowHeightAt(track) - 5), static_cast<float>(headerWidth - 24), 2.0f);
             g.setColour(col::inset); g.fillRect(meter);
             g.setColour(level > 0.95f ? recordRed : col::accent);
             g.fillRect(meter.withWidth(meter.getWidth() * level));
@@ -3231,6 +3680,7 @@ private:
     double ppt{defaultPixelsPerTick}, scrollX{0.0};
     int scrollYpx{0};
     int inlineAutomationRow{-1};
+    int rowPx{rowHeight};
     tlui::Snap snapMode{tlui::Snap::automatic};
     timeline::Ids selected;
     std::optional<std::pair<std::int64_t, std::int64_t>> timeSelection;
@@ -3241,6 +3691,7 @@ private:
     bool automationFollowsClips{};
     std::optional<timeline::Timeline> preview;
     std::uint32_t laneScope{};
+    std::vector<std::pair<TrackId, int>> trackHeights;   // tracks with a row height of their own (PARITY-32; view only, not saved)
     std::vector<TrackId> laneTracks;   // ids of the tracks showing their take lanes (view only, not saved)
     std::uint32_t selectedTake{0};
     DropPlan dropGhost;   // where a row dragged from the clip list would land, while it is over the lanes
@@ -3284,7 +3735,13 @@ public:
     explicit TrackAutomationEditor(ProjectController& owner) : controller(owner) {
         setName("Track automation");
         addAndMakeVisible(trackBox); addAndMakeVisible(parameterBox); addAndMakeVisible(curveBox);
-        addAndMakeVisible(enableButton); addAndMakeVisible(modeBox); addAndMakeVisible(hint);
+        addAndMakeVisible(enableButton); addAndMakeVisible(modeBox); addAndMakeVisible(toolsButton); addAndMakeVisible(pencilButton); addAndMakeVisible(hint);
+        pencilButton.setButtonText("Pencil"); pencilButton.setName("Automation pencil"); pencilButton.setClickingTogglesState(true);
+        pencilButton.setTooltip("Draw freehand: drag across the lane and the stroke becomes points on the Song grid, replacing what was there. One Undo step");
+        pencilButton.onClick = [this] { tell({}); repaint(); };
+        toolsButton.setButtonText("Tools"); toolsButton.setName("Automation tools");
+        toolsButton.setTooltip("Reshape this lane: thin out points, scale or compress it, or stamp an LFO. Works on the Song loop range when a loop is set, otherwise on the whole lane");
+        toolsButton.onClick = [this] { showToolsMenu(); };
         // P0 WS-5: how the lane records the mixer's moves while the Song plays. Off is the read mode: it plays only.
         modeBox.setName("Automation mode");
         modeBox.addItem("Off", 1); modeBox.addItem("Write", 2); modeBox.addItem("Latch", 3); modeBox.addItem("Touch", 4);
@@ -3368,6 +3825,7 @@ public:
         const auto lane = laneRef();
         modeBox.setSelectedId(lane && armable() ? static_cast<int>(automation_edit::laneMode(d, *lane)) + 1 : 1, juce::dontSendNotification);
         modeBox.setEnabled(lane.has_value() && armable() && !controller.isBusy());
+        toolsButton.setEnabled(lane.has_value() && !controller.isBusy());
         repaint();
     }
     void resized() override {
@@ -3383,6 +3841,8 @@ public:
         }
         enableButton.setBounds(bar.removeFromLeft(60)); bar.removeFromLeft(6);
         modeBox.setBounds(bar.removeFromLeft(80)); bar.removeFromLeft(6);
+        toolsButton.setBounds(bar.removeFromLeft(56)); bar.removeFromLeft(6);
+        pencilButton.setBounds(bar.removeFromLeft(64)); bar.removeFromLeft(6);
         hint.setBounds(bar);
     }
     void paint(juce::Graphics& g) override {
@@ -3417,6 +3877,11 @@ public:
             g.strokePath(path, juce::PathStrokeType(1.5f));
             for (const auto& p : lane.points) g.fillEllipse(xFor(p.tick) - 4.0f, yFor(p.value) - 4.0f, 8.0f, 8.0f);
         });
+        if (strokeBase && stroke.size() > 1) {   // the pencil stroke being drawn
+            juce::Path line;
+            for (std::size_t i = 0; i < stroke.size(); ++i) { const auto x = xFor(stroke[i].tick), y = yFor(stroke[i].value); if (i == 0) line.startNewSubPath(x, y); else line.lineTo(x, y); }
+            g.setColour(ui::colours::accent); g.strokePath(line, juce::PathStrokeType(1.5f));
+        }
         if (const auto* info = selectedFxInfo()) {   // a MIDI effect number reads in its own units
             g.setFont(ui::font(10.5f)); g.setColour(ui::colours::textDim);
             g.drawText(midiFxParamText(*info, info->max), area.toNearestInt().withHeight(14).translated(4, 0), juce::Justification::topLeft, false);
@@ -3433,6 +3898,10 @@ public:
         const auto lane = laneRef();
         if (!lane) return;   // nothing to draw where there is no plugin parameter
         tell({});
+        if (pencilButton.getToggleState() && !e.mods.isPopupMenu()) {   // PARITY-33 part 2: a freehand stroke, written on release
+            stroke.clear(); strokeBase = controller.timeline(); addStrokeSample(e.position); repaint();
+            return;
+        }
         // The point under the mouse, if any: a drag moves it, a right-click deletes it.
         std::optional<automation::Point> nearest;
         withLane(controller.timeline(), [&](const auto& l) {
@@ -3451,15 +3920,175 @@ public:
         updatePoint(e.position, e.mods.isAltDown()); repaint();
     }
     void mouseDrag(const juce::MouseEvent& e) override {
+        if (strokeBase) { addStrokeSample(e.position); repaint(); return; }
         if (preview && !e.mods.isPopupMenu()) { updatePoint(e.position, e.mods.isAltDown()); repaint(); }
     }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
         if (inlineCanvas) inlineCanvas->mouseWheelMove(e.getEventRelativeTo(inlineCanvas), wheel);
         else juce::Component::mouseWheelMove(e, wheel);
     }
-    void mouseUp(const juce::MouseEvent&) override { if (preview) finish(); }
+    void mouseUp(const juce::MouseEvent&) override { if (strokeBase) finishStroke(); else if (preview) finish(); }
 private:
     inline static const juce::String helpText{"Click to add; drag to move; right-click a point to delete. Values are absolute."};
+    // PARITY-33 part 1: reshapes the Song loop range of the lane (the whole lane when no loop is set): thin out points,
+    // scale or compress the values, stamp an LFO. Each is one WriteAutomationLane, so one Undo step.
+    void showToolsMenu() {
+        const auto lane = laneRef();
+        if (!lane || controller.isBusy()) return;
+        juce::PopupMenu menu, thin, scale, stamp;
+        static constexpr const char* tolerance[] = {"Light", "Medium", "Strong"};
+        static constexpr double factors[] = {0.25, 0.5, 0.75, 1.25, 1.5, 2.0};
+        static constexpr const char* shapes[] = {"Sine", "Triangle", "Saw", "Square"};
+        static constexpr double cycles[] = {1.0, 2.0, 4.0, 8.0};
+        for (int i = 0; i < 3; ++i) thin.addItem(100 + i, tolerance[i]);
+        for (int i = 0; i < 6; ++i) scale.addItem(200 + i, juce::String(juce::roundToInt(factors[i] * 100.0)) + "%");
+        for (int s = 0; s < 4; ++s) {
+            juce::PopupMenu shape;
+            for (int c = 0; c < 4; ++c) shape.addItem(300 + s * 10 + c, juce::String(static_cast<int>(cycles[c])) + (c == 0 ? " cycle" : " cycles"));
+            stamp.addSubMenu(shapes[s], shape);
+        }
+        menu.addSubMenu("Thin out points", thin);
+        menu.addSubMenu("Scale or compress", scale);
+        menu.addSubMenu("Stamp an LFO (needs a loop)", stamp);
+        // PARITY-18 part 1: reusable automation clips, kept in the user's own folder so every project can use them.
+        menu.addSeparator();
+        menu.addItem(400, "Save range as automation clip...");
+        const auto clips = automation_clips::list(clipFolder());
+        static constexpr const char* stampWhere[] = {"Across the loop range (or this lane)", "Loop range, repeated twice", "Loop range, repeated 4 times",
+                                                     "1 bar from the loop start", "2 bars from the loop start", "4 bars from the loop start", "8 bars from the loop start"};
+        juce::PopupMenu stampClip, renameClip, deleteClip;
+        for (std::size_t i = 0; i < clips.size() && i < maxClipsListed; ++i) {
+            juce::PopupMenu where;
+            for (int w = 0; w < 7; ++w) where.addItem(1000 + static_cast<int>(i) * 10 + w, stampWhere[w]);
+            stampClip.addSubMenu(juce::String(clips[i].name), where);
+            renameClip.addItem(600 + static_cast<int>(i), juce::String(clips[i].name));
+            deleteClip.addItem(700 + static_cast<int>(i), juce::String(clips[i].name));
+        }
+        menu.addSubMenu("Stamp automation clip", stampClip, !clips.empty());
+        menu.addSubMenu("Rename automation clip", renameClip, !clips.empty());
+        menu.addSubMenu("Delete automation clip", deleteClip, !clips.empty());
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&toolsButton), [this, safe = juce::Component::SafePointer<TrackAutomationEditor>(this), lane = *lane](int id) {
+            if (safe == nullptr || id == 0) return;
+            applyTool(lane, id);
+        });
+    }
+    static constexpr std::size_t maxClipsListed = 40;
+    static juce::File clipFolder() {
+        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("AutomationClips");
+    }
+    // The range a tool works on: the Song loop range, or the whole lane when no loop is set.
+    bool toolRange(const std::vector<automation::Point>* held, std::int64_t& from, std::int64_t& to) const {
+        const auto& d = controller.document();
+        if (d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart) { from = d.timeline.loopStart; to = d.timeline.loopEnd; return true; }
+        if (held != nullptr && !held->empty()) { from = held->front().tick; to = held->back().tick; return to > from; }
+        return false;
+    }
+    // Asks for a clip name, then calls `done` with it.
+    void askClipName(const juce::String& title, const juce::String& initial, std::function<void(std::string)> done) {
+        auto* dialog = new juce::AlertWindow(title, "Names are kept in your own automation clip folder.", juce::MessageBoxIconType::NoIcon, this);
+        dialog->addTextEditor("name", initial, "Name");
+        dialog->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<TrackAutomationEditor>(this), dialog, done = std::move(done)](int result) {
+            if (safe == nullptr || result != 1) return;
+            done(dialog->getTextEditorContents("name").trim().toStdString());
+        }), true);
+    }
+    void applyClipTool(const automation_edit::LaneRef& lane, int id) {
+        const auto folder = clipFolder();
+        const auto clips = automation_clips::list(folder);
+        const auto& d = controller.document();
+        const auto* held = automation_edit::pointsOf(d, lane);
+        const bool limited = !normalized();
+        const float low = limited ? automation::minimum(selectedParameter()) : 0.0f, high = limited ? automation::maximum(selectedParameter()) : 1.0f;
+        if (id == 400) {
+            std::int64_t from = 0, to = 0;
+            if (held == nullptr || !toolRange(held, from, to)) { tell("This lane has no shape to save yet: draw some points, or set a loop range."); return; }
+            askClipName("Save automation clip", "My shape", [this, lane, folder, low, high](std::string name) {
+                const auto* points = automation_edit::pointsOf(controller.document(), lane);
+                std::int64_t a = 0, b = 0;
+                if (points == nullptr || !toolRange(points, a, b)) return;
+                const auto clip = automation_clips::capture(*points, a, b, low, high, name);
+                if (!clip) { tell("That range has no points to save, or the name is empty."); return; }
+                tell(automation_clips::save(folder, *clip) ? "Saved automation clip " + juce::String(name) + "." : juce::String("The automation clip could not be saved."));
+            });
+            return;
+        }
+        if (id >= 600 && id < 700) {
+            const auto i = static_cast<std::size_t>(id - 600);
+            if (i >= clips.size()) return;
+            const auto from = clips[i].name;
+            askClipName("Rename automation clip", juce::String(from), [this, folder, from](std::string to) {
+                tell(automation_clips::rename(folder, from, to) ? "Renamed to " + juce::String(to) + "." : juce::String("Could not rename: the name is empty or already used."));
+            });
+            return;
+        }
+        if (id >= 700 && id < 800) {
+            const auto i = static_cast<std::size_t>(id - 700);
+            if (i >= clips.size()) return;
+            tell(automation_clips::remove(folder, clips[i].name) ? "Deleted " + juce::String(clips[i].name) + "." : juce::String("Could not delete the automation clip."));
+            return;
+        }
+        // Stamp: 1000 + clip * 10 + where.
+        const auto index = static_cast<std::size_t>((id - 1000) / 10);
+        const int where = (id - 1000) % 10;
+        if (index >= clips.size() || where < 0 || where > 6) return;
+        std::int64_t from = 0, to = 0;
+        const bool haveRange = toolRange(held, from, to);
+        std::int64_t start = 0, span = 0;
+        int repeats = 1;
+        if (where <= 2) {
+            if (!haveRange) { tell("Set a loop range on the Song first, or draw points to stamp across."); return; }
+            start = from; span = to - from; repeats = where == 0 ? 1 : where == 1 ? 2 : 4;
+        } else {
+            const bool loop = d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart;
+            start = loop ? d.timeline.loopStart : 0;
+            static constexpr std::int64_t bars[] = {1, 2, 4, 8};
+            span = bars[where - 3] * timeline::ticksPerBar;
+        }
+        const auto placed = automation_clips::place(clips[index], start, span, repeats, low, high);
+        if (placed.empty()) { tell("That automation clip does not fit there."); return; }
+        const auto why = command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, start, start + span, std::make_shared<const std::vector<automation::Point>>(placed)}}, "Stamp automation clip").error;
+        refresh();
+        tell(why);
+    }
+    void applyTool(const automation_edit::LaneRef& lane, int id) {
+        if (controller.isBusy()) return;
+        if (id >= 400) { applyClipTool(lane, id); return; }
+        static constexpr double tolerances[] = {0.005, 0.02, 0.05};
+        static constexpr double factors[] = {0.25, 0.5, 0.75, 1.25, 1.5, 2.0};
+        static constexpr double cycles[] = {1.0, 2.0, 4.0, 8.0};
+        const auto& d = controller.document();
+        const auto* held = automation_edit::pointsOf(d, lane);
+        const bool limited = !normalized();
+        const float low = limited ? automation::minimum(selectedParameter()) : 0.0f, high = limited ? automation::maximum(selectedParameter()) : 1.0f;
+        std::int64_t from = 0, to = 0;
+        if (d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart) { from = d.timeline.loopStart; to = d.timeline.loopEnd; }
+        else if (held != nullptr && !held->empty()) { from = held->front().tick; to = held->back().tick; }
+        std::vector<automation::Point> result;
+        juce::String name;
+        if (id >= 300) {
+            if (!(d.timeline.loopEnabled && d.timeline.loopEnd > d.timeline.loopStart)) { tell("Set a loop range on the Song first: an LFO is stamped across it."); return; }
+            const int shape = (id - 300) / 10, cycle = (id - 300) % 10;
+            if (shape < 0 || shape > 3 || cycle < 0 || cycle > 3) return;
+            float centre = (low + high) / 2.0f;
+            if (held != nullptr) {
+                const auto inside = automation_tools::within(*held, from, to);
+                if (!inside.empty()) { double sum = 0.0; for (const auto& p : inside) sum += p.value; centre = static_cast<float>(sum / static_cast<double>(inside.size())); }
+            }
+            // The waves in the menu are Sine, Triangle, Saw, Square: LfoShape's first four.
+            result = automation_tools::stampLfo(from, to, shape, cycles[cycle], 0.5, centre, low, high);
+            name = "Stamp LFO";
+        } else {
+            if (held == nullptr || held->empty()) { tell("This lane has no points to reshape yet."); return; }
+            if (id >= 200) { const int i = id - 200; if (i < 0 || i > 5) return; result = automation_tools::scale(*held, from, to, factors[i], low, high); name = "Scale automation"; }
+            else { const int i = id - 100; if (i < 0 || i > 2) return; result = automation_tools::thin(*held, from, to, tolerances[i] * static_cast<double>(high - low)); name = "Thin automation"; }
+        }
+        if (result.empty()) { tell("Nothing to change in that range."); return; }
+        const auto why = command::CommandEngine(controller).batch({command::WriteAutomationLane{lane, from, to, std::make_shared<const std::vector<automation::Point>>(std::move(result))}}, name).error;
+        refresh();
+        tell(why);
+    }
     // Shows why an automation command was refused in place of the help line, or the help line again.
     void tell(const juce::String& why) { hint.setText(why.isNotEmpty() ? why : helpText, juce::dontSendNotification); }
     // The chosen lane, as the automation commands name it, or none where there is no plugin parameter to choose.
@@ -3660,6 +4289,36 @@ private:
     // Where the gesture puts its point: the dragged point (`origin`) leaves its tick, and the point lands under the
     // mouse, replacing any point already at that tick. The preview is worked out afresh from `base` each time, as
     // MoveAutomationPoint will do it, so a drag across another point does not take that point with it.
+    // One sample of a pencil stroke: where the pointer is, as a tick (unsnapped; the grid is applied when it is written) and a value.
+    void addStrokeSample(juce::Point<float> position) {
+        const auto a = plot();
+        if (a.getWidth() <= 0 || a.getHeight() <= 0 || stroke.size() >= 8192) return;
+        const auto length = controller.timeline().length();
+        const double x = std::clamp(static_cast<double>(position.x), static_cast<double>(a.getX()), static_cast<double>(a.getRight()));
+        const double tick = inlineCanvas ? inlineCanvas->tickAtX(x) : (x - a.getX()) / a.getWidth() * static_cast<double>(length);
+        float value = low() + (high() - low()) * std::clamp((a.getBottom() - position.y) / a.getHeight(), 0.0f, 1.0f);
+        if (const auto* info = selectedFxInfo()) value = midifx::paramToNormalized(*info, midifx::paramFromNormalized(*info, value));
+        automation::Point p;
+        p.tick = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(tick)), 0, length); p.value = value;
+        stroke.push_back(p);
+    }
+    // Writes the stroke as points on the Song grid in one step. A load, undo or edit elsewhere during the stroke is not overwritten.
+    void finishStroke() {
+        juce::String why;
+        const auto lane = laneRef();
+        if (strokeBase && lane && controller.timeline() == *strokeBase && !stroke.empty()) {
+            const auto drawn = automation_tools::pencil(stroke, strokeStep(), low(), high());
+            if (!drawn.points.empty())
+                why = command::CommandEngine(controller).batch({command::WriteAutomationLane{*lane, drawn.from, drawn.to, std::make_shared<const std::vector<automation::Point>>(drawn.points)}}, "Draw automation").error;
+        }
+        stroke.clear(); strokeBase.reset(); refresh();
+        tell(why);
+    }
+    // The grid a stroke lands on: the Song's snap when this lane sits under the Song view, otherwise a step.
+    std::int64_t strokeStep() const {
+        if (inlineCanvas) if (const auto s = inlineCanvas->gridTicks(); s > 0) return s;
+        return timeline::ticksPerStep;
+    }
     void updatePoint(juce::Point<float> position, bool bypassSnap) {
         const auto a = plot();
         if (!base || a.getWidth() <= 0 || a.getHeight() <= 0) return;
@@ -3704,7 +4363,10 @@ private:
     juce::ComboBox trackBox, parameterBox, curveBox, modeBox;
     juce::Slider handle1, handle2;
     juce::Label handle1Label, handle2Label;
-    juce::TextButton enableButton;
+    juce::TextButton enableButton, toolsButton;
+    juce::ToggleButton pencilButton;
+    std::vector<automation::Point> stroke;   // the pencil stroke being drawn
+    std::optional<timeline::Timeline> strokeBase;
     juce::Label hint;
     std::optional<timeline::Timeline> preview, base;
     std::optional<automation::Point> origin;   // the point a drag moves, or none when it adds one
@@ -3879,7 +4541,7 @@ public:
         for (std::size_t i = 0; i < tlui::allSnaps.size(); ++i) snapBox.addItem(tlui::snapName(tlui::allSnaps[i]), static_cast<int>(i) + 1);
         snapBox.setSelectedId(1, juce::dontSendNotification);
         snapBox.onChange = [this] { canvas.setSnap(tlui::allSnaps[static_cast<std::size_t>(snapBox.getSelectedId() - 1)]); };
-        for (auto* b : {&zoomOutButton, &zoomInButton, &fitButton, &loopButton, &markerButton, &placeButton, &exportButton}) addAndMakeVisible(b);
+        for (auto* b : {&zoomOutButton, &zoomInButton, &fitButton, &heightButton, &loopButton, &markerButton, &placeButton, &exportButton}) addAndMakeVisible(b);
         followButton.setButtonText("Follow"); followButton.setName("Follow playhead"); followButton.setToggleState(true, juce::dontSendNotification);
         followButton.setClickingTogglesState(true); followButton.setTooltip("Scroll with the playhead while it plays");
         followButton.onClick = [this] { canvas.setFollow(followButton.getToggleState()); };
@@ -3890,6 +4552,9 @@ public:
         zoomInButton.onClick = [this] { canvas.zoomBy(1.25); };
         fitButton.setButtonText("Fit"); fitButton.setName("Fit song"); fitButton.setTooltip("Zoom to show the whole song (Ctrl+0)");
         fitButton.onClick = [this] { canvas.zoomToFit(); };
+        heightButton.setButtonText("Height"); heightButton.setName("Track height");
+        heightButton.setTooltip("Make every track row Small, Normal or Large (click to cycle; Ctrl+Shift+wheel for any size)");
+        heightButton.onClick = [this] { canvas.cycleRowHeight(); };
         loopButton.setButtonText("Loop"); loopButton.setName("Loop"); loopButton.setClickingTogglesState(false);
         loopButton.setTooltip("Repeat the loop range while playing (L). Drag in the strip above the bars to set the range.");
         loopButton.onClick = [this] { canvas.toggleLoop(); };
@@ -3914,7 +4579,7 @@ public:
         readout.setJustificationType(juce::Justification::centredRight);
         help.setFont(ui::font(12.0f)); help.setColour(juce::Label::textColourId, col::textFaint);
         help.setJustificationType(juce::Justification::centredLeft);
-        defaultHelp = "Double-click a lane to place a clip. Drag to move, Alt-drag audio to slip its source, drag an edge to resize or a top corner to fade. S splits, M mutes, L loops, K adds a marker, Ctrl+wheel zooms.";
+        defaultHelp = "Double-click a lane to place a clip. Drag to move, Alt-drag audio to slip its source, drag an edge to resize (Shift-drag the right edge of audio to stretch it) or a top corner to fade. S splits, M mutes, L loops, K adds a marker, Ctrl+wheel zooms.";
         help.setText(defaultHelp, juce::dontSendNotification);
         canvas.onViewChanged = [this] { layoutScroll(); };
         canvas.onStateChanged = [this] { updateControls(); };
@@ -3992,6 +4657,7 @@ public:
         zoomOutButton.setBounds(zoom.removeFromLeft(34)); zoom.removeFromLeft(4);
         zoomInButton.setBounds(zoom.removeFromLeft(34)); zoom.removeFromLeft(4);
         fitButton.setBounds(zoom.removeFromLeft(54)); bar.removeFromLeft(4);
+        heightButton.setBounds(bar.removeFromLeft(62).withTrimmedTop(14)); bar.removeFromLeft(8);
         followButton.setBounds(bar.removeFromLeft(74).withTrimmedTop(14)); bar.removeFromLeft(8);
         loopButton.setBounds(bar.removeFromLeft(64).withTrimmedTop(14)); bar.removeFromLeft(8);
         markerButton.setBounds(bar.removeFromLeft(92).withTrimmedTop(14)); bar.removeFromLeft(8);
@@ -4214,7 +4880,7 @@ private:
     juce::TextButton automationButton, followAutomationButton, clipsButton, takesButton, sectionsButton, chordsButton;
     juce::Label snapLabel, lengthLabel, readout, help;
     juce::ComboBox snapBox;
-    juce::TextButton zoomOutButton, zoomInButton, fitButton, loopButton, markerButton, placeButton, exportButton;
+    juce::TextButton zoomOutButton, zoomInButton, fitButton, heightButton, loopButton, markerButton, placeButton, exportButton;
     juce::ToggleButton followButton;
     juce::Slider lengthSlider;
     juce::String defaultHelp;

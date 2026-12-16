@@ -5,7 +5,7 @@
 // processing audio, and switches that plugin off. This list remembers it: the next time a project
 // loads the same plugin file, it is not loaded (its slot and saved settings stay in the project)
 // until the file changes, which is what an update does, or the user allows it again from
-// Scan VST3 > Blocked plugins. Invalid audio (NaN output) switches a plugin off but does not block it:
+// Scan plugins > Blocked plugins. Invalid audio (NaN output) switches a plugin off but does not block it:
 // it is often a setting, not the plugin.
 //
 // The same file holds the "scan for new plugins at startup" switch.
@@ -48,7 +48,7 @@ public:
         if (known == nullptr) return {};
         if (!bundle.exists() || known->fingerprint != scan::fingerprintOf(bundle)) { entries.erase(key(bundle)); save(); return {}; }
         return known->name + " was not loaded because it crashed earlier (" + known->why + "). Its settings are kept in the project. "
-               "It is allowed again when the plugin is updated, or from Scan VST3 > Blocked plugins.";
+               "It is allowed again when the plugin is updated, or from Scan plugins > Blocked plugins.";
     }
     bool isBlocked(const juce::File& bundle) const { return find(bundle) != nullptr; }
     // Lets a blocked plugin load again. Returns false if it was not blocked.

@@ -2,6 +2,7 @@
 #include "StemFileExport.h"
 #include "StemSeparation.h"
 #include "StemModelManifest.h"
+#include "StemImportPlan.h"
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -148,5 +149,17 @@ inline void stemSeparationTests() {
     requireStem(!model::parse(juce::JSON::parse(unsafeModelPath)), "model paths cannot escape the manifest folder");
     auto noLicense = manifestJson.replace("\"license\": \"MIT\",", "\"license\": \"\",");
     requireStem(!model::parse(juce::JSON::parse(noLicense)), "a model must identify its license and terms URL");
+    {   // PARITY-35: the four stems go on four tracks, in order, only when all four files are there.
+        const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStemPlan", "", false);
+        requireStem(folder.createDirectory().wasOk(), "create the stem plan folder");
+        requireStem(alien::stem_import::plan(folder).empty() && alien::stem_import::plan(folder.getChildFile("missing")).empty(), "an empty or missing folder plans nothing");
+        for (const auto* name : {"Drums", "Bass", "Other"}) requireStem(folder.getChildFile(juce::String(name) + ".wav").replaceWithText("x"), "write a stem file");
+        requireStem(alien::stem_import::plan(folder).empty(), "a folder missing one stem plans nothing");
+        requireStem(folder.getChildFile("Vocals.wav").replaceWithText("x") && folder.getChildFile("notes.txt").replaceWithText("x"), "write the last stem and an extra file");
+        const auto planned = alien::stem_import::plan(folder);
+        requireStem(planned.size() == 4 && planned[0].trackName == "Drums" && planned[1].trackName == "Bass" && planned[2].trackName == "Other"
+                    && planned[3].trackName == "Vocals" && planned[3].file == folder.getChildFile("Vocals.wav"), "a complete folder plans four tracks in order and ignores other files");
+        folder.deleteRecursively();
+    }
     std::cout << "PASS: stem separation pipeline\n";
 }

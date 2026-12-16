@@ -1,0 +1,134 @@
+// B7 / roadmap 8.2 part 2: a real VST3 (AlienTestPlugin) hosted out-of-process through
+// SandboxTransport + AlienPluginWorker. Arguments from CTest: worker executable, VST3 bundle.
+#include "SandboxPlugin.h"
+#include "PluginScan.h"
+#include <cmath>
+#include <iostream>
+#include <thread>
+
+using namespace alien;
+
+static int failures = 0;
+static void check(bool ok, const juce::String& what) {
+    if (!ok) { std::cerr << "FAILED: " << what << '\n'; ++failures; }
+}
+
+static juce::PluginDescription scanDescription(const juce::File& workerUnused, const juce::File& bundle) {
+    juce::ignoreUnused(workerUnused);
+    juce::AudioPluginFormatManager formats;
+    addHostingFormats(formats);
+    juce::OwnedArray<juce::PluginDescription> types;
+    for (int i = 0; i < formats.getNumFormats(); ++i) {
+        auto* format = formats.getFormat(i);
+        if (format == nullptr || format->getName() != "VST3") continue;
+        format->findAllTypesForFile(types, bundle.getFullPathName());
+    }
+    return types.isEmpty() ? juce::PluginDescription{} : *types.getFirst();
+}
+
+static PluginState stateFrom(const juce::PluginDescription& d) {
+    PluginState state;
+    if (auto xml = d.createXml()) state.descriptionXml = xml->toString();
+    return state;
+}
+
+static void clearTestBehaviour() {
+   #if JUCE_WINDOWS
+    _putenv_s("ALIEN_TEST_PLUGIN", "");
+   #else
+    setenv("ALIEN_TEST_PLUGIN", "", 1);
+   #endif
+}
+
+static void testLoadAndProcess(const juce::File& worker, const juce::File& bundle) {
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    check(description.name == "Alien Test Plugin" && description.pluginFormatName == "VST3",
+          "test plugin description: " + description.name + " / " + description.pluginFormatName);
+    if (description.name.isEmpty()) return;
+
+    juce::String error;
+    auto plugin = instantiateSandboxedPlugin(stateFrom(description), false, 44100.0, worker, error);
+    check(plugin != nullptr, "sandboxed load: " + error);
+    if (plugin == nullptr) return;
+
+    auto* sandboxed = dynamic_cast<SandboxedPlugin*>(plugin.get());
+    check(sandboxed != nullptr, "factory returns SandboxedPlugin");
+    if (sandboxed == nullptr) return;
+
+    // Watchdog must see a healthy worker before audio is available.
+    for (int i = 0; i < 200 && !sandboxed->supervisor()->hostPort()->isAvailable(); ++i) {
+        sandboxed->service();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(sandboxed->supervisor()->hostPort()->isAvailable(), "worker HostPort available after load");
+
+    // Default AlienTestPlugin applies tone=0.5 with mix=1 → output = input * 0.75 (see TestPluginCore).
+    constexpr float pluginScale = 0.75f;
+    juce::AudioBuffer<float> buffer(2, PluginRuntime::blockSize);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < PluginRuntime::blockSize; ++i)
+            buffer.setSample(c, i, 0.25f * static_cast<float>((i % 16) + 1));
+    const float in0 = buffer.getSample(0, 0);
+    juce::MidiBuffer midi;
+    plugin->processBlock(buffer, midi);
+    check(std::fabs(buffer.getSample(0, 0) - in0 * pluginScale) < 1e-5f,
+          "first sample processed in the worker (got " + juce::String(buffer.getSample(0, 0)) + ")");
+    check(sandboxed->supervisor()->hostPort()->stats().exchanged >= 1,
+          "HostPort recorded at least one successful exchange");
+    check(!sandboxed->hasFailed(), "worker still healthy after processBlock");
+
+    // A few more blocks + service polls (message-thread path).
+    for (int n = 0; n < 20; ++n) {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < PluginRuntime::blockSize; ++i)
+                buffer.setSample(c, i, 0.1f * static_cast<float>(c + 1));
+        plugin->processBlock(buffer, midi);
+        if ((n % 5) == 0) sandboxed->service();
+        check(std::fabs(buffer.getSample(0, 0) - 0.1f * pluginScale) < 1e-5f
+                  && std::fabs(buffer.getSample(1, 0) - 0.2f * pluginScale) < 1e-5f,
+              "block " + juce::String(n) + " processed in the worker");
+    }
+    check(sandboxed->supervisor()->hostPort()->stats().exchanged >= 21,
+          "exchanges accumulated across blocks");
+    check(!sandboxed->hasFailed(), "worker healthy after several blocks");
+    plugin.reset();
+}
+
+static void testInstrumentRefused(const juce::File& worker) {
+    PluginState state;
+    state.descriptionXml = "<PLUGIN name=\"Fake\" format=\"VST3\" category=\"Synth\"/>";
+    juce::String error;
+    auto plugin = instantiateSandboxedPlugin(state, true, 44100.0, worker, error);
+    check(plugin == nullptr && error.containsIgnoreCase("effect"),
+          "instruments are refused by the sandbox factory: " + error);
+}
+
+static void testMissingWorker() {
+    juce::String error;
+    PluginState state;
+    state.descriptionXml = "<PLUGIN name=\"X\" format=\"VST3\"/>";
+    auto plugin = instantiateSandboxedPlugin(state, false, 44100.0, juce::File("/no/such/AlienPluginWorker"), error);
+    check(plugin == nullptr && error.containsIgnoreCase("not found"),
+          "missing worker is reported: " + error);
+}
+
+int main(int argc, char* argv[]) {
+    if (argc < 3) {
+        std::cerr << "Usage: SandboxPluginTests <AlienPluginWorker> <AlienTestPlugin.vst3>\n";
+        return 2;
+    }
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    const juce::File worker(argv[1]), bundle(argv[2]);
+    check(worker.existsAsFile(), "worker exists: " + worker.getFullPathName());
+    check(bundle.exists(), "bundle exists: " + bundle.getFullPathName());
+    if (!worker.existsAsFile() || !bundle.exists()) return 1;
+
+    testMissingWorker();
+    testInstrumentRefused(worker);
+    testLoadAndProcess(worker, bundle);
+
+    if (failures == 0) std::cout << "SandboxPluginTests: all passed\n";
+    else std::cerr << "SandboxPluginTests: " << failures << " failure(s)\n";
+    return failures == 0 ? 0 : 1;
+}

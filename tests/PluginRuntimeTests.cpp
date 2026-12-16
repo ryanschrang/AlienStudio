@@ -164,7 +164,8 @@ static void busLayoutChecks() {
     require(!alien::detail::configureVst3(*stereoInstrument, {}, true, error), "an instrument needs a stereo output");
 
     // Played by the runtime: a mono effect hears L+R and plays on both sides; the instrument fills both sides.
-    alien::PluginRuntime runtime;
+    const auto runtimeOwner = std::make_unique<alien::PluginRuntime>();   // a runtime is too large for the stack
+    auto& runtime = *runtimeOwner;
     runtime.prepare(48000);
     runtime.useTracks(4);
     const auto put = [&](int track, std::unique_ptr<juce::AudioProcessor> processor, bool instrument) {
@@ -248,6 +249,36 @@ static void instrumentAuxChecks() {
             "the raw stereo auxiliary bus preserves channel separation");
 }
 
+static void manyEffectSlotChecks() {
+    using alien::PluginRuntime;
+    // The numbers older projects use for the first eight FX, the layers and their FX do not move; FX 9 to 32 follow them.
+    require(PluginRuntime::fxSlot(0) == 0 && PluginRuntime::fxSlot(7) == 7, "the first eight FX keep their slot numbers");
+    require(PluginRuntime::fxSlot(8) == PluginRuntime::extraEffectSlotBase && PluginRuntime::fxSlot(8) == 23, "FX 9 is bound after the layers' own FX");
+    require(PluginRuntime::fxSlot(31) == alien::automation::maxBoundSlot - 1, "FX 32 is the last bindable slot");
+    require(PluginRuntime::fxSlot(-1) == -1, "the instrument stays slot -1");
+    for (int i = 0; i < PluginRuntime::maxEffectSlots; ++i)
+        require(PluginRuntime::fxIndex(PluginRuntime::fxSlot(i)) == i && !PluginRuntime::isLayerSlot(PluginRuntime::fxSlot(i))
+                && !PluginRuntime::isLayerEffectSlot(PluginRuntime::fxSlot(i)), "every FX slot number maps back to its FX and is no layer");
+    require(PluginRuntime::fxIndex(PluginRuntime::layerSlotBase) == -1 && PluginRuntime::fxIndex(PluginRuntime::layerEffectSlot(0, 0)) == -1
+            && PluginRuntime::fxIndex(alien::automation::maxBoundSlot) == -1, "layer slots and out-of-range numbers are no FX");
+
+    auto runtime = std::make_unique<alien::PluginRuntime>();
+    auto& rack = runtime->racks[PluginRuntime::masterIndex];
+    require(&rack.slotAt(PluginRuntime::fxSlot(20)) == &rack.effects[20] && &rack.slotAt(PluginRuntime::fxSlot(3)) == &rack.effects[3],
+            "slotAt reaches an FX past the eighth by its slot number");
+    // An effect in the twelfth slot is processed after eleven others that do nothing.
+    rack.effectCount = 12;
+    for (int i = 0; i < 12; ++i) rack.effects[static_cast<std::size_t>(i)].processor = std::make_unique<TestProcessor>(false, i == 11 ? 2.0f : 1.0f);
+    runtime->prepare(48000);
+    runtime->begin(16, 120, true, 0);
+    runtime->master.setSample(0, 0, 1.0f);
+    runtime->master.setSample(1, 0, 1.0f);
+    const auto before = allocations;
+    runtime->processMaster(16);
+    require(allocations == before, "a twelve-effect rack allocates nothing in the audio callback");
+    require(std::abs(runtime->master.getSample(0, 0) - 2.0f) < 1e-6f && std::abs(runtime->master.getSample(1, 0) - 2.0f) < 1e-6f,
+            "the twelfth effect processes the mix");
+}
 static void slotMixChecks() {
     auto runtime = std::make_unique<alien::PluginRuntime>();
     auto& rack = runtime->racks[alien::PluginRuntime::masterIndex];
@@ -282,7 +313,81 @@ static void slotMixChecks() {
             && runtime->master.getSample(0, frames - 1) == 1.0f,
             "the slot ramps from wet to dry across samples without allocating");
 }
+static void hostedPadChecks() {
+    using namespace alien;
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    float gain = 3.0f;
+    PluginHost host(*engine->plugins, {}, [&](const auto&, double, int, auto&) {
+        return std::make_unique<TestProcessor>(false, gain);
+    });
+    juce::PluginDescription description;
+    description.name = "Pad effect"; description.pluginFormatName = "VST3";
+    std::vector<PluginRackState> tracks(static_cast<std::size_t>(engine->activeTracks.load()));
+    tracks[0].padInserts.push_back({127, 0, {description.createXml()->toString(), {}}});
+    require(host.restore(tracks, {}, 48000).isEmpty(), "host loads a VST3 effect on pad 128");
+    const auto address = PluginRuntime::padAddress(0, 127);
+    require(host.processorAt(address, 0) != nullptr && engine->plugins->padChains.size() == 1,
+        "only the configured pad gets plugin and audio storage");
+
+    SessionAudioClip hit;
+    hit.sampleRate = 48000; hit.channels = 1; hit.frames = 32;
+    hit.left.assign(hit.frames, 0.25f);
+    hit.buildWaveform();
+    engine->tracks[0].instrument.store(1);
+    engine->returns[0].active.store(true);
+    engine->drumKits[0].samples[0].store(&hit);
+    engine->drumKits[0].samples[127].store(&hit);
+    DrumPadSettings pad;
+    pad.inserts[1] = {DrumPadEffect::bitCrusher, 100};
+    pad.output = 2; pad.send[0] = 0.5f;
+    engine->drumKits[0].pads[127].store(pad);
+    std::array<float, 512> left{}, right{};
+    float* outputs[]{left.data(), right.data()};
+    const auto render = [&] {
+        engine->drumAuditions[0].push(drumNoteForPad(127), 1);
+        engine->drumAuditions[0].push(drumNoteForPad(0), 1);
+        const auto before = allocations;
+        engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 512, {});
+        require(allocations == before, "hosted pad processing allocates nothing in the real callback");
+    };
+    render();
+    auto* live = engine->plugins->padChain(address);
+    require(live->buffer.getSample(0, 0) == 0.25f && engine->plugins->tracks[0].getSample(0, 0) == 0.0625f,
+        "VST3 gain precedes the later stock slot, and another pad stays dry");
+    require(engine->tracks[1].peak.load() > 0.0f && engine->returns[0].peak.load() > 0.0f,
+        "hosted pad reaches its separate track and return");
+    PluginRackState master;
+    host.snapshot(tracks, master);
+    require(tracks[0].padInserts[0].plugin.stateBase64.isNotEmpty(), "native state is captured with its pad address");
+
+    auto& plugin = tracks[0].padInserts[0].plugin;
+    plugin.bypass = true;
+    require(host.restore(tracks, {}, 48000).isEmpty(), "bypassed pad can reopen");
+    render();
+    require(engine->plugins->padChain(address)->buffer.getSample(0, 0) == 0.125f,
+        "bypassing VST3 leaves the next stock slot active");
+
+    plugin.bypass = false;
+    plugin.stateBase64.clear();
+    gain = std::numeric_limits<float>::quiet_NaN();
+    require(host.restore(tracks, {}, 48000).isEmpty(), "load nonfinite test processor");
+    render();
+    require(engine->plugins->padChain(address)->slots[0].faulted.get(), "a bad pad plugin is faulted through the host");
+    require(engine->plugins->padChain(address)->buffer.getSample(0, 0) == 0.125f,
+        "a failed pad plug-in falls back to the dry input for the rest of its chain");
+    juce::String faultReport;
+    host.onProblem = [&](const auto& message) { faultReport = message; };
+    tracks[0].padInserts.clear();
+    require(host.restore(tracks, {}, 48000).isEmpty() && engine->plugins->padChain(address) == nullptr,
+        "removing the last VST3 slot releases that pad's hosted chain");
+    require(faultReport.contains("Pad effect") && faultReport.contains("pad 128"),
+        "queued faults are attributed before the pad address is removed or reused");
+}
+
 int main(){
+    manyEffectSlotChecks();
+    hostedPadChecks();
     instrumentAuxChecks();
     slotMixChecks();
     presetPreparationChecks();

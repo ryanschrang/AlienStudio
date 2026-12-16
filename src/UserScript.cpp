@@ -1,15 +1,10 @@
 #include "UserScript.h"
 #include "MidiFxPresets.h"
 #include <cstring>
+#include <iterator>
 
 namespace alien::script {
 namespace {
-
-constexpr std::string_view supportedCommands[]{
-    "RenameTrack", "SetTrackVolume", "SetTrackPan", "SetTrackMute",
-    "SetTempo", "SetRackStep", "SetRackStepValue", "InstallMidiDevice",
-    "MapController", "ClearControllerMapping"
-};
 
 bool digit(char c) { return c >= '0' && c <= '9'; }
 
@@ -173,9 +168,32 @@ juce::Result readScriptFile(const juce::File& file, juce::String& text) {
     return juce::Result::ok();
 }
 
+juce::Result writeScriptFile(const juce::File& file, const juce::String& text) {
+    const auto bytes = text.getNumBytesAsUTF8();
+    if (bytes == 0 || bytes > maxBytes)
+        return juce::Result::fail("Scripts are limited to 64 KiB of UTF-8 text.");
+    if (std::memchr(text.toRawUTF8(), 0, bytes) != nullptr)
+        return juce::Result::fail("Script files must contain UTF-8 text.");
+    if (!file.replaceWithText(text, false, false, "\n"))
+        return juce::Result::fail("Could not save the script file.");
+    return juce::Result::ok();
+}
+
 juce::String commandError(const command::Result& result) {
     return result.failedCommand < 0 ? result.error
         : "Command " + juce::String(result.failedCommand + 1) + ": " + result.error;
+}
+
+juce::String describeSupportedCommands() {
+    juce::StringArray lines;
+    lines.add("Script Console API (version 1)");
+    lines.add(juce::String(static_cast<int>(std::size(supportedCommands))) + " allow-listed commands. Paste JSON, Preview, then Apply.");
+    lines.add({});
+    for (const auto name : supportedCommands)
+        lines.add(juce::String(name.data(), static_cast<int>(name.size())));
+    lines.add({});
+    lines.add("See docs/SCRIPT_CONSOLE.md for arguments. MIDI device chains: docs/MIDI_EXTENSIONS_AND_SHARING.md.");
+    return lines.joinIntoString("\n");
 }
 
 Review UserScript::preview(ProjectController& controller, const juce::String& source) {

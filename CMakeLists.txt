@@ -50,7 +50,12 @@ set(ALIEN_COMMAND_SOURCES src/CommandEngine.cpp src/CommandLifetime.cpp src/Comm
 juce_add_gui_app(AlienStudio PRODUCT_NAME "Alien Studio" COMPANY_NAME "Alien Studio" BUNDLE_ID "org.alienstudio.daw")
 set(ALIEN_SCRIPT_SOURCES src/CommandScript.cpp src/UserScript.cpp)
 target_sources(AlienStudio PRIVATE ${ALIEN_SCRIPT_SOURCES} src/Main.cpp src/ProjectController.cpp src/ToneEngine.cpp src/RackEngine.cpp src/SessionProject.cpp ${ALIEN_COMMAND_SOURCES})
-target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
+# A4 / PARITY-38: VST3 on every platform; Audio Units via JUCE on Apple. CLAP/ARA remain deferred.
+set(ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_VST3=1)
+if(APPLE)
+    list(APPEND ALIEN_PLUGIN_HOST_DEFINES JUCE_PLUGINHOST_AU=1)
+endif()
+target_compile_definitions(AlienStudio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES})
 if(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
     target_sources(AlienStudio PRIVATE src/OnnxStemModelCompile.cpp)
     target_compile_definitions(AlienStudio PRIVATE ALIEN_ENABLE_ONNX_STEM_SEPARATION=1)
@@ -60,7 +65,7 @@ endif()
 # executable icon is embedded separately from the ICO below).
 juce_add_binary_data(AlienStudioBranding HEADER_NAME BrandingData.h NAMESPACE BrandingData
     SOURCES assets/branding/AlienStudio_Icon_Corrected.png)
-target_link_libraries(AlienStudio PRIVATE AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
+target_link_libraries(AlienStudio PRIVATE AlienStudioBranding Ableton::Link juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra juce::juce_osc)
 juce_generate_juce_header(AlienStudio)
 # The Starter Pack (drum samples and MIDI clips, see THIRD_PARTY_NOTICES.md) goes next to the
 # executable, where the app looks for it.
@@ -77,6 +82,14 @@ target_include_directories(AlienPluginCheck PRIVATE src)
 target_compile_definitions(AlienPluginCheck PRIVATE JUCE_APPLICATION_NAME_STRING="AlienPluginCheck" JUCE_APPLICATION_VERSION_STRING="0.1")
 target_link_libraries(AlienPluginCheck PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
+# AlienPluginWorker: out-of-process VST3 effect host (B7 / roadmap 8.2 part 2). The DAW starts one
+# worker per sandboxed plugin; audio and control frames use src/SandboxTransport.h.
+juce_add_console_app(AlienPluginWorker PRODUCT_NAME "AlienPluginWorker" COMPANY_NAME "Alien Studio")
+target_sources(AlienPluginWorker PRIVATE src/SandboxPluginWorkerMain.cpp)
+target_include_directories(AlienPluginWorker PRIVATE src)
+target_compile_definitions(AlienPluginWorker PRIVATE JUCE_APPLICATION_NAME_STRING="AlienPluginWorker" JUCE_APPLICATION_VERSION_STRING="0.1")
+target_link_libraries(AlienPluginWorker PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+
 # AlienDeviceTiming: times the shared playback callback on a real audio device, one capacity workload at
 # a time (T1-04 D31, docs/DEVICE_TIMING.md). Built with the app so it can be run on the machine being measured.
 juce_add_console_app(AlienDeviceTiming PRODUCT_NAME "AlienDeviceTiming" COMPANY_NAME "Alien Studio")
@@ -92,13 +105,23 @@ target_link_libraries(AlienHostToolsJuceShared PRIVATE
     juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors
     juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra)
 target_compile_definitions(AlienHostToolsJuceShared
-    PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1
+    PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 ${ALIEN_PLUGIN_HOST_DEFINES}
     INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,COMPILE_DEFINITIONS>)
 target_include_directories(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,INCLUDE_DIRECTORIES>)
 target_compile_options(AlienHostToolsJuceShared INTERFACE $<TARGET_PROPERTY:AlienHostToolsJuceShared,COMPILE_OPTIONS>)
 target_link_libraries(AlienHostToolsJuceShared INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(AlienPluginCheck PRIVATE AlienHostToolsJuceShared)
+target_link_libraries(AlienPluginWorker PRIVATE AlienHostToolsJuceShared)
 target_link_libraries(AlienDeviceTiming PRIVATE AlienHostToolsJuceShared Ableton::Link)
+
+# Keep the sandbox worker next to the app so SandboxedPlugin can find it by sibling path.
+add_custom_command(TARGET AlienStudio POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:AlienPluginWorker>"
+        "$<TARGET_FILE_DIR:AlienStudio>/$<TARGET_FILE_NAME:AlienPluginWorker>"
+    COMMENT "Copy AlienPluginWorker beside AlienStudio"
+    VERBATIM)
+add_dependencies(AlienStudio AlienPluginWorker)
 
 if(WIN32)
     enable_language(RC)
@@ -132,12 +155,19 @@ if(BUILD_TESTING)
     add_executable(MidiClockSyncTests tests/MidiClockSyncTests.cpp)
     target_include_directories(MidiClockSyncTests PRIVATE src)
     add_test(NAME MidiClockSyncTests COMMAND MidiClockSyncTests)
+    add_executable(TapTempoTests tests/TapTempoTests.cpp)
+    target_include_directories(TapTempoTests PRIVATE src)
+    add_test(NAME TapTempoTests COMMAND TapTempoTests)
 
     set_tests_properties(RecordingQueueTests PROPERTIES TIMEOUT 30)
     add_executable(MidiInputTests tests/MidiInputTests.cpp)
     target_include_directories(MidiInputTests PRIVATE src)
     target_link_libraries(MidiInputTests PRIVATE Threads::Threads)
     add_test(NAME MidiInputTests COMMAND MidiInputTests)
+    add_executable(Midi2UmpTests tests/Midi2UmpTests.cpp)
+    target_include_directories(Midi2UmpTests PRIVATE src)
+    target_link_libraries(Midi2UmpTests PRIVATE Threads::Threads)
+    add_test(NAME Midi2UmpTests COMMAND Midi2UmpTests)
     add_executable(MidiOutputTests tests/MidiOutputTests.cpp)
     target_include_directories(MidiOutputTests PRIVATE src)
     add_test(NAME MidiOutputTests COMMAND MidiOutputTests)
@@ -151,6 +181,9 @@ if(BUILD_TESTING)
     add_executable(MidiControllerProfileTests tests/MidiControllerProfileTests.cpp)
     target_include_directories(MidiControllerProfileTests PRIVATE src)
     add_test(NAME MidiControllerProfileTests COMMAND MidiControllerProfileTests)
+    add_executable(TrackFoldersTests tests/TrackFoldersTests.cpp)
+    target_include_directories(TrackFoldersTests PRIVATE src)
+    add_test(NAME TrackFoldersTests COMMAND TrackFoldersTests)
     add_executable(SessionAudioClipTests tests/SessionAudioClipTests.cpp)
     target_include_directories(SessionAudioClipTests PRIVATE src)
     add_test(NAME SessionAudioClipTests COMMAND SessionAudioClipTests)
@@ -224,6 +257,11 @@ if(BUILD_TESTING)
     target_compile_definitions(SampleLibraryTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(SampleLibraryTests PRIVATE juce::juce_audio_formats)
     add_test(NAME SampleLibraryTests COMMAND SampleLibraryTests)
+    add_executable(SpliceDiscoveryTests tests/SpliceDiscoveryTests.cpp)
+    target_include_directories(SpliceDiscoveryTests PRIVATE src)
+    target_compile_definitions(SpliceDiscoveryTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(SpliceDiscoveryTests PRIVATE juce::juce_audio_formats)
+    add_test(NAME SpliceDiscoveryTests COMMAND SpliceDiscoveryTests)
 
     add_executable(ToneEngineTests tests/ToneEngineTests.cpp)
     target_include_directories(ToneEngineTests PRIVATE src)
@@ -384,6 +422,12 @@ if(BUILD_TESTING)
     target_link_libraries(AppearanceTests PRIVATE AlienStudioBranding juce::juce_gui_basics juce::juce_graphics juce::juce_events juce::juce_core)
     add_test(NAME AppearanceTests COMMAND AppearanceTests)
     set_tests_properties(AppearanceTests PROPERTIES TIMEOUT 120)
+    add_executable(LocalisationTests tests/LocalisationTests.cpp)
+    target_include_directories(LocalisationTests PRIVATE src)
+    target_compile_definitions(LocalisationTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(LocalisationTests PRIVATE AlienStudioBranding juce::juce_gui_basics juce::juce_graphics juce::juce_events juce::juce_core)
+    add_test(NAME LocalisationTests COMMAND LocalisationTests)
+    set_tests_properties(LocalisationTests PROPERTIES TIMEOUT 120)
 endif()
 
 if(BUILD_TESTING)
@@ -452,7 +496,26 @@ if(BUILD_TESTING)
         juce::juce_audio_formats juce::juce_audio_basics)
     add_test(NAME MixerRoutingTests COMMAND MixerRoutingTests)
 
+    add_executable(OscControlTests tests/OscControlTests.cpp)
+    target_include_directories(OscControlTests PRIVATE src)
+    target_compile_definitions(OscControlTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(OscControlTests PRIVATE juce::juce_osc juce::juce_events juce::juce_core juce::juce_gui_basics)
+    add_test(NAME OscControlTests COMMAND OscControlTests)
+    set_tests_properties(OscControlTests PROPERTIES TIMEOUT 120)
+
+    add_executable(AudioOutputFallbackTests tests/AudioOutputFallbackTests.cpp)
+    target_include_directories(AudioOutputFallbackTests PRIVATE src)
+    add_test(NAME AudioOutputFallbackTests COMMAND AudioOutputFallbackTests)
+    set_tests_properties(AudioOutputFallbackTests PROPERTIES TIMEOUT 60)
+
     # Sidechain inputs (MIX-04): the stock compressor keyed by another track.
+    add_executable(StockEffectAllocationTests tests/StockEffectAllocationTests.cpp)
+    target_include_directories(StockEffectAllocationTests PRIVATE src)
+    target_compile_definitions(StockEffectAllocationTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(StockEffectAllocationTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
+        juce::juce_audio_formats juce::juce_audio_basics)
+    add_test(NAME StockEffectAllocationTests COMMAND StockEffectAllocationTests)
+    set_tests_properties(StockEffectAllocationTests PROPERTIES TIMEOUT 120)
     add_executable(SidechainTests tests/SidechainTests.cpp)
     target_include_directories(SidechainTests PRIVATE src)
     target_compile_definitions(SidechainTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
@@ -516,6 +579,15 @@ if(BUILD_TESTING)
     target_link_libraries(SandboxTransportTests PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
     add_test(NAME SandboxTransportTests COMMAND SandboxTransportTests)
 
+    # Part 2 / B7: host client + AlienPluginWorker load a real VST3 over the transport (when the test plugin builds).
+
+    # Discrete channel layouts and surround monitor prefs (C3 slice 1; Atmos deferred).
+    add_executable(ChannelLayoutTests tests/ChannelLayoutTests.cpp)
+    target_include_directories(ChannelLayoutTests PRIVATE src)
+    target_compile_definitions(ChannelLayoutTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(ChannelLayoutTests PRIVATE juce::juce_core juce::juce_audio_devices)
+    add_test(NAME ChannelLayoutTests COMMAND ChannelLayoutTests)
+
     # The host surviving plugins that crash, throw or emit NaN (test plugins that really do).
     # Plugin blocklist (T1-09): crashed plugins remembered and refused, allowed again, startup-scan switch.
     add_executable(PluginBlocklistTests tests/PluginBlocklistTests.cpp)
@@ -574,10 +646,18 @@ if(BUILD_TESTING)
         add_executable(PluginEndToEndTests tests/PluginEndToEndTests.cpp)
         add_dependencies(PluginEndToEndTests AlienTestPlugin_VST3 AlienPluginCheck)
         target_include_directories(PluginEndToEndTests PRIVATE src tests)
-        target_compile_definitions(PluginEndToEndTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+        target_compile_definitions(PluginEndToEndTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ${ALIEN_PLUGIN_HOST_DEFINES} JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(PluginEndToEndTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
         add_test(NAME PluginEndToEndTests COMMAND PluginEndToEndTests "$<TARGET_FILE:AlienPluginCheck>" "${ALIEN_TEST_VST3_FILE}")
         set_tests_properties(PluginEndToEndTests PROPERTIES TIMEOUT 900)
+
+        add_executable(SandboxPluginTests tests/SandboxPluginTests.cpp)
+        add_dependencies(SandboxPluginTests AlienTestPlugin_VST3 AlienPluginWorker)
+        target_include_directories(SandboxPluginTests PRIVATE src)
+        target_compile_definitions(SandboxPluginTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+        target_link_libraries(SandboxPluginTests PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra Threads::Threads ${CMAKE_DL_LIBS})
+        add_test(NAME SandboxPluginTests COMMAND SandboxPluginTests "$<TARGET_FILE:AlienPluginWorker>" "${ALIEN_TEST_VST3_FILE}")
+        set_tests_properties(SandboxPluginTests PROPERTIES TIMEOUT 300)
     endif()
 endif()
 
@@ -648,6 +728,12 @@ if(BUILD_TESTING)
     target_link_libraries(LongRecordingTests PRIVATE juce::juce_audio_processors juce::juce_audio_devices juce::juce_audio_formats Threads::Threads)
     add_test(NAME LongRecordingTests COMMAND LongRecordingTests)
     set_tests_properties(LongRecordingTests PROPERTIES TIMEOUT 90)
+    add_executable(SignalsmithWarpTests tests/SignalsmithWarpTests.cpp)
+    target_include_directories(SignalsmithWarpTests PRIVATE src)
+    target_compile_definitions(SignalsmithWarpTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(SignalsmithWarpTests PRIVATE juce::juce_audio_formats Threads::Threads)
+    add_test(NAME SignalsmithWarpTests COMMAND SignalsmithWarpTests)
+    set_tests_properties(SignalsmithWarpTests PROPERTIES TIMEOUT 300)
     add_executable(LongTempoWarpTests tests/LongTempoWarpTests.cpp)
     target_include_directories(LongTempoWarpTests PRIVATE src)
     target_compile_definitions(LongTempoWarpTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
@@ -747,6 +833,13 @@ if(BUILD_TESTING)
     add_test(NAME MidiClipExportTests COMMAND MidiClipExportTests)
     set_tests_properties(MidiClipExportTests PROPERTIES TIMEOUT 60)
 
+    add_executable(MusicXmlClipTests tests/MusicXmlClipTests.cpp)
+    target_include_directories(MusicXmlClipTests PRIVATE src)
+    target_compile_definitions(MusicXmlClipTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(MusicXmlClipTests PRIVATE juce::juce_gui_basics juce::juce_audio_formats juce::juce_audio_basics)
+    add_test(NAME MusicXmlClipTests COMMAND MusicXmlClipTests)
+    set_tests_properties(MusicXmlClipTests PROPERTIES TIMEOUT 60)
+
     add_executable(MidiCaptureTests tests/MidiCaptureTests.cpp)
     target_include_directories(MidiCaptureTests PRIVATE src)
     target_compile_definitions(MidiCaptureTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
@@ -787,7 +880,7 @@ if(BUILD_TESTING AND ALIEN_SHARED_JUCE)
     add_library(AlienJuceShared STATIC)
     target_link_libraries(AlienJuceShared PRIVATE
         juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors
-        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra)
+        juce::juce_audio_utils juce::juce_gui_basics juce::juce_gui_extra juce::juce_osc)
     target_compile_definitions(AlienJuceShared
         PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         INTERFACE $<TARGET_PROPERTY:AlienJuceShared,COMPILE_DEFINITIONS>)
@@ -932,7 +1025,7 @@ if(ALIEN_WINDOWS_RELEASE_CI_GROUPS)
     if(NOT WIN32 OR NOT BUILD_TESTING)
         message(FATAL_ERROR "ALIEN_WINDOWS_RELEASE_CI_GROUPS requires Windows and BUILD_TESTING")
     endif()
-    add_custom_target(ReleaseAppChecks DEPENDS AlienStudio AlienDeviceTiming AlienPluginCheck TrackCapacityReport)
+    add_custom_target(ReleaseAppChecks DEPENDS AlienStudio AlienDeviceTiming AlienPluginCheck AlienPluginWorker TrackCapacityReport)
     add_custom_target(ReleaseTestGroupA)
     add_custom_target(ReleaseTestGroupB)
     # The largest suites are distributed using timings from the serial Release build.

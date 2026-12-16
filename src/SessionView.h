@@ -15,6 +15,7 @@
 #include "SynthEngine.h"
 #include <functional>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace alien {
@@ -49,8 +50,8 @@ public:
 // the top while the clip grid scrolls in both directions, so any number of tracks and scenes fits the window.
 class SessionView final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget {
 public:
-    // Scene menu ids for follow actions (T2-05): an action each, then a bar count each.
-    static constexpr int followActionBase = 100, followBarsBase = 200;
+    // Scene menu ids for follow actions (T2-05): an action each, a bar count, a second action and a chance.
+    static constexpr int followActionBase = 100, followBarsBase = 200, followActionBBase = 300, followChanceBase = 400;
     static constexpr std::array<std::array<int, 2>, 12> sceneMeters{{{2, 4}, {3, 4}, {4, 4}, {5, 4}, {6, 4}, {7, 4}, {3, 8}, {5, 8}, {6, 8}, {7, 8}, {9, 8}, {12, 8}}};
     static constexpr std::array<int, 12> followBarChoices{1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, SceneFollow::maxBars};
 
@@ -65,7 +66,7 @@ public:
             return a == FollowAction::none ? juce::String("play on") : clip ? clipFollowTitle(a) : juce::String(followActionTitle(a));
         };
         const auto bars = juce::String(follow.bars) + (follow.bars == 1 ? " bar" : " bars");
-        if (clip && follow.chanceA < 100 && follow.actionB != follow.action)
+        if (follow.chanceA < 100 && follow.actionB != follow.action)
             return "Follow action: " + juce::String(follow.chanceA) + "% " + name(follow.action) + ", else " + name(follow.actionB) + " after " + bars;
         return "Follow action: " + name(follow.action) + " after " + bars;
     }
@@ -318,6 +319,8 @@ public:
     // Part 4: the last argument is true for Overdub until stopped (layers pass after pass until onFinishAudioOverdub).
     std::function<void(int, int, bool)> onOverdubAudioLoop;
     std::function<void()> onFinishAudioOverdub;
+    static constexpr int quickSliceBase = 3200;   // + 4, 8 or 16 slices, or + 99 for attacks
+    static constexpr int multisampleScene = 3300, multisampleTrack = 3301;
     static constexpr int recordAudioLoopBase = 3000, cancelAudioLoopId = 3100, overdubAudioLoopId = 3101,
                          overdubUntilStoppedId = 3102, finishAudioOverdubId = 3103;
     std::function<void(std::uint64_t)> onEditRackClip;
@@ -359,6 +362,19 @@ public:
         };
         if (rackMenuLauncher) rackMenuLauncher(std::move(menu), std::move(done));
         else menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(rackClipsButton), std::move(done));
+    }
+    // The decoded audio clips in a scene's row (`inScene`) or a track's column, one per file, as the clip menu offers them.
+    std::vector<SessionClip> audioClipsIn(bool inScene, int track, int scene) const {
+        const auto& d = controller.document();
+        std::vector<SessionClip> found;
+        std::set<juce::String> files;
+        const int count = inScene ? static_cast<int>(d.tracks.size()) : static_cast<int>(d.scenes.size());
+        for (int k = 0; k < count; ++k) {
+            const auto clip = inScene ? d.clip(k, scene) : d.clip(track, k);
+            if (!clip.isAudioClip() || !clip.audio || clip.audio->streamed() || clip.audioFilePath.isEmpty()) continue;
+            if (files.insert(clip.audioFilePath).second) found.push_back(clip);
+        }
+        return found;
     }
     std::function<void()> onCellContentChanged;         // a paste or Make unique changed the selected cell or its links
     // Tests replace the popup: they get the menu and the function to call with a choice.
@@ -496,6 +512,19 @@ public:
             menu.addItem(quickSample, "Quick sample to Channel Rack", canSample);
             menu.addItem(quickGranular, "Quick granular sample to Channel Rack", canSample);
             menu.addItem(quickResynthesis, "Quick resynthesis to Channel Rack", canSample && sourceClip.audio != nullptr);
+            juce::PopupMenu slices;
+            for (const int n : {4, 8, 16})
+                slices.addItem(quickSliceBase + n, "Into " + juce::String(n) + " channels", canSample
+                    && d.channelRack.channelCount + n + 1 <= rack::maxChannels && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
+            slices.addItem(quickSliceBase + 99, "At attacks (finds them first)", canSample && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
+            menu.addSubMenu("Quick slice to Channel Rack", slices, canSample && sourceClip.audio != nullptr);
+            // T2-01: the decoded audio clips of this scene (one per track) or this track (one per scene) as one multisample
+            const auto inScene = audioClipsIn(true, track, scene), inTrack = audioClipsIn(false, track, scene);
+            const bool room = canEdit && d.channelRack.channelCount < rack::maxChannels;
+            menu.addItem(multisampleScene, "Multisample this scene's " + juce::String(static_cast<int>(inScene.size())) + " audio clips to Channel Rack",
+                         room && inScene.size() >= 2 && inScene.size() <= static_cast<std::size_t>(rack::maxKeyZones));
+            menu.addItem(multisampleTrack, "Multisample this track's " + juce::String(static_cast<int>(inTrack.size())) + " audio clips to Channel Rack",
+                         room && inTrack.size() >= 2 && inTrack.size() <= static_cast<std::size_t>(rack::maxKeyZones));
         }
         juce::Component::SafePointer<SessionView> safe(this);
         auto done = [safe, track, scene, ownerTrack, ownerScene, ownerClip, scope = d.identityScope, audio = sourceClip.audio, path = sourceClip.audioFilePath,
@@ -504,7 +533,7 @@ public:
             auto& c = safe->controller;
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
-            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack;
+            const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99) || choice == multisampleScene || choice == multisampleTrack;
             if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
@@ -527,6 +556,24 @@ public:
                 if (choice == drumsToRack) {
                     const auto result = command::drumsToRackGroove(c, clip);
                     safe->setImportStatus(result.ok ? "Created a Channel Rack pattern from the drum hits." : result.error, {});
+                    if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                    return;
+                }
+                if (choice == multisampleScene || choice == multisampleTrack) {
+                    const auto result = command::quickMultisampleToRack(c, safe->audioClipsIn(choice == multisampleScene, track, scene));
+                    safe->setImportStatus(result.ok ? juce::String("Added a multisample to the Channel Rack.") : result.error, {});
+                    if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                    return;
+                }
+                if (choice == quickSliceBase + 99) {
+                    const auto result = command::quickSliceAtAttacks(c, clip);
+                    safe->setImportStatus(result.ok ? "Added the sampler; finding its attacks: " + name : result.error, {});
+                    if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
+                    return;
+                }
+                if (choice > quickSliceBase && choice <= quickSliceBase + rack_channel::maxSlices) {
+                    const auto result = command::quickSliceToRack(c, clip, choice - quickSliceBase);
+                    safe->setImportStatus(result.ok ? "Added " + juce::String(choice - quickSliceBase) + " slice channels: " + name : result.error, {});
                     if (result.changed && safe->onCellContentChanged) safe->onCellContentChanged();
                     return;
                 }
@@ -1231,16 +1278,24 @@ private:
         // Follow action (T2-05): what this scene launches by itself after playing a number of bars.
         {
             const auto& follow = d.scenes[static_cast<std::size_t>(scene)].follow;
-            juce::PopupMenu then, after;
+            juce::PopupMenu then, after, otherwise, chance;
             for (std::size_t i = 0; i < followActions.size(); ++i)
                 then.addItem(followActionBase + static_cast<int>(i), followActionTitle(followActions[i]), true, follow.action == followActions[i]);
             after = followDurationMenu(followBarsBase, follow.bars);
             then.addSeparator();
             then.addSubMenu("After", after);
-            menu.addSubMenu(followSummary(follow, false), then, idle, nullptr, follow.action != FollowAction::none);
-            if (follow.action != FollowAction::none)
+            for (std::size_t i = 0; i < followActions.size(); ++i)
+                otherwise.addItem(followActionBBase + static_cast<int>(i), followActions[i] == FollowAction::none ? juce::String("Play on") : followActionTitle(followActions[i]),
+                    true, follow.actionB == followActions[i]);
+            for (int percent = 0; percent <= 100; percent += 10)
+                chance.addItem(followChanceBase + percent, juce::String(percent) + "% first action, " + juce::String(100 - percent) + "% second", true, follow.chanceA == percent);
+            then.addSeparator();
+            then.addSubMenu("Otherwise", otherwise);
+            then.addSubMenu("Chance of the first action", chance);
+            menu.addSubMenu(followSummary(follow, false), then, idle, nullptr, follow.follows());
+            if (follow.follows())
                 menu.addItem(disableSceneFollow, "Disable follow action", idle);
-            if (previousFollow.action != FollowAction::none)
+            if (previousFollow.follows())
                 menu.addItem(copyPreviousFollow, "Copy follow action from previous scene", idle && previousFollow != targetFollow);
         }
         // 7.4 part 3: a scene can set the tempo and time signature the Session plays at once it starts.
@@ -1248,7 +1303,8 @@ private:
             const auto& trigger = d.scenes[static_cast<std::size_t>(scene)].trigger;
             juce::PopupMenu tempos, meters;
             tempos.addItem(sceneTempoBase, "Keep the current tempo", true, !trigger.hasTempo());
-            if (d.bpm != trigger.tempo) tempos.addItem(sceneTempoBase + d.bpm, "Project tempo (" + juce::String(d.bpm) + " BPM)", true, false);
+            // A scene's own tempo is a whole number, so a fractional project tempo is offered rounded.
+            if (const int current = juce::roundToInt(d.bpm); current != trigger.tempo) tempos.addItem(sceneTempoBase + current, "Project tempo (" + juce::String(current) + " BPM)", true, false);
             for (int bpm = 60; bpm <= 200; bpm += 10) tempos.addItem(sceneTempoBase + bpm, juce::String(bpm) + " BPM", true, trigger.tempo == bpm);
             if (trigger.hasTempo() && (trigger.tempo < 60 || trigger.tempo > 200 || trigger.tempo % 10 != 0))
                 tempos.addItem(sceneTempoBase + trigger.tempo, juce::String(trigger.tempo) + " BPM", true, true);
@@ -1295,23 +1351,34 @@ private:
             }
             else if (result == disableSceneFollow) {
                 const auto follow = current.scenes[static_cast<std::size_t>(scene)].follow;
-                if (follow.action != FollowAction::none)
+                if (follow.follows())
                     safe->executeTrackCommand(command::SetSceneFollowAction{scene, FollowAction::none, follow.bars});
             }
             else if (result == copyPreviousFollow) {
-                if (scene == 0 || previousFollow.action == FollowAction::none || previousFollow == targetFollow) return;
+                if (scene == 0 || !previousFollow.follows() || previousFollow == targetFollow) return;
                 const auto& source = current.scenes[static_cast<std::size_t>(scene - 1)];
                 if (source.id != previousId || source.follow != previousFollow
                     || current.scenes[static_cast<std::size_t>(scene)].follow != targetFollow) return;
-                safe->executeTrackCommand(command::SetSceneFollowAction{scene, previousFollow.action, previousFollow.bars});
+                safe->executeTrackCommand(command::SetSceneFollowAction{scene, previousFollow.action, previousFollow.bars, previousFollow.actionB, previousFollow.chanceA});
             }
-            else if (result >= followActionBase && result < followActionBase + static_cast<int>(followActions.size())) {
-                const auto bars = current.scenes[static_cast<std::size_t>(scene)].follow.bars;
-                safe->executeTrackCommand(command::SetSceneFollowAction{scene, followActions[static_cast<std::size_t>(result - followActionBase)], bars});
-            } else if (result > followBarsBase && result <= followBarsBase + SceneFollow::maxBars) {
-                auto action = current.scenes[static_cast<std::size_t>(scene)].follow.action;
-                if (action == FollowAction::none) action = FollowAction::next;   // choosing a length means following on
-                safe->executeTrackCommand(command::SetSceneFollowAction{scene, action, result - followBarsBase});
+            else if ((result >= followActionBase && result < followActionBase + static_cast<int>(followActions.size()))
+                || (result > followBarsBase && result <= followBarsBase + SceneFollow::maxBars)
+                || (result >= followActionBBase && result < followActionBBase + static_cast<int>(followActions.size()))
+                || (result >= followChanceBase && result <= followChanceBase + 100)) {
+                auto follow = current.scenes[static_cast<std::size_t>(scene)].follow;
+                if (result >= followChanceBase) {
+                    follow.chanceA = result - followChanceBase;
+                    if (!follow.follows()) return;
+                } else if (result >= followActionBBase) {
+                    follow.actionB = followActions[static_cast<std::size_t>(result - followActionBBase)];
+                    if (follow.action == FollowAction::none && follow.actionB != FollowAction::none && follow.chanceA == 100) follow.chanceA = 50;
+                } else if (result > followBarsBase) {
+                    follow.bars = result - followBarsBase;
+                    if (!follow.follows()) follow.action = FollowAction::next;   // choosing a length means following on
+                } else {
+                    follow.action = followActions[static_cast<std::size_t>(result - followActionBase)];
+                }
+                safe->executeTrackCommand(command::SetSceneFollowAction{scene, follow.action, follow.bars, follow.actionB, follow.chanceA});
             }
         };
         if (sceneMenuLauncher) { sceneMenuLauncher(std::move(menu), std::move(done)); return; }
@@ -1482,10 +1549,12 @@ public:
     static constexpr int macroTargetItem = 4 + maxReturns;
     static constexpr int pluginTargetId = 8;
     static constexpr int nextPluginTargetId = 9;
+    static constexpr int crossfaderTargetId = 10;
     // The chooser item of track `track`'s clip in scene `scene` (part 4), in the track's Clip submenu.
     static constexpr int clipTargetId(int track, int scene) noexcept { return clipTargetBase + track * maxSessionScenes + scene; }
 private:
-    static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7, trackTargetBase = 100, trackTargetStride = 32, clipTargetBase = 10000;
+    static constexpr int stopAllTargetId = 5, playTargetId = 6, stopTargetId = 7,
+        trackTargetBase = 100, trackTargetStride = 32, clipTargetBase = 10000;
     static_assert(trackTargetBase + maxSessionTracks * trackTargetStride <= clipTargetBase, "clip items must not overlap track items");
     static_assert(macroTargetItem + controller_map::macroCount <= trackTargetStride);
     std::optional<std::pair<alien::automation::ParameterTarget, juce::String>> touchedParameter() const {
@@ -1511,6 +1580,7 @@ private:
         controllerTarget.addItem("Stop all", stopAllTargetId);
         controllerTarget.addItem("Play", playTargetId);
         controllerTarget.addItem("Stop", stopTargetId);
+        controllerTarget.addItem("Session crossfader", crossfaderTargetId);
         controllerTarget.addItem(touched ? "Plugin: " + touched->second : juce::String("Touch a plugin parameter to map it"), pluginTargetId);
         controllerTarget.setItemEnabled(pluginTargetId, touched.has_value());
         controllerTarget.addItem("Touch next plug-in parameter", nextPluginTargetId);
@@ -1547,6 +1617,7 @@ private:
         if (id == stopAllTargetId) return command::MapController{Kind::stopAll};
         if (id == playTargetId) return command::MapController{Kind::play};
         if (id == stopTargetId) return command::MapController{Kind::stop};
+        if (id == crossfaderTargetId) return command::MapController{Kind::crossfader};
         if (id == pluginTargetId) {
             const auto touched = touchedParameter();
             if (!touched) return std::nullopt;

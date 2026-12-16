@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: part 1 added thinning, scaling and an LFO stamp (src/AutomationTools.h). Part 2 adds a Pencil toggle in the Song automation editor: a drag is read as a line (automation_tools::pencil) and written as points on the Song grid through WriteAutomationLane, one Undo step, with tests (ramp, off-grid ends, drawn backwards, same-tick samples, clamping, a coarser grid for a very long stroke, undo). Not tried by hand in the app. The extra targets (Master, bus, return, bypass, channel rack) and transform tools such as flip and skew are not done.

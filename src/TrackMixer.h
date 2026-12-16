@@ -3,6 +3,8 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <optional>
+#include <string_view>
 #include "BusRouting.h"
 #include "InternalInput.h"
 #include "SessionCapacity.h"
@@ -46,6 +48,38 @@ struct SplitPanSettings {
     bool operator==(const SplitPanSettings&) const = default;
 };
 
+enum class CrossfadeSide { off, a, b };
+
+inline constexpr const char* crossfadeSideName(CrossfadeSide side) noexcept {
+    switch (side) {
+    case CrossfadeSide::a: return "a";
+    case CrossfadeSide::b: return "b";
+    case CrossfadeSide::off: break;
+    }
+    return "off";
+}
+inline std::optional<CrossfadeSide> crossfadeSideNamed(std::string_view name) noexcept {
+    if (name == "a") return CrossfadeSide::a;
+    if (name == "b") return CrossfadeSide::b;
+    if (name == "off") return CrossfadeSide::off;
+    return std::nullopt;
+}
+// Not constexpr: MSVC's std::isfinite is not a constant expression.
+inline bool validCrossfadePosition(float position) noexcept {
+    return std::isfinite(position) && position >= -1.0f && position <= 1.0f;
+}
+
+// At the centre both sides play at unity. Unassigned tracks always play at unity.
+inline float crossfadeGain(CrossfadeSide side, float position) noexcept {
+    const float x = validCrossfadePosition(position) ? position : 0.0f;
+    switch (side) {
+    case CrossfadeSide::a: return 1.0f - std::max(0.0f, x);
+    case CrossfadeSide::b: return 1.0f + std::min(0.0f, x);
+    case CrossfadeSide::off: return 1.0f;
+    }
+    return 1.0f;
+}
+
 struct TrackSettings {
     int preset{};
     float gain{1.0f}, pan{};
@@ -75,12 +109,14 @@ struct TrackSettings {
     float stereoWidth{1.0f};  // 0 mono, 1 original stereo, 2 double side level.
     bool invertPolarity{};
     SplitPanSettings splitPan;
+    CrossfadeSide crossfade{CrossfadeSide::off}; // Session mixer A/B assignment (T2-05, format 101)
     bool frozen() const noexcept { return freezeScene >= 0; }
     bool valid() const noexcept {
         for (const float level : send) if (!std::isfinite(level) || level < 0 || level > 1) return false;
         return ((output >= -1 && output < maxBuses) || isHardwareTrackOutput(output)) && freezeScene >= -1 && freezeScene < maxSessionScenes && instrument >= 0 && instrument <= 1 && preset >= 0 && preset < presetCount && std::isfinite(gain) && gain >= 0 && gain <= 2
             && std::isfinite(pan) && pan >= -1 && pan <= 1
             && std::isfinite(stereoWidth) && stereoWidth >= 0 && stereoWidth <= 2 && splitPan.valid()
+            && (crossfade == CrossfadeSide::off || crossfade == CrossfadeSide::a || crossfade == CrossfadeSide::b)
             && validTrackInput(input, stereoInput, maxTrackInputs) && monitor >= 0 && monitor <= 2
             && drum.valid() && strings.valid() && midiOut.channel >= 1 && midiOut.channel <= 16
             && std::isfinite(midiOut.offsetMs) && midiOut.offsetMs >= -5000.0 && midiOut.offsetMs <= 5000.0
@@ -97,19 +133,6 @@ struct TrackSettings {
 static_assert(std::atomic<float>::is_always_lock_free, "Track audio controls require lock-free floats");
 static_assert(std::atomic<int>::is_always_lock_free, "Track audio controls require lock-free integers");
 static_assert(std::atomic<char>::is_always_lock_free, "Track audio device identifiers require lock-free bytes");
-
-enum class CrossfadeSide { off, a, b };
-
-// At the centre both sides play at unity. Unassigned tracks always play at unity.
-inline float crossfadeGain(CrossfadeSide side, float position) noexcept {
-    const float x = std::isfinite(position) ? std::clamp(position, -1.0f, 1.0f) : 0.0f;
-    switch (side) {
-    case CrossfadeSide::a: return 1.0f - std::max(0.0f, x);
-    case CrossfadeSide::b: return 1.0f + std::min(0.0f, x);
-    case CrossfadeSide::off: return 1.0f;
-    }
-    return 1.0f;
-}
 
 // Drum settings (tune, decay, punch, noise, tone) and string settings (position, brightness, ring, stiffness, pressure,
 // speed) as one atomic each, so the GUI can change them while the audio thread reads them once per block.
@@ -160,6 +183,7 @@ struct TrackControls {
         s.invertPolarity = invertPolarity.load(std::memory_order_relaxed);
         s.splitPan = {splitLeft.load(std::memory_order_relaxed), splitRight.load(std::memory_order_relaxed),
                       splitPanEnabled.load(std::memory_order_relaxed)};
+        s.crossfade = crossfadeSide.load(std::memory_order_relaxed);
         s.midiInputSource = midiInputSource.load(std::memory_order_relaxed);
         s.midiInputChannel = midiInputChannel.load(std::memory_order_relaxed);
         // Audio callback snapshots copy only lock-free scalar routing state. The
@@ -182,6 +206,7 @@ struct TrackControls {
         stereoWidth.store(s.stereoWidth, std::memory_order_relaxed);
         invertPolarity.store(s.invertPolarity, std::memory_order_relaxed);
         setSplitPan(s.splitPan);
+        crossfadeSide.store(s.crossfade, std::memory_order_relaxed);
         mute.store(s.mute); solo.store(s.solo); instrument.store(s.instrument);
         armed.store(s.armed); input.store(s.input); stereoInput.store(s.stereoInput); monitor.store(s.monitor);
         for (std::size_t r = 0; r < s.send.size(); ++r) { send[r].store(s.send[r]); sendPre[r].store(s.sendPre[r]); }

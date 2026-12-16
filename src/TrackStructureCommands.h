@@ -56,6 +56,8 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::rename: d.tracks[static_cast<std::size_t>(e.track)].name=name(e.name); break;
     case Kind::colour: d.tracks[static_cast<std::size_t>(e.track)].colour=e.colour; break;
     }
-    return d.synchronizeTrackRegistry() ? juce::String{} : "The project cannot resolve its track identities.";
+    if (!d.synchronizeTrackRegistry()) return "The project cannot resolve its track identities.";
+    d.trackFolders.prune([&](TrackId id) { return d.trackSlot(id, TrackRole::session) >= 0; });   // a deleted track leaves its folder
+    return {};
 }
 } // namespace alien::track_structure

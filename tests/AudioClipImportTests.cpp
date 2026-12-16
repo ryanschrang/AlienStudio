@@ -71,7 +71,7 @@ int main() {
     // Centralized format extension checks (case-insensitive across WAV/MP3/FLAC/AIFF/AIF/OGG)
     namespace ai = alien::audio_import;
     for (const auto* validName : {"Kick.wav", "HIT.WAV", "Snare.MP3", "Sub.flac", "LOOP.FLAC",
-                                  "Pad.aiff", "Perc.AIFF", "Vox.aif", "Chord.AIF", "Atmos.ogg", "FX.OGG"}) {
+                                  "Pad.aiff", "Perc.AIFF", "Vox.aif", "Chord.AIF", "Atmos.ogg", "FX.OGG", "Song.m4a", "Voice.M4A", "Clip.aac"}) {
         const auto candidate = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(validName);
         require(ai::isSupportedFile(candidate), "isSupportedFile accepts all supported formats case-insensitively");
         require(ai::isSupportedExtension(candidate.getFileExtension()), "isSupportedExtension accepts leading dot extensions");
@@ -157,11 +157,22 @@ int main() {
     }
 
     // 4) Damaged/corrupt files for every supported extension fail with clear non-empty error
-    for (const auto* corruptName : {"bad.wav", "bad.mp3", "bad.flac", "bad.aiff", "bad.aif", "bad.ogg"}) {
+    for (const auto* corruptName : {"bad.wav", "bad.mp3", "bad.flac", "bad.aiff", "bad.aif", "bad.ogg", "bad.m4a", "bad.aac"}) {
         const auto bad = root.getChildFile(corruptName);
         require(bad.replaceWithText("corrupt audio bytes"), "create corrupt audio fixture");
         const auto fail = alien::decodeSessionAudioClip(bad);
         require(!fail.clip && fail.error.isNotEmpty(), "corrupt supported file fails with non-empty error");
+    }
+
+    // 5) M4A / AAC: the manager offers a reader for the extension where Windows Media Foundation is built in, and the
+    // failure message names the AAC codec rather than WAV.
+    {
+        juce::AudioFormatManager formats;
+        ai::registerFormats(formats);
+        require((formats.findFormatForFileExtension(".m4a") != nullptr) == alien::m4aSupported, "M4A is offered exactly where it can be decoded");
+        require((formats.findFormatForFileExtension("aac") != nullptr) == alien::m4aSupported, "AAC is offered exactly where it can be decoded");
+        require(ai::decodeFailureMessage(juce::File("x.m4a")).contains("AAC"), "the M4A failure message names the AAC codec");
+        require(juce::String(ai::formatList).contains("M4A"), "the format list names M4A");
     }
 
     root.deleteRecursively();

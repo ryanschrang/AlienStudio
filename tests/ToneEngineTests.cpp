@@ -938,6 +938,36 @@ static void drumPadRoutingTests() {
         require(e.returns[0].peak.load() == 0.0f, "a send to a return that does not exist goes nowhere");
     }
 }
+static void drumPadInsertRoutingTests() {
+    auto offline = std::make_unique<OfflineEngine>();
+    auto& e = offline->engine;
+    alien::SessionAudioClip sample;
+    sample.sampleRate = 48000; sample.channels = 1; sample.frames = 1024;
+    sample.left.assign(sample.frames, 0.25f); sample.buildWaveform();
+    e.tracks[0].instrument.store(1);
+    e.returns[0].active.store(true);
+    e.drumKits[0].samples[127].store(&sample);
+    alien::DrumPadSettings pad;
+    pad.output = 2;
+    pad.send[0] = 0.5f;
+    e.drumKits[0].pads[127].store(pad);
+    e.drumAuditions[0].push(alien::drumNoteForPad(127), 1);
+    offline->render(1024);
+    const auto dryOutput = e.tracks[1].peak.load();
+    const auto dryReturn = e.returns[0].peak.load();
+    require(dryOutput > 0.0f && dryReturn > 0.0f, "pad 128 reaches the destination track and return");
+    e.notes.panic.store(true);
+    offline->render(256);
+    pad.inserts[0] = {alien::DrumPadEffect::saturation, 100};
+    const auto before = allocationCount;
+    e.drumKits[0].pads[127].store(pad);
+    e.drumAuditions[0].push(alien::drumNoteForPad(127), 1);
+    offline->render(256);
+    require(e.tracks[0].peak.load() == 0.0f && e.tracks[1].peak.load() > 2.0f * dryOutput
+        && e.returns[0].peak.load() > 2.0f * dryReturn && allocationCount == before,
+        "the real callback sends effected audio to the destination and return without allocating");
+}
+
 static void drumTrackIntegrationTests() {
     alien::SessionAudioClip sample;
     sample.sampleRate = 48000; sample.channels = 1; sample.frames = 48000;
@@ -1298,6 +1328,48 @@ static void cueOutputTests() {
     require(!audible(0) && !audible(1) && audible(2) && audible(3), "metronome can play privately on Outputs 3/4");
 }
 
+static void surroundMonitorTests() {
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    constexpr int frames = 256;
+    std::array<std::array<float, frames>, 6> audio{};
+    float* outputs[]{audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data(),
+                     audio[4].data(), audio[5].data()};
+    const auto render = [&](int channels) {
+        const auto before = allocationCount;
+        engine->audioDeviceIOCallbackWithContext(nullptr, 0, outputs, channels, frames, {});
+        require(allocationCount == before, "surround monitor path does not allocate");
+    };
+    const auto audible = [&](int channel) {
+        for (const auto sample : audio[static_cast<std::size_t>(channel)]) if (std::abs(sample) > 1.0e-6f) return true;
+        return false;
+    };
+    const auto clear = [&] {
+        for (auto& channel : audio) channel.fill(0.0f);
+    };
+
+    require(engine->factoryPresetPreview.request(0), "queue a factory preview for the monitor");
+    engine->surroundMonitor.set(alien::channel_layout::Id::fivePointOne);
+    engine->cueOutput.activeChannels.store(0b111111);
+    clear();
+    render(6);
+    require(audible(0) && audible(1), "5.1 monitor keeps the stereo mix on front L/R");
+    require(!audible(2) && !audible(3) && !audible(4) && !audible(5),
+            "C/LFE/Ls/Rs stay silent until multichannel buses exist");
+
+    engine->surroundMonitor.set(alien::channel_layout::Id::mono);
+    engine->cueOutput.activeChannels.store(0b1);
+    clear();
+    render(1);
+    require(audible(0), "mono monitor folds the mix onto channel 1");
+
+    engine->surroundMonitor.set(alien::channel_layout::Id::stereo);
+    engine->cueOutput.activeChannels.store(0);
+    clear();
+    render(2);
+    require(audible(0) && audible(1), "offline stereo render still writes Main when the mask is empty");
+}
+
 static void samplePreviewTests() {
     alien::SamplePreview preview; preview.prepare(48000);
     std::vector<float> left(4800, .8f), right(4800, -.4f);
@@ -1464,11 +1536,54 @@ static void externalSyncTransportTests() {
         "MIDI clock output sends Stop through the timestamped worker queue");
 }
 
+static void mtcSongTransportTests() {
+    using namespace alien;
+    auto rig = std::make_unique<OfflineEngine>();
+    auto& engine = rig->engine;
+    auto song = std::make_shared<ArrangementPlayback>();
+    require(song->timeline.setTempoChange(1920, 60) && song->timeline.setLoop(1920, 2884)
+        && song->timeline.setLoopEnabled(true), "MTC Song fixture with tempo change and loop");
+    require(engine.arrangementMailbox.publish(std::shared_ptr<const ArrangementPlayback>(song)), "publish MTC Song fixture");
+    engine.bpm.store(120);
+    engine.patternMode.store(2);
+    engine.syncSource.store(SyncSource::mtc);
+    rig->render(1);
+    const auto generation = engine.externalSync.advanceGeneration();
+    const auto report = [&](SyncAction action, double seconds, std::uint32_t flags, double age = 0.0) {
+        require(engine.externalSync.publish({generation, SyncSource::mtc, action, seconds, 0, flags,
+                    juce::Time::getMillisecondCounterHiRes() - age}), "publish timecode from MIDI service");
+    };
+    report(SyncAction::setTimecode, 2.0, 0);
+    const auto before = allocationCount;
+    rig->render(256);
+    require(!engine.playing.load() && engine.timecodePosition.load() == 2880 && allocationCount == before,
+        "Full Frame maps two seconds through the tempo change without playing or allocating");
+
+    report(SyncAction::setTimecode, 2.0, timecodeRolling, 300);
+    rig->render(256);
+    require(!engine.playing.load(), "stale rolling timecode cannot start playback");
+
+    report(SyncAction::setTimecode, 2.0, timecodeRolling);
+    rig->render(1024);
+    const auto chased = engine.timelinePosition.load();
+    require(engine.playing.load() && chased >= 2900 && chased < 2950 && allocationCount == before,
+        "Song chases forward timecode at the mapped 60 BPM and crosses an enabled local loop without wrapping");
+    report(SyncAction::setTimecode, 2.0, timecodeRolling);
+    rig->render(256);
+    require(engine.timelinePosition.load() > chased, "small timecode errors do not restart Song playback");
+
+    report(SyncAction::stop, 0, 0);
+    rig->render(256);
+    require(!engine.playing.load() && engine.timecodePosition.load() > chased,
+        "loss of timecode preserves the last running position when stopping");
+}
+
 int main() {
     midiFxEngineTests();
     midiFxLaneEngineTests();
     midiFxLiveInputTests();
     externalSyncTransportTests();
+    mtcSongTransportTests();
     mpeLiveTests();
     mpeClipPlaybackTests();
     lateNoteSlotTests();
@@ -1480,6 +1595,7 @@ int main() {
     sessionAudioLoopEngineTests();
     directTrackOutputTests();
     cueOutputTests();
+    surroundMonitorTests();
     samplePreviewTests();
     factoryPresetPreviewTests();
     inputMonitoringTests();
@@ -1488,6 +1604,7 @@ int main() {
     arrangementCaptureRealtimeTests();
     drumTrackIntegrationTests();
     drumPadRoutingTests();
+    drumPadInsertRoutingTests();
     independentTrackMixerTests();
     trackSoundSettingsTests();
     perStepPitchAndVelocityTests();

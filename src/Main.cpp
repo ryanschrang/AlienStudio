@@ -13,7 +13,7 @@ public:
     void initialise(const juce::String& commandLine) override {
         auto args = juce::StringArray::fromTokens(commandLine, true);
         args.removeEmptyStrings();
-        if (args.size() == 3 && args[0] == "--scan-vst3") {
+        if (args.size() == 3 && alien::scan::isScanPluginArgument(args[0])) {
             setApplicationReturnValue(alien::scan::scanBundleInChild(args[1].unquoted(), juce::File(args[2].unquoted())));
             quit(); return;
         }
@@ -24,6 +24,7 @@ public:
             quit(); return;
         }
         const auto startupAppearance = alien::prefs::loadAppearance(alien::prefs::appearanceFile());
+        alien::locale::setLanguage(startupAppearance.language);
         alien::ui::applyPalette(alien::prefs::resolveTheme(startupAppearance).palette);
         splash = std::make_unique<alien::branding::SplashWindow>(getApplicationVersion());
         splash->onClick = [this, alive = this->alive] { if (*alive) finishStartup(); };

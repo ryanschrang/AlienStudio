@@ -1,4 +1,7 @@
 #pragma once
+#include "DrumPadFx.h"
+#include "MacroFollower.h"
+#include "MacroLfo.h"
 #include "SessionCapacity.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
@@ -100,10 +103,12 @@ struct RackMacro {
     juce::String name;   // empty: "Macro N"
     float value{};
     std::vector<MacroTarget> targets;
+    MacroFollower follower;   // PARITY-34 part 2, format 105: also moves the value with a track's level
+    MacroLfo lfo;   // PARITY-34 part 1, format 104: moves the value around the knob while the audio runs
     bool operator==(const RackMacro&) const = default;
-    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty(); }
+    bool isDefault() const { return name.isEmpty() && value == 0 && targets.empty() && lfo.isDefault() && follower.isDefault(); }
     bool valid() const {
-        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1
+        if (name.length() > maxMacroNameChars || !std::isfinite(value) || value < 0 || value > 1 || !lfo.valid() || !follower.valid()
             || targets.size() > static_cast<std::size_t>(maxMacroTargets)) return false;
         for (std::size_t i = 0; i < targets.size(); ++i) {
             if (!targets[i].valid()) return false;
@@ -141,7 +146,7 @@ private:
 };
 
 // A macro variation (RACK-01, T2-02, format 48): the eight macro values of a rack, kept under a name so the rack's
-// sound can be stored and recalled (and the recall undone). A rack keeps at most eight.
+// sound can be stored and recalled (and the recall undone). A rack keeps at most 32 (eight before format 103).
 inline constexpr int maxMacroVariations = 8;
 struct MacroVariation {
     juce::String name;
@@ -155,6 +160,12 @@ struct MacroVariation {
 
 inline constexpr int maxInstrumentLayers = 3;
 inline constexpr int maxLayerEffects = 4;
+// A rack holds up to 32 FX (format 103; 8 before). An FX is bound and reported by a slot number: 0 to 7 for the first
+// eight, the layers and their FX after those (8 to 22), then 23 to 46 for FX 9 to 32, so no number an older project used
+// changes. fxSlotCode() is that number for an FX index.
+inline constexpr int baseEffectSlots = 8, maxEffectSlots = 32;
+inline constexpr int extraEffectSlotBase = baseEffectSlots + maxInstrumentLayers + maxInstrumentLayers * maxLayerEffects;
+inline constexpr int fxSlotCode(int effect) noexcept { return effect < baseEffectSlots ? effect : extraEffectSlotBase + effect - baseEffectSlots; }
 // One more instrument on a track (instrument racks part 2, format 44): it plays the track's notes from lowKey to
 // highKey and is mixed in with the track's instrument at `gain`, before the track's FX. Its own effects (part 3) run
 // on it alone, in order, before it is mixed in; they take no sidechain key. It plays only notes struck from lowVelocity
@@ -231,6 +242,22 @@ struct ParallelRack {
     }
 };
 
+struct PadPluginSlot {
+    int pad{}, slot{};
+    PluginState plugin;
+    bool operator==(const PadPluginSlot&) const = default;
+    bool valid() const {
+        return pad >= 0 && pad < drumPadCount && slot >= 0 && slot < static_cast<int>(drumPadInsertCount)
+            && plugin.sidechain == -1 && plugin.chain == 0 && validEffect();
+    }
+private:
+    bool validEffect() const {
+        if (plugin.descriptionXml.isEmpty() || !plugin.valid()) return false;
+        const auto xml = juce::parseXML(plugin.descriptionXml);
+        return xml && xml->hasTagName("PLUGIN") && xml->getStringAttribute("format") == "VST3" && !xml->getBoolAttribute("isInstrument");
+    }
+};
+
 struct PluginRackState {
     PluginState instrument;
     std::vector<PluginState> effects;
@@ -238,6 +265,7 @@ struct PluginRackState {
     std::vector<InstrumentLayer> layers;   // a track's extra instruments; empty on the master, returns and buses
     std::vector<MacroVariation> macroVariations;   // stored macro values (format 48), oldest first
     ParallelRack parallel;   // the FX slots' parallel chains (format 81); chains == 0 is the ordinary serial rack
+    std::vector<PadPluginSlot> padInserts; // Session tracks only
     bool operator==(const PluginRackState&) const = default;
     bool hasDevice(std::uint64_t instance) const {
         if (instance == 0) return false;
@@ -265,8 +293,16 @@ struct PluginRackState {
         return copy;
     }
     bool valid() const {
-        if (!instrument.valid() || effects.size() > 8 || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
+        if (!instrument.valid() || effects.size() > static_cast<std::size_t>(maxEffectSlots) || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         if (!parallel.valid() || instrument.chain != 0) return false;
+        std::array<std::array<bool, drumPadInsertCount>, drumPadCount> seenPads{};
+        if (padInserts.size() > drumPadCount * drumPadInsertCount) return false;
+        for (const auto& pad : padInserts) {
+            if (!pad.valid()) return false;
+            auto& seen = seenPads[static_cast<std::size_t>(pad.pad)][static_cast<std::size_t>(pad.slot)];
+            if (seen) return false;
+            seen = true;
+        }
         for (const auto& effect : effects)
             if (!effect.valid() || effect.descriptionXml.isEmpty() || effect.chain >= std::max(1, parallel.chains)) return false;
         for (const auto& layer : layers) if (!layer.valid()) return false;
@@ -288,6 +324,8 @@ inline juce::String oversizedPluginName(const PluginRackState& rack) {
     if (rack.instrument.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(rack.instrument);
     for (const auto& effect : rack.effects)
         if (effect.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(effect);
+    for (const auto& pad : rack.padInserts)
+        if (pad.plugin.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(pad.plugin);
     return {};
 }
 // The four return tracks' FX racks (effects only, like the master's).
@@ -318,6 +356,17 @@ inline juce::var pluginToVar(const PluginState& p) {
 inline juce::var rackToVar(const PluginRackState& rack) {
     auto value = juce::var(new juce::DynamicObject()); auto* o = value.getDynamicObject();
     o->setProperty("instrument", pluginToVar(rack.instrument));
+    if (!rack.padInserts.empty()) {
+        juce::Array<juce::var> pads;
+        for (const auto& entry : rack.padInserts) {
+            auto value = pluginToVar(entry.plugin);
+            auto* item = value.getDynamicObject();
+            item->setProperty("pad", entry.pad);
+            item->setProperty("slot", entry.slot);
+            pads.add(std::move(value));
+        }
+        o->setProperty("padInserts", juce::var(pads));
+    }
     juce::Array<juce::var> fx; for (const auto& p : rack.effects) fx.add(pluginToVar(p));
     o->setProperty("effects", juce::var(fx));
     // Format 44: written only when the track has layers.
@@ -368,6 +417,21 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 targets.add(target);
             }
             mo->setProperty("targets", targets);
+            if (!m.lfo.isDefault()) {   // format 104
+                auto lfo = juce::var(new juce::DynamicObject()); auto* lo = lfo.getDynamicObject();
+                lo->setProperty("on", m.lfo.on); lo->setProperty("shape", m.lfo.shape); lo->setProperty("sync", m.lfo.sync);
+                lo->setProperty("rate", static_cast<double>(m.lfo.rate)); lo->setProperty("division", m.lfo.division);
+                lo->setProperty("depth", static_cast<double>(m.lfo.depth)); lo->setProperty("phase", static_cast<double>(m.lfo.phase));
+                mo->setProperty("lfo", lfo);
+            }
+            if (!m.follower.isDefault()) {   // format 105
+                auto follower = juce::var(new juce::DynamicObject()); auto* fo = follower.getDynamicObject();
+                fo->setProperty("on", m.follower.on); fo->setProperty("source", instanceIdString(m.follower.source));
+                fo->setProperty("attackMs", static_cast<double>(m.follower.attackMs)); fo->setProperty("releaseMs", static_cast<double>(m.follower.releaseMs));
+                fo->setProperty("depth", static_cast<double>(m.follower.depth)); fo->setProperty("gain", static_cast<double>(m.follower.gain));
+                fo->setProperty("curve", static_cast<double>(m.follower.curve)); fo->setProperty("threshold", static_cast<double>(m.follower.threshold));   // format 107
+                mo->setProperty("follower", follower);
+            }
             macros.add(macro);
         }
         o->setProperty("macros", macros);
@@ -424,8 +488,23 @@ inline bool pluginFromVar(const juce::var& value, PluginState& p) {
 }
 inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
     const auto* o = value.getDynamicObject(); if (!o || !pluginFromVar(o->getProperty("instrument"), rack.instrument)) return false;
+    rack.padInserts.clear();
+    if (o->hasProperty("padInserts")) {
+        const auto* pads = o->getProperty("padInserts").getArray();
+        if (pads == nullptr || pads->size() > drumPadCount * static_cast<int>(drumPadInsertCount)) return false;
+        for (const auto& value : *pads) {
+            const auto* item = value.getDynamicObject();
+            PadPluginSlot entry;
+            if (item == nullptr || !item->getProperty("pad").isInt() || !item->getProperty("slot").isInt()
+                || !pluginFromVar(value, entry.plugin)) return false;
+            entry.pad = static_cast<int>(item->getProperty("pad"));
+            entry.slot = static_cast<int>(item->getProperty("slot"));
+            if (!entry.valid()) return false;
+            rack.padInserts.push_back(std::move(entry));
+        }
+    }
     const auto effects = o->getProperty("effects"); const auto* list = effects.getArray();
-    if (!list || list->size() > 8) return false;
+    if (!list || list->size() > static_cast<std::size_t>(maxEffectSlots)) return false;
     for (const auto& v : *list) { PluginState p; if (!pluginFromVar(v,p)) return false; rack.effects.push_back(std::move(p)); }
     if (o->hasProperty("layers")) {   // absent before format 44, and on a rack without layers
         const auto* saved = o->getProperty("layers").getArray();
@@ -502,6 +581,28 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                     || !number(to->getProperty("from"), t.from) || !number(to->getProperty("to"), t.to)) return false;
                 t.parameterId = to->getProperty("parameter").toString();
                 macro.targets.push_back(std::move(t));
+            }
+            if (mo->hasProperty("lfo")) {   // format 104
+                const auto* lo = mo->getProperty("lfo").getDynamicObject();
+                if (!lo || !lo->getProperty("on").isBool() || !lo->getProperty("sync").isBool() || !lo->getProperty("shape").isInt()
+                    || !lo->getProperty("division").isInt()) return false;
+                auto& l = macro.lfo;
+                l.on = static_cast<bool>(lo->getProperty("on")); l.sync = static_cast<bool>(lo->getProperty("sync"));
+                l.shape = static_cast<int>(lo->getProperty("shape")); l.division = static_cast<int>(lo->getProperty("division"));
+                if (!number(lo->getProperty("rate"), l.rate) || !number(lo->getProperty("depth"), l.depth) || !number(lo->getProperty("phase"), l.phase)
+                    || !l.valid()) return false;
+            }
+            if (mo->hasProperty("follower")) {   // format 105
+                const auto* fo = mo->getProperty("follower").getDynamicObject();
+                if (!fo || !fo->getProperty("on").isBool()) return false;
+                auto& f = macro.follower;
+                f.on = static_cast<bool>(fo->getProperty("on"));
+                if (!parseInstanceId(fo->getProperty("source"), f.source) || !number(fo->getProperty("attackMs"), f.attackMs)
+                    || !number(fo->getProperty("releaseMs"), f.releaseMs) || !number(fo->getProperty("depth"), f.depth)
+                    || !number(fo->getProperty("gain"), f.gain)) return false;
+                if (fo->hasProperty("curve") && !number(fo->getProperty("curve"), f.curve)) return false;   // format 107
+                if (fo->hasProperty("threshold") && !number(fo->getProperty("threshold"), f.threshold)) return false;
+                if (!f.valid()) return false;
             }
         }
     }

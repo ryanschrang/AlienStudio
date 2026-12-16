@@ -33,7 +33,8 @@ inline int freeScene(const ProjectDocument& d, int row) {
         if (d.cellClip(row,s)) continue;
         const auto uses=[=](const auto& r) { return r.row==row && r.source==s; };
         if (std::none_of(d.timeline.regions.begin(),d.timeline.regions.end(),uses)
-            && std::none_of(d.timeline.takes.begin(),d.timeline.takes.end(),uses)) return s;
+            && std::none_of(d.timeline.takes.begin(),d.timeline.takes.end(),uses)
+            && std::none_of(d.timeline.parked.begin(),d.timeline.parked.end(),uses)) return s;
     }
     return -1;
 }

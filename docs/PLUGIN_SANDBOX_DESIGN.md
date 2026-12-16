@@ -45,21 +45,33 @@ round-trip; a worker that really dereferences null is detected (exit code `0xC00
 meanwhile and a replacement serves correct audio again; a worker that really hangs is killed and
 replaced; a worker whose host went quiet exits by itself.
 
+## Delivered in part 2 (`src/SandboxProtocol.h`, `src/SandboxPlugin.h`, `src/SandboxPluginWorkerMain.cpp`)
+
+Worker + first host use (B7 slice):
+
+* `AlienPluginWorker` loads one **VST3 effect** via the existing `instantiatePlugin` path, serves
+  audio on `WorkerPort`, and answers `load` / `prepare` on the event rings.
+* Host `SandboxedPlugin` (`AudioProcessor` proxy) owns a `Sandbox`, exchanges audio on the audio
+  thread, and is polled from `PluginHost::poll`.
+* Opt-in: Scan menu **Run effect plugins in a separate process (experimental)** sets
+  `PluginHost::sandboxEnabled` (default off). Instruments and stock devices stay in-process.
+* `SandboxPluginTests` load `AlienTestPlugin` through the worker.
+
+Still deferred in this part: MIDI for instruments, editors, parameter/state queries over the event
+ring, auto-restart with state restore, AU/CLAP workers.
+
 ## Next parts
 
-2. **Worker program** (`AlienPluginWorker`): loads one VST3 through the existing `PluginHost` code
-   paths inside the worker, runs it from `WorkerPort`, answers parameter/state/latency/tail queries
-   over the event ring. Audio block size, sample rate and bus layout are negotiated at prepare time.
-3. **Host integration** behind an opt-in "Run plugins in a separate process" setting:
-   `PluginRuntime::Slot` gets a sandboxed variant; `PluginHost` keeps one code path for editors,
-   presets and automation by proxying them over the event ring.
+3. **Fuller host integration**: MIDI on the event ring so instruments can sandbox; proxy
+   presets/automation/state; keep one code path in `PluginHost` for editors and automation.
 4. **Editor windows**: the worker owns the editor window and the host shows it as a child window
    (Windows: parented HWND), or the worker shows its own top-level window first.
 5. **State on crash**: the host keeps the last saved plugin state (the existing project autosave plus a
    periodic `getStateInformation` snapshot) so the replacement worker is restored to it. Held MIDI notes
    are not replayed; the host sends explicit note-offs to the replacement before its first block.
 6. **CLAP** as a second format running through the same worker, then **ARA2** (needs its own SDK
-   license check and a document-controller model the timeline does not have yet).
+   license check and a document-controller model the timeline does not have yet). AU workers when
+   macOS hosting is enabled.
 
 ## Open questions
 

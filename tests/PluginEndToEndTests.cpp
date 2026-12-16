@@ -390,8 +390,59 @@ static void hostWithRealPlugin(Fixture& f) {
     presetsWithRealPlugin(f, state);
 }
 
+static void nativePadSlot(const juce::PluginDescription& description) {
+    setBehaviour("");
+    auto runtime = std::make_unique<PluginRuntime>();
+    runtime->prepare(48000);
+    PluginHost host(*runtime);
+    std::vector<PluginRackState> racks(1);
+    racks[0].padInserts.push_back({127, 1, {description.createXml()->toString(), {}}});
+    const int address = PluginRuntime::padAddress(0, 127);
+    const auto error = host.restore(racks, {}, 48000);
+    const auto* processor = host.processorAt(address, 1);
+    test(error.isEmpty() && processor != nullptr, "a native VST3 loads in a pad slot: " + error);
+    if (processor == nullptr) return;
+    const auto render = [&] {
+        runtime->begin(512, 120, true, 0);
+        auto* pad = runtime->padChain(address);
+        for (int sample = 0; sample < 512; ++sample) runtime->capturePad(0, 127, sample, 0.25f, 0.25f);
+        runtime->processPad(*pad, {}, 512);
+        return pad->buffer.getMagnitude(0, 0, 512);
+    };
+    const auto before = render();
+    test(before > 0.0f && !runtime->padChain(address)->slots[1].faulted.get(), "native pad VST3 processes audio");
+    float expected = before;
+    for (auto* parameter : processor->getParameters()) {
+        if (!parameter->getName(32).containsIgnoreCase("gain")) continue;
+        parameter->setValueNotifyingHost(parameter->getValue() > 0.5f ? 0.25f : 0.75f);
+        for (int block = 0; block < 8; ++block) expected = render();
+        test(std::abs(expected - before) > 0.001f, "a real parameter change reaches the pad's audio");
+        break;
+    }
+    PluginRackState master;
+    host.snapshot(racks, master);
+    const bool saved = racks[0].padInserts[0].plugin.stateBase64.isNotEmpty();
+    const auto reload = host.restore(racks, {}, 48000);
+    float restored = 0;
+    if (reload.isEmpty()) for (int block = 0; block < 8; ++block) restored = render();
+    test(saved && reload.isEmpty() && std::abs(restored - expected) < 0.002f,
+        "native VST3 state reopens in the same pad slot and reproduces its audio");
+}
+
 int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (argc == 3 && juce::String(argv[1]) == "--pad-smoke") {
+        juce::AudioPluginFormatManager formats;
+        addHostingFormats(formats);
+        juce::OwnedArray<juce::PluginDescription> types;
+        for (auto* format : formats.getFormats())
+            if (format->getName() == "VST3") format->findAllTypesForFile(types, juce::String::fromUTF8(argv[2]));
+        const auto effect = std::find_if(types.begin(), types.end(), [](const auto* type) { return !type->isInstrument; });
+        if (effect == types.end()) { std::cerr << "No VST3 audio effect found in the supplied bundle.\n"; return 1; }
+        nativePadSlot(**effect);
+        if (failures == 0) std::cout << "PASS: native VST3 pad slot (" << (*effect)->name << ")\n";
+        return failures == 0 ? 0 : 1;
+    }
     Fixture f;
     if (argc != 3) { std::cerr << "usage: PluginEndToEndTests <AlienPluginCheck executable> <AlienTestPlugin.vst3>\n"; return 1; }
     f.tool = juce::File(argv[1]);
@@ -405,7 +456,7 @@ int main(int argc, char** argv) {
     f.slowBundle.getChildFile("Contents").getChildFile("Resources").getChildFile("moduleinfo.json").deleteFile();
     scanning(f);
     if (f.description.name.isEmpty()) { std::cerr << "FAILED: the test plugin could not be scanned, so the rest cannot run\n"; return 1; }
-    checking(f); safetyCheck(f); commandLine(f); hostWithRealPlugin(f);
+    checking(f); safetyCheck(f); commandLine(f); hostWithRealPlugin(f); nativePadSlot(f.description);
     setBehaviour("");
     f.scratch.deleteRecursively();
     if (failures > 0) { std::cerr << failures << " check(s) failed\n"; return 1; }

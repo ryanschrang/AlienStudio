@@ -1,5 +1,7 @@
 #pragma once
 #include "Automation.h"
+#include "MacroFollower.h"
+#include "MacroLfo.h"
 #include <string>
 #include <string_view>
 namespace alien::automation {
@@ -123,9 +125,24 @@ struct MacroPlayback {
     std::vector<Target> targets;
     bool operator==(const MacroPlayback&) const = default;
 };
+// What the audio thread plays for one macro that has its LFO or envelope follower on (PARITY-34): the knob's value when the Song was
+// published, the LFO, and the parameters the macro moves. `track` and `macro` name the macro like a lane does, so a
+// Song lane that plays the same macro takes it over while it plays.
+struct MacroLfoPlayback {
+    std::uint64_t track{};
+    int macro{-1};
+    float base{};
+    MacroLfo lfo;
+    MacroFollower follower;   // PARITY-34 part 2
+    int source{-1};           // the Session track the follower listens to now, or -1 when it is gone
+    std::vector<MacroPlayback::Target> targets;
+    bool operator==(const MacroLfoPlayback&) const = default;
+};
 // A binding's slot: -1 for an instrument, 0 to 7 for an FX slot, 8 to 10 for a track's instrument layers
-// (PluginRuntime::layerSlotBase), 11 to 22 for the layers' own FX (layerEffectSlotBase); anything else binds nothing.
-inline constexpr int maxBoundSlot = 23;
+// (PluginRuntime::layerSlotBase), 11 to 22 for the layers' own FX (layerEffectSlotBase), 23 to 46 for FX slots 9 to 32
+// (PluginRuntime::extraEffectSlotBase; format 103). The first eight keep their numbers so older bindings still point at
+// the same plugin. Anything else binds nothing.
+inline constexpr int maxBoundSlot = 47;
 // Rebuilt off the audio thread. Own IDs so snapshots survive metadata reloads.
 struct ParameterBinding {
     std::uint64_t instance{};

@@ -14,8 +14,8 @@ inline constexpr const char* kind = "Alien Studio FX rack preset";
 inline constexpr int version = 1;
 inline constexpr const char* extension = ".alienrack";
 inline constexpr const char* undoLabel = "Load FX rack preset";
-// Eight effects at the per-plugin state limit, with room for the descriptions.
-inline constexpr juce::int64 maxFileBytes = 8LL * maxPluginStateChars + 4 * 1024 * 1024;
+// A full rack of effects at the per-plugin state limit, with room for the descriptions.
+inline constexpr juce::int64 maxFileBytes = static_cast<juce::int64>(maxEffectSlots) * maxPluginStateChars + 4 * 1024 * 1024;
 
 // What a preset keeps of a rack: its effects, without sidechain keys, and the macros' targets on them.
 inline PluginRackState capture(const PluginRackState& rack) {
@@ -126,8 +126,8 @@ inline constexpr const char* kind = "Alien Studio instrument rack preset";
 inline constexpr int version = 1;
 inline constexpr const char* extension = rack_preset::extension;   // one kind of file in the preset folder; `kind` tells them apart
 inline constexpr const char* undoLabel = "Load instrument rack preset";
-// An instrument, three layers with four FX each and eight effects, each at the per-plugin state limit.
-inline constexpr juce::int64 maxFileBytes = 24LL * maxPluginStateChars + 4 * 1024 * 1024;
+// An instrument, three layers with four FX each and a full rack of effects, each at the per-plugin state limit.
+inline constexpr juce::int64 maxFileBytes = static_cast<juce::int64>(1 + maxInstrumentLayers * (1 + maxLayerEffects) + maxEffectSlots) * maxPluginStateChars + 4 * 1024 * 1024;
 
 // Whether `json` names itself an instrument rack preset (so the loader knows which reader to use).
 inline bool isInstrumentPreset(const juce::String& json) {

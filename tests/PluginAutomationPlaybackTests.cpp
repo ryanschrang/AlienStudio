@@ -432,6 +432,96 @@ static void macroLanes() {
     std::puts("PASS: macro lanes move their mapped parameters without allocating");
 }
 
+// PARITY-34 part 1: a macro whose LFO is on moves each mapped parameter around the knob's value, a block at a time and
+// without allocating; an LFO that is off, a macro a Song lane plays, and a target that is not loaded do nothing.
+static void macroLfos() {
+    auto rt = std::make_unique<PluginRuntime>();
+    rt->prepare(48000);
+    PluginHost host(*rt, {}, factory());
+    std::vector<PluginRackState> racks(2); PluginRackState master;
+    racks[0].effects = {effect("first"), effect("second")};
+    racks[1].effects = {effect("broken")};
+    require(host.restore(racks, master, 48000).isEmpty(), "the LFO test effects load");
+    const auto first = racks[0].effects[0].instanceId, second = racks[0].effects[1].instanceId, broken = racks[1].effects[0].instanceId;
+
+    automation::MacroLfoPlayback playback;
+    playback.track = 7; playback.macro = 3; playback.base = 0.5f;
+    playback.lfo.on = true; playback.lfo.shape = static_cast<int>(LfoShape::square); playback.lfo.sync = false; playback.lfo.rate = 1.0f; playback.lfo.depth = 0.25f;
+    playback.targets = {{{second, "cutoff"}, 0.0f, 1.0f}, {{first, "mix"}, 1.0f, 0.0f}, {{12345, "cutoff"}, 0.0f, 1.0f}};
+    std::vector<automation::MacroLfoPlayback> lfos{playback};
+    const auto never = [](const automation::MacroLfoPlayback&) { return false; };
+    const auto before = allocations;
+    const int changed = rt->applyMacroLfos(lfos, 0.1, 0.0, never);   // the first half of a cycle: high
+    require(allocations == before, "applying macro LFOs does not allocate");
+    require(changed == 2 && std::abs(effectAt(*rt, 0, 1).cutoff->get() - 0.75f) < 1e-6f && std::abs(effectAt(*rt, 0, 0).mix->get() - 0.25f) < 1e-6f,
+            "the knob's value plus the LFO sets each mapped parameter in its own range, reversed ones too");
+    require(rt->applyMacroLfos(lfos, 0.2, 0.0, never) == 0, "an unchanged value is not sent again");
+    require(rt->applyMacroLfos(lfos, 0.6, 0.0, never) == 2 && std::abs(effectAt(*rt, 0, 1).cutoff->get() - 0.25f) < 1e-6f, "the second half of the cycle is low");
+    require(rt->applyMacroLfos(lfos, 0.1, 0.0, [](const automation::MacroLfoPlayback& m) { return m.macro == 3; }) == 0 && std::abs(effectAt(*rt, 0, 1).cutoff->get() - 0.25f) < 1e-6f,
+            "a macro that is left out (a Song lane plays it) is not moved");
+    lfos[0].lfo.on = false;
+    require(rt->applyMacroLfos(lfos, 0.1, 0.0, never) == 0, "an LFO that is off moves nothing");
+    lfos[0].lfo.on = true; lfos[0].lfo.sync = true; lfos[0].lfo.division = 2;   // a quarter note
+    require(rt->applyMacroLfos(lfos, 99.0, 0.25, never) == 2 && std::abs(effectAt(*rt, 0, 1).cutoff->get() - 0.75f) < 1e-6f, "a synced LFO follows the beats, not the seconds");
+    // Past the ends of the range the macro is held at 0 or 1.
+    lfos[0].base = 0.9f; lfos[0].lfo.depth = 1.0f;
+    rt->applyMacroLfos(lfos, 99.0, 0.25, never);
+    require(effectAt(*rt, 0, 1).cutoff->get() == 1.0f, "the macro stops at its top");
+
+    std::vector<automation::MacroLfoPlayback> crashing{playback};
+    crashing[0].targets = {{{broken, "broken"}, 0.0f, 1.0f}};
+    rt->applyMacroLfos(crashing, 0.1, 0.0, never);
+    PluginFault fault;
+    require(rt->racks[1].effects[0].faulted.get() && rt->faults.pop(fault) && fault.phase == PluginPhase::automation,
+            "a plugin that crashes when an LFO sets it is switched off");
+    require(rt->applyMacroLfos(crashing, 0.6, 0.0, never) == 0, "and it is not called again");
+    std::puts("PASS: macro LFOs move their mapped parameters without allocating");
+}
+
+// PARITY-34 part 2: an envelope follower adds the level it follows (times its depth) to the knob's value, with or
+// without an LFO; a follower that is off, one with no track, and one past the levels given move nothing.
+static void macroFollowers() {
+    auto rt = std::make_unique<PluginRuntime>();
+    rt->prepare(48000);
+    PluginHost host(*rt, {}, factory());
+    std::vector<PluginRackState> racks(1); PluginRackState master;
+    racks[0].effects = {effect("first")};
+    require(host.restore(racks, master, 48000).isEmpty(), "the follower test effects load");
+    const auto first = racks[0].effects[0].instanceId;
+    automation::MacroLfoPlayback playback;
+    playback.track = 7; playback.macro = 1; playback.base = 0.25f; playback.source = 0;
+    playback.follower.on = true; playback.follower.source = 5; playback.follower.depth = 0.5f;
+    playback.targets = {{{first, "cutoff"}, 0.0f, 1.0f}};
+    std::vector<automation::MacroLfoPlayback> lfos{playback};
+    const auto never = [](const automation::MacroLfoPlayback&) { return false; };
+    float levels[2] = {1.0f, 0.0f};
+    const auto before = allocations;
+    require(rt->applyMacroLfos(lfos, 0, 0, never, levels, 2) == 1 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.75f) < 1e-6f, "a follower at full level adds its depth to the knob");
+    require(allocations == before, "applying a follower does not allocate");
+    levels[0] = 0.5f;
+    rt->applyMacroLfos(lfos, 0, 0, never, levels, 2);
+    require(std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.5f) < 1e-6f, "half the level adds half the depth");
+    lfos[0].follower.depth = -1.0f; levels[0] = 1.0f;
+    rt->applyMacroLfos(lfos, 0, 0, never, levels, 2);
+    require(effectAt(*rt, 0, 0).cutoff->get() == 0.0f, "a negative depth moves the macro down, stopping at 0");
+    lfos[0].follower.depth = 0.5f; levels[0] = 0.0f;
+    rt->applyMacroLfos(lfos, 0, 0, never, levels, 2);
+    require(std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.25f) < 1e-6f, "with no level the macro rests at the knob");
+    lfos[0].lfo.on = true; lfos[0].lfo.shape = static_cast<int>(LfoShape::square); lfos[0].lfo.sync = false; lfos[0].lfo.rate = 1.0f; lfos[0].lfo.depth = 0.25f; levels[0] = 1.0f;
+    rt->applyMacroLfos(lfos, 0.1, 0.0, never, levels, 2);
+    require(std::abs(effectAt(*rt, 0, 0).cutoff->get() - 1.0f) < 1e-6f, "an LFO and a follower on one macro add up (0.25 + 0.25 + 0.5)");
+    lfos[0].lfo.on = false; lfos[0].source = -1; levels[0] = 1.0f;
+    require(rt->applyMacroLfos(lfos, 0, 0, never, levels, 2) == 0 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 1.0f) < 1e-6f, "a follower whose track is gone moves nothing");
+    lfos[0].source = 0; lfos[0].follower.on = false;
+    require(rt->applyMacroLfos(lfos, 0, 0, never, levels, 2) == 0, "a follower that is off moves nothing");
+    lfos[0].follower.on = true; levels[0] = 1.0f;
+    lfos[0].follower.curve = 1.0f; lfos[0].follower.threshold = 0.0f; lfos[0].follower.depth = 1.0f; levels[0] = 0.25f; lfos[0].lfo.on = false; lfos[0].base = 0.0f;
+    require(rt->applyMacroLfos(lfos, 0, 0, never, levels, 2) == 1 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.5f) < 1e-5f, "a follower's response curve bends the level before it moves the macro");
+    lfos[0].follower.curve = 0.0f; lfos[0].follower.depth = 0.5f; lfos[0].base = 0.5f; levels[0] = 1.0f;
+    require(rt->applyMacroLfos(lfos, 0, 0, never, levels, 0) == 0 && rt->applyMacroLfos(lfos, 0, 0, never) == 0, "a follower past the levels given, or with none, moves nothing");
+    std::puts("PASS: macro envelope followers move their mapped parameters without allocating");
+}
+
 // Through the engine and the controller: a macro lane published with the Song sweeps its mapped parameter while the
 // song plays, and a new mapping is published with the lane.
 static void macroEngine() {
@@ -647,6 +737,8 @@ int main() {
     runtime();
     macros();
     macroLanes();
+    macroLfos();
+    macroFollowers();
     macroEngine();
     engine();
     rackAndMaster();

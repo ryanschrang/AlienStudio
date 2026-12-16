@@ -106,6 +106,55 @@ struct PianoRollNote {
     }
 };
 
+// PARITY-29 part 2: a groove a clip carries and plays live. It is the Groove Pool's template (a 16-sixteenth repeating
+// grid of timing and velocity offsets, from PianoRollGroove.h) plus the Commit dialog's percentages; the notes stay as
+// written, and the player shapes them once when it loads the clip. `shape` is the one function both playback and the
+// Groove Pool's Commit use, so a committed groove is exactly what played. Allocation-free.
+struct ClipGroove {
+    static constexpr int cells = 16, ticksPerStep = 240;
+    struct Cell {
+        int timingTicks{};          // -120..120, the mean offset of the sixteenth's notes
+        double velocityDelta{};     // -1..1, added to a note's velocity (0..1) at full strength
+        bool operator==(const Cell&) const = default;
+    };
+    std::array<Cell, cells> grid{};
+    int timing{100}, velocity{100}, random{}, amount{};   // percentages 0..100; amount 0 means no groove
+    std::uint32_t seed{1};
+    bool operator==(const ClipGroove&) const = default;
+    bool on() const noexcept { return amount > 0 && (timing > 0 || velocity > 0 || random > 0); }
+    bool valid() const noexcept {
+        const auto percent = [](int v) { return v >= 0 && v <= 100; };
+        if (!percent(timing) || !percent(velocity) || !percent(random) || !percent(amount)) return false;
+        for (const auto& c : grid)
+            if (c.timingTicks < -ticksPerStep / 2 || c.timingTicks > ticksPerStep / 2 || !std::isfinite(c.velocityDelta)
+                || c.velocityDelta < -1.0 || c.velocityDelta > 1.0) return false;
+        return true;
+    }
+    // The note as the groove shapes it: its start moved by its sixteenth's offset (and a fixed jitter), kept inside a
+    // loop of `loopSteps` with its length unchanged; its velocity accented. The jitter is seeded by the note's id, so
+    // every pass, every sort and every Commit give the same result.
+    PianoRollNote shape(PianoRollNote note, int loopSteps) const noexcept {
+        if (!on()) return note;
+        const double scale = amount / 100.0;
+        const double timingScale = scale * timing / 100.0, velocityScale = scale * velocity / 100.0, humanize = scale * random / 100.0;
+        const int tick = static_cast<int>(std::llround(std::clamp(note.startStep, -256.0, 256.0) * ticksPerStep));
+        const int step = (tick + ticksPerStep / 2) / ticksPerStep;
+        const auto& cell = grid[static_cast<std::size_t>(((step % cells) + cells) % cells)];
+        std::uint32_t state = (seed ^ (note.id * 0x9e3779b9u)) == 0 ? 0x9e3779b9u : (seed ^ (note.id * 0x9e3779b9u));
+        const auto signedUnit = [&state] {
+            state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+            return static_cast<double>(state >> 8) * (2.0 / 16777215.0) - 1.0;
+        };
+        const int timingOffset = static_cast<int>(std::lround(cell.timingTicks * timingScale + signedUnit() * 30.0 * humanize));
+        const double velocityOffset = cell.velocityDelta * velocityScale + signedUnit() * (8.0 / 127.0) * humanize;
+        const int latest = loopSteps * ticksPerStep - static_cast<int>(std::llround(std::clamp(note.lengthSteps, 0.0, 256.0) * ticksPerStep));
+        note.startStep = static_cast<double>(std::clamp(tick + timingOffset, 0, std::max(0, latest))) / ticksPerStep;
+        if (velocityOffset != 0.0)
+            note.velocity = static_cast<float>(std::clamp(note.velocity + velocityOffset, 1.0 / 127.0, 1.0));
+        return note;
+    }
+};
+
 // Message-thread model. One time unit is a sixteenth note, divided into 240
 // integer ticks (960 PPQ). Notes end at the clip boundary, never across it.
 // Public times remain doubles for editor geometry and processing operations.
@@ -137,7 +186,7 @@ struct PianoRollPattern {
     static constexpr std::size_t maxControllerPoints = 8192;
     std::vector<PianoRollNote> notes;
     std::vector<MidiControllerPoint> controllers;
-    bool empty() const noexcept { return notes.empty() && controllers.empty(); }
+    bool empty() const noexcept { return notes.empty() && controllers.empty() && groove == ClipGroove{}; }
     bool validControllerPoint(MidiControllerPoint point) const noexcept {
         return point.tick >= 0 && point.tick < loopSteps * ticksPerStep
             && point.controller >= 0 && point.controller <= MidiControllerPoint::pitchBend
@@ -164,13 +213,14 @@ struct PianoRollPattern {
         return true;
     }
     int loopSteps{defaultLoopSteps};
+    ClipGroove groove{};   // PARITY-29 part 2: shapes playback only; the notes are as written
 
     // The whole-pattern check: every note, and that IDs are unique. Allocation-free
     // (the ID sort uses a bounded stack array), so the audio thread may call it on a
     // snapshot it reads. Edits do not run it; they check only what they change.
     bool valid() const noexcept {
         const std::size_t count = notes.size();
-        if (count > maxNotes || !loopValid() || controllers.size() > maxControllerPoints) return false;
+        if (count > maxNotes || !loopValid() || !groove.valid() || controllers.size() > maxControllerPoints) return false;
         for (std::size_t i = 0; i < controllers.size(); ++i) {
             if (!validControllerPoint(controllers[i]) || (i > 0 && controllers[i - 1].key() >= controllers[i].key()))
                 return false;
@@ -546,6 +596,8 @@ private:
             count = std::min(source.notes.size(), PianoRollPattern::maxNotes);
             std::copy_n(source.notes.begin(), static_cast<std::ptrdiff_t>(count), notes.begin());
             loopSteps = source.loopSteps;
+            // A clip's live groove is applied here, once, so the scheduler plays the notes as the groove shapes them.
+            if (source.groove.on()) for (std::size_t i = 0; i < count; ++i) notes[i] = source.groove.shape(notes[i], loopSteps);
         }
         void assign(const Loaded& source) noexcept {
             count = source.count;
@@ -727,7 +779,7 @@ private:
                 const auto found = std::lower_bound(byId.begin(), end, old.id,
                     [&](auto index, auto target) { return id(index) < target; });
                 if (found != end && id(*found) == old.id) {
-                    const auto& n = replacement.notes[*found];
+                    const auto n = replacement.groove.shape(replacement.notes[*found], replacement.loopSteps);   // as it will play
                     if (n.pitch == old.pitch && n.startStep == old.startStep && n.lengthSteps == old.lengthSteps
                         && n.performance == old.performance && covers(n, position)) {
                         retained[*found] = true;

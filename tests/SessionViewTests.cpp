@@ -1114,6 +1114,60 @@ static void sliceSessionAudioMenu() {
     require(c.undoLabel() == "Quick granular sample" && c.undo()
         && c.document().channelRack.channelCount == channel && c.document().clip(0, 0).audio == current,
         "one Undo removes the granular sampler and keeps the Session clip");
+    // Quick slice (T2-01): the whole sample on one channel and four equal slices of it after, in one Undo step.
+    rig.view.showLinkMenu();
+    choose(3200 + 4);
+    require(c.document().channelRack.channelCount == channel + 5, "Quick slice adds the sampler and four slices");
+    require(c.undoLabel() == "Quick slice", "as one Undo step");
+    require(c.rackChannelAudio(channel) == current.get(), "sharing the clip's decoded audio");
+    require(c.availableAudioBytes() == bytes, "without decoding it again");
+    require(c.document().channelRack.info[static_cast<std::size_t>(channel + 1)].sliceStart == 0
+        && c.document().channelRack.info[static_cast<std::size_t>(channel + 4)].sliceEnd == static_cast<std::int64_t>(current->frames),
+        "and the slices cover the whole clip");
+    require(c.undo() && c.document().channelRack.channelCount == channel && c.document().clip(0, 0).audio == current,
+            "one Undo removes the sampler and every slice");
+    require(c.redo() && c.document().channelRack.channelCount == channel + 5, "Redo restores them");
+    require(c.undo(), "remove the slices again");
+    {
+        SessionClip streamed; streamed.audioFilePath = "C:/tones/none.wav";
+        require(!command::quickSliceToRack(c, streamed, 4).ok, "audio that is not decoded is refused");
+        SessionClip clip = c.document().clip(0, 0);
+        require(!command::quickSliceToRack(c, clip, 1).ok && !command::quickSliceToRack(c, clip, 17).ok, "fewer than two or more than sixteen slices are refused");
+        require(c.document().channelRack.channelCount == channel, "refusals change nothing");
+    }
+    // Quick multisample (T2-01): two decoded clips share their audio as zones on one new channel's keys.
+    {
+        const auto make = [](float level) {
+            auto clip = std::make_shared<SessionAudioClip>();
+            clip->sampleRate = 8000; clip->channels = 1; clip->frames = 800; clip->left.assign(800, level);
+            clip->buildWaveform();
+            return clip;
+        };
+        const auto lowPath = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Keys C3.wav");
+        const auto highPath = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Keys C5.wav");
+        require(alien::command::installDecodedAudio(c, lowPath, 1, 0, make(0.2f)).ok && alien::command::installDecodedAudio(c, highPath, 2, 0, make(0.4f)).ok,
+                "install two clips for a multisample");
+        const auto before = c.document().channelRack.channelCount;
+        const auto bytesBefore = c.availableAudioBytes();
+        const auto result = command::quickMultisampleToRack(c, {c.document().clip(1, 0), c.document().clip(2, 0)});
+        require(result.ok && result.changed && c.document().channelRack.channelCount == before + 1 && c.undoLabel() == "Quick multisample",
+                "Quick multisample adds one channel as one Undo step");
+        require(c.availableAudioBytes() == bytesBefore, "and shares the clips' audio instead of decoding it again");
+        require(c.undo() && c.document().channelRack.channelCount == before, "one Undo removes it");
+        // From the menu: the scene's audio clips (the selected cell's, and the two installed above) become one multisample.
+        rig.view.showLinkMenu();
+        choose(3300);
+        require(c.document().channelRack.channelCount == before + 1 && c.undoLabel() == "Quick multisample",
+                "the clip menu's Multisample this scene's clips makes one channel");
+        require(c.undo() && c.document().channelRack.channelCount == before, "and one Undo removes it");
+        rig.view.showLinkMenu();
+        choose(3301);
+        require(c.document().channelRack.channelCount == before, "a track with one audio clip is not a multisample");
+        require(!command::quickMultisampleToRack(c, {c.document().clip(1, 0)}).ok, "one clip is not a multisample");
+        require(!command::quickMultisampleToRack(c, {c.document().clip(1, 0), c.document().clip(1, 0)}).ok, "the same file twice is refused");
+        require(c.document().channelRack.channelCount == before, "refusals change nothing");
+        require(c.undo() && c.undo(), "remove the two installs");
+    }
     // Quick resynthesis (T2-01): this fixture is 80 frames of a flat level, with no pitch, so nothing changes.
     const auto label = c.undoLabel();
     rig.view.showLinkMenu();
@@ -1398,6 +1452,67 @@ static void sceneMenuCommands() {
     require(c.document().scenes[1].follow == targetFollow, "the menu refuses to copy stale source settings");
     require(c.undo(), "restore source fixture");
     require(c.undo() && c.undo() && c.document().scenes[0].follow.isDefault(), "each choice is one Undo step");
+
+    // 7.4 (format 102): dual A/B probabilistic scene follow submenus.
+    const auto hasMenuItemText = [&](const juce::String& wanted) {
+        for (juce::PopupMenu::MenuItemIterator item(menu, true); item.next();)
+            if (item.getItem().text == wanted) return true;
+        return false;
+    };
+    const auto isTicked = [&](int itemId) {
+        for (juce::PopupMenu::MenuItemIterator item(menu, true); item.next();)
+            if (item.getItem().itemID == itemId) return item.getItem().isTicked;
+        return false;
+    };
+    open(0);
+    require(hasMenuItemText("Otherwise") && hasMenuItemText("Chance of the first action"),
+            "scene follow menu includes Otherwise and Chance of the first action submenus");
+    choose(SessionView::followActionBase + 7);   // Play this scene again
+    open(0); choose(SessionView::followActionBBase + 1);   // Otherwise: Next scene
+    open(0); choose(SessionView::followChanceBase + 70);   // 70%
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::again, 4, alien::FollowAction::next, 70},
+            "scene follow menu configures dual A/B actions and chance");
+    open(0);
+    require(isTicked(SessionView::followActionBase + 7) && isTicked(SessionView::followActionBBase + 1)
+            && isTicked(SessionView::followChanceBase + 70),
+            "scene follow menu ticks active action, actionB and chance");
+    require(hasMenuItemText("Follow action: 70% Play this scene again, else Next scene after 4 bars"),
+            "scene follow menu summarizes dual A/B split");
+    choose(SessionView::followBarsBase + 2);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::again, 2, alien::FollowAction::next, 70},
+            "changing bar duration preserves actionB and chanceA");
+    open(1);
+    int copyDual = 0;
+    for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+        if (item.getItem().text == "Copy follow action from previous scene" && item.getItem().isEnabled)
+            copyDual = item.getItem().itemID;
+    require(copyDual != 0, "next scene can copy dual follow action from previous scene");
+    choose(copyDual);
+    require(c.document().scenes[1].follow == alien::SceneFollow{alien::FollowAction::again, 2, alien::FollowAction::next, 70},
+            "Copy follow action from previous scene copies dual fields");
+    require(c.undo() && c.document().scenes[1].follow.isDefault(),
+            "one Undo restores destination scene from dual copy");
+    open(0);
+    int disableDual = 0;
+    for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+        if (item.getItem().text == "Disable follow action" && item.getItem().isEnabled)
+            disableDual = item.getItem().itemID;
+    require(disableDual != 0, "disable action is available for dual follow");
+    choose(disableDual);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::none, 2, alien::FollowAction::none, 100}
+            && !c.document().scenes[0].follow.follows(),
+            "Disable follow action clears both action and actionB and resets chanceA");
+    require(c.undo() && c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::again, 2, alien::FollowAction::next, 70},
+            "one Undo restores the dual follow action");
+    // Reset to default (4 bars, no follow), then pick Otherwise -> Stop all clips directly.
+    require(c.undo() && c.undo() && c.undo() && c.undo() && c.document().scenes[0].follow.isDefault(),
+            "undo back to default scene follow");
+    open(0); choose(SessionView::followActionBBase + 6);
+    require(c.document().scenes[0].follow == alien::SceneFollow{alien::FollowAction::none, 4, alien::FollowAction::stop, 50},
+            "choosing Otherwise on an unconfigured scene sets 50% chance");
+    open(0);
+    require(hasMenuItemText("Follow action: 50% play on, else Stop all clips after 4 bars"),
+            "menu summarizes 50% play on, else Stop all clips");
 }
 
 static void masterFaderCommandHistory() {
@@ -1631,9 +1746,13 @@ static void controllerMappingChecks() {
         if (child->getName() == "MIDI control options") options = dynamic_cast<juce::Button*>(child);
     }
     require(target != nullptr && learn != nullptr && unmap != nullptr && shown != nullptr, "the MIDI map controls are there");
-    require(target->getItemText(4) == "Stop all" && target->getItemText(5) == "Play" && target->getItemText(6) == "Stop",
-            "the chooser offers Stop all, Play and Stop after the scenes");
+    require(target->getItemText(4) == "Stop all" && target->getItemText(5) == "Play" && target->getItemText(6) == "Stop"
+            && target->getItemText(7) == "Session crossfader",
+            "the chooser offers Stop all, Play, Stop and the Session crossfader after the scenes");
     require(options && !options->isVisible(), "press-only targets hide continuous options");
+    target->setSelectedId(SessionView::crossfaderTargetId, juce::sendNotificationSync);
+    require(target->getSelectedId() == SessionView::crossfaderTargetId && options->isVisible(),
+            "the Session crossfader exposes continuous MIDI control options");
     // Track 2's pan, from its submenu.
     target->setSelectedId(SessionView::trackTargetId(1, 1), juce::sendNotificationSync);
     require(target->getSelectedId() == SessionView::trackTargetId(1, 1) && shown->getText() == "Unmapped" && !unmap->isEnabled(),
@@ -1670,7 +1789,7 @@ static void controllerMappingChecks() {
     require(!target->isItemEnabled(SessionView::pluginTargetId), "with no parameter touched, the plugin choice is off");
     v.lastTouchedParameter = [] { return std::optional(std::pair{alien::automation::ParameterTarget{0x42, "gain"}, juce::String("Synth: Gain")}); };
     v.tick();
-    require(target->isItemEnabled(SessionView::pluginTargetId) && target->getItemText(7) == "Plugin: Synth: Gain", "a touched parameter is offered by name");
+    require(target->isItemEnabled(SessionView::pluginTargetId) && target->getItemText(8) == "Plugin: Synth: Gain", "a touched parameter is offered by name");
     target->setSelectedId(SessionView::pluginTargetId, juce::sendNotificationSync);
     clickButton(*learn);
     require(!rig.engine.controllerMappings.processCC(5, 70, 10), "its knob is learned");

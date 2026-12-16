@@ -1,5 +1,6 @@
 #pragma once
 #include "SessionAudioClip.h"
+#include "DrumPadFx.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -10,7 +11,7 @@
 namespace alien {
 // A kit has 128 pads in eight banks of 16 (ROADMAP 6.2). Pad p plays MIDI note 36 + p, so pads 1 to 16 keep the notes 36 to 51
 // they always had, pads up to 92 reach note 127 and the last 36 pads wrap round to notes 0 to 35: every MIDI note has one pad.
-inline constexpr int drumPadCount = 128, drumBaseNote = 36, drumBankSize = 16, drumBankCount = drumPadCount / drumBankSize;
+inline constexpr int drumBaseNote = 36, drumBankSize = 16, drumBankCount = drumPadCount / drumBankSize;
 inline constexpr int drumNoteForPad(int pad) noexcept { return (drumBaseNote + pad) % 128; }
 // The pad a note plays, or -1 for a note outside 0 to 127.
 inline constexpr int drumPadForNote(int note) noexcept { return note < 0 || note > 127 ? -1 : (note - drumBaseNote + 128) % 128; }
@@ -38,6 +39,7 @@ struct DrumPadSettings {
     static constexpr int sendCount = 8, maxOutput = 32;
     std::array<float, sendCount> send{};
     int output{0};
+    DrumPadInsertChain inserts{};
     bool operator==(const DrumPadSettings&) const = default;
     bool valid() const noexcept {
         const auto in = [](float x, float lo, float hi) { return std::isfinite(x) && x >= lo && x <= hi; };
@@ -45,9 +47,13 @@ struct DrumPadSettings {
             && in(decayMs, 0.0f, maxStageMs) && in(sustain, 0.0f, 1.0f) && in(releaseMs, 0.0f, maxStageMs) && filter >= filterOff
             && filter <= filterHighPass && in(cutoff, minCutoff, maxCutoff) && choke >= 0 && choke <= maxChokeGroup
             && layerOf >= 0 && layerOf <= drumPadCount && velMin >= 1 && velMax <= 127 && velMin <= velMax
+            && std::all_of(inserts.begin(), inserts.end(), [](const DrumPadInsert& slot) { return slot.valid(); })
             && output >= 0 && output <= maxOutput && std::all_of(send.begin(), send.end(), [&](float s) { return in(s, 0.0f, 1.0f); });
     }
     bool sends() const noexcept { return std::any_of(send.begin(), send.end(), [](float s) { return s > 0.0f; }); }
+    bool hasInserts() const noexcept {
+        return std::any_of(inserts.begin(), inserts.end(), [](const DrumPadInsert& slot) { return slot.effect != DrumPadEffect::off; });
+    }
     bool routed() const noexcept { return output != 0 || sends(); }
     bool layered() const noexcept { return layerOf != 0 || velMin != 1 || velMax != 127; }
     bool envelope() const noexcept { return attackMs > 0.0f || sustain < 1.0f; }
@@ -144,12 +150,15 @@ struct DrumPadControls {
     std::atomic<float> volume{1.0f}, pan{0.0f}, tune{0.0f}, attackMs{0.0f}, decayMs{200.0f}, sustain{1.0f}, releaseMs{0.0f}, cutoff{DrumPadSettings::maxCutoff};
     std::atomic<int> reverse{0}, filter{0}, choke{0}, layerOf{0}, velMin{1}, velMax{127}, gate{0}, output{0};
     std::array<std::atomic<float>, DrumPadSettings::sendCount> send{};
+    static_assert(std::atomic<DrumPadInsert>::is_always_lock_free);
+    std::array<std::atomic<DrumPadInsert>, drumPadInsertCount> inserts{};
     void store(const DrumPadSettings& s) noexcept {
         volume.store(s.volume); pan.store(s.pan); tune.store(s.tune); attackMs.store(s.attackMs); decayMs.store(s.decayMs);
         sustain.store(s.sustain); releaseMs.store(s.releaseMs); cutoff.store(s.cutoff);
         reverse.store(s.reverse ? 1 : 0); filter.store(s.filter); choke.store(s.choke);
         layerOf.store(s.layerOf); velMin.store(s.velMin); velMax.store(s.velMax); gate.store(s.gate ? 1 : 0);
         output.store(s.output); for (std::size_t k = 0; k < send.size(); ++k) send[k].store(s.send[k]);
+        for (std::size_t k = 0; k < inserts.size(); ++k) inserts[k].store(s.inserts[k], std::memory_order_relaxed);
     }
     DrumPadSettings load() const noexcept {
         DrumPadSettings s;
@@ -158,6 +167,7 @@ struct DrumPadControls {
         s.reverse = reverse.load() != 0; s.filter = filter.load(); s.choke = choke.load();
         s.layerOf = layerOf.load(); s.velMin = velMin.load(); s.velMax = velMax.load(); s.gate = gate.load() != 0;
         s.output = output.load(); for (std::size_t k = 0; k < send.size(); ++k) s.send[k] = send[k].load();
+        for (std::size_t k = 0; k < inserts.size(); ++k) s.inserts[k] = inserts[k].load(std::memory_order_relaxed);
         return s;
     }
 };
@@ -196,7 +206,10 @@ public:
         samples[static_cast<std::size_t>(pad)] = clip;
     }
     void setPad(int pad, const DrumPadSettings& settings) noexcept {
-        if (pad >= 0 && pad < drumPadCount && settings.valid()) pads[static_cast<std::size_t>(pad)] = settings;
+        if (pad < 0 || pad >= drumPadCount || !settings.valid()) return;
+        const auto index = static_cast<std::size_t>(pad);
+        pads[index] = settings;
+        insertEnabled[index] = settings.hasInserts();
     }
     void noteOn(int note, float velocity, int source = 0) noexcept {
         const int key = drumPadForNote(note);
@@ -252,30 +265,56 @@ public:
     // With `extras`, a pad with a send or an output of its own adds to it as well as, or instead of, the result; without it every
     // pad plays on this track, so no sound is lost.
     std::array<float, 2> nextSample(DrumExtras* extras = nullptr) noexcept {
+        return nextSample(extras, [](std::size_t, float, float) { return false; });
+    }
+    const DrumPadSettings& padSettings(std::size_t pad) const noexcept { return pads[pad]; }
+    template<class Capture>
+    std::array<float, 2> nextSample(DrumExtras* extras, Capture&& capture) noexcept {
         std::array<float, 2> result{};
-        const auto place = [&](const Voice& voice, float left, float right) {
+        const auto place = [&](float left, float right, int output, bool sends, const auto& send) {
             if (extras != nullptr) {
-                if (voice.sends) {
-                    for (std::size_t k = 0; k < voice.send.size(); ++k) { extras->sendL[k] += left * voice.send[k]; extras->sendR[k] += right * voice.send[k]; }
+                if (sends) {
+                    for (std::size_t k = 0; k < send.size(); ++k) {
+                        extras->sendL[k] += left * send[k];
+                        extras->sendR[k] += right * send[k];
+                    }
                     extras->anySend = true;
                 }
-                if (voice.output > 0) { extras->route(voice.output, left, right); return; }
+                if (output > 0) { extras->route(output, left, right); return; }
             }
             result[0] += left; result[1] += right;
         };
-        // T1-04 D28: only voices below span can be playing, so a track that plays no drums visits none,
-        // instead of checking all 16 every sample. Voices are summed in the same order as before.
+        struct PadMix { std::size_t pad; float left, right; };
+        std::array<PadMix, voiceCount> mixes;
+        std::size_t used = 0;
+        // At most one mix per active voice. Pads without inserts keep the
+        // existing voice order and the routing captured when each hit started.
         for (std::size_t slot = 0; slot < span; ++slot) {
-            // T1-04 D23: an idle voice adds nothing (its player returns silence at once), so it is not asked.
             auto& voice = voices[slot];
-            if (voice.shaped) {
-                const auto sample = voice.nextShaped();
-                place(voice, sample[0], sample[1]);
+            if (!voice.playing()) continue;
+            const bool shaped = voice.shaped;
+            auto sample = shaped ? voice.nextShaped() : voice.player.nextSample();
+            if (!shaped) {
+                sample[0] *= voice.velocity * 0.25f;
+                sample[1] *= voice.velocity * 0.25f;
+            }
+            const auto pad = static_cast<std::size_t>(voice.pad);
+            if (capture(pad, sample[0], sample[1])) continue;
+            if (!insertEnabled[pad]) {
+                place(sample[0], sample[1], voice.output, voice.sends, voice.send);
                 continue;
             }
-            if (!voice.player.isPlaying()) continue;
-            const auto sample = voice.player.nextSample();
-            place(voice, sample[0] * voice.velocity * 0.25f, sample[1] * voice.velocity * 0.25f);
+            auto end = mixes.begin() + static_cast<std::ptrdiff_t>(used);
+            auto found = std::find_if(mixes.begin(), end, [pad](const PadMix& mix) { return mix.pad == pad; });
+            if (found == end) { *end = {pad, 0.0f, 0.0f}; ++used; }
+            found->left += sample[0];
+            found->right += sample[1];
+        }
+        for (std::size_t i = 0; i < used; ++i) {
+            auto& mix = mixes[i];
+            const auto& settings = pads[mix.pad];
+            processDrumPadInserts(settings.inserts, mix.left, mix.right);
+            place(mix.left, mix.right, settings.output, settings.sends(), settings.send);
         }
         while (span > 0 && !voices[span - 1].playing()) --span;
         return result;
@@ -353,10 +392,12 @@ private:
             return {left * gainL * level, right * gainR * level};
         }
     };
-    std::array<Voice, 16> voices{};
+    static constexpr std::size_t voiceCount = 16;
+    std::array<Voice, voiceCount> voices{};
     std::size_t span{};   // every voice from this index on is idle (T1-04 D28)
     std::array<const SessionAudioClip*, drumPadCount> samples{};
     DrumPadBank pads{initialDrumPads()};
+    std::array<bool, drumPadCount> insertEnabled{};
     std::array<std::uint32_t, drumPadCount> turns{};
     std::uint64_t age{};
     double sampleRate{44100};

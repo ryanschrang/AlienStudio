@@ -1,4 +1,5 @@
 #pragma once
+#include "StepClock.h"
 // SetTempo, the Song's tempo changes and its time signature changes. Frozen tracks are in
 // MixerRoutingTests and warped audio in WarpMarkerTests, which have those fixtures.
 static void tempoCommandChecks() {
@@ -8,7 +9,7 @@ static void tempoCommandChecks() {
     c.pushDocumentToEngine();
     c.markAsNewBaseline();
     const auto bar = alien::timeline::ticksPerBar;
-    const int startBpm = c.document().bpm;
+    const double startBpm = c.document().bpm;
 
     // The project tempo.
     const auto before = c.document();
@@ -22,9 +23,23 @@ static void tempoCommandChecks() {
     require(c.redo() && c.document().bpm == 133 && engine->bpm.load() == 133 && c.undo(), "SetTempo redoes");
     const auto redo = historyOf(c);
     require(commands.execute(cmd::SetTempo{startBpm}).ok && historyOf(c) == redo, "an unchanged tempo preserves redo");
-    for (const int bpm : {59, 201, -1, 0})
+    for (const double bpm : {19.0, 1000.0, -1.0, 0.0})
         require(!commands.execute(cmd::SetTempo{bpm}).ok && c.document().bpm == startBpm && engine->bpm.load() == startBpm && historyOf(c) == redo,
             "a tempo outside the range is refused, not clamped");
+
+    // Fractional tempo (PARITY-24): two decimals, through the command, its script form and the step clock.
+    {
+        require(commands.execute(cmd::SetTempo{174.5}).changed && c.document().bpm == 174.5 && engine->bpm.load() == 174.5, "a fractional tempo is set");
+        require(commands.execute(cmd::SetTempo{174.504}).ok && c.document().bpm == 174.5, "a tempo is rounded to two decimals");
+        juce::String error;
+        const auto parsed = cmd::parse("SetTempo", juce::JSON::parse("{\"bpm\": 97.25}"), error);
+        require(parsed && std::get<cmd::SetTempo>(*parsed).bpm == 97.25, "SetTempo scripts take a fraction");
+        require(c.undo() && c.document().bpm == startBpm, "a fractional tempo undoes");
+        alien::StepClock clock;
+        int steps = 0;
+        for (int i = 0; i < 48000 * 600; ++i) if (clock.next(48000.0, 174.5).step >= 0) ++steps;
+        require(steps == 6980, "the step clock keeps 174.5 BPM for ten minutes without drifting");
+    }
 
     // The transport's control: wheel steps are one Undo step, and a drag changes nothing until its release.
     c.markAsNewBaseline();
@@ -34,8 +49,8 @@ static void tempoCommandChecks() {
     const auto dragHistory = historyOf(c);
     c.auditionTempo(150);
     require(engine->bpm.load() == 150 && c.document().bpm == startBpm && historyOf(c) == dragHistory, "a tempo drag is heard and is not an edit yet");
-    c.auditionTempo(999);
-    require(engine->bpm.load() == 200, "a drag stays in range");
+    c.auditionTempo(1500);
+    require(engine->bpm.load() == 999, "a drag stays in range");
     require(cmd::setProjectTempo(c, 150).changed && c.document().bpm == 150 && engine->bpm.load() == 150 && c.undo() && !c.canUndo() && c.document().bpm == startBpm,
         "its release is one Undo step");
     c.markAsNewBaseline();
@@ -70,7 +85,7 @@ static void tempoCommandChecks() {
     const auto refusedHistory = historyOf(c);
     const auto refusedSong = c.timeline();
     const auto songEnd = c.timeline().length();
-    for (const cmd::Command bad : std::vector<cmd::Command>{cmd::SetTempoChange{0, 90.0}, cmd::SetTempoChange{songEnd + 1, 90.0}, cmd::SetTempoChange{bar, 59.0}, cmd::SetTempoChange{bar, 201.0},
+    for (const cmd::Command bad : std::vector<cmd::Command>{cmd::SetTempoChange{0, 90.0}, cmd::SetTempoChange{songEnd + 1, 90.0}, cmd::SetTempoChange{bar, 19.0}, cmd::SetTempoChange{bar, 1000.0},
                                                             cmd::SetTempoChange{bar, std::numeric_limits<double>::quiet_NaN()}, cmd::MoveTempoChange{77, bar}, cmd::SetMeterChange{-1, 3, 4},
                                                             cmd::SetMeterChange{c.timeline().lengthBars, 3, 4}, cmd::SetMeterChange{0, 3, 5}, cmd::SetMeterChange{0, 0, 4}})
         require(!commands.execute(bad).ok && c.timeline() == refusedSong && historyOf(c) == refusedHistory, "a bad tempo or time signature edit changes nothing");
@@ -111,7 +126,7 @@ static void tempoCommandChecks() {
             && cmd::describe(c.document(), edit).isNotEmpty(), "tempo commands round trip by name and arguments");
     }
     for (const auto& [commandName, json] : std::vector<std::pair<const char*, const char*>>{
-             {"SetTempo", "{}"}, {"SetTempo", "{\"bpm\":120.5}"}, {"SetTempo", "{\"bpm\":\"120\"}"}, {"SetTempo", "{\"bpm\":120,\"tick\":1}"},
+             {"SetTempo", "{}"}, {"SetTempo", "{\"bpm\":\"120\"}"}, {"SetTempo", "{\"bpm\":120,\"tick\":1}"},
              {"SetTempoChange", "{\"tick\":1}"}, {"SetTempoChange", "{\"tick\":1.5,\"bpm\":90}"}, {"SetTempoChange", "{\"tick\":1,\"bpm\":true}"},
              {"MoveTempoChange", "{\"tick\":1}"}, {"RemoveTempoChange", "{}"}, {"ClearTempoChanges", "{\"tick\":1}"},
              {"SetMeterChange", "{\"bar\":1,\"numerator\":3}"}, {"RemoveMeterChange", "{}"}, {"ClearMeterChanges", "{\"bar\":1}"}})

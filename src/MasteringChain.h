@@ -27,9 +27,11 @@ inline constexpr std::array<Setting, 6> eqSettings{{
 inline constexpr std::array<Setting, 7> compressorSettings{{
     {stock::comp::threshold, -12.0f}, {stock::comp::ratio, 1.5f}, {stock::comp::attack, 30.0f}, {stock::comp::release, 200.0f},
     {stock::comp::knee, 6.0f}, {stock::comp::makeup, 0.0f}, {stock::comp::mix, 1.0f}}};
-// Limiter: a safety ceiling only. No input gain, so it works only on peaks above -1 dBFS.
-inline constexpr std::array<Setting, 3> limiterSettings{{
-    {stock::limiter::gain, 0.0f}, {stock::limiter::ceiling, -1.0f}, {stock::limiter::release, 150.0f}}};
+// Limiter: a safety ceiling only. No input gain, so it works only on peaks above -1 dBTP; true peak is on, so the
+// level between samples is held to the ceiling too, as the export's meter reads it.
+inline constexpr std::array<Setting, 4> limiterSettings{{
+    {stock::limiter::gain, 0.0f}, {stock::limiter::ceiling, -1.0f}, {stock::limiter::release, 150.0f},
+    {stock::limiter::truePeak, 1.0f}}};
 
 // A stock effect as a rack records it, with its saved state holding `settings` (other parameters keep
 // their defaults). Message thread only: it builds the effect once to write its state.
@@ -38,7 +40,11 @@ inline PluginState device(const stock::Info& info, const std::array<Setting, Cou
     juce::String state;
     if (auto effect = stock::create(info.id)) {
         for (const auto& setting : settings)
-            if (auto* parameter = dynamic_cast<juce::AudioParameterFloat*>(effect->parameters.getParameter(setting.id))) *parameter = setting.value;
+        {
+            auto* any = effect->parameters.getParameter(setting.id);
+            if (auto* parameter = dynamic_cast<juce::AudioParameterFloat*>(any)) *parameter = setting.value;
+            else if (auto* toggle = dynamic_cast<juce::AudioParameterBool*>(any)) *toggle = setting.value >= 0.5f;
+        }
         juce::MemoryBlock bytes;
         effect->getStateInformation(bytes);
         state = bytes.toBase64Encoding();
@@ -83,7 +89,7 @@ inline constexpr std::array<double, SpectralBalance48k::count> referenceBalance{
 
 struct Suggestion {
     float lowGain{}, lowMidGain{}, highGain{};   // dB on the EQ's low shelf (100 Hz), low-mid bell (300 Hz), high shelf (10 kHz)
-    float limiterGain{};                         // dB into the limiter (its ceiling stays -1 dBFS)
+    float limiterGain{};                         // dB into the limiter (its ceiling stays -1, now in dBTP)
     double lufs{}, truePeakDb{};                 // what was measured
     std::array<double, SpectralBalance48k::count> balance{};
 };
@@ -118,7 +124,8 @@ inline std::vector<PluginState> chain(const Suggestion& s) {
         {stock::eq::lowFreq, 100.0f}, {stock::eq::lowGain, s.lowGain},
         {stock::eq::m1Freq, 300.0f}, {stock::eq::m1Gain, s.lowMidGain}, {stock::eq::m1Q, 0.7f},
         {stock::eq::highFreq, 10000.0f}, {stock::eq::highGain, s.highGain}, {stock::eq::output, 0.0f}}};
-    const std::array<Setting, 3> limiter{{{stock::limiter::gain, s.limiterGain}, {stock::limiter::ceiling, -1.0f}, {stock::limiter::release, 150.0f}}};
+    const std::array<Setting, 4> limiter{{{stock::limiter::gain, s.limiterGain}, {stock::limiter::ceiling, -1.0f}, {stock::limiter::release, 150.0f},
+                                          {stock::limiter::truePeak, 1.0f}}};
     return {device(stock::catalog[0], eq), device(stock::catalog[1], compressorSettings), device(stock::catalog[4], limiter)};
 }
 // What the assistant heard and did, in one line for the status bar.
@@ -126,7 +133,7 @@ inline juce::String describe(const Suggestion& s, double targetLufs = defaultTar
     const auto db = [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 1) + " dB"; };
     return "Mix measured at " + juce::String(s.lufs, 1) + " LUFS, true peak " + juce::String(s.truePeakDb, 1) + " dBTP. Set the EQ to "
         + db(s.lowGain) + " low, " + db(s.lowMidGain) + " low-mid, " + db(s.highGain) + " high, and the limiter to " + db(s.limiterGain)
-        + " toward " + juce::String(targetLufs, 0) + " LUFS with a -1 dBFS ceiling. A starting point: adjust by ear.";
+        + " toward " + juce::String(targetLufs, 0) + " LUFS with a -1 dBTP true-peak ceiling. A starting point: adjust by ear.";
 }
 inline juce::String describe(const Suggestion& s, const Target& target) {
     return "Target: " + juce::String(target.name) + ". " + describe(s, target.lufs);

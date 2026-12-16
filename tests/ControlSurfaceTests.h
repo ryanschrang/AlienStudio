@@ -105,23 +105,39 @@ static void controlSurfaceChecks() {
         says(cmd::MapController{cm::Kind::clip, 1, -1, 0, 1}, "no scene -1");
         says(cmd::MapController{cm::Kind::clip, -1, 0, 0, 1}, "no track -1");
         says(cmd::MapController{cm::Kind::clip, 99, 0, 0, 1}, "no track 99");
-        says(cmd::MapController{static_cast<cm::Kind>(12), -1, -1, 0, 1}, "target is scene");
+        says(cmd::MapController{static_cast<cm::Kind>(13), -1, -1, 0, 1}, "target is scene");
+        says(cmd::MapController{cm::Kind::crossfader, 1, -1, 0, 1}, "takes a track");
+        says(cmd::MapController{cm::Kind::crossfader, -1, -1, 9, 50, 0, "", cm::Source::note}, "note can only press");
         says(cmd::ClearControllerMapping{5, 5}, "No MIDI control is mapped");
     }
+
+    step(cmd::MapController{cm::Kind::crossfader, -1, -1, 0, 11}, "Map MIDI control",
+         [&] { return mappings.size() == 10 && mappings.back().target.kind == cm::Kind::crossfader; },
+         "a knob to the Session crossfader");
+    require(cmd::describe(c.document(), cmd::MapController{cm::Kind::crossfader, -1, -1, 0, 11}).contains("Session crossfader"),
+            "it names the crossfader");
 
     // The dispatcher: the audio thread learns which controls are mapped, and their moves become edits.
     alien::MidiControllerMappings audio;
     alien::MidiControllerEventQueue queue;
     alien::ControllerDispatcher dispatcher;
     int launched = -1; bool playing = false;
+    float crossfade = 0.0f;
     dispatcher.launchScene = [&](int scene) { launched = scene; };
     dispatcher.stopAll = [&] { launched = -2; };
     std::pair<int, int> launchedClip{-1, -1};
     dispatcher.launchClip = [&](int track, int scene) { launchedClip = {track, scene}; };
     dispatcher.isPlaying = [&] { return playing; };
     dispatcher.togglePlay = [&] { playing = !playing; };
+    dispatcher.getCrossfadePosition = [&] { return crossfade; };
+    dispatcher.setCrossfadePosition = [&](float position) {
+        if (position < -1.0f || position > 1.0f) return false;
+        crossfade = position;
+        return true;
+    };
     dispatcher.sync(c.document(), audio);
-    require(audio.isMapped(0, 7) && audio.isMapped(0, 20) && audio.isMapped(1, 24) && !audio.isMapped(1, 25), "sync tells the audio thread what is mapped");
+    require(audio.isMapped(0, 7) && audio.isMapped(0, 20) && audio.isMapped(0, 11) && audio.isMapped(1, 24) && !audio.isMapped(1, 25),
+            "sync tells the audio thread what is mapped");
     const auto move = [&](int channel, int control, int value) {
         if (audio.processCC(channel, control, value)) queue.push({static_cast<std::int16_t>(channel * 128 + control), static_cast<std::int16_t>(value)});
     };
@@ -153,6 +169,16 @@ static void controlSurfaceChecks() {
     require(dispatcher.drain(queue, c) == 1, "a device reset counts held buttons as released");
     move(0, 21, 127);
     require(dispatcher.drain(queue, c) == 1 && c.document().tracks[2].settings.send[0] == 1.0f, "a knob sets a send");
+    {
+        const auto history = historyOf(c);
+        move(0, 11, 127);
+        require(dispatcher.drain(queue, c) == 1 && std::abs(crossfade - 1.0f) < 1e-6f && historyOf(c) == history,
+                "a knob moves the Session crossfader to B outside Undo");
+        move(0, 11, 0);
+        require(dispatcher.drain(queue, c) == 1 && std::abs(crossfade + 1.0f) < 1e-6f, "and to A");
+        move(0, 11, 64);
+        require(dispatcher.drain(queue, c) == 1 && std::abs(crossfade) < 1e-6f, "and centres at 64");
+    }
     move(1, 24, 127);
     require(dispatcher.drain(queue, c) == 1 && launched == 0, "a pad launches its scene");
     move(1, 26, 127);

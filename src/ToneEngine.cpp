@@ -2,6 +2,7 @@
 // longer compiles them (short accessors stay inline in the header). Built into the app, AlienDeviceTiming and
 // AlienCore; see ALIEN_TONE_ENGINE_TESTS in CMakeLists.txt.
 #include "ToneEngine.h"
+#include "MtcSync.h"
 #include "LiveRepitch.h"
 
 bool ToneEngine::prepareTracks(int tracks) noexcept {
@@ -138,8 +139,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     // asking is then what this block adopts (T1-04 D5).
     const auto releaseAsked = audioReleaseRequest.load(std::memory_order_acquire);
     const auto editedAsked = editedAudioRequest.load(std::memory_order_acquire);
-    // Outputs past the first two carry only what hardware devices send in this block.
-    for (int c = 2; c < channels; ++c)
+    // Clear every device buffer for this slice. Master assigns front L/R (or mono);
+    // cue / direct outs / hardware devices add afterwards. Surround speakers past L/R
+    // stay silent until multichannel buses feed them (C3).
+    for (int c = 0; c < channels; ++c)
         if (outputs[c]) std::fill_n(outputs[c] + outputOffset, samples, 0.0f);
     // Slots reserved since the last block are adopted now (pointers only): their players get their stream
     // voices, and their note state may be read. A slot not yet adopted is never processed.
@@ -150,7 +153,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     const auto midiBlockStart = juce::Time::getMillisecondCounterHiRes();
     for (auto& output : midiOutputs) output.beginBlock(sampleRate, midiBlockStart);
-    consumeExternalSync();
+    consumeExternalSync(midiBlockStart);
     followLinkSession();
     captureBlockStart = captureClock;   // live notes that arrive in this block are stamped with its start
     if (sampleRate > 0.0 && samples > 0) captureClock += samples / sampleRate;
@@ -203,6 +206,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     continue;
                 }
                 tail.liveWarp = region;
+                tail.offset = region->offset; tail.volume.set(region->volumeEnvelope); tail.pan.set(region->panEnvelope);
                 tail.audio = song->clipFor(*region, track).audio;
                 if (tail.audio == nullptr || tail.audio->streamed()) endTail(track, true);
             }
@@ -693,7 +697,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 else {
                     const float voice = voices.nextSample();
                     auto& extras = drumExtras; extras.clear();
-                    const auto drum = drums.nextSample(&extras);
+                    const auto drum = drums.nextSample(&extras, [this, track, i](std::size_t pad, float left, float right) {
+                        return plugins->capturePad(track, pad, i, left, right);
+                    });
                     plugins->tracks[track].setSample(0,i,voice + drum[0]);
                     plugins->tracks[track].setSample(1,i,voice + drum[1]);
                     // Pads with an output of their own play on that track (this one if it is not there); pads with sends feed
@@ -730,18 +736,23 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 }
                 const double into = std::max(0.0, timelineTick - static_cast<double>(lane.start));
                 const double remaining = std::max(0.0, static_cast<double>(lane.end) - timelineTick);
-                double editGain = lane.gain;
+                const double content = static_cast<double>(lane.offset) + into;
+                double editGain = lane.gain * lane.volume.at(content, 1.0);
                 if (lane.fadeIn > 0) editGain *= alien::timeline::fadeGain(lane.fadeInCurve, into / static_cast<double>(lane.fadeIn));
                 if (lane.fadeOut > 0) editGain *= alien::timeline::fadeGain(lane.fadeOutCurve, remaining / static_cast<double>(lane.fadeOut));
                 if (lane.crossfade > 0) editGain *= alien::timeline::fadeGain(lane.crossfadeCurve, into / static_cast<double>(lane.crossfade));
                 const float level = static_cast<float>(editGain) * audioClipLevel;
-                float clipLeft = sample[0] * level, clipRight = sample[1] * level;
+                const float pan = static_cast<float>(lane.pan.at(content, 0.0));
+                float clipLeft = sample[0] * level * (1.0f - std::max(0.0f, pan)), clipRight = sample[1] * level * (1.0f + std::min(0.0f, pan));
                 if (const auto& tail = tails[track]; tail.active) {
                     const auto out = tail.liveWarp != nullptr ? alien::liveRepitchSample(*tail.audio, *tail.liveWarp, timelineTick)
                                                              : tailPlayers[track].nextSample();
-                    const float tailLevel = static_cast<float>(tail.gain
+                    const double tailContent = static_cast<double>(tail.offset) + (timelineTick - static_cast<double>(tail.origin));
+                    const float tailPan = static_cast<float>(tail.pan.at(tailContent, 0.0));
+                    const float tailLevel = static_cast<float>(tail.gain * tail.volume.at(tailContent, 1.0)
                         * fadeOutGain(tail.curve, (timelineTick - tail.start) / (tail.end - tail.start))) * audioClipLevel;
-                    clipLeft += out[0] * tailLevel; clipRight += out[1] * tailLevel;
+                    clipLeft += out[0] * tailLevel * (1.0f - std::max(0.0f, tailPan));
+                    clipRight += out[1] * tailLevel * (1.0f + std::min(0.0f, tailPan));
                 }
                 clipBuffers[track].setSample(0,i,clipLeft);
                 clipBuffers[track].setSample(1,i,clipRight);
@@ -758,9 +769,43 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     [this](const alien::automation::MacroLane& lane) { return macroLaneWriting(lane.track, lane.macro); });
                 break;
             }
+    // Macro LFOs (PARITY-34 part 1): the knob's value moved by the LFO, once per block, in every view. A macro a Song
+    // lane is playing takes the lane's value instead. The LFO's clocks run only while an LFO is on.
+    if (song != nullptr && !song->lfos.empty() && sampleRate > 0.0) {
+        const double block = samples / sampleRate;
+        // PARITY-34 part 2: each follower's level moves toward the peak its track had in the block before.
+        const auto followers = std::min(song->lfos.size(), followerLevels.size());
+        for (std::size_t i = 0; i < followers; ++i) {
+            const auto& f = song->lfos[i];
+            const auto source = static_cast<std::size_t>(std::max(f.source, 0));
+            followerLevels[i] = f.follower.on && f.source >= 0 && source < lastTrackPeaks.size()
+                ? f.follower.follow(followerLevels[i], lastTrackPeaks[source], block) : 0.0f;
+        }
+        plugins->applyMacroLfos(song->lfos, lfoSeconds, lfoBeats, [&](const alien::automation::MacroLfoPlayback& m) {
+            return modeNow == 2 && std::any_of(song->macros.begin(), song->macros.end(), [&](const alien::automation::MacroPlayback& p) {
+                return p.lane.enabled && !p.lane.points.empty() && p.lane.track == m.track && p.lane.macro == m.macro; });
+        }, followerLevels.data(), followers);
+        lfoSeconds += block;
+        lfoBeats += block * clockTempo(modeNow) / 60.0;
+    }
     plugins->instruments(samples);
     for (std::size_t t = 0; t < blockTracks; ++t)
         for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c,0,clipBuffers[t],c,0,samples);
+    for (auto& chain : plugins->padChains) {
+        const int address = chain->address - alien::PluginRuntime::padBase;
+        const auto track = static_cast<std::size_t>(address / alien::drumPadCount);
+        if (track >= blockTracks || plugins->racks[track].frozen || instrumentModes[track] != 1) continue;
+        const auto& pad = drumSamplers[track].padSettings(static_cast<std::size_t>(address % alien::drumPadCount));
+        plugins->processPad(*chain, pad.inserts, samples);
+        const auto other = static_cast<std::size_t>(pad.output - 1);
+        const auto destination = other < blockTracks && !plugins->racks[other].frozen ? other : track;
+        for (int c = 0; c < 2; ++c) plugins->tracks[destination].addFrom(c, 0, chain->buffer, c, 0, samples);
+        if (blockSettings[track].mute || (anySolo && !blockSettings[track].solo)) continue;
+        for (std::size_t k = 0; k < pad.send.size(); ++k) {
+            if (!returnActive[k] || pad.send[k] <= 0.0f) continue;
+            for (int c = 0; c < 2; ++c) plugins->returns[k].addFrom(c, 0, chain->buffer, c, 0, samples, pad.send[k]);
+        }
+    }
     for (std::size_t t = 0; t < blockTracks; ++t)
         if (padRouteUsed[t]) {
             for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c, 0, padRouteBuffers[t], c, 0, samples);
@@ -930,13 +975,35 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         }
         if (bounceSink != nullptr) {   // the mix alone, limited as the outputs are
             const float l = compared[0] * masterRamp, r = compared[1] * masterRamp;
-            bounceBlock[0][static_cast<std::size_t>(i)] = std::isfinite(l) ? alien::softLimit(l) : 0.0f;
-            bounceBlock[1][static_cast<std::size_t>(i)] = std::isfinite(r) ? alien::softLimit(r) : 0.0f;
+            (*bounceBlock)[0][static_cast<std::size_t>(i)] = std::isfinite(l) ? alien::softLimit(l) : 0.0f;
+            (*bounceBlock)[1][static_cast<std::size_t>(i)] = std::isfinite(r) ? alien::softLimit(r) : 0.0f;
         }
         const float clickSample = clickBuffer[static_cast<std::size_t>(i)];
-        for (int c = 0; c < std::min(channels, 2); ++c) if (outputs[c]) {
-            const float sample = (c == 0 ? left : right) + (cueOnMain ? clickSample : 0.0f);
-            outputs[c][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
+        // C3 surround monitor: the mix is still stereo. Front L/R of the chosen discrete layout
+        // carry it; remaining layout speakers stay silent (cleared above). Atmos is deferred.
+        const auto monitorLayout = surroundMonitor.get();
+        const int layoutChannels = alien::channel_layout::channelCount(monitorLayout);
+        const bool layoutReady = alien::channel_layout::layoutOutputsActive(activeOutputs, monitorLayout)
+            && layoutChannels <= channels;
+        if (layoutReady && monitorLayout == alien::channel_layout::Id::mono) {
+            const int dest = alien::channel_layout::callbackChannel(activeOutputs, monitorLayout, 0);
+            if (dest >= 0 && dest < channels && outputs[dest]) {
+                const float sample = 0.5f * (left + right) + (cueOnMain ? clickSample : 0.0f);
+                outputs[dest][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
+            }
+        } else {
+            const int leftIndex = layoutReady
+                ? alien::channel_layout::callbackChannel(activeOutputs, monitorLayout, 0) : 0;
+            const int rightIndex = layoutReady
+                ? alien::channel_layout::callbackChannel(activeOutputs, monitorLayout, 1) : 1;
+            if (leftIndex >= 0 && leftIndex < channels && outputs[leftIndex]) {
+                const float sample = left + (cueOnMain ? clickSample : 0.0f);
+                outputs[leftIndex][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
+            }
+            if (rightIndex >= 0 && rightIndex < channels && outputs[rightIndex]) {
+                const float sample = right + (cueOnMain ? clickSample : 0.0f);
+                outputs[rightIndex][i + outputOffset] = std::isfinite(sample) ? alien::softLimit(sample) : 0.0f;
+            }
         }
         if (cueAvailable) {
             for (int c = 0; c < 2; ++c) {
@@ -948,7 +1015,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         }
     }
     if (bounceSink != nullptr && bounceStarted) {
-        const float* const mix[]{bounceBlock[0].data(), bounceBlock[1].data()};
+        const float* const mix[]{(*bounceBlock)[0].data(), (*bounceBlock)[1].data()};
         bounceSink->append(mix, 2, samples);
     }
     // Limit each direct output once, after all tracks and any shared Cue have been summed.
@@ -975,6 +1042,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     pianoRollPosition.store(static_cast<int>(rolls[0].positionStep() * 1000.0));
     for (std::size_t track = 0; track < blockTracks; ++track) {
         tracks[track].peak.store(peaks[track]);
+        if (track < lastTrackPeaks.size()) lastTrackPeaks[track] = peaks[track];
         sessionTrackPositions[track].store(static_cast<int>(rolls[track].positionStep() * 1000.0));
         const bool loopPlaying = recordedLoopScene[track] >= 0 && audioClipMode[track] && audioPlayers[track].isPlaying();
         if (recordedLoopScene[track] >= 0 && !loopPlaying) recordedLoopScene[track] = -1;
@@ -1293,6 +1361,7 @@ void ToneEngine::startTail(std::size_t track, const alien::timeline::Region& reg
     tail = {}; tail.active = true; tail.start = static_cast<double>(region.start);
     tail.end = static_cast<double>(region.start + region.crossfade); tail.gain = left->gain; tail.curve = region.crossfadeCurve;
     tail.audio = audio; tail.origin = left->start; tail.audioOffset = left->audioOffset;
+    tail.offset = left->offset; tail.volume.set(left->volumeEnvelope); tail.pan.set(left->panEnvelope);
     if (left->liveWarp()) {
         if (audio->streamed()) { tail = {}; return; }
         tailPlayers[track].stop();
@@ -1458,6 +1527,7 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
     auto& lane = trackLanes[track];
     lane.active = true; lane.source = region.source; lane.clip = region.clip; lane.start = region.start; lane.end = region.end();
     lane.offset = region.offset; lane.audioOffset = region.audioOffset; lane.gain = region.gain;
+    lane.volume.set(region.volumeEnvelope); lane.pan.set(region.panEnvelope);
     lane.fadeIn = region.fadeIn; lane.fadeOut = region.fadeOut; lane.loopSource = region.loopSource; lane.reversed = region.reversed; lane.audio = clip.audio;
     lane.fadeInCurve = region.fadeInCurve; lane.fadeOutCurve = region.fadeOutCurve; lane.crossfadeCurve = region.crossfadeCurve;
     lane.crossfade = clip.audio != nullptr ? region.crossfade : 0;
@@ -1566,6 +1636,7 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
         if (lane.liveWarp != nullptr) lane.liveWarp = region;
         lane.start = region->start; lane.end = region->end(); lane.offset = region->offset; lane.audioOffset = region->audioOffset;
         lane.gain = region->gain; lane.fadeIn = region->fadeIn; lane.fadeOut = region->fadeOut;
+        lane.volume.set(region->volumeEnvelope); lane.pan.set(region->panEnvelope);
         lane.fadeInCurve = region->fadeInCurve; lane.fadeOutCurve = region->fadeOutCurve; lane.crossfadeCurve = region->crossfadeCurve;
         if (tails[track].active) tails[track].curve = region->crossfadeCurve;
         lane.loopSource = effectiveLoopSource; lane.reversed = effectiveReversed;
@@ -1592,6 +1663,7 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
         tail.active = true; tail.start = static_cast<double>(region->start);
         tail.end = static_cast<double>(region->start + region->crossfade); tail.gain = lane.gain; tail.curve = region->crossfadeCurve;
         tail.audio = lane.audio; tail.origin = lane.start; tail.audioOffset = lane.audioOffset;
+        tail.offset = lane.offset; tail.volume = lane.volume; tail.pan = lane.pan;
     }
     if (lane.active || audioPlayers[track].isPlaying()) {
         // A new audio region replaces the old one at once; anything else lets it fade.
@@ -1684,7 +1756,8 @@ void ToneEngine::seekTimeline(double tick, bool hard) noexcept {
         for (auto& output : midiOutputs) output.reset();
     }
     setTimelineTick(std::max(0.0, tick));
-    loopArmed = timelineTick < static_cast<double>(song->timeline.loopEnd);
+    loopArmed = syncSource.load(std::memory_order_relaxed) != alien::SyncSource::mtc
+        && timelineTick < static_cast<double>(song->timeline.loopEnd);
     for (std::size_t t = 0; t < boundSlots; ++t) { clearTrack(t, hard); trackLanes[t].boundary = -1.0; }   // look again at the new place
     for (auto& lane : rackLaneState) lane = {};
     rackLaneReset.fill(true);
@@ -1692,7 +1765,8 @@ void ToneEngine::seekTimeline(double tick, bool hard) noexcept {
 }
 
 void ToneEngine::resyncTimeline() noexcept {
-    loopArmed = timelineTick < static_cast<double>(song->timeline.loopEnd);
+    loopArmed = syncSource.load(std::memory_order_relaxed) != alien::SyncSource::mtc
+        && timelineTick < static_cast<double>(song->timeline.loopEnd);
     for (auto& lane : trackLanes) lane.boundary = -1.0;
     for (auto& lane : rackLaneState) lane.boundary = -1.0;
 }
@@ -1881,14 +1955,46 @@ void ToneEngine::beginRecording() noexcept {
     }
 }
 
-void ToneEngine::consumeExternalSync() noexcept {
+void ToneEngine::consumeExternalSync(double nowMs) noexcept {
     alien::SyncCommand command{};
     for (std::size_t i = 0; i < 256 && externalSync.consume(command); ++i) {
+        if (command.source == alien::SyncSource::mtc) {
+            if (syncSource.load(std::memory_order_relaxed) != alien::SyncSource::mtc
+                || patternMode.load(std::memory_order_relaxed) != 2) continue;
+            loopArmed = false;
+            if (command.action == alien::SyncAction::stop) {
+                if (playing.load(std::memory_order_relaxed)) {
+                    const auto tick = static_cast<std::int64_t>(std::llround(timelineTick));
+                    timelineSeek.store(tick, std::memory_order_relaxed);
+                    timecodePosition.store(tick, std::memory_order_relaxed);
+                }
+                playing.store(false, std::memory_order_relaxed);
+                continue;
+            }
+            if (command.action != alien::SyncAction::setTimecode) continue;
+            const bool rolling = (command.flags & alien::timecodeRolling) != 0;
+            const double ageMs = std::max(0.0, nowMs - command.timestamp);
+            if (rolling && (ageMs >= alien::MtcSync::timeoutMs || arrangementPreparing.load(std::memory_order_relaxed))) continue;
+            const double seconds = command.position + (rolling ? ageMs / 1000.0 : 0.0);
+            const auto tempo = songTempo();
+            const double length = static_cast<double>(song->timeline.length());
+            const double target = std::clamp(tempo.tickAfter(0.0, seconds), 0.0, length);
+            const auto tick = static_cast<std::int64_t>(std::llround(target));
+            const bool run = rolling && target < length;
+            // Hard seeks release notes. Let the Song clock run between timecode packets and correct only real drift.
+            if (!run || !playing.load(std::memory_order_relaxed)
+                || std::abs(tempo.secondsBetween(timelineTick, target)) > 0.075)
+                timelineSeek.store(tick, std::memory_order_relaxed);
+            timecodePosition.store(tick, std::memory_order_relaxed);
+            playing.store(run, std::memory_order_relaxed);
+            continue;
+        }
         switch (command.action) {
         case alien::SyncAction::start: midiClockContinuePending = false; playing.store(true, std::memory_order_relaxed); break;
         case alien::SyncAction::stop: playing.store(false, std::memory_order_relaxed); break;
         case alien::SyncAction::continuePlayback: midiClockContinuePending = true; playing.store(true, std::memory_order_relaxed); break;
         case alien::SyncAction::setTempo: bpm.store(std::clamp(command.tempo, 30.0, 300.0), std::memory_order_relaxed); break;
+        case alien::SyncAction::setTimecode: break;
         case alien::SyncAction::setPosition:
         case alien::SyncAction::setBeatPhase:
             if (patternMode.load(std::memory_order_relaxed) == 2) timelineSeek.store(static_cast<std::int64_t>(std::llround(command.position * alien::timeline::ticksPerBeat)), std::memory_order_relaxed);
