@@ -609,7 +609,7 @@ public:
     bool applyTempoCommand(const tempo_edit::Edit& e);
     // While the tempo control is dragged the engine follows it and the project does not change.
     // The drag ends in SetTempo, so frozen tracks are unfrozen and the Undo step made only then.
-    void auditionTempo(int bpm);
+    void auditionTempo(double bpm);
     // Back to the project's tempo, and transport released if a drag returned to its start.
     void endTempoAudition();
     // The song's tempo map: its tempo changes after the project tempo.
@@ -682,7 +682,7 @@ public:
     // reused by a different clip while it is being compared.
     struct PublishedSong {
         bool known{};
-        int bpm{};
+        double bpm{};
         alien::timeline::Timeline timeline;
         int tracks{}, scenes{};
         std::vector<std::shared_ptr<const PianoRollPattern>> patterns;
@@ -1017,7 +1017,7 @@ private:
         recorded_take::Target target;
         std::vector<std::pair<int, std::shared_ptr<DiskRecording>>> recordings; // track, its take
         double sampleRate{44100.0};
-        int bpm{120}, offsetMs{};
+        double bpm{120.0}; int offsetMs{};
         std::array<double, maxSessionTracks> internalLatency = [] { std::array<double, maxSessionTracks> a{}; a.fill(-1.0); return a; }();   // samples an internal source is late by; -1: a hardware input
         std::vector<timeline::TempoChange> tempoChanges;   // the song's tempo map when the take began
         bool punch{};

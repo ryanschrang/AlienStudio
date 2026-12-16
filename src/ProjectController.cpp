@@ -1443,7 +1443,7 @@ ProjectController::RecordStart ProjectController::startAudioLoop(int track, int 
     if (!inputUsable(settings.input, settings.stereoInput, deviceInputs))
         return {false, "This track's audio input is not enabled. Turn it on in Audio settings, or choose another input for the track."};
     if (!folder.createDirectory().wasOk()) return {false, "Cannot create the folder for recordings: " + folder.getFullPathName()};
-    const double seconds = bars * 4.0 * 60.0 / std::max(1, doc.bpm);
+    const double seconds = bars * 4.0 * 60.0 / std::max(1.0, doc.bpm);
     const auto frames = static_cast<std::size_t>(std::llround(seconds * sampleRate));
     auto capture = std::make_unique<SessionLoopCapture>();
     auto clip = std::make_shared<SessionAudioClip>();
@@ -1899,9 +1899,9 @@ bool ProjectController::applyTempoCommand(const tempo_edit::Edit& e) {
     return true;
 }
 
-void ProjectController::auditionTempo(int bpm) {
+void ProjectController::auditionTempo(double bpm) {
     if(busy || tempoLocked())return;
-    const int value=juce::jlimit(tempo_edit::minProjectBpm,tempo_edit::maxProjectBpm,bpm);
+    const double value=tempo_edit::rounded(juce::jlimit<double>(tempo_edit::minProjectBpm,tempo_edit::maxProjectBpm,bpm));
     if(value!=doc.bpm && hasCachedWarpAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
     engine.bpm.store(value);
 }

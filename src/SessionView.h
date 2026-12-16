@@ -1303,7 +1303,8 @@ private:
             const auto& trigger = d.scenes[static_cast<std::size_t>(scene)].trigger;
             juce::PopupMenu tempos, meters;
             tempos.addItem(sceneTempoBase, "Keep the current tempo", true, !trigger.hasTempo());
-            if (d.bpm != trigger.tempo) tempos.addItem(sceneTempoBase + d.bpm, "Project tempo (" + juce::String(d.bpm) + " BPM)", true, false);
+            // A scene's own tempo is a whole number, so a fractional project tempo is offered rounded.
+            if (const int current = juce::roundToInt(d.bpm); current != trigger.tempo) tempos.addItem(sceneTempoBase + current, "Project tempo (" + juce::String(current) + " BPM)", true, false);
             for (int bpm = 60; bpm <= 200; bpm += 10) tempos.addItem(sceneTempoBase + bpm, juce::String(bpm) + " BPM", true, trigger.tempo == bpm);
             if (trigger.hasTempo() && (trigger.tempo < 60 || trigger.tempo > 200 || trigger.tempo % 10 != 0))
                 tempos.addItem(sceneTempoBase + trigger.tempo, juce::String(trigger.tempo) + " BPM", true, true);

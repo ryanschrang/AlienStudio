@@ -549,7 +549,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
     rootObject->setProperty("legacyRackSceneLaunch", project.legacyRackSceneLaunch);
     rootObject->setProperty("selectedTrack", project.selectedTrack);
     rootObject->setProperty("selectedScene", project.selectedScene);
-    rootObject->setProperty("bpm", project.bpm);
+    // A whole tempo stays a whole number in the file, as before format 109.
+    rootObject->setProperty("bpm", project.bpm == std::floor(project.bpm) ? juce::var(static_cast<int>(project.bpm)) : juce::var(project.bpm));
     auto* musicalScale = new juce::DynamicObject();
     musicalScale->setProperty("defined", project.musicalScale.defined);
     musicalScale->setProperty("root", project.musicalScale.rootPitchClass);
@@ -1495,7 +1496,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
     const auto stepsValue = rootObject->getProperty("stepPattern");
     const auto* steps = stepsValue.getArray();
     if (!quantization.isInt() || !selectedTrack.isInt() || !selectedScene.isInt()
-        || !bpm.isInt() || !synthPreset.isInt() || steps == nullptr || steps->size() != 16) {
+        || !(bpm.isInt() || (formatVersion >= 109 && bpm.isDouble())) || !synthPreset.isInt() || steps == nullptr || steps->size() != 16) {
         error = "Project launch settings are missing or invalid."; return false;
     }
     parsed.launchQuantizationSteps = static_cast<int>(quantization);
@@ -1504,7 +1505,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
     parsed.legacyRackSceneLaunch = formatVersion < 28 || (!legacyRackScene.isVoid() && static_cast<bool>(legacyRackScene));
     parsed.selectedTrack = static_cast<int>(selectedTrack);
     parsed.selectedScene = static_cast<int>(selectedScene);
-    parsed.bpm = static_cast<int>(bpm);
+    parsed.bpm = static_cast<double>(bpm);
     if (static_cast<int>(version) >= 34) {
         const auto value = rootObject->getProperty("musicalScale");
         const auto* scale = value.getDynamicObject();
