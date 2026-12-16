@@ -444,6 +444,7 @@ public:
         keyboardState.removeListener(this);
         if (audioWorkCancellation) audioWorkCancellation->store(true);
         if (exportCancellation) exportCancellation->store(true);
+        engine.bounce.store(nullptr);
         if (scanCancel) scanCancel->store(true);
         scanPool.removeAllJobs(true, 20000);
         audioWorkPool.removeAllJobs(true, -1);
@@ -1026,6 +1027,7 @@ private:
 
     void togglePlay() {
         if (engine.arrangementPreparing.load()) return;
+        if (realtimeExport) { timelineView.setStatus("A real-time export is playing the Song. Click Cancel export to stop it."); return; }
         // During a count-in the transport has not started, so Play/Stop cancels the take instead.
         if (engine.recording.phase.load() == alien::RecordControls::countIn) { controller.stopRecording(); return; }
         if (engine.syncSource.load() == alien::SyncSource::mtc) {
@@ -1905,6 +1907,7 @@ private:
     }
 
     void updateEngineStatus() {
+        if (auto* current = audio.getCurrentAudioDevice()) deviceDropouts.store(std::max(0, current->getXRunCount()));
         const auto dot = juce::String(juce::CharPointer_UTF8("  \xc2\xb7  "));
         juce::String text = "No audio device";
         if (auto* device = audio.getCurrentAudioDevice()) {
@@ -2744,6 +2747,11 @@ private:
         window->addComboBox("dither", {"Dither", "No dither"}, "Dither");
         window->addComboBox("rate", rates, "Sample rate");
         window->addComboBox("normalize", {"No normalizing", "Normalize to -1 dBTP"}, "Normalize");
+        // Hardware (External Instrument, External Audio Effect) only runs on the audio device, so a project that uses any
+        // is exported in real time: the Song plays once through the device while the mix is recorded.
+        const auto hardware = alien::externalDeviceBlockingRender(alien::toProjectData(controller.document()), -1);
+        window->addComboBox("mode", {"Offline (faster than real time)", "Real time (plays through the audio device)"}, "Render");
+        window->getComboBoxComponent("mode")->setSelectedItemIndex(hardware.isNotEmpty() ? 1 : 0, juce::dontSendNotification);
         // P0-04 part 3: the range, in bars, starting from what was chosen (the whole song, the loop or a section).
         const auto offeredBars = alien::export_range::barsOf(controller.timeline(), from, to);
         window->addTextEditor("fromBar", juce::String(offeredBars.from), "From bar");
@@ -2787,6 +2795,18 @@ private:
             settings.sampleRate = rateChoices[static_cast<std::size_t>(std::clamp(window->getComboBoxComponent("rate")->getSelectedItemIndex(), 0,
                                                                                    static_cast<int>(rateChoices.size()) - 1))];
             if (!settings.valid()) { safe->timelineView.setStatus("32-bit float is only available as WAV. Choose WAV, or 16 or 24 bits."); return; }
+            const bool realtime = window->getComboBoxComponent("mode")->getSelectedItemIndex() == 1;
+            if (realtime) {
+                // The file is written at the device's own rate: the engine, its plugins and the hardware all run at it.
+                const int deviceRate = static_cast<int>(std::lround(safe->engine.deviceRate()));
+                const auto& rates = alien::ExportFileSettings::sampleRates;
+                if (std::find(rates.begin(), rates.end(), deviceRate) == rates.end()) {
+                    safe->timelineView.setStatus("A real-time export is written at the audio device's rate, " + juce::String(deviceRate)
+                        + " Hz, which the export formats do not offer. Change the device's rate in Audio settings, or export offline.");
+                    return;
+                }
+                settings.sampleRate = deviceRate;
+            }
             alien::SongExportDelivery delivery;
             const int copies = std::max(0, window->getComboBoxComponent("copies")->getSelectedItemIndex());
             delivery.oggCopy = (copies & 1) != 0;
@@ -2801,11 +2821,11 @@ private:
             }
             if (!(settings == safe->controller.document().exportSettings))
                 alien::command::CommandEngine(safe->controller).execute(alien::command::SetExportSettings{settings});
-            safe->chooseExportFile(settings, start, end, delivery);
+            safe->chooseExportFile(settings, start, end, delivery, realtime);
         }), true);
     }
     void chooseExportFile(alien::ExportFileSettings settings, std::int64_t from, std::int64_t to,
-                          alien::SongExportDelivery delivery) {
+                          alien::SongExportDelivery delivery, bool realtime = false) {
         if (exportCancellation || projectBusy || controller.isBusy()) return;
         juce::Component::SafePointer<MainComponent> safe(this);
         if (delivery.usesExternalEncoder()) {
@@ -2814,13 +2834,13 @@ private:
                 timelineView.setStatus("MP3 and M4A need FFmpeg. Choose the executable from an installed FFmpeg build.");
                 exportFileChooser = std::make_unique<juce::FileChooser>("Choose the FFmpeg executable", juce::File{}, "ffmpeg*");
                 exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                    [safe, from, to, settings, delivery](const juce::FileChooser& chooser) {
+                    [safe, from, to, settings, delivery, realtime](const juce::FileChooser& chooser) {
                         const auto chosen = chooser.getResult();
                         if (!safe || !chosen.existsAsFile()) return;
                         safe->externalExportEncoder = chosen;
                         // Finish this chooser's callback before replacing the chooser with the destination picker.
-                        juce::MessageManager::callAsync([safe, from, to, settings, delivery] {
-                            if (safe) safe->chooseExportFile(settings, from, to, delivery);
+                        juce::MessageManager::callAsync([safe, from, to, settings, delivery, realtime] {
+                            if (safe) safe->chooseExportFile(settings, from, to, delivery, realtime);
                         });
                     });
                 return;
@@ -2830,19 +2850,19 @@ private:
             const auto name = juce::File::createLegalFileName(projectName()).substring(0, 64).trim() + " export";
             exportFileChooser = std::make_unique<juce::FileChooser>("Choose a parent folder for the audio files");
             exportFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-                [safe, from, to, settings, delivery, name](const juce::FileChooser& chooser) {
+                [safe, from, to, settings, delivery, name, realtime](const juce::FileChooser& chooser) {
                     if (safe && chooser.getResult().isDirectory())
                         safe->exportWav(chooser.getResult().getNonexistentChildFile(name, {}, false),
-                                        from, to, false, false, settings, {}, delivery);
+                                        from, to, false, false, settings, {}, delivery, realtime);
                 });
             return;
         }
         const juce::String extension = settings.extension();
         exportFileChooser = std::make_unique<juce::FileChooser>("Export song as " + settings.describe(), juce::File{}, "*" + extension);
         exportFileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-            [safe, from, to, settings, delivery, extension](const juce::FileChooser& chooser) {
+            [safe, from, to, settings, delivery, extension, realtime](const juce::FileChooser& chooser) {
                 if (safe && chooser.getResult() != juce::File{})
-                    safe->exportWav(chooser.getResult().withFileExtension(extension), from, to, false, false, settings, {}, delivery);
+                    safe->exportWav(chooser.getResult().withFileExtension(extension), from, to, false, false, settings, {}, delivery, realtime);
             });
     }
     void chooseMidiSongExport(std::int64_t from = 0, std::int64_t to = -1) {
@@ -3053,8 +3073,9 @@ private:
     // temporary file, and what it measures sets a mastering chain on Master FX instead of being reported.
     void exportWav(juce::File file, std::int64_t from = 0, std::int64_t to = -1, bool stems = false, bool analyse = false,
                    alien::ExportFileSettings fileSettings = {}, std::optional<alien::timeline::Ids> consolidate = {},
-                   const alien::SongExportDelivery& delivery = {}) {
+                   const alien::SongExportDelivery& delivery = {}, bool realtime = false) {
         if (projectBusy || controller.isBusy()) return;
+        if (realtime) { exportWavRealtime(std::move(file), from, to, fileSettings, delivery); return; }
         snapshotPlugins();
         auto song = controller.captureArrangement();
         const auto scope = controller.document().identityScope;
@@ -3140,20 +3161,7 @@ private:
                 if (!safe) return;
                 safe->exportCancellation.reset(); safe->setProjectBusy(false); safe->timelineView.setExporting(false);
                 if (analyse) { safe->finishMasteringAnalysis(ok, error, levels, pluginFailures); return; }
-                juce::String summary = options.delivery.hasCopies()
-                    ? "Exported " + options.delivery.formats(options.file) + " to " + file.getFullPathName()
-                    : "Exported " + file.getFullPathName();
-                if (levels) {
-                    const auto dbfs = [](double amplitude) {
-                        return amplitude > 0 ? juce::String(20 * std::log10(amplitude), 1) : juce::String("-inf");
-                    };
-                    const auto loudness = levels->integratedLufs
-                        ? juce::String(*levels->integratedLufs, 1) + " LUFS" : juce::String("unavailable");
-                    summary = "Integrated " + loudness + "  |  True peak " + dbfs(levels->truePeak)
-                        + " dBTP  |  Sample peak " + dbfs(levels->peak)
-                        + " dBFS  |  RMS " + dbfs(levels->rms)
-                        + " dBFS  |  " + summary;
-                }
+                juce::String summary = exportSummary(levels ? &*levels : nullptr, options, file);
                 // Channel Rack hits and track MIDI the render had no room for (T1-04 D10, D11): the file is missing them.
                 if (const auto dropped = alien::droppedNotesText(engine->droppedRackHits(), engine->droppedTrackMidi()); ok && dropped.isNotEmpty())
                     summary += "  |  WARNING: " + dropped + "; the file is missing them";
@@ -3168,6 +3176,125 @@ private:
         };
         audioWorkPool.addJob(std::move(job));
     }
+
+    // The status line a finished Song export shows: where it went, with the mix's levels when they were measured.
+    static juce::String exportSummary(const alien::MasterExportLevels* levels, const alien::WavExportOptions& options, const juce::File& file) {
+        juce::String summary = options.delivery.hasCopies()
+            ? "Exported " + options.delivery.formats(options.file) + " to " + file.getFullPathName()
+            : "Exported " + file.getFullPathName();
+        if (levels) {
+            const auto dbfs = [](double amplitude) {
+                return amplitude > 0 ? juce::String(20 * std::log10(amplitude), 1) : juce::String("-inf");
+            };
+            const auto loudness = levels->integratedLufs
+                ? juce::String(*levels->integratedLufs, 1) + " LUFS" : juce::String("unavailable");
+            summary = "Integrated " + loudness + "  |  True peak " + dbfs(levels->truePeak)
+                + " dBTP  |  Sample peak " + dbfs(levels->peak)
+                + " dBFS  |  RMS " + dbfs(levels->rms)
+                + " dBFS  |  " + summary;
+        }
+        return summary;
+    }
+
+    // Real-time export (hardware bounce): the Song plays once through the open audio device, from the range's start, and the
+    // mix the engine makes is recorded. Hardware devices (External Instrument, External Audio Effect) only run here. The
+    // worker takes the recorded blocks and finishes the file the way an offline export does. Editing and the transport are
+    // not the user's until it ends; Cancel export, a device change, or lost audio ends it and leaves any existing file alone.
+    void exportWavRealtime(juce::File file, std::int64_t from, std::int64_t to, alien::ExportFileSettings fileSettings,
+                           const alien::SongExportDelivery& delivery) {
+        auto* device = audio.getCurrentAudioDevice();
+        if (device == nullptr) { timelineView.setStatus("A real-time export needs an open audio device. Choose one in Audio settings."); return; }
+        if (engine.playing.load() || controller.isRecording() || engine.recording.phase.load() != alien::RecordControls::idle) {
+            timelineView.setStatus("Stop playback and recording before a real-time export.");
+            return;
+        }
+        if (engine.arrangementPreparing.load()) { timelineView.setStatus("The Song is still being prepared. Try again in a moment."); return; }
+        const double rate = device->getCurrentSampleRate();
+        if (std::abs(rate - engine.deviceRate()) > 0.5 || std::abs(rate - static_cast<double>(fileSettings.sampleRate)) > 0.5) {
+            timelineView.setStatus("A real-time export is written at the audio device's rate, " + juce::String(rate, 0) + " Hz.");
+            return;
+        }
+        snapshotPlugins();
+        const auto original = controller.captureArrangement();
+        auto song = std::make_shared<alien::ArrangementPlayback>(*original);
+        song->timeline.loopEnabled = false;   // the export plays the Song through once
+        const auto songEnd = song->timeline.length();
+        const auto start = std::clamp<std::int64_t>(from, 0, songEnd);
+        const auto end = to < 0 ? songEnd : std::clamp<std::int64_t>(to, 0, songEnd);
+        if (!song->timeline.hasRegions()) { timelineView.setStatus("Add at least one clip or pattern to the Arrangement before exporting."); return; }
+        if (end <= start) { timelineView.setStatus("Nothing to export in that range."); return; }
+        auto project = std::make_shared<alien::SessionProjectData>(alien::toProjectData(controller.document()));
+        alien::WavExportOptions options;
+        options.fromTick = start; options.toTick = to; options.file = fileSettings; options.delivery = delivery;
+        auto keepAlive = std::make_shared<std::vector<std::shared_ptr<const alien::SessionAudioClip>>>();
+        options.rackClips = controller.rackClipsForExport(*keepAlive);
+        auto assets = controller.document();
+        alien::DrumSamplePointers drums{};
+        for (int t = 0; t < assets.trackCount(); ++t) for (int p = 0; p < alien::drumPadCount; ++p) drums[t][p] = assets.tracks[t].drumAssets[p].get();
+        realtimeBounce = std::make_shared<alien::RealtimeBounce>(rate);
+        auto bounce = realtimeBounce;
+        deviceDropouts.store(std::max(0, device->getXRunCount()));   // kept current by updateEngineStatus, which reads the device on this thread
+        bounce->dropouts = [this] { return deviceDropouts.load(); };
+        options.realtime = bounce.get();
+        exportCancellation = std::make_shared<std::atomic<bool>>(false); auto cancel = exportCancellation;
+        setProjectBusy(true); timelineView.setExporting(true);
+        realtimeExport = true;
+        // Set the engine to play the range and hear it. The song is the Arrangement's, with its loop off; it is put back after.
+        releaseNotes();
+        const auto previousMode = engine.patternMode.load();
+        const auto previousCursor = timelineView.timelineCanvas().cursorTick();
+        if (!engine.arrangementMailbox.publish(std::shared_ptr<const alien::ArrangementPlayback>(song))) {
+            realtimeExport = false; exportCancellation.reset(); setProjectBusy(false); timelineView.setExporting(false);
+            timelineView.setStatus("Invalid song data."); return;
+        }
+        engine.patternMode.store(alien::songMode);
+        engine.timelineSeek.store(start);
+        engine.timelineEnd.store(end < songEnd ? end : -1);
+        engine.bounce.store(&bounce->queue);
+        engine.playing.store(true);
+        timelineView.setStatus("Exporting " + (delivery.hasCopies() ? delivery.formats(fileSettings) : fileSettings.describe())
+            + (delivery.mono ? " mono" : "") + " in real time: the Song is playing through the audio device. Click Cancel export to stop.");
+        juce::Component::SafePointer<MainComponent> safe(this);
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, live = &engine, file, song, project, assets, drums, cancel, options, keepAlive, bounce]() mutable {
+            juce::String error;
+            std::optional<alien::MasterExportLevels> levels;
+            bool ok = false;
+            try {   // the engine is this window's own; closing the window waits for this job first
+                ok = alien::exportArrangementWav(file, *project, *song, drums, *cancel, error, live, options, &levels);
+            } catch (const std::exception& e) {
+                ok = false;
+                error = "Could not finish recording the Song. " + juce::String(e.what());
+            }
+            juce::MessageManager::callAsync([safe, file, ok, error, levels, options] {
+                if (safe) safe->finishRealtimeExport(file, ok, error, levels, options);
+            });
+            return juce::ThreadPoolJob::jobHasFinished;
+        };
+        realtimeRestore = {original, previousMode, previousCursor};
+        audioWorkPool.addJob(std::move(job));
+    }
+
+    // Back on the message thread: stop the transport and the recording, hand the Arrangement back, and say what happened.
+    void finishRealtimeExport(const juce::File& file, bool ok, const juce::String& error,
+                              const std::optional<alien::MasterExportLevels>& levels, const alien::WavExportOptions& options) {
+        engine.playing.store(false);
+        engine.bounce.store(nullptr);
+        engine.timelineEnd.store(-1);
+        if (realtimeRestore.song) engine.arrangementMailbox.publish(realtimeRestore.song);
+        engine.patternMode.store(realtimeRestore.mode);
+        engine.timelineSeek.store(realtimeRestore.cursor);
+        releaseNotes();
+        realtimeRestore = {};
+        realtimeExport = false;
+        exportCancellation.reset(); setProjectBusy(false); timelineView.setExporting(false);
+        pluginHost.poll();
+        timelineView.setStatus(ok ? exportSummary(levels ? &*levels : nullptr, options, file) : error);
+    }
+    struct RealtimeRestore {
+        std::shared_ptr<const alien::ArrangementPlayback> song;
+        int mode{};
+        std::int64_t cursor{};
+    } realtimeRestore;
 
     void finishConsolidation(const juce::File& file, const alien::WavExportOptions& options, decltype(alien::ProjectDocument::identityScope) scope,
                              bool cancelled, const alien::AudioClipImportResult& bounced, juce::String error,
@@ -4482,6 +4609,9 @@ private:
     alien::prefs::Appearance appearance;
     alien::keys::Keymap keymap = alien::keys::Keymap::stock();
     std::shared_ptr<std::atomic<bool>> audioWorkCancellation, exportCancellation;
+    std::shared_ptr<alien::RealtimeBounce> realtimeBounce;   // what the last real-time export listened to (kept: the audio thread may still hold it)
+    std::atomic<std::int64_t> deviceDropouts{0};   // the device's dropout count, for the export's worker to read
+    bool realtimeExport{};   // the Song is playing for a real-time export: the transport is not the user's
     juce::ThreadPool audioWorkPool{1};
     juce::ThreadPool scanPool{1};   // plugin scans can take minutes; they must not queue behind audio-tool jobs
     bool dockingAll{};

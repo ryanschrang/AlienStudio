@@ -420,6 +420,12 @@ public:
     void prepare(double rate);
     void audioDeviceStopped() override;
     std::atomic<alien::AudioCaptureSink*> capture{};
+    // Real-time export (hardware bounce): while a sink is here, every block's stereo mix is copied to it as the finished
+    // file would hold it (after Master FX, master gain and the output limiter; no click, preview or reference listening),
+    // and tracks routed to direct hardware outputs join that mix as they do in an offline render. The exporter sets and
+    // clears it; the device stopping seals it.
+    std::atomic<alien::AudioCaptureSink*> bounce{};
+    double deviceRate() const noexcept { return sampleRate; }   // the rate the engine was prepared at
     std::unique_ptr<alien::PluginRuntime> plugins = std::make_unique<alien::PluginRuntime>();
 
     void audioDeviceIOCallbackWithContext(const float* const* inputs, int inputChannels,
@@ -427,6 +433,9 @@ public:
         const juce::AudioIODeviceCallbackContext&) override;
 private:
     void renderBlock(float* const* outputs, int channels, int samples, int outputOffset);
+    std::unique_ptr<std::array<std::array<float, alien::PluginRuntime::blockSize>, 2>> bounceBlock =
+        std::make_unique<std::array<std::array<float, alien::PluginRuntime::blockSize>, 2>>();
+    bool bounceStarted{};   // audio thread: playback has begun since the sink was set, so every block from here on is the file's   // audio thread: this block's mix for the bounce
 private:
     // The group buses: their FX and alignment (PluginRuntime::processBus), then each bus's strip,
     // into the master or the bus it goes to. A bus that does not exist has no input and stays silent.

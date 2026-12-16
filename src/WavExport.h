@@ -7,6 +7,7 @@
 #include "IntegratedLoudness48k.h"
 #include "ExportSettings.h"
 #include "ExternalExportCodec.h"
+#include "RealtimeBounce.h"
 #include "StockEffects.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cmath>
@@ -77,6 +78,9 @@ struct WavExportOptions {
     ExportFileSettings file{};  // P0-04: the format of a Song export's one file (stems and freezes keep their own)
     int blockFrames{512};       // frames per render call (1..512); the result is the same for any size
     bool consolidate{false};   // exact range, with preroll and the mix before master processing
+    // Real-time export: the prepared engine is the live one, already playing the range from its start (the caller set that up
+    // on the message thread), and the mix is taken from here instead of being rendered. It runs at the device's rate.
+    RealtimeBounce* realtime{nullptr};
     SongExportDelivery delivery;
 };
 
@@ -255,8 +259,17 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         || !livesong.timeline.hasRegions()) {
         error="Add at least one clip or pattern to the Arrangement before exporting."; return false;
     }
-    if (const auto blocked = externalDeviceBlockingRender(project, options.freezeTrack, options.stems || !options.masterEffects); blocked.isNotEmpty()) {
+    const bool live = options.realtime != nullptr;
+    if (live && (!preparedEngine || capture || options.consolidate)) {
+        error = "A real-time export records the Song through the audio device; stems, freezes and consolidation render offline."; return false;
+    }
+    // A real-time export runs on the audio device, which is where the hardware is, so it is the way to export with it.
+    if (!live) if (const auto blocked = externalDeviceBlockingRender(project, options.freezeTrack, options.stems || !options.masterEffects); blocked.isNotEmpty()) {
         error = blocked; return false;
+    }
+    if (live && std::abs(preparedEngine->deviceRate() - static_cast<double>(options.file.sampleRate)) > 0.5) {
+        error = "A real-time export is written at the audio device's rate, " + juce::String(preparedEngine->deviceRate(), 0) + " Hz.";
+        return false;
     }
     // The export plays the song through once from the requested start, never looping.
     // (A snapshot is megabytes: it lives on the heap, never on this thread's stack.)
@@ -269,7 +282,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const std::int64_t to = options.toTick < 0 ? songEnd : std::clamp<std::int64_t>(options.toTick, 0, songEnd);
     if (to <= from) { error="Nothing to export in that range."; return false; }
     const auto renderFrom = options.consolidate ? std::int64_t{0} : from;
-    if (!prepareArrangementWarps(*song, cancelled, error, renderFrom, to)) return false;
+    if (!live && !prepareArrangementWarps(*song, cancelled, error, renderFrom, to)) return false;   // the live engine has its own
 
     // Open every streamed source this render will play before touching the destination, so a missing
     // file is reported up front. Each voice later opens its own reader, so a clip placed twice is read
@@ -311,7 +324,12 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
             for(std::size_t r=0;r<frozen.size();++r){frozen[r]=runtime.racks[r].frozen;for(std::size_t i=0;i<bypass[r].size();++i)bypass[r][i]=runtime.racks[r].effects[i].bypass;}
         }
         ~RestoreOfflineFlags(){for(std::size_t r=0;r<frozen.size();++r){runtime.racks[r].frozen=frozen[r];for(std::size_t i=0;i<bypass[r].size();++i)runtime.racks[r].effects[i].bypass=bypass[r][i];}}
-    } restoreFlags(*engine->plugins);
+    };
+    std::optional<RestoreOfflineFlags> restoreFlags;
+    if (!live) restoreFlags.emplace(*engine->plugins);   // the live engine's flags are the user's
+    const auto faultsBefore = engine->plugins->faultCount.load();
+    const auto shortfallsBefore = engine->plugins->alignmentShortfalls();
+    if (!live) {
     if (capture) {
         engine->stemCapture = std::make_unique<StemCapture>();engine->stemCapture->freezeTrack=options.freezeTrack;
         if(freezing) {
@@ -322,8 +340,6 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         }
         for (auto& slot : engine->plugins->racks[PluginRuntime::masterIndex].effects) slot.bypass = true;
     } else engine->stemCapture.reset();
-    const auto faultsBefore = engine->plugins->faultCount.load();
-    const auto shortfallsBefore = engine->plugins->alignmentShortfalls();
     engine->renderStreamsDeterministically();   // streamed clips are read here, on this thread, in order
     engine->masterControls.gain.store(project.masterGain);
     engine->tuning.set(project.tuning);   // MIDI-09: exports and freezes play the project tuning
@@ -380,6 +396,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         for (std::size_t p=0;p<drumPadCount;++p)
             { engine->drumKits[t].samples[p].store(drums[t][p]); engine->drumKits[t].pads[p].store(project.drumPads[t][p]); }
     }
+    }   // !live
     double tailSeconds = options.consolidate ? 0.0 : engine->plugins->tailSeconds();
     // How long past the end an outside plugin's undeclared tail may ring before the render stops (T1-09), or 0 for none.
     double measuredTailSeconds = !options.consolidate && engine->plugins->hasOutsidePlugins() ? 30.0 : 0.0;
@@ -402,6 +419,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         if(end>timeline::maxLength){error="Frozen tail exceeds the supported song length.";return false;}
         song->timeline.lengthBars=std::max(song->timeline.lengthBars,static_cast<int>(song->timeline.meterMap().barsCovering(end)));
     }
+    if (!live) {
     for (const auto& w : song->warped) engine->retainDiskAudioSource(w.owner->streamSource);
     if(!engine->arrangementMailbox.publish(std::shared_ptr<const ArrangementPlayback>(song))) { error="Invalid song data.";return false; }
     for (std::size_t c = 0; c < options.rackClips.size(); ++c) engine->rackSamples[c].store(options.rackClips[c]);
@@ -409,6 +427,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     engine->timelineSeek.store(renderFrom);
     engine->timelineEnd.store(!freezing && to < songEnd ? to : -1);
     engine->playing.store(true);
+    }   // !live
 
     // Declare the folder before its writers so failure closes handles before cleanup.
     std::unique_ptr<AudioExportFolder> folder;
@@ -520,6 +539,15 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     std::int64_t quietFor = 0, rendered = 0, written = 0;
     const bool measureMaster = (masterLevels && !capture) || stageMix;
     bool finiteMaster = true;
+    // A live engine has played before: only streams that fail from here on are this export's.
+    std::array<std::uint64_t, maxSessionTracks> underrunsBefore{};
+    std::array<bool, maxSessionTracks> failedBefore{};
+    if (live) {
+        for (std::size_t t = 0; t < static_cast<std::size_t>(project.trackCount()); ++t) {
+            underrunsBefore[t] = engine->sessionStreamUnderruns(t); failedBefore[t] = engine->sessionStreamFailed(t);
+        }
+        options.realtime->begin();
+    }
     double peak = 0, squares = 0;
     std::array<TruePeak48k, 2> truePeak;   // four-times oversampling at any rate
     IntegratedLoudness48k loudness(exportRate);
@@ -531,7 +559,9 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         const auto count=static_cast<int>(std::min<std::int64_t>(block,(offset<total?total:tailLimit)-offset));
         buffer.clear();
         float* outputs[]{buffer.getWritePointer(0),buffer.getWritePointer(1)};
-        engine->audioDeviceIOCallbackWithContext(nullptr,0,outputs,2,count,{});
+        if (live) {   // the device's callback renders; its mix arrives through the queue
+            if (!options.realtime->pull(outputs, count, cancelled, cancelMessage, error)) return false;
+        } else engine->audioDeviceIOCallbackWithContext(nullptr,0,outputs,2,count,{});
         if(freezing)for(int c=0;c<2;++c)buffer.copyFrom(c,0,engine->stemCapture->buses[static_cast<std::size_t>(options.freezeTrack)],c,0,count);
         // The prepared engine has no Master FX. Take its aligned mix before master gain and the output limiter.
         if (options.consolidate)
@@ -539,15 +569,16 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         if (cancelled.load()) {
             error = cancelMessage;return false;
         }
-        // Rendering offline never waits for a stream, so a stream that cannot supply a frame has failed.
+        // Rendering offline never waits for a stream, so a stream that cannot supply a frame has failed. Live, a late one
+        // left a gap in what was heard.
         for (std::size_t t = 0; t < static_cast<std::size_t>(project.trackCount()); ++t)
-            if (engine->sessionStreamFailed(t) || engine->sessionStreamUnderruns(t) != 0) {
+            if ((engine->sessionStreamFailed(t) && !failedBefore[t]) || engine->sessionStreamUnderruns(t) != underrunsBefore[t]) {
                 error="Reading streamed source failed for track " + juce::String(static_cast<int>(t) + 1) + ".";
                 return false;
             }
         const int start=static_cast<int>(std::clamp<std::int64_t>(skip-offset,0,count));
-        if ((capture || options.consolidate || batch) && engine->plugins->faultCount.load() != faultsBefore) {
-            error="Plugin failed during offline capture; no output published."; return false;
+        if ((capture || options.consolidate || batch || live) && engine->plugins->faultCount.load() != faultsBefore) {
+            error=live ? "A plugin failed during the export; no output published." : "Plugin failed during offline capture; no output published."; return false;
         }
         // A plugin reported more latency than its alignment stage held (T1-04 D): this pass is out of step. The stem capture's
         // own lines count the same way (D20).
