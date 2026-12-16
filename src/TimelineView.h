@@ -242,7 +242,15 @@ public:
         repaint(); notifyView();
         return true;
     }
-    int rowHeightAt(int displayRow) const { return displayRow >= 0 && displayRow < trackCount() ? trackRowHeight(displayRow) : rowPx; }
+    // PARITY-32: a track whose folder is collapsed has no row at all (zero height); it still plays.
+    bool rowHidden(int track) const noexcept {
+        const auto& d = controller.document();
+        return !d.trackFolders.empty() && track >= 0 && track < d.trackCount() && d.trackFolders.hidden(d.trackId(TrackRole::session, track));
+    }
+    int rowHeightAt(int displayRow) const {
+        if (displayRow < 0 || displayRow >= trackCount()) return rowPx;
+        return rowHidden(displayRow) ? 0 : trackRowHeight(displayRow);
+    }
     int contentHeight() const noexcept { return displayRowCount() * rowPx + extraLanesAbove(displayRowCount()); }
     int maxScrollY() const noexcept { return std::max(0, contentHeight() - laneAreaHeight()); }
     double xForTick(double tick) const noexcept { return headerWidth + (tick - scrollX) * ppt; }
@@ -252,7 +260,7 @@ public:
         return rowHeightAt(displayRow) + automationHeightAt(displayRow) + takeLaneCount(timelineRow(displayRow)) * takeLaneHeight;
     }
     int automationHeightAt(int displayRow) const noexcept {
-        return inlineAutomationRow >= 0 && displayRow == inlineAutomationRow ? inlineAutomationHeight : 0;
+        return inlineAutomationRow >= 0 && displayRow == inlineAutomationRow && !rowHidden(displayRow) ? inlineAutomationHeight : 0;
     }
     void setInlineAutomationTrack(int track) {
         const int row = track >= 0 && track < trackCount() ? displayRowOf(track) : -1;
@@ -269,7 +277,7 @@ public:
     int displayRowAt(int y) const noexcept {
         if (y < topHeight) return -1;
         const int at = y - topHeight + scrollYpx;
-        if (laneTracks.empty() && inlineAutomationRow < 0 && trackHeights.empty()) {
+        if (laneTracks.empty() && inlineAutomationRow < 0 && trackHeights.empty() && controller.document().trackFolders.empty()) {
             const int row = at / rowPx;
             return row >= 0 && row < displayRowCount() ? row : -1;
         }
@@ -327,7 +335,7 @@ public:
     }
     // How many take lanes are open under a row: none unless its track shows them and has takes.
     int takeLaneCount(int row) const noexcept {
-        if (laneTracks.empty() || !takeLanesShown(row)) return 0;
+        if (laneTracks.empty() || !takeLanesShown(row) || rowHidden(row)) return 0;
         int count = 0;
         for (const auto& take : committed().takes) count += take.row == row ? 1 : 0;
         return count;
@@ -338,10 +346,11 @@ public:
             const int slot = controller.document().trackSlot(h.first, TrackRole::session);
             if (slot >= 0 && slot < displayRow) own += h.second - rowPx;
         }
+        for (int t = 0, n = std::min(displayRow, trackCount()); t < n; ++t) if (rowHidden(t)) own -= trackRowHeight(t);   // a hidden row gives back its whole slot
         return own + extraLanesAboveFixed(displayRow);
     }
     int extraLanesAboveFixed(int displayRow) const noexcept {
-        const int automation = inlineAutomationRow >= 0 && inlineAutomationRow < displayRow ? inlineAutomationHeight : 0;
+        const int automation = inlineAutomationRow >= 0 && inlineAutomationRow < displayRow && !rowHidden(inlineAutomationRow) ? inlineAutomationHeight : 0;
         if (laneTracks.empty()) return automation;
         int lanes = 0;
         for (int t = 0, tracks = std::min(displayRow, trackCount()); t < tracks; ++t) lanes += takeLaneCount(t);
@@ -1086,7 +1095,14 @@ public:
         return clipCommand(command::MoveSongClips{ids, 0, direction}, "Move to another lane").changed;
     }
     void moveFocus(int direction) {
-        const int d = std::clamp(displayRowOf(focus) + direction, 0, displayRowCount() - 1);
+        int d = displayRowOf(focus);
+        const int step = direction < 0 ? -1 : 1;
+        for (int left = std::abs(direction); left > 0; --left) {   // rows inside a collapsed folder are stepped over
+            int next = d + step;
+            while (next >= 0 && next < displayRowCount() && rowHidden(next)) next += step;
+            if (next < 0 || next >= displayRowCount()) break;
+            d = next;
+        }
         setFocusRow(timelineRow(d)); scrollRowIntoView(focus);
     }
     void jumpToAdjacentStart(const auto& ranges, bool forward, const char* rangeName) {
@@ -1274,6 +1290,7 @@ public:
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
                    cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
+                   cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderDissolve,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
     juce::PopupMenu placeMenu(int row) const {
@@ -1535,6 +1552,7 @@ public:
         case Zone::header:
             if (hit.displayRow >= 0) {
                 const int row = timelineRow(hit.displayRow);
+                if (!timeline::isPatternRow(row) && isFolderLead(row) && folderToggleRect(hit.displayRow).expanded(2).contains(e.getPosition())) { toggleFolder(row); break; }
                 if (!timeline::isPatternRow(row) && armRect(hit.displayRow).expanded(2).contains(e.getPosition())) { toggleArm(row); break; }
                 if (!takesOf(row).empty() && takeLanesButtonRect(hit.displayRow).expanded(2).contains(e.getPosition())) { toggleTakeLanes(row); break; }
                 setFocusRow(row); scrollRowIntoView(focus);
@@ -2711,6 +2729,60 @@ private:
 public:
     // Enabled audio inputs of the current device, in the order the audio callback receives them. Set by the owner.
     std::function<juce::StringArray()> inputNames;
+    // ---- track folders (PARITY-32) ---------------------------------------------------------------------------
+    juce::Rectangle<int> folderToggleRect(int displayRow) const { return {headerWidth - 50, rowTop(displayRow) + 8, 16, 16}; }
+    bool isFolderLead(int track) const {
+        const auto& d = controller.document();
+        const auto id = d.trackId(TrackRole::session, track);
+        const auto* folder = d.trackFolders.folderOf(id);
+        return folder != nullptr && folder->members.front() == id;
+    }
+    bool setTrackFolders(TrackFolders next, const juce::String& label) {
+        const auto result = command::CommandEngine(controller).batch({command::SetTrackFolders{std::move(next)}}, label);
+        if (!result.ok && result.error.isNotEmpty()) say(result.error);
+        if (result.ok && result.changed) {
+            if (rowHidden(timeline::isPatternRow(focus) ? -1 : focus))   // focus was inside a folder that just closed: move it to the folder's row
+                if (const auto* f = controller.document().trackFolders.folderOf(controller.document().trackId(TrackRole::session, focus)))
+                    if (const int lead = controller.document().trackSlot(f->members.front(), TrackRole::session); lead >= 0) setFocusRow(lead);
+            scrollYpx = std::clamp(scrollYpx, 0, maxScrollY());
+            repaint(); notifyView();
+        }
+        return result.ok && result.changed;
+    }
+    bool toggleFolder(int track) {
+        const auto& d = controller.document();
+        const auto* folder = d.trackFolders.folderOf(d.trackId(TrackRole::session, track));
+        if (folder == nullptr) return false;
+        auto next = d.trackFolders;
+        next.toggle(folder->id);
+        return setTrackFolders(std::move(next), folder->collapsed ? "Expand " + juce::String(folder->name) : "Collapse " + juce::String(folder->name));
+    }
+    void folderMenuChosen(int track, int id) {
+        const auto& d = controller.document();
+        const auto tid = d.trackId(TrackRole::session, track);
+        const auto* mine = d.trackFolders.folderOf(tid);
+        auto next = d.trackFolders;
+        if (id == cmdFolderNew && mine == nullptr) {
+            if (next.create("Folder " + std::to_string(next.all().size() + 1), {tid}) == 0) { say("The project already has the most folders allowed (" + juce::String(static_cast<int>(maxTrackFolders)) + ")."); return; }
+            setTrackFolders(std::move(next), "Start a track folder");
+        } else if (id == cmdFolderAddAbove && mine == nullptr && track > 0) {
+            if (const auto* above = d.trackFolders.folderOf(d.trackId(TrackRole::session, track - 1)); above && next.addMember(above->id, tid))
+                setTrackFolders(std::move(next), "Add a track to a folder");
+        } else if (id == cmdFolderToggle && mine != nullptr) {
+            toggleFolder(track);
+        } else if (id == cmdFolderLeave && mine != nullptr) {
+            next.removeTrack(tid);
+            setTrackFolders(std::move(next), "Take a track out of its folder");
+        } else if (id == cmdFolderDissolve && mine != nullptr) {
+            next.remove(mine->id);
+            setTrackFolders(std::move(next), "Dissolve a track folder");
+        } else if (id == cmdFolderRename && mine != nullptr) {
+            askForName("Rename folder", juce::String(mine->name), [this, folderId = mine->id](const juce::String& text) {
+                auto renamed = controller.document().trackFolders;
+                if (text.isNotEmpty() && renamed.rename(folderId, text.toStdString())) setTrackFolders(std::move(renamed), "Rename a track folder");
+            });
+        }
+    }
     juce::Rectangle<int> armRect(int displayRow) const { return {headerWidth - 28, rowTop(displayRow) + 6, 20, 20}; }
     bool toggleArm(int track) {
         const auto& d = controller.document();
@@ -2827,13 +2899,26 @@ private:
         menu.addSubMenu("MIDI input port", midiSource, !s.frozen());
         menu.addSubMenu("MIDI input channel", midiChannel, !s.frozen());
         menu.addSeparator();
+        {   // PARITY-32: track folders
+            const auto id = d.trackId(TrackRole::session, track);
+            const auto* mine = d.trackFolders.folderOf(id);
+            const auto* above = track > 0 ? d.trackFolders.folderOf(d.trackId(TrackRole::session, track - 1)) : nullptr;
+            menu.addItem(cmdFolderNew, "Start a folder with this track", mine == nullptr);
+            menu.addItem(cmdFolderAddAbove, "Add this track to the folder above", mine == nullptr && above != nullptr);
+            menu.addItem(cmdFolderToggle, mine && mine->collapsed ? "Expand folder" : "Collapse folder", mine != nullptr);
+            menu.addItem(cmdFolderRename, "Rename folder...", mine != nullptr);
+            menu.addItem(cmdFolderLeave, "Take this track out of its folder", mine != nullptr);
+            menu.addItem(cmdFolderDissolve, "Dissolve folder", mine != nullptr);
+            menu.addSeparator();
+        }
         const auto takes = takesOf(track).size();
         menu.addItem(cmdTakeLanes, takes == 0 ? juce::String("Show take lanes (no takes yet)") : "Show take lanes (" + juce::String(static_cast<int>(takes)) + ")",
                      takes > 0 || takeLanesShown(track), takeLanesShown(track));
         return menu;
     }
     void recordingMenuChosen(int track, int id) {
-        if (id == cmdTakeLanes) toggleTakeLanes(track);
+        if (id >= cmdFolderNew && id <= cmdFolderDissolve) folderMenuChosen(track, id);
+        else if (id == cmdTakeLanes) toggleTakeLanes(track);
         else if(id==cmdFreeze){if(onFreezeTrack)onFreezeTrack(track);}
         else if(id==cmdUnfreeze){if(onUnfreezeTrack)onUnfreezeTrack(track);}
         else if (id == cmdFlatten) {
@@ -2897,7 +2982,7 @@ private:
         const int rows = displayRowCount();
         for (int d = 0; d < rows; ++d) {
             const int y = rowTop(d);
-            if (y + blockHeight(d) < topHeight || y > getHeight()) continue;
+            if (rowHidden(d) || y + blockHeight(d) < topHeight || y > getHeight()) continue;
             g.setColour(d % 2 == 0 ? col::surface : col::raised.withAlpha(0.55f));
             g.fillRect(lanes.getX(), y, lanes.getWidth(), rowHeightAt(d));
             if (d == displayRowOf(focus)) { g.setColour(col::accent.withAlpha(0.05f)); g.fillRect(lanes.getX(), y, lanes.getWidth(), rowHeightAt(d)); }
@@ -2932,6 +3017,7 @@ private:
         }
         // Regions.
         for (const auto& r : t.regions) {
+            if (rowHidden(r.row)) continue;
             const auto box = regionBounds(r);
             if (box.getRight() < headerWidth || box.getX() > getWidth() || box.getBottom() < topHeight || box.getY() > getHeight()) continue;
             paintRegion(g, r, box, isSelected(r.id));
@@ -3224,15 +3310,29 @@ private:
         g.setColour(col::raised); g.fillRect(area);
         for (int i = 0; i < displayRowCount(); ++i) {
             const int y = rowTop(i);
-            if (y + blockHeight(i) < topHeight || y > getHeight()) continue;
+            if (rowHidden(i) || y + blockHeight(i) < topHeight || y > getHeight()) continue;
             const int row = timelineRow(i);
             const bool isLane = timeline::isPatternRow(row);
             g.setColour(i == displayRowOf(focus) ? col::hover : (i % 2 == 0 ? col::raised : col::control.withAlpha(0.5f)));
             g.fillRect(0, y, headerWidth - 1, rowHeightAt(i));
             g.setColour(rowColour(row)); g.fillRect(0, y, 4, rowHeightAt(i));
             g.setColour(col::text); g.setFont(ui::font(12.0f, true));
-            const juce::String name = isLane ? "Pattern lane " + juce::String(row - timeline::rackRowBase + 1) : d.tracks[static_cast<std::size_t>(row)].name;
-            const int textWidth = headerWidth - (isLane ? 20 : 48);
+            const auto* folder = isLane ? nullptr : d.trackFolders.folderOf(d.trackId(TrackRole::session, row));
+            const bool folderLead = folder != nullptr && folder->members.front() == d.trackId(TrackRole::session, row);
+            juce::String name = isLane ? "Pattern lane " + juce::String(row - timeline::rackRowBase + 1) : d.tracks[static_cast<std::size_t>(row)].name;
+            if (folderLead && folder->collapsed) name = juce::String(folder->name) + " (" + juce::String(static_cast<int>(folder->members.size())) + ")";
+            const int textWidth = headerWidth - (isLane ? 20 : 48) - (folderLead ? 22 : 0);
+            if (folder != nullptr) {   // a rail down the left edge marks every row of a folder; the first row also holds the fold arrow
+                g.setColour(col::accent.withAlpha(0.8f)); g.fillRect(4, y, 2, rowHeightAt(i));
+                if (folderLead) {
+                    const auto r = folderToggleRect(i).toFloat();
+                    juce::Path arrow;
+                    if (folder->collapsed) arrow.addTriangle(r.getX() + 4, r.getY() + 2, r.getX() + 4, r.getBottom() - 2, r.getRight() - 2, r.getCentreY());
+                    else arrow.addTriangle(r.getX() + 2, r.getY() + 4, r.getRight() - 2, r.getY() + 4, r.getCentreX(), r.getBottom() - 2);
+                    g.setColour(col::text); g.fillPath(arrow);
+                }
+                g.setColour(col::text); g.setFont(ui::font(12.0f, true));
+            }
             g.drawText(name, 12, y + 7, textWidth, 16, juce::Justification::centredLeft, true);
             g.setColour(col::textFaint); g.setFont(ui::font(10.5f));
             if (isLane) { g.drawText("Channel Rack", 12, y + 24, textWidth, 14, juce::Justification::centredLeft, true); }

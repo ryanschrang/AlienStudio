@@ -311,6 +311,39 @@ static void trackHeightChecks() {
     require(c.scrollY() <= c.maxScrollY(), "shrinking the rows keeps the scroll position in range");
 }
 
+// PARITY-32 part 3: a collapsed folder takes its other members out of the Song view; the rows below close up, a click lands
+// on the right row, focus steps over the hidden rows, and expanding brings everything back.
+static void trackFolderViewChecks() {
+    Rig rig;
+    auto& c = rig.c;
+    const auto& d = rig.controller.document();
+    const int normal = TimelineCanvas::rowHeight;
+    const int rows = c.displayRowCount();
+    const int top3 = c.rowTop(3), contentBefore = c.contentHeight();
+    require(rows > 4, "there are tracks to group");
+    alien::TrackFolders folders;
+    const auto id = folders.create("Drums", {d.trackId(alien::TrackRole::session, 0), d.trackId(alien::TrackRole::session, 1), d.trackId(alien::TrackRole::session, 2)});
+    require(id != 0 && rig.controller.applyTrackFolders(folders), "a folder of tracks 1 to 3 is accepted");
+    require(!c.rowHidden(1) && !c.rowHidden(2) && c.rowTop(3) == top3, "an open folder hides nothing");
+    folders.setCollapsed(id, true);
+    require(rig.controller.applyTrackFolders(folders), "the folder collapses");
+    require(!c.rowHidden(0) && c.rowHidden(1) && c.rowHidden(2) && !c.rowHidden(3), "all but the first member are hidden");
+    require(c.rowHeightAt(1) == 0 && c.rowHeightAt(2) == 0 && c.rowHeightAt(0) == normal, "hidden rows have no height");
+    require(c.rowTop(3) == top3 - 2 * normal && c.rowTop(1) == c.rowTop(0) + normal, "the rows below close up");
+    require(c.contentHeight() == contentBefore - 2 * normal, "the content shrinks by the hidden rows");
+    require(c.displayRowAt(c.rowTop(0) + normal) == 3 && c.displayRowAt(c.rowTop(3)) == 3, "a click below the folder's row lands on the next visible track");
+    c.setTrackRowHeight(1, 100);
+    require(c.rowTop(3) == top3 - 2 * normal, "a hidden track's own height does not leave a gap");
+    c.setTrackRowHeight(1, 0);
+    c.setFocusRow(0); c.moveFocus(1);
+    require(c.focusRow() == 3, "focus steps over the hidden rows");
+    c.moveFocus(-1);
+    require(c.focusRow() == 0, "and back");
+    folders.setCollapsed(id, false);
+    require(rig.controller.applyTrackFolders(folders) && c.rowTop(3) == top3 && c.rowHeightAt(1) == normal && c.contentHeight() == contentBefore, "expanding restores every row");
+    require(!rig.controller.applyTrackFolders([&] { alien::TrackFolders bad; bad.create("x", {alien::TrackId{987654}}); return bad; }()), "a folder naming a track the project lacks is refused");
+}
+
 // PARITY-32: one track's row can have a height of its own; the rows below move, and a click lands on the right row.
 static void perTrackHeightChecks() {
     Rig rig;
@@ -3094,6 +3127,7 @@ int main() {
     chordViewChecks();
     trackHeightChecks();
     perTrackHeightChecks();
+    trackFolderViewChecks();
     chordDetectViewChecks();
     chordFitViewChecks();
     sectionViewChecks();

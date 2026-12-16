@@ -1697,6 +1697,12 @@ bool ProjectController::applyExportSettings(const ExportFileSettings& settings) 
     return true;
 }
 
+bool ProjectController::applyTrackFolders(const TrackFolders& folders) {
+    if (busy || trackFoldersRefusal(doc, folders).isNotEmpty()) return false;
+    doc.trackFolders = folders;
+    return true;
+}
+
 bool ProjectController::applyControllerMappings(std::vector<controller_map::Mapping> table) {
     if (busy || !controller_map::validTable(table, maxSessionScenes, maxReturns)) return false;
     doc.controllerMappings = std::move(table);

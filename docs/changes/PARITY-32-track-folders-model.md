@@ -1,5 +1,5 @@
-# PARITY-32 part 3a: track folders, saved in the project (no on-screen control yet).
+# PARITY-32 part 3: collapsible track folders in the Song view.
 roadmap-id: T1-10
-roadmap: track folders (PARITY-32 part 3a): a folder names Session tracks by stable id, remembers a collapsed state, and is saved in the project (format 108); TrackFoldersTests and SessionProjectTests cover it; the Song view does not show or collapse folders yet
+roadmap: track folders (PARITY-32 part 3): a folder groups Session tracks (saved in the project, format 108); collapsing hides all but its first track in the Song view; start, add to, take out of, rename, collapse and dissolve from the track header menu, each one Undo step (SetTrackFolders); TrackFoldersTests, CommandEngineTests, TimelineViewTests and SessionProjectTests cover it; not seen on screen yet
 checklist-id: FINISH-02
-checklist: Track folders (PARITY-32 part 3a): the model and the project file are done and tested (a folder holds Session tracks, one folder per track, collapsed folders hide all but the first member, damaged or older files are refused). Not wired to the Song view or any menu yet, so nothing is visible to a user.
+checklist: Track folders (PARITY-32 part 3): right-click a Song track header to start a folder, add the track to the folder above, collapse or expand, rename, take out or dissolve. A collapsed folder shows as one row with its name and track count; a rail marks folder rows; hidden tracks still play. Tests cover the model, the file format, the command with Undo, and the Song view geometry; the look of the arrow, rail and menu has not been seen in the app.

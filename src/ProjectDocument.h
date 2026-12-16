@@ -163,6 +163,7 @@ struct ProjectDocument {
     ProjectMusicalScale musicalScale;
     ProjectTuning tuning;   // MIDI-09
     ExportFileSettings exportSettings;   // P0-04: what Export song offers first
+    TrackFolders trackFolders;           // PARITY-32: collapsible track folders (Session tracks, by stable id)
     std::vector<controller_map::Mapping> controllerMappings;   // P0-03 (WS-3): MIDI controls bound to targets
     int bpm{120};
     bool legacyRackSceneLaunch{};
@@ -613,7 +614,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
-    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
+    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
         || a.steps.on != b.steps.on || a.steps.pitch != b.steps.pitch || a.steps.velocity != b.steps.velocity
         || a.tracks.size() != b.tracks.size() || a.scenes.size() != b.scenes.size())
         return false;
@@ -679,6 +680,7 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.musicalScale = doc.musicalScale;
     data.tuning = doc.tuning;
     data.exportSettings = doc.exportSettings;
+    data.trackFolders = doc.trackFolders;
     data.controllerMappings = doc.controllerMappings;
     data.synthPreset = doc.livePreset; data.synthDrum = doc.liveDrum; data.synthStrings = doc.liveStrings;
     for (int t = 0; t < doc.trackCount(); ++t) {
@@ -758,6 +760,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.musicalScale = data.musicalScale;
     doc.tuning = data.tuning;
     doc.exportSettings = data.exportSettings;
+    doc.trackFolders = data.trackFolders;
     doc.controllerMappings = data.controllerMappings;
     doc.livePreset = data.synthPreset; doc.liveDrum = data.synthDrum; doc.liveStrings = data.synthStrings;
     for (int t = 0; t < data.trackCount(); ++t) {
@@ -828,6 +831,15 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.prune();
     doc.clampSelection();
     return doc;
+}
+
+// Why `folders` cannot be this document's: every member must be one of its Session tracks.
+inline juce::String trackFoldersRefusal(const ProjectDocument& d, const TrackFolders& folders) {
+    if (!folders.valid()) return "Track folders hold one to many tracks each, a track in only one folder.";
+    for (const auto& folder : folders.all())
+        for (const auto id : folder.members)
+            if (d.trackSlot(id, TrackRole::session) < 0) return "A track folder names a track the project does not have.";
+    return {};
 }
 
 } // namespace alien

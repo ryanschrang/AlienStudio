@@ -78,6 +78,13 @@ public:
         f->collapsed = !f->collapsed;
         return true;
     }
+    // Put a track at the end of an existing folder; refused if it is already in one.
+    bool addMember(std::uint32_t id, TrackId track) {
+        auto* f = mutableFind(id);
+        if (!f || !track || folderOf(track)) return false;
+        f->members.push_back(track);
+        return true;
+    }
     // Take one track out of its folder; a folder left empty goes with it.
     bool removeTrack(TrackId track) {
         for (auto& f : folders) {

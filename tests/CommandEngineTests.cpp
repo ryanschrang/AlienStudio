@@ -761,6 +761,36 @@ static void freezeCommandChecks() {
     require(commands.redo() && alien::sameContent(prediction.after, controller.document()), "Redo restores the freeze");
 }
 
+// PARITY-32 part 3: SetTrackFolders is one Undo step, is refused for a track that is not there, has a script form,
+// and a deleted track leaves its folder.
+static void trackFolderCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& d = c.document();
+    require(c.addTrack() && c.addTrack(), "there are enough tracks");
+    const auto t0 = d.trackId(alien::TrackRole::session, 0), t1 = d.trackId(alien::TrackRole::session, 1), t2 = d.trackId(alien::TrackRole::session, 2);
+    alien::TrackFolders folders;
+    const auto id = folders.create("Strings", {t0, t1, t2});
+    folders.setCollapsed(id, true);
+    const cmd::SetTrackFolders set{folders};
+    require(commands.execute(set).changed && d.trackFolders == folders && c.undoLabel() == "Change track folders", "SetTrackFolders sets the folders");
+    require(c.undo() && d.trackFolders.empty() && c.redo() && d.trackFolders == folders, "one Undo step");
+    require(!commands.execute(cmd::SetTrackFolders{[&] { alien::TrackFolders bad; bad.create("x", {alien::TrackId{987654}}); return bad; }()}).ok && d.trackFolders == folders,
+            "a folder naming a track that is not there is refused");
+    require(alien::toProjectData(d).trackFolders == folders && alien::fromProjectData(alien::toProjectData(d)).trackFolders == folders, "the folders go into the saved project and come back");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetTrackFolders>(&*parsed) : nullptr;
+    require(back && back->folders == folders, "SetTrackFolders round-trips through its script form");
+    require(!cmd::parse("SetTrackFolders", juce::JSON::parse("{\"next\": 1, \"folders\": [{\"id\": 1, \"name\": \"x\", \"collapsed\": false, \"members\": []}]}"), error), "an empty folder in a script is refused");
+    require(commands.execute(cmd::DeleteTrack{1}).changed && d.trackFolders.find(id) && d.trackFolders.find(id)->members.size() == 2 && !d.trackFolders.folderOf(t1),
+            "a deleted track leaves its folder");
+    require(c.undo() && d.trackFolders == folders, "undoing the delete brings the track back into the folder");
+}
+
 // P0-04: SetExportSettings is one Undo step, is refused out of range and has a script form.
 static void exportSettingsCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
@@ -1117,6 +1147,7 @@ int main() {
     advancedTrackMappingChecks();
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
+    trackFolderCommandChecks();
     masterVolumeCommandChecks();
     tempoCommandChecks();
     rackChannelCommandChecks();

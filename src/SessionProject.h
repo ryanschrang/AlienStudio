@@ -169,6 +169,8 @@ juce::var projectClipToVar(const SessionProjectClip& clip);
 inline juce::String trackIdText(TrackId id) { return juce::String(library::toHex(id.value)); }
 juce::var trackRegistryToVar(const TrackRegistry& registry);
 bool trackRegistryFromVar(const juce::var& value, TrackRegistry& registry);
+juce::var trackFoldersToVar(const TrackFolders& folders);
+bool trackFoldersFromVar(const juce::var& value, TrackFolders& folders);
 bool sameTrackReferences(const juce::var& a, const juce::var& b);
 juce::var trackReferencesToVar(const SessionProjectData& p);
 

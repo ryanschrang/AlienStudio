@@ -412,6 +412,11 @@ juce::var arguments(const Command& command) {
         }
         return result;
     }
+    if (const auto* c = std::get_if<SetTrackFolders>(&command)) {
+        const auto folders = trackFoldersToVar(c->folders);
+        object->setProperty("next", folders.getProperty("next", 1)); object->setProperty("folders", folders.getProperty("folders", juce::var()));
+        return result;
+    }
     if (const auto* c = std::get_if<SetExportSettings>(&command)) {
         const auto& e = c->settings;
         object->setProperty("format", juce::String(e.formatId())); object->setProperty("bitDepth", e.bitDepth);
@@ -621,6 +626,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
     allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
     allowed[217] = juce::StringArray{"scene", "tempo", "numerator", "denominator"};
+    allowed[220] = juce::StringArray{"next", "folders"};
     allowed[219] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "releaseMs", "depth", "gain", "curve", "threshold"};
     allowed[218] = juce::StringArray{"stage", "rack", "macro", "on", "shape", "sync", "rate", "division", "depth", "phase"};
     allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send", "inserts"};
@@ -1261,6 +1267,13 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             e.bitDepth = integer("bitDepth"); e.dither = boolean("dither"); e.sampleRate = integer("sampleRate");
             if (object != nullptr && object->hasProperty("normalize")) e.normalize = boolean("normalize");   // optional: off
             command = SetExportSettings{e}; break;
+        }
+        case 220: {   // SetTrackFolders: the whole folder state, as the project file writes it
+            auto saved = juce::var(new juce::DynamicObject());
+            if (object != nullptr) { saved.getDynamicObject()->setProperty("next", object->getProperty("next")); saved.getDynamicObject()->setProperty("folders", object->getProperty("folders")); }
+            TrackFolders folders;
+            if (!trackFoldersFromVar(saved, folders)) { error = commandName + " takes \"next\" and a list of \"folders\" (id, name, collapsed, members)."; ok = false; break; }
+            command = SetTrackFolders{std::move(folders)}; break;
         }
         case 150: {
             RecordSettings r;

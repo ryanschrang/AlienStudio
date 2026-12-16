@@ -36,6 +36,14 @@ int main() {
     CHECK(f.empty());                            // an emptied folder goes away
     CHECK(!f.removeTrack(d));
 
+    // addMember appends, and refuses a track that is already in a folder.
+    TrackFolders h;
+    const auto hid = h.create("H", {a});
+    CHECK(h.addMember(hid, b) && h.folderOf(b)->id == hid && h.find(hid)->members.size() == 2);
+    CHECK(!h.addMember(hid, b) && !h.addMember(99, c) && !h.addMember(hid, TrackId{}));
+    h.setCollapsed(hid, true);
+    CHECK(h.hidden(b) && !h.hidden(a));
+
     // Names are capped; ids are never reused after a removal.
     const auto next = f.create(std::string(200, 'n'), {a});
     CHECK(next == 2 && f.find(next)->name.size() == alien::maxFolderNameLength);
