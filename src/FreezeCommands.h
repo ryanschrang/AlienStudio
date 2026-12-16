@@ -63,7 +63,7 @@ inline juce::String flatten(ProjectDocument& doc, int track) {
 struct Target {
     std::uint32_t scope{}, trackId{};
     int track{-1};
-    int bpm{};
+    double bpm{};
     std::shared_ptr<const timeline::Timeline> timeline;
 };
 

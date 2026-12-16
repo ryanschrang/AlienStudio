@@ -217,7 +217,7 @@ struct SetMacroLfo { RackStage stage{RackStage::track}; int rack{-1}, macro{-1};
 struct DeleteScene { int scene{-1}; };
 
 // The project tempo, and the Song's tempo and time signature changes. Tempo edits unfreeze frozen tracks.
-struct SetTempo { int bpm{}; };
+struct SetTempo { double bpm{}; };
 struct SetTempoChange { std::int64_t tick{}; double bpm{}; };
 struct MoveTempoChange { std::int64_t tick{}, to{}; };
 struct RemoveTempoChange { std::int64_t tick{}; };
@@ -660,7 +660,7 @@ private:
 
 // The transport's tempo control. Wheel steps within a moment are one Undo step; a drag calls
 // this once, at release. Either way the engine ends on the project's tempo, even if refused.
-Result setProjectTempo(ProjectController& controller, int bpm);
+Result setProjectTempo(ProjectController& controller, double bpm);
 
 // A deferred scale request belongs to the project the editor was showing. Refuse a stale
 // scope before executing anything; the named command owns validation, notification and history.

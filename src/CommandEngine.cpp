@@ -334,7 +334,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     }
     if (const auto edit = tempoEdit(command)) {
         const juce::String thawing = tempo_edit::changesTempo(*edit) && tempo_edit::anyFrozen(d) && !tempo_edit::changesNothing(d, *edit) ? " (frozen tracks are unfrozen first)" : "";
-        if (const auto* c = std::get_if<SetTempo>(&command)) return "Set the project tempo to " + juce::String(c->bpm) + " BPM" + thawing;
+        if (const auto* c = std::get_if<SetTempo>(&command)) return "Set the project tempo to " + tempo_edit::bpmText(c->bpm) + " BPM" + thawing;
         if (const auto* c = std::get_if<SetTempoChange>(&command)) return "Set the tempo from tick " + juce::String(c->tick) + " to " + juce::String(c->bpm, 2) + " BPM" + thawing;
         if (const auto* c = std::get_if<MoveTempoChange>(&command)) return "Move the tempo change at tick " + juce::String(c->tick) + " to tick " + juce::String(c->to) + thawing;
         if (const auto* c = std::get_if<RemoveTempoChange>(&command)) return "Remove the tempo change at tick " + juce::String(c->tick) + thawing;
@@ -1363,7 +1363,7 @@ std::optional<sidechain_edit::Edit> sidechainEdit(const Command& command) {
 std::optional<tempo_edit::Edit> tempoEdit(const Command& command) {
     using Kind = tempo_edit::Kind;
     tempo_edit::Edit e;
-    if (const auto* c = std::get_if<SetTempo>(&command)) { e.kind = Kind::projectTempo; e.bpm = c->bpm; return e; }
+    if (const auto* c = std::get_if<SetTempo>(&command)) { e.kind = Kind::projectTempo; e.bpm = tempo_edit::rounded(c->bpm); return e; }
     if (const auto* c = std::get_if<SetTempoChange>(&command)) { e.kind = Kind::setChange; e.tick = c->tick; e.changeBpm = c->bpm; return e; }
     if (const auto* c = std::get_if<MoveTempoChange>(&command)) { e.kind = Kind::moveChange; e.tick = c->tick; e.to = c->to; return e; }
     if (const auto* c = std::get_if<RemoveTempoChange>(&command)) { e.kind = Kind::removeChange; e.tick = c->tick; return e; }
@@ -1600,7 +1600,7 @@ std::optional<Command> pluginPanelCommand(const ProjectDocument& d, RackStage st
     return MoveDevice{stage, rack, slot, to};
 }
 
-Result setProjectTempo(ProjectController& controller, int bpm) {
+Result setProjectTempo(ProjectController& controller, double bpm) {
     const auto result = CommandEngine(controller).execute(SetTempo{bpm}, "tempo");
     controller.endTempoAudition();
     return result;
@@ -1818,7 +1818,7 @@ AudioToMidiResult chordsToMidi(ProjectController& controller, int track, int sce
     if (out.scene < 0) return refuse("There is no empty cell on this track for the MIDI clip. Add a scene first.");
     // The clip as a region from bar 1 of a song at the project tempo, as long as its audio (at most 16 bars).
     const double seconds = static_cast<double>(clip.audio->frames) / clip.audio->sampleRate;
-    const double barSeconds = 4.0 * 60.0 / std::max(1, d.bpm);
+    const double barSeconds = 4.0 * 60.0 / std::max(1.0, d.bpm);
     const int bars = std::clamp(static_cast<int>(std::ceil(seconds / barSeconds - 1e-6)), 1, PianoRollPattern::maxLoopSteps / 16);
     out.truncated = seconds > bars * barSeconds + 1e-6;
     timeline::Timeline song;
@@ -1926,7 +1926,7 @@ TempoMatchResult matchClipToTempo(ProjectController& controller, int track, int 
             warped->buildWaveform();
         }
     }
-    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " at " + juce::String(d.bpm) + " BPM",
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " at " + tempo_edit::bpmText(d.bpm) + " BPM",
                                          std::move(warped), "Match clip to tempo");
     if (!placed.result.ok) return refuse(placed.result.error);
     out.result = placed.result; out.file = placed.file;
@@ -1947,7 +1947,7 @@ ClipTempoResult tempoFromClip(ProjectController& controller, int track, int scen
     if (!out.tempo) return refuse("No steady tempo was found in that clip. The project tempo is unchanged.");
     out.bpm = juce::jlimit(static_cast<int>(timeline::minTempo), static_cast<int>(timeline::maxTempo), juce::roundToInt(out.tempo->bpm));
     if (out.bpm == d.bpm) { out.result.ok = true; return out; }
-    out.result = CommandEngine(controller).batch({SetTempo{out.bpm}}, "Tempo from clip");
+    out.result = CommandEngine(controller).batch({SetTempo{static_cast<double>(out.bpm)}}, "Tempo from clip");
     return out;
 }
 

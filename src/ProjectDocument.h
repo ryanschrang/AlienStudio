@@ -165,7 +165,7 @@ struct ProjectDocument {
     ExportFileSettings exportSettings;   // P0-04: what Export song offers first
     TrackFolders trackFolders;           // PARITY-32: collapsible track folders (Session tracks, by stable id)
     std::vector<controller_map::Mapping> controllerMappings;   // P0-03 (WS-3): MIDI controls bound to targets
-    int bpm{120};
+    double bpm{120.0};
     bool legacyRackSceneLaunch{};
     int launchQuantizationSteps{16};
     float masterGain{1.0f}; // whole-mix level, 0..maxMasterGain

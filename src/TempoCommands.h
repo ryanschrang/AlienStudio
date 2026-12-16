@@ -9,11 +9,17 @@
 // predicts is what the live edit does, including frozen tracks being unfrozen first.
 namespace alien::tempo_edit {
 inline constexpr int minProjectBpm = 20, maxProjectBpm = 999;
+// The project tempo keeps two decimals (PARITY-24).
+inline double rounded(double bpm) noexcept { return std::round(bpm * 100.0) / 100.0; }
+inline juce::String bpmText(double bpm) {
+    const double value = rounded(bpm);
+    return juce::String(value, value == std::floor(value) ? 0 : 2);
+}
 
 enum class Kind { projectTempo, setChange, moveChange, removeChange, clearChanges, setMeter, removeMeter, clearMeters };
 struct Edit {
     Kind kind{Kind::projectTempo};
-    int bpm{};                 // projectTempo
+    double bpm{};              // projectTempo, to two decimals
     std::int64_t tick{}, to{}; // tempo changes; `to` is where a move ends up
     double changeBpm{};        // setChange
     int bar{}, numerator{}, denominator{};   // time signature changes
@@ -75,7 +81,7 @@ inline bool editSong(timeline::Timeline& song, const Edit& e) {
 inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     switch (e.kind) {
     case Kind::projectTempo:
-        return e.bpm >= minProjectBpm && e.bpm <= maxProjectBpm ? juce::String{} : "The project tempo must be a whole number from 20 to 999 BPM.";
+        return e.bpm >= minProjectBpm && e.bpm <= maxProjectBpm ? juce::String{} : "The project tempo must be from 20 to 999 BPM.";
     case Kind::setChange:
         if (!timeline::validTempo(e.changeBpm)) return "A tempo change must be from 20 to 999 BPM.";
         if (e.tick <= 0) return "A tempo change must come after the start of the song; the project tempo sets the start.";

@@ -53,5 +53,5 @@ private:
 };
 
 // Nudge moves the tempo a little and keeps it inside the project range.
-inline int nudged(int bpm, int delta) noexcept { return std::clamp(bpm + delta, static_cast<int>(minBpm), static_cast<int>(maxBpm)); }
+inline double nudged(double bpm, int delta) noexcept { return std::clamp(bpm + delta, minBpm, maxBpm); }
 }
