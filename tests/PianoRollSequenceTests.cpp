@@ -720,9 +720,55 @@ static void expressionTests() {
     editing.stop(editRecord);
 }
 
+// MIDI-08 part 2 (format 71): timestamped breakpoints replace the eight even points when present.
+static void expressionCurveTests() {
+    NoteExpression e; e.present = true;
+    e.curveCount = 3;
+    e.curve[0] = {0, 0, 0, 64};
+    e.curve[1] = {16384, 200, 127, 64};      // a quarter of the way: bend up two semitones, full pressure
+    e.curve[2] = {65535, -4800, 0, 127};
+    require(e.valid(), "a three-point curve is valid");
+    const auto quarter = e.at(16384.0 / 65535.0);
+    require(std::abs(quarter.bendSemitones - 2.0) < 1e-9 && std::abs(quarter.pressure - 1.0) < 1e-9, "the curve hits its breakpoint exactly");
+    const auto mid = e.at(8192.0 / 65535.0);   // halfway to the first breakpoint
+    require(std::abs(mid.bendSemitones - 1.0) < 0.01, "points between breakpoints are joined by straight lines");
+    require(e.at(0.0).pressure == 0.0 && e.at(1.0).slide == 1.0 && e.at(5.0).slide == 1.0, "the curve is held at the note's ends");
+    auto bad = e; bad.curveCount = 1;
+    require(!bad.valid(), "a one-point curve is refused");
+    bad = e; bad.curve[1].position = 0;
+    require(!bad.valid(), "breakpoints must rise in time");
+    bad = e; bad.curve[2].bendCents = 4801;
+    require(!bad.valid(), "a curve bend past 48 semitones is refused");
+    bad = e; bad.curveCount = static_cast<std::uint16_t>(NoteExpression::maxCurvePoints + 1);
+    require(!bad.valid(), "more than 32 breakpoints are refused");
+    NoteExpression full; full.present = true; full.curveCount = static_cast<std::uint16_t>(NoteExpression::maxCurvePoints);
+    for (std::size_t k = 0; k < NoteExpression::maxCurvePoints; ++k)
+        full.curve[k] = {static_cast<std::uint16_t>(k * 2000), static_cast<std::int16_t>(k * 10), 100, 64};
+    require(full.valid(), "32 breakpoints are accepted");
+    auto patternBox = std::make_unique<PianoRollPattern>(); auto& pattern = *patternBox;
+    const auto id = pattern.add(60, 0, 4, 0.8f);
+    require(pattern.setExpression(id, full) && pattern.find(id)->expression == full, "a note keeps its 32-point curve");
+    // The scheduler keeps curves in a 64-slot pool: curved notes past it play their eight even points, not silence.
+    auto crowdPattern = std::make_unique<PianoRollPattern>(); auto& crowd = *crowdPattern;
+    crowd.setLoopSteps(16);
+    NoteExpression ramp; ramp.present = true; ramp.curveCount = 2;
+    ramp.curve[0] = {0, 0, 0, 64}; ramp.curve[1] = {65535, 1200, 127, 64};
+    for (int k = 0; k < 70; ++k) require(crowd.setExpression(crowd.add(20 + k, 0, 4), ramp), "a curved note is stored");
+    auto crowdMail = std::make_unique<PianoRollMailbox>(); auto& crowdBox = *crowdMail;
+    crowdBox.publish(crowd);
+    auto schedulerBox = std::make_unique<PianoRollScheduler>(); auto& scheduler = *schedulerBox;
+    auto recordBox = std::make_unique<ExpressiveRecorder>(); auto& record = *recordBox;
+    scheduler.beginBlock(crowdBox, true, 800, 120, record);
+    for (record.sample = 0; record.sample < 100; ++record.sample) scheduler.nextSample(record);
+    require(scheduler.expressionVoicesInUse() == PianoRollScheduler::expressionVoices, "curved notes take expression voices");
+    scheduler.stop(record);
+    std::cout << "PASS: expression curves\n";
+}
+
 int main() {
     modelTests();
     expressionTests();
+    expressionCurveTests();
     fractionalModelTests();
     mailboxTests();
     probabilityTests();

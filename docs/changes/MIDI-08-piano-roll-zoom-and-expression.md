@@ -1,0 +1,2 @@
+checklist-id: MIDI-08
+checklist: Piano Roll zoom and grids: Ctrl+wheel changes visible pitch rows from 8 to 48; snap supports 1/32, 1/64, triplets and Off at the model's 960 PPQ resolution. MPE curves retain up to 32 timestamped breakpoints per note through recording, playback, drawing and project format 71; the scheduler plays curves from a 64-slot pool (more curved notes than that play their eight even points); Release builds and automated tests pass (snap-grid math is only exercised by hand), Windows listening remains pending.

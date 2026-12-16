@@ -174,11 +174,37 @@ static void arrows() {
     std::puts("PASS: arrow keys step through the shown rows");
 }
 
+// MIDI-08 part 1: Ctrl + wheel changes how many pitch rows are visible, from 8 to 48.
+static void zoom() {
+    PianoRollEditor editor;
+    editor.setSize(900, 520);
+    PianoRollPattern p; p.loopSteps = 16; p.add(60, 0, 2);
+    editor.setPattern(p);
+    const auto before = editor.getPattern();
+    const auto ctrl = [&](juce::Point<float> at) {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at,
+                                juce::ModifierKeys(juce::ModifierKeys::ctrlModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                &editor, &editor, now, at, now, 1, false);
+    };
+    require(editor.shownPitches().size() == 24, "24 rows to start");
+    juce::MouseWheelDetails in{0.0f, 1.0f, false, false, false}, out{0.0f, -1.0f, false, false, false};
+    for (int k = 0; k < 20; ++k) editor.mouseWheelMove(ctrl(cell(10, 1.0f)), in);
+    require(editor.shownPitches().size() == 8, "zooming in stops at 8 rows");
+    for (int k = 0; k < 40; ++k) editor.mouseWheelMove(ctrl(cell(4, 1.0f)), out);
+    require(editor.shownPitches().size() == 48, "zooming out stops at 48 rows");
+    editor.mouseWheelMove(ctrl(cell(4, 1.0f)), in);
+    require(editor.shownPitches().size() == 46, "each wheel step changes two rows");
+    require(samePianoRollPattern(before, editor.getPattern()), "zooming changes no note");
+    std::puts("PASS: Ctrl+wheel zooms the pitch rows between 8 and 48");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     rowLists();
     views();
     gestures();
     arrows();
+    zoom();
     return 0;
 }

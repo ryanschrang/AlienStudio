@@ -11,19 +11,34 @@
 #include <vector>
 
 namespace alien {
-// MIDI-08 part 2: a note's recorded MPE expression, as `points` evenly spaced values from the note's start to its
-// end (the last point is the value at the end). Bend is in cents (up to 48 semitones either way), pressure 0..127
+// MIDI-08 part 2: a note's recorded MPE expression. Legacy projects use `points` evenly spaced values;
+// detailed curves add up to maxCurvePoints timestamped breakpoints. Bend is in cents (up to 48 semitones either way), pressure 0..127
 // and slide (CC 74) 0..127 with 64 in the middle. `present` false means the note carries none (an ordinary note).
 // Trivially copyable and fixed in size, so a clip carrying it is still copied to the audio thread as before.
 struct NoteExpression {
     static constexpr int points = 8, maxBendCents = 4800;
+    static constexpr std::size_t maxCurvePoints = 32;
+    struct CurvePoint {
+        std::uint16_t position{}; // normalized 0..65535 note fraction
+        std::int16_t bendCents{};
+        std::uint8_t pressure{}, slide{64};
+        bool operator==(const CurvePoint&) const = default;
+    };
     std::array<std::int16_t, points> bendCents{};
     std::array<std::uint8_t, points> pressure{};
     std::array<std::uint8_t, points> slide{64, 64, 64, 64, 64, 64, 64, 64};
+    std::array<CurvePoint, maxCurvePoints> curve{};
+    std::uint16_t curveCount{};
     bool present{};
 
     struct Value { double bendSemitones{}, pressure{}, slide{}; };   // pressure 0..1, slide -1..1
     bool valid() const noexcept {
+        if (curveCount > maxCurvePoints || (curveCount != 0 && curveCount < 2)) return false;
+        for (std::size_t i = 0; i < curveCount; ++i) {
+            const auto& p = curve[i];
+            if (p.bendCents < -maxBendCents || p.bendCents > maxBendCents || p.pressure > 127 || p.slide > 127
+                || (i != 0 && curve[i - 1].position >= p.position)) return false;
+        }
         for (int i = 0; i < points; ++i) {
             const auto k = static_cast<std::size_t>(i);
             if (bendCents[k] < -maxBendCents || bendCents[k] > maxBendCents || pressure[k] > 127 || slide[k] > 127) return false;
@@ -33,6 +48,17 @@ struct NoteExpression {
     // The value `fraction` (0 = the note's start, 1 = its end) of the way through the note, joining points with
     // straight lines. Allocation-free; safe on the audio thread.
     Value at(double fraction) const noexcept {
+        if (curveCount >= 2) {
+            const double x = std::clamp(std::isfinite(fraction) ? fraction : 0.0, 0.0, 1.0) * 65535.0;
+            std::size_t hi = 1;
+            while (hi + 1 < curveCount && curve[hi].position < x) ++hi;
+            const auto& a = curve[hi - 1];
+            const auto& b = curve[hi];
+            const double t = b.position == a.position ? 0.0 : std::clamp((x - a.position) / (b.position - a.position), 0.0, 1.0);
+            auto mix = [t](double p, double q) { return p + (q - p) * t; };
+            return {mix(a.bendCents, b.bendCents) / 100.0, mix(a.pressure, b.pressure) / 127.0,
+                    std::clamp((mix(a.slide, b.slide) - 64.0) / 63.0, -1.0, 1.0)};
+        }
         const double x = std::clamp(std::isfinite(fraction) ? fraction : 0.0, 0.0, 1.0) * (points - 1);
         const int i = std::min(static_cast<int>(x), points - 2);
         const double t = x - i;
@@ -267,6 +293,43 @@ private:
 // released. Same-pitch overlaps form one held gate until the last note ends.
 // Each rendered sample dispatches releases before starts. A gate shorter than
 // one sample that falls wholly between two samples is silent, never left held.
+// The scheduler's fixed storage holds notes in a compact form: the eight even expression points stay with the note,
+// but a detailed curve (up to 32 breakpoints, about 190 bytes) is kept once in a small shared pool and the note names
+// its slot, so 1,024 notes do not each carry room for a curve. A clip with more curved notes than the pool holds plays
+// the rest as their eight even points (flattened from the curve), never allocating.
+struct PlayExpression {
+    std::array<std::int16_t, NoteExpression::points> bendCents{};
+    std::array<std::uint8_t, NoteExpression::points> pressure{};
+    std::array<std::uint8_t, NoteExpression::points> slide{64, 64, 64, 64, 64, 64, 64, 64};
+    std::uint8_t curveSlot{};   // 1-based index into the pool; 0 means the eight even points
+    bool present{};
+};
+struct ExpressionCurve {
+    std::array<NoteExpression::CurvePoint, NoteExpression::maxCurvePoints> points{};
+    std::uint16_t count{};
+};
+struct PlayNote {
+    std::uint32_t id{};
+    int pitch{60};
+    double startStep{}, lengthSteps{1.0};
+    float velocity{0.8f};
+    float probability{1.0f};
+    PlayExpression expression{};
+};
+// A NoteExpression with its curve flattened to the eight even points (what a note plays when the pool is full).
+inline NoteExpression flattenedExpression(NoteExpression e) noexcept {
+    if (e.curveCount < 2) { e.curveCount = 0; return e; }
+    for (int k = 0; k < NoteExpression::points; ++k) {
+        const auto v = e.at(static_cast<double>(k) / (NoteExpression::points - 1));
+        const auto i = static_cast<std::size_t>(k);
+        e.bendCents[i] = static_cast<std::int16_t>(std::clamp<long>(std::lround(v.bendSemitones * 100.0), -NoteExpression::maxBendCents, NoteExpression::maxBendCents));
+        e.pressure[i] = static_cast<std::uint8_t>(std::clamp<long>(std::lround(v.pressure * 127.0), 0, 127));
+        e.slide[i] = static_cast<std::uint8_t>(std::clamp<long>(std::lround((v.slide + 1.0) * 63.5), 0, 127));
+    }
+    e.curveCount = 0;
+    return e;
+}
+
 // MIDI-08 part 2: when send can also be called as send(pitch, velocity, on, voice, value), a note that carries MPE
 // expression plays as a voice of its own (0..expressionVoices-1, its own synth channel) instead of joining a held
 // gate, and `value` is its expression where it starts; `expression()` then gives each such voice's value at the
@@ -283,7 +346,7 @@ public:
             const int index = voiceNote[static_cast<std::size_t>(voice)];
             if (index < 0) continue;
             const auto& n = pattern.notes[static_cast<std::size_t>(index)];
-            f(voice, n.expression.at((position - n.startStep) / n.lengthSteps));
+            f(voice, valueOf(n, (position - n.startStep) / n.lengthSteps));
         }
     }
     int expressionVoicesInUse() const noexcept { return voicesInUse; }
@@ -437,25 +500,56 @@ private:
     // The notes the scheduler plays, in fixed storage it owns: loading a pattern
     // copies its notes in, so the audio thread never allocates or frees memory.
     struct Loaded {
-        std::array<PianoRollNote, PianoRollPattern::maxNotes> notes{};
-        std::size_t count{};
+        static constexpr std::size_t maxCurves = 64;
+        std::array<PlayNote, PianoRollPattern::maxNotes> notes{};
+        std::array<ExpressionCurve, maxCurves> curves{};
+        std::size_t count{}, curveCount{};
         int loopSteps{PianoRollPattern::defaultLoopSteps};
         void assign(const PianoRollPattern& source) noexcept {
             count = std::min(source.notes.size(), PianoRollPattern::maxNotes);
-            std::copy_n(source.notes.begin(), static_cast<std::ptrdiff_t>(count), notes.begin());
+            curveCount = 0;
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto& from = source.notes[i];
+                auto& to = notes[i];
+                to.id = from.id; to.pitch = from.pitch; to.startStep = from.startStep; to.lengthSteps = from.lengthSteps;
+                to.velocity = from.velocity; to.probability = from.probability;
+                const bool curved = from.expression.present && from.expression.curveCount >= 2;
+                const bool pooled = curved && curveCount < maxCurves;
+                const auto flat = pooled ? from.expression : flattenedExpression(from.expression);
+                to.expression.bendCents = flat.bendCents; to.expression.pressure = flat.pressure; to.expression.slide = flat.slide;
+                to.expression.present = flat.present;
+                to.expression.curveSlot = 0;
+                if (pooled) {
+                    auto& slot = curves[curveCount++];
+                    slot.points = from.expression.curve; slot.count = from.expression.curveCount;
+                    to.expression.curveSlot = static_cast<std::uint8_t>(curveCount);
+                }
+            }
             loopSteps = source.loopSteps;
         }
-        void clear() noexcept { count = 0; }
+        void clear() noexcept { count = 0; curveCount = 0; }
+        // The note's expression `fraction` of the way through it. Allocation-free.
+        NoteExpression::Value valueOf(const PlayNote& n, double fraction) const noexcept {
+            NoteExpression e;
+            e.bendCents = n.expression.bendCents; e.pressure = n.expression.pressure; e.slide = n.expression.slide;
+            if (n.expression.curveSlot != 0) {
+                const auto& c = curves[static_cast<std::size_t>(n.expression.curveSlot - 1)];
+                e.curve = c.points; e.curveCount = c.count;
+            }
+            return e.at(fraction);
+        }
     };
+    NoteExpression::Value valueOf(const PlayNote& n, double fraction) const noexcept { return pattern.valueOf(n, fraction); }
     struct Event { int ticks{}; std::size_t note{}; bool on{}; };
     static constexpr double tickTolerance = 1e-9;
-    static bool covers(const PianoRollNote& n, double position) noexcept {
+    template<class N>
+    static bool covers(const N& n, double position) noexcept {
         const double ticks = position * PianoRollPattern::ticksPerStep;
         const int start = PianoRollPattern::toTicks(n.startStep);
         const int end = start + PianoRollPattern::toTicks(n.lengthSteps);
         return start <= ticks + tickTolerance && ticks < end - tickTolerance;
     }
-    bool shouldPlay(const PianoRollNote& note) const noexcept {
+    bool shouldPlay(const PlayNote& note) const noexcept {
         if (note.probability >= 1.0f) return true;
         if (note.probability <= 0.0f) return false;
         std::uint32_t value = note.id ^ (cycle * 0x9e3779b9u + 0x85ebca6bu);
@@ -498,7 +592,7 @@ private:
                     auto& owner = voiceNote[static_cast<std::size_t>(voice)];
                     if (owner >= 0) continue;
                     owner = static_cast<int>(index); ++voicesInUse;
-                    send(n.pitch, n.velocity, true, voice, n.expression.at(0.0));
+                    send(n.pitch, n.velocity, true, voice, valueOf(n, 0.0));
                     return;
                 }
             }

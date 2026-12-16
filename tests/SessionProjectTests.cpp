@@ -784,6 +784,23 @@ static void noteExpressionSerializationTests() {
         require(!alien::parseSessionProject(juce::JSON::toString(root), parsed, error) && error.contains("MPE expression"),
                 "a malformed expression is refused");
     }
+    {   // format 71: timestamped breakpoints
+        alien::SessionProjectData curveSource, curveParsed;
+        alien::PianoRollPattern curved;
+        const auto id = curved.add(60, 0, 4, 0.8f);
+        alien::NoteExpression c; c.present = true; c.curveCount = 3;
+        c.curve[0] = {0, 0, 10, 64}; c.curve[1] = {30000, 1200, 90, 100}; c.curve[2] = {65535, -300, 127, 20};
+        require(curved.setExpression(id, c), "the curve is accepted");
+        curveSource.clips[0][0].pattern = std::make_shared<const alien::PianoRollPattern>(curved);
+        const auto curveJson = alien::serializeSessionProject(curveSource);
+        require(alien::parseSessionProject(curveJson, curveParsed, error), "a project with a curve opens");
+        require(curveParsed.clips[0][0].pattern->notes[0].expression == c, "the curve round-trips exactly");
+        auto root = juce::JSON::parse(curveJson);
+        auto* x = root.getDynamicObject()->getProperty("scenes")[0][0].getDynamicObject()->getProperty("notes")[0]
+                      .getDynamicObject()->getProperty("expression").getDynamicObject();
+        x->setProperty("curveSlide", juce::Array<juce::var>{juce::var(1)});
+        require(!alien::parseSessionProject(juce::JSON::toString(root), curveParsed, error), "mismatched curve arrays are refused");
+    }
     std::cout << "PASS: note expression is saved" << std::endl;
 }
 

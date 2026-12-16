@@ -593,7 +593,26 @@ static void drawExpressionTests() {
     require(withExpressionLaneValue({}, ExpressionLane::pressure, 99, 5.0).pressure.back() == 127, "points and values are clamped");
 }
 
+// MIDI-08 part 2 (format 71): drawing writes timestamped breakpoints, capped at 32 and kept in time order.
+static void expressionCurveDrawTests() {
+    PianoRollPattern pattern;
+    const auto a = pattern.add(60, 0, 8);
+    PianoRollSelection none;
+    require(processDrawExpression(pattern, none, ExpressionLane::pressure, 2.0, 0.0, 6.0, 1.0).changed(), "a line draws a curve");
+    const auto& e = pattern.find(a)->expression;
+    require(e.present && e.curveCount >= 2 && e.valid(), "the drawn curve is valid");
+    require(std::abs(expressionLaneAt(e, ExpressionLane::pressure, 0.25) - 0.0) < 0.01
+            && std::abs(expressionLaneAt(e, ExpressionLane::pressure, 0.75) - 1.0) < 0.01, "the curve reads back the drawn values at its ends");
+    require(std::abs(expressionLaneAt(e, ExpressionLane::pressure, 0.5) - 0.5) < 0.02, "and the line between");
+    NoteExpression many = neutralExpression();
+    for (int k = 0; k < 100; ++k) setExpressionCurveLane(many, ExpressionLane::slide, k / 99.0, (k % 2) ? 1.0 : 0.0);
+    require(many.valid() && many.curveCount == NoteExpression::maxCurvePoints, "drawing past 32 breakpoints stays at 32 and valid");
+    const auto flat = shapedExpression(e, ExpressionShape::swell);
+    require(flat.curveCount == 0 && flat.valid(), "a shape preset flattens a curve back to eight points");
+}
+
 int main() {
+    expressionCurveDrawTests();
     drawExpressionTests();
     expressionShapeTests();
     clearExpressionTests();
