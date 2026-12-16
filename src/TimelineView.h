@@ -215,20 +215,41 @@ public:
     // How tall every track row is, in pixels (28 to 120). A view setting, not part of the project; the scroll position stays put.
     void setRowHeight(int pixels) {
         pixels = std::clamp(pixels, minRowHeight, maxRowHeight);
-        if (pixels == rowPx) return;
+        const bool hadOwn = !trackHeights.empty();
+        trackHeights.clear();   // sizing every row at once makes them all alike again
+        if (pixels == rowPx && !hadOwn) return;
         rowPx = pixels;
         scrollYpx = std::clamp(scrollYpx, 0, maxScrollY());
         repaint(); notifyView();
     }
     // Small, Normal, Large and back to Small.
     void cycleRowHeight() { setRowHeight(rowPx < rowHeight ? rowHeight : rowPx < largeRowHeight ? largeRowHeight : smallRowHeight); }
+    // PARITY-32: one track's own row height, 28 to 120 px (view only, not saved); 0 gives it back to the shared height.
+    int trackRowHeight(int track) const {
+        if (track < 0 || track >= trackCount() || trackHeights.empty()) return rowPx;
+        const auto id = controller.document().trackId(TrackRole::session, track);
+        for (const auto& own : trackHeights) if (own.first == id) return own.second;
+        return rowPx;
+    }
+    bool setTrackRowHeight(int track, int pixels) {
+        if (track < 0 || track >= trackCount()) return false;
+        const auto id = controller.document().trackId(TrackRole::session, track);
+        const int was = trackRowHeight(track);
+        std::erase_if(trackHeights, [&](const auto& own) { return own.first == id; });
+        if (pixels > 0 && std::clamp(pixels, minRowHeight, maxRowHeight) != rowPx) trackHeights.emplace_back(id, std::clamp(pixels, minRowHeight, maxRowHeight));
+        if (trackRowHeight(track) == was) return false;
+        scrollYpx = std::clamp(scrollYpx, 0, maxScrollY());
+        repaint(); notifyView();
+        return true;
+    }
+    int rowHeightAt(int displayRow) const { return displayRow >= 0 && displayRow < trackCount() ? trackRowHeight(displayRow) : rowPx; }
     int contentHeight() const noexcept { return displayRowCount() * rowPx + extraLanesAbove(displayRowCount()); }
     int maxScrollY() const noexcept { return std::max(0, contentHeight() - laneAreaHeight()); }
     double xForTick(double tick) const noexcept { return headerWidth + (tick - scrollX) * ppt; }
     double tickAtX(double x) const noexcept { return scrollX + (x - headerWidth) / ppt; }
     int rowTop(int displayRow) const noexcept { return topHeight + displayRow * rowPx + extraLanesAbove(displayRow) - scrollYpx; }
     int blockHeight(int displayRow) const noexcept {
-        return rowPx + automationHeightAt(displayRow) + takeLaneCount(timelineRow(displayRow)) * takeLaneHeight;
+        return rowHeightAt(displayRow) + automationHeightAt(displayRow) + takeLaneCount(timelineRow(displayRow)) * takeLaneHeight;
     }
     int automationHeightAt(int displayRow) const noexcept {
         return inlineAutomationRow >= 0 && displayRow == inlineAutomationRow ? inlineAutomationHeight : 0;
@@ -242,13 +263,13 @@ public:
     }
     juce::Rectangle<int> inlineAutomationBounds() const noexcept {
         if (inlineAutomationRow < 0) return {};
-        return {0, rowTop(inlineAutomationRow) + rowPx, getWidth(), inlineAutomationHeight};
+        return {0, rowTop(inlineAutomationRow) + rowHeightAt(inlineAutomationRow), getWidth(), inlineAutomationHeight};
     }
     // The row whose block (with automation and take lanes) is at `y`.
     int displayRowAt(int y) const noexcept {
         if (y < topHeight) return -1;
         const int at = y - topHeight + scrollYpx;
-        if (laneTracks.empty() && inlineAutomationRow < 0) {
+        if (laneTracks.empty() && inlineAutomationRow < 0 && trackHeights.empty()) {
             const int row = at / rowPx;
             return row >= 0 && row < displayRowCount() ? row : -1;
         }
@@ -258,10 +279,10 @@ public:
         }
         return -1;
     }
-    juce::Rectangle<int> rowBounds(int row) const noexcept { return {0, rowTop(displayRowOf(row)), getWidth(), rowPx}; }
+    juce::Rectangle<int> rowBounds(int row) const noexcept { return {0, rowTop(displayRowOf(row)), getWidth(), rowHeightAt(displayRowOf(row))}; }
     juce::Rectangle<float> regionBounds(const timeline::Region& r) const noexcept {
         const float x0 = static_cast<float>(xForTick(static_cast<double>(r.start))), x1 = static_cast<float>(xForTick(static_cast<double>(r.end())));
-        return {x0, static_cast<float>(rowTop(displayRowOf(r.row)) + 3), std::max(1.0f, x1 - x0), static_cast<float>(rowPx - 6)};
+        return {x0, static_cast<float>(rowTop(displayRowOf(r.row)) + 3), std::max(1.0f, x1 - x0), static_cast<float>(rowHeightAt(displayRowOf(r.row)) - 6)};
     }
     juce::Rectangle<float> regionBounds(std::uint32_t id) const noexcept {
         const auto* r = shown().find(id);
@@ -312,6 +333,14 @@ public:
         return count;
     }
     int extraLanesAbove(int displayRow) const noexcept {
+        int own = 0;   // the rows above with a height of their own
+        for (const auto& h : trackHeights) {
+            const int slot = controller.document().trackSlot(h.first, TrackRole::session);
+            if (slot >= 0 && slot < displayRow) own += h.second - rowPx;
+        }
+        return own + extraLanesAboveFixed(displayRow);
+    }
+    int extraLanesAboveFixed(int displayRow) const noexcept {
         const int automation = inlineAutomationRow >= 0 && inlineAutomationRow < displayRow ? inlineAutomationHeight : 0;
         if (laneTracks.empty()) return automation;
         int lanes = 0;
@@ -335,7 +364,7 @@ public:
     // Lane `lane` under a track, across the header and the lanes.
     juce::Rectangle<int> takeLaneBounds(int track, int lane) const noexcept {
         const int displayRow = displayRowOf(track);
-        return {0, rowTop(displayRow) + rowPx + automationHeightAt(displayRow) + lane * takeLaneHeight,
+        return {0, rowTop(displayRow) + rowHeightAt(displayRow) + automationHeightAt(displayRow) + lane * takeLaneHeight,
                 getWidth(), takeLaneHeight};
     }
     // Where a take is drawn in its lane: at its song position, like a clip.
@@ -593,10 +622,11 @@ public:
         if (!markerThere) selectedMarker = 0;
         if (takeById(selectedTake) == nullptr) selectedTake = 0;
         if (laneScope != controller.document().identityScope) {
-            laneTracks.clear(); laneScope = controller.document().identityScope; timeSelection.reset();
+            laneTracks.clear(); trackHeights.clear(); laneScope = controller.document().identityScope; timeSelection.reset();
         }
         if (timeSelection && timeSelection->second > t.length()) timeSelection.reset();
         std::erase_if(laneTracks, [&](TrackId id) { return controller.document().trackSlot(id, TrackRole::session) < 0; });
+        std::erase_if(trackHeights, [&](const auto& own) { return controller.document().trackSlot(own.first, TrackRole::session) < 0; });
         cursor = std::clamp<std::int64_t>(cursor, 0, t.length());
         const int d = displayRowOf(focus);
         if (d < 0 || d >= displayRowCount()) focus = timelineRow(0);
@@ -1155,7 +1185,7 @@ public:
         plan.message = "Drop on a free track lane, to the right of its name.";
         if (!getLocalBounds().contains(pointer) || pointer.x < headerWidth || pointer.y < topHeight) return plan;
         const int displayRow = displayRowAt(pointer.y);
-        if (displayRow < 0 || pointer.y >= rowTop(displayRow) + rowPx) return plan;
+        if (displayRow < 0 || pointer.y >= rowTop(displayRow) + rowHeightAt(displayRow)) return plan;
         plan.row = timelineRow(displayRow);
         const auto& d = controller.document();
         if (!controller.canImportBrowserSample(plan.row, d.selectedScene, true)) return plan;
@@ -1182,7 +1212,7 @@ public:
     // The clip list's double-click: the item at the play position, on the focused pattern lane or the clip's own track.
     bool placeItemAtCursor(const clipbin::Item& item) {
         const int lane = timeline::isPatternRow(focus) ? focus : timeline::rackRowBase;
-        const auto pointer = juce::Point<int>(juce::roundToInt(xForTick(static_cast<double>(cursor))), rowTop(displayRowOf(lane)) + rowPx / 2);
+        const auto pointer = juce::Point<int>(juce::roundToInt(xForTick(static_cast<double>(cursor))), rowTop(displayRowOf(lane)) + rowHeightAt(displayRowOf(lane)) / 2);
         auto plan = planDrop(item, {std::max(pointer.x, headerWidth), pointer.y});
         if (!plan.valid) { say(plan.message); return false; }
         plan.tick = cursor;   // exactly where the play position is, not the grid point nearest to a pixel
@@ -1265,7 +1295,7 @@ public:
         return menu;
     }
     void showPlaceMenu(int row, std::int64_t tick) {
-        const auto area = juce::Rectangle<int>(juce::roundToInt(xForTick(static_cast<double>(tick))), rowTop(displayRowOf(row)), 1, rowPx);
+        const auto area = juce::Rectangle<int>(juce::roundToInt(xForTick(static_cast<double>(tick))), rowTop(displayRowOf(row)), 1, rowHeightAt(displayRowOf(row)));
         launch(placeMenu(row), area, [this, row, tick](int id) {
             if (id == placeNewClip) newClipHere(row, tick);
             else if (id >= placePatternBase && id < placePatternBase + 1000) place(row, id - placePatternBase, tick);
@@ -1413,7 +1443,7 @@ public:
             return hit;
         }
         hit.displayRow = displayRowAt(p.y);
-        if (const int below = hit.displayRow >= 0 ? p.y - rowTop(hit.displayRow) - rowPx : -1; below >= 0) {
+        if (const int below = hit.displayRow >= 0 ? p.y - rowTop(hit.displayRow) - rowHeightAt(hit.displayRow) : -1; below >= 0) {
             // Under the row: one of its track's take lanes, in the header (its label) or across the lanes.
             const int takeOffset = below - automationHeightAt(hit.displayRow);
             if (takeOffset < 0 || takeLaneCount(timelineRow(hit.displayRow)) == 0) return hit;
@@ -1855,6 +1885,10 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
         const float dy = wheel.isReversed ? -wheel.deltaY : wheel.deltaY;
+        if (e.mods.isCommandDown() && e.mods.isAltDown()) {   // only the track under the pointer
+            if (const int row = displayRowAt(e.y); row >= 0 && row < trackCount()) setTrackRowHeight(row, trackRowHeight(row) + juce::roundToInt(dy * 12.0f));
+            return;
+        }
         if (e.mods.isCommandDown() && e.mods.isShiftDown()) { setRowHeight(rowPx + juce::roundToInt(dy * 12.0f)); return; }
         if (e.mods.isCommandDown()) { zoomBy(std::pow(1.6, static_cast<double>(dy) * 2.0), e.x); return; }
         if (e.mods.isShiftDown() || wheel.deltaX != 0.0f) {
@@ -2865,8 +2899,8 @@ private:
             const int y = rowTop(d);
             if (y + blockHeight(d) < topHeight || y > getHeight()) continue;
             g.setColour(d % 2 == 0 ? col::surface : col::raised.withAlpha(0.55f));
-            g.fillRect(lanes.getX(), y, lanes.getWidth(), rowPx);
-            if (d == displayRowOf(focus)) { g.setColour(col::accent.withAlpha(0.05f)); g.fillRect(lanes.getX(), y, lanes.getWidth(), rowPx); }
+            g.fillRect(lanes.getX(), y, lanes.getWidth(), rowHeightAt(d));
+            if (d == displayRowOf(focus)) { g.setColour(col::accent.withAlpha(0.05f)); g.fillRect(lanes.getX(), y, lanes.getWidth(), rowHeightAt(d)); }
             if (d == trackCount()) { g.setColour(col::lineStrong); g.fillRect(lanes.getX(), y, lanes.getWidth(), 2); }
             for (int lane = 0, count = takeLaneCount(timelineRow(d)); lane < count; ++lane) {   // the take lanes: sunk below the row
                 const int top = takeLaneBounds(timelineRow(d), lane).getY();
@@ -2922,7 +2956,7 @@ private:
             // A row from the clip list is being dragged over: show the lane and where its clip would sit.
             const int displayRow = displayRowOf(dropGhost.row);
             g.setColour(col::accent.withAlpha(0.10f));
-            g.fillRect(lanes.getX(), rowTop(displayRow), lanes.getWidth(), rowPx);
+            g.fillRect(lanes.getX(), rowTop(displayRow), lanes.getWidth(), rowHeightAt(displayRow));
             timeline::Region ghost; ghost.row = dropGhost.row; ghost.source = dropGhost.source; ghost.start = dropGhost.tick; ghost.length = dropGhost.length;
             const auto box = regionBounds(ghost);
             g.setColour(rowColour(ghost.row).withAlpha(0.35f)); g.fillRoundedRectangle(box, 4.0f);
@@ -3194,8 +3228,8 @@ private:
             const int row = timelineRow(i);
             const bool isLane = timeline::isPatternRow(row);
             g.setColour(i == displayRowOf(focus) ? col::hover : (i % 2 == 0 ? col::raised : col::control.withAlpha(0.5f)));
-            g.fillRect(0, y, headerWidth - 1, rowPx);
-            g.setColour(rowColour(row)); g.fillRect(0, y, 4, rowPx);
+            g.fillRect(0, y, headerWidth - 1, rowHeightAt(i));
+            g.setColour(rowColour(row)); g.fillRect(0, y, 4, rowHeightAt(i));
             g.setColour(col::text); g.setFont(ui::font(12.0f, true));
             const juce::String name = isLane ? "Pattern lane " + juce::String(row - timeline::rackRowBase + 1) : d.tracks[static_cast<std::size_t>(row)].name;
             const int textWidth = headerWidth - (isLane ? 20 : 48);
@@ -3203,7 +3237,7 @@ private:
             g.setColour(col::textFaint); g.setFont(ui::font(10.5f));
             if (isLane) { g.drawText("Channel Rack", 12, y + 24, textWidth, 14, juce::Justification::centredLeft, true); }
             else paintRecordingControls(g, i, row);
-            g.setColour(col::line); g.fillRect(0, y + rowPx - 1, headerWidth, 1);
+            g.setColour(col::line); g.fillRect(0, y + rowHeightAt(i) - 1, headerWidth, 1);
             if (!isLane) paintTakeLaneHeaders(g, i, row);
         }
         g.setColour(col::lineStrong); g.fillRect(headerWidth - 1, topHeight, 1, getHeight() - topHeight);
@@ -3256,7 +3290,7 @@ private:
         g.fillEllipse(arm.withSizeKeepingCentre(7.0f, 7.0f));
         if (s.armed || s.monitoring()) {   // input level along the bottom of the row
             const float level = std::min(1.0f, inputLevel(track));
-            const auto meter = juce::Rectangle<float>(12.0f, static_cast<float>(y + rowPx - 5), static_cast<float>(headerWidth - 24), 2.0f);
+            const auto meter = juce::Rectangle<float>(12.0f, static_cast<float>(y + rowHeightAt(track) - 5), static_cast<float>(headerWidth - 24), 2.0f);
             g.setColour(col::inset); g.fillRect(meter);
             g.setColour(level > 0.95f ? recordRed : col::accent);
             g.fillRect(meter.withWidth(meter.getWidth() * level));
@@ -3383,6 +3417,7 @@ private:
     bool automationFollowsClips{};
     std::optional<timeline::Timeline> preview;
     std::uint32_t laneScope{};
+    std::vector<std::pair<TrackId, int>> trackHeights;   // tracks with a row height of their own (PARITY-32; view only, not saved)
     std::vector<TrackId> laneTracks;   // ids of the tracks showing their take lanes (view only, not saved)
     std::uint32_t selectedTake{0};
     DropPlan dropGhost;   // where a row dragged from the clip list would land, while it is over the lanes
