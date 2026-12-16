@@ -97,6 +97,7 @@ void ToneEngine::prepare(double rate) {
 void ToneEngine::audioDeviceStopped() {
     cueOutput.activeChannels.store(0);
     if (auto* take = capture.load()) take->done.store(true);
+    if (auto* sink = bounce.load()) sink->done.store(true);   // the export hears the device go: what it holds is not the song
     resetRecordingForDeviceChange();
     plugins->hardware.inputCount.store(0); plugins->hardware.outputCount.store(0);
     for (std::size_t track = 0; track < boundSlots; ++track)   // only adopted slots have note state
@@ -242,7 +243,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         const bool begins = playNow && (!wasPlaying || wasMode != modeNow);
         const auto stopAt = timelineEnd.load(std::memory_order_relaxed);
         timelineStopAt = stopAt >= 0 ? static_cast<double>(stopAt) : std::numeric_limits<double>::max();
-        const auto request = timelineSeek.exchange(-1);
+        // A real-time export's start is applied when the transport begins; a click on the ruler during it does not move the song.
+        const auto asked = timelineSeek.exchange(-1);
+        const auto request = bounce.load(std::memory_order_relaxed) != nullptr && wasPlaying ? std::int64_t{-1} : asked;
         if (request >= 0) timelineStart = static_cast<double>(std::min<std::int64_t>(request, alien::timeline::maxLength));
         if (begins) seekTimeline(timelineStart, true);
         else if (request >= 0 && playNow) seekTimeline(timelineStart, true);
@@ -253,7 +256,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     wasPlaying = playNow; wasMode = modeNow;
     synth.setPatch(liveSound.applied(alien::presets[static_cast<std::size_t>(juce::jlimit(0, alien::presetCount - 1, preset.load()))]));
     // Offline renders have no device mask and include direct tracks in the stereo mix.
-    const auto activeOutputs = cueOutput.activeChannels.load(std::memory_order_relaxed);
+    auto* const bounceSink = bounce.load(std::memory_order_acquire);
+    // The export's file begins with the first block of playback and runs on through the tail after the song ends, when
+    // the transport has stopped but the effects and voices still ring: the idle blocks before it are not the song.
+    if (bounceSink == nullptr) bounceStarted = false; else if (playNow) bounceStarted = true;
+    const auto activeOutputs = bounceSink != nullptr ? std::uint64_t{0} : cueOutput.activeChannels.load(std::memory_order_relaxed);
     const int cueTarget = cueOutput.target.load(std::memory_order_relaxed);
     const int cueChannel = alien::hardwareCallbackChannel(activeOutputs, cueTarget);
     const bool cueAvailable = cueChannel >= 0 && cueChannel + 1 < channels
@@ -921,6 +928,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             masterSpectrum.push(left, right);
             masterStereo.push(left, right);
         }
+        if (bounceSink != nullptr) {   // the mix alone, limited as the outputs are
+            const float l = compared[0] * masterRamp, r = compared[1] * masterRamp;
+            bounceBlock[0][static_cast<std::size_t>(i)] = std::isfinite(l) ? alien::softLimit(l) : 0.0f;
+            bounceBlock[1][static_cast<std::size_t>(i)] = std::isfinite(r) ? alien::softLimit(r) : 0.0f;
+        }
         const float clickSample = clickBuffer[static_cast<std::size_t>(i)];
         for (int c = 0; c < std::min(channels, 2); ++c) if (outputs[c]) {
             const float sample = (c == 0 ? left : right) + (cueOnMain ? clickSample : 0.0f);
@@ -934,6 +946,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 if (!sharedCue) out = std::isfinite(out) ? alien::softLimit(out) : 0.0f;
             }
         }
+    }
+    if (bounceSink != nullptr && bounceStarted) {
+        const float* const mix[]{bounceBlock[0].data(), bounceBlock[1].data()};
+        bounceSink->append(mix, 2, samples);
     }
     // Limit each direct output once, after all tracks and any shared Cue have been summed.
     while (directChannels != 0) {

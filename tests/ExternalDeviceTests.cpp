@@ -3,6 +3,7 @@
 #include "HardwareIO.h"
 #include "PianoRollProcessing.h"
 #include "PluginHost.h"
+#include "RealtimeBounce.h"
 #include "RackSounds.h"
 #include "StockEffectEditors.h"
 #include "ToneEngine.h"
@@ -13,7 +14,9 @@
 #include <new>
 #include <limits>
 #include <memory>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 // Count heap allocations made on the calling thread so the audio path can be proven allocation-free.
@@ -449,6 +452,186 @@ static void renderChecksFollowWhatIsRendered() {
     project->plugins[0].layers = {layer};
     check(externalDeviceBlockingRender(*project, -1) == refusal("Track 1"), "a device in a layer's FX counts too");
     check(sessionProjectFormatVersion >= 70, "projects with the device are format 70 or later");
+}
+
+
+// ---- Real-time export (hardware bounce) ----
+static std::vector<std::vector<float>> readFloats(const juce::File& file) {
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatReader> in(wav.createReaderFor(file.createInputStream().release(), true));
+    std::vector<std::vector<float>> out;
+    if (!in) return out;
+    juce::AudioBuffer<float> buffer(static_cast<int>(in->numChannels), static_cast<int>(in->lengthInSamples));
+    in->read(&buffer, 0, buffer.getNumSamples(), 0, true, true);
+    for (int c = 0; c < buffer.getNumChannels(); ++c)
+        out.emplace_back(buffer.getReadPointer(c), buffer.getReadPointer(c) + buffer.getNumSamples());
+    return out;
+}
+
+// The part of the app that plays the song for a real-time export: a live engine set up as the offline render sets its
+// own, and a fake device thread that calls its callback in time, the way a sound card would.
+struct LiveBounce {
+    ExportSong s;
+    std::unique_ptr<ToneEngine> engine = std::make_unique<ToneEngine>();
+    RealtimeBounce bounce{48000.0};
+    std::atomic<bool> stopDevice{false}, play{false};
+    std::thread device;
+    int blockFrames = 512, idleBlocks = 5, pauseMs = 1;
+    explicit LiveBounce(bool metronome = false) {
+        engine->prepare(48000);
+        check(engine->setActiveTracks(s.project->trackCount()), "tracks");
+        check(engine->prepareRackChannels(s.project->channelRack.channelCount), "rack channels");
+        engine->bpm.store(s.project->bpm);
+        engine->patternMode.store(2);
+        for (std::size_t t = 0; t < static_cast<std::size_t>(s.project->trackCount()); ++t) engine->tracks[t].set(s.project->trackSettings[t]);
+        auto live = std::make_shared<ArrangementPlayback>(*s.song);
+        live->timeline.loopEnabled = false; live->timeline.tempo = s.project->bpm;
+        check(engine->arrangementMailbox.publish(std::shared_ptr<const ArrangementPlayback>(live)), "publish the song");
+        for (std::size_t c = 0; c < s.options.rackClips.size(); ++c) engine->rackSamples[c].store(s.options.rackClips[c]);
+        engine->rackMailbox.publish(s.project->channelRack.snapshot());
+        engine->masterControls.gain.store(s.project->masterGain);
+        engine->recording.metronome.store(metronome);
+        engine->timelineSeek.store(0);
+        engine->bounce.store(&bounce.queue);
+    }
+    void startDevice() {
+        device = std::thread([this] {
+            juce::AudioBuffer<float> out(2, blockFrames);
+            float* pointers[]{out.getWritePointer(0), out.getWritePointer(1)};
+            for (int block = 0; !stopDevice.load(); ++block) {
+                if (block == idleBlocks) engine->playing.store(true);
+                out.clear();
+                engine->audioDeviceIOCallbackWithContext(nullptr, 0, pointers, 2, blockFrames, {});
+                std::this_thread::sleep_for(std::chrono::milliseconds(pauseMs));
+            }
+        });
+    }
+    void endDevice() { stopDevice.store(true); if (device.joinable()) device.join(); engine->bounce.store(nullptr); }
+    ~LiveBounce() { endDevice(); }
+};
+
+static void realtimeExportMatchesOffline() {
+    const auto offline = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-offline", ".wav");
+    const auto realtime = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-realtime", ".wav");
+    juce::String error;
+    {
+        ExportSong s;
+        s.options.file.dither = false;
+        check(s.exports(offline, error), "offline render: " + error.toStdString());
+    }
+    for (const bool metronome : {false, true}) {
+        realtime.deleteFile();
+        LiveBounce live(metronome);
+        live.s.options.file.dither = false;
+        live.s.options.realtime = &live.bounce;
+        live.startDevice();
+        error.clear();
+        const bool ok = live.s.exports(realtime, error, live.engine.get());
+        live.endDevice();
+        check(ok, "real-time export: " + error.toStdString() + " (queued " + std::to_string(live.bounce.queue.frames.load())
+            + ", playing " + std::to_string(live.engine->playing.load()) + ", position " + std::to_string(live.engine->timelinePosition.load()) + ")");
+        if (!ok) continue;
+        const auto a = readFloats(offline), b = readFloats(realtime);
+        check(a.size() == 2 && b.size() == 2, "both files are stereo");
+        if (a.size() != 2 || b.size() != 2) continue;
+        check(a[0].size() == b[0].size(), std::string("same length: ") + std::to_string(a[0].size()) + " vs " + std::to_string(b[0].size()));
+        bool same = a[0].size() == b[0].size(), sound = false;
+        for (std::size_t c = 0; c < 2 && same; ++c)
+            for (std::size_t i = 0; i < a[c].size(); ++i) { same = same && a[c][i] == b[c][i]; sound = sound || a[c][i] != 0.0f; }
+        check(same, std::string("sample for sample the offline render") + (metronome ? " (click on in the app, not in the file)" : ""));
+        check(sound, "and it is not silence");
+    }
+    offline.deleteFile(); realtime.deleteFile();
+}
+
+static void realtimeExportCancelsAndKeepsTheFile() {
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-realtime", ".wav");
+    check(file.replaceWithText("keep me"), "an existing file");
+    LiveBounce live;
+    live.s.options.realtime = &live.bounce;
+    live.pauseMs = 5;
+    std::atomic<bool> cancel{false};
+    live.startDevice();
+    std::thread stopper([&] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); cancel.store(true); });
+    juce::String error; DrumSamplePointers drums{};
+    const bool ok = exportArrangementWav(file, *live.s.project, *live.s.song, drums, cancel, error, live.engine.get(), live.s.options);
+    stopper.join(); live.endDevice();
+    check(!ok && error == "Export cancelled; existing file unchanged.", "cancelling ends the export: " + error.toStdString());
+    check(file.loadFileAsString() == "keep me", "the existing file is unchanged");
+    file.deleteFile();
+}
+
+static void realtimeExportRefusesWrongRate() {
+    LiveBounce live;
+    live.s.options.realtime = &live.bounce;
+    live.s.options.file.sampleRate = 44100;
+    juce::String error;
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-realtime", ".wav");
+    check(!live.s.exports(file, error, live.engine.get()) && error.contains("48000"), "the file is written at the device's rate: " + error.toStdString());
+    check(!file.exists(), "and nothing is written");
+}
+
+static void realtimeExportWithHardwareIsAllowed() {
+    LiveBounce live;
+    live.s.project->plugins[0].effects = {externalState()};
+    live.s.options.realtime = &live.bounce;
+    live.s.options.file.sampleRate = 44100;   // fails on the rate, which is checked after the device refusal would have been
+    juce::String error;
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-realtime", ".wav");
+    check(!live.s.exports(file, error, live.engine.get()) && !error.contains("only runs on the audio device"), "a hardware device does not stop a real-time export");
+    file.deleteFile();
+}
+
+static void realtimeSourceReportsLostAudio() {
+    std::atomic<bool> never{false};
+    juce::AudioBuffer<float> got(2, 256);
+    float* out[]{got.getWritePointer(0), got.getWritePointer(1)};
+    std::vector<float> ramp(2000); for (std::size_t i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<float>(i) * 1.0e-4f;
+    const float* in[]{ramp.data(), ramp.data()};
+    juce::String why;
+    {   // delivers what the queue accepted, in order, then says it overran
+        RealtimeBounce rb(48000.0, 1024);
+        rb.queue.append(in, 2, 2000);
+        bool inOrder = true;
+        for (int block = 0; block < 4; ++block) {
+            inOrder = inOrder && rb.pull(out, 256, never, "cancelled", why)
+                && got.getSample(0, 255) == ramp[static_cast<std::size_t>(block * 256 + 255)];
+        }
+        check(inOrder, "the frames the queue accepted arrive in order");
+        check(!rb.pull(out, 256, never, "cancelled", why) && why.contains("fell behind"), "then an overrun is reported: " + why.toStdString());
+    }
+    {   // the device stopped
+        RealtimeBounce rb(48000.0, 1024);
+        rb.queue.append(in, 2, 100); rb.queue.done.store(true);
+        check(!rb.pull(out, 256, never, "cancelled", why) && why.contains("stopped or changed"), "a stopped device is reported: " + why.toStdString());
+    }
+    {   // a dropout counted by the device
+        RealtimeBounce rb(48000.0, 1024);
+        std::atomic<std::int64_t> count{0}; rb.dropouts = [&] { return count.load(); }; rb.begin(); count.store(1);
+        check(!rb.pull(out, 256, never, "cancelled", why) && why.contains("dropped audio"), "a dropout is reported: " + why.toStdString());
+    }
+    {   // nothing arrives
+        RealtimeBounce rb(48000.0, 1024); rb.stallLimit = std::chrono::milliseconds(30);
+        check(!rb.pull(out, 256, never, "cancelled", why) && why.contains("No audio arrived"), "a stalled device is reported: " + why.toStdString());
+    }
+    {   // cancelling ends the wait
+        RealtimeBounce rb(48000.0, 1024); std::atomic<bool> stop{true};
+        check(!rb.pull(out, 256, stop, "cancelled", why) && why == "cancelled", "cancel ends the wait");
+    }
+}
+
+static void bounceTapSkipsIdleAndDirectOutputs() {
+    ToneEngine engine; engine.prepare(48000);
+    RecordingQueue queue(48000.0, 2);
+    engine.bounce.store(&queue);
+    juce::AudioBuffer<float> out(2, 512);
+    float* pointers[]{out.getWritePointer(0), out.getWritePointer(1)};
+    engine.audioDeviceIOCallbackWithContext(nullptr, 0, pointers, 2, 512, {});
+    check(queue.empty(), "an idle engine gives the export nothing");
+    engine.playing.store(true);
+    engine.audioDeviceIOCallbackWithContext(nullptr, 0, pointers, 2, 512, {});
+    check(queue.frames.load() == 512, "a playing engine gives every frame");
+    engine.bounce.store(nullptr);
 }
 
 static juce::StringArray items(const juce::ComboBox& box) {
@@ -1063,6 +1246,12 @@ int main() {
     instrumentStateRoundTrips();
     pingIgnoresAudioStillInFlight();
     analysisRendersWithoutMasterDevice();
+    realtimeExportMatchesOffline();
+    realtimeExportCancelsAndKeepsTheFile();
+    realtimeExportRefusesWrongRate();
+    realtimeExportWithHardwareIsAllowed();
+    realtimeSourceReportsLostAudio();
+    bounceTapSkipsIdleAndDirectOutputs();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("External device tests passed.");
     return 0;
