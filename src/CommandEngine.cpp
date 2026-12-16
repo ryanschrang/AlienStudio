@@ -245,6 +245,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::move: return "Move " + clips + " by " + ticks + " ticks" + (edit->lanes != 0 ? " and " + juce::String(edit->lanes) + " lanes" : juce::String{});
         case Kind::trimStart: return "Trim the start of " + clips + " to tick " + ticks;
         case Kind::trimEnd: return "End " + clips + " at tick " + ticks;
+        case Kind::stretch: return "Stretch " + clips + " to end at tick " + ticks;
         case Kind::slip: return "Slip the source under " + clips + " by " + ticks + " ticks";
         case Kind::remove: return "Delete " + clips;
         case Kind::mute: return (edit->on ? "Mute " : "Unmute ") + clips;
@@ -1466,6 +1467,7 @@ std::optional<song_clip::Edit> songClipEdit(const Command& command) {
     if (const auto* c = std::get_if<MoveSongClips>(&command)) { e.kind = Kind::move; e.clips = c->clips; e.ticks = c->ticks; e.lanes = c->lanes; e.followAutomation = c->followAutomation; return e; }
     if (const auto* c = std::get_if<TrimSongClipStart>(&command)) { e.kind = Kind::trimStart; e.clips = {c->clip}; e.ticks = c->tick; e.followAutomation = c->followAutomation; return e; }
     if (const auto* c = std::get_if<TrimSongClipEnd>(&command)) { e.kind = Kind::trimEnd; e.clips = {c->clip}; e.ticks = c->tick; e.followAutomation = c->followAutomation; return e; }
+    if (const auto* c = std::get_if<StretchSongClip>(&command)) { e.kind = Kind::stretch; e.clips = {c->clip}; e.ticks = c->tick; return e; }
     if (const auto* c = std::get_if<SlipSongClips>(&command)) { e.kind = Kind::slip; e.clips = c->clips; e.ticks = c->ticks; return e; }
     if (const auto* c = std::get_if<DeleteSongClips>(&command)) { e.kind = Kind::remove; e.clips = c->clips; e.followAutomation = c->followAutomation; return e; }
     if (const auto* c = std::get_if<SetSongClipsMuted>(&command)) { e.kind = Kind::mute; e.clips = c->clips; e.on = c->muted; return e; }

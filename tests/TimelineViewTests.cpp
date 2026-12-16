@@ -428,6 +428,20 @@ static void placingChecks() {
     rig.doubleClick(rig.at(0, 2));
     const auto* audio = rig.t().regionAt(2, 0);
     require(audio != nullptr && audio->source == 0 && audio->length == 2 * bar && audio->audioOffset == 0.0, "an audio clip lasts as long as the file at this tempo");
+    // Shift-drag on its right edge stretches the audio instead of trimming it (PARITY-16).
+    {
+        const auto unstretched = rig.t();
+        const auto id = audio->id;
+        const auto edge = rig.at(2 * bar, 2) - juce::Point<int>(2, 0);
+        rig.drag(edge, {edge.withX(rig.at(4 * bar, 2).x - 2)}, shiftLeft);
+        const auto* stretched = rig.t().find(id);
+        require(stretched != nullptr && stretched->length == 4 * bar && stretched->warp.size() == 2 && stretched->warp.back().seconds == 4.0,
+                "Shift-drag stretches the audio over the new length");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        require(rig.oneUndoRestores(unstretched), "a stretch is one undo step");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        audio = rig.t().regionAt(2, 0);
+    }
     // A track with nothing in it starts a new, empty clip instead (the longer checks are in newClipChecks).
     rig.messages.clear();
     const auto count = rig.t().regions.size();

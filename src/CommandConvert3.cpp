@@ -69,5 +69,6 @@ ALIEN_COMMAND_CONVERSION(SetSceneTrigger)
 ALIEN_COMMAND_CONVERSION(SetMacroLfo)
 ALIEN_COMMAND_CONVERSION(SetMacroFollower)
 ALIEN_COMMAND_CONVERSION(SetTrackFolders)
-static_assert(std::variant_size_v<CommandVariant> == 221, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(StretchSongClip)
+static_assert(std::variant_size_v<CommandVariant> == 222, "list a new command type above");
 } // namespace alien::command

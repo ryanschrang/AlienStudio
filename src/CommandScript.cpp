@@ -257,7 +257,7 @@ juce::var arguments(const Command& command) {
         if (edit->followAutomation) object->setProperty("followAutomation", true);
         if (song_clip::oneClip(edit->kind)) {
             object->setProperty("clip", id(edit->clips[0]));
-            object->setProperty(edit->kind == Kind::trimStart || edit->kind == Kind::trimEnd ? "tick" : "ticks", static_cast<juce::int64>(edit->ticks));
+            object->setProperty(edit->kind == Kind::trimStart || edit->kind == Kind::trimEnd || edit->kind == Kind::stretch ? "tick" : "ticks", static_cast<juce::int64>(edit->ticks));
             return result;
         }
         juce::Array<juce::var> list;
@@ -615,6 +615,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     for (const int index : {94, 95, 96, 98, 112, 113}) allowed[index].add("followAutomation");
     allowed[203] = juce::StringArray{"track", "source", "channel"};
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
+    allowed[221] = juce::StringArray{"clip", "tick"};
     allowed[205] = juce::StringArray{"track"};
     allowed[206] = juce::StringArray{"track", "devices"};
     allowed[208] = juce::StringArray{"pattern"};
@@ -1073,6 +1074,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }
         case 203: { command = SetTrackMidiInput{integer("track"), integer("source"), integer("channel")}; break; }
+        case 221: { const auto id = marker("clip"); command = StretchSongClip{id, wide("tick")}; break; }
         case 204: { auto ids = clips("clips"); command = SetSongClipPitch{std::move(ids), integer("semitones"), integer("cents")}; break; }
         case 205: command = FlattenTrack{integer("track")}; break;
         case 206: {

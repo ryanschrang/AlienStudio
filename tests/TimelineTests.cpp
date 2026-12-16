@@ -856,12 +856,38 @@ static void warpMarkerChecks() {
     const auto same=t;check(t.move({rightId},ticksPerBeat) && t.find(rightId)->warp==anchors && !t.playbackEquals(same),"move retains markers but changes playback");
 }
 
+static void stretchChecks() {
+    using namespace alien::timeline;
+    Timeline t; Region r; r.length=4*ticksPerBeat; r.audioOffset=1.0;   // 2 s of source from 1 s at 120 BPM
+    std::uint32_t id{}; check(t.place(r,&id),"place an audio region");
+    check(t.stretch(id,8*ticksPerBeat),"stretch to twice the length");
+    const auto* a=t.find(id);
+    check(a->length==8*ticksPerBeat && a->warp.size()==2 && std::abs(a->audioOffset-1.0)<1e-10
+          && std::abs(warpSeconds(a->warp,a->offset)-1.0)<1e-10 && std::abs(warpSeconds(a->warp,a->offset+a->length)-3.0)<1e-10,
+          "the same source now fills twice the time");
+    check(t.stretch(id,2*ticksPerBeat),"stretch a warped region shorter");
+    a=t.find(id);
+    check(std::abs(warpSeconds(a->warp,a->offset)-1.0)<1e-10 && std::abs(warpSeconds(a->warp,a->offset+a->length)-3.0)<1e-10,"source span is kept again");
+    const auto same=t;
+    check(!t.stretch(id,2*ticksPerBeat) && !t.stretch(999,ticksPerBar) && !t.stretch(id,100*ticksPerBar) && t==same,"no change, unknown clip and more than 8x are refused");
+    Timeline m=t; m.find(id)->loopSource=true; check(!m.stretch(id,ticksPerBar),"a looped region is refused");
+    m=t; m.find(id)->reversed=true; check(!m.stretch(id,ticksPerBar),"a reversed region is refused");
+    Region next; next.length=ticksPerBeat; next.start=3*ticksPerBeat; std::uint32_t other{}; check(t.place(next,&other),"place a neighbour");
+    check(t.stretch(id,ticksPerBar) && t.find(id)->end()==3*ticksPerBeat,"a stretch stops at the next region");
+    Timeline tempo; Region v; v.length=4*ticksPerBeat; std::uint32_t vid{}; check(tempo.place(v,&vid),"place across a tempo change");
+    tempo.tempoChanges={{2*ticksPerBeat,60.0}};
+    check(tempo.stretch(vid,8*ticksPerBeat),"stretch across a tempo change");
+    const auto& w=tempo.find(vid)->warp;
+    check(w.size()==3 && w[1].tick==4*ticksPerBeat && std::abs(w[1].seconds-1.0)<1e-10 && std::abs(w[2].seconds-3.0)<1e-10,"the tempo change keeps its place in the source");
+}
+
 #include "SongSectionModelTests.h"
 #include "SongChordModelTests.h"
 int main() {
     chordModelTests();
     sectionModelTests();
     warpMarkerChecks();
+    stretchChecks();
     freezeModelChecks();
     constantsAndDefaults();
     placementTests();
