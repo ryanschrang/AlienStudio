@@ -624,7 +624,7 @@ private:
         switch (action.kind) {
         case Kind::play: if (!engine.playing.load() && !countIn) togglePlay(); return;
         case Kind::stop: if (engine.playing.load() || countIn) togglePlay(); return;
-        case Kind::tempo: commands.execute(SetTempo{static_cast<int>(action.value)}); return;
+        case Kind::tempo: commands.execute(SetTempo{static_cast<double>(action.value)}); return;
         case Kind::trackVolume: commands.execute(SetTrackVolume{action.track, action.value}, key); return;
         case Kind::trackPan: commands.execute(SetTrackPan{action.track, action.value}, key); return;
         case Kind::trackMute: commands.execute(SetTrackMute{action.track, action.value > 0.5}); return;
@@ -1005,7 +1005,7 @@ private:
             if (choice == 0) setProjectTuning({});
             else if (choice >= 1 && choice <= static_cast<int>(builtIns.size())) setProjectTuning(builtIns[static_cast<std::size_t>(choice - 1)]);
         };
-        topBar.onTempoChanged = [this](int bpm) {
+        topBar.onTempoChanged = [this](double bpm) {
             if (topBar.isTempoDragging()) controller.auditionTempo(bpm);
             else commitTempo(bpm);
         };
@@ -1018,7 +1018,7 @@ private:
         topBar.onRedo = [this] { redo(); };
     }
 
-    void commitTempo(int bpm) {
+    void commitTempo(double bpm) {
         const auto result = alien::command::setProjectTempo(controller, bpm);
         topBar.setTempo(controller.document().bpm);
         if (!result.ok) timelineView.setStatus(result.error);

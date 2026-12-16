@@ -916,7 +916,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 81: command = SilenceRackChannel{integer("channel")}; break;
         case 82: { const int channel = integer("channel"); command = SetRackChannelSynth{channel, integer("preset")}; break; }
         case 83: { const int channel = integer("channel"); const auto description = text("description"); command = SetRackChannelPlugin{channel, description, text("name")}; break; }
-        case 47: command = SetTempo{integer("bpm")}; break;
+        case 47: command = SetTempo{number("bpm")}; break;
         case 48: { const auto tick = wide("tick"); command = SetTempoChange{tick, number("bpm")}; break; }
         case 49: { const auto tick = wide("tick"); command = MoveTempoChange{tick, wide("to")}; break; }
         case 50: command = RemoveTempoChange{wide("tick")}; break;

@@ -471,6 +471,17 @@ static void meterFormatTests() {
         "version 19 projects open in 4/4 throughout");
 }
 
+// PARITY-24 (format 109): the project tempo may have two decimals; an older file holds a whole number.
+static void fractionalTempoFormatTests() {
+    alien::SessionProjectData source, loaded;
+    source.bpm = 174.5;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error) && loaded.bpm == 174.5, "a fractional project tempo round-trips");
+    require(!alien::parseSessionProject(json.replace("\"version\": " + juce::String(alien::sessionProjectFormatVersion), "\"version\": 108"), loaded, error),
+            "a fraction in a pre-109 file is refused");
+}
+
 static void tempoMapFormatTests() {
     alien::SessionProjectData source;
     source.bpm = 100;
@@ -1250,7 +1261,8 @@ static void clipGrooveProjectTests() {
     require(alien::parseSessionProject(json, loaded, error), "a project with a clip groove loads");
     require(loaded.clips[0][0].pattern->groove == pattern->groove, "the clip groove survives save and load");
     require(loaded.clips[0][0].pattern->notes[0].startStep == 1.0, "the notes are as written");
-    auto old = json.replace("\"version\": 108", "\"version\": 105").replace("\"version\":108", "\"version\":105");
+    const juce::String current(alien::sessionProjectFormatVersion);
+    auto old = json.replace("\"version\": " + current, "\"version\": 105").replace("\"version\":" + current, "\"version\":105");
     alien::SessionProjectData refused;
     require(old != json && !alien::parseSessionProject(old, refused, error), "format 105 refuses a clip groove");
     alien::SessionProjectData plain, plainLoaded;
@@ -1325,6 +1337,7 @@ int main() {
     warpFormatChecks();
     freezeFormatTests();
     takeFormatTests();
+    fractionalTempoFormatTests();
     tempoMapFormatTests();
     meterFormatTests();
     automationFormatTests();
