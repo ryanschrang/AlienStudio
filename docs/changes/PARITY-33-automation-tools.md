@@ -1,3 +1,0 @@
-# PARITY-33 part 1: thin, scale and stamp an LFO on an automation lane (no format change).
-checklist-id: AUTO-03
-checklist: Automation lane tools (PARITY-33 part 1): a Tools button on the Song automation editor thins out points (Ramer-Douglas-Peucker, light/medium/strong), scales or compresses a lane's values about their middle (25% to 200%), and stamps a sine, triangle, saw or square LFO across the Song loop range. Each is one WriteAutomationLane, so it is one Undo step and scriptable, and no file format changes. Pure functions tested in AutomationToolsTests (tolerance, ends kept, hold steps kept, limits, strict tick order, point cap, Undo through the command); not tried by hand in the app, and the draw tools and the Master/Bus/Return targets of PARITY-33 are separate.

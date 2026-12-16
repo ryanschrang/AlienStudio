@@ -1,4 +1,0 @@
-roadmap-id: T2-01
-roadmap: Quick slice: a Session audio clip or Song audio source goes to the Channel Rack as a sampler plus 4, 8 or 16 equal slice channels sharing its decoded audio, in one Undo step (no format change, Windows listening pending)
-checklist-id: INST-07
-checklist: Quick slice to Channel Rack (Session clip menu, and the Song clip menu as Quick slice source) adds a sampler channel sharing the clip's decoded audio and, after it, 4, 8 or 16 slice channels covering the whole clip, as one Undo step (`quickSliceToRack`, built from AddRackChannel, LoadRackSample and SliceRackChannel). Audio that is not decoded, a rack without room for the sample and its slices, or audio too short to cut changes nothing and says why. SessionViewTests covers the menu, shared audio, slice bounds, Undo and Redo and the refusals; the Song menu is not exercised by a test and neither is listening in the app.
