@@ -19,6 +19,7 @@ inline juce::String newClip(ProjectDocument& d, int row, std::int64_t start, std
     if (start < 0) return "A new clip does not fit there.";
     auto next = d;
     const auto usedBySong = [&](int scene) {
+        for (const auto& r : next.timeline.parked) if (r.row == row && r.source == scene) return true;
         for (const auto& r : next.timeline.takes) if (r.row == row && r.source == scene) return true;
         for (const auto& r : next.timeline.regions) if (r.row == row && r.source == scene) return true;
         return false;
@@ -102,6 +103,7 @@ inline juce::String makeUnique(ProjectDocument& d, std::uint32_t regionId) {
     const auto used = [&](int scene) {
         if (next.cellClip(row, scene)) return true;
         for (const auto& x : next.timeline.regions) if (x.row == row && x.source == scene) return true;
+        for (const auto& x : next.timeline.parked) if (x.row == row && x.source == scene) return true;
         for (const auto& x : next.timeline.takes) if (x.row == row && x.source == scene) return true;
         for (const auto& x : next.timeline.frozenOriginals) if (x.row == row && x.source == scene) return true;
         return false;

@@ -211,6 +211,13 @@ juce::var arguments(const Command& command) {
     }
     if (const auto* c = std::get_if<CompSongTake>(&command)) { object->setProperty("take", static_cast<juce::int64>(c->take)); object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); return result; }
     if (const auto* c = std::get_if<ForgetSongTake>(&command)) { object->setProperty("take", static_cast<juce::int64>(c->take)); return result; }
+    if (const auto* c = std::get_if<EditTrackVersion>(&command)) {
+        static const char* const actions[] = {"add", "play", "rename", "remove"};
+        object->setProperty("track", c->track); object->setProperty("action", actions[static_cast<int>(c->action)]);
+        if (c->action != TrackVersionAction::add) object->setProperty("version", c->version);
+        if (c->action == TrackVersionAction::rename) object->setProperty("name", juce::String::fromUTF8(c->name.c_str()));
+        return result;
+    }
     if (const auto edit = songClipEdit(command)) {
         using Kind = song_clip::Kind;
         const auto id = [](std::uint32_t v) { return juce::var(static_cast<juce::int64>(v)); };
@@ -616,6 +623,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[203] = juce::StringArray{"track", "source", "channel"};
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
     allowed[221] = juce::StringArray{"clip", "tick"};
+    allowed[222] = juce::StringArray{"track", "action", "version", "name"};
     allowed[205] = juce::StringArray{"track"};
     allowed[206] = juce::StringArray{"track", "devices"};
     allowed[208] = juce::StringArray{"pattern"};
@@ -1075,6 +1083,18 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }
         case 203: { command = SetTrackMidiInput{integer("track"), integer("source"), integer("channel")}; break; }
         case 221: { const auto id = marker("clip"); command = StretchSongClip{id, wide("tick")}; break; }
+        case 222: {   // EditTrackVersion: "version" for all but "add", "name" for "rename"
+            EditTrackVersion edit;
+            edit.track = integer("track");
+            static const juce::StringArray actions{"add", "play", "rename", "remove"};
+            const auto action = actions.indexOf(text("action"));
+            if (ok && action < 0) { error = commandName + " takes the action \"add\", \"play\", \"rename\" or \"remove\"."; ok = false; }
+            edit.action = static_cast<TrackVersionAction>(juce::jmax(0, action));
+            if (action > 0) edit.version = integer("version");
+            if (edit.action == TrackVersionAction::rename) edit.name = text("name").toStdString();
+            command = std::move(edit);
+            break;
+        }
         case 204: { auto ids = clips("clips"); command = SetSongClipPitch{std::move(ids), integer("semitones"), integer("cents")}; break; }
         case 205: command = FlattenTrack{integer("track")}; break;
         case 206: {

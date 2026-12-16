@@ -1855,6 +1855,7 @@ juce::String ProjectController::songEditRefusal(const song_edit::Edit& e) const 
 juce::String ProjectController::songClipRefusal(const song_clip::Edit& e) const {
     if(!isRecording() && engine.recording.phase.load()==RecordControls::idle)return {};
     if(song_clip::takeEdit(e.kind))return e.kind==song_clip::Kind::comp?"Stop recording before comping a take.":"Stop recording before forgetting a take.";
+    if(song_clip::versionEdit(e.kind))return "Stop recording before changing track versions.";
     if(e.kind==song_clip::Kind::moveSection)return "Stop recording before moving a section and its clips and chords.";
     timeline::id_stream::Scope asking;   // a split or copy's new ids are the live edit's to take
     const auto o=song_clip::outcome(doc,e);
