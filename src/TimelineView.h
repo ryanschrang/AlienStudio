@@ -3461,7 +3461,10 @@ public:
     explicit TrackAutomationEditor(ProjectController& owner) : controller(owner) {
         setName("Track automation");
         addAndMakeVisible(trackBox); addAndMakeVisible(parameterBox); addAndMakeVisible(curveBox);
-        addAndMakeVisible(enableButton); addAndMakeVisible(modeBox); addAndMakeVisible(toolsButton); addAndMakeVisible(hint);
+        addAndMakeVisible(enableButton); addAndMakeVisible(modeBox); addAndMakeVisible(toolsButton); addAndMakeVisible(pencilButton); addAndMakeVisible(hint);
+        pencilButton.setButtonText("Pencil"); pencilButton.setName("Automation pencil"); pencilButton.setClickingTogglesState(true);
+        pencilButton.setTooltip("Draw freehand: drag across the lane and the stroke becomes points on the Song grid, replacing what was there. One Undo step");
+        pencilButton.onClick = [this] { tell({}); repaint(); };
         toolsButton.setButtonText("Tools"); toolsButton.setName("Automation tools");
         toolsButton.setTooltip("Reshape this lane: thin out points, scale or compress it, or stamp an LFO. Works on the Song loop range when a loop is set, otherwise on the whole lane");
         toolsButton.onClick = [this] { showToolsMenu(); };
@@ -3565,6 +3568,7 @@ public:
         enableButton.setBounds(bar.removeFromLeft(60)); bar.removeFromLeft(6);
         modeBox.setBounds(bar.removeFromLeft(80)); bar.removeFromLeft(6);
         toolsButton.setBounds(bar.removeFromLeft(56)); bar.removeFromLeft(6);
+        pencilButton.setBounds(bar.removeFromLeft(64)); bar.removeFromLeft(6);
         hint.setBounds(bar);
     }
     void paint(juce::Graphics& g) override {
@@ -3599,6 +3603,11 @@ public:
             g.strokePath(path, juce::PathStrokeType(1.5f));
             for (const auto& p : lane.points) g.fillEllipse(xFor(p.tick) - 4.0f, yFor(p.value) - 4.0f, 8.0f, 8.0f);
         });
+        if (strokeBase && stroke.size() > 1) {   // the pencil stroke being drawn
+            juce::Path line;
+            for (std::size_t i = 0; i < stroke.size(); ++i) { const auto x = xFor(stroke[i].tick), y = yFor(stroke[i].value); if (i == 0) line.startNewSubPath(x, y); else line.lineTo(x, y); }
+            g.setColour(ui::colours::accent); g.strokePath(line, juce::PathStrokeType(1.5f));
+        }
         if (const auto* info = selectedFxInfo()) {   // a MIDI effect number reads in its own units
             g.setFont(ui::font(10.5f)); g.setColour(ui::colours::textDim);
             g.drawText(midiFxParamText(*info, info->max), area.toNearestInt().withHeight(14).translated(4, 0), juce::Justification::topLeft, false);
@@ -3615,6 +3624,10 @@ public:
         const auto lane = laneRef();
         if (!lane) return;   // nothing to draw where there is no plugin parameter
         tell({});
+        if (pencilButton.getToggleState() && !e.mods.isPopupMenu()) {   // PARITY-33 part 2: a freehand stroke, written on release
+            stroke.clear(); strokeBase = controller.timeline(); addStrokeSample(e.position); repaint();
+            return;
+        }
         // The point under the mouse, if any: a drag moves it, a right-click deletes it.
         std::optional<automation::Point> nearest;
         withLane(controller.timeline(), [&](const auto& l) {
@@ -3633,13 +3646,14 @@ public:
         updatePoint(e.position, e.mods.isAltDown()); repaint();
     }
     void mouseDrag(const juce::MouseEvent& e) override {
+        if (strokeBase) { addStrokeSample(e.position); repaint(); return; }
         if (preview && !e.mods.isPopupMenu()) { updatePoint(e.position, e.mods.isAltDown()); repaint(); }
     }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
         if (inlineCanvas) inlineCanvas->mouseWheelMove(e.getEventRelativeTo(inlineCanvas), wheel);
         else juce::Component::mouseWheelMove(e, wheel);
     }
-    void mouseUp(const juce::MouseEvent&) override { if (preview) finish(); }
+    void mouseUp(const juce::MouseEvent&) override { if (strokeBase) finishStroke(); else if (preview) finish(); }
 private:
     inline static const juce::String helpText{"Click to add; drag to move; right-click a point to delete. Values are absolute."};
     // PARITY-33 part 1: reshapes the Song loop range of the lane (the whole lane when no loop is set): thin out points,
@@ -4001,6 +4015,36 @@ private:
     // Where the gesture puts its point: the dragged point (`origin`) leaves its tick, and the point lands under the
     // mouse, replacing any point already at that tick. The preview is worked out afresh from `base` each time, as
     // MoveAutomationPoint will do it, so a drag across another point does not take that point with it.
+    // One sample of a pencil stroke: where the pointer is, as a tick (unsnapped; the grid is applied when it is written) and a value.
+    void addStrokeSample(juce::Point<float> position) {
+        const auto a = plot();
+        if (a.getWidth() <= 0 || a.getHeight() <= 0 || stroke.size() >= 8192) return;
+        const auto length = controller.timeline().length();
+        const double x = std::clamp(static_cast<double>(position.x), static_cast<double>(a.getX()), static_cast<double>(a.getRight()));
+        const double tick = inlineCanvas ? inlineCanvas->tickAtX(x) : (x - a.getX()) / a.getWidth() * static_cast<double>(length);
+        float value = low() + (high() - low()) * std::clamp((a.getBottom() - position.y) / a.getHeight(), 0.0f, 1.0f);
+        if (const auto* info = selectedFxInfo()) value = midifx::paramToNormalized(*info, midifx::paramFromNormalized(*info, value));
+        automation::Point p;
+        p.tick = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::llround(tick)), 0, length); p.value = value;
+        stroke.push_back(p);
+    }
+    // Writes the stroke as points on the Song grid in one step. A load, undo or edit elsewhere during the stroke is not overwritten.
+    void finishStroke() {
+        juce::String why;
+        const auto lane = laneRef();
+        if (strokeBase && lane && controller.timeline() == *strokeBase && !stroke.empty()) {
+            const auto drawn = automation_tools::pencil(stroke, strokeStep(), low(), high());
+            if (!drawn.points.empty())
+                why = command::CommandEngine(controller).batch({command::WriteAutomationLane{*lane, drawn.from, drawn.to, std::make_shared<const std::vector<automation::Point>>(drawn.points)}}, "Draw automation").error;
+        }
+        stroke.clear(); strokeBase.reset(); refresh();
+        tell(why);
+    }
+    // The grid a stroke lands on: the Song's snap when this lane sits under the Song view, otherwise a step.
+    std::int64_t strokeStep() const {
+        if (inlineCanvas) if (const auto s = inlineCanvas->gridTicks(); s > 0) return s;
+        return timeline::ticksPerStep;
+    }
     void updatePoint(juce::Point<float> position, bool bypassSnap) {
         const auto a = plot();
         if (!base || a.getWidth() <= 0 || a.getHeight() <= 0) return;
@@ -4046,6 +4090,9 @@ private:
     juce::Slider handle1, handle2;
     juce::Label handle1Label, handle2Label;
     juce::TextButton enableButton, toolsButton;
+    juce::ToggleButton pencilButton;
+    std::vector<automation::Point> stroke;   // the pencil stroke being drawn
+    std::optional<timeline::Timeline> strokeBase;
     juce::Label hint;
     std::optional<timeline::Timeline> preview, base;
     std::optional<automation::Point> origin;   // the point a drag moves, or none when it adds one

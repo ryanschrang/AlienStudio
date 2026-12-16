@@ -88,4 +88,45 @@ inline std::vector<Point> stampLfo(std::int64_t from, std::int64_t to, int shape
     }
     return stamped;
 }
+
+// PARITY-33 part 2: the pencil. A hand-drawn stroke (the samples of a mouse drag, in the order they were made, each
+// a tick and a value) becomes points on a grid of `step` ticks: the stroke is read as a line through its samples
+// (a sample drawn later at the same tick wins; ticks before the first and after the last hold their end value), then
+// valued at every multiple of `step` from the one at or below its first tick to the one at or above its last. Values
+// are kept inside [low, high]. The points replace the lane between `from` and `to`, both included. A stroke too long
+// for the lane's point limit gets a coarser grid, in whole steps, so it always fits. Empty when there is no stroke,
+// the step is not above 0, or a sample is not a number.
+struct Drawn { std::int64_t from{}, to{}; std::vector<Point> points; };
+inline Drawn pencil(const std::vector<Point>& stroke, std::int64_t step, float low, float high) {
+    Drawn drawn;
+    if (stroke.empty() || step <= 0 || !(low <= high)) return drawn;
+    for (const auto& p : stroke) if (!std::isfinite(p.value) || p.tick < 0) return drawn;
+    std::vector<Point> path = stroke;
+    std::stable_sort(path.begin(), path.end(), [](const Point& a, const Point& b) { return a.tick < b.tick; });
+    // Of samples at one tick, the last one drawn stays.
+    std::vector<Point> line;
+    for (const auto& p : path) { if (!line.empty() && line.back().tick == p.tick) line.back() = p; else line.push_back(p); }
+    const std::int64_t first = line.front().tick, last = line.back().tick;
+    const std::int64_t limit = static_cast<std::int64_t>(maxPoints / 2);
+    const auto span = [&](std::int64_t s) { return ((last + s - 1) / s - first / s) + 1; };
+    std::int64_t grid = step;
+    while (span(grid) > limit) grid += step;
+    drawn.from = (first / grid) * grid;
+    drawn.to = ((last + grid - 1) / grid) * grid;
+    std::size_t at = 0;
+    for (std::int64_t tick = drawn.from; tick <= drawn.to; tick += grid) {
+        while (at + 1 < line.size() && line[at + 1].tick <= tick) ++at;
+        double value;
+        if (tick <= line.front().tick) value = line.front().value;
+        else if (tick >= line.back().tick) value = line.back().value;
+        else {
+            const auto& a = line[at]; const auto& b = line[at + 1];
+            value = a.value + (static_cast<double>(b.value) - a.value) * static_cast<double>(tick - a.tick) / static_cast<double>(b.tick - a.tick);
+        }
+        Point p;
+        p.tick = tick; p.value = static_cast<float>(std::clamp(value, static_cast<double>(low), static_cast<double>(high)));
+        drawn.points.push_back(p);
+    }
+    return drawn;
+}
 } // namespace alien::automation_tools

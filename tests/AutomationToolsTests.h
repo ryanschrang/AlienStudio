@@ -85,4 +85,34 @@ static void automationToolsChecks() {
         require(commands.execute(cmd::WriteAutomationLane{lane, 0, 800, std::make_shared<const std::vector<au::Point>>(stamped)}).ok && held() == stamped, "a stamped LFO replaces the range");
         require(alien::toProjectData(c.document()).valid(), "the project stays valid");
     }
+    // PARITY-33 part 2: the pencil turns a drawn stroke into points on a grid.
+    {
+        require(tools::pencil({}, 240, 0.0f, 1.0f).points.empty() && tools::pencil({point(0, 0.5f)}, 0, 0.0f, 1.0f).points.empty(), "no stroke or no step draws nothing");
+        require(tools::pencil({point(0, std::numeric_limits<float>::quiet_NaN())}, 240, 0.0f, 1.0f).points.empty(), "a stroke with a value that is not a number draws nothing");
+        const auto ramp = tools::pencil({point(0, 0.0f), point(960, 1.0f)}, 240, 0.0f, 1.0f);
+        require(ramp.from == 0 && ramp.to == 960 && ramp.points.size() == 5 && ramp.points[2].tick == 480 && std::abs(ramp.points[2].value - 0.5f) < 1e-6f
+                && ramp.points.front().value == 0.0f && ramp.points.back().value == 1.0f, "a ramp is drawn on every grid step");
+        const auto off = tools::pencil({point(100, 0.2f), point(700, 0.8f)}, 240, 0.0f, 1.0f);
+        require(off.from == 0 && off.to == 720 && off.points.front().tick == 0 && off.points.front().value == 0.2f && off.points.back().tick == 720 && off.points.back().value == 0.8f,
+                "a stroke off the grid covers the steps around it, holding its ends");
+        require(tools::pencil({point(960, 1.0f), point(0, 0.0f)}, 240, 0.0f, 1.0f).points == ramp.points, "a stroke drawn right to left is the same line");
+        const auto same = tools::pencil({point(480, 0.1f), point(480, 0.9f)}, 240, 0.0f, 1.0f);
+        require(same.points.size() == 1 && same.points[0].value == 0.9f, "of two samples at one tick the later one wins");
+        const auto clipped = tools::pencil({point(0, -3.0f), point(480, 7.0f)}, 240, 0.0f, 1.0f);
+        require(clipped.points.front().value == 0.0f && clipped.points.back().value == 1.0f, "values stay inside the lane's range");
+        const auto huge = tools::pencil({point(0, 0.0f), point(40000000, 1.0f)}, 240, 0.0f, 1.0f);
+        require(!huge.points.empty() && huge.points.size() <= static_cast<std::size_t>(au::maxPoints), "a stroke too long for the lane gets a coarser grid");
+        bool ordered = true; for (std::size_t i = 1; i < huge.points.size(); ++i) ordered = ordered && huge.points[i].tick > huge.points[i - 1].tick;
+        require(ordered, "the drawn points are in tick order");
+        auto engine = std::make_unique<ToneEngine>();
+        alien::ProjectController c(*engine);
+        cmd::CommandEngine commands(c);
+        c.pushDocumentToEngine();
+        c.markAsNewBaseline();
+        alien::automation_edit::LaneRef lane; lane.track = 0; lane.parameter = au::Parameter::volume;
+        const auto held = [&]() { for (const auto& l : c.timeline().automationLanes) if (l.track == 0 && l.parameter == au::Parameter::volume) return l.points; return std::vector<au::Point>{}; };
+        const auto drawn = tools::pencil({point(0, 0.5f), point(960, 1.5f)}, 240, au::minimum(au::Parameter::volume), au::maximum(au::Parameter::volume));
+        require(commands.execute(cmd::WriteAutomationLane{lane, drawn.from, drawn.to, std::make_shared<const std::vector<au::Point>>(drawn.points)}).ok && held() == drawn.points, "a drawn stroke is written to the lane");
+        require(c.undo() && held().empty(), "one Undo takes the whole stroke back");
+    }
 }
