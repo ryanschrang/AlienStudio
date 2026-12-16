@@ -515,6 +515,9 @@ static void macroFollowers() {
     lfos[0].source = 0; lfos[0].follower.on = false;
     require(rt->applyMacroLfos(lfos, 0, 0, never, levels, 2) == 0, "a follower that is off moves nothing");
     lfos[0].follower.on = true; levels[0] = 1.0f;
+    lfos[0].follower.curve = 1.0f; lfos[0].follower.threshold = 0.0f; lfos[0].follower.depth = 1.0f; levels[0] = 0.25f; lfos[0].lfo.on = false; lfos[0].base = 0.0f;
+    require(rt->applyMacroLfos(lfos, 0, 0, never, levels, 2) == 1 && std::abs(effectAt(*rt, 0, 0).cutoff->get() - 0.5f) < 1e-5f, "a follower's response curve bends the level before it moves the macro");
+    lfos[0].follower.curve = 0.0f; lfos[0].follower.depth = 0.5f; lfos[0].base = 0.5f; levels[0] = 1.0f;
     require(rt->applyMacroLfos(lfos, 0, 0, never, levels, 0) == 0 && rt->applyMacroLfos(lfos, 0, 0, never) == 0, "a follower past the levels given, or with none, moves nothing");
     std::puts("PASS: macro envelope followers move their mapped parameters without allocating");
 }

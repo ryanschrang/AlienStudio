@@ -429,6 +429,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
                 fo->setProperty("on", m.follower.on); fo->setProperty("source", instanceIdString(m.follower.source));
                 fo->setProperty("attackMs", static_cast<double>(m.follower.attackMs)); fo->setProperty("releaseMs", static_cast<double>(m.follower.releaseMs));
                 fo->setProperty("depth", static_cast<double>(m.follower.depth)); fo->setProperty("gain", static_cast<double>(m.follower.gain));
+                fo->setProperty("curve", static_cast<double>(m.follower.curve)); fo->setProperty("threshold", static_cast<double>(m.follower.threshold));   // format 107
                 mo->setProperty("follower", follower);
             }
             macros.add(macro);
@@ -598,7 +599,10 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
                 f.on = static_cast<bool>(fo->getProperty("on"));
                 if (!parseInstanceId(fo->getProperty("source"), f.source) || !number(fo->getProperty("attackMs"), f.attackMs)
                     || !number(fo->getProperty("releaseMs"), f.releaseMs) || !number(fo->getProperty("depth"), f.depth)
-                    || !number(fo->getProperty("gain"), f.gain) || !f.valid()) return false;
+                    || !number(fo->getProperty("gain"), f.gain)) return false;
+                if (fo->hasProperty("curve") && !number(fo->getProperty("curve"), f.curve)) return false;   // format 107
+                if (fo->hasProperty("threshold") && !number(fo->getProperty("threshold"), f.threshold)) return false;
+                if (!f.valid()) return false;
             }
         }
     }

@@ -1216,6 +1216,18 @@ static void macroFollowerFormatChecks() {
     auto parsed = juce::JSON::parse(alien::serializeSessionProject(*source));
     parsed.getDynamicObject()->setProperty("version", 104);
     require(!alien::parseSessionProject(juce::JSON::toString(parsed), *restored, error), "a macro envelope follower in a format 104 file is refused");
+    {   // format 107: the response curve and threshold
+        source->masterPlugins.macros[4].follower.curve = -0.6f; source->masterPlugins.macros[4].follower.threshold = 0.3f;
+        const auto shapedJson = alien::serializeSessionProject(*source);
+        require(alien::parseSessionProject(shapedJson, *restored, error) && restored->masterPlugins.macros[4].follower == source->masterPlugins.macros[4].follower
+                && restored->masterPlugins.macros[4].follower.curve == -0.6f, "a follower's curve and threshold round-trip through a project file");
+        auto old106 = juce::JSON::parse(shapedJson); old106.getDynamicObject()->setProperty("version", 106);
+        require(!alien::parseSessionProject(juce::JSON::toString(old106), *restored, error), "a follower curve in a format 106 file is refused");
+        auto plain105 = juce::JSON::parse(alien::serializeSessionProject(*[&] { auto p = std::make_unique<alien::SessionProjectData>(*source); p->masterPlugins.macros[4].follower.curve = 0; p->masterPlugins.macros[4].follower.threshold = 0; return p; }()));
+        plain105.getDynamicObject()->setProperty("version", 106);
+        require(alien::parseSessionProject(juce::JSON::toString(plain105), *restored, error) && restored->masterPlugins.macros[4].follower.curve == 0.0f, "a straight follower loads from format 106");
+        source->masterPlugins.macros[4].follower.curve = 0; source->masterPlugins.macros[4].follower.threshold = 0;
+    }
     source->masterPlugins.macros[4].follower.source = 0;
     require(!source->valid(), "a follower that is on needs a track");
     auto plain = std::make_unique<alien::SessionProjectData>();
@@ -1238,7 +1250,7 @@ static void clipGrooveProjectTests() {
     require(alien::parseSessionProject(json, loaded, error), "a project with a clip groove loads");
     require(loaded.clips[0][0].pattern->groove == pattern->groove, "the clip groove survives save and load");
     require(loaded.clips[0][0].pattern->notes[0].startStep == 1.0, "the notes are as written");
-    auto old = json.replace("\"version\": 106", "\"version\": 105").replace("\"version\":106", "\"version\":105");
+    auto old = json.replace("\"version\": 107", "\"version\": 105").replace("\"version\":107", "\"version\":105");
     alien::SessionProjectData refused;
     require(old != json && !alien::parseSessionProject(old, refused, error), "format 105 refuses a clip groove");
     alien::SessionProjectData plain, plainLoaded;
