@@ -1250,11 +1250,41 @@ static void clipGrooveProjectTests() {
     require(alien::parseSessionProject(json, loaded, error), "a project with a clip groove loads");
     require(loaded.clips[0][0].pattern->groove == pattern->groove, "the clip groove survives save and load");
     require(loaded.clips[0][0].pattern->notes[0].startStep == 1.0, "the notes are as written");
-    auto old = json.replace("\"version\": 107", "\"version\": 105").replace("\"version\":107", "\"version\":105");
+    auto old = json.replace("\"version\": 108", "\"version\": 105").replace("\"version\":108", "\"version\":105");
     alien::SessionProjectData refused;
     require(old != json && !alien::parseSessionProject(old, refused, error), "format 105 refuses a clip groove");
     alien::SessionProjectData plain, plainLoaded;
     require(alien::parseSessionProject(alien::serializeSessionProject(plain), plainLoaded, error) && plainLoaded.clips[0][0].pattern->groove == alien::ClipGroove{}, "a clip without a groove loads as before");
+}
+
+// PARITY-32 part 3 (format 108): track folders survive save and load; damage and older formats are refused.
+static void trackFolderProjectTests() {
+    alien::SessionProjectData source, loaded;
+    juce::String error;
+    require(source.trackRegistry.synchronize(source.trackOwners()), "prepare the stable track identities");
+    const auto t0 = source.trackRegistry.idFor({alien::TrackRole::session, 1});
+    const auto t1 = source.trackRegistry.idFor({alien::TrackRole::session, 2});
+    const auto t2 = source.trackRegistry.idFor({alien::TrackRole::session, 3});
+    const auto id = source.trackFolders.create("Drums", {t0, t1});
+    source.trackFolders.create("Keys", {t2});
+    source.trackFolders.setCollapsed(id, true);
+    require(source.valid(), "a project with folders is valid");
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error) && loaded.trackFolders == source.trackFolders,
+            "folders, their names, members and collapsed state round-trip");
+    require(loaded.trackFolders.hidden(t1) && !loaded.trackFolders.hidden(t0), "a collapsed folder still hides its later members after loading");
+
+    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 107);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "a format 107 file with folders is refused");
+    auto damaged = juce::JSON::parse(json);
+    damaged.getDynamicObject()->getProperty("trackFolders").getDynamicObject()->setProperty("next", 1);
+    require(!alien::parseSessionProject(juce::JSON::toString(damaged), loaded, error), "a folder id at or above the next id is refused");
+    auto unknown = std::make_unique<alien::SessionProjectData>(source);
+    unknown->trackFolders.create("Ghost", {alien::TrackId{999999}});
+    require(!unknown->valid(), "a folder naming a track the project lacks is invalid");
+    alien::SessionProjectData plain, plainLoaded;
+    require(alien::parseSessionProject(alien::serializeSessionProject(plain), plainLoaded, error) && plainLoaded.trackFolders.empty(),
+            "a project without folders loads with none");
 }
 
 int main() {
@@ -1305,6 +1335,7 @@ int main() {
     parameterPersistenceTests();
     portableProjectTests();
     clipGrooveProjectTests();
+    trackFolderProjectTests();
     alien::SessionProjectData source;
     source.launchQuantizationSteps = 4;
     source.selectedTrack = 2;

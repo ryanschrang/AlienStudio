@@ -82,6 +82,12 @@ bool SessionProjectData::validTrackRegistry() const {
 
 bool SessionProjectData::valid() const noexcept {
     if (!trackRegistry.entries().empty() && !validTrackRegistry()) return false;
+    if (!trackFolders.valid()) return false;
+    for (const auto& folder : trackFolders.all())
+        for (const auto id : folder.members) {
+            const auto owner = trackRegistry.resolve(id);
+            if (!owner || owner->role != TrackRole::session) return false;   // a folder holds Session tracks only
+        }
     const int tracks = trackCount(), scenes = sceneCount();
     if (tracks < 1 || tracks > maxSessionTracks || scenes < 1 || scenes > maxSessionScenes
         || static_cast<int>(trackNames.size()) != tracks || static_cast<int>(trackColours.size()) != tracks
@@ -424,6 +430,48 @@ bool trackRegistryFromVar(const juce::var& value, TrackRegistry& registry) {
     return registry.restore(std::move(entries), next->value);
 }
 
+juce::var trackFoldersToVar(const TrackFolders& folders) {
+    juce::Array<juce::var> items;
+    for (const auto& folder : folders.all()) {
+        auto v = juce::var(new juce::DynamicObject()); auto* o = v.getDynamicObject();
+        o->setProperty("id", static_cast<int>(folder.id));
+        o->setProperty("name", juce::String(folder.name));
+        o->setProperty("collapsed", folder.collapsed);
+        juce::Array<juce::var> members;
+        for (const auto id : folder.members) members.add(trackIdText(id));
+        o->setProperty("members", juce::var(members));
+        items.add(v);
+    }
+    auto result = juce::var(new juce::DynamicObject());
+    result.getDynamicObject()->setProperty("next", static_cast<int>(folders.nextFolderId()));
+    result.getDynamicObject()->setProperty("folders", juce::var(items));
+    return result;
+}
+
+bool trackFoldersFromVar(const juce::var& value, TrackFolders& folders) {
+    const auto* object = value.getDynamicObject();
+    if (!object) return false;
+    const auto next = object->getProperty("next");
+    const auto itemsValue = object->getProperty("folders"); const auto* items = itemsValue.getArray();
+    if (!next.isInt() || static_cast<int>(next) < 1 || !items || items->size() > static_cast<int>(maxTrackFolders)) return false;
+    std::vector<TrackFolder> saved;
+    for (const auto& item : *items) {
+        const auto* o = item.getDynamicObject(); if (!o) return false;
+        const auto id = o->getProperty("id"), name = o->getProperty("name"), collapsed = o->getProperty("collapsed");
+        const auto membersValue = o->getProperty("members"); const auto* members = membersValue.getArray();
+        if (!id.isInt() || static_cast<int>(id) < 1 || !name.isString() || !collapsed.isBool() || !members) return false;
+        TrackFolder folder{static_cast<std::uint32_t>(static_cast<int>(id)), name.toString().toStdString(), static_cast<bool>(collapsed), {}};
+        for (const auto& m : *members) {
+            if (!m.isString()) return false;
+            const auto parsed = library::parseId<TrackKind>(m.toString().toStdString());
+            if (!parsed) return false;
+            folder.members.push_back(TrackId{parsed->value});
+        }
+        saved.push_back(std::move(folder));
+    }
+    return folders.restore(std::move(saved), static_cast<std::uint32_t>(static_cast<int>(next)));
+}
+
 bool sameTrackReferences(const juce::var& a, const juce::var& b) {
     if (const auto* object = a.getDynamicObject()) {
         const auto* other = b.getDynamicObject();
@@ -496,6 +544,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
     rootObject->setProperty("version", sessionProjectFormatVersion);
     rootObject->setProperty("trackRegistry", trackRegistryToVar(project.trackRegistry));
     rootObject->setProperty("trackReferences", trackReferencesToVar(project));
+    if (!project.trackFolders.empty()) rootObject->setProperty("trackFolders", trackFoldersToVar(project.trackFolders));   // format 108
     rootObject->setProperty("launchQuantizationSteps", project.launchQuantizationSteps);
     rootObject->setProperty("legacyRackSceneLaunch", project.legacyRackSceneLaunch);
     rootObject->setProperty("selectedTrack", project.selectedTrack);
@@ -2234,6 +2283,11 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
     } else if (!parsed.trackRegistry.synchronize(parsed.trackOwners())) {
         error = "Could not migrate track identities."; return false;
+    }
+    if (rootObject->hasProperty("trackFolders")) {   // format 108: collapsible track folders
+        if (formatVersion < 108 || !trackFoldersFromVar(rootObject->getProperty("trackFolders"), parsed.trackFolders)) {
+            error = "Invalid track folders."; return false;
+        }
     }
     if (!parsed.valid()) { error = "Project settings are outside the supported range."; return false; }
     destination = std::move(parsed);
