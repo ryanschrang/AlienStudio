@@ -821,6 +821,24 @@ static void trackVersionCommandChecks() {
     require(commands.execute(cmd::EditTrackVersion{0, Action::remove, 2, {}}).changed && song.versions.empty(), "delete the other version");
 }
 
+// PARITY-18 part 2: a clip envelope edit has a script form and refuses what is not an audio clip.
+static void clipEnvelopeCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& song = c.document().timeline;
+    require(commands.execute(cmd::PlaceSongClip{0, 0, 0, 3840}).changed, "a MIDI clip");
+    const cmd::SetSongClipEnvelope set{song.regions[0].id, alien::timeline::ClipEnvelopeTarget::pan, {{0, -0.5f}, {960, 0.5f}}};
+    require(!commands.execute(set).ok && song.regions[0].panEnvelope.empty(), "a clip without audio takes no envelope");
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetSongClipEnvelope>(&*parsed) : nullptr;
+    require(back && back->clip == set.clip && back->target == set.target && back->points == set.points, "SetSongClipEnvelope round-trips through its script form");
+    require(!cmd::parse("SetSongClipEnvelope", juce::JSON::parse("{\"clip\": 1, \"target\": \"pitch\", \"points\": []}"), error), "an unknown target is refused");
+}
+
 // P0-04: SetExportSettings is one Undo step, is refused out of range and has a script form.
 static void exportSettingsCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
@@ -1179,6 +1197,7 @@ int main() {
     exportSettingsCommandChecks();
     trackFolderCommandChecks();
     trackVersionCommandChecks();
+    clipEnvelopeCommandChecks();
     masterVolumeCommandChecks();
     tempoCommandChecks();
     rackChannelCommandChecks();

@@ -296,6 +296,41 @@ inline constexpr bool validClipPitch(int semitones, int cents) noexcept {
     return semitones >= -24 && semitones <= 24 && cents >= -100 && cents <= 100;
 }
 
+// PARITY-18 part 2: a point of an audio clip's volume or pan envelope. `tick` counts the clip's content, like a
+// warp marker (Region::offset), so trimming or splitting a clip leaves every point over the same audio.
+struct EnvelopePoint {
+    std::int64_t tick{};
+    float value{};
+    bool operator==(const EnvelopePoint&) const = default;
+};
+inline constexpr std::size_t maxEnvelopePoints = 64;
+// Volume multiplies the clip's gain (0 to 2); pan turns one side down (-1 left to 1 right).
+enum class ClipEnvelopeTarget { volume, pan };
+inline bool validEnvelope(const std::vector<EnvelopePoint>& points, ClipEnvelopeTarget target) noexcept {
+    const float low = target == ClipEnvelopeTarget::volume ? 0.0f : -1.0f, high = target == ClipEnvelopeTarget::volume ? 2.0f : 1.0f;
+    if (points.size() > maxEnvelopePoints) return false;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto& p = points[i];
+        if (p.tick < 0 || p.tick > maxLength || !std::isfinite(p.value) || p.value < low || p.value > high || (i > 0 && p.tick <= points[i - 1].tick)) return false;
+    }
+    return true;
+}
+// The envelope's value at content tick `tick`: straight between points, held past the ends, `fallback` with no points.
+// No allocation, so the audio thread may call it.
+inline double envelopeValue(const EnvelopePoint* points, std::size_t count, double tick, double fallback) noexcept {
+    if (count == 0) return fallback;
+    if (tick <= static_cast<double>(points[0].tick)) return points[0].value;
+    for (std::size_t i = 1; i < count; ++i)
+        if (tick < static_cast<double>(points[i].tick)) {
+            const auto& a = points[i - 1]; const auto& b = points[i];
+            return a.value + (static_cast<double>(b.value) - a.value) * (tick - static_cast<double>(a.tick)) / static_cast<double>(b.tick - a.tick);
+        }
+    return points[count - 1].value;
+}
+inline double envelopeValue(const std::vector<EnvelopePoint>& points, double tick, double fallback) noexcept {
+    return envelopeValue(points.data(), points.size(), tick, fallback);
+}
+
 struct Region {
     std::uint32_t id{};
     std::uint32_t group{};            // 0: not grouped. Regions sharing a group move, copy and select together.
@@ -338,6 +373,11 @@ struct Region {
     bool playsCell() const noexcept { return !isPattern() && clip == 0; }
     // The parked track version this region belongs to (Timeline::parked); 0 everywhere else.
     std::uint32_t version{};
+    std::vector<EnvelopePoint> volumeEnvelope, panEnvelope;   // audio clips only
+    bool validEnvelopes() const noexcept {
+        return validEnvelope(volumeEnvelope, ClipEnvelopeTarget::volume) && validEnvelope(panEnvelope, ClipEnvelopeTarget::pan)
+            && (!isPattern() || (volumeEnvelope.empty() && panEnvelope.empty()));
+    }
     bool operator==(const Region&) const = default;
 };
 
@@ -506,7 +546,7 @@ struct Timeline {
         if (takes.size() > maxTakes) return false;
         for (std::size_t i = 0; i < takes.size(); ++i) {
             const auto& r = takes[i];
-            if (!r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes
+            if (!r.validEnvelopes() || !r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes
                 || r.start < 0 || r.start > length() || r.length < 1 || r.length > length() - r.start
                 || r.offset < 0 || r.offset > maxLength || !std::isfinite(r.audioOffset) || r.audioOffset < 0
                 || !std::isfinite(r.gain) || r.gain < 0 || r.gain > 64
@@ -554,7 +594,7 @@ struct Timeline {
         std::vector<const Region*> order;
         order.reserve(regions.size());
         for (const auto& r : regions) {
-            if (!r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || (!r.warp.empty() && r.isPattern()) || r.id == 0 || r.start < 0 || r.length < 1 || r.end() > length() || r.offset < 0
+            if (!r.validEnvelopes() || !r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || (!r.warp.empty() && r.isPattern()) || r.id == 0 || r.start < 0 || r.length < 1 || r.end() > length() || r.offset < 0
                 || !std::isfinite(r.audioOffset) || r.audioOffset < 0.0 || !std::isfinite(r.gain) || r.gain < 0.0 || r.gain > 64.0
                 || r.fadeIn < 0 || r.fadeOut < 0 || r.fadeIn > r.length || r.fadeOut > r.length
                 || r.crossfade < 0 || r.crossfade > r.length
@@ -614,7 +654,7 @@ struct Timeline {
             const auto& a = regions[i]; const auto& b = o.regions[i];
             if (a.row != b.row || a.source != b.source || a.clip != b.clip || a.rackClip != b.rackClip || a.start != b.start || a.length != b.length
                 || a.warp != b.warp || a.warpMode != b.warpMode || a.transpose != b.transpose || a.detune != b.detune || a.offset != b.offset || a.audioOffset != b.audioOffset || a.gain != b.gain
-                || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
+                || a.volumeEnvelope != b.volumeEnvelope || a.panEnvelope != b.panEnvelope || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
                 || a.reversed != b.reversed || a.muted != b.muted
                 || a.fadeInCurve != b.fadeInCurve || a.fadeOutCurve != b.fadeOutCurve || a.crossfadeCurve != b.crossfadeCurve) return false;
         }
@@ -798,6 +838,16 @@ struct Timeline {
     // Moves the right edge of one audio region and time-stretches its audio to fit (PARITY-16): the same part of the
     // source then fills the new length, through warp markers. The edge cannot pass the next region on its row, and the
     // audio cannot be stretched past 8x or squeezed past 1/8 of its own running time.
+    // Replaces one of an audio clip's envelopes. No points removes it.
+    bool setEnvelope(std::uint32_t id, ClipEnvelopeTarget target, std::vector<EnvelopePoint> points) {
+        Timeline next = *this;
+        Region* r = next.find(id);
+        if (r == nullptr || r->isPattern()) return false;
+        auto& envelope = target == ClipEnvelopeTarget::volume ? r->volumeEnvelope : r->panEnvelope;
+        if (envelope == points) return false;
+        envelope = std::move(points);
+        return adopt(std::move(next));
+    }
     bool stretch(std::uint32_t id, std::int64_t newEnd) {
         Timeline next = *this;
         Region* r = next.find(id);
@@ -828,6 +878,10 @@ struct Timeline {
         const auto scaled = [factor](std::int64_t tick) { return static_cast<std::int64_t>(std::llround(static_cast<double>(tick) * factor)); };
         for (auto& m : markers) m.tick = scaled(m.tick);
         if (!validWarp(markers)) return false;
+        for (auto* envelope : {&r->volumeEnvelope, &r->panEnvelope}) {
+            for (auto& p : *envelope) p.tick = std::min<std::int64_t>(scaled(p.tick), maxLength);
+            envelope->erase(std::unique(envelope->begin(), envelope->end(), [](const EnvelopePoint& a, const EnvelopePoint& b) { return a.tick == b.tick; }), envelope->end());
+        }
         r->offset = scaled(r->offset);
         r->length = length;
         r->warp = std::move(markers);

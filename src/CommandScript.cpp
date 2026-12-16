@@ -218,6 +218,14 @@ juce::var arguments(const Command& command) {
         if (c->action == TrackVersionAction::rename) object->setProperty("name", juce::String::fromUTF8(c->name.c_str()));
         return result;
     }
+    if (const auto* c = std::get_if<SetSongClipEnvelope>(&command)) {
+        object->setProperty("clip", static_cast<juce::int64>(c->clip));
+        object->setProperty("target", c->target == timeline::ClipEnvelopeTarget::volume ? "volume" : "pan");
+        juce::Array<juce::var> points;
+        for (const auto& p : c->points) points.add(juce::Array<juce::var>{static_cast<juce::int64>(p.tick), static_cast<double>(p.value)});
+        object->setProperty("points", points);
+        return result;
+    }
     if (const auto edit = songClipEdit(command)) {
         using Kind = song_clip::Kind;
         const auto id = [](std::uint32_t v) { return juce::var(static_cast<juce::int64>(v)); };
@@ -624,6 +632,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
     allowed[221] = juce::StringArray{"clip", "tick"};
     allowed[222] = juce::StringArray{"track", "action", "version", "name"};
+    allowed[223] = juce::StringArray{"clip", "target", "points"};
     allowed[205] = juce::StringArray{"track"};
     allowed[206] = juce::StringArray{"track", "devices"};
     allowed[208] = juce::StringArray{"pattern"};
@@ -1083,6 +1092,25 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }
         case 203: { command = SetTrackMidiInput{integer("track"), integer("source"), integer("channel")}; break; }
         case 221: { const auto id = marker("clip"); command = StretchSongClip{id, wide("tick")}; break; }
+        case 223: {   // SetSongClipEnvelope: "points" is a list of [tick, value]
+            SetSongClipEnvelope edit;
+            edit.clip = marker("clip");
+            const auto target = text("target");
+            if (ok && target != "volume" && target != "pan") { error = commandName + " takes the target \"volume\" or \"pan\"."; ok = false; }
+            edit.target = target == "pan" ? timeline::ClipEnvelopeTarget::pan : timeline::ClipEnvelopeTarget::volume;
+            const auto value = object != nullptr ? object->getProperty("points") : juce::var{};
+            const auto* points = value.getArray();
+            bool listed = points != nullptr;
+            if (listed)
+                for (const auto& item : *points) {
+                    const auto* pair = item.getArray();
+                    if (pair == nullptr || pair->size() != 2 || !((*pair)[0].isInt() || (*pair)[0].isInt64()) || !((*pair)[1].isDouble() || (*pair)[1].isInt())) { listed = false; break; }
+                    edit.points.push_back({static_cast<juce::int64>((*pair)[0]), static_cast<float>(static_cast<double>((*pair)[1]))});
+                }
+            if (ok && !listed) { error = commandName + " needs \"points\", a list of [tick, value] pairs."; ok = false; }
+            command = std::move(edit);
+            break;
+        }
         case 222: {   // EditTrackVersion: "version" for all but "add", "name" for "rename"
             EditTrackVersion edit;
             edit.track = integer("track");

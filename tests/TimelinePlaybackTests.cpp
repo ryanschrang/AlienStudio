@@ -1378,6 +1378,26 @@ static void fadeTests() {
         require(worst < 1.0e-4, "edge fades and region gain shape the clip exactly");
         require(rig.energy(0, 200) < 1.0e-3 && rig.energy(barFrames - 200, barFrames) < 1.0e-3, "a faded clip starts and ends in silence");
     }
+    // A volume envelope multiplies the clip's level at its own content ticks; a pan envelope turns one side down.
+    {
+        const auto reference = plain(first, 0, ticksPerBar, barFrames);
+        Rig rig; auto song = newSong(2); song->clips[0][0].audio = &first;
+        auto r = regionOf(0, 0, 0, ticksPerBar); r.gain = 0.5;
+        r.volumeEnvelope = {{0, 1.0f}, {ticksPerBar, 0.0f}};
+        place(*song, r);
+        rig.publish(song); rig.seek(0); rig.play(); rig.render(barFrames);
+        double worst = 0;
+        for (long i = 0; i < barFrames; ++i) {
+            const double gain = 0.5 * (1.0 - static_cast<double>(i) / barFrames);
+            worst = std::max(worst, std::abs(rig.out[static_cast<std::size_t>(i)] - reference[static_cast<std::size_t>(i)] * gain));
+        }
+        require(worst < 1.0e-4, "a volume envelope shapes the clip");
+        Rig panned; auto side = newSong(2); side->clips[0][0].audio = &first;
+        auto p = regionOf(0, 0, 0, ticksPerBar); p.panEnvelope = {{0, 1.0f}};
+        place(*side, p);
+        panned.publish(side); panned.seek(0); panned.play(); panned.render(barFrames);
+        require(panned.energy(200, barFrames - 200) < 1.0e-3, "panned hard right, the left side is silent");
+    }
     // A crossfade: the first clip plays on past its end and falls on an equal-power curve while the second rises.
     const auto outgoing = plain(first, ticksPerBar, 2 * ticksPerBar, 3 * barFrames);   // the first clip as if it had not ended
     const auto incoming = plain(second, 2 * ticksPerBar, ticksPerBar, 3 * barFrames);

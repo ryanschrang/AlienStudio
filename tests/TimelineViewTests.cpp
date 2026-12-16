@@ -452,8 +452,24 @@ static void placingChecks() {
         const auto* stretched = rig.t().find(id);
         require(stretched != nullptr && stretched->length == 4 * bar && stretched->warp.size() == 2 && stretched->warp.back().seconds == 4.0,
                 "Shift-drag stretches the audio over the new length");
-        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
         require(rig.oneUndoRestores(unstretched), "a stretch is one undo step");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        // PARITY-18: the clip's volume envelope is drawn on the clip itself.
+        using Target = alien::timeline::ClipEnvelopeTarget;
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        c.editEnvelope(id, Target::volume);
+        const auto middle = rig.at(bar, 2);
+        rig.press(middle);
+        require(rig.t().find(id)->volumeEnvelope.size() == 1, "a click on the clip adds a point");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        const auto point = c.envelopePointPosition(*rig.t().find(id), rig.t().find(id)->volumeEnvelope[0]).roundToInt();
+        rig.drag(point, {point.withX(rig.at(2 * bar, 2).x)});
+        require(rig.t().find(id)->volumeEnvelope.size() == 1 && rig.t().find(id)->volumeEnvelope[0].tick == 2 * bar, "a point is dragged along the clip");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        rig.rightClick(c.envelopePointPosition(*rig.t().find(id), rig.t().find(id)->volumeEnvelope[0]).roundToInt());
+        require(rig.t().find(id)->volumeEnvelope.empty(), "a right-click removes the point");
+        c.editEnvelope(id, Target::volume);
+        require(c.envelopeEditClip() == 0, "choosing it again puts the envelope away");
         while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
         audio = rig.t().regionAt(2, 0);
     }

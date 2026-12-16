@@ -503,6 +503,16 @@ private:
     // (the region ends, or the next one begins), so the per-sample cost is one
     // comparison per lane; looking regions up costs only at those moments.
     static constexpr int timelineFadeSamples = 64;     // about 1.5 ms: joining or leaving the middle of a waveform
+    // A clip's envelope copied onto the audio thread: fixed size, so starting or editing a clip allocates nothing.
+    struct ClipEnvelope {
+        std::array<alien::timeline::EnvelopePoint, alien::timeline::maxEnvelopePoints> points{};
+        std::size_t count{};
+        void set(const std::vector<alien::timeline::EnvelopePoint>& source) noexcept {
+            count = std::min(source.size(), points.size());
+            std::copy_n(source.begin(), count, points.begin());
+        }
+        double at(double tick, double fallback) const noexcept { return alien::timeline::envelopeValue(points.data(), count, tick, fallback); }
+    };
     struct TimelineLane {
         bool active{}, midi{};
         int source{-1};
@@ -515,6 +525,7 @@ private:
         bool loopSource{}, reversed{};
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // belongs to the current Song snapshot
+        ClipEnvelope volume, pan;      // at content ticks: offset + (tick - start)
         int liveFadeLeft{};
         double boundary{-1.0};         // sync when the playhead reaches this tick
         std::int64_t nextStep{};       // rack lanes: the next pattern step due, counted from the region's content start
@@ -534,6 +545,8 @@ private:
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // rebound on Song publication
         std::int64_t origin{};         // tick at which the clip's audioOffset plays
+        std::int64_t offset{};         // the clip's content tick at `origin`, for its envelopes
+        ClipEnvelope volume, pan;
         double audioOffset{};
         alien::timeline::FadeCurve curve{alien::timeline::FadeCurve::equalPower};   // the crossfade's shape (the incoming region's)
     };
