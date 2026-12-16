@@ -1291,6 +1291,7 @@ public:
                    cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderDissolve,
+                   cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdVersionBase = 240,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
     juce::PopupMenu placeMenu(int row) const {
@@ -2794,6 +2795,35 @@ public:
             });
         }
     }
+    // ---- track versions (PARITY-32) --------------------------------------------------------------------------
+    // What a row's header says: the folder's name when it stands for a closed folder, else the track's name, with the
+    // version that is playing when the track has several.
+    juce::String headerName(int row) const {
+        if (timeline::isPatternRow(row)) return "Pattern lane " + juce::String(row - timeline::rackRowBase + 1);
+        const auto& d = controller.document();
+        const auto id = d.trackId(TrackRole::session, row);
+        if (const auto* folder = d.trackFolders.folderOf(id); folder != nullptr && folder->collapsed && folder->members.front() == id)
+            return juce::String(folder->name) + " (" + juce::String(static_cast<int>(folder->members.size())) + ")";
+        auto name = d.tracks[static_cast<std::size_t>(row)].name;
+        for (const auto* v : committed().versionsOf(row)) if (v->active) name << " [" << juce::String::fromUTF8(v->name.c_str()) << "]";
+        return name;
+    }
+    void versionMenuChosen(int track, int id) {
+        using Action = command::TrackVersionAction;
+        int playing = 0, number = 0;
+        std::string current;
+        for (const auto* v : controller.timeline().versionsOf(track)) { ++number; if (v->active) { playing = number; current = v->name; } }
+        const auto edit = [this, track](Action action, int version, std::string name = {}) {
+            if (clipCommand(command::EditTrackVersion{track, action, version, std::move(name)}).changed) { repaint(); notifyView(); }
+        };
+        if (id == cmdVersionNew) edit(Action::add, 0);
+        else if (id == cmdVersionDelete && playing > 0) edit(Action::remove, playing);
+        else if (id == cmdVersionRename && playing > 0)
+            askForName("Rename version", juce::String::fromUTF8(current.c_str()), [edit, playing](const juce::String& text) {
+                if (text.trim().isNotEmpty()) edit(Action::rename, playing, text.toStdString());
+            });
+        else if (id >= cmdVersionBase) edit(Action::play, id - cmdVersionBase + 1);
+    }
     juce::Rectangle<int> armRect(int displayRow) const { return {headerWidth - 28, rowTop(displayRow) + 6, 20, 20}; }
     bool toggleArm(int track) {
         const auto& d = controller.document();
@@ -2922,6 +2952,19 @@ private:
             menu.addItem(cmdFolderDissolve, "Dissolve folder", mine != nullptr);
             menu.addSeparator();
         }
+        {   // PARITY-32: track versions
+            const auto versions = controller.timeline().versionsOf(track);
+            const bool open = !s.frozen() && !controller.isRecording() && !controller.isBusy();
+            int number = 0;
+            for (const auto* v : versions) {
+                menu.addItem(cmdVersionBase + number, "Play " + juce::String::fromUTF8(v->name.c_str()), open, v->active);
+                ++number;
+            }
+            menu.addItem(cmdVersionNew, "New version of this track", open && versions.size() < timeline::maxVersionsPerTrack);
+            menu.addItem(cmdVersionRename, "Rename version...", open && !versions.empty());
+            menu.addItem(cmdVersionDelete, "Delete this version", open && !versions.empty());
+            menu.addSeparator();
+        }
         const auto takes = takesOf(track).size();
         menu.addItem(cmdTakeLanes, takes == 0 ? juce::String("Show take lanes (no takes yet)") : "Show take lanes (" + juce::String(static_cast<int>(takes)) + ")",
                      takes > 0 || takeLanesShown(track), takeLanesShown(track));
@@ -2929,6 +2972,7 @@ private:
     }
     void recordingMenuChosen(int track, int id) {
         if (id >= cmdFolderNew && id <= cmdFolderDissolve) folderMenuChosen(track, id);
+        else if (id >= cmdVersionNew && id < cmdVersionBase + static_cast<int>(timeline::maxVersionsPerTrack)) versionMenuChosen(track, id);
         else if (id == cmdTakeLanes) toggleTakeLanes(track);
         else if(id==cmdFreeze){if(onFreezeTrack)onFreezeTrack(track);}
         else if(id==cmdUnfreeze){if(onUnfreezeTrack)onUnfreezeTrack(track);}
@@ -3330,8 +3374,7 @@ private:
             g.setColour(col::text); g.setFont(ui::font(12.0f, true));
             const auto* folder = isLane ? nullptr : d.trackFolders.folderOf(d.trackId(TrackRole::session, row));
             const bool folderLead = folder != nullptr && folder->members.front() == d.trackId(TrackRole::session, row);
-            juce::String name = isLane ? "Pattern lane " + juce::String(row - timeline::rackRowBase + 1) : d.tracks[static_cast<std::size_t>(row)].name;
-            if (folderLead && folder->collapsed) name = juce::String(folder->name) + " (" + juce::String(static_cast<int>(folder->members.size())) + ")";
+            const juce::String name = headerName(row);
             const int textWidth = headerWidth - (isLane ? 20 : 48) - (folderLead ? 22 : 0);
             if (folder != nullptr) {   // a rail down the left edge marks every row of a folder; the first row also holds the fold arrow
                 g.setColour(col::accent.withAlpha(0.8f)); g.fillRect(4, y, 2, rowHeightAt(i));

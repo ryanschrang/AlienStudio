@@ -17,6 +17,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         if (d.sceneCount() <= 1) return "The last scene cannot be deleted.";
         for (const auto& track : d.tracks) if (track.settings.freezeScene == e.scene) return "Unfreeze the track before deleting its frozen scene.";
         for (const auto& region : d.timeline.frozenOriginals) if (region.source == e.scene) return "A frozen original still uses this scene.";
+        for (const auto& region : d.timeline.parked) if (region.source == e.scene) return "A track version still uses this scene.";
     }
     return {};
 }

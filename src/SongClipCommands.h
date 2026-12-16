@@ -17,7 +17,8 @@
 namespace alien::song_clip {
 enum class Kind { move, trimStart, trimEnd, slip, remove, mute, gain, fades, fadeIn, fadeOut, fadeShape, clearFades,
                   crossfade, group, ungroup, loopSource, reverse, split, duplicate, copy, comp, forget,
-                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections, stretch };
+                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections, stretch, addVersion, playVersion, renameVersion, removeVersion };
+inline constexpr bool versionEdit(Kind k) noexcept { return k >= Kind::addVersion && k <= Kind::removeVersion; }
 // What a Song Paste carries: the copied clips, with rows and sources already this project's and starts relative to
 // the earliest, and the placement clips' notes and names as they were copied, so a paste can bring back one that was
 // cut (or edited since) as part of its own edit.
@@ -53,6 +54,7 @@ struct Edit {
     std::shared_ptr<const Pasted> pasted;   // paste: what is pasted; `ticks` is where and `lanes` moves rack patterns
     std::uint32_t section{};        // moveSection, copySection: the section's id; `ticks` is where it goes (`clips` is empty)
     std::uint32_t other{};          // swapSections: the second section's id (`section` is the first)
+    std::string name;               // renameVersion (`row` is the track, `index` the version's number from 1)
     bool followAutomation{};      // move, copy, duplicate and trim: carry or trim track-owned automation
 };
 
@@ -512,6 +514,25 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         std::sort(next.chords.begin(), next.chords.end(), [](const timeline::SongChord& p, const timeline::SongChord& q) { return p.start < q.start; });
         return settle(std::move(next), true);
     }
+    if (versionEdit(e.kind)) {
+        if (e.row < 0 || e.row >= d.trackCount()) return refuse("That track does not exist.");
+        const auto track = "track " + juce::String(e.row + 1);
+        if (d.tracks[static_cast<std::size_t>(e.row)].settings.frozen()) return refuse("Unfreeze " + track + " before changing its versions.");
+        const auto count = static_cast<int>(song.versionsOf(e.row).size());
+        if (e.kind != Kind::addVersion && (e.index < 1 || e.index > count)) return refuse("There is no version " + juce::String(e.index) + " on " + track + ".");
+        Timeline next = song;
+        next.tempo = d.bpm;
+        if (e.kind == Kind::addVersion) {
+            if (!next.newVersion(e.row)) return refuse("A track holds at most " + juce::String(static_cast<int>(timeline::maxVersionsPerTrack)) + " versions.");
+        } else if (e.kind == Kind::playVersion) {
+            if (song.versionsOf(e.row)[static_cast<std::size_t>(e.index - 1)]->active) return {};
+            if (!next.switchVersion(e.row, e.index)) return refuse("That version does not fit in the song.");
+        } else if (e.kind == Kind::renameVersion) {
+            if (juce::String::fromUTF8(e.name.c_str()).trim().isEmpty()) return refuse("A version name cannot be blank.");
+            next.renameVersion(e.row, e.index, e.name);   // the same name again changes nothing
+        } else if (!next.deleteVersion(e.row, e.index)) return refuse("That version cannot be deleted.");
+        return settle(std::move(next), true);
+    }
     if (e.clips.empty()) return refuse("Choose at least one Song clip.");
     if (oneClip(e.kind) && e.clips.size() != 1) return refuse("Choose one Song clip.");
     if (e.kind == Kind::crossfade && e.clips.size() != 2) return refuse("A crossfade needs a left and a right clip.");
@@ -632,7 +653,8 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::addWarp: done = next.addWarpMarker(ids[0], e.ticks); break;
     case Kind::moveWarp: done = next.moveWarpMarker(ids[0], static_cast<std::size_t>(e.index), e.ticks); break;
     case Kind::removeWarp: done = next.removeWarpMarker(ids[0], static_cast<std::size_t>(e.index)); break;
-    case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: case Kind::swapSections: break;   // handled above
+    case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: case Kind::swapSections:
+    case Kind::addVersion: case Kind::playVersion: case Kind::renameVersion: case Kind::removeVersion: break;   // handled above
     }
     if (done && e.followAutomation && (e.kind == Kind::move || e.kind == Kind::copy || e.kind == Kind::duplicate
                                       || e.kind == Kind::trimStart || e.kind == Kind::trimEnd || e.kind == Kind::remove)) {

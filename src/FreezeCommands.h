@@ -97,6 +97,7 @@ inline int freeCell(const ProjectDocument& doc, int track) {
         };
         if (std::none_of(doc.timeline.regions.begin(), doc.timeline.regions.end(), usesCell)
             && std::none_of(doc.timeline.takes.begin(), doc.timeline.takes.end(), usesCell)
+            && std::none_of(doc.timeline.parked.begin(), doc.timeline.parked.end(), usesCell)
             && std::none_of(doc.timeline.frozenOriginals.begin(), doc.timeline.frozenOriginals.end(), usesCell))
             break;
     }

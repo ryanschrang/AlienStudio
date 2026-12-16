@@ -791,6 +791,36 @@ static void trackFolderCommandChecks() {
     require(c.undo() && d.trackFolders == folders, "undoing the delete brings the track back into the folder");
 }
 
+// PARITY-32 part 3b: each version change is one Undo step with a script form, and a frozen or missing track refuses.
+static void trackVersionCommandChecks() {
+    using Action = cmd::TrackVersionAction;
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& song = c.document().timeline;
+    require(commands.execute(cmd::PlaceSongClip{0, 0, 0, 3840}).changed, "a clip to version");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::add, 0, {}}).changed && song.versions.size() == 2 && song.parked.size() == 1
+                && c.undoLabel() == "Change track versions", "a new version");
+    require(c.undo() && song.versions.empty() && song.parked.empty() && c.redo() && song.versions.size() == 2, "one Undo step");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::rename, 2, "Sparse"}).changed && song.versions[1].name == "Sparse", "rename");
+    require(commands.execute(cmd::DeleteSongClips{{song.regions[0].id}, false}).changed, "empty the new version");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::play, 1, {}}).changed && song.regions.size() == 1, "the old version still has the clip");
+    const auto same = commands.execute(cmd::EditTrackVersion{0, Action::play, 1, {}});
+    require(same.ok && !same.changed, "playing the playing version changes nothing");
+    require(!commands.execute(cmd::EditTrackVersion{0, Action::play, 3, {}}).ok && !commands.execute(cmd::EditTrackVersion{99, Action::add, 0, {}}).ok
+                && !commands.execute(cmd::EditTrackVersion{0, Action::rename, 1, "  "}).ok, "a missing version, a missing track and a blank name are refused");
+    juce::String error;
+    const cmd::EditTrackVersion rename{0, Action::rename, 2, "Chorus"};
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{rename}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{rename}))), error);
+    if (!parsed) std::cerr << "parse: " << error << " | " << juce::JSON::toString(cmd::arguments(cmd::Command{rename})) << '\n';
+    const auto* back = parsed ? std::get_if<cmd::EditTrackVersion>(&*parsed) : nullptr;
+    require(back && back->track == 0 && back->action == Action::rename && back->version == 2 && back->name == "Chorus", "EditTrackVersion round-trips through its script form");
+    require(!cmd::parse("EditTrackVersion", juce::JSON::parse("{\"track\": 0, \"action\": \"swap\"}"), error), "an unknown action is refused");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::remove, 2, {}}).changed && song.versions.empty(), "delete the other version");
+}
+
 // P0-04: SetExportSettings is one Undo step, is refused out of range and has a script form.
 static void exportSettingsCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
@@ -1148,6 +1178,7 @@ int main() {
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
     trackFolderCommandChecks();
+    trackVersionCommandChecks();
     masterVolumeCommandChecks();
     tempoCommandChecks();
     rackChannelCommandChecks();

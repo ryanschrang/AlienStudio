@@ -236,14 +236,14 @@ bool SessionProjectData::valid() const noexcept {
     }
     for (const auto& r : timeline.regions)
         if (r.rackClip != 0 && (!r.isPattern() || rackIndex(r.rackClip) != r.source)) return false;
-    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes})
+    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes, &timeline.parked})
         for (const auto& r : *list)
             if (r.playsCell() && clips[static_cast<std::size_t>(r.source)][static_cast<std::size_t>(r.row)].rackClip != 0) return false;
-    for (const auto* list : {&timeline.frozenOriginals, &timeline.takes})
+    for (const auto* list : {&timeline.frozenOriginals, &timeline.takes, &timeline.parked})
         for (const auto& r : *list) if (r.rackClip != 0) return false;
     for (const auto& [id, clip] : placementClips)
         if (id == 0 || clip.audioFilePath.isNotEmpty() || clip.link != 0 || clip.rackClip != 0 || !clip.pattern->valid()) return false;
-    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals})
+    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.parked})
         for (const auto& region : *list) if (region.clip != 0 && placementClips.count(region.clip) == 0) return false;
     for (std::size_t i = 0; i < stepPitches.size(); ++i)
         if (stepPitches[i] < 0 || stepPitches[i] > 127
@@ -827,6 +827,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         auto savedRegions = project.timeline.regions;
         savedRegions.insert(savedRegions.end(), project.timeline.takes.begin(), project.timeline.takes.end());
         savedRegions.insert(savedRegions.end(),project.timeline.frozenOriginals.begin(),project.timeline.frozenOriginals.end());
+        const auto parkedFrom = savedRegions.size();
+        savedRegions.insert(savedRegions.end(), project.timeline.parked.begin(), project.timeline.parked.end());
         for (std::size_t savedIndex = 0; savedIndex < savedRegions.size(); ++savedIndex) {
             const auto& r = savedRegions[savedIndex];
             auto value = juce::var(new juce::DynamicObject());
@@ -859,11 +861,26 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             if (r.fadeOutCurve != timeline::FadeCurve::linear) object->setProperty("fadeOutCurve", timeline::fadeCurveKey(r.fadeOutCurve));
             if (r.crossfadeCurve != timeline::FadeCurve::equalPower) object->setProperty("crossfadeCurve", timeline::fadeCurveKey(r.crossfadeCurve));
             if (r.isPattern()) object->setProperty("rackClip", instanceIdString(r.rackClip != 0 ? r.rackClip : rack::savedClipId(project.channelRack, r.source)));
-            if (savedIndex >= project.timeline.regions.size()+project.timeline.takes.size()) object->setProperty("frozenOriginal",true);
+            if (savedIndex >= parkedFrom) {   // format 110: which saved track version, counted from 1
+                const auto& all = project.timeline.versions;
+                const auto owner = std::find_if(all.begin(), all.end(), [&](const timeline::TrackVersion& v) { return v.id == r.version; });
+                object->setProperty("version", static_cast<int>(owner - all.begin()) + 1);
+            }
+            else if (savedIndex >= project.timeline.regions.size()+project.timeline.takes.size()) object->setProperty("frozenOriginal",true);
             else if (savedIndex >= project.timeline.regions.size()) object->setProperty("take", true);
             regions.add(value);
         }
         timelineObject->setProperty("regions", juce::var(regions));
+        if (!project.timeline.versions.empty()) {   // format 110: track versions
+            juce::Array<juce::var> versions;
+            for (const auto& v : project.timeline.versions) {
+                auto value = juce::var(new juce::DynamicObject()); auto* object = value.getDynamicObject();
+                object->setProperty("row", v.row); object->setProperty("name", juce::String::fromUTF8(v.name.c_str()));
+                object->setProperty("active", v.active);
+                versions.add(value);
+            }
+            timelineObject->setProperty("versions", juce::var(versions));
+        }
         juce::Array<juce::var> automationValues;
         for (const auto& lane : project.timeline.automationLanes) {
             auto value = juce::var(new juce::DynamicObject()); auto* object = value.getDynamicObject();
@@ -1166,9 +1183,21 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
     const auto regionsValue = object->getProperty("regions"), markersValue = object->getProperty("markers");
     const auto* regions = regionsValue.getArray();
     const auto* markers = markersValue.getArray();
-    if (regions == nullptr || markers == nullptr || regions->size() > static_cast<int>(2 * timeline::maxRegions + timeline::maxTakes)
+    if (regions == nullptr || markers == nullptr || regions->size() > static_cast<int>(3 * timeline::maxRegions + timeline::maxTakes)
         || markers->size() > static_cast<int>(timeline::maxMarkers)) {
         error = "The project's timeline has too many regions or markers."; return false;
+    }
+    if (object->hasProperty("versions")) {
+        const auto value = object->getProperty("versions"); const auto* list = value.getArray();
+        if (list == nullptr || list->size() > static_cast<int>(timeline::maxVersionsPerTrack * maxSessionTracks)) { error = "Invalid track versions."; return false; }
+        for (const auto& item : *list) {
+            const auto* v = item.getDynamicObject();
+            if (!v || !v->getProperty("row").isInt() || !v->getProperty("name").isString() || !v->getProperty("active").isBool()) {
+                error = "Invalid track version fields."; return false;
+            }
+            parsed.versions.push_back({timeline::newId(), static_cast<int>(v->getProperty("row")),
+                v->getProperty("name").toString().toStdString(), static_cast<bool>(v->getProperty("active"))});
+        }
     }
     std::vector<std::pair<int, std::uint32_t>> groups;
     for (const auto& item : *regions) {
@@ -1257,7 +1286,14 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
         if (!take.isVoid() && !take.isBool()) { error = "Invalid recording take flag."; return false; }
         const auto frozen=r->getProperty("frozenOriginal");
         if((!frozen.isVoid() && !frozen.isBool()) || (static_cast<bool>(take) && static_cast<bool>(frozen))) {error="Invalid frozen clip.";return false;}
-        if(static_cast<bool>(frozen))parsed.frozenOriginals.push_back(region);
+        if (r->hasProperty("version")) {
+            const auto number = r->getProperty("version");
+            if (!number.isInt() || static_cast<int>(number) < 1 || static_cast<int>(number) > static_cast<int>(parsed.versions.size())
+                || static_cast<bool>(take) || static_cast<bool>(frozen)) { error = "A clip names an invalid track version."; return false; }
+            region.version = parsed.versions[static_cast<std::size_t>(static_cast<int>(number) - 1)].id;
+            parsed.parked.push_back(region);
+        }
+        else if(static_cast<bool>(frozen))parsed.frozenOriginals.push_back(region);
         else if (static_cast<bool>(take)) parsed.takes.push_back(region);
         else parsed.regions.push_back(region);
     }
@@ -1991,11 +2027,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
 
     if (formatVersion >= 8) {
         if (!parseTimeline(rootObject->getProperty("timeline"), parsed.timeline, error, formatVersion >= 9, formatVersion >= 10, formatVersion < 32, formatVersion >= 35, formatVersion >= 36)) return false;
-        for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes})
+        for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
             for (const auto& region : *list)
                 if (region.clip != 0 && (formatVersion < 24 || list == &parsed.timeline.takes)) { error = "A timeline region names an invalid clip."; return false; }
+        if (formatVersion < 110 && !parsed.timeline.versions.empty()) { error = "Track versions require format 110."; return false; }
         if (formatVersion < 27)
-            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes})
+            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)
                     if (region.fadeInCurve != timeline::FadeCurve::linear || region.fadeOutCurve != timeline::FadeCurve::linear
                         || region.crossfadeCurve != timeline::FadeCurve::equalPower) { error = "A timeline region has a fade shape this project's format does not allow."; return false; }
@@ -2126,7 +2163,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             source = clip.rackClip;
         }
     }
-    for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes})
+    for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
         for (const auto& r : *list)
             if ((r.rackClip != 0 && (formatVersion < 26 || !r.isPattern() || list != &parsed.timeline.regions))
                 || (formatVersion >= 26 && r.isPattern() && r.rackClip == 0)) { error = "Invalid Song rack binding."; return false; }

@@ -544,6 +544,30 @@ static void takeFormatTests() {
         "version 14 projects open with no recording archive");
 }
 
+static void trackVersionFormatTests() {
+    alien::SessionProjectData source;
+    require(source.timeline.placeBars(0, 1, 0, 1), "versions format clip");
+    source.clips[1][0].audioFilePath = "C:/versions/loop.wav";
+    require(source.timeline.newVersion(0) && source.timeline.renameVersion(0, 2, "Sparse"), "versions format fixture");
+    require(source.timeline.move({source.timeline.regions[0].id}, 3840), "versions format edit");
+    alien::SessionProjectData loaded; juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(json.isNotEmpty() && alien::parseSessionProject(json, loaded, error), "versions round-trip");
+    require(loaded.timeline.versions.size() == 2 && loaded.timeline.versions[1].name == "Sparse" && loaded.timeline.versions[1].active
+        && loaded.timeline.parked.size() == 1 && loaded.timeline.regions.size() == 1 && loaded.timeline.regions[0].start == 3840, "names, the playing one and each arrangement survive");
+    require(loaded.timeline.switchVersion(0, 1) && loaded.timeline.regions[0].start == 0, "the loaded version 1 plays again");
+    const auto prior = loaded.timeline;
+    const auto damaged = [&](auto edit, const char* why) {
+        auto broken = juce::JSON::parse(json);
+        edit(*broken.getProperty("timeline", {}).getDynamicObject(), *broken.getDynamicObject());
+        require(!alien::parseSessionProject(juce::JSON::toString(broken), loaded, error) && loaded.timeline == prior, why);
+    };
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.getProperty("versions").getArray()->getReference(0).getDynamicObject()->setProperty("active", true); }, "two playing versions are refused");
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { auto* r = t.getProperty("regions").getArray(); r->getReference(r->size() - 1).getDynamicObject()->setProperty("version", 9); }, "a clip of a missing version is refused");
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.removeProperty("versions"); }, "parked clips without their versions are refused");
+    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 109); }, "versions need format 110");
+}
+
 static void freezeFormatTests() {
     alien::SessionProjectData source;alien::timeline::Region original;original.row=0;original.source=0;
     require(source.timeline.place(original),"freeze format original");source.timeline.freezeBaseLengthBars=source.timeline.lengthBars;
@@ -1336,7 +1360,7 @@ int main() {
     clipPitchFormatChecks();
     warpFormatChecks();
     freezeFormatTests();
-    takeFormatTests();
+    takeFormatTests(); trackVersionFormatTests();
     fractionalTempoFormatTests();
     tempoMapFormatTests();
     meterFormatTests();
