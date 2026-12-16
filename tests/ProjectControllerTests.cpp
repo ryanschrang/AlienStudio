@@ -162,7 +162,7 @@ static void undoTests() {
     require(restored == 5, "every undo/redo notifies the views");
 
     // Rapid continuous edits merge into one step.
-    for (int bpm = 131; bpm < 140; ++bpm) { alien::command::CommandEngine(c).execute(alien::command::SetTempo{bpm}, "tempo"); }
+    for (int bpm = 131; bpm < 140; ++bpm) { alien::command::CommandEngine(c).execute(alien::command::SetTempo{static_cast<double>(bpm)}, "tempo"); }
     require(c.undo() && d.bpm == 130, "coalesced tempo changes undo in one step");
 
     // Undo of a reorder keeps playing slots consistent.
