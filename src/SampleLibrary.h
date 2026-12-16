@@ -1,4 +1,5 @@
 #pragma once
+#include "AudioImportFormats.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
 #include <array>
@@ -295,7 +296,7 @@ inline bool pathInside(const juce::String& parent, const juce::String& child) {
 inline std::optional<std::array<float, fingerprintBands>> fingerprintFile(const juce::File& file, const std::atomic<bool>& cancel) {
     if (cancel.load() || !file.existsAsFile()) return std::nullopt;
     juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
+    audio_import::registerFormats(formats);
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if (reader == nullptr || reader->sampleRate < 1000.0 || reader->lengthInSamples <= 0) return std::nullopt;
     const int frames = static_cast<int>(std::min<juce::int64>(reader->lengthInSamples, static_cast<juce::int64>(reader->sampleRate * 0.25)));

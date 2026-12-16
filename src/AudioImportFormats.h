@@ -1,21 +1,22 @@
 #pragma once
 
+#include "M4aAudioFormat.h"
 #include <juce_core/juce_core.h>
 
 namespace alien::audio_import {
 
 // Audio import formats backed by JUCE's built-in readers (AudioFormatManager::registerBasicFormats).
 // Intentionally depends only on juce_core so GUI/drag helpers stay lightweight.
-inline constexpr const char* extensions = "wav;mp3;flac;aiff;aif;ogg";
-inline constexpr const char* wildcard = "*.wav;*.mp3;*.flac;*.aiff;*.aif;*.ogg";
-inline constexpr const char* formatList = "WAV, MP3, FLAC, AIFF or OGG";
-inline constexpr const char* shortFormatList = "WAV / MP3 / FLAC / AIFF / OGG";
+inline constexpr const char* extensions = "wav;mp3;flac;aiff;aif;ogg;m4a;aac";
+inline constexpr const char* wildcard = "*.wav;*.mp3;*.flac;*.aiff;*.aif;*.ogg;*.m4a;*.aac";
+inline constexpr const char* formatList = "WAV, MP3, FLAC, AIFF, OGG, M4A or AAC";
+inline constexpr const char* shortFormatList = "WAV / MP3 / FLAC / AIFF / OGG / M4A / AAC";
 
 inline bool isSupportedExtension(const juce::String& extension) {
     auto lower = extension.toLowerCase();
     if (lower.startsWithChar('.')) lower = lower.substring(1);
     return lower == "wav" || lower == "mp3" || lower == "flac"
-        || lower == "aiff" || lower == "aif" || lower == "ogg";
+        || lower == "aiff" || lower == "aif" || lower == "ogg" || lower == "m4a" || lower == "aac";
 }
 
 inline bool isSupportedFile(const juce::File& file) {
@@ -49,6 +50,8 @@ inline juce::String decodeFailureMessage(const juce::File& file) {
         return "The AIFF file is damaged or uses an unsupported encoding.";
     if (ext == "ogg")
         return "The OGG file is damaged or uses an unsupported encoding.";
+    if (ext == "m4a" || ext == "aac")
+        return "This build could not decode the M4A/AAC file. On Windows, check that the system AAC codec (Media Foundation) is installed; N editions need the Media Feature Pack.";
     return "The WAV file is damaged or uses an unsupported encoding.";
 }
 
@@ -56,6 +59,7 @@ inline juce::String decodeFailureMessage(const juce::File& file) {
 template <typename FormatManager>
 inline void registerFormats(FormatManager& formats) {
     formats.registerBasicFormats();
+    registerM4a(formats);
 }
 
 } // namespace alien::audio_import
