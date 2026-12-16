@@ -505,11 +505,12 @@ private:
     static constexpr int timelineFadeSamples = 64;     // about 1.5 ms: joining or leaving the middle of a waveform
     // A clip's envelope copied onto the audio thread: fixed size, so starting or editing a clip allocates nothing.
     struct ClipEnvelope {
-        std::array<alien::timeline::EnvelopePoint, alien::timeline::maxEnvelopePoints> points{};
+        struct Point { std::int32_t tick; float value; };   // half a saved point: every track holds four envelopes
+        std::array<Point, alien::timeline::maxEnvelopePoints> points{};
         std::size_t count{};
         void set(const std::vector<alien::timeline::EnvelopePoint>& source) noexcept {
             count = std::min(source.size(), points.size());
-            std::copy_n(source.begin(), count, points.begin());
+            for (std::size_t i = 0; i < count; ++i) points[i] = {static_cast<std::int32_t>(source[i].tick), source[i].value};
         }
         double at(double tick, double fallback) const noexcept { return alien::timeline::envelopeValue(points.data(), count, tick, fallback); }
     };
@@ -757,8 +758,8 @@ private:
     double timelineNextTempo{std::numeric_limits<double>::infinity()};   // the next tempo change after the playhead              // playhead = base + samples * rate since the last jump or tempo change
     std::int64_t timelineSegmentSamples{};
     bool loopArmed{};   // the playhead is before the loop's end, so reaching it wraps (starting past it plays on)
-    std::array<TimelineLane, sessionTracks> trackLanes{};
-    std::array<TimelineLane, alien::timeline::rackLanes> rackLaneState{};
+    FixedHeapArray<TimelineLane, sessionTracks> trackLanes;   // on the heap, like the tails: each lane holds its envelopes
+    FixedHeapArray<TimelineLane, alien::timeline::rackLanes> rackLaneState;
     // At most a reset and four catch-up hits per lane per sample (fireRackSteps' guard).
     FixedHeapArray<alien::rack::RackPlayer::TimelineHit, alien::PluginRuntime::blockSize * alien::timeline::rackLanes * 5> rackHits;
     std::array<std::uint64_t, alien::timeline::rackLanes> rackInstanceRegion{}, rackInstanceSource{};

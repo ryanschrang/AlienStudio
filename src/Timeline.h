@@ -317,7 +317,8 @@ inline bool validEnvelope(const std::vector<EnvelopePoint>& points, ClipEnvelope
 }
 // The envelope's value at content tick `tick`: straight between points, held past the ends, `fallback` with no points.
 // No allocation, so the audio thread may call it.
-inline double envelopeValue(const EnvelopePoint* points, std::size_t count, double tick, double fallback) noexcept {
+template <class Point>
+double envelopeValue(const Point* points, std::size_t count, double tick, double fallback) noexcept {
     if (count == 0) return fallback;
     if (tick <= static_cast<double>(points[0].tick)) return points[0].value;
     for (std::size_t i = 1; i < count; ++i)
