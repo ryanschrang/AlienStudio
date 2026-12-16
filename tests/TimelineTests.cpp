@@ -924,12 +924,35 @@ static void versionChecks() {
     check(!bad.valid(), "a parked clip must name an inactive version");
 }
 
+// PARITY-18 part 2: a clip's volume and pan envelopes, in ticks of its content so trims and splits keep them in place.
+static void envelopeChecks() {
+    Timeline t;
+    check(t.placeBars(0, 0, 0, 2), "envelopes: a clip");
+    const auto id = t.regions.front().id;
+    const std::vector<EnvelopePoint> ramp{{0, 1.0f}, {ticksPerBar, 0.0f}};
+    check(t.setEnvelope(id, ClipEnvelopeTarget::volume, ramp) && t.valid(), "a volume envelope is stored");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::volume, ramp), "the same envelope again changes nothing");
+    check(envelopeValue(t.regions[0].volumeEnvelope, ticksPerBar / 2.0, 1.0) == 0.5, "it is linear between points");
+    check(envelopeValue(t.regions[0].volumeEnvelope, 2.0 * ticksPerBar, 1.0) == 0.0 && envelopeValue({}, 7.0, 1.0) == 1.0, "it holds past its ends, and no points mean the plain value");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::volume, {{960, 1.0f}, {960, 0.5f}}), "two points on one tick are refused");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::volume, {{0, 2.5f}}) && !t.setEnvelope(id, ClipEnvelopeTarget::pan, {{0, -1.5f}}), "values out of range are refused");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::volume, std::vector<EnvelopePoint>(maxEnvelopePoints + 1)), "too many points are refused");
+    check(t.setEnvelope(id, ClipEnvelopeTarget::pan, {{0, -1.0f}}), "a pan envelope is its own list");
+    Timeline changed = t;
+    check(changed.setEnvelope(id, ClipEnvelopeTarget::pan, {{0, 1.0f}}) && !t.playbackEquals(changed), "an envelope changes the sound");
+    Timeline cut = t;
+    check(cut.split({id}, ticksPerBar) && cut.regions.size() == 2 && cut.regions[1].volumeEnvelope == ramp && cut.regions[1].offset == ticksPerBar, "both halves read the same envelope at their own place");
+    Timeline longer = t;
+    check(longer.stretch(id, 4 * ticksPerBar) && longer.regions[0].volumeEnvelope[1].tick == 2 * ticksPerBar, "stretching a clip stretches its envelopes");
+}
+
 int main() {
     chordModelTests();
     sectionModelTests();
     warpMarkerChecks();
     stretchChecks();
     versionChecks();
+    envelopeChecks();
     freezeModelChecks();
     constantsAndDefaults();
     placementTests();

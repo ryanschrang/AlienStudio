@@ -1292,6 +1292,7 @@ public:
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdVersionBase = 240,
+                   cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeRemove,
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
     juce::PopupMenu placeMenu(int row) const {
@@ -1545,6 +1546,7 @@ public:
         drag.origin = e.getPosition();
         drag.anchorTick = tickAtX(static_cast<double>(e.x));
         drag.mods = e.mods;
+        if (envelopeMouseDown(e)) return;
         if (e.mods.isPopupMenu()) { rightClick(hit, e); drag = {}; return; }
         if (timeSelection) { timeSelection.reset(); repaint(); }
         if (hit.displayRow >= 0 && hit.zone != Zone::header) setFocusRow(timelineRow(hit.displayRow));
@@ -1684,6 +1686,7 @@ public:
         const bool bypass = e.mods.isAltDown();
         const double tickNow = tickAtX(static_cast<double>(pos.x));
         switch (drag.kind) {
+        case DragKind::envelope: envelopeMouseDrag(e); break;
         case DragKind::warp: {
             const auto* r=drag.base->find(drag.grabbed); if(!r)break;
             const auto id=drag.grabbed;const auto index=drag.warpIndex;
@@ -1836,7 +1839,7 @@ public:
         preview.reset();
         switch (kind) {
         case DragKind::move: case DragKind::copy: case DragKind::slip: case DragKind::trimStart: case DragKind::trimEnd:
-        case DragKind::stretch: case DragKind::warp: case DragKind::fadeIn: case DragKind::fadeOut:
+        case DragKind::stretch: case DragKind::warp: case DragKind::fadeIn: case DragKind::fadeOut: case DragKind::envelope:
             if (active && finished.apply) {
                 // Clip and warp marker drags run their command.
                 bool done = false, said = false;
@@ -1936,6 +1939,7 @@ public:
         if (mods.isAltDown()) return false;
         const auto letter = juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(code));
         if (code == juce::KeyPress::escapeKey && controller.cancelWarpPreparation()) return true;
+        if (code == juce::KeyPress::escapeKey && envelopeClip != 0) { envelopeClip = 0; repaint(); return true; }
         if (code == juce::KeyPress::escapeKey) {
             if (dragging()) { if (drag.kind == DragKind::timeRange) timeSelection.reset(); drag = {}; preview.reset(); repaint(); return true; }
             clearSelection(); return true;
@@ -2013,11 +2017,14 @@ public:
     }
 
 private:
-    enum class DragKind { stretch, warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp };
+    std::uint32_t envelopeClip{};   // 0: no envelope is being edited
+    timeline::ClipEnvelopeTarget envelopeTarget{};
+    enum class DragKind { envelope, stretch, warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp };
     struct Drag {
         DragKind kind{DragKind::none};
         bool active{};
-        std::size_t warpIndex{};
+        std::size_t warpIndex{};   // also the envelope point being dragged
+        std::vector<timeline::EnvelopePoint> envelope;
         std::int64_t tempoTo{};
         std::int64_t fromTick{}, toTick{};   // a marker drag's target tick; a loop drag's range
         juce::Point<int> origin;
@@ -2181,6 +2188,9 @@ private:
                     shapes(timeline::FadeEdge::in, "Fade-in shape", r->fadeInCurve);
                     shapes(timeline::FadeEdge::out, "Fade-out shape", r->fadeOutCurve);
                     shapes(timeline::FadeEdge::crossfade, "Crossfade shape", r->crossfadeCurve);
+                    menu.addItem(cmdEnvelopeVolume, "Edit volume envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::volume);
+                    menu.addItem(cmdEnvelopePan, "Edit pan envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::pan);
+                    menu.addItem(cmdEnvelopeRemove, "Remove envelopes", !r->volumeEnvelope.empty() || !r->panEnvelope.empty());
                 }
             }
             menu.addSeparator();
@@ -2251,6 +2261,13 @@ private:
                 case cmdDisableWarp: clipCommand(command::SetSongClipWarp{region, {}}, "Disable audio warp"); break;
                 case cmdRebuildWarp: controller.retryWarpPreparation();break;
                 case cmdDetectTransients: detectTransients(region); break;
+                case cmdEnvelopeVolume: editEnvelope(region, timeline::ClipEnvelopeTarget::volume); break;
+                case cmdEnvelopePan: editEnvelope(region, timeline::ClipEnvelopeTarget::pan); break;
+                case cmdEnvelopeRemove:
+                    for (const auto target : {timeline::ClipEnvelopeTarget::volume, timeline::ClipEnvelopeTarget::pan})
+                        if (const auto* r = committed().find(region); r != nullptr && !(target == timeline::ClipEnvelopeTarget::volume ? r->volumeEnvelope : r->panEnvelope).empty())
+                            clipCommand(command::SetSongClipEnvelope{region, target, {}});
+                    break;
                 case cmdSplit: splitAtCursor(); break; case cmdMute: toggleMuteSelection(); break;
                 case cmdSlipLeft: slipSelection(-timeline::ticksPerStep); break; case cmdSlipRight: slipSelection(timeline::ticksPerStep); break;
                 case cmdSourceLoop: toggleSourceLoopSelection(); break; case cmdReverse: toggleReverseSelection(); break;
@@ -3159,6 +3176,7 @@ private:
         g.fillRoundedRectangle(box.withWidth(std::min(3.0f, box.getWidth())), 1.5f);
         g.setColour(isSel ? juce::Colours::white : colour.withAlpha(0.65f));
         g.drawRoundedRectangle(box, 4.0f, isSel ? 1.6f : 1.0f);
+        paintEnvelope(g, r, box);
     }
 
     // A take in its lane: its waveform dim, and bright where the arrangement plays it (the range being dragged is outlined).
@@ -3190,6 +3208,108 @@ private:
         }
         g.setColour(isSel ? juce::Colours::white.withAlpha(0.85f) : colour.withAlpha(0.5f));
         g.drawRoundedRectangle(box, 3.0f, isSel ? 1.4f : 1.0f);
+    }
+
+    // ---- clip envelopes (PARITY-18) ------------------------------------------------------------------------------
+public:
+    // Shows one envelope of an audio clip on the clip itself: click adds a point, drag moves it, right-click removes it.
+    // The same choice again, or Escape, puts it away.
+    void editEnvelope(std::uint32_t clip, timeline::ClipEnvelopeTarget target) {
+        const bool same = envelopeClip == clip && envelopeTarget == target;
+        envelopeClip = same ? 0 : clip; envelopeTarget = target;
+        if (!same) say(juce::String(target == timeline::ClipEnvelopeTarget::volume ? "Volume" : "Pan") + " envelope: click to add; drag to move; right-click a point to delete. Escape leaves.");
+        repaint();
+    }
+    std::uint32_t envelopeEditClip() const noexcept { return envelopeClip; }
+    juce::Point<float> envelopePointPosition(const timeline::Region& r, const timeline::EnvelopePoint& p) const {
+        const auto area = envelopeArea(r);
+        const bool volume = envelopeTarget == timeline::ClipEnvelopeTarget::volume;
+        const float part = volume ? p.value / 2.0f : (p.value + 1.0f) / 2.0f;
+        return {static_cast<float>(xForTick(static_cast<double>(r.start + p.tick - r.offset))), area.getBottom() - part * area.getHeight()};
+    }
+private:
+    juce::Rectangle<float> envelopeArea(const timeline::Region& r) const { return regionBounds(r).withTrimmedTop(16.0f).withTrimmedBottom(4.0f); }
+    const std::vector<timeline::EnvelopePoint>& envelopeOf(const timeline::Region& r) const {
+        return envelopeTarget == timeline::ClipEnvelopeTarget::volume ? r.volumeEnvelope : r.panEnvelope;
+    }
+    int envelopePointAt(const timeline::Region& r, juce::Point<int> p) const {
+        const auto& points = envelopeOf(r);
+        for (std::size_t i = 0; i < points.size(); ++i)
+            if (envelopePointPosition(r, points[i]).getDistanceFrom(p.toFloat()) <= 6.0f) return static_cast<int>(i);
+        return -1;
+    }
+    // The point a mouse position stands for, kept between its neighbours.
+    timeline::EnvelopePoint envelopePointFrom(const timeline::Region& r, juce::Point<int> p, bool bypass) const {
+        const auto area = envelopeArea(r);
+        const float part = juce::jlimit(0.0f, 1.0f, (area.getBottom() - static_cast<float>(p.y)) / std::max(1.0f, area.getHeight()));
+        const auto tick = std::clamp(snapTick(tickAtX(static_cast<double>(p.x)), bypass), r.start, r.end());
+        return {r.offset + tick - r.start, envelopeTarget == timeline::ClipEnvelopeTarget::volume ? part * 2.0f : part * 2.0f - 1.0f};
+    }
+    void previewEnvelope(std::vector<timeline::EnvelopePoint> points) {
+        const auto id = envelopeClip; const auto target = envelopeTarget;
+        drag.label = "Edit clip envelope";
+        drag.apply = [=](timeline::Timeline& t) { return t.setEnvelope(id, target, points); };
+        drag.change = command::SetSongClipEnvelope{id, target, points};
+        updatePreview();
+    }
+    // A press on the clip being edited, or on one of its points, belongs to the envelope. False lets it go on as usual.
+    bool envelopeMouseDown(const juce::MouseEvent& e) {
+        const auto clip = envelopeClip;
+        const auto* r = clip != 0 ? committed().find(clip) : nullptr;
+        if (r == nullptr || controller.isBusy() || e.x < headerWidth || e.y < topHeight) return false;
+        auto points = envelopeOf(*r);
+        int at = envelopePointAt(*r, e.getPosition());   // a point on the clip's end reaches past its box
+        if (at < 0 && !envelopeArea(*r).expanded(0.0f, 4.0f).contains(e.position)) return false;
+        if (e.mods.isPopupMenu()) {
+            if (at < 0) return false;
+            points.erase(points.begin() + at);
+            clipCommand(command::SetSongClipEnvelope{clip, envelopeTarget, std::move(points)});
+            repaint();
+            return true;
+        }
+        if (at < 0) {
+            const auto added = envelopePointFrom(*r, e.getPosition(), e.mods.isAltDown());
+            const auto after = std::lower_bound(points.begin(), points.end(), added.tick, [](const timeline::EnvelopePoint& p, std::int64_t tick) { return p.tick < tick; });
+            at = static_cast<int>(after - points.begin());
+            if (after != points.end() && after->tick == added.tick) after->value = added.value;
+            else if (points.size() >= timeline::maxEnvelopePoints) { say("An envelope holds up to 64 points."); return true; }
+            else points.insert(after, added);
+        }
+        drag.kind = DragKind::envelope; drag.grabbed = clip; drag.active = true; drag.base = baseTimeline();
+        drag.warpIndex = static_cast<std::size_t>(at);
+        drag.envelope = std::move(points);
+        previewEnvelope(drag.envelope);
+        return true;
+    }
+    void envelopeMouseDrag(const juce::MouseEvent& e) {
+        const auto* r = drag.base ? drag.base->find(drag.grabbed) : nullptr;
+        const auto at = drag.warpIndex;
+        if (r == nullptr || at >= drag.envelope.size()) return;
+        auto points = drag.envelope;
+        auto moved = envelopePointFrom(*r, e.getPosition(), e.mods.isAltDown());
+        if (at > 0) moved.tick = std::max(moved.tick, points[at - 1].tick + 1);
+        if (at + 1 < points.size()) moved.tick = std::min(moved.tick, points[at + 1].tick - 1);
+        points[at] = moved;
+        previewEnvelope(std::move(points));
+    }
+    void paintEnvelope(juce::Graphics& g, const timeline::Region& r, juce::Rectangle<float> box) {
+        if (r.id != envelopeClip) return;
+        namespace col = ui::colours;
+        const auto& points = envelopeOf(r);
+        const bool volume = envelopeTarget == timeline::ClipEnvelopeTarget::volume;
+        const float plain = volume ? 1.0f : 0.0f;
+        const auto at = [&](std::int64_t contentTick) {
+            const auto value = static_cast<float>(timeline::envelopeValue(points, static_cast<double>(contentTick), plain));
+            return envelopePointPosition(r, {contentTick, value});
+        };
+        juce::Graphics::ScopedSaveState state(g);
+        g.reduceClipRegion(box.toNearestInt());
+        juce::Path line;
+        line.startNewSubPath(at(r.offset));
+        for (const auto& p : points) if (p.tick > r.offset && p.tick < r.offset + r.length) line.lineTo(envelopePointPosition(r, p));
+        line.lineTo(at(r.offset + r.length));
+        g.setColour(col::accent); g.strokePath(line, juce::PathStrokeType(1.6f));
+        for (const auto& p : points) g.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(envelopePointPosition(r, p)));
     }
 
     bool isAudioRegion(const timeline::Region& r) const {

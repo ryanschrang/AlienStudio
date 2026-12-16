@@ -17,7 +17,7 @@
 namespace alien::song_clip {
 enum class Kind { move, trimStart, trimEnd, slip, remove, mute, gain, fades, fadeIn, fadeOut, fadeShape, clearFades,
                   crossfade, group, ungroup, loopSource, reverse, split, duplicate, copy, comp, forget,
-                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections, stretch, addVersion, playVersion, renameVersion, removeVersion };
+                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections, stretch, addVersion, playVersion, renameVersion, removeVersion, envelope };
 inline constexpr bool versionEdit(Kind k) noexcept { return k >= Kind::addVersion && k <= Kind::removeVersion; }
 // What a Song Paste carries: the copied clips, with rows and sources already this project's and starts relative to
 // the earliest, and the placement clips' notes and names as they were copied, so a paste can bring back one that was
@@ -54,16 +54,18 @@ struct Edit {
     std::shared_ptr<const Pasted> pasted;   // paste: what is pasted; `ticks` is where and `lanes` moves rack patterns
     std::uint32_t section{};        // moveSection, copySection: the section's id; `ticks` is where it goes (`clips` is empty)
     std::uint32_t other{};          // swapSections: the second section's id (`section` is the first)
+    std::vector<timeline::EnvelopePoint> points;   // envelope: the whole new list
+    timeline::ClipEnvelopeTarget target{};         // envelope
     std::string name;               // renameVersion (`row` is the track, `index` the version's number from 1)
     bool followAutomation{};      // move, copy, duplicate and trim: carry or trim track-owned automation
 };
 
 inline bool audioOnly(Kind k) noexcept {
     return k == Kind::gain || k == Kind::fades || k == Kind::fadeIn || k == Kind::fadeOut || k == Kind::fadeShape
-        || k == Kind::clearFades || k == Kind::crossfade || k == Kind::loopSource || k == Kind::reverse || k == Kind::stretch;
+        || k == Kind::clearFades || k == Kind::crossfade || k == Kind::loopSource || k == Kind::reverse || k == Kind::stretch || k == Kind::envelope;
 }
 inline bool warpEdit(Kind k) noexcept { return k == Kind::setWarp || k == Kind::addWarp || k == Kind::moveWarp || k == Kind::removeWarp; }
-inline bool oneClip(Kind k) noexcept { return k == Kind::trimStart || k == Kind::trimEnd || k == Kind::fadeIn || k == Kind::fadeOut || k == Kind::stretch || warpEdit(k); }
+inline bool oneClip(Kind k) noexcept { return k == Kind::trimStart || k == Kind::trimEnd || k == Kind::fadeIn || k == Kind::fadeOut || k == Kind::stretch || k == Kind::envelope || warpEdit(k); }
 inline bool creates(Kind k) noexcept { return k == Kind::split || k == Kind::duplicate || k == Kind::copy || k == Kind::comp || k == Kind::place || k == Kind::paste; }
 inline bool takeEdit(Kind k) noexcept { return k == Kind::comp || k == Kind::forget; }
 
@@ -601,6 +603,12 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         break;
     default: break;
     }
+    if (e.kind == Kind::envelope) {
+        const auto& r = *song.find(e.clips[0]);
+        if (r.isPattern() || !d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip()) return refuse("Only audio clips have envelopes.");
+        if (!timeline::validEnvelope(e.points, e.target))
+            return refuse("An envelope holds up to 64 points in time order; volume is 0 to 2 and pan -1 to 1.");
+    }
     if (e.kind == Kind::crossfade) {
         const auto* left = song.find(e.clips[0]); const auto* right = song.find(e.clips[1]);
         if (left->isPattern() || right->isPattern() || left->row != right->row || left->end() != right->start)
@@ -631,6 +639,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (!done && e.ticks != song.find(ids[0])->end()) return refuse("Audio can be stretched to between 1/8 and 8 times its own length, up to the next clip.");
         break;
     case Kind::slip: done = next.slip(ids, e.ticks); break;
+    case Kind::envelope: done = next.setEnvelope(ids[0], e.target, e.points); break;
     case Kind::remove: done = next.remove(ids); break;
     case Kind::mute: done = next.setMuted(ids, e.on); break;
     case Kind::pitch: done = next.setPitch(ids, e.semitones, e.cents); break;

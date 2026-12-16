@@ -568,6 +568,30 @@ static void trackVersionFormatTests() {
     damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 109); }, "versions need format 110");
 }
 
+static void clipEnvelopeFormatTests() {
+    alien::SessionProjectData source;
+    require(source.timeline.placeBars(0, 1, 0, 1), "envelope format clip");
+    source.clips[1][0].audioFilePath = "C:/envelopes/loop.wav";
+    const auto id = source.timeline.regions[0].id;
+    const std::vector<alien::timeline::EnvelopePoint> volume{{0, 0.0f}, {960, 1.5f}}, pan{{480, -0.5f}};
+    require(source.timeline.setEnvelope(id, alien::timeline::ClipEnvelopeTarget::volume, volume)
+        && source.timeline.setEnvelope(id, alien::timeline::ClipEnvelopeTarget::pan, pan), "envelope format fixture");
+    alien::SessionProjectData loaded; juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(json.isNotEmpty() && alien::parseSessionProject(json, loaded, error), "envelopes round-trip");
+    require(loaded.timeline.regions[0].volumeEnvelope == volume && loaded.timeline.regions[0].panEnvelope == pan, "both envelopes survive");
+    const auto prior = loaded.timeline;
+    const auto damaged = [&](auto edit, const char* why) {
+        auto broken = juce::JSON::parse(json);
+        auto* clip = broken.getProperty("timeline", {}).getDynamicObject()->getProperty("regions").getArray()->getReference(0).getDynamicObject();
+        edit(*clip, *broken.getDynamicObject());
+        require(!alien::parseSessionProject(juce::JSON::toString(broken), loaded, error) && loaded.timeline == prior, why);
+    };
+    damaged([](juce::DynamicObject& clip, juce::DynamicObject&) { clip.setProperty("volumeEnvelope", "loud"); }, "an envelope that is not a list is refused");
+    damaged([](juce::DynamicObject& clip, juce::DynamicObject&) { clip.getProperty("panEnvelope").getArray()->getReference(0).getArray()->set(1, 3.0); }, "a value out of range is refused");
+    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 110); }, "envelopes need format 111");
+}
+
 static void freezeFormatTests() {
     alien::SessionProjectData source;alien::timeline::Region original;original.row=0;original.source=0;
     require(source.timeline.place(original),"freeze format original");source.timeline.freezeBaseLengthBars=source.timeline.lengthBars;
@@ -1360,7 +1384,7 @@ int main() {
     clipPitchFormatChecks();
     warpFormatChecks();
     freezeFormatTests();
-    takeFormatTests(); trackVersionFormatTests();
+    takeFormatTests(); trackVersionFormatTests(); clipEnvelopeFormatTests();
     fractionalTempoFormatTests();
     tempoMapFormatTests();
     meterFormatTests();

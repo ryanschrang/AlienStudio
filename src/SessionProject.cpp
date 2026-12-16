@@ -860,6 +860,12 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             if (r.fadeInCurve != timeline::FadeCurve::linear) object->setProperty("fadeInCurve", timeline::fadeCurveKey(r.fadeInCurve));
             if (r.fadeOutCurve != timeline::FadeCurve::linear) object->setProperty("fadeOutCurve", timeline::fadeCurveKey(r.fadeOutCurve));
             if (r.crossfadeCurve != timeline::FadeCurve::equalPower) object->setProperty("crossfadeCurve", timeline::fadeCurveKey(r.crossfadeCurve));
+            for (const auto& [key, envelope] : {std::pair{"volumeEnvelope", &r.volumeEnvelope}, std::pair{"panEnvelope", &r.panEnvelope}}) {   // format 111
+                if (envelope->empty()) continue;
+                juce::Array<juce::var> points;
+                for (const auto& p : *envelope) points.add(juce::Array<juce::var>{static_cast<int>(p.tick), static_cast<double>(p.value)});
+                object->setProperty(key, points);
+            }
             if (r.isPattern()) object->setProperty("rackClip", instanceIdString(r.rackClip != 0 ? r.rackClip : rack::savedClipId(project.channelRack, r.source)));
             if (savedIndex >= parkedFrom) {   // format 110: which saved track version, counted from 1
                 const auto& all = project.timeline.versions;
@@ -1258,6 +1264,16 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             region.crossfade = static_cast<int>(crossfade);
         }
         region.muted = static_cast<bool>(muted);
+        for (const auto& [key, envelope] : {std::pair{"volumeEnvelope", &region.volumeEnvelope}, std::pair{"panEnvelope", &region.panEnvelope}}) {
+            if (!r->hasProperty(key)) continue;
+            const auto value = r->getProperty(key); const auto* points = value.getArray();
+            if (points == nullptr || points->isEmpty() || points->size() > static_cast<int>(timeline::maxEnvelopePoints)) { error = "A clip has an invalid envelope."; return false; }
+            for (const auto& item : *points) {
+                const auto* pair = item.getArray();
+                if (pair == nullptr || pair->size() != 2 || !(*pair)[0].isInt() || !((*pair)[1].isDouble() || (*pair)[1].isInt())) { error = "A clip has an invalid envelope."; return false; }
+                envelope->push_back({static_cast<int>((*pair)[0]), static_cast<float>(static_cast<double>((*pair)[1]))});
+            }
+        }
         // Absent before version 27: straight fades and an equal-power crossfade.
         const auto curve = [&](const char* key, timeline::FadeCurve& out) {
             const auto value = r->getProperty(key);
@@ -2031,6 +2047,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             for (const auto& region : *list)
                 if (region.clip != 0 && (formatVersion < 24 || list == &parsed.timeline.takes)) { error = "A timeline region names an invalid clip."; return false; }
         if (formatVersion < 110 && !parsed.timeline.versions.empty()) { error = "Track versions require format 110."; return false; }
+        if (formatVersion < 111)
+            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
+                for (const auto& region : *list)
+                    if (!region.volumeEnvelope.empty() || !region.panEnvelope.empty()) { error = "Clip envelopes require format 111."; return false; }
         if (formatVersion < 27)
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)
