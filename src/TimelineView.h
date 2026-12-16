@@ -1287,7 +1287,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdStretch, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
                    cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderDissolve,
@@ -1939,7 +1939,7 @@ public:
         if (mods.isAltDown()) return false;
         const auto letter = juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(code));
         if (code == juce::KeyPress::escapeKey && controller.cancelWarpPreparation()) return true;
-        if (code == juce::KeyPress::escapeKey && envelopeClip != 0) { envelopeClip = 0; repaint(); return true; }
+        if (code == juce::KeyPress::escapeKey && envelopeClip != 0) { envelopeClip = 0; say({}); repaint(); return true; }
         if (code == juce::KeyPress::escapeKey) {
             if (dragging()) { if (drag.kind == DragKind::timeRange) timeSelection.reset(); drag = {}; preview.reset(); repaint(); return true; }
             clearSelection(); return true;
@@ -2163,7 +2163,14 @@ private:
                                          && clips.size() <= static_cast<std::size_t>(rack::maxKeyZones));
                     }
                     menu.addItem(cmdClipPitch, "Transpose and detune...");
-                    menu.addItem(cmdStretch,"Stretch end to the play position",cursorTick()>r->start && cursorTick()!=r->end() && !r->loopSource && !r->reversed);
+                    // Right-click moves the play position, so these take their length from the clip. Each is off when it cannot
+                    // be reached in full (next clip in the way, looped, reversed, or past the stretch range).
+                    const auto reaches = [&](std::int64_t length) {
+                        auto probe = committed();
+                        return probe.stretch(r->id, r->start + length) && probe.find(r->id)->length == length;
+                    };
+                    menu.addItem(cmdStretch, "Stretch to double length", reaches(r->length * 2));
+                    menu.addItem(cmdStretchHalf, "Stretch to half length", reaches(r->length / 2));
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     juce::PopupMenu warpMode;
                     warpMode.addItem(cmdCachedWarp, "Pitch-preserving", !r->needsWarpCache(), r->needsWarpCache());
@@ -2246,7 +2253,11 @@ private:
                     break;
                 }
                 case cmdClipPitch: askForClipPitch(chordSelection, scope); break;
-                case cmdStretch: clipCommand(command::StretchSongClip{region, cursorTick()}, "Stretch clip"); break;
+                case cmdStretch:
+                case cmdStretchHalf:
+                    if (const auto* r = committed().find(region))
+                        clipCommand(command::StretchSongClip{region, r->start + (id == cmdStretch ? r->length * 2 : r->length / 2)}, "Stretch clip");
+                    break;
                 case cmdWarp: enableWarp(region); break;
                 case cmdCachedWarp:
                 case cmdLiveRepitch:
@@ -3217,7 +3228,8 @@ public:
     void editEnvelope(std::uint32_t clip, timeline::ClipEnvelopeTarget target) {
         const bool same = envelopeClip == clip && envelopeTarget == target;
         envelopeClip = same ? 0 : clip; envelopeTarget = target;
-        if (!same) say(juce::String(target == timeline::ClipEnvelopeTarget::volume ? "Volume" : "Pan") + " envelope: click to add; drag to move; right-click a point to delete. Escape leaves.");
+        say(same ? juce::String{}
+                 : juce::String(target == timeline::ClipEnvelopeTarget::volume ? "Volume" : "Pan") + " envelope: click to add; drag to move; right-click a point to delete. Escape leaves.");
         repaint();
     }
     std::uint32_t envelopeEditClip() const noexcept { return envelopeClip; }

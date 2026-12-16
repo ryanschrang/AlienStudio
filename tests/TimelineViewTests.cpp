@@ -454,6 +454,18 @@ static void placingChecks() {
                 "Shift-drag stretches the audio over the new length");
         require(rig.oneUndoRestores(unstretched), "a stretch is one undo step");
         while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        // The clip's menu stretches too. Its items are picked after a real right-click, which moves the play position.
+        for (const auto& [label, length] : {std::pair<const char*, std::int64_t>{"Stretch to double length", 4 * bar}, {"Stretch to half length", bar}}) {
+            rig.menu.reset();
+            rig.rightClick(rig.at(bar, 2));
+            int choice = 0;
+            for (const auto& item : rig.menu.items()) if (item.text == label && item.enabled) choice = item.id;
+            require(choice != 0, "the clip menu offers both stretches");
+            rig.menu.done(choice);
+            require(rig.t().find(id)->length == length && !rig.t().find(id)->warp.empty(), "a menu stretch changes the clip's length through warp");
+            require(rig.oneUndoRestores(unstretched), "a menu stretch is one undo step");
+            while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        }
         // PARITY-18: the clip's volume envelope is drawn on the clip itself.
         using Target = alien::timeline::ClipEnvelopeTarget;
         while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
@@ -470,6 +482,11 @@ static void placingChecks() {
         require(rig.t().find(id)->volumeEnvelope.empty(), "a right-click removes the point");
         c.editEnvelope(id, Target::volume);
         require(c.envelopeEditClip() == 0, "choosing it again puts the envelope away");
+        require(!rig.messages.empty() && rig.messages.back().isEmpty(), "putting the envelope away clears its hint");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        c.editEnvelope(id, Target::pan);
+        c.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        require(c.envelopeEditClip() == 0 && rig.messages.back().isEmpty(), "Escape leaves the envelope and clears its hint");
         while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
         audio = rig.t().regionAt(2, 0);
     }
