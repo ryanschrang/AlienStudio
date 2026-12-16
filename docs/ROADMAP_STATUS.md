@@ -1,44 +1,44 @@
 # Alien Studio: what is finished in code
 
-*Generated 2026-12-13 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
+*Generated 2026-12-16 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 207 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 0 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
 | Area | Finished in code | Partly done | Not started |
 | --- | --- | --- | --- |
 | Tier 1 workstreams (12) | 12 | 0 | 0 |
-| Tier 2 workstreams (5) | 1 | 4 | 0 |
-| Feature checklist (83) | 44 | 37 | 2 |
-| FL / Ableton parity backlog (43) | 21 | 16 | 6 |
+| Tier 2 workstreams (5) | 2 | 3 | 0 |
+| Feature checklist (103) | 53 | 27 | 23 |
+| FL / Ableton parity backlog (43) | 22 | 19 | 2 |
 
 ## Tier 1: DAW foundation
 
 | Workstream | State | Code still to do | Owner checks waiting |
 | --- | --- | --- | --- |
-| T1-01 Tempo and time-signature map | Finished in code | None listed | Windows listening pending |
+| T1-01 Tempo and time-signature map | Finished in code | a Session scene tempo trigger is still a whole number | Windows listening pending; no listening check yet; no listening check yet; +1 more in the full status |
 | T1-02 Command Engine | Finished in code | None (TIER1_CODE_AUDIT.md (2026-11-30) records Tier 1's audited code work as done) | CommandEngineTests build and physical MIDI hardware checks remain pending; multi-port MIDI input delivery and undoable per-track source/channel filters, saved in format 74 (multi-track take capture and physical controller checks pending) |
 | T1-03 One clip/pattern model shared by Create, Perform and Arrange | Finished in code | None listed | Windows cross-view acceptance remains |
 | T1-04 Universal tracks and higher limits | Finished in code | supported limits still 16 tracks / 32 scenes until E releases a profile | Audio interface (ASIO), a second machine and hands-on use of a 32-track grid pending; releasing the 32/64 profile is a decision |
 | T1-05 Mixer routing: groups, buses, sidechain, flexible returns | Finished in code | None (direct track outputs and track Cue/PFL are merged (#726, #770, #725); the roadmap text still lists them as pending) | Windows listening checks remain |
 | T1-06 Piano Roll V1 completion | Finished in code | None listed | Windows listening and manual checks pending |
-| T1-07 Recording completion | Finished in code | None listed | Windows listening checks pending |
-| T1-08 Audio editing completion | Finished in code | None listed | Windows listening/quality checks pending |
-| T1-09 Plugin reliability and coverage | Finished in code | Clip events, general SysEx and MIDI 2.0 UMP remain pending | Windows and commercial-plugin checks NOT RUN; Hardware and VST3 checks pending |
-| T1-10 Browser for samples, presets and plugins | Finished in code | a tempo change while a matched preview is rendering or still sounding now renders it again at the new tempo (it restarts from the sample's start, on the next beat while... | tested against the real test VST3, a Windows check with real plugins pending; stopped/unmatched previews remain immediate (claim #373), with Windows listening pending; Sample browser, drag/drop, preview and audio analysis accept FLAC, AIFF, AIF and OGG alongside WAV and MP3 through src/AudioImportFormats.h (Windows checks pending) |
-| T1-11 UI and workspace | Finished in code | None listed | physical multi-monitor/DPI checks pending; Windows 11 visual/DPI check pending) |
+| T1-07 Recording completion | Finished in code | MIDI clip envelopes and independent envelope loop lengths are not built | Windows listening checks pending |
+| T1-08 Audio editing completion | Finished in code | None listed | Windows listening/quality checks pending; no listening check yet |
+| T1-09 Plugin reliability and coverage | Finished in code | CLAP/ARA still open under PARITY-38; Device UMP I/O, SysEx7/8, clip events and high-res plugin delivery remain pending; Clip events, general SysEx and MIDI 2.0 UMP remain pending | Windows and commercial-plugin checks NOT RUN; Hardware MIDI 2.0 checks NOT RUN; Hardware and VST3 checks pending |
+| T1-10 Browser for samples, presets and plugins | Finished in code | a tempo change while a matched preview is rendering or still sounding now renders it again at the new tempo (it restarts from the sample's start, on the next beat while...; REX still not covered | tested against the real test VST3, a Windows check with real plugins pending; stopped/unmatched previews remain immediate (claim #373), with Windows listening pending; Sample browser, drag/drop, preview and audio analysis accept FLAC, AIFF, AIF and OGG alongside WAV and MP3 through src/AudioImportFormats.h (Windows checks pending) |
+| T1-11 UI and workspace | Finished in code | editors and most panels still English; collapsible track folders, per-track heights and track playlists are not done | physical multi-monitor/DPI checks pending; Windows visual check pending); Windows 11 visual/DPI check pending) |
 | T1-12 Windows hardware verification | Finished in code | None (this is the owner-run hardware qualification track, not unimplemented code) | This is the testing workstream: needs people with audio interfaces, MIDI controllers and plugins |
 
 ## Tier 2: what makes Alien Studio competitive
 
 | Workstream | State | Code still to do | Owner checks waiting |
 | --- | --- | --- | --- |
-| T2-01 Integrated sampler: audio clip -> quick sample -> slice -> multisample -> granular/resynthesis, one audio object throughout (Milestone G) | Finished in code | None (PR 784 adds quick slice, slice at attacks and multisample from clips; SessionViewTests, ChannelRackViewTests, TimelineViewTests and CommandEngineTests pass) | frames no format change, Windows listening pending); granular playback of a sample channel: windowed grains from a chosen position while a note is held, with grain length, density and spray (format 42, Windows listening...; Additive resynthesis of a sample channel: the pitch and first 32 harmonics measured at a chosen position, played as sine waves at any note while it is held (format 46,...; +1 more in the full status |
-| T2-02 Instrument and effect racks with macros; remaining stock effects | Partly done | The row says Partial but names no specific code gap | eight macros per track, bus, return and master rack, each moving mapped plugin parameters across their own ranges (RACK-01 part 1, format 40, Windows listening pending); a Song automation lane per macro, played by moving the mapped parameters (RACK-01 part 2, format 41, Windows listening pending); FX rack presets save a rack's effects and macros to a file and load them in place of another rack's in one Undo step (no format change, Windows check pending); +6 more in the full status |
-| T2-03 Mixing and mastering environment | Partly done | The row says Partial but names no specific code gap | **Add mastering chain** on Master FX appends a gentle, editable EQ, compressor and limiter preset as one Undo step (#298, no format change, Windows listening pending); **Analyse and master** renders the Song without Master FX, measures integrated loudness, true peak and a four-band tonal balance, and adds the same chain with small...; a target chooser beside it picks the loudness and balance: streaming -14, pop and electronic -9, hip-hop -10, rock -11, acoustic -18 or speech -16 LUFS, each a broad...; +8 more in the full status |
-| T2-04 Chord and arrangement system: chord track, project-wide scale, arrangement sections (Milestone H foundation) | Partly done | The row says Partial but names no specific code gap | a section moves with its clips to the playhead (#309, no format change, Windows check pending); a section is copied with its clips to the playhead (`CopySongSection`, no format change, Windows check pending); two sections swap places with their clips (`SwapSongSections`, no format change, Windows check pending); +2 more in the full status |
-| T2-05 Live performance: follow actions, scene capture, record performance to the Song, controller mapping, crossfader, live looping (Milestone F) | Partly done | The row says Partial but names no specific code gap | Record performance to the Song: Record to Song in Session notes what each track plays and, when stopped, places each stretch as a Song clip of its Session cell after...; Scene follow actions: after 1 to 64 bars a scene launches the next, previous, first, last or any other scene, or stops every clip, starting exactly on the bar (format...; Clip follow actions: after 1 to 64 bars a Session clip launches the next, previous, first, last or any other clip on its track, or stops the track, starting on the...; +6 more in the full status |
+| T2-01 Integrated sampler: audio clip -> quick sample -> slice -> multisample -> granular/resynthesis, one audio object throughout (Milestone G) | Finished in code | None (PR 784 adds quick slice, slice at attacks and multisample from clips; SessionViewTests, ChannelRackViewTests, TimelineViewTests and CommandEngineTests pass) | frames no format change, Windows listening pending); granular playback of a sample channel: windowed grains from a chosen position while a note is held, with grain length, density and spray (format 42, Windows listening...; Additive resynthesis of a sample channel: the pitch and first 32 harmonics measured at a chosen position, played as sine waves at any note while it is held (format 46,...; +5 more in the full status |
+| T2-02 Instrument and effect racks with macros; remaining stock effects | Partly done | The row says Partial but names no specific code gap | eight macros per track, bus, return and master rack, each moving mapped plugin parameters across their own ranges (RACK-01 part 1, format 40, Windows listening pending); a Song automation lane per macro, played by moving the mapped parameters (RACK-01 part 2, format 41, Windows listening pending); FX rack presets save a rack's effects and macros to a file and load them in place of another rack's in one Undo step (no format change, Windows check pending); +13 more in the full status |
+| T2-03 Mixing and mastering environment | Partly done | The row says Partial but names no specific code gap | **Add mastering chain** on Master FX appends a gentle, editable EQ, compressor and limiter preset as one Undo step (#298, no format change, Windows listening pending); **Analyse and master** renders the Song without Master FX, measures integrated loudness, true peak and a four-band tonal balance, and adds the same chain with small...; a target chooser beside it picks the loudness and balance: streaming -14, pop and electronic -9, hip-hop -10, rock -11, acoustic -18 or speech -16 LUFS, each a broad...; +9 more in the full status |
+| T2-04 Chord and arrangement system: chord track, project-wide scale, arrangement sections (Milestone H foundation) | Partly done | Ctrl+Shift+wheel and the Height button still size every row alike (PARITY-32 part 2, view setting not saved with the project) | a section moves with its clips to the playhead (#309, no format change, Windows check pending); a section is copied with its clips to the playhead (`CopySongSection`, no format change, Windows check pending); two sections swap places with their clips (`SwapSongSections`, no format change, Windows check pending); +4 more in the full status |
+| T2-05 Live performance: follow actions, scene capture, record performance to the Song, controller mapping, crossfader, live looping (Milestone F) | Finished in code | None (Crossfader persistence (#791, format 101), crossfader MIDI Learn (#792) and probabilistic A/B scene follow actions (PR #812, format 102) complete T2-05 in code; CommandEngineTests, SessionProjectTests, MixerRoutingTests, ControlSurfaceTests and SessionViewTests pass) | Record performance to the Song: Record to Song in Session notes what each track plays and, when stopped, places each stretch as a Song clip of its Session cell after...; Scene follow actions: after 1 to 64 bars a scene launches the next, previous, first, last or any other scene, or stops every clip, starting exactly on the bar (format...; no Windows check yet; +10 more in the full status |
 
 ## Professional-adoption gaps (P0, from the competitive audit)
 
@@ -46,9 +46,9 @@
 | --- | --- | --- |
 | WS-1: MIDI output and external instruments | Not started | 0 |
 | WS-2: Synchronisation | Not started | 0 |
-| WS-3: Control surfaces | Partly done | 7 |
-| WS-4: Export options | Partly done | 3 |
-| WS-5: Automation write, latch and touch | Partly done | 6 |
+| WS-3: Control surfaces | Not started | 0 |
+| WS-4: Export options | Not started | 0 |
+| WS-5: Automation write, latch and touch | Not started | 0 |
 
 ## FL Studio / Ableton parity backlog
 
@@ -71,31 +71,31 @@
 | PARITY-15 | Interactive Patch Editor for Built-In Synths & User Synth Presets | High | High | #739, #746: patch editing started and expanded |
 | PARITY-16 | Real-Time Elastic Audio Warping, Stretch Modes & Edge-Drag Stretch | High | High | #728 Live Re-Pitch; other stretch modes and edge-drag not confirmed |
 | PARITY-17 | Multi-Pad Drum Rack (16–128 Pads, Per-Pad FX/Sends/Choke/Vel Layers) | High | High | #750, #754, #762, #765, #773, #781; #788 (VST3 effects in pad slots) is open |
-| PARITY-18 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | High | High | no merged work; automation clips appear only in TimelineView |
-| PARITY-19 | External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC, OSC) | High | High | #714 Link and MIDI Clock, #780 MTC; no OSC in source |
+| PARITY-18 | Reusable Automation Clips (FL) & Per-Clip Modulation Envelopes (Live) | High | High | part 1 is in code: src/AutomationClips.h saves a lane range as a normalized, reusable shape in the user's AutomationClips folder (JSON, no project format change) and stamps it onto any lane at any length, repeated, scaled to the lane's range, through WriteAutomationLane (AutomationClipsTests: capture, place, repeats, point cap, JSON round trip, corrupt files refused, folder save/rename/delete). Not done: Live-style per-clip modulation envelopes on MIDI and audio clips, linked stamps that follow later edits, a clip pool inside the project; not tried by hand in the app. |
+| PARITY-19 | External Clock & Network Sync (Ableton Link, MIDI Clock In/Out, MTC, OSC) | High | High | this PR adds OSC remote control in (src/OscControl.h, src/OscRemote.h): opt-in through OscRemote.xml, a fixed whitelist of transport, tempo, track and master messages applied through the Command Engine, with OscControlTests (validation, clamping, refusals, a 127.0.0.1 socket round trip). OSC clock sync, OSC out and feedback, custom address maps and a Settings screen are not done; not tried with a real OSC app. |
 | PARITY-20 | Multi-Output Instrument Plugin Routing (Separate Mixer Channels) | High | High | #758 |
 | PARITY-21 | Bidirectional Control Surfaces (MCU/HUI/Push/FLkey) & Curve/Relative Learn | High | High | #707, #720, #722, #774, #775: MCU, HUI, FLkey, Launchpad X, learn; Push not confirmed |
 | PARITY-22 | Standard MIDI File Export (.mid) | Medium | Low | #711, #759 |
 | PARITY-23 | Persistent Contextual Hint Bar & Global Command Palette (Ctrl+K) | Medium | Low | #719, #729 |
-| PARITY-24 | Expanded Tempo Range (20–999 BPM, Fractional), Ramps, Tap Tempo & Nudge | Medium | Low–Medium | tempo range is still 60-200 BPM and there is no tap tempo in source |
-| PARITY-25 | Per-Slot Host Dry/Wet Mix Knob & Dynamic FX Slot Limit (>8 Slots) | Medium | Low–Medium | #753 host Dry/Wet; slots still capped at eight |
+| PARITY-24 | Expanded Tempo Range (20–999 BPM, Fractional), Ramps, Tap Tempo & Nudge | Medium | Low–Medium | slices 1 and 2 are in code. Slice 1: tempo 20-999 whole BPM, Tap tempo, nudge. Slice 2: "Ramp tempo from the cursor to here..." on the Song ruler writes a ramp as stepped tempo changes (src/TempoRamp.h, TempoRampTests: line shape, ends, limits, step cap, and the stepped ramp takes the time a straight ramp takes), as one Undo step, with no format change. Curved ramps and a ramp drawn on the ruler are not done; not heard on Windows. |
+| PARITY-25 | Per-Slot Host Dry/Wet Mix Knob & Dynamic FX Slot Limit (>8 Slots) | Medium | Low–Medium | #753 host Dry/Wet; this PR lifts the eight-slot ceiling to 32 per rack (project format 103, slot numbers 23 to 46 for FX 9 to 32 so older bindings keep their numbers) with PluginRuntimeTests (slot mapping, a twelve-effect rack processes without allocating), SessionProjectTests (32 FX round-trip, format 102 refuses more than eight) and the DeviceCommand limit test. Windows listening and CPU checks with a long chain not run. |
 | PARITY-26 | Console Channel-Strip Utilities (Polarity Invert, Split Stereo Pan, Delay) | Medium | Low–Medium | #770 stereo utilities and Cue/PFL |
 | PARITY-27 | Dedicated External Instrument & Hardware Audio Insert Devices (+ Ping) | Medium | Medium | #713, #715 |
 | PARITY-28 | Channel Rack Per-Channel Sampler Controls (AHDSR/Loop/Filter) & Split | Medium | Medium | #743, #744, #749 |
-| PARITY-29 | Groove Pool, Groove Extraction & Non-Destructive Humanization | Medium | Medium | #737 started the groove pool |
+| PARITY-29 | Groove Pool, Groove Extraction & Non-Destructive Humanization | Medium | Medium | PARITY-29 so far: Extract groove from a clip and Commit it (Groove Pool, PARITY-29 part 1) and now a groove the clip carries and plays live. src/PianoRollSequence.h ClipGroove is applied when the player loads the clip, the same function Commit uses, so what plays is what is committed (ClipGrooveTests: offsets, amount, loop end, fixed jitter, commit equals playback, the player starts a swung note later; SessionProjectTests: save and load, format 105 refuses it). Not done: groove files (.agr), extracting a groove from audio, grooves on audio regions; not heard on Windows. |
 | PARITY-30 | FL-Style Slide/Porta Notes, Note Colour Groups & Velocity Deviation | Medium | Medium | #740 |
 | PARITY-31 | Advanced Session Clip Launch Modes (Gate/Toggle/Legato/Scene BPM & Follow) | Medium | Medium | #768, #769, #771 |
-| PARITY-32 | Resizable Track Heights, Collapsible Track Folders & Track Playlists/Versions | Medium | Medium | no track folders or playlists in source |
-| PARITY-33 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Medium | Medium | #772, #776, #779 widened targets; draw and transform tools not confirmed |
-| PARITY-34 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Medium | Medium | no modulator devices in source |
-| PARITY-35 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | Medium | Medium | #670, #697 separate stems from a local file; not in-project onto aligned tracks |
+| PARITY-32 | Resizable Track Heights, Collapsible Track Folders & Track Playlists/Versions | Medium | Medium | PARITY-32 slice 1 sized every Song track row alike (Height button, Ctrl+Shift+wheel). Slice 2 lets one track have its own height (Ctrl+Alt+wheel over its row, 28 to 120 px; TimelineViewTests perTrackHeightChecks covers the geometry, hit-testing and clearing). Heights are a view setting and are not saved with the project. Collapsible track folders and track playlists/versions are not done. Windows visual check not run. |
+| PARITY-33 | Automation Draw/Transform Tools & Expanded Targets (Master/Bus/Tempo/Rack) | Medium | Medium | part 1 added thinning, scaling and an LFO stamp (src/AutomationTools.h). Part 2 adds a Pencil toggle in the Song automation editor: a drag is read as a line (automation_tools::pencil) and written as points on the Song grid through WriteAutomationLane, one Undo step, with tests (ramp, off-grid ends, drawn backwards, same-tick samples, clamping, a coarser grid for a very long stroke, undo). Not tried by hand in the app. The extra targets (Master, bus, return, bypass, channel rack) and transform tools such as flip and skew are not done. |
+| PARITY-34 | Real-Time Modulator Devices (LFO, Envelope Follower, Shaper, Peak Ctrl) | Medium | Medium | parts 1 (#816) and 2 added an LFO and an envelope follower on each rack macro; part 3 adds a response curve and threshold for the follower (MacroFollower::shape, SetMacroFollower curve and threshold, project format 107) with tests for the curve, the command and script, save/load and the audio path. No on-screen control for the curve and threshold yet; the formula remapper and modulators that drive any parameter directly are not started; a follower listens to a Session track only. Windows listening and CPU checks not run. |
+| PARITY-35 | Turnkey In-Project Stem Separation Directly onto Aligned Tracks | Medium | Medium | part 1 is in code: after a separation, MainComponent::offerStemsOnSong asks, then creates four named tracks in one Undo step and places each stem WAV at tick 0 with importSampleToSong (src/StemImportPlan.h plans the four files and refuses a folder missing one; StemSeparationTests). The separation itself needs the optional ONNX adapter (off by default), so the prompt is reached only in builds with ALIEN_ENABLE_ONNX_STEM_SEPARATION and a user model. File > "Add stems from a folder..." (always available) does the same from a folder holding Drums.wav, Bass.wav, Other.wav and Vocals.wav made elsewhere. Not done: placing at the playhead or a selected region, muting or replacing the source, other stem layouts; not run with a real model. |
 | PARITY-36 | Lossy Export (MP3, OGG, M4A/AAC), Mono/Metadata & Multi-Format Batch | Medium | Medium | #764, #767 add Ogg, MP3 and M4A; mono, metadata and batch not confirmed |
 | PARITY-37 | Parallel Audio Effect Racks & Modular Signal Patching (Rack / Patcher) | Medium | High | #747 parallel effect chains; no modular patcher |
-| PARITY-38 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Medium | High | #778 sandbox transport only; CLAP, ARA2, VST2 not started |
+| PARITY-38 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Medium | High | A4 #797 enables JUCE Audio Unit hosting on Apple; B7 #799 adds AlienPluginWorker/SandboxPlugin opt-in OOP path for VST3 effects (SandboxPluginTests); CLAP host and ARA2 not started; instruments/editors/crash-restore and AU sandbox still deferred |
 | PARITY-39 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Medium | High | not started |
 | PARITY-40 | Customizable Keymaps, Themes / Skins & Interface Scaling | Low | Medium | #731 |
-| PARITY-41 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Low | Medium | #723 poly pressure and program change; SysEx and MIDI 2.0 remain |
-| PARITY-42 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Low | Medium–High | #760, #761 Script Console and extension SDK; cloud collaboration not started |
+| PARITY-41 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Low | Medium | #723 poly pressure and program change; this PR adds Midi2Ump.h UMP parse/MIDI 1.0 route + Midi2UmpTests; SysEx librarian and device UMP I/O / high-res delivery remain |
+| PARITY-42 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Low | Medium–High | #760/#761 Script Console and MIDI extension SDK; C7 residual expands session/mixer allowlist and console Save/Examples/Commands; cloud collaboration not started |
 | PARITY-43 | Video Track & Timecode Scoring Workflow | Low | High | not started |
 
 The parity table's own Status column is maintained by hand and can lag behind merged work; check the pull request list before trusting an *Open* row.
@@ -104,56 +104,49 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
-- #781 (2026-12-14) Add stock insert FX chains to Drum Rack pads
-- #780 (2026-12-14) Follow MIDI Time Code in Song mode
-- #779 (2026-12-14) Add inline Song automation and follow-clips clipboard transfer
-- #778 (2026-12-14) Plugin sandbox part 1: shared-memory transport and worker supervisor (roadmap 8.2)
-- #777 (2026-12-14) UI-01: First Contact startup splash and 6 studio themes
-- #776 (2026-12-13) Follow track device automation through Song moves and trims
-- #775 (2026-12-13) Add Mackie HUI and FLkey 2 control-surface profiles
-- #774 (2026-12-13) Extend MIDI Learn to mixer controls and add pickup
-- #773 (2026-12-13) Drum rack: per-pad sends and outputs (6.2 part 5, format 97)
-- #772 (2026-12-13) Carry mixer automation with Song clips
-- #771 (2026-12-13) Session scenes: tempo and time-signature triggers (7.4 part 3)
-- #770 (2026-12-13) Add Session mixer stereo utilities and track Cue/PFL
-- #769 (2026-12-13) Session clips: probabilistic A/B follow actions and Play again (7.4 part 2)
-- #768 (2026-12-13) Session clips: per-clip launch quantization, launch modes and legato (7.4 part 1)
-- #767 (2026-12-13) Encode MP3 and M4A copies from one Song render
-- #766 (2026-12-13) LIVE-02: plug-in MIDI Learn from the plug-in window
-- #765 (2026-12-13) Drum rack: 128 pads in eight banks (6.2 part 4, format 91)
-- #764 (2026-12-13) Export a lossless master and Ogg copy from one render
-- #763 (2026-12-13) Fix pad-bank playback and Akai MPK mini routing
-- #762 (2026-12-13) Drum rack: per-pad gate mode (6.2 part 3, format 90)
-- #761 (2026-12-13) Add MIDI extension SDK and shared project snapshots
-- #760 (2026-12-13) Add preview-first Script Console for project command batches
-- #759 (2026-12-13) Preserve CC and pitch bend in Standard MIDI Song exports
-- #758 (2026-12-13) Route VST3 instrument auxiliary outputs to Session tracks
-- #757 (2026-12-13) VCA faders (ROADMAP 7.2 slice 3, format 87)
-- #756 (2026-12-13) Record internal audio: Resampling, track pre/post-FX, bus (ROADMAP 7.2 slice 2, format 86)
-- #755 (2026-12-13) 7.2 slice 1: bus-to-bus routing with cycle detection
-- #754 (2026-12-13) Drum rack: velocity layers and round robin per pad (ROADMAP 6.2 part 2, format 84)
-- #753 (2026-12-12) Add latency-aligned host Dry/Wet to FX slots
-- #752 (2026-12-13) Raise supported Session capacity to 32 tracks and 64 scenes
-- #751 (2026-12-12) Add MIDI Pad Bank for drum samples and Session clips
-- #750 (2026-12-12) Drum rack: 16 pads with per-pad sound and choke groups (ROADMAP 6.2 part 1, format 83)
-- #749 (2026-12-12) Sample loop points (PARITY-28 follow-up, format 82)
-- #748 (2026-12-12) Raise Song capacity to 4,096 regions
-- #747 (2026-12-12) Parallel effect chains on FX racks (ROADMAP 6.3)
-- #746 (2026-12-12) Expand built-in synth patch controls
-- #745 (2026-12-12) Refresh Studio toolbar icons and shared controls
-- #744 (2026-12-12) Split by channel and place on Song (PARITY-28 part 2)
-- #743 (2026-12-12) Channel Rack sample shape and Split by channel (PARITY-28)
-- #742 (2026-12-12) PARITY-09: MIDI FX chain presets and live MIDI input
+- #841 (2026-12-16) Docs: fold 252 change notes into the roadmap and checklist
+- #840 (2026-12-16) Real-time export: bounce the Song through the audio device, hardware included
+- #839 (2026-12-16) Roadmap: features users of popular DAWs ask for (REQ-01 to REQ-19)
+- #838 (2026-12-16) Stretch a clip to double or half length from its menu; clear the envelope hint
+- #837 (2026-12-16) PARITY-18 part 2: volume and pan envelopes on audio clips (format 111)
+- #836 (2026-12-16) PARITY-32 part 3b: track versions (format 110)
+- #835 (2026-12-16) PARITY-24: fractional project tempo (format 109)
+- #834 (2026-12-16) PARITY-16 slice: stretch a Song audio clip by dragging its edge
+- #833 (2026-12-16) PARITY-32 part 3: collapsible track folders in the Song view
+- #832 (2026-12-16) PARITY-03 part 2: import M4A and AAC audio
+- #830 (2026-12-16) PARITY-33 part 2: automation pencil
+- #829 (2026-12-16) PARITY-32 part 2: per-track Song row heights
+- #828 (2026-12-16) PARITY-34 part 3: response curve and threshold on the macro follower (format 107)
+- #827 (2026-12-16) PARITY-19 part: opt-in OSC remote control (transport, tempo, track and master)
+- #826 (2026-12-15) Try other output devices when the default or saved output cannot be opened
+- #825 (2026-12-15) Prototype: optional Signalsmith Stretch warp engine (off by default)
+- #824 (2026-12-15) Checklist: add MIDI-10, MIDI 2.0 through Windows MIDI Services (planned)
+- #823 (2026-12-15) Test that every stock effect processes audio without allocating
+- #822 (2026-12-15) PARITY-35 part 1: add separated stems to the Song as four tracks
+- #821 (2026-12-15) PARITY-18 part 1: reusable automation clips
+- #820 (2026-12-15) PARITY-29 part 2: live clip groove (format 106)
+- #819 (2026-12-15) PARITY-24 slice 2: gradual tempo ramps
+- #818 (2026-12-15) PARITY-33 part 1: thin, scale and stamp an LFO on an automation lane
+- #817 (2026-12-15) PARITY-34 part 2: an envelope follower on a rack macro (project format 105)
+- #816 (2026-12-15) PARITY-34 part 1: an LFO on a rack macro (project format 104)
+- #815 (2026-12-15) Song view: Small, Normal and Large track heights (PARITY-32 slice 1)
+- #814 (2026-12-15) PARITY-25: Raise FX rack limit to 32 slots (format 103)
+- #813 (2026-12-15) PARITY-24 slice 1: tempo range 20-999 BPM, Tap tempo and nudge
+- #812 (2026-12-15) T2-05: Dual A/B probabilistic scene follow actions (format 102)
+- #811 (2026-12-14) C9: mark soft progress released after #805
+- #810 (2026-12-14) C7: release soft claim after #803 merge
+- #809 (2026-12-14) Windows installer (Inno Setup) and nightly publish workflow
+- #808 (2026-12-14) C6: Mark soft progress released after #804
+- #807 (2026-12-14) C10: Mark soft progress released after #802
+- #806 (2026-12-14) B7: release soft claim after #799 merge
+- #805 (2026-12-14) C9: Offline Discover tab for Splice-style sample search
+- #804 (2026-12-14) C6: first localisation slice (menus + Appearance)
+- #803 (2026-12-14) C7: expand Script Console session allowlist and console UI
+- #802 (2026-12-14) C10: MIDI 2.0 UMP parse and MIDI 1.0 route
+- #801 (2026-12-14) A4: Mark soft progress released after #797
 
 ## Open pull requests
 
-- #789 Roadmap: generated 'finished in code' status page and document
-- #788 Host third-party VST3 effects in Drum Rack pad slots
-- #786 FX-05: Alien Auto Filter stock effect
-- #785 FX-04: Ring Modulator, Soft Clipper, Vinyl stock effects
-- #784 T2-01: Quick slice, slice at attacks and multisample from clips to the Channel Rack
-- #783 MIDI-01: MPK mini IV knobs CC 24-31 and naming
-- #782 FX-03: Utility, Auto Pan, Overdrive; PWM and Unison synth modes
 
 ## AI assistant (AI-01, not scheduled)
 
