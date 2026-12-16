@@ -184,6 +184,26 @@ sign-in. It needs no AI and can ship before the assistant; the assistant can lat
 too. Downloads use the user's credits and always need a click; instruments are not covered.
 Increments S1 to S5 are in [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md).
 
+### Demand signals from other DAWs' users (research 2026-12-16)
+
+What users of Ableton Live, FL Studio, Cubase, Pro Tools and Studio One ask for most is written
+up in [DAW_FEATURE_REQUESTS.md](DAW_FEATURE_REQUESTS.md), with sources and caveats. It is a
+snapshot of public forums and trade press, not a survey.
+
+- **The plan already covers the main asks.** Freeze and flatten (FINISH-01, PARITY-07), audio
+  comping and warping (REC-02, WARP-03), track and FX-slot limits (PARITY-14, PARITY-25,
+  LIVE-04), track folders (PARITY-32), groove (MIDI-05, PARITY-29) and customizable keys
+  (PARITY-40) are tracked or have landed.
+- **New backlog item:** PARITY-44, group and bus freeze. Ableton's beta testers ranked it
+  second, and Studio One and FL Studio users ask for it.
+- **Proposed priority changes, for the owner to decide (not applied above):** finish the plugin
+  sandbox (PARITY-38) ahead of CLAP and ARA 2, because crash isolation is the first item on
+  Cubase's 15 wishlist; raise PARITY-41 (polyphonic aftertouch) from Tier 5, Low to Medium;
+  raise TEMPO-02 (tempo detection for imported audio); check that PARITY-40 covers remapping
+  with import and export; add a "saving never blocks the UI" check to FILE-02.
+- **Watch list:** project reference pitch (could join MIDI-09), a master mono check, pan law
+  options and opening several projects at once. The evidence is thin or dated.
+
 ## Earlier roadmap notes
 
 The integration branch combines the redesigned project/controller UI with drum kits,

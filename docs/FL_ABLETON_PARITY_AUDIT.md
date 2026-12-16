@@ -100,6 +100,7 @@ Ordered strictly from highest priority and highest impact-per-effort down to spe
 | `PARITY-37` | Tier 4 | Parallel Audio Effect Racks & Modular Signal Patching (Rack / Patcher) | Mixing & Sound Design | Medium | High | Yes | Open |
 | `PARITY-38` | Tier 4 | Additional Plugin Standards (CLAP, ARA2, VST2) & Process Sandboxing | Plugin Hosting | Medium | High | Optional | Open |
 | `PARITY-39` | Tier 4 | Note-Level Vocal Pitch/Time Editor (Newtone) & Audio/Spectral Editor (Edison) | Audio Editing & DSP | Medium | High | Yes | Open |
+| `PARITY-44` | Tier 4 | Group & Bus Freeze (Freeze a Group Bus With Its Member Tracks) | Arrangement & Rendering | Medium | Medium–High | Yes | Open |
 | `PARITY-40` | Tier 5 | Customizable Keymaps, Themes / Skins & Interface Scaling | Customization & A11y | Low | Medium | None | Open |
 | `PARITY-41` | Tier 5 | Polyphonic Aftertouch, Program Change Sequencing, SysEx & MIDI 2.0 (UMP) | Advanced MIDI | Low | Medium | Yes | Open |
 | `PARITY-42` | Tier 5 | User-Facing Scripting Surface / Device SDK & Cloud Collaboration | Extensibility & Collab | Low | Medium–High | Optional | Open |
@@ -441,6 +442,14 @@ Features that elevate Alien Studio from a capable workstation into a fluid daily
 - **Trigger / Inputs / Expected Output:** Producer clicks `Edit Pitch/Timing` on a vocal take (inspects/drags detected pitch blobs, flattens vibrato, quantizes note starts) or opens a sample in `Audio Lab / Editor` to capture a noise profile and subtract hum cleanly. Expected output: non-destructive pitch-edit overlays render cleanly on bounce/playback; destructive lab writes a new take/copy cleanly without touching original files unasked.
 - **Current Code Touchpoints:** `src/StockEffects.h:39` (`pitchcorrect`), `src/AudioClipImport.h`, `src/ArrangementWarp.h`, `src/TimelineView.h`, Audio Lab UI.
 - **Suggested Tests & Acceptance:** Pitch-detection & blob retune accuracy tests on synthetic/vocal test tones, STFT spectral noise-subtraction identity/null checks, non-destructive Undo tests. Requires listening evaluation on real vocals.
+
+### `PARITY-44` — Group & Bus Freeze (Freeze a Group Bus With Its Member Tracks)
+- **Area:** Arrangement & Rendering | **Priority:** Medium | **Effort:** Medium–High | **Format Bump:** Yes | **Status:** Open
+- **Confidence:** `Confirmed from repo code/docs` (freeze is per track only: `src/FreezeCommands.h:6-24`, `Timeline::freezeTrack(row, ...)` in `src/Timeline.h`, `TrackSettings::freezeScene` in `src/TrackMixer.h:97`; no bus-level freeze found in `src/`). Demand evidence: [DAW_FEATURE_REQUESTS.md](DAW_FEATURE_REQUESTS.md) (Ableton beta voters ranked Freeze Groups second; Studio One and FL Studio users ask for bus or robust freeze).
+- **What it does:** Freezes a group bus together with every track routed to it as one action, so a heavy instrument-and-FX group costs no CPU until it is unfrozen. The member tracks' instruments and FX and the bus's own FX rack are rendered into one frozen audio source, and unfreezing restores all of it in one Undo step. Today each member track must be frozen by hand and the bus FX stay live.
+- **Trigger / Inputs / Expected Output:** User runs `Freeze group` on a group bus, then `Unfreeze group`. Expected output: a background offline render of the group's summed output including bus FX (with a tail option), a frozen audio region for the group, member tracks and the bus rack idle during playback, and a plain refusal naming the cause when a member is already frozen or a send or sidechain feeds the group from outside it.
+- **Current Code Touchpoints:** `src/FreezeCommands.h`, `src/Timeline.h` (`freezeTrack` / `unfreezeTrack`), `src/TrackMixer.h:256-276` (`BusSettings`), `src/BusRouting.h`, `src/StemCapture.h`, `src/CommandEngine.h`.
+- **Suggested Tests & Acceptance:** Command / Undo / Redo tests, a null test that the frozen group matches the live render within tolerance, tail alignment, refusal tests for mixed frozen members and outside sends, and save-and-reload with a frozen group (format bump). Requires a Windows listening check on a real project.
 
 ---
 
