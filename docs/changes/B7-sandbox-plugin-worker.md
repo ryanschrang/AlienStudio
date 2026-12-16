@@ -1,2 +1,0 @@
-checklist-id: PLUG-01
-checklist: Out-of-process plugin hosting, part 2 (B7 / roadmap 8.2): AlienPluginWorker loads one VST3 effect over SandboxTransport; SandboxProtocol/SandboxPlugin host client; Scan menu opt-in for third-party VST3 effects (default off); SandboxPluginTests load AlienTestPlugin OOP. Not covered: instruments (MIDI on the event ring), editors, state-on-crash auto-restart, AU/CLAP workers, default-on.

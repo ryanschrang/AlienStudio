@@ -1,2 +1,0 @@
-checklist-id: MIDI-03
-checklist: MIDI Controller Settings opens an eight-pad bank for the selected track. Browse loads drum samples or audio into empty Session slots, learn maps note and channel to a pad, and clip mode launches eight consecutive Session slots through the standard launcher. Pad colors and hardware mappings are local preferences. Drum hits use the normal MIDI recording path and clip launches can be recorded to Song. Includes starter layouts for APC Mini MK2, MPD218 and Novation Launchpad. Physical controller acceptance is pending.
