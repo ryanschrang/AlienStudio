@@ -60,13 +60,31 @@ Worker + first host use (B7 slice):
 Still deferred in this part: MIDI for instruments, editors, parameter/state queries over the event
 ring, auto-restart with state restore, AU/CLAP workers.
 
+## Delivered in part 5: state on crash (`src/SandboxPlugin.h`, `src/SandboxProtocol.h`, worker)
+
+* New messages: `getState` (host to worker) and `state` (worker to host, base64). A worker whose plugin
+  crashes while saving exits, like a crash while processing.
+* The host asks for the state every 5 s (150 ms wait, message thread) and whenever the project saves
+  (`getStateInformation`, 250 ms wait, message thread only), so a saved project holds the live settings
+  and not the state the plugin was loaded with. A state too large for the event ring is skipped; the
+  last copy that fit stays.
+* When the worker dies or stalls, `SandboxedPlugin::service()` restarts it and walks load (with the last
+  state) -> prepare -> ready one step per call, never blocking the message thread. Audio is silence
+  meanwhile. At most 3 restarts in 60 s; after that the slot is faulted as before.
+* Stale queue (was an open question): decided that the host restarts the worker. A stall already ends in
+  a kill and a replacement, and a restart resets the rings and the sequence, so no stale block is served.
+* Instruments are not sandboxed yet, so there are no held notes to release; the explicit note-offs to the
+  replacement come with MIDI in part 3.
+
+Not verified: built and run on Windows (`SandboxPluginTests` has a real crash and restore case).
+
 ## Next parts
 
 3. **Fuller host integration**: MIDI on the event ring so instruments can sandbox; proxy
    presets/automation/state; keep one code path in `PluginHost` for editors and automation.
 4. **Editor windows**: the worker owns the editor window and the host shows it as a child window
    (Windows: parented HWND), or the worker shows its own top-level window first.
-5. **State on crash**: the host keeps the last saved plugin state (the existing project autosave plus a
+5. **State on crash** (delivered, see above): the host keeps the last saved plugin state (the existing project autosave plus a
    periodic `getStateInformation` snapshot) so the replacement worker is restored to it. Held MIDI notes
    are not replayed; the host sends explicit note-offs to the replacement before its first block.
 6. **CLAP** as a second format running through the same worker, then **ARA2** (needs its own SDK
@@ -75,9 +93,7 @@ ring, auto-restart with state restore, AU/CLAP workers.
 
 ## Open questions
 
-* After a stall the host's queue can be full of stale blocks (the worker must work through them before
-  a new block fits). Options: the worker skips to the newest queued block; or the host flushes by
-  restarting. Not decided; part 1 only reports `queueFull`.
+* ~~After a stall the host's queue can be full of stale blocks.~~ Decided in part 5: the host restarts.
 * Cost: one process per plugin means memory and start-up time for large racks. Possible: share one
   worker across instances of the same plugin vendor (weaker isolation) as a setting.
 * Latency: synchronous exchange adds one IPC round trip per block (measured under 0.4 ms worst case in

@@ -2,9 +2,11 @@
 // Started by the host as: AlienPluginWorker <shared-memory-channel-name>
 //
 // Part of roadmap 8.2 / B7. Control messages (load / prepare) arrive on the event rings; audio blocks
-// on the audio rings. MIDI, editors and crash-restore are later parts. Instruments are refused here.
+// on the audio rings. getState answers with the plugin's current state so the host can restore a replacement
+// worker after a crash. MIDI and editors are later parts. Instruments are refused here.
 #include "PluginHost.h"
 #include "SandboxProtocol.h"
+#include <cstdlib>
 #include <iostream>
 #include <vector>
 
@@ -69,6 +71,25 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
             plugin = std::move(created);
             prepared = false;
             replyOk(channel);
+        } else if (type == Msg::getState) {
+            if (plugin == nullptr) {
+                replyError(channel, "No plugin loaded");
+                continue;
+            }
+            juce::MemoryBlock block;
+            fault::Fault fault;
+            if (!fault::guarded([&] { plugin->getStateInformation(block); }, fault)) {
+                replyError(channel, "Plugin crashed while saving its state (" + juce::String(fault::describe(fault)) + ")");
+                std::_Exit(4);   // like a crash while processing: the host sees a dead worker and restores a new one
+            }
+            const auto text = block.toBase64Encoding().toStdString();
+            if (sizeof(Envelope) + text.size() > channel.header().eventCapacity) {
+                replyError(channel, "State too large for the event ring");
+                continue;
+            }
+            std::vector<std::uint8_t> out;
+            encode(Msg::state, text.data(), static_cast<std::uint32_t>(text.size()), out);
+            channel.workerToHostEvents().tryPush(out.data(), static_cast<std::uint32_t>(out.size()));
         } else if (type == Msg::prepare) {
             if (payloadBytes < sizeof(PreparePayload)) {
                 replyError(channel, "Malformed prepare message");

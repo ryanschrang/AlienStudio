@@ -40,6 +40,78 @@ static void clearTestBehaviour() {
    #endif
 }
 
+static void setTestBehaviour(const char* value) {
+   #if JUCE_WINDOWS
+    _putenv_s("ALIEN_TEST_PLUGIN", value);
+   #else
+    setenv("ALIEN_TEST_PLUGIN", value, 1);
+   #endif
+}
+
+// Part 5: a worker that really crashes (the test plugin crashes from its 4th block, in every worker
+// process) is replaced and given back the state it had, and audio flows again without the host stopping.
+static void testCrashRestoresState(const juce::File& worker, const juce::File& bundle) {
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    if (description.name.isEmpty()) return;
+
+    // Start with a non-default state (gain 0.5, tone 0.5, mix 1) so a restart that forgot it would sound different.
+    juce::MemoryBlock saved;
+    {
+        juce::MemoryOutputStream out(saved, false);
+        out.writeInt(0x41545031);
+        out.writeFloat(0.5f); out.writeFloat(0.5f); out.writeFloat(1.0f);
+    }
+    auto initial = stateFrom(description);
+    initial.stateBase64 = saved.toBase64Encoding();
+
+    setTestBehaviour("crash-process=3");
+    juce::String error;
+    auto plugin = instantiateSandboxedPlugin(initial, false, 44100.0, worker, error);
+    clearTestBehaviour();
+    check(plugin != nullptr, "recovery test load: " + error);
+    auto* sandboxed = plugin ? dynamic_cast<SandboxedPlugin*>(plugin.get()) : nullptr;
+    if (sandboxed == nullptr) return;
+
+    juce::AudioBuffer<float> buffer(2, PluginRuntime::blockSize);
+    juce::MidiBuffer midi;
+    const auto fill = [&] {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < PluginRuntime::blockSize; ++i) buffer.setSample(c, i, 0.2f);
+    };
+    for (int i = 0; i < 200 && !sandboxed->supervisor()->hostPort()->isAvailable(); ++i) {
+        sandboxed->service();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    fill();
+    plugin->processBlock(buffer, midi);
+    const float before = buffer.getSample(0, 0);
+
+    // Run until the plugin crashes and the replacement is serving again (the crash is the 4th block).
+    const auto deadline = juce::Time::getMillisecondCounter() + 30000;
+    while (sandboxed->restartCount() < 1 && !sandboxed->hasFailed() && juce::Time::getMillisecondCounter() < deadline) {
+        fill();
+        plugin->processBlock(buffer, midi);
+        sandboxed->service();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(sandboxed->restartCount() >= 1, "crashed worker was replaced");
+    check(!sandboxed->hasFailed(), "slot is not given up after one crash");
+    for (int i = 0; i < 400 && !sandboxed->supervisor()->hostPort()->isAvailable(); ++i) {
+        sandboxed->service();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(sandboxed->supervisor()->hostPort()->isAvailable(), "replacement worker serves audio");
+    fill();
+    plugin->processBlock(buffer, midi);
+    check(std::fabs(buffer.getSample(0, 0) - before) < 1e-5f,
+          "replacement worker has the plugin's state (got " + juce::String(buffer.getSample(0, 0)) + ", expected " + juce::String(before) + ")");
+    juce::MemoryBlock now;
+    plugin->getStateInformation(now);
+    check(now.getSize() > 0, "state is available for saving after a restart");
+    plugin.reset();
+}
+
 static void testLoadAndProcess(const juce::File& worker, const juce::File& bundle) {
     clearTestBehaviour();
     const auto description = scanDescription(worker, bundle);
@@ -127,6 +199,7 @@ int main(int argc, char* argv[]) {
     testMissingWorker();
     testInstrumentRefused(worker);
     testLoadAndProcess(worker, bundle);
+    testCrashRestoresState(worker, bundle);
 
     if (failures == 0) std::cout << "SandboxPluginTests: all passed\n";
     else std::cerr << "SandboxPluginTests: " << failures << " failure(s)\n";

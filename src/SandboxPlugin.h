@@ -3,18 +3,25 @@
 //
 // Owns a Sandbox supervisor, loads one VST3 into AlienPluginWorker over the event rings, and
 // exchanges audio blocks on the audio thread. Stock devices and instruments stay in-process in
-// this part (MIDI / editors / crash-restore / sidechain buses come later). Opt-in via
-// PluginHost::sandboxEnabled.
+// this part (MIDI / editors / sidechain buses come later). Opt-in via PluginHost::sandboxEnabled.
+//
+// Crash recovery (part 5): the host keeps a recent copy of the plugin state (asked from the worker every
+// few seconds and whenever the project saves). When the worker dies or stalls, service() restarts it and
+// walks load (with that state) -> prepare -> ready without blocking the message thread. The audio
+// thread hears silence meanwhile. A stalled worker is killed and replaced, which also drops any stale
+// queued blocks. After too many restarts in a minute the slot is given up and reported as failed.
 #include "PluginRuntime.h"
 #include "PluginState.h"
 #include "SandboxProtocol.h"
 #include "StockEffects.h"
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace alien {
 
@@ -70,9 +77,14 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
-    // Until getState is on the event ring, keep the bytes we loaded (and any setState) so snapshots
-    // do not wipe the project's plugin state.
-    void getStateInformation(juce::MemoryBlock& dest) override { dest = cachedState; }
+    // Message thread: asks the worker for its current state (short wait) so a saved project holds the
+    // live settings; any other thread, or a worker that is down or slow, gets the last copy we have.
+    void getStateInformation(juce::MemoryBlock& dest) override {
+        if (const auto* mm = juce::MessageManager::getInstanceWithoutCreating();
+            mm != nullptr && mm->isThisTheMessageThread() && recovery == Recovery::none && !hasFailed())
+            takeSnapshot(250'000);
+        dest = cachedState;
+    }
     void setStateInformation(const void* data, int sizeInBytes) override {
         cachedState.replaceAll(data, static_cast<size_t>(std::max(0, sizeInBytes)));
     }
@@ -125,24 +137,125 @@ public:
             buffer.clear(c, 0, frames);
     }
 
-    // Message thread (~50 ms). Returns true when the worker has failed and the slot should be treated as faulted.
+    // Message thread (~50 ms). Returns true when the slot has been given up and should be treated as faulted.
     bool service() {
-        if (sandbox == nullptr) return true;
-        const auto health = sandbox->poll(sandbox::Sandbox::nowMillis(), false);   // no auto-restart until state restore exists
+        if (sandbox == nullptr || failed.load(std::memory_order_acquire)) return true;
+        const auto now = sandbox::Sandbox::nowMillis();
+        if (recovery != Recovery::none) return advanceRecovery(now);
+
+        const bool mayRestart = restartBudgetLeft(now);
+        const auto health = sandbox->poll(now, mayRestart);
         if (health == sandbox::Health::dead || health == sandbox::Health::stalled) {
-            failed.store(true, std::memory_order_release);
-            return true;
+            if (!mayRestart || descriptionXml.isEmpty()) return giveUp();
+            restartTimes.push_back(now);
+            recovery = Recovery::starting;
+            recoveryDeadline = now + 10'000;
+            return false;
         }
-        return failed.load(std::memory_order_acquire);
+        if (now - lastSnapshotMillis >= snapshotIntervalMillis) {
+            lastSnapshotMillis = now;
+            takeSnapshot(150'000);
+        }
+        return false;
     }
+
+    // The project's description XML, needed to load the plugin into a replacement worker.
+    void setDescriptionXml(const juce::String& xml) { descriptionXml = xml; }
+    // The state the plugin was first loaded with; used if the latest copy no longer fits the event ring.
+    void setLoadedState(const juce::String& base64) { loadedStateBase64 = base64; }
+    int restartCount() const noexcept { return totalRestarts; }
 
     bool hasFailed() const noexcept { return failed.load(std::memory_order_acquire); }
     sandbox::Sandbox* supervisor() noexcept { return sandbox.get(); }
 
 private:
+    enum class Recovery { none, starting, loading, preparing, readying };
+    static constexpr std::int64_t snapshotIntervalMillis = 5'000;
+    static constexpr int maxRestartsPerWindow = 3;
+    static constexpr std::int64_t restartWindowMillis = 60'000;
+
+    bool giveUp() {
+        recovery = Recovery::none;
+        failed.store(true, std::memory_order_release);
+        return true;
+    }
+
+    bool restartBudgetLeft(std::int64_t now) {
+        restartTimes.erase(std::remove_if(restartTimes.begin(), restartTimes.end(),
+                                          [&](std::int64_t t) { return now - t > restartWindowMillis; }),
+                           restartTimes.end());
+        return static_cast<int>(restartTimes.size()) < maxRestartsPerWindow;
+    }
+
+    // Message thread. Asks the worker for its state and keeps it when it arrives in time.
+    bool takeSnapshot(std::int64_t waitMicros) {
+        if (sandbox == nullptr || !sandbox::proto::pushGetState(*sandbox)) return false;
+        const auto reply = sandbox::proto::waitReply(*sandbox, waitMicros, true);
+        if (!reply.ok || !reply.hasState) return false;
+        juce::MemoryBlock block;
+        if (!block.fromBase64Encoding(juce::String(reply.state))) return false;
+        cachedState = std::move(block);
+        return true;
+    }
+
+    // One step of the non-blocking restore after a restart: load (with the saved state) -> prepare -> ready.
+    bool advanceRecovery(std::int64_t now) {
+        sandbox::proto::beatAllSandboxes();
+        const auto health = sandbox->poll(now, false);
+        if (health == sandbox::Health::dead || health == sandbox::Health::stalled) return giveUp();
+        if (now > recoveryDeadline) return giveUp();
+
+        switch (recovery) {
+        case Recovery::starting:
+            if (!sandbox->workerAlive()) return false;
+            if (!sandbox::proto::pushLoad(*sandbox, descriptionXml.toStdString(),
+                                          cachedState.toBase64Encoding().toStdString(), false)
+                && !sandbox::proto::pushLoad(*sandbox, descriptionXml.toStdString(), loadedStateBase64.toStdString(), false))
+                return giveUp();
+            recovery = Recovery::loading;
+            recoveryDeadline = now + 30'000;
+            break;
+        case Recovery::loading: {
+            sandbox::proto::Reply reply;
+            if (!sandbox::proto::tryReadReply(*sandbox, replyFrame, reply, false)) break;
+            if (!reply.ok || !sandbox::proto::pushPrepare(*sandbox, sampleRate, blockSize)) return giveUp();
+            recovery = Recovery::preparing;
+            recoveryDeadline = now + 15'000;
+            break;
+        }
+        case Recovery::preparing: {
+            sandbox::proto::Reply reply;
+            if (!sandbox::proto::tryReadReply(*sandbox, replyFrame, reply, false)) break;
+            if (!reply.ok) return giveUp();
+            latency = reply.info.latencySamples;
+            tail = reply.info.tailSeconds;
+            setLatencySamples(latency);
+            recovery = Recovery::readying;
+            recoveryDeadline = now + 5'000;
+            break;
+        }
+        case Recovery::readying:
+            if (health == sandbox::Health::healthy && sandbox->workerReady()) {
+                recovery = Recovery::none;
+                ++totalRestarts;
+                lastSnapshotMillis = now;
+            }
+            break;
+        case Recovery::none:
+            break;
+        }
+        return false;
+    }
+
     std::unique_ptr<sandbox::Sandbox> sandbox;
     juce::PluginDescription description;
+    juce::String descriptionXml, loadedStateBase64;
     juce::MemoryBlock cachedState;
+    Recovery recovery{Recovery::none};
+    std::int64_t recoveryDeadline{0}, lastSnapshotMillis{0};
+    std::vector<std::int64_t> restartTimes;
+    std::vector<std::uint8_t> replyFrame;
+    int totalRestarts{0};
     double sampleRate{44100.0};
     int blockSize{512};
     int latency{0};
@@ -267,6 +380,8 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
     auto plugin = std::make_unique<SandboxedPlugin>(std::move(sandbox), description, std::move(initialState),
                                                     rate, PluginRuntime::blockSize,
                                                     reply.info.latencySamples, reply.info.tailSeconds);
+    plugin->setDescriptionXml(state.descriptionXml);
+    plugin->setLoadedState(state.stateBase64);
     return plugin;
 }
 
