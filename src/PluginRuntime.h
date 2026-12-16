@@ -681,7 +681,7 @@ public:
             if ((!macro.lfo.on && !following) || skip(macro)) continue;
             float value = macro.base;
             if (macro.lfo.on) value += lfoShape(macro.lfo.shape, macro.lfo.position(seconds, beats)) * macro.lfo.depth;
-            if (following) value += followerLevels[at] * macro.follower.depth;
+            if (following) value += macro.follower.shape(followerLevels[at]) * macro.follower.depth;
             value = std::clamp(value, 0.0f, 1.0f);
             for (const auto& target : macro.targets)
                 changed += setAutomated(target.parameter, [&](float) { return target.valueAt(value); });

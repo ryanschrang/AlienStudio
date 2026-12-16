@@ -257,6 +257,22 @@ static void macroFollowerChecks() {
                 && !alien::MacroFollower{true, 1, 10, 6000}.valid() && !alien::MacroFollower{true, 1, 10, 200, 1.5f}.valid() && !alien::MacroFollower{true, 1, 10, 200, 0.5f, 0.0f}.valid(),
                 "a follower needs a track and settings in range");
     }
+    {   // PARITY-34 part 3: the response curve and threshold
+        alien::MacroFollower f;
+        require(f.shape(0.0f) == 0.0f && f.shape(1.0f) == 1.0f && f.shape(0.3f) == 0.3f && f.shape(-2.0f) == 0.0f && f.shape(5.0f) == 1.0f, "a straight follower passes the level through, kept in 0 to 1");
+        f.curve = 1.0f;
+        require(std::abs(f.shape(0.25f) - 0.5f) < 1e-5f && f.shape(0.0f) == 0.0f && f.shape(1.0f) == 1.0f, "a curve of 1 is a square root: quiet levels count for more");
+        f.curve = -1.0f;
+        require(std::abs(f.shape(0.5f) - 0.25f) < 1e-5f && f.shape(1.0f) == 1.0f, "a curve of -1 is a square: quiet levels count for less");
+        float last = -1.0f; bool rising = true;
+        for (float c : {-1.0f, -0.4f, 0.4f, 1.0f}) { f.curve = c; f.threshold = 0.2f; last = -1.0f; for (int i = 0; i <= 100; ++i) { const float v = f.shape(static_cast<float>(i) / 100.0f); rising = rising && v >= last; last = v; } }
+        require(rising, "every curve is steady: a louder level never counts for less");
+        f.curve = 0.0f; f.threshold = 0.5f;
+        require(f.shape(0.4f) == 0.0f && f.shape(0.5f) == 0.0f && std::abs(f.shape(0.75f) - 0.5f) < 1e-6f && f.shape(1.0f) == 1.0f, "the threshold ignores low levels and stretches the rest");
+        alien::MacroFollower ok; ok.curve = 1.0f; ok.threshold = 0.9f;
+        alien::MacroFollower badCurve; badCurve.curve = 1.5f; alien::MacroFollower badThreshold; badThreshold.threshold = 0.95f; alien::MacroFollower nan; nan.curve = std::numeric_limits<float>::quiet_NaN();
+        require(ok.valid() && !badCurve.valid() && !badThreshold.valid() && !nan.valid(), "a curve is -1 to 1 and a threshold 0 to 0.9");
+    }
     auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
     c.pushDocumentToEngine();
     require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 0, deviceEffect("Filter")}).changed, "follower fixture device");
@@ -297,6 +313,21 @@ static void macroFollowerChecks() {
         const auto parsed = cmd::parse(cmd::name(on), juce::JSON::parse(juce::JSON::toString(cmd::arguments(on))), error);
         require(parsed && std::get_if<cmd::SetMacroFollower>(&*parsed) != nullptr && std::get<cmd::SetMacroFollower>(*parsed).track == 1 && std::get<cmd::SetMacroFollower>(*parsed).depth == -0.5, "SetMacroFollower round-trips through its script form");
         require(!cmd::parse("SetMacroFollower", juce::JSON::parse(R"({"stage": "track", "rack": 0, "macro": 2, "on": true})"), error), "a script that leaves out the follower's settings is refused");
+    }
+    {   // PARITY-34 part 3: the curve and threshold go through the command, Undo, and the script form
+        const cmd::Command shaped = cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5.0, 150.0, -0.5, 2.0, 0.5, 0.25};
+        const auto shapedPreview = commands.preview(shaped);
+        require(shapedPreview.ok && commands.execute(shaped).changed && alien::sameContent(shapedPreview.after, c.document()) && followerOf().curve == 0.5f && followerOf().threshold == 0.25f,
+                "SetMacroFollower keeps a curve and threshold, as Preview said");
+        require(c.undo() && followerOf().curve == 0.0f && followerOf().threshold == 0.0f, "Undo takes the curve and threshold back");
+        for (const cmd::Command& bad : {cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 1, 1.5, 0}}, cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 1, 0, 0.95}},
+                                        cmd::Command{cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5, 150, 0.5, 1, std::numeric_limits<double>::quiet_NaN(), 0}}})
+            require(!commands.preview(bad).ok, "a curve or threshold out of range is refused");
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(shaped), juce::JSON::parse(juce::JSON::toString(cmd::arguments(shaped))), error);
+        require(parsed && std::get<cmd::SetMacroFollower>(*parsed).curve == 0.5 && std::get<cmd::SetMacroFollower>(*parsed).threshold == 0.25, "the curve and threshold round-trip through the script form");
+        const auto older = cmd::parse("SetMacroFollower", juce::JSON::parse(R"({"stage": "track", "rack": 0, "macro": 2, "on": true, "track": 1, "attackMs": 5, "releaseMs": 150, "depth": 0.5, "gain": 1})"), error);
+        require(older && std::get<cmd::SetMacroFollower>(*older).curve == 0.0 && std::get<cmd::SetMacroFollower>(*older).threshold == 0.0, "a script from before the curve still parses, with a straight response");
     }
     require(commands.execute(on).changed, "turn the follower on again to save it");
     {

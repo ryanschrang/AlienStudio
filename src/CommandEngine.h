@@ -210,7 +210,7 @@ struct SetClipLaunch { int track{-1}, scene{-1}; int quantization{ClipLaunch::pr
 struct SetSceneTrigger { int scene{-1}; int tempo{}; int numerator{}; int denominator{4}; };
 // PARITY-34 part 1: a rack macro's LFO (shape 0 sine, 1 triangle, 2 saw, 3 square, 4 random; division 0 to 7 from 1/16 to 8 bars).
 // PARITY-34 part 2: a rack macro's envelope follower: it follows the level of Session track `track` (-1 keeps the one it has).
-struct SetMacroFollower { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int track{-1}; double attackMs{10}, releaseMs{200}, depth{0.5}, gain{1}; };
+struct SetMacroFollower { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int track{-1}; double attackMs{10}, releaseMs{200}, depth{0.5}, gain{1}, curve{0}, threshold{0}; };
 struct SetMacroLfo { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int shape{}; bool sync{true}; double rate{1}; int division{2}; double depth{0.5}, phase{}; };
 struct DeleteScene { int scene{-1}; };
 

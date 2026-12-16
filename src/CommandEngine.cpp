@@ -1331,6 +1331,7 @@ std::optional<macro_edit::Edit> macroEdit(const Command& command) {
         e.follower.on = c->on;
         const auto finite = [](double v) { return std::isfinite(v) ? static_cast<float>(v) : -100.0f; };   // refused as out of range
         e.follower.attackMs = finite(c->attackMs); e.follower.releaseMs = finite(c->releaseMs); e.follower.depth = finite(c->depth); e.follower.gain = finite(c->gain);
+        e.follower.curve = finite(c->curve); e.follower.threshold = finite(c->threshold);
         return e;
     }
     if (const auto* c = std::get_if<SetMacroLfo>(&command)) {

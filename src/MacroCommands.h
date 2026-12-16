@@ -84,7 +84,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
             return f.on && f.source == 0 ? juce::String("An envelope follower needs a track to follow.")
                 : "An envelope follower needs an attack of " + juce::String(MacroFollower::minAttackMs) + " to " + juce::String(MacroFollower::maxAttackMs) + " ms, a release of "
                     + juce::String(MacroFollower::minReleaseMs) + " to " + juce::String(MacroFollower::maxReleaseMs) + " ms, a depth from -1 to 1 and a gain of "
-                    + juce::String(MacroFollower::minGain) + " to " + juce::String(MacroFollower::maxGain) + ".";
+                    + juce::String(MacroFollower::minGain) + " to " + juce::String(MacroFollower::maxGain) + ", a curve from -1 to 1 and a threshold from 0 to " + juce::String(MacroFollower::maxThreshold) + ".";
         if (f.on && !macro.follower.on && followersOn(d) >= maxMacroFollowers)
             return "A project runs at most " + juce::String(maxMacroFollowers) + " envelope followers; turn one off first.";
         break;

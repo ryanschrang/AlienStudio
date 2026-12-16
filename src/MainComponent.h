@@ -3729,7 +3729,7 @@ private:
                 else if (id >= 160 && id < 170) f.releaseMs = releases[id - 160];
                 else if (id >= 170 && id < 180) { f.depth = depths[id - 170]; f.on = true; }
                 else if (id >= 180 && id < 190) f.gain = gains[id - 180];
-                safe->runMacroCommands({cmd::SetMacroFollower{stage, rack, macro, f.on, track, f.attackMs, f.releaseMs, f.depth, f.gain}}, "Change macro follower");
+                safe->runMacroCommands({cmd::SetMacroFollower{stage, rack, macro, f.on, track, f.attackMs, f.releaseMs, f.depth, f.gain, f.curve, f.threshold}}, "Change macro follower");
                 return;
             }
             if (id >= 10 && id < 100) {

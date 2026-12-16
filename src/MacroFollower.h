@@ -17,15 +17,26 @@ struct MacroFollower {
     float releaseMs{200.0f};     // 5 to 5000
     float depth{0.5f};           // -1 to 1: how far the macro moves at full level; below 0 it moves the other way
     float gain{1.0f};            // 0.1 to 16: how much of the track's peak counts as full level
+    float curve{};               // -1 to 1 (format 107): 0 is straight; above 0 quiet levels count for more, below 0 for less
+    float threshold{};           // 0 to 0.9 (format 107): levels up to this are ignored; the rest is stretched to fill 0 to 1
     static constexpr float minAttackMs = 1.0f, maxAttackMs = 1000.0f, minReleaseMs = 5.0f, maxReleaseMs = 5000.0f;
-    static constexpr float minGain = 0.1f, maxGain = 16.0f;
+    static constexpr float minGain = 0.1f, maxGain = 16.0f, maxThreshold = 0.9f;
     bool operator==(const MacroFollower&) const = default;
     bool isDefault() const { return *this == MacroFollower{}; }
     bool valid() const {
         return std::isfinite(attackMs) && attackMs >= minAttackMs && attackMs <= maxAttackMs
             && std::isfinite(releaseMs) && releaseMs >= minReleaseMs && releaseMs <= maxReleaseMs
             && std::isfinite(depth) && depth >= -1.0f && depth <= 1.0f && std::isfinite(gain) && gain >= minGain && gain <= maxGain
+            && std::isfinite(curve) && curve >= -1.0f && curve <= 1.0f && std::isfinite(threshold) && threshold >= 0.0f && threshold <= maxThreshold
             && (!on || source != 0);
+    }
+    // The response curve (format 107): the smoothed level with the threshold taken off and the rest stretched back to
+    // 0 to 1, then bent by `curve` (level to the power 2^(-curve), so 0 changes nothing, 1 is a square root and -1 a square).
+    // 0 stays 0 and 1 stays 1. Audio thread safe.
+    float shape(float level) const noexcept {
+        const float x = std::clamp(level, 0.0f, 1.0f);
+        const float t = x <= threshold ? 0.0f : (x - threshold) / (1.0f - threshold);
+        return curve == 0.0f ? t : std::pow(t, std::exp2(-curve));
     }
     // The smoothed level after one block: `envelope` moved toward the block's `peak` (scaled by the gain, kept 0 to 1)
     // by the attack time when it is rising and the release time when it is falling. Audio thread safe.

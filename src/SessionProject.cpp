@@ -2029,6 +2029,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
+    if (formatVersion < 107) {   // before 107 a macro follower had no response curve or threshold
+        const auto hasShape = [](const PluginRackState& rack) {
+            return std::any_of(rack.macros.begin(), rack.macros.end(), [](const RackMacro& m) { return m.follower.curve != 0.0f || m.follower.threshold != 0.0f; });
+        };
+        if (hasShape(parsed.masterPlugins) || std::any_of(parsed.plugins.begin(), parsed.plugins.end(), hasShape)
+            || std::any_of(parsed.returnPlugins.begin(), parsed.returnPlugins.end(), hasShape) || std::any_of(parsed.busPlugins.begin(), parsed.busPlugins.end(), hasShape)) {
+            error = "A macro follower response curve requires format 107.";
+            return false;
+        }
+    }
     if (formatVersion < 106) {   // before 106 a MIDI clip had no live groove
         for (const auto& row : parsed.clips)
             for (const auto& clip : row)

@@ -308,6 +308,7 @@ juce::var arguments(const Command& command) {
         if (const auto* c = std::get_if<SetMacroFollower>(&command)) {
             object->setProperty("on", c->on); object->setProperty("track", c->track); object->setProperty("attackMs", c->attackMs);
             object->setProperty("releaseMs", c->releaseMs); object->setProperty("depth", c->depth); object->setProperty("gain", c->gain);
+            object->setProperty("curve", c->curve); object->setProperty("threshold", c->threshold);
         }
         if (const auto* c = std::get_if<SetMacroLfo>(&command)) {
             object->setProperty("on", c->on); object->setProperty("shape", c->shape); object->setProperty("sync", c->sync); object->setProperty("rate", c->rate);
@@ -620,7 +621,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[215] = juce::StringArray{"bus", "index", "vca"};
     allowed[216] = juce::StringArray{"track", "scene", "quantization", "mode", "legato"};
     allowed[217] = juce::StringArray{"scene", "tempo", "numerator", "denominator"};
-    allowed[219] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "releaseMs", "depth", "gain"};
+    allowed[219] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "releaseMs", "depth", "gain", "curve", "threshold"};
     allowed[218] = juce::StringArray{"stage", "rack", "macro", "on", "shape", "sync", "rate", "division", "depth", "phase"};
     allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send", "inserts"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
@@ -1082,10 +1083,11 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             const auto stageText = text("stage"); const int rack = integer("rack"), macro = integer("macro"), track = integer("track");
             const bool on = boolean("on");
             const double attack = number("attackMs"), release = number("releaseMs"), depth = number("depth"), gain = number("gain");
+            const double curve = object != nullptr && object->hasProperty("curve") ? number("curve") : 0.0, threshold = object != nullptr && object->hasProperty("threshold") ? number("threshold") : 0.0;
             if (!ok) break;
             const auto stage = detail::stageNamed(stageText);
             if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
-            command = SetMacroFollower{*stage, rack, macro, on, track, attack, release, depth, gain};
+            command = SetMacroFollower{*stage, rack, macro, on, track, attack, release, depth, gain, curve, threshold};
             break;
         }
         case 218: {
