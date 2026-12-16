@@ -184,6 +184,35 @@ sign-in. It needs no AI and can ship before the assistant; the assistant can lat
 too. Downloads use the user's credits and always need a click; instruments are not covered.
 Increments S1 to S5 are in [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md).
 
+## User-requested features (added 2026-12-16, not scheduled)
+
+Gaps found by comparing public feature requests from users of other DAWs with Alien Studio. Sources,
+vote counts and their limits are in [USER_REQUEST_RESEARCH.md](USER_REQUEST_RESEARCH.md). These rows
+are candidates, not claimed work; counts from different sites cannot be compared. The strongest
+request already covered by an open item is ARA 2 (PARITY-38 in the parity audit).
+
+| ID | Request | Priority | Evidence | Builds on |
+| --- | --- | --- | --- | --- |
+| REQ-01 | MIDI take lanes and comping for loop and repeat recording | High | Strong: Bitwish 240 | Audio take lanes (REC-02); MIDI recording (MIDI-02) |
+| REQ-02 | Host third-party MIDI effect plugins ahead of an instrument | High | Strong: Studio Pro 287 | MIDI FX rack (PARITY-09); plugin host |
+| REQ-03 | Split a stereo clip or recording into two mono tracks | High | Strong: Studio Pro 289 | Audio clip actions |
+| REQ-04 | Dim solo: non-soloed tracks stay audible at a set lower level | High | Strong: Studio Pro 270 | Mixer solo and Cue/PFL (PARITY-26) |
+| REQ-05 | Open a project with plugins switched off, and switch off a failing one | High | Medium: Cubase 73, Logic poll 40 | Plugin blocklist; sandbox (PARITY-38) |
+| REQ-06 | Show several controller lanes at once in the piano roll | Medium | Medium: Logic poll 70 | CC lanes (PARITY-06) |
+| REQ-07 | Link plugin parameters across grouped tracks | Medium | Strong: Studio Pro 209 | Track folders, VCAs |
+| REQ-08 | Import chosen tracks, buses and racks from another project | Medium | Strong: Studio Pro 196, Logic poll 33 | Project loading; rack presets |
+| REQ-09 | Measure and remove audio dropouts while adding or changing tracks and plugins during playback | Medium | Medium: Cubase 122 | Engine snapshot publication; verify first |
+| REQ-10 | Expression and articulation maps | Medium | Medium: Cubase 118 | Piano roll, MIDI output |
+| REQ-11 | Time-stretch mode for sampler channels and drum pads | Medium | Medium: Bitwish 107 | Warp engine (PARITY-16) |
+| REQ-12 | Colour tracks automatically from their names | Low | Medium: forum poll 53/95 | Manual track colours |
+| REQ-13 | Notes attached to a track or a Song position | Low | Medium: forum poll 40/95 | Song markers |
+| REQ-14 | Option so the mouse wheel does not move faders and knobs | Low | Medium: Cubase 75 | Mixer controls |
+| REQ-15 | Tabbed plugin editor window | Low | Medium: Cubase 51 | Plugin editor windows |
+| REQ-16 | Rename a plugin instance in a rack | Low | Weak: Cubase 37 | FX racks |
+| REQ-17 | CPU load and latency shown per track | Low | Weak: Logic poll 37 | Latency reporting |
+| REQ-18 | Quantize audio to the grid from detected transients | Low | Weak: Bitwish thread | Warp markers |
+| REQ-19 | Step recording of notes from a keyboard | Low | Weak: Bitwish thread | Piano roll, Channel Rack |
+
 ## Earlier roadmap notes
 
 The integration branch combines the redesigned project/controller UI with drum kits,

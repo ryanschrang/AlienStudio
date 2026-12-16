@@ -272,3 +272,29 @@ otherwise. The Tier column is the roadmap tier; existing rows keep their place a
 | LIVE-05 | 2 (T2-05) | Follow actions, scene capture, record performance to the Song, crossfader, live looping | Partial | Session mixer crossfader with Off/A/B track assignments. Both sides play at unity in the centre. Post-fader sends follow the fade and pre-fader sends retain their level. Assignments and position reset when switching projects. Capture scene appends independent copies of playing Session clips as one Undo step. Queued clips are excluded. Hardware listening and Windows live checks pending. Capture linked appends a scene that shares the active clip sources in one Undo step and excludes queued clips. Windows live checks are pending. Record to Song in the Session header records a performance: what each track plays (MIDI, audio and rack cells) is noted from the engine, each change on the launch boundary it started on, from the bar recording began; clicking again or stopping the transport places every stretch as a Song clip of that Session cell (PlaceSongClip), after the Song's last clip on the next bar, as one Undo step. Controller observation follows the UI timer, so a stall longer than a launch boundary can misplace a change. CommandEngineTests; Windows live checks pending. Both Session capture actions scroll horizontally to reveal the new scene when needed and preserve the vertical track position. Manual live checks are pending. A scene's menu sets its follow action (none, next, previous, first, last, any other scene or stop all clips) and after how many bars, one Undo step each (SetSceneFollowAction); it moves, duplicates and saves with the scene (format 47). The engine reports where each scene launch starts, and the controller asks for the follow scene in the last launch window so it starts exactly on the bar (tested through the real engine). Windows live checks are pending. |
 | INTEL-01 | 3 | Global musical intelligence: chord track -> piano roll -> patterns -> bass generator -> arpeggiator -> Session Players -> pitch correction -> arrangement | Planned | Every smart feature reads the same project context |
 | PLAYER-01 | 4 | Intelligent Session Players | Planned | Needs INTEL-01 |
+
+## User-requested features (2026-12-16)
+
+See [USER_REQUEST_RESEARCH.md](USER_REQUEST_RESEARCH.md) for the evidence behind each row.
+
+| ID | Capability | Status | Notes / acceptance |
+| --- | --- | --- | --- |
+| REQ-01 | MIDI take lanes and comping for loop and repeat recording | Planned | High priority. Strong: Bitwish 240. Builds on: Audio take lanes (REC-02); MIDI recording (MIDI-02) |
+| REQ-02 | Host third-party MIDI effect plugins ahead of an instrument | Planned | High priority. Strong: Studio Pro 287. Builds on: MIDI FX rack (PARITY-09); plugin host |
+| REQ-03 | Split a stereo clip or recording into two mono tracks | Planned | High priority. Strong: Studio Pro 289. Builds on: Audio clip actions |
+| REQ-04 | Dim solo: non-soloed tracks stay audible at a set lower level | Planned | High priority. Strong: Studio Pro 270. Builds on: Mixer solo and Cue/PFL (PARITY-26) |
+| REQ-05 | Open a project with plugins switched off, and switch off a failing one | Planned | High priority. Medium: Cubase 73, Logic poll 40. Builds on: Plugin blocklist; sandbox (PARITY-38) |
+| REQ-06 | Show several controller lanes at once in the piano roll | Planned | Medium priority. Medium: Logic poll 70. Builds on: CC lanes (PARITY-06) |
+| REQ-07 | Link plugin parameters across grouped tracks | Planned | Medium priority. Strong: Studio Pro 209. Builds on: Track folders, VCAs |
+| REQ-08 | Import chosen tracks, buses and racks from another project | Planned | Medium priority. Strong: Studio Pro 196, Logic poll 33. Builds on: Project loading; rack presets |
+| REQ-09 | Measure and remove audio dropouts while adding or changing tracks and plugins during playback | Planned | Medium priority. Medium: Cubase 122. Builds on: Engine snapshot publication; verify first |
+| REQ-10 | Expression and articulation maps | Planned | Medium priority. Medium: Cubase 118. Builds on: Piano roll, MIDI output |
+| REQ-11 | Time-stretch mode for sampler channels and drum pads | Planned | Medium priority. Medium: Bitwish 107. Builds on: Warp engine (PARITY-16) |
+| REQ-12 | Colour tracks automatically from their names | Planned | Low priority. Medium: forum poll 53/95. Builds on: Manual track colours |
+| REQ-13 | Notes attached to a track or a Song position | Planned | Low priority. Medium: forum poll 40/95. Builds on: Song markers |
+| REQ-14 | Option so the mouse wheel does not move faders and knobs | Planned | Low priority. Medium: Cubase 75. Builds on: Mixer controls |
+| REQ-15 | Tabbed plugin editor window | Planned | Low priority. Medium: Cubase 51. Builds on: Plugin editor windows |
+| REQ-16 | Rename a plugin instance in a rack | Planned | Low priority. Weak: Cubase 37. Builds on: FX racks |
+| REQ-17 | CPU load and latency shown per track | Planned | Low priority. Weak: Logic poll 37. Builds on: Latency reporting |
+| REQ-18 | Quantize audio to the grid from detected transients | Planned | Low priority. Weak: Bitwish thread. Builds on: Warp markers |
+| REQ-19 | Step recording of notes from a keyboard | Planned | Low priority. Weak: Bitwish thread. Builds on: Piano roll, Channel Rack |
