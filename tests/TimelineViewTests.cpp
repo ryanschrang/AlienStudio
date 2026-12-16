@@ -311,6 +311,28 @@ static void trackHeightChecks() {
     require(c.scrollY() <= c.maxScrollY(), "shrinking the rows keeps the scroll position in range");
 }
 
+// PARITY-32: one track's row can have a height of its own; the rows below move, and a click lands on the right row.
+static void perTrackHeightChecks() {
+    Rig rig;
+    auto& c = rig.c;
+    const int normal = TimelineCanvas::rowHeight;
+    const int rows = c.displayRowCount();
+    require(rows > 3 && c.trackRowHeight(2) == normal, "every row starts at the shared height");
+    const int contentBefore = c.contentHeight(), top3 = c.rowTop(3), top1 = c.rowTop(1), top2 = c.rowTop(2);
+    require(c.setTrackRowHeight(2, 100) && c.trackRowHeight(2) == 100 && c.trackRowHeight(1) == normal && c.trackRowHeight(3) == normal, "one track gets a height of its own");
+    require(c.rowTop(1) == top1 && c.rowTop(2) == top2 && c.rowTop(3) == top3 + (100 - normal), "rows above stay put and rows below move down by the difference");
+    require(c.contentHeight() == contentBefore + (100 - normal), "the content grows by the difference");
+    require(c.rowHeightAt(2) == 100 && c.blockHeight(2) == 100 && c.rowBounds(2).getHeight() == 100, "its block and bounds use the height");
+    require(c.displayRowAt(c.rowTop(2) + 99) == 2 && c.displayRowAt(c.rowTop(2) + 100) == 3 && c.displayRowAt(c.rowTop(3)) == 3, "a click maps to the taller row and to the one below it");
+    require(!c.setTrackRowHeight(2, 100), "setting the same height changes nothing");
+    require(c.setTrackRowHeight(2, 5000) && c.trackRowHeight(2) == TimelineCanvas::maxRowHeight && c.setTrackRowHeight(2, 1) && c.trackRowHeight(2) == TimelineCanvas::minRowHeight, "a track's height stays between the minimum and maximum");
+    require(!c.setTrackRowHeight(-1, 60) && !c.setTrackRowHeight(rows + 5, 60), "a track that is not there is refused");
+    c.setTrackRowHeight(1, 80); c.setTrackRowHeight(2, 0);
+    require(c.trackRowHeight(2) == normal && c.trackRowHeight(1) == 80 && c.rowTop(3) == top3 + (80 - normal), "0 gives a track back to the shared height");
+    c.setRowHeight(TimelineCanvas::largeRowHeight);
+    require(c.trackRowHeight(1) == TimelineCanvas::largeRowHeight && c.rowTop(2) - c.rowTop(1) == TimelineCanvas::largeRowHeight, "sizing every row at once makes them all alike again");
+}
+
 static void snapChecks() {
     Rig rig;
     auto& c = rig.c;
@@ -3071,6 +3093,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     chordViewChecks();
     trackHeightChecks();
+    perTrackHeightChecks();
     chordDetectViewChecks();
     chordFitViewChecks();
     sectionViewChecks();
