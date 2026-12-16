@@ -17,7 +17,7 @@
 namespace alien::song_clip {
 enum class Kind { move, trimStart, trimEnd, slip, remove, mute, gain, fades, fadeIn, fadeOut, fadeShape, clearFades,
                   crossfade, group, ungroup, loopSource, reverse, split, duplicate, copy, comp, forget,
-                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections };
+                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections, stretch };
 // What a Song Paste carries: the copied clips, with rows and sources already this project's and starts relative to
 // the earliest, and the placement clips' notes and names as they were copied, so a paste can bring back one that was
 // cut (or edited since) as part of its own edit.
@@ -58,10 +58,10 @@ struct Edit {
 
 inline bool audioOnly(Kind k) noexcept {
     return k == Kind::gain || k == Kind::fades || k == Kind::fadeIn || k == Kind::fadeOut || k == Kind::fadeShape
-        || k == Kind::clearFades || k == Kind::crossfade || k == Kind::loopSource || k == Kind::reverse;
+        || k == Kind::clearFades || k == Kind::crossfade || k == Kind::loopSource || k == Kind::reverse || k == Kind::stretch;
 }
 inline bool warpEdit(Kind k) noexcept { return k == Kind::setWarp || k == Kind::addWarp || k == Kind::moveWarp || k == Kind::removeWarp; }
-inline bool oneClip(Kind k) noexcept { return k == Kind::trimStart || k == Kind::trimEnd || k == Kind::fadeIn || k == Kind::fadeOut || warpEdit(k); }
+inline bool oneClip(Kind k) noexcept { return k == Kind::trimStart || k == Kind::trimEnd || k == Kind::fadeIn || k == Kind::fadeOut || k == Kind::stretch || warpEdit(k); }
 inline bool creates(Kind k) noexcept { return k == Kind::split || k == Kind::duplicate || k == Kind::copy || k == Kind::comp || k == Kind::place || k == Kind::paste; }
 inline bool takeEdit(Kind k) noexcept { return k == Kind::comp || k == Kind::forget; }
 
@@ -549,6 +549,11 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
                 return refuse("A warp marker stays between the markers on either side of it.");
         }
     }
+    if (e.kind == Kind::stretch) {
+        const auto& r = *song.find(e.clips[0]);
+        if (r.isPattern() || !d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip()) return refuse("Only audio clips can be stretched.");
+        if (r.loopSource || r.reversed) return refuse("A looped or reversed clip cannot be stretched.");
+    }
     switch (e.kind) {
     case Kind::pitch:
         if (!validClipPitch(e.semitones, e.cents)) return refuse("Transpose must be within 24 semitones and detune within 100 cents.");
@@ -599,6 +604,11 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::move: done = next.move(ids, e.ticks, e.lanes); break;
     case Kind::trimStart: done = next.trimStart(ids[0], e.ticks); break;
     case Kind::trimEnd: done = next.trimEnd(ids[0], e.ticks); break;
+    case Kind::stretch:
+        done = next.stretch(ids[0], e.ticks);
+        // The range itself was checked above, so a refusal for a real move is the stretch limit.
+        if (!done && e.ticks != song.find(ids[0])->end()) return refuse("Audio can be stretched to between 1/8 and 8 times its own length, up to the next clip.");
+        break;
     case Kind::slip: done = next.slip(ids, e.ticks); break;
     case Kind::remove: done = next.remove(ids); break;
     case Kind::mute: done = next.setMuted(ids, e.on); break;

@@ -43,6 +43,14 @@ static void songWarpCommandChecks() {
         require(c.redo() && happened(), what);
         settle();
     };
+    step(cmd::StretchSongClip{id, 4 * bar}, "Stretch clip", [&] { return song.find(id)->length == 4 * bar && warp().size() == 2 && warp()[1] == tl::WarpMarker{4 * bar, 4.0}; }, "StretchSongClip slows the audio to fill the new length");
+    require(!commands.preview(cmd::StretchSongClip{midi, 2 * bar}).ok && !commands.preview(cmd::StretchSongClip{id, 200 * bar}).ok, "a MIDI clip and more than 8x are refused");
+    {
+        juce::String error;
+        const auto parsed = cmd::parse("StretchSongClip", juce::JSON::parse("{\"clip\": 3, \"tick\": 7680}"), error);
+        require(parsed && std::get<cmd::StretchSongClip>(*parsed).clip == 3 && std::get<cmd::StretchSongClip>(*parsed).tick == 7680, "StretchSongClip has a script form");
+    }
+    require(c.undo(), "undo the stretch"); settle();
     step(cmd::SetSongClipWarp{id, *fitted}, "Set warp markers", [&] { return warp() == *fitted; }, "SetSongClipWarp turns warp on");
     step(cmd::AddSongWarpMarker{id, bar}, "Add warp marker", [&] { return warp().size() == 3 && warp()[1] == tl::WarpMarker{bar, 2.0}; }, "AddSongWarpMarker keeps the source where it was");
     step(cmd::MoveSongWarpMarker{id, 1, bar + bar / 4}, "Move warp marker", [&] { return warp()[1] == tl::WarpMarker{bar + bar / 4, 2.0}; }, "MoveSongWarpMarker retimes the source");

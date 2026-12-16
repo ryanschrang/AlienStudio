@@ -778,6 +778,48 @@ struct Timeline {
         return adopt(std::move(next));
     }
 
+    // Moves the right edge of one audio region and time-stretches its audio to fit (PARITY-16): the same part of the
+    // source then fills the new length, through warp markers. The edge cannot pass the next region on its row, and the
+    // audio cannot be stretched past 8x or squeezed past 1/8 of its own running time.
+    bool stretch(std::uint32_t id, std::int64_t newEnd) {
+        Timeline next = *this;
+        Region* r = next.find(id);
+        if (r == nullptr || r->isPattern() || r->loopSource || r->reversed) return false;
+        std::int64_t highest = maxLength;
+        for (const auto& o : next.regions)
+            if (o.id != id && o.row == r->row && o.start >= r->end()) highest = std::min(highest, o.start);
+        newEnd = std::clamp(newEnd, r->start + 1, highest);
+        if (newEnd == r->end()) return false;
+        auto markers = r->warp;
+        if (markers.empty()) {
+            // Unwarped audio plays in real time, so a marker at each tempo change keeps what is heard where it is.
+            const auto at = [&](std::int64_t tick) {
+                return WarpMarker{r->offset + tick - r->start,
+                                  r->audioOffset + secondsBetween(static_cast<double>(r->start), static_cast<double>(tick))};
+            };
+            markers.push_back(at(r->start));
+            for (const auto& change : tempoChanges)
+                if (change.tick > r->start && change.tick < r->end()) markers.push_back(at(change.tick));
+            markers.push_back(at(r->end()));
+        }
+        const std::int64_t length = newEnd - r->start;
+        const double source = warpSeconds(markers, static_cast<double>(r->offset + r->length))
+                              - warpSeconds(markers, static_cast<double>(r->offset));
+        const double ratio = source > 0.0 ? secondsBetween(static_cast<double>(r->start), static_cast<double>(newEnd)) / source : 0.0;
+        if (ratio < 0.125 || ratio > 8.0) return false;
+        const double factor = static_cast<double>(length) / static_cast<double>(r->length);
+        const auto scaled = [factor](std::int64_t tick) { return static_cast<std::int64_t>(std::llround(static_cast<double>(tick) * factor)); };
+        for (auto& m : markers) m.tick = scaled(m.tick);
+        if (!validWarp(markers)) return false;
+        r->offset = scaled(r->offset);
+        r->length = length;
+        r->warp = std::move(markers);
+        r->audioOffset = std::max(0.0, warpSeconds(r->warp, static_cast<double>(r->offset)));
+        clampFades(*r);
+        next.ensureLength(newEnd);
+        return adopt(std::move(next));
+    }
+
     // Cuts every listed region that spans `tick` in two. The new right halves are reported.
     bool split(const Ids& ids, std::int64_t tick, Ids* created = nullptr) {
         Timeline next = *this;

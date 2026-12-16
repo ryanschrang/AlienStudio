@@ -1287,7 +1287,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdStretch, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
                    cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderDissolve,
@@ -1617,10 +1617,12 @@ public:
                 drag.grabbed = hit.region; drag.base = baseTimeline();
                 break;
             }
-            if (hit.edge != Edge::none && !extend) {
+            // Shift on an audio clip's right edge stretches its audio instead of trimming it.
+            const bool stretching = hit.edge == Edge::right && e.mods.isShiftDown() && !e.mods.isCommandDown() && isAudioRegion(*r);
+            if (hit.edge != Edge::none && (!extend || stretching)) {
                 // Resizing is about one clip: select just it.
                 if (!wasSelected || selected.size() > 1) setSelection({hit.region});
-                drag.kind = hit.edge == Edge::left ? DragKind::trimStart : DragKind::trimEnd;
+                drag.kind = stretching ? DragKind::stretch : hit.edge == Edge::left ? DragKind::trimStart : DragKind::trimEnd;
                 drag.grabbed = hit.region; drag.base = baseTimeline();
                 drag.edgeTick = hit.edge == Edge::left ? r->start : r->end();
                 drag.grabOffset = static_cast<double>(drag.edgeTick) - drag.anchorTick;
@@ -1740,6 +1742,13 @@ public:
             else { drag.apply = [=](timeline::Timeline& t) { return t.trimEnd(id, edgeNow); }; drag.change = command::TrimSongClipEnd{id, edgeNow, automationFollowsClips}; }
             updatePreview(); break;
         }
+        case DragKind::stretch: {
+            const auto id = drag.grabbed;
+            const auto edgeNow = snapTick(tickNow + drag.grabOffset, bypass);
+            drag.label = "Stretch clip";
+            drag.apply = [=](timeline::Timeline& t) { return t.stretch(id, edgeNow); }; drag.change = command::StretchSongClip{id, edgeNow};
+            updatePreview(); break;
+        }
         case DragKind::fadeIn: case DragKind::fadeOut: {
             const auto* r = drag.base->find(drag.grabbed);
             if (r == nullptr) break;
@@ -1826,7 +1835,7 @@ public:
         preview.reset();
         switch (kind) {
         case DragKind::move: case DragKind::copy: case DragKind::slip: case DragKind::trimStart: case DragKind::trimEnd:
-        case DragKind::warp: case DragKind::fadeIn: case DragKind::fadeOut:
+        case DragKind::stretch: case DragKind::warp: case DragKind::fadeIn: case DragKind::fadeOut:
             if (active && finished.apply) {
                 // Clip and warp marker drags run their command.
                 bool done = false, said = false;
@@ -2003,7 +2012,7 @@ public:
     }
 
 private:
-    enum class DragKind { warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp };
+    enum class DragKind { stretch, warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp };
     struct Drag {
         DragKind kind{DragKind::none};
         bool active{};
@@ -2098,7 +2107,7 @@ private:
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(area)), std::move(done));
     }
     void autoScroll(int x) {
-        if (drag.kind == DragKind::marquee || drag.kind == DragKind::move || drag.kind == DragKind::copy || drag.kind == DragKind::slip || drag.kind == DragKind::trimEnd
+        if (drag.kind == DragKind::marquee || drag.kind == DragKind::move || drag.kind == DragKind::copy || drag.kind == DragKind::slip || drag.kind == DragKind::trimEnd || drag.kind == DragKind::stretch
             || drag.kind == DragKind::loopNew || drag.kind == DragKind::loopEnd || drag.kind == DragKind::scrub || drag.kind == DragKind::comp) {
             const int right = getWidth() - 24;
             if (x > right) setScrollTicks(scrollX + std::min(40, x - right) * 0.6 / ppt);
@@ -2146,6 +2155,7 @@ private:
                                          && clips.size() <= static_cast<std::size_t>(rack::maxKeyZones));
                     }
                     menu.addItem(cmdClipPitch, "Transpose and detune...");
+                    menu.addItem(cmdStretch,"Stretch end to the play position",cursorTick()>r->start && cursorTick()!=r->end() && !r->loopSource && !r->reversed);
                     menu.addItem(cmdWarp,"Enable warp (fit source to region)",r->warp.empty());
                     juce::PopupMenu warpMode;
                     warpMode.addItem(cmdCachedWarp, "Pitch-preserving", !r->needsWarpCache(), r->needsWarpCache());
@@ -2225,6 +2235,7 @@ private:
                     break;
                 }
                 case cmdClipPitch: askForClipPitch(chordSelection, scope); break;
+                case cmdStretch: clipCommand(command::StretchSongClip{region, cursorTick()}, "Stretch clip"); break;
                 case cmdWarp: enableWarp(region); break;
                 case cmdCachedWarp:
                 case cmdLiveRepitch:
@@ -4405,7 +4416,7 @@ public:
         readout.setJustificationType(juce::Justification::centredRight);
         help.setFont(ui::font(12.0f)); help.setColour(juce::Label::textColourId, col::textFaint);
         help.setJustificationType(juce::Justification::centredLeft);
-        defaultHelp = "Double-click a lane to place a clip. Drag to move, Alt-drag audio to slip its source, drag an edge to resize or a top corner to fade. S splits, M mutes, L loops, K adds a marker, Ctrl+wheel zooms.";
+        defaultHelp = "Double-click a lane to place a clip. Drag to move, Alt-drag audio to slip its source, drag an edge to resize (Shift-drag the right edge of audio to stretch it) or a top corner to fade. S splits, M mutes, L loops, K adds a marker, Ctrl+wheel zooms.";
         help.setText(defaultHelp, juce::dontSendNotification);
         canvas.onViewChanged = [this] { layoutScroll(); };
         canvas.onStateChanged = [this] { updateControls(); };
