@@ -2,12 +2,13 @@
 // OSC app, a firewall, or driving a project; the app applies each accepted Action through the Command Engine.
 #include "OscControl.h"
 #include "OscRemote.h"
+#include <cstdlib>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
 using namespace alien;
 using namespace alien::osc_control;
-static void check(bool ok, const char* message) { if (!ok) { std::cerr << "FAILED: " << message << '\n'; throw std::runtime_error(message); } }
+// Exit rather than throw: an uncaught exception leaves a Debug build waiting in the abort handler until ctest times out.
+static void check(bool ok, const char* message) { if (!ok) { std::cerr << "FAILED: " << message << std::endl; std::exit(1); } }
 static Argument num(double v) { return {true, v}; }
 
 static bool sendBundle(juce::OSCSender& sender) {
@@ -61,7 +62,9 @@ int main() {
     remote.onAction = [&](const Action& a) { got.push_back(a); };
     check(!remote.start(80), "a privileged port is refused");
     int port = 0;
-    for (int candidate = 49210; candidate < 49290 && port == 0; ++candidate) if (remote.start(candidate)) port = candidate;
+    // Windows can reserve whole blocks of ports (Hyper-V does on CI runners), so try several separate ranges.
+    for (const int base : {49210, 37210, 23210, 13210, 9210})
+        for (int candidate = base; candidate < base + 40 && port == 0; ++candidate) if (remote.start(candidate)) port = candidate;
     check(port != 0 && remote.isListening() && remote.port() == port, "the receiver binds a free port");
     juce::OSCSender sender;
     check(sender.connect("127.0.0.1", port), "sender connects");
