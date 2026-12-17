@@ -356,6 +356,11 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<DeleteReturn>(&command)) { object->setProperty("return", c->returnSlot); return result; }
     if (const auto* c = std::get_if<SetMasterVolume>(&command)) { object->setProperty("gain",c->gain); return result; }
     if (const auto* c = std::get_if<SetLivePreset>(&command)) { object->setProperty("preset", c->preset); return result; }
+    if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) {
+        object->setProperty("base", c->base);
+        for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
+        return result;
+    }
     if (const auto* c = std::get_if<SetStepOn>(&command)) { object->setProperty("step", c->step); object->setProperty("on", c->on); return result; }
     if (const auto* c = std::get_if<SetStepPitch>(&command)) { object->setProperty("step", c->step); object->setProperty("pitch", c->pitch); return result; }
     if (const auto* c = std::get_if<SetStepVelocity>(&command)) { object->setProperty("step", c->step); object->setProperty("velocity", c->velocity); return result; }
@@ -651,6 +656,11 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[218] = juce::StringArray{"stage", "rack", "macro", "on", "shape", "sync", "rate", "division", "depth", "phase"};
     allowed[212] = juce::StringArray{"keepLength", "stretch", "track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send", "inserts"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
+    {
+        juce::StringArray livePatchArgs{"base"};
+        for (const auto& control : user_synth::controls) livePatchArgs.add(control.key);
+        allowed[226] = livePatchArgs;
+    }
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -965,6 +975,24 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 20: { const int t = integer("track"), s = integer("scene"), to = integer("toTrack"), scene = integer("toScene"); command = MoveClip{t, s, to, scene}; break; }
         case 24: command = SetMasterVolume{number("gain")}; break;
         case 136: command = SetLivePreset{integer("preset")}; break;
+        case 226: {   // SetLiveUserPatch: factory base plus editable continuous fields
+            const int base = integer("base");
+            Patch patch = (base >= 0 && base < presetCount) ? presets[static_cast<std::size_t>(base)] : Patch{};
+            if (ok && object != nullptr) {
+                for (const auto& control : user_synth::controls) {
+                    if (!object->hasProperty(control.key)) continue;
+                    const auto value = object->getProperty(control.key);
+                    if (!value.isDouble() && !value.isInt()) {
+                        error = commandName + " needs a number \"" + juce::String(control.key) + "\" argument.";
+                        ok = false;
+                        break;
+                    }
+                    patch.*control.field = static_cast<double>(value);
+                }
+            }
+            command = SetLiveUserPatch{base, patch};
+            break;
+        }
         case 137: command = SetLaunchQuantization{integer("steps")}; break;
         case 139: { const int step = integer("step"); command = SetStepOn{step, boolean("on")}; break; }
         case 140: { const int step = integer("step"); command = SetStepPitch{step, integer("pitch")}; break; }

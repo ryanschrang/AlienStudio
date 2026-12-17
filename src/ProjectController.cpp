@@ -574,6 +574,8 @@ void ProjectController::pushDocumentToEngine() {
     engine.bpm.store(doc.bpm);
     engine.launchQuantizationSteps.store(doc.launchQuantizationSteps);
     engine.preset.store(doc.livePreset);
+    if (doc.liveUsesCustom) engine.liveCustomPatch.publish(doc.liveCustomPatch);
+    else engine.liveCustomPatch.clear();
     engine.liveSound.set(doc.liveDrum, doc.liveStrings);
     engine.tuning.set(doc.tuning);   // MIDI-09
     for (std::size_t i = 0; i < doc.steps.on.size(); ++i) {
@@ -2021,7 +2023,20 @@ void ProjectController::endTempoAudition() {
 bool ProjectController::setLivePreset(int preset) {
     if (busy || preset < 0 || preset >= presetCount) return false;
     doc.livePreset = preset;
+    doc.liveUsesCustom = false;
+    doc.liveCustomPatch = presets[static_cast<std::size_t>(preset)];
     engine.preset.store(preset);
+    engine.liveCustomPatch.clear();
+    return true;
+}
+
+bool ProjectController::setLiveUserPatch(int base, const Patch& patch) {
+    if (busy || !user_synth::validLive(base, patch)) return false;
+    doc.livePreset = base;
+    doc.liveUsesCustom = true;
+    doc.liveCustomPatch = patch;
+    engine.preset.store(base);
+    engine.liveCustomPatch.publish(patch);
     return true;
 }
 

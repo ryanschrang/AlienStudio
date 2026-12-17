@@ -4,6 +4,7 @@
 #include "SessionProject.h"
 #include "DrumPadFxJson.h"
 #include "ControllerMappingJson.h"
+#include "UserSynthPatch.h"
 
 namespace alien {
 
@@ -108,7 +109,8 @@ bool SessionProjectData::valid() const noexcept {
         || bpm < timeline::minTempo || bpm > timeline::maxTempo || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
         || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
         || !recording.valid() || !tuning.valid() || !exportSettings.valid()
-        || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns))
+        || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns)
+        || (synthUsesCustom && !user_synth::validLive(synthPreset, synthPatch)))
         return false;
     if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty() || !masterPlugins.midiEffect.empty() || !masterPlugins.padInserts.empty()) return false;
     for (const auto& pluginRack : plugins) if (!pluginRack.valid()) return false;
@@ -606,6 +608,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         rootObject->setProperty("controllerMappings", juce::var(mappings));
     }
     rootObject->setProperty("synthPreset", project.synthPreset);
+    if (project.synthUsesCustom) rootObject->setProperty("synthPatch", user_synth::toVar(project.synthPreset, project.synthPatch)); // format 119
     if (!project.synthDrum.isDefault()) rootObject->setProperty("synthDrum", rack::detail::drumToVar(project.synthDrum));   // format 60
     if (!project.synthStrings.isDefault()) rootObject->setProperty("synthStrings", rack::detail::stringsToVar(project.synthStrings));
     rootObject->setProperty("masterGain", project.masterGain);
@@ -807,7 +810,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     o->setProperty("filter", s.filter); o->setProperty("cutoff", static_cast<double>(s.cutoff)); o->setProperty("choke", s.choke);
                     if (s.layered()) { o->setProperty("layerOf", s.layerOf); o->setProperty("velMin", s.velMin); o->setProperty("velMax", s.velMax); }   // format 84
                     if (s.gate) o->setProperty("gate", true);   // format 90
-                    if (s.keepLength) o->setProperty("keepLength", true);   // format 119
+                    if (s.keepLength) o->setProperty("keepLength", true);   // format 120
                     if (s.stretch != 1.0f) o->setProperty("stretch", s.stretch);
                     if (s.output != 0) o->setProperty("output", s.output);   // format 97
                     if (s.sends()) { juce::Array<juce::var> sends; for (const float level : s.send) sends.add(static_cast<double>(level)); o->setProperty("send", juce::var(sends)); }
@@ -1708,6 +1711,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         parsed.tuning = std::move(tuning);
     }
     parsed.synthPreset = static_cast<int>(synthPreset);
+    parsed.synthPatch = presets[static_cast<std::size_t>(parsed.synthPreset)];
+    if (rootObject->hasProperty("synthPatch")) {
+        if (formatVersion < 119) { error = "A live synth custom patch requires format 119."; return false; }
+        const auto loaded = user_synth::fromVar(rootObject->getProperty("synthPatch"));
+        if (!loaded || loaded->base != parsed.synthPreset) {
+            error = "Invalid live synth custom patch."; return false;
+        }
+        parsed.synthUsesCustom = true;
+        parsed.synthPatch = loaded->patch;
+    }
     if ((rootObject->hasProperty("synthDrum") && !rack::detail::drumFromVar(rootObject->getProperty("synthDrum"), parsed.synthDrum))
         || (rootObject->hasProperty("synthStrings") && !rack::detail::stringsFromVar(rootObject->getProperty("synthStrings"), parsed.synthStrings))) {
         error = "Invalid live synth drum or string settings."; return false;   // format 60
@@ -2031,7 +2044,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     if (levels == nullptr || levels->size() != DrumPadSettings::sendCount || !number((*levels)[0], s.send[0])) { error = "Invalid drum pad settings."; return false; }
                     for (int k = 1; k < levels->size(); ++k) if (!number((*levels)[k], s.send[static_cast<std::size_t>(k)])) { error = "Invalid drum pad settings."; return false; }
                 }
-                if (o->hasProperty("keepLength")) s.keepLength = static_cast<bool>(o->getProperty("keepLength"));   // format 119
+                if (o->hasProperty("keepLength")) s.keepLength = static_cast<bool>(o->getProperty("keepLength"));   // format 120
                 if (o->hasProperty("stretch")) s.stretch = static_cast<float>(static_cast<double>(o->getProperty("stretch")));
                 if (o->hasProperty("gate")) {   // format 90
                     if (!o->getProperty("gate").isBool()) { error = "Invalid drum pad settings."; return false; }

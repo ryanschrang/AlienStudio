@@ -770,6 +770,31 @@ static void panels() {
     require(errors.isNotEmpty() && runtime->racks[static_cast<std::size_t>(alien::PluginRuntime::busIndex(6))].effectCount == 1, "a missing bus FX is reported and its slot kept");
     host.snapshot(tracks, master, returns, buses);
     require(buses == saved, "and its saved state survives a snapshot");
+
+    // REQ-09: loading one changed rack leaves the others' plugins running.
+    {
+        auto live = std::make_unique<alien::PluginRuntime>();
+        alien::PluginHost keeper(*live);
+        const auto eq = alien::stock::describe(alien::stock::catalog[0]).createXml()->toString();
+        std::vector<alien::PluginRackState> racks(4); alien::PluginRackState out; alien::ReturnRacks r; alien::BusRacks b;
+        racks[0].effects.push_back({eq, {}});
+        require(keeper.restore(racks, out, r, b, 48000).isEmpty(), "fixture: a stock effect loads");
+        keeper.snapshot(racks, out, r, b);
+        auto* first = live->racks[0].effects[0].processor.get();
+        racks[1].effects.push_back({eq, {}});
+        require(keeper.restore(racks, out, r, b, 48000, true).isEmpty() && live->racks[0].effects[0].processor.get() == first
+                && live->racks[1].effects[0].processor != nullptr, "adding a plugin leaves the other rack loaded");
+        keeper.snapshot(racks, out, r, b);
+        auto* parameter = first->getParameters()[0];
+        const float saved = parameter->getValue();
+        parameter->setValueNotifyingHost(saved < 0.5f ? 1.0f : 0.0f);
+        // The new processor may sit at the old one's address, so look at what it holds instead.
+        require(keeper.restore(racks, out, r, b, 48000, true).isEmpty()
+                && std::abs(live->racks[0].effects[0].processor->getParameters()[0]->getValue() - saved) < 0.001f,
+                "a live change the project does not have is loaded over");
+        keeper.restore(racks, out, r, b, 48000);
+        require(live->racks[0].effects[0].processor != nullptr, "a full restore still loads everything");
+    }
 }
 
 static void stemCaptureWithBuses() {
