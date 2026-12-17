@@ -178,6 +178,44 @@ static void activeEditingTests() {
     require(offline.render(256) == 0, "stop after live edits leaves no stuck notes");
 }
 
+// A clip's drawn controller lanes reach the track synth, from a Session clip and from a Song region.
+static void clipControllerPlaybackTests() {
+    const auto render = [](int mode, bool bend, int noteChannel) {
+        auto offline = std::make_unique<OfflineEngine>();
+        auto& engine = offline->engine;
+        auto pattern = heldPattern(60);
+        pattern.notes[0].performance.channel = noteChannel;
+        if (bend) require(pattern.setControllerPoint({0, alien::MidiControllerPoint::pitchBend, 16383}), "draw a bend");
+        if (mode == 1) require(engine.pianoRollNotes[0].publish(pattern), "publish bent clip");
+        else {
+            auto song = std::make_shared<alien::ArrangementPlayback>();
+            song->timeline.setLengthBars(2);
+            require(song->timeline.placeBars(0, 0, 0, 1), "bend test region");
+            song->clips[0][0].pattern = pattern;
+            engine.arrangementMailbox.publish(std::shared_ptr<const alien::ArrangementPlayback>(song));
+        }
+        engine.patternMode.store(mode);
+        engine.playing.store(true);
+        std::vector<float> heard;
+        heard.reserve(20 * 256);
+        offline->render(256);   // the transport and the clip start
+        heard.insert(heard.end(), offline->left.begin(), offline->left.end());
+        const auto before = allocationCount;
+        for (int block = 1; block < 20; ++block) {
+            offline->render(256);
+            heard.insert(heard.end(), offline->left.begin(), offline->left.end());
+        }
+        require(allocationCount == before, "controller playback is allocation-free");
+        return heard;
+    };
+    for (int mode : {1, 2})
+        for (int noteChannel : {0, 3}) {
+            const auto plain = render(mode, false, noteChannel);
+            require(plain == render(mode, false, noteChannel), "the render without a bend repeats exactly");
+            require(render(mode, true, noteChannel) != plain, "a drawn pitch bend is heard");
+        }
+}
+
 static void sessionClipLaunchTests() {
     OfflineEngine offline;
     auto& engine = offline.engine;
@@ -1611,6 +1649,7 @@ int main() {
     playbackStopAndRestartTests();
     activeEditingTests();
     sessionClipLaunchTests();
+    clipControllerPlaybackTests();
     sessionAudioClipTests();
     launchQuantizationTests();
     panicPresetAndSourceTests();
