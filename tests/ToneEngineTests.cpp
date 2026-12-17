@@ -1021,8 +1021,21 @@ static void drumTrackIntegrationTests() {
     require(offline.render(512) == 0, "transport stop cuts sample tails");
     e.drumAuditions[0].push(36, 1);
     require(offline.render(512) > 0, "pad audition works with transport stopped");
+    e.drumAuditions[0].push(36, 0);
+    require(offline.render(512) > 0, "one-shot pad audition plays out after release");
     e.notes.panic.store(true);
     require(offline.render(512) == 0, "panic cuts audition");
+    alien::DrumPadSettings gate;
+    gate.gate = true;
+    e.drumKits[0].pads[0].store(gate);
+    e.drumAuditions[0].push(36, 1);
+    require(offline.render(512) > 0 && offline.render(512) > 0, "gate audition sounds while held");
+    e.drumAuditions[0].push(37, 0);
+    require(offline.render(512) > 0, "unrelated release does not cut a held gate");
+    e.drumAuditions[0].push(36, 0);
+    offline.render(512);
+    require(offline.render(512) == 0, "gate audition release ends its note");
+    e.drumKits[0].pads[0].store(alien::DrumPadSettings{});
     e.liveDrumTrack.store(0); offline.render(256);
     const auto token = e.midi.beginSession(); offline.render(256);
     e.midi.push(token, 0x90, 36, 100);
@@ -1047,6 +1060,43 @@ static void drumTrackIntegrationTests() {
     e.drumAuditions[0].push(36, 1); offline.render(256);
     e.drumKits[0].samples[0].store(nullptr);
     require(offline.render(512) == 0, "clearing a pad stops retained sample playback");
+}
+
+static void hardwareDrumPadGateTests() {
+    auto offline = std::make_unique<OfflineEngine>();
+    auto& e = offline->engine;
+    alien::SessionAudioClip sample;
+    sample.sampleRate = 48000; sample.channels = 1; sample.frames = 48000;
+    sample.left.assign(sample.frames, 0.25f); sample.buildWaveform();
+    auto& track = e.tracks[0];
+    track.instrument.store(1);
+    track.monitor.store(static_cast<int>(alien::InputMonitor::always));
+    track.midiInputSource.store(3);
+    track.midiInputChannel.store(10);
+    for (int pad = 0; pad < 8; ++pad) {
+        e.drumKits[0].samples[pad].store(&sample);
+        alien::DrumPadSettings gate;
+        gate.gate = true;
+        e.drumKits[0].pads[pad].store(gate);
+    }
+    const auto akai = e.midi.beginSession(3);
+    offline->render(256);
+    e.midi.push(akai, 0x98, 36, 100);
+    require(offline->render(512) == 0, "channel 9 must not trigger a track set to MIDI channel 10");
+    e.midi.push(akai, 0x88, 36, 0);
+    offline->render(256);
+    for (int pad = 0; pad < 8; ++pad) {
+        const int note = alien::drumNoteForPad(pad);
+        e.midi.push(akai, 0x99, note, 100);
+        require(offline->render(512) > 0 && offline->render(512) > 0, "MPK channel 10 pad plays while held");
+        e.midi.push(akai, 0x99, note, 0);
+        offline->render(512);
+        require(offline->render(512) == 0, "velocity-zero MIDI release ends held pad");
+    }
+    e.midi.push(akai, 0x99, 36, 100);
+    require(offline->render(512) > 0, "held pad sounds before device reset");
+    e.midi.requestReset();
+    require(offline->render(512) == 0, "MIDI reset immediately stops pads on non-primary device slots");
 }
 
 static void arrangementCaptureRealtimeTests() {
@@ -1641,6 +1691,7 @@ int main() {
     arrangementRepublishTests();
     arrangementCaptureRealtimeTests();
     drumTrackIntegrationTests();
+    hardwareDrumPadGateTests();
     drumPadRoutingTests();
     drumPadInsertRoutingTests();
     independentTrackMixerTests();

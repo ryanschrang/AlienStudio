@@ -322,6 +322,9 @@ public:
     void stop(int source = -1) noexcept {
         for (auto& voice : voices) if (source < 0 || source == voice.source) voice.stop();
     }
+    void stopSourcesFrom(int firstSource) noexcept {
+        for (auto& voice : voices) if (voice.source >= firstSource) voice.stop();
+    }
     // How many voice slots the next sample visits: every voice from this index on is idle.
     std::size_t voicesInUse() const noexcept { return span; }
 private:

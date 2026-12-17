@@ -197,6 +197,7 @@ public:
         };
         drumPanel.onPadPlugins = [this](int track, int pad) { showPadPluginMenu(track, pad); };
         drumPanel.onHit = [this](int t, int p) { engine.drumAuditions[t].push(alien::drumNoteForPad(p), 0.8f); };
+        drumPanel.onRelease = [this](int t, int p) { engine.drumAuditions[t].push(alien::drumNoteForPad(p), 0.0f); };
         drumPanel.onRoute = [this](int t) { releaseNotes(); liveRackInstance = 0; engine.liveRackChannel.store(-1); engine.liveDrumTrack.store(t); refreshPlugins(); };
         loadPadBankSettings();
         devicesView.midi().onOpenPadBank = [this] { showPadBank(); };
@@ -585,6 +586,7 @@ public:
     void releaseNotes() {
         engine.factoryPresetPreview.stop(); engine.samplePreview.stop();
         pianoRoll.releaseAudition();
+        drumPanel.releaseAuditions();
         typingInput.release();
         keyboardState.allNotesOff(0);
         devicesView.midi().resetTestButtons();
@@ -1761,7 +1763,7 @@ private:
             break;
         case 2: workspace.setEditorTitle("Session", sessionView.subtitle()); break;
         case 3: workspace.setEditorTitle("Mixer", juce::String(d.trackCount()) + " channels"); break;
-        case 4: workspace.setEditorTitle("Drum Sampler", "Eight sample pads per track"); break;
+        case 4: workspace.setEditorTitle("Drum Sampler", "128 sample pads per track"); break;
         case 5: workspace.setEditorTitle("Song", timelineView.subtitle()); break;
         case 6: workspace.setEditorTitle("Audio Lab", "Record a take or render a tempo match"); break;
         case 7: workspace.setEditorTitle("Plugin Rack", "VST3 instruments and ordered track / master FX"); break;

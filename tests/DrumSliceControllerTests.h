@@ -1,7 +1,44 @@
 #pragma once
 #include "DrumSamplerPanel.h"
 
+static void drumSamplerAuditionTests() {
+    alien::DrumSamplerPanel panel;
+    juce::ComboBox* bank = nullptr;
+    juce::ComboBox* track = nullptr;
+    juce::ComboBox* selected = nullptr;
+    juce::TextButton* gridPad = nullptr;
+    juce::TextButton* play = nullptr;
+    for (auto* child : panel.getChildren()) {
+        const auto name = child->getName();
+        if (name == "Drum pad bank") bank = dynamic_cast<juce::ComboBox*>(child);
+        if (name == "Drum kit track") track = dynamic_cast<juce::ComboBox*>(child);
+        if (name == "Drum pad to load") selected = dynamic_cast<juce::ComboBox*>(child);
+        if (name == "Audition drum pad 1") gridPad = dynamic_cast<juce::TextButton*>(child);
+        if (name == "Play selected drum pad") play = dynamic_cast<juce::TextButton*>(child);
+    }
+    require(bank && track && selected && gridPad && play, "audition and bank controls exist");
+    pump(10);
+    std::vector<std::array<int, 3>> events;
+    panel.onHit = [&](int t, int p) { events.push_back({t, p, 1}); };
+    panel.onRelease = [&](int t, int p) { events.push_back({t, p, 0}); };
+    bank->setSelectedId(3, juce::sendNotificationSync);
+    require(selected->getSelectedId() == 33, "bank change selects its first pad");
+    gridPad->setState(juce::Button::buttonDown);
+    require(events == std::vector<std::array<int, 3>>{{0, 32, 1}}, "grid pad starts on press");
+    bank->setSelectedId(4, juce::sendNotificationSync);
+    track->setSelectedId(2, juce::sendNotificationSync);
+    gridPad->setState(juce::Button::buttonNormal);
+    require(events.back() == std::array<int, 3>{0, 32, 0}, "release addresses the original pad and track");
+    play->setState(juce::Button::buttonDown);
+    require(events.back() == std::array<int, 3>{1, 48, 1}, "Play pad starts the selected bank pad on press");
+    panel.releaseAuditions();
+    require(events.back() == std::array<int, 3>{1, 48, 0}, "panic releases Play pad");
+    play->setState(juce::Button::buttonNormal);
+    require(events.size() == 4, "release after panic is not duplicated");
+}
+
 static void drumSliceControllerTests() {
+    drumSamplerAuditionTests();
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienSliceTest", "", false);
     require(root.createDirectory().wasOk(), "slice fixture directory");
     auto audio = std::make_shared<alien::SessionAudioClip>();
