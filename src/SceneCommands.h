@@ -12,7 +12,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     if (e.kind == Kind::move && (e.to < 0 || e.to >= d.sceneCount())) return "The destination scene does not exist.";
     if (e.kind == Kind::rename && e.name.trim().isEmpty()) return "A scene name cannot be blank.";
     if (e.kind == Kind::follow && !e.follow.valid()) return "A follow action waits 1 to 64 bars and takes its first action 0 to 100 percent of the time.";
-    if (e.kind == Kind::trigger && !e.trigger.valid()) return "A scene tempo is 30 to 300 BPM and a time signature 1 to 32 beats of a 2, 4, 8 or 16.";
+    if (e.kind == Kind::trigger && !e.trigger.valid()) return "A scene tempo is 20 to 999 BPM and a time signature 1 to 32 beats of a 2, 4, 8 or 16.";
     if (e.kind == Kind::remove) {
         if (d.sceneCount() <= 1) return "The last scene cannot be deleted.";
         for (const auto& track : d.tracks) if (track.settings.freezeScene == e.scene) return "Unfreeze the track before deleting its frozen scene.";

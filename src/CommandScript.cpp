@@ -1156,7 +1156,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             command = SetMacroLfo{*stage, rack, macro, on, shape, sync, rate, division, depth, phase};
             break;
         }
-        case 217: command = SetSceneTrigger{integer("scene"), integer("tempo"), integer("numerator"), integer("denominator")}; break;
+        case 217: command = SetSceneTrigger{integer("scene"), number("tempo"), integer("numerator"), integer("denominator")}; break;
         case 216: {
             const int t = integer("track"), s = integer("scene"); const auto name = text("mode");
             const auto mode = launchModeNamed(name.toStdString());

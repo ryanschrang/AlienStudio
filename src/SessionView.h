@@ -1258,8 +1258,8 @@ private:
 
     void showSceneMenu(int scene) {
         constexpr int selectScene = 6, disableSceneFollow = 7, copyPreviousFollow = 8;
-        // 7.4 part 3: the tempo (1000 + BPM; 1000 keeps it) and time signature (1400 + an entry of sceneMeters; 1400 keeps it) a scene starts at.
-        constexpr int sceneTempoBase = 1000, sceneMeterBase = 1400;
+        // 7.4 part 3: the tempo (1000 + an entry of sceneTempos, whose first keeps it; 1300 types one) and time signature (1400 + an entry of sceneMeters; 1400 keeps it) a scene starts at.
+        constexpr int sceneTempoBase = 1000, sceneTempoType = 1300, sceneMeterBase = 1400;
         const auto& d = controller.document(); if (scene < 0 || scene >= d.sceneCount()) return;
         const auto& target = d.scenes[static_cast<std::size_t>(scene)];
         const auto id = target.id, scope = d.identityScope;
@@ -1268,6 +1268,7 @@ private:
         const auto previousFollow = previous ? previous->follow : SceneFollow{};
         const auto targetFollow = target.follow;
         const bool idle = controller.canEditMidiClips();
+        std::vector<double> sceneTempos{0.0};   // what each tempo entry of the menu sets
         juce::PopupMenu menu; menu.addSectionHeader(d.scenes[static_cast<std::size_t>(scene)].name);
         menu.addItem(selectScene, "Select scene without launching", idle && scene != d.selectedScene);
         menu.addSeparator();
@@ -1303,11 +1304,16 @@ private:
             const auto& trigger = d.scenes[static_cast<std::size_t>(scene)].trigger;
             juce::PopupMenu tempos, meters;
             tempos.addItem(sceneTempoBase, "Keep the current tempo", true, !trigger.hasTempo());
-            // A scene's own tempo is a whole number, so a fractional project tempo is offered rounded.
-            if (const int current = juce::roundToInt(d.bpm); current != trigger.tempo) tempos.addItem(sceneTempoBase + current, "Project tempo (" + juce::String(current) + " BPM)", true, false);
-            for (int bpm = 60; bpm <= 200; bpm += 10) tempos.addItem(sceneTempoBase + bpm, juce::String(bpm) + " BPM", true, trigger.tempo == bpm);
-            if (trigger.hasTempo() && (trigger.tempo < 60 || trigger.tempo > 200 || trigger.tempo % 10 != 0))
-                tempos.addItem(sceneTempoBase + trigger.tempo, juce::String(trigger.tempo) + " BPM", true, true);
+            const auto offer = [&](double bpm, const juce::String& title) {
+                tempos.addItem(sceneTempoBase + static_cast<int>(sceneTempos.size()), title, true, trigger.tempo == bpm);
+                sceneTempos.push_back(bpm);
+            };
+            const auto bpmTitle = [](double bpm) { return tempo_edit::bpmText(bpm) + " BPM"; };
+            if (d.bpm != trigger.tempo) offer(d.bpm, "Project tempo (" + bpmTitle(d.bpm) + ")");
+            for (int bpm = 60; bpm <= 200; bpm += 10) offer(bpm, bpmTitle(bpm));
+            if (trigger.hasTempo() && std::find(sceneTempos.begin(), sceneTempos.end(), trigger.tempo) == sceneTempos.end())
+                offer(trigger.tempo, bpmTitle(trigger.tempo));
+            tempos.addItem(sceneTempoType, "Type a tempo...");
             meters.addItem(sceneMeterBase, "Keep the current time signature", true, !trigger.hasMeter());
             for (std::size_t i = 0; i < sceneMeters.size(); ++i)
                 meters.addItem(sceneMeterBase + 1 + static_cast<int>(i), juce::String(sceneMeters[i][0]) + "/" + juce::String(sceneMeters[i][1]), true,
@@ -1316,13 +1322,13 @@ private:
             both.addSubMenu("Tempo", tempos); both.addSubMenu("Time signature", meters);
             juce::String summary = "Scene tempo and time signature";
             if (trigger.hasTempo() || trigger.hasMeter())
-                summary += ": " + juce::String(trigger.hasTempo() ? juce::String(trigger.tempo) + " BPM" : juce::String("tempo kept"))
+                summary += ": " + juce::String(trigger.hasTempo() ? tempo_edit::bpmText(trigger.tempo) + " BPM" : juce::String("tempo kept"))
                     + (trigger.hasMeter() ? ", " + juce::String(sceneMeterText(trigger)) : juce::String());
             menu.addSubMenu(summary, both, idle, nullptr, trigger.hasTempo() || trigger.hasMeter());
         }
         menu.addSeparator(); menu.addItem(5, "Delete scene", idle && scene_edit::refusal(d, {scene_edit::Kind::remove, scene}).isEmpty());
         juce::Component::SafePointer<SessionView> safe(this);
-        std::function<void(int)> done = [safe, scene, id, scope, previousId, previousFollow, targetFollow](int result) {
+        std::function<void(int)> done = [safe, scene, id, scope, previousId, previousFollow, targetFollow, sceneTempos](int result) {
             if (!safe) return;
             const auto& current = safe->controller.document();
             if (current.identityScope != scope || scene >= current.sceneCount() || current.scenes[static_cast<std::size_t>(scene)].id != id) return;
@@ -1336,11 +1342,10 @@ private:
                 safe->controller.selectClip(current.selectedTrack, scene);
                 safe->selectionChanged();
             }
-            else if (result >= sceneTempoBase && result <= sceneTempoBase + SceneTrigger::maxTempo) {
-                const auto trigger = current.scenes[static_cast<std::size_t>(scene)].trigger;
-                const int tempo = result == sceneTempoBase ? 0 : result - sceneTempoBase;
-                if (tempo != trigger.tempo) safe->executeTrackCommand(command::SetSceneTrigger{scene, tempo, trigger.numerator, trigger.denominator});
+            else if (result >= sceneTempoBase && result < sceneTempoBase + static_cast<int>(sceneTempos.size())) {
+                safe->setSceneTempo(scene, sceneTempos[static_cast<std::size_t>(result - sceneTempoBase)]);
             }
+            else if (result == sceneTempoType) safe->typeSceneTempo(scene);
             else if (result >= sceneMeterBase && result <= sceneMeterBase + static_cast<int>(sceneMeters.size())) {
                 const auto trigger = current.scenes[static_cast<std::size_t>(scene)].trigger;
                 const int pick = result - sceneMeterBase;
@@ -1398,6 +1403,25 @@ private:
             });
     }
 
+    void setSceneTempo(int scene, double tempo) {
+        const auto trigger = controller.document().scenes[static_cast<std::size_t>(scene)].trigger;
+        if (tempo != trigger.tempo) executeTrackCommand(command::SetSceneTrigger{scene, tempo, trigger.numerator, trigger.denominator});
+    }
+
+    void typeSceneTempo(int scene) {
+        const auto& d = controller.document(); if (scene < 0 || scene >= d.sceneCount()) return;
+        const auto id = d.scenes[static_cast<std::size_t>(scene)].id, scope = d.identityScope;
+        const auto tempo = d.scenes[static_cast<std::size_t>(scene)].trigger.tempo;
+        juce::Component::SafePointer<SessionView> safe(this);
+        askForName("Scene tempo (20 to 999 BPM)", tempo_edit::bpmText(tempo != 0 ? tempo : d.bpm), [safe, id, scope](const juce::String& text) {
+            if (!safe || safe->controller.document().identityScope != scope) return;
+            const double typed = text.trim().getDoubleValue();   // text that is not a number reads 0, which is refused
+            if (!timeline::validTempo(typed)) { safe->setImportStatus("A scene tempo is 20 to 999 BPM.", {}); return; }
+            const auto& current = safe->controller.document();
+            for (int s = 0; s < current.sceneCount(); ++s) if (current.scenes[static_cast<std::size_t>(s)].id == id) { safe->setSceneTempo(s, typed); break; }
+        }, "Set");
+    }
+
     void renameSceneAt(int scene) {
         const auto& d = controller.document(); if (scene < 0 || scene >= d.sceneCount()) return;
         const auto id = d.scenes[static_cast<std::size_t>(scene)].id, scope = d.identityScope;
@@ -1411,11 +1435,11 @@ private:
         });
     }
 
-    void askForName(const juce::String& title, const juce::String& current, std::function<void(const juce::String&)> apply) {
+    void askForName(const juce::String& title, const juce::String& current, std::function<void(const juce::String&)> apply, const juce::String& accept = "Rename") {
         if (namePrompt) { namePrompt(title, current, std::move(apply)); return; }
         auto* window = new juce::AlertWindow(title, {}, juce::MessageBoxIconType::NoIcon, this);
         window->addTextEditor("name", current);
-        window->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton(accept, 1, juce::KeyPress(juce::KeyPress::returnKey));
         window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<SessionView> safe(this);
         window->enterModalState(true, juce::ModalCallbackFunction::create(
