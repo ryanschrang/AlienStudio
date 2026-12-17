@@ -1,14 +1,14 @@
 id: T2-04
-title: Chord and arrangement system completion
+title: Chord and arrangement system finished in code
 agent: grok
-branch: cursor/t2-04-chord-arrangement-complete-3b01
-status: released
-pr: https://github.com/ryanschrang/AlienStudio/pull/790
-cloud-agent: bc-357016c4-518f-52fb-97fb-8ed147fd3b01
-files: src/SongClipCommands.h, src/TimelineView.h, src/CommandEngine.cpp, src/CommandEngine.h, src/ProjectController.cpp, tests/SongSectionMoveCommandTests.h, tests/SongSectionCopyCommandTests.h, tests/SongSectionSwapCommandTests.h, tests/SongChordViewTests.h, tests/SongSectionViewTests.h, docs/SONG_SECTIONS.md, docs/SONG_CHORD_TRACK.md, docs/COMMAND_ENGINE.md, docs/changes/T2-04-section-chords-and-chord-arrange.md
+branch: cursor/t2-04-complete-c11d
+status: in-progress
+pr:
+cloud-agent: bc-2ac56310-25ee-4cd9-980d-dceb896dc11d
+files: docs/status-updates/T2-04.md, docs/status-updates/CHORD-01.md, docs/status-updates/MIDI-06.md, docs/changes/T2-04-finished-in-code.md, docs/PROJECT_SCALE.md
 format-bump: none
 depends-on: none
 blocked-by: none
-next: none — merged; docs fold will pick up change note
-updated: 2026-12-14T02:40:00-05:00
-notes: Merged by Ryan (#790). Soft lock dropped; change note folds via docs-only PR.
+next: draft PR after status check
+updated: 2026-12-17T09:15:00-05:00
+notes: No playback change. Status page leftover is the PARITY-32 global row-height sentence. Automatic accompaniment stays Tier 3.
