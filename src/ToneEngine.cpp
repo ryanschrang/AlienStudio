@@ -311,13 +311,19 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const float crossfade = crossfadePosition.load(std::memory_order_relaxed);
     std::array<alien::VcaSettings, alien::maxVcas> blockVcas;
     for (std::size_t v = 0; v < blockVcas.size(); ++v) blockVcas[v] = vcas[v].snapshot();
+    // Dim solo: what a solo leaves out plays at this gain instead of being silenced.
+    const float soloDim = std::clamp(cueOutput.soloDim.load(std::memory_order_relaxed), 0.0f, 1.0f);
+    std::array<float, sessionTracks> trackDim;
+    trackDim.fill(1.0f);
     for (std::size_t t = 0; t < blockTracks; ++t) {
         auto& settings = blockSettings[t];
         settings = tracks[t].snapshot();
         alien::applyVca(blockVcas, settings.vca, settings.gain, settings.mute);
         if (modeNow == 1)
             settings.gain *= alien::crossfadeGain(tracks[t].crossfadeSide.load(std::memory_order_relaxed), crossfade);
-        settings.solo = soloState.trackHeard(trackOutputs[t], settings.solo);
+        const bool heard = soloState.trackHeard(trackOutputs[t], settings.solo);
+        if (!heard && soloDim > 0.0f) { trackDim[t] = soloDim; settings.gain *= soloDim; }
+        settings.solo = heard || soloDim > 0.0f;
         auto& rack=plugins->racks[t];
         if(rack.frozen!=settings.frozen()) {
             trackSynths[t].allSoundOff();drumSamplers[t].stop();
@@ -329,7 +335,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             alien::presets[static_cast<std::size_t>(std::clamp(settings.preset, 0, alien::presetCount - 1))])));
         trackMixers[t].setTarget(settings, anySolo);
         // A pre-fader send skips the fader but not mute or solo; a post-fader one hears all three.
-        const float gate = settings.mute || (anySolo && !settings.solo) ? 0.0f : 1.0f;
+        const float gate = settings.mute || (anySolo && !settings.solo) ? 0.0f : trackDim[t];
         for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r) {
             sendPre[t][r] = settings.sendPre[r];
             sendRamps[t][r].setTarget(returnActive[r] ? settings.send[r] * (settings.sendPre[r] ? gate : 1.0f) : 0.0f);
@@ -717,7 +723,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     if (extras.anySend && !(blockSettings[track].mute || (anySolo && !blockSettings[track].solo)))
                         for (std::size_t k = 0; k < padSendBuffers.size(); ++k)
                             if (returnActive[k] && (extras.sendL[k] != 0.0f || extras.sendR[k] != 0.0f)) {
-                                padSendBuffers[k].addSample(0, i, extras.sendL[k]); padSendBuffers[k].addSample(1, i, extras.sendR[k]);
+                                padSendBuffers[k].addSample(0, i, extras.sendL[k] * trackDim[track]); padSendBuffers[k].addSample(1, i, extras.sendR[k] * trackDim[track]);
                                 padSendUsed[k] = true;
                             }
                 }
@@ -803,7 +809,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         if (blockSettings[track].mute || (anySolo && !blockSettings[track].solo)) continue;
         for (std::size_t k = 0; k < pad.send.size(); ++k) {
             if (!returnActive[k] || pad.send[k] <= 0.0f) continue;
-            for (int c = 0; c < 2; ++c) plugins->returns[k].addFrom(c, 0, chain->buffer, c, 0, samples, pad.send[k]);
+            for (int c = 0; c < 2; ++c) plugins->returns[k].addFrom(c, 0, chain->buffer, c, 0, samples, pad.send[k] * trackDim[track]);
         }
     }
     for (std::size_t t = 0; t < blockTracks; ++t)
@@ -915,7 +921,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                         settings.send[static_cast<std::size_t>(send)] = lane.valueAt(automationTick, settings.send[static_cast<std::size_t>(send)]);
                         automatedSends[static_cast<std::size_t>(send)] = true;
                     } else if (lane.parameter == alien::automation::Parameter::volume) {
-                        automated = true; settings.gain = lane.valueAt(automationTick, settings.gain);
+                        automated = true; settings.gain = lane.valueAt(automationTick, settings.gain) * trackDim[t];
                     } else if (lane.parameter == alien::automation::Parameter::pan) {
                         automated = true; settings.pan = lane.valueAt(automationTick, settings.pan);
                     }
@@ -938,7 +944,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             }
             if (!sending[t]) continue;
             for (std::size_t k = 0; k < static_cast<std::size_t>(alien::maxReturns); ++k) {
-                const float gate = sendPre[t][k] && (settings.mute || (anySolo && !settings.solo)) ? 0.0f : 1.0f;
+                const float gate = !sendPre[t][k] ? 1.0f : settings.mute || (anySolo && !settings.solo) ? 0.0f : trackDim[t];
                 const float level = automatedSends[k] ? sendRamps[t][k].automated(returnActive[k] ? settings.send[k] * gate : 0.0f) : sendRamps[t][k].next();
                 if (level == 0.0f || !returnActive[k]) continue;
                 plugins->returns[k].addSample(0, i, (sendPre[t][k] ? preLeft : l) * level);
@@ -1096,7 +1102,9 @@ void ToneEngine::mixBuses(int samples) noexcept {
             const int vca = buses[index].vca.load(std::memory_order_relaxed);
             if (vca >= 0 && vca < alien::maxVcas) alien::applyVca(vcas[static_cast<std::size_t>(vca)].snapshot(), strip.gain, strip.mute);
         }
-        strip.solo = soloState.busHeard(b, buses[index].active.load() && strip.solo);
+        // Under dim solo every bus stays open: the tracks left out were already turned down.
+        strip.solo = cueOutput.soloDim.load(std::memory_order_relaxed) > 0.0f
+            || soloState.busHeard(b, buses[index].active.load() && strip.solo);
         busMixers[index].setTarget(strip, soloState.any);
         float peak = 0.0f;
         auto& buffer = plugins->buses[index];
