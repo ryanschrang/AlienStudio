@@ -109,11 +109,11 @@ bool SessionProjectData::valid() const noexcept {
         || !recording.valid() || !tuning.valid() || !exportSettings.valid()
         || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns))
         return false;
-    if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty() || !masterPlugins.padInserts.empty()) return false;
+    if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty() || !masterPlugins.midiEffect.empty() || !masterPlugins.padInserts.empty()) return false;
     for (const auto& pluginRack : plugins) if (!pluginRack.valid()) return false;
     for (std::size_t r = 0; r < returns.size(); ++r) {
         const auto& pluginRack = returnPlugins[r];
-        if (!returns[r].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.padInserts.empty()
+        if (!returns[r].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.midiEffect.empty() || !pluginRack.padInserts.empty()
             || (!returns[r].used && !pluginRack.effects.empty())) return false;
     }
     // Nothing points at a return that does not exist: no send level or pre-fader switch, no send automation.
@@ -125,7 +125,7 @@ bool SessionProjectData::valid() const noexcept {
     for (const auto& vca : vcas) if (!vca.valid()) return false;
     for (std::size_t b = 0; b < buses.size(); ++b) {
         const auto& pluginRack = busPlugins[b];
-        if (!buses[b].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.padInserts.empty()
+        if (!buses[b].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.midiEffect.empty() || !pluginRack.padInserts.empty()
             || (!buses[b].used && !pluginRack.effects.empty())) return false;
     }
     // Cells that share a link hold the same content (the file repeats it in each).

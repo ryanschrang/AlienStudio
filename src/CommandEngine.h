@@ -519,6 +519,8 @@ inline juce::String rackTitle(const ProjectDocument& d, RackStage stage, int rac
 inline juce::String rackTitle(const ProjectDocument& d, const SetSidechain& c) { return rackTitle(d, c.stage, c.rack); }
 inline juce::String deviceTitle(const ProjectDocument& d, RackStage stage, int rack, int slot) {
     const auto* found = sidechain_edit::rackOf(d, stage, rack);
+    if (slot == device_edit::midiEffectSlot)
+        return (found->midiEffect.empty() ? juce::String("The MIDI effect") : pluginDisplayName(found->midiEffect.front()) + " (MIDI effect)") + " on " + rackTitle(d, stage, rack);
     const auto& device = slot == device_edit::instrumentSlot ? found->instrument : found->effects[static_cast<std::size_t>(slot)];
     return pluginDisplayName(device) + (slot == device_edit::instrumentSlot ? " (instrument)" : " (FX " + juce::String(slot + 1) + ")") + " on " + rackTitle(d, stage, rack);
 }

@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include "PluginBrowser.h"
+#include "DeviceCommands.h"
 #include "PluginState.h"
 #include "SessionCapacity.h"
 #include "StockEffects.h"
@@ -27,6 +28,9 @@ public:
         impulse.setVisible(false);
         cancelScan.setVisible(false);
         // Instrument racks part 2 (T2-02): add the chosen instrument as a layer on the track, and set a layer's keys and level.
+        addAndMakeVisible(addMidiEffect); addMidiEffect.setButtonText("Use as MIDI effect"); addMidiEffect.setName("Use as MIDI effect");
+        addMidiEffect.setTooltip("Put the chosen plugin ahead of this track's plugin instrument. It must make MIDI; built-in sounds are not affected.");
+        addMidiEffect.onClick=[this]{if(onAddMidiEffect)onAddMidiEffect(browser.selectedChoice());};
         addAndMakeVisible(addLayer); addLayer.setButtonText("Add as layer"); addLayer.setName("Add instrument layer");
         addLayer.setTooltip("Add the chosen instrument as a layer on this track: it plays the notes in its key range along with the track's instrument, before the FX. A track has up to three layers.");
         addLayer.onClick=[this]{if(onAddLayer)onAddLayer(browser.selectedChoice());};
@@ -196,6 +200,8 @@ public:
     // Instrument layers (T2-02): add the browser's choice as a layer; remove a layer; set a layer's keys and level
     // (layer, lowest key, highest key, level 0 to 4).
     std::function<void(int)> onAddLayer;
+    std::function<void(int)> onAddMidiEffect;
+    static constexpr int midiEffectId = 40;
     std::function<void(int)> onRemoveLayer;
     // A layer's keys, level and velocities as the Layer keys dialog sets them.
     struct LayerEdit { int lowKey{0}, highKey{127}; double gain{1.0}; int lowVelocity{1}, highVelocity{127}, transpose{0}; bool operator==(const LayerEdit&) const = default; };
@@ -427,6 +433,8 @@ public:
         const bool bus=where>=maxSessionTracks;
         if(!bus)slot.addItem("Instrument: "+name(rack.instrument)+problem(where,-1),1);
         layers=bus?std::vector<InstrumentLayer>{}:rack.layers;
+        if(!bus && !rack.midiEffect.empty())
+            slot.addItem("MIDI effect: "+name(rack.midiEffect.front())+problem(where,PluginRuntime::midiEffectSlot),midiEffectId);
         for(std::size_t l=0;l<layers.size();++l){
             const auto& layer=layers[l];
             slot.addItem("Layer "+juce::String(static_cast<int>(l+1))+" (keys "+juce::MidiMessage::getMidiNoteName(layer.lowKey,true,true,3)+" to "
@@ -596,6 +604,7 @@ public:
         r.removeFromTop(12);row=r.removeFromTop(32);
         addInstrument.setBounds(row.removeFromLeft(150));row.removeFromLeft(10);addEffect.setBounds(row.removeFromLeft(120));
         row.removeFromLeft(10);addLayer.setBounds(destination()<maxSessionTracks?row.removeFromLeft(130):juce::Rectangle<int>{});
+        row.removeFromLeft(10);addMidiEffect.setBounds(destination()<maxSessionTracks?row.removeFromLeft(150):juce::Rectangle<int>{});
         row.removeFromLeft(10);mastering.setBounds(row.removeFromLeft(170));row.removeFromLeft(6);assistant.setBounds(row.removeFromLeft(150));
         row.removeFromLeft(6);masteringTarget.setBounds(row.removeFromLeft(juce::jmin(260,juce::jmax(150,row.getWidth()))));
         r.removeFromTop(20);row=r.removeFromTop(30);presets.setBounds(row.removeFromRight(118));row.removeFromRight(8);
@@ -736,6 +745,10 @@ private:
         });
     }
     void action(int op){
+        if(slot.getSelectedId()==midiEffectId){
+            if(onAction && op<3)onAction(op,op==0?PluginRuntime::midiEffectSlot:device_edit::midiEffectSlot);
+            return;
+        }
         if(const int layer=selectedLayer();layer>=0){
             if(op==0&&onAction)onAction(0,layerSlot+layer);
             else if(op==2&&onRemoveLayer)onRemoveLayer(layer);
@@ -827,7 +840,7 @@ private:
     juce::Label loudness, stereo;
     juce::TextButton resetLoudness;
     spectrum::SpectrumView spectrumDisplay;
-    juce::TextButton addLayer,layerKeys,reference,hearReference,compareMaster;
+    juce::TextButton addLayer,addMidiEffect,layerKeys,reference,hearReference,compareMaster;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     std::vector<PluginState> mixEffects;
     juce::TextButton instrumentOutputs{"Outputs..."};

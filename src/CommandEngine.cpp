@@ -381,7 +381,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     }
     if (const auto* c = std::get_if<InsertDevice>(&command)) {
         const auto rack = detail::rackTitle(d, c->stage, c->rack);
-        return "Insert " + pluginDisplayName(c->device) + (c->slot == device_edit::instrumentSlot ? " as the instrument on " : " in FX slot " + juce::String(c->slot + 1) + " on ") + rack;
+        return "Insert " + pluginDisplayName(c->device) + (c->slot == device_edit::midiEffectSlot ? juce::String(" as the MIDI effect on ") : c->slot == device_edit::instrumentSlot ? juce::String(" as the instrument on ") : " in FX slot " + juce::String(c->slot + 1) + " on ") + rack;
     }
     if (const auto* c = std::get_if<RemoveDevice>(&command)) return "Remove " + detail::deviceTitle(d, c->stage, c->rack, c->slot);
     if (const auto* c = std::get_if<AddInstrumentLayer>(&command))
@@ -1600,6 +1600,8 @@ std::optional<scene_edit::Edit> sceneEdit(const Command& command) {
 std::optional<Command> pluginPanelCommand(const ProjectDocument& d, RackStage stage, int rack, int op, int slot) {
     if (op == 1) {
         const auto* found = sidechain_edit::rackOf(d, stage, rack);
+        if (slot == device_edit::midiEffectSlot)
+            return SetDeviceBypass{stage, rack, slot, !(found != nullptr && !found->midiEffect.empty() && found->midiEffect.front().bypass)};
         const bool present = found != nullptr && (slot == device_edit::instrumentSlot || (slot >= 0 && slot < static_cast<int>(found->effects.size())));
         const bool bypassed = present && (slot == device_edit::instrumentSlot ? found->instrument : found->effects[static_cast<std::size_t>(slot)]).bypass;
         return SetDeviceBypass{stage, rack, slot, !bypassed};

@@ -266,6 +266,8 @@ struct PluginRackState {
     std::vector<MacroVariation> macroVariations;   // stored macro values (format 48), oldest first
     ParallelRack parallel;   // the FX slots' parallel chains (format 81); chains == 0 is the ordinary serial rack
     std::vector<PadPluginSlot> padInserts; // Session tracks only
+    // REQ-02: at most one third-party MIDI effect ahead of the track's plugin instrument (empty or one; tracks only).
+    std::vector<PluginState> midiEffect;
     bool operator==(const PluginRackState&) const = default;
     bool hasDevice(std::uint64_t instance) const {
         if (instance == 0) return false;
@@ -295,6 +297,9 @@ struct PluginRackState {
     bool valid() const {
         if (!instrument.valid() || effects.size() > static_cast<std::size_t>(maxEffectSlots) || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         if (!parallel.valid() || instrument.chain != 0) return false;
+        if (midiEffect.size() > 1) return false;
+        for (const auto& midi : midiEffect)
+            if (midi.descriptionXml.isEmpty() || !midi.valid() || midi.sidechain != -1 || midi.chain != 0) return false;
         std::array<std::array<bool, drumPadInsertCount>, drumPadCount> seenPads{};
         if (padInserts.size() > drumPadCount * drumPadInsertCount) return false;
         for (const auto& pad : padInserts) {
@@ -322,6 +327,8 @@ struct PluginRackState {
 // an empty string when every state fits. Lets save errors point at the culprit.
 inline juce::String oversizedPluginName(const PluginRackState& rack) {
     if (rack.instrument.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(rack.instrument);
+    for (const auto& midi : rack.midiEffect)
+        if (midi.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(midi);
     for (const auto& effect : rack.effects)
         if (effect.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(effect);
     for (const auto& pad : rack.padInserts)
@@ -369,6 +376,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
     }
     juce::Array<juce::var> fx; for (const auto& p : rack.effects) fx.add(pluginToVar(p));
     o->setProperty("effects", juce::var(fx));
+    if (!rack.midiEffect.empty()) o->setProperty("midiEffect", pluginToVar(rack.midiEffect.front()));   // format 116
     // Format 44: written only when the track has layers.
     if (!rack.layers.empty()) {
         juce::Array<juce::var> layers;
@@ -502,6 +510,12 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
             if (!entry.valid()) return false;
             rack.padInserts.push_back(std::move(entry));
         }
+    }
+    rack.midiEffect.clear();
+    if (o->hasProperty("midiEffect")) {
+        PluginState midi;
+        if (!pluginFromVar(o->getProperty("midiEffect"), midi) || midi.descriptionXml.isEmpty()) return false;
+        rack.midiEffect.push_back(std::move(midi));
     }
     const auto effects = o->getProperty("effects"); const auto* list = effects.getArray();
     if (!list || list->size() > static_cast<std::size_t>(maxEffectSlots)) return false;

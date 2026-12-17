@@ -8,6 +8,7 @@
 // touch a plugin: the host captures live state first and rebuilds the racks afterwards.
 namespace alien::device_edit {
 inline constexpr int instrumentSlot = -1;
+inline constexpr int midiEffectSlot = -100;   // REQ-02: a track's MIDI effect (insert, remove, bypass)
 inline constexpr int maxEffects = maxEffectSlots;
 
 // addLayer, removeLayer and setLayer edit a track's instrument layers (instrument racks part 2): `slot` is the layer.
@@ -42,6 +43,7 @@ inline bool layerKind(Kind k) noexcept {
 inline bool identityUsed(const ProjectDocument& d, std::uint64_t id) {
     const auto inRack = [id](const PluginRackState& rack) {
         if (rack.instrument.instanceId == id) return true;
+        for (const auto& midi : rack.midiEffect) if (midi.instanceId == id) return true;
         if (std::any_of(rack.layers.begin(), rack.layers.end(), [id](const InstrumentLayer& l) { return l.has(id); })) return true;
         return std::any_of(rack.effects.begin(), rack.effects.end(), [id](const PluginState& effect) { return effect.instanceId == id; });
     };
@@ -57,6 +59,7 @@ inline juce::String missingDevice(const PluginRackState& rack, RackStage stage, 
         if (stage != RackStage::track) return "Only a track has an instrument slot.";
         return rack.instrument.descriptionXml.isEmpty() ? "This track has no instrument." : juce::String{};
     }
+    if (slot == midiEffectSlot) return rack.midiEffect.empty() ? juce::String("This track has no MIDI effect.") : juce::String{};
     return slot >= 0 && slot < static_cast<int>(rack.effects.size()) ? juce::String{} : "There is no effect in FX slot " + juce::String(slot + 1) + ".";
 }
 
@@ -112,7 +115,12 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         const auto xml = e.device.descriptionXml.isEmpty() ? nullptr : juce::parseXML(e.device.descriptionXml);
         if (xml == nullptr || !xml->hasTagName("PLUGIN") || !e.device.valid()) return "That is not a usable plugin description.";
         const bool instrument = xml->getBoolAttribute("isInstrument");
-        if (e.slot == instrumentSlot) {
+        if (e.slot == midiEffectSlot) {
+            if (e.stage != RackStage::track) return "Only a track has a MIDI effect slot.";
+            if (instrument) return "A MIDI effect cannot be an instrument.";
+            if (juce::PluginDescription d; d.loadFromXml(*xml) && stock::isStock(d)) return "The MIDI effect slot takes third-party plugins.";
+            if (!rack->midiEffect.empty()) return "Remove this track's MIDI effect first.";
+        } else if (e.slot == instrumentSlot) {
             if (e.stage != RackStage::track) return "Only a track has an instrument slot.";
             if (!instrument) return "Select an instrument for the instrument slot, or an FX plugin for Add FX.";
         } else {
@@ -124,6 +132,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     }
     if (const auto why = missingDevice(*rack, e.stage, e.slot); why.isNotEmpty()) return why;
     if (e.kind == Kind::move) {
+        if (e.slot == midiEffectSlot) return "A MIDI effect stays in its own slot.";
         if (e.slot == instrumentSlot) return "An instrument stays in its own slot.";
         if (e.to < 0 || e.to >= count) return "There is no FX slot " + juce::String(e.to + 1) + " to move to.";
     }
@@ -136,11 +145,13 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     const auto at = [&rack](int slot) { return rack.effects.begin() + slot; };
     switch (e.kind) {
     case Kind::insert:
-        if (e.slot == instrumentSlot) rack.instrument = e.device;
+        if (e.slot == midiEffectSlot) rack.midiEffect = {e.device};
+        else if (e.slot == instrumentSlot) rack.instrument = e.device;
         else rack.effects.insert(at(e.slot), e.device);
         break;
     case Kind::remove:
-        if (e.slot == instrumentSlot) rack.instrument = {};
+        if (e.slot == midiEffectSlot) rack.midiEffect.clear();
+        else if (e.slot == instrumentSlot) rack.instrument = {};
         else rack.effects.erase(at(e.slot));
         break;
     case Kind::move: {
@@ -150,7 +161,8 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
         break;
     }
     case Kind::bypass:
-        (e.slot == instrumentSlot ? rack.instrument : rack.effects[static_cast<std::size_t>(e.slot)]).bypass = e.bypassed;
+        (e.slot == midiEffectSlot ? rack.midiEffect.front() : e.slot == instrumentSlot ? rack.instrument
+            : rack.effects[static_cast<std::size_t>(e.slot)]).bypass = e.bypassed;
         break;
     case Kind::addLayer: rack.layers.push_back({e.device, e.lowKey, e.highKey, e.gain, {}, e.lowVelocity, e.highVelocity, e.transpose}); break;
     case Kind::addLayerEffect: rack.layers[static_cast<std::size_t>(e.slot)].effects.push_back(e.device); break;
