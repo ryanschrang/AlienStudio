@@ -62,6 +62,8 @@ enum class Id {
     openProject,
     openRecent,
     clearRecentProjects,
+    openPluginsOff,
+    loadOffPlugins,
     save,
     saveAs,
     savePortable,
@@ -207,6 +209,8 @@ inline const char* english(Id id) {
         case Id::openProject: return "Open project...";
         case Id::openRecent: return "Open recent";
         case Id::clearRecentProjects: return "Clear recent projects";
+        case Id::openPluginsOff: return "Open project with plugins off...";
+        case Id::loadOffPlugins: return "Load switched-off plugins";
         case Id::save: return "Save";
         case Id::saveAs: return "Save as...";
         case Id::savePortable: return "Save portable copy...";
@@ -331,6 +335,8 @@ inline const char* spanish(Id id) {
         case Id::openProject: return "Abrir proyecto...";
         case Id::openRecent: return "Abrir recientes";
         case Id::clearRecentProjects: return "Borrar proyectos recientes";
+        case Id::openPluginsOff: return "Abrir proyecto con plugins desactivados...";
+        case Id::loadOffPlugins: return "Cargar los plugins desactivados";
         case Id::save: return "Guardar";
         case Id::saveAs: return "Guardar como...";
         case Id::savePortable: return "Guardar copia portable...";

@@ -736,6 +736,7 @@ private:
         applicationToolbar.queryState=[this] {
             Menu::State s;
             s.busy=projectBusy||controller.isBusy();
+            s.pluginsOff=pluginHost.externalPluginsOff;
             s.recording=controller.isRecording()||activeCapture!=nullptr;
             s.playing=engine.playing.load();s.view=tabs.getCurrentTabIndex();
             s.deviceView=workspace.isDeviceView();s.keyboardVisible=keyboardVisible;
@@ -778,6 +779,8 @@ private:
                 case Menu::newProject:newProject();break;
                 case Menu::newEmptyProject:newEmptyProject();break;
                 case Menu::openProject:openProject();break;
+                case Menu::openPluginsOff:openProjectPluginsOff();break;
+                case Menu::loadOffPlugins:loadSwitchedOffPlugins();break;
                 case Menu::saveTemplate:controller.chooseTemplateToSave();break;
                 case Menu::saveDefaultTemplate:controller.saveAsDefaultTemplate();break;
                 case Menu::clearDefaultTemplate:clearDefaultTemplate();break;
@@ -1191,6 +1194,9 @@ private:
             devicesView.controlSurface().resetMcuSession();
         };
         controller.onDocumentReplaced = [this] {
+            // Plugins stay off only for the project that was chosen that way.
+            pluginHost.externalPluginsOff = pluginsOffFile != juce::File{} && controller.currentFile() == pluginsOffFile;
+            pluginsOffFile = juce::File{};
             restorePlugins(true);
             refreshAll();
             tabs.setCurrentTabIndex(controller.document().selectedClip().isAudioClip() ? 2 : 1);
@@ -1778,6 +1784,24 @@ private:
     void newProject() { confirmDiscardChanges("start a new session", [this] { controller.newProjectFromDefault(); }); }
     void newEmptyProject() { confirmDiscardChanges("start an empty session", [this] { controller.newProject(); }); }
     void openProject() { confirmDiscardChanges("open another session", [this] { controller.chooseProjectToOpen(); }); }
+    void openProjectPluginsOff() {
+        confirmDiscardChanges("open another session", [this] {
+            pluginsOffChooser = std::make_unique<juce::FileChooser>("Open a session with plugins off",
+                controller.currentFile().getParentDirectory(), "*.alienstudio");
+            pluginsOffChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                [safe = juce::Component::SafePointer<MainComponent>(this)](const juce::FileChooser& chooser) {
+                    if (safe == nullptr || !chooser.getResult().existsAsFile()) return;
+                    safe->pluginsOffFile = chooser.getResult();
+                    safe->controller.openProject(safe->pluginsOffFile);
+                });
+        });
+    }
+    void loadSwitchedOffPlugins() {
+        if (projectBusy || controller.isBusy() || !pluginHost.externalPluginsOff) return;
+        snapshotPlugins(SnapshotReason::always);   // what was edited in the stock plugins is kept
+        pluginHost.externalPluginsOff = false;
+        restorePlugins(true);
+    }
     void chooseSharedSnapshot(bool publish) {
         if (projectBusy || activeCapture || !controller.canEditMidiClips()) return;
         auto safe = juce::Component::SafePointer<MainComponent>(this);
@@ -4604,6 +4628,8 @@ private:
     int takeTrack{}, takeScene{};
     std::unique_ptr<juce::FileChooser> takeFileChooser, warpSourceChooser, warpFileChooser, exportFileChooser, rackPresetChooser;
     std::unique_ptr<juce::FileChooser> sharedSnapshotChooser;
+    std::unique_ptr<juce::FileChooser> pluginsOffChooser;
+    juce::File pluginsOffFile;   // the project being opened with plugins off
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
