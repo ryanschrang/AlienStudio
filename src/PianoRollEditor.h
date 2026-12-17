@@ -761,10 +761,42 @@ public:
     // expression lane, dragging across notes draws their expression curve (see processDrawExpression).
     enum class NoteLane { velocity, pressure, bend, slide };
     NoteLane getNoteLane() const noexcept { return noteLane; }
+    // REQ-06: up to four lanes stacked under the notes. getNoteLane() is the one last used; setNoteLane changes it.
+    static constexpr std::size_t maxNoteLanes = 4;
+    std::span<const NoteLane> shownNoteLanes() const noexcept { return shownLanes; }
+    bool addNoteLane() {
+        if (shownLanes.size() >= maxNoteLanes) return false;
+        const int candidates[]{0, controllerLaneFirst + 1, controllerLaneFirst + 11, controllerLaneFirst + 64, 1};
+        for (const int candidate : candidates) {
+            const auto lane = static_cast<NoteLane>(candidate);
+            if (candidate >= controllerLaneFirst && !controllerLanesAvailable) continue;
+            if (std::find(shownLanes.begin(), shownLanes.end(), lane) != shownLanes.end()) continue;
+            endEdit(); drag = Drag::none;
+            shownLanes.push_back(lane);
+            activeLane = shownLanes.size() - 1;
+            noteLane = lane;
+            repaint();
+            return true;
+        }
+        return false;
+    }
+    // Hides the lane last used; its data stays in the clip.
+    bool removeNoteLane() {
+        if (shownLanes.size() <= 1) return false;
+        endEdit(); drag = Drag::none;
+        shownLanes.erase(shownLanes.begin() + static_cast<std::ptrdiff_t>(activeLane));
+        activeLane = std::min(activeLane, shownLanes.size() - 1);
+        noteLane = shownLanes[activeLane];
+        repaint();
+        return true;
+    }
     void setNoteLane(NoteLane lane) {
         if (!controllerLanesAvailable && static_cast<int>(lane) >= controllerLaneFirst) return;
         if (static_cast<int>(lane) < 0 || static_cast<int>(lane) > controllerLaneFirst + MidiControllerPoint::programChange || lane == noteLane) return;
         if (drag == Drag::expression) { drag = Drag::none; endEdit(); }
+        if (const auto at = std::find(shownLanes.begin(), shownLanes.end(), lane); at != shownLanes.end())
+            activeLane = static_cast<std::size_t>(at - shownLanes.begin());
+        else shownLanes[activeLane] = lane;
         noteLane = lane;
         statusMessage = juce::String("Lane: ") + noteLaneName(lane)
             + (activeController() >= 0 ? ". Draw in the lane. Right-click a point to delete it."
@@ -774,7 +806,10 @@ public:
     static constexpr int controllerLaneFirst = 4;
     void setControllerLanesAvailable(bool available) {
         controllerLanesAvailable = available;
-        if (!available && activeController() >= 0) setNoteLane(NoteLane::velocity);
+        if (available) return;
+        if (activeController() >= 0) setNoteLane(NoteLane::velocity);
+        std::erase_if(shownLanes, [](NoteLane lane) { return static_cast<int>(lane) >= controllerLaneFirst; });
+        activeLane = static_cast<std::size_t>(std::find(shownLanes.begin(), shownLanes.end(), noteLane) - shownLanes.begin());
     }
     int activeController() const noexcept { return static_cast<int>(noteLane) - controllerLaneFirst; }
     static juce::String noteLaneName(NoteLane lane) { return alien::locale::retranslate(noteLaneEnglish(lane)); }
@@ -1130,30 +1165,41 @@ public:
             g.drawRect(marquee, 1.0f);
         }
 
-        g.setColour(juce::Colour(0xff131417));
-        g.fillRect(a.velocity);
-        g.setFont(juce::FontOptions(10.5f));
-        g.setColour(juce::Colour(0xff686d75));
-        g.drawText(noteLaneName(noteLane), a.piano.getX(), a.velocity.getY() + 3, a.piano.getWidth(), 16,
-                   juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xff4a4e55));
-        g.drawText("Choose lane", a.piano.getX(), a.velocity.getY() + 17, a.piano.getWidth(), 14, juce::Justification::centredLeft);
-        for (int level = 0; level <= 2; ++level) {
-            g.setColour(juce::Colour(0xff24262b));
-            const auto y = velocityY(level / 2.0f, a);
-            g.drawHorizontalLine(juce::roundToInt(y), static_cast<float>(a.velocity.getX()),
-                                 static_cast<float>(a.velocity.getRight()));
+        const auto lastUsed = noteLane;
+        for (std::size_t index = 0; index < shownLanes.size(); ++index) {
+            noteLane = shownLanes[index];
+            auto lane = a;
+            lane.velocity = a.lanes.withHeight(a.velocity.getHeight()).translated(0, a.velocity.getHeight() * static_cast<int>(index));
+            g.setColour(juce::Colour(0xff131417));
+            g.fillRect(lane.velocity);
+            g.setFont(juce::FontOptions(10.5f));
+            g.setColour(juce::Colour(0xff686d75));
+            g.drawText(noteLaneName(noteLane), lane.piano.getX(), lane.velocity.getY() + 3, lane.piano.getWidth(), 16,
+                       juce::Justification::centredLeft);
+            g.setColour(juce::Colour(0xff4a4e55));
+            g.drawText("Choose lane", lane.piano.getX(), lane.velocity.getY() + 17, lane.piano.getWidth(), 14, juce::Justification::centredLeft);
+            for (int level = 0; level <= 2; ++level) {
+                g.setColour(juce::Colour(0xff24262b));
+                const auto y = velocityY(level / 2.0f, lane);
+                g.drawHorizontalLine(juce::roundToInt(y), static_cast<float>(lane.velocity.getX()),
+                                     static_cast<float>(lane.velocity.getRight()));
+            }
+            if (activeController() >= 0) {
+                juce::Graphics::ScopedSaveState saved(g);
+                g.reduceClipRegion(lane.velocity);
+                paintControllerLane(g, lane);
+            } else {
+                for (const auto& note : pattern.notes)
+                    if (!selection.contains(note.id)) paintLaneNote(g, note, lane, false);
+                for (const auto& note : pattern.notes)
+                    if (selection.contains(note.id)) paintLaneNote(g, note, lane, true);
+            }
+            if (index > 0) {
+                g.setColour(juce::Colour(0xff2c2e34));
+                g.drawHorizontalLine(lane.velocity.getY(), static_cast<float>(a.piano.getX()), static_cast<float>(lane.velocity.getRight()));
+            }
         }
-        if (activeController() >= 0) {
-            juce::Graphics::ScopedSaveState saved(g);
-            g.reduceClipRegion(a.velocity);
-            paintControllerLane(g, a);
-        } else {
-            for (const auto& note : pattern.notes)
-                if (!selection.contains(note.id)) paintLaneNote(g, note, a, false);
-            for (const auto& note : pattern.notes)
-                if (selection.contains(note.id)) paintLaneNote(g, note, a, true);
-        }
+        noteLane = lastUsed;
 
         const auto cursorX = juce::jlimit(static_cast<float>(a.grid.getX()) + 1.0f,
                                         static_cast<float>(a.grid.getRight()) - 1.0f, stepX(insertionStep, a));
@@ -1177,7 +1223,7 @@ public:
             const auto x = stepX(playhead, a);
             g.setColour(juce::Colour(0xffe8eaed));
             g.drawLine(x, static_cast<float>(a.ruler.getY()), x,
-                       static_cast<float>(a.velocity.getBottom()), 1.8f);
+                       static_cast<float>(a.lanes.getBottom()), 1.8f);
         }
         g.setColour(hasKeyboardFocus(false) ? juce::Colour(0xff4fe0b6) : juce::Colour(0xff2c2e34));
         g.drawRect(a.grid);
@@ -1202,17 +1248,22 @@ public:
                    + juce::String(juce::roundToInt(note->velocity * 127.0f)) + ", chance "
                    + juce::String(juce::roundToInt(note->probability * 100.0f)) + "%";
         if (statusMessage.isNotEmpty()) status = statusMessage;
-        g.drawText(status, 12, a.velocity.getBottom() + 4, getWidth() - 24, 17,
+        g.drawText(status, 12, a.lanes.getBottom() + 4, getWidth() - 24, 17,
                    juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xff686d75));
         if (!compactPanel())
             g.drawText("Click: add  |  Right-click: erase  |  Shift-drag: select  |  Ctrl C / V / D: clipboard  |  Alt S/U/R/Q/C/L/I/V/A: tools",
-                       12, a.velocity.getBottom() + 21, getWidth() - 24, 17, juce::Justification::centredLeft);
+                       12, a.lanes.getBottom() + 21, getWidth() - 24, 17, juce::Justification::centredLeft);
     }
 
     void mouseDown(const juce::MouseEvent& e) override {
         endEdit();
         grabKeyboardFocus();
+        if (const auto all = areas(); e.position.y >= all.lanes.getY() && e.position.y < all.lanes.getBottom()) {
+            activeLane = std::min(shownLanes.size() - 1, static_cast<std::size_t>((e.position.y - all.lanes.getY()) / all.velocity.getHeight()));
+            noteLane = shownLanes[activeLane];
+            repaint();
+        }
         const auto a = areas();
         drag = Drag::none;
         statusMessage.clear();
@@ -1488,7 +1539,7 @@ public:
     void visibilityChanged() override { if (!isShowing()) { releaseAudition(); endEdit(); drag = Drag::none; } }
 
 private:
-    struct Areas { juce::Rectangle<int> ruler, piano, grid, velocity; };
+    struct Areas { juce::Rectangle<int> ruler, piano, grid, velocity, lanes; };
     enum class Drag { none, move, resize, velocity, velocityDeviation, audition, marquee, expression };
     int deviationDragStart{};
     static constexpr int lowestPitch = 0, highestPitch = 127, defaultVisiblePitches = 24;
@@ -1500,9 +1551,15 @@ private:
         const int gridX = 64, gridY = 68 + panelOffset, gridWidth = juce::jmax(64, getWidth() - gridX - 26);
         const int velocityHeight = compactPanel() ? 50 : 76;
         const int footerHeight = compactPanel() ? 24 : 44;
-        const int gridHeight = juce::jmax(48, getHeight() - gridY - velocityHeight - footerHeight - 6);
+        const int count = static_cast<int>(shownLanes.size());
+        const int lanesHeight = juce::jmin(velocityHeight * count, juce::jmax(velocityHeight, (getHeight() - gridY - footerHeight - 6) * 3 / 5));
+        const int laneHeight = lanesHeight / count;
+        const int gridHeight = juce::jmax(48, getHeight() - gridY - laneHeight * count - footerHeight - 6);
+        const int lanesY = gridY + gridHeight + 6;
         return { { gridX, 44 + panelOffset, gridWidth, 24 }, { 10, gridY, 54, gridHeight },
-                 { gridX, gridY, gridWidth, gridHeight }, { gridX, gridY + gridHeight + 6, gridWidth, velocityHeight } };
+                 { gridX, gridY, gridWidth, gridHeight },
+                 { gridX, lanesY + laneHeight * static_cast<int>(activeLane), gridWidth, laneHeight },
+                 { gridX, lanesY, gridWidth, laneHeight * count } };
     }
     float stepSize(const Areas& a) const { return a.grid.getWidth() / static_cast<float>(juce::jmax(1, pattern.loopSteps)); }
     float rowSize(const Areas& a) const { return a.grid.getHeight() / static_cast<float>(visiblePitches); }
@@ -1971,10 +2028,14 @@ private:
     }
 
     static constexpr int controllerMenuBase = 20000;
+    static constexpr int addLaneMenuId = 20900, removeLaneMenuId = 20901;
     juce::PopupMenu buildLaneMenu() const {
         juce::PopupMenu lanes;
         for (int i = 0; i < controllerLaneFirst; ++i)
             lanes.addItem(noteLaneBase + i, noteLaneName(static_cast<NoteLane>(i)), true, static_cast<int>(noteLane) == i);
+        lanes.addSeparator();
+        lanes.addItem(addLaneMenuId, "Add lane", shownLanes.size() < maxNoteLanes);
+        lanes.addItem(removeLaneMenuId, "Remove this lane", shownLanes.size() > 1);
         if (!controllerLanesAvailable) { alien::locale::retranslateMenu(lanes); return lanes; }
         const auto addController = [this](juce::PopupMenu& target, int cc) {
             target.addItem(controllerMenuBase + cc, noteLaneName(static_cast<NoteLane>(cc + controllerLaneFirst)),
@@ -1992,6 +2053,8 @@ private:
         return lanes;
     }
     bool chooseLane(int action) {
+        if (action == addLaneMenuId) { addNoteLane(); return true; }
+        if (action == removeLaneMenuId) { removeNoteLane(); return true; }
         if (action >= controllerMenuBase && action <= controllerMenuBase + MidiControllerPoint::programChange) {
             setNoteLane(static_cast<NoteLane>(action - controllerMenuBase + controllerLaneFirst));
             return true;
@@ -3103,6 +3166,8 @@ private:
     Drag drag { Drag::none };
     bool controllerLanesAvailable{true};
     NoteLane noteLane { NoteLane::velocity };            // MIDI-08 part 5
+    std::vector<NoteLane> shownLanes{NoteLane::velocity};   // REQ-06; shownLanes[activeLane] == noteLane
+    std::size_t activeLane{};
     std::pair<double, double> expressionFrom {};          // where an expression drag last drew (step, lane value)
     std::vector<HistoryEntry> history;
     std::size_t historyPosition {};
