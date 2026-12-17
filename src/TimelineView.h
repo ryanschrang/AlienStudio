@@ -1292,7 +1292,7 @@ public:
                    cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
                    cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
-                   cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderDissolve,
+                   cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdVersionBase = 240,
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeRemove,
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths for the volume envelope, then five for pan
@@ -2836,6 +2836,10 @@ public:
         } else if (id == cmdFolderLeave && mine != nullptr) {
             next.removeTrack(tid);
             setTrackFolders(std::move(next), "Take a track out of its folder");
+        } else if (id == cmdFolderLink && mine != nullptr) {
+            const bool link = !mine->linkParameters;
+            next.setLinkParameters(mine->id, link);
+            setTrackFolders(std::move(next), link ? "Link plugin parameters in a folder" : "Unlink plugin parameters in a folder");
         } else if (id == cmdFolderDissolve && mine != nullptr) {
             next.remove(mine->id);
             setTrackFolders(std::move(next), "Dissolve a track folder");
@@ -3000,6 +3004,7 @@ private:
             menu.addItem(cmdFolderToggle, mine && mine->collapsed ? "Expand folder" : "Collapse folder", mine != nullptr);
             menu.addItem(cmdFolderRename, "Rename folder...", mine != nullptr);
             menu.addItem(cmdFolderLeave, "Take this track out of its folder", mine != nullptr);
+            menu.addItem(cmdFolderLink, "Link plugin parameters", mine != nullptr, mine && mine->linkParameters);
             menu.addItem(cmdFolderDissolve, "Dissolve folder", mine != nullptr);
             menu.addSeparator();
         }

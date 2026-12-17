@@ -438,6 +438,7 @@ public:
     ~MainComponent() override {
         alien::stock::ExternalInstrument::midiLabel = nullptr;
         pluginHost.onParameterTouched = {};
+        pluginHost.linkedRacks = {};
         stopTimer();
         if (keySource != nullptr) keySource->removeKeyListener(this);
         tabs.getTabbedButtonBar().removeChangeListener(this);
@@ -959,6 +960,17 @@ private:
         };
         sessionView.lastTouchedParameter = [this] { return pluginHost.lastTouchedParameter(); };
         sessionView.onControllerLearnArmed = [this] { cancelPluginMidiLearn(); };
+        pluginHost.linkedRacks = [this](int rack) {
+            std::vector<int> peers;
+            const auto& d = controller.document();
+            if (rack < 0 || rack >= d.trackCount()) return peers;
+            const auto* folder = d.trackFolders.folderOf(d.trackId(alien::TrackRole::session, rack));
+            if (folder == nullptr || !folder->linkParameters) return peers;
+            for (int t = 0; t < d.trackCount(); ++t)
+                if (t != rack && !d.tracks[static_cast<std::size_t>(t)].settings.frozen()
+                    && d.trackFolders.folderOf(d.trackId(alien::TrackRole::session, t)) == folder) peers.push_back(t);
+            return peers;
+        };
         pluginHost.onParameterTouched = [this](const alien::automation::ParameterTarget& target) {
             if (pluginLearn.armed()) touchPluginMidiLearn(target);
             else sessionView.learnPluginParameter(target);

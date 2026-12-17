@@ -43,7 +43,11 @@ class Probe final : public juce::AudioProcessor {
 public:
     Probe(std::shared_ptr<Plan> p, std::shared_ptr<Counters> c, bool isInstrument)
         : juce::AudioProcessor(BusesProperties().withInput("In", juce::AudioChannelSet::stereo(), !isInstrument).withOutput("Out", juce::AudioChannelSet::stereo(), true)),
-          plan(std::move(p)), counters(std::move(c)), instrument(isInstrument) { setLatencySamples(plan->latency); }
+          plan(std::move(p)), counters(std::move(c)), instrument(isInstrument) {
+        setLatencySamples(plan->latency);
+        addParameter(knob = new juce::AudioParameterFloat(juce::ParameterID{"knob", 1}, "Knob", 0.0f, 1.0f, 0.5f));
+    }
+    juce::AudioParameterFloat* knob{};
     ~Probe() override { ++counters->destroyed; }
     void prepareToPlay(double, int) override { ++counters->prepared; if (plan->crashPrepare) crash(); }
     void releaseResources() override { if (plan->crashRelease) crash(); }
@@ -300,6 +304,22 @@ static void hostTests() {
         host.externalPluginsOff = false;
         host.restore(racks, master, 48000);
         check(runtime->racks[0].effects[0].processor != nullptr, "it loads once plugins are on again");
+    }
+    // REQ-07: turning a parameter by hand sets it on the same plugin of the linked tracks, and only there.
+    {
+        add("link", plan()); add("other", plan());
+        auto runtime = std::make_unique<PluginRuntime>(); PluginHost host(*runtime, {}, factory);
+        std::vector<PluginRackState> racks(4); PluginRackState master;
+        racks[0].effects = {stateFor("link", false)}; racks[1].effects = {stateFor("link", false)};
+        racks[2].effects = {stateFor("other", false)}; racks[3].effects = {stateFor("link", false)};
+        host.restore(racks, master, 48000);
+        host.linkedRacks = [](int rack) { return rack == 0 ? std::vector<int>{1, 2} : std::vector<int>{}; };
+        auto knob = [&](int rack) { return static_cast<Probe*>(runtime->racks[static_cast<std::size_t>(rack)].effects[0].processor.get())->knob; };
+        knob(0)->beginChangeGesture(); knob(0)->setValueNotifyingHost(0.8f); knob(0)->endChangeGesture();
+        check(std::abs(knob(1)->get() - 0.8f) < 1.0e-4f, "the linked track's plugin follows");
+        check(std::abs(knob(2)->get() - 0.5f) < 1.0e-4f && std::abs(knob(3)->get() - 0.5f) < 1.0e-4f, "a different plugin and an unlinked track do not");
+        knob(0)->setValueNotifyingHost(0.2f);
+        check(std::abs(knob(1)->get() - 0.8f) < 1.0e-4f, "a change made without a gesture is not passed on");
     }
     // T1-09: a crash is passed to onCrash, which may block the plugin, and the report then says so. A host
     // that refuses blocked plugins through its preflight leaves them unloaded next time. Invalid audio is not a crash.
