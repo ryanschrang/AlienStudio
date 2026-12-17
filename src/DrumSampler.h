@@ -40,6 +40,11 @@ struct DrumPadSettings {
     std::array<float, sendCount> send{};
     int output{0};
     DrumPadInsertChain inserts{};
+    // REQ-11: pitch and length set apart. keepLength: tuning leaves the length alone; stretch: the length, 0.5 to 2
+    // times, at the same pitch. See DrumStretch.h.
+    static constexpr float minStretch = 0.5f, maxStretch = 2.0f;
+    bool keepLength{false};
+    float stretch{1.0f};
     bool operator==(const DrumPadSettings&) const = default;
     bool valid() const noexcept {
         const auto in = [](float x, float lo, float hi) { return std::isfinite(x) && x >= lo && x <= hi; };
@@ -48,6 +53,8 @@ struct DrumPadSettings {
             && filter <= filterHighPass && in(cutoff, minCutoff, maxCutoff) && choke >= 0 && choke <= maxChokeGroup
             && layerOf >= 0 && layerOf <= drumPadCount && velMin >= 1 && velMax <= 127 && velMin <= velMax
             && std::all_of(inserts.begin(), inserts.end(), [](const DrumPadInsert& slot) { return slot.valid(); })
+            && in(stretch, minStretch, maxStretch)
+            && std::abs((keepLength ? tune : 0.0f) + 12.0f * std::log2(stretch)) <= maxTune   // the copy's pitch stays in range
             && output >= 0 && output <= maxOutput && std::all_of(send.begin(), send.end(), [&](float s) { return in(s, 0.0f, 1.0f); });
     }
     bool sends() const noexcept { return std::any_of(send.begin(), send.end(), [](float s) { return s > 0.0f; }); }

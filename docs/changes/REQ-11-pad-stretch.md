@@ -1,0 +1,2 @@
+roadmap-id: REQ-11
+roadmap: Partial: a drum pad can keep its length when tuned and be stretched to 50-200% of its length (pad sound menu), live and in exports. The copy is rendered the first time on the message thread, so a long sample pauses the window briefly. Samples that stream from disk play unchanged. Each different setting tried stays in audio memory until the project is closed. Drum pads only. Not checked by ear.

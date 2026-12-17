@@ -1289,6 +1289,43 @@ static void articulationChecks() {
     require(commands.undo() && controller.document().tracks[1].articulations.empty(), "undo takes it back");
 }
 
+// REQ-11: a tuned pad keeps its length, a stretched one changes length and not pitch.
+static void padStretchChecks() {
+    using namespace alien;
+    auto source = std::make_shared<SessionAudioClip>();
+    source->sampleRate = 48000; source->channels = 1; source->frames = 48000;
+    for (int i = 0; i < 48000; ++i) source->left.push_back(0.5f * std::sin(i * 2.0f * 3.14159265f * 220.0f / 48000.0f));
+    source->buildWaveform();
+    const auto crossings = [](const SessionAudioClip& clip) {
+        int n = 0;
+        for (std::size_t i = 1; i < clip.frames; ++i) if ((clip.left[i - 1] < 0) != (clip.left[i] < 0)) ++n;
+        return n;
+    };
+    DrumPadSettings tuned;
+    tuned.tune = 12.0f; tuned.keepLength = true;
+    const auto up = drum_stretch::render(*source, tuned);
+    require(up && up->frames == source->frames && drum_stretch::playback(tuned).tune == 0.0f
+            && std::abs(crossings(*up) - 2 * crossings(*source)) < crossings(*source) / 5, "tuned an octave: twice the pitch, the same length");
+    DrumPadSettings longer;
+    longer.stretch = 2.0f;
+    const auto copy = drum_stretch::render(*source, longer);
+    // Played an octave down, the copy lasts twice as long and its pitch is back where it was.
+    require(copy && copy->frames == source->frames && std::abs(drum_stretch::playback(longer).tune + 12.0f) < 0.001f
+            && std::abs(crossings(*copy) - 2 * crossings(*source)) < crossings(*source) / 5, "stretched: twice the length at the same pitch");
+    DrumPadSettings tooFar;
+    tooFar.stretch = 2.0f; tooFar.keepLength = true; tooFar.tune = 24.0f;
+    require(tuned.valid() && longer.valid() && !tooFar.valid(), "a pitch beyond the range is refused");
+
+    ToneEngine engine;
+    ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    require(commands.execute(cmd::soundCommand(0, 0, longer)).ok && controller.document().tracks[0].drumPads[0].stretch == 2.0f, "the pad is set");
+    SessionProjectData loaded;
+    juce::String error;
+    require(parseSessionProject(serializeSessionProject(toProjectData(controller.document())), loaded, error)
+            && fromProjectData(loaded).tracks[0].drumPads[0] == controller.document().tracks[0].drumPads[0], "and saved");
+}
+
 static void importTrackChecks() {
     using namespace alien;
     auto source = std::make_shared<ProjectDocument>(ProjectDocument::createDefault());
@@ -1336,6 +1373,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     importTrackChecks();
     articulationChecks();
+    padStretchChecks();
     userScriptChecks();
     userExtensionChecks();
     userScriptSessionAllowlistChecks();

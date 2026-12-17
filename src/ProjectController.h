@@ -1,5 +1,6 @@
 #pragma once
 #include <span>
+#include "DrumStretch.h"
 #include "ProjectImport.h"
 #include "SongMidiTake.h"
 #include "ProjectDocument.h"
@@ -870,6 +871,8 @@ private:
     // Hands the engine the rack and sound for each channel only when they changed.
     void pushRackToEngine();
     bool retain(const std::shared_ptr<const SessionAudioClip>& clip);
+    std::shared_ptr<const SessionAudioClip> stretchedPad(const std::shared_ptr<const SessionAudioClip>& input, const DrumPadSettings& sound);
+    drum_stretch::Cache stretchedPads;
     juce::String commitStereoSplit(const stereo_split::Request& request);
     // T1-04 D5. Opening a project used to keep the audio of the one it replaced for the controller's
     // lifetime, so every open over an open project grew memory until maxSessionAudioBytes refused the next.

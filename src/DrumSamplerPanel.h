@@ -95,6 +95,8 @@ public:
         if (id == cmdReset) return DrumPadSettings::initial(pad);
         if (id == cmdReverse) s.reverse = !s.reverse;
         if (id == cmdGate) s.gate = !s.gate;
+        if (id == cmdKeepLength) s.keepLength = !s.keepLength;
+        pick(stretchBase, stretches, s.stretch);
         if (id >= cmdFilter && id <= cmdFilter + 2) s.filter = id - cmdFilter;
         pick(volumeBase, volumes, s.volume); pick(panBase, pans, s.pan); pick(tuneBase, tunes, s.tune); pick(attackBase, attacks, s.attackMs);
         pick(decayBase, decays, s.decayMs); pick(sustainBase, sustains, s.sustain); pick(releaseBase, releases, s.releaseMs);
@@ -143,7 +145,11 @@ public:
         for (std::size_t i = 0; i < velLows.size(); ++i) velLow.addItem(velMinBase + static_cast<int>(i), juce::String(velLows[i]), true, s.velMin == velLows[i]);
         for (std::size_t i = 0; i < velHighs.size(); ++i) velHigh.addItem(velMaxBase + static_cast<int>(i), juce::String(velHighs[i]), true, s.velMax == velHighs[i]);
         layer.addSubMenu("Layer of", layerPad); layer.addSubMenu("Plays from velocity", velLow); layer.addSubMenu("Plays up to velocity", velHigh);
+        juce::PopupMenu stretchMenu;
+        fill(stretchMenu, stretchBase, stretches, s.stretch, "%", 100.0f);
+        tune.addSeparator(); tune.addItem(cmdKeepLength, "Keep length when tuning", true, s.keepLength);
         menu.addSubMenu("Level", volume); menu.addSubMenu("Balance", panMenu); menu.addSubMenu("Pitch", tune);
+        menu.addSubMenu("Stretch length", stretchMenu);
         menu.addItem(cmdReverse, "Reverse", true, s.reverse);
         menu.addItem(cmdGate, "Gate (fade out when released early)", true, s.gate);
         menu.addSubMenu("Attack", attack); menu.addSubMenu("Decay", decay); menu.addSubMenu("Sustain", sustain); menu.addSubMenu("Release / choke fade-out", release);
@@ -253,6 +259,8 @@ private:
     static constexpr int cmdReverse = 10, cmdReset = 11, cmdGate = 12, cmdPadPlugins = 13, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
                          sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900, layerBase = 2000, velMinBase = 1100, velMaxBase = 1200, sendBase = 3000, outputBase = 3200;
     static constexpr int insertBase = 4000, insertStride = 16;
+    static constexpr int cmdKeepLength = 14, stretchBase = 5000;
+    static constexpr std::array<float, 5> stretches{0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
     static constexpr std::array<std::uint8_t, 4> insertAmounts{25, 50, 75, 100};
     static constexpr std::array insertLabels{"Off", "Saturation", "Bit Crusher", "Mono Blend"};
     static constexpr int insertChoices = static_cast<int>((insertLabels.size() - 1) * insertAmounts.size());

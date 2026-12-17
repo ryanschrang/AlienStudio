@@ -1,4 +1,5 @@
 #pragma once
+#include "DrumStretch.h"
 #include "ArrangementWarp.h"
 #include "ToneEngine.h"
 #include "SessionProject.h"
@@ -223,6 +224,7 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     const std::atomic<bool>& cancelled, juce::String& error, ToneEngine* preparedEngine = nullptr,
     const WavExportOptions& options = {}, std::optional<MasterExportLevels>* masterLevels = nullptr) {
     if (masterLevels) masterLevels->reset();
+    std::vector<std::shared_ptr<const SessionAudioClip>> stretched;   // REQ-11: drum pad copies, until the render ends
     const bool freezing=options.freezeTrack>=0;
     const bool capture=options.stems || freezing;
     const auto& delivery = options.delivery;
@@ -393,8 +395,13 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         if(freezing){ settings.send.fill(0);settings.mute=false;settings.solo=false;settings.output=-1;if(static_cast<int>(t)!=options.freezeTrack)settings.freezeScene=0; }
 
         engine->tracks[t].set(settings);
-        for (std::size_t p=0;p<drumPadCount;++p)
-            { engine->drumKits[t].samples[p].store(drums[t][p]); engine->drumKits[t].pads[p].store(project.drumPads[t][p]); }
+        for (std::size_t p=0;p<drumPadCount;++p) {
+            const SessionAudioClip* sample=drums[t][p];
+            auto sound=project.drumPads[t][p];
+            if(sample && drum_stretch::processed(sound))   // REQ-11
+                if(auto copy=drum_stretch::render(*sample,sound)){sample=copy.get();sound=drum_stretch::playback(sound);stretched.push_back(std::move(copy));}
+            engine->drumKits[t].samples[p].store(sample); engine->drumKits[t].pads[p].store(sound);
+        }
     }
     }   // !live
     double tailSeconds = options.consolidate ? 0.0 : engine->plugins->tailSeconds();
@@ -404,8 +411,11 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         if(project.plugins[static_cast<std::size_t>(options.freezeTrack)].instrument.descriptionXml.isEmpty()) {
             const auto& settings=project.trackSettings[static_cast<std::size_t>(options.freezeTrack)];
             double sourceTail=settings.instrument==0?presets[static_cast<std::size_t>(settings.preset)].release:0.0;
-            if(settings.instrument==1)for(const auto* sample:drums[static_cast<std::size_t>(options.freezeTrack)])
-                if(sample && sample->sampleRate>0)sourceTail=std::max(sourceTail,static_cast<double>(sample->frames)/sample->sampleRate);
+            if(settings.instrument==1)for(std::size_t p=0;p<drumPadCount;++p) {
+                const auto* sample=drums[static_cast<std::size_t>(options.freezeTrack)][p];
+                if(sample && sample->sampleRate>0)sourceTail=std::max(sourceTail,static_cast<double>(sample->frames)/sample->sampleRate
+                    *project.drumPads[static_cast<std::size_t>(options.freezeTrack)][p].stretch);
+            }
             tailSeconds+=sourceTail;
         }
         tailSeconds=std::min(30.0,tailSeconds);
