@@ -515,6 +515,17 @@ static void tempoMapFormatTests() {
         "version 17 projects open at the project tempo throughout");
 }
 
+static void linkedFolderFormatTests() {
+    using namespace alien;
+    TrackFolders folders;
+    const auto id = folders.create("Drums", {TrackId{1}, TrackId{2}});
+    require(folders.setLinkParameters(id, true), "link a folder");
+    TrackFolders read;
+    require(trackFoldersFromVar(trackFoldersToVar(folders), read) && read == folders, "the link is saved");
+    folders.setLinkParameters(id, false);
+    require(trackFoldersFromVar(trackFoldersToVar(folders), read) && !read.all()[0].linkParameters, "and off by default");
+}
+
 static void takeFormatTests() {
     alien::SessionProjectData source;
     alien::timeline::Region take; take.row = 0; take.source = 1; take.length = 3840;
@@ -1402,6 +1413,7 @@ int main() {
     clipPitchFormatChecks();
     warpFormatChecks();
     freezeFormatTests();
+    linkedFolderFormatTests();
     takeFormatTests(); trackVersionFormatTests(); clipEnvelopeFormatTests();
     fractionalTempoFormatTests();
     tempoMapFormatTests();

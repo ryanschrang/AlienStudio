@@ -195,6 +195,8 @@ public:
     // Message thread: called with a readable description whenever a plugin is found to have failed.
     std::function<void(const juce::String&)> onProblem;
     std::function<void(const automation::ParameterTarget&)> onParameterTouched;
+    // REQ-07: the other track racks a hand-turned parameter on `rack` is also set on.
+    std::function<std::vector<int>(int rack)> linkedRacks;
     // Message thread: called from poll() with what latencyProblems() found (T1-04 D13). Unset, poll() leaves
     // them for whoever calls latencyProblems() (an export does, after its render).
     std::function<void(const juce::String&)> onLatencyProblem;
@@ -1120,7 +1122,25 @@ private:
         }
         if (at==edits.end()) return;
         if (gesture<0) at->second.held=false;
-        if (value!=nullptr && at->second.held) { at->second.edited=*value; ++at->second.moves; }
+        if (value!=nullptr && at->second.held) {
+            at->second.edited=*value; ++at->second.moves;
+            if (!controlling) mirrorToLinked(*found, key.second, *value);
+        }
+    }
+    // REQ-07: the same plugin in the same place on each linked track takes the value. The peer reports the change
+    // without a gesture, so it is not passed on again.
+    void mirrorToLinked(const Found& source, const std::string& parameterId, float value) {
+        if (!linkedRacks || source.rack < 0 || source.rack >= maxSessionTracks) return;
+        for (const int rack : linkedRacks(source.rack)) {
+            if (rack == source.rack || rack < 0 || rack >= maxSessionTracks) continue;
+            auto& slot = runtime.racks[static_cast<std::size_t>(rack)].slotAt(source.index);
+            if (!slot.processor || slot.faulted.get() || slot.description != source.slot->description) continue;
+            for (auto* p : slot.processor->getParameters())
+                if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p); hosted && hosted->getParameterID().toStdString() == parameterId) {
+                    hosted->setValueNotifyingHost(value);
+                    break;
+                }
+        }
     }
     // A loaded slot by its instance identity: a Channel Rack channel's instrument or any mixer rack's slot.
     std::optional<Found> findInstance(std::uint64_t instance) {

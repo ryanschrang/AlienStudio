@@ -437,6 +437,7 @@ juce::var trackFoldersToVar(const TrackFolders& folders) {
         o->setProperty("id", static_cast<int>(folder.id));
         o->setProperty("name", juce::String(folder.name));
         o->setProperty("collapsed", folder.collapsed);
+        if (folder.linkParameters) o->setProperty("linkParameters", true);
         juce::Array<juce::var> members;
         for (const auto id : folder.members) members.add(trackIdText(id));
         o->setProperty("members", juce::var(members));
@@ -467,6 +468,9 @@ bool trackFoldersFromVar(const juce::var& value, TrackFolders& folders) {
             if (!parsed) return false;
             folder.members.push_back(TrackId{parsed->value});
         }
+        const auto link = o->getProperty("linkParameters");
+        if (!link.isVoid() && !link.isBool()) return false;
+        folder.linkParameters = static_cast<bool>(link);
         saved.push_back(std::move(folder));
     }
     return folders.restore(std::move(saved), static_cast<std::uint32_t>(static_cast<int>(next)));
