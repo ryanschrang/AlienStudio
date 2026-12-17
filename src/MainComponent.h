@@ -82,6 +82,7 @@ public:
             juce::Desktop::getInstance().setGlobalScaleFactor(appearance.scale);
         applicationToolbar.setKeymap(keymap);
         applicationToolbar.applyLanguageLabels();
+        pianoRoll.applyLanguage();
         setOpaque(true);
         setSize(1280, 800);
 
@@ -2184,6 +2185,7 @@ private:
             }
         applicationToolbar.setKeymap(keymap);
         applicationToolbar.applyLanguageLabels();
+        pianoRoll.applyLanguage();
         if (appearanceWindow != nullptr)
             appearanceWindow->setName(alien::locale::tr(alien::locale::Id::appearanceTitle));
     }

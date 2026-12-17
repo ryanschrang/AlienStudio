@@ -1,5 +1,6 @@
 #pragma once
 
+#include "UiPhrases.h"
 #include <optional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PianoRollSequence.h"
@@ -213,7 +214,7 @@ public:
         seed.setTextBoxStyle(juce::Slider::TextBoxRight, false, 125, 25);
         seed.setRange(1, 999999999, 1);
         seed.onValueChange = [this] { refreshChordPreview(); };
-        seedLabel.setText("Random seed", juce::dontSendNotification);
+        seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
         seedLabel.setJustificationType(juce::Justification::centredRight);
         addChildComponent(descending);
         addChildComponent(recombineMode);   // MIDI-05 Recombine: what the selected notes trade, and how
@@ -270,7 +271,7 @@ public:
         randomizeScale.setButtonText("Project scale");
         randomizeScale.setName("Randomize follow project scale");
         randomizeScale.setTooltip("Keep randomized pitches in the current project scale and within the chosen semitone range. Undefined key leaves pitches chromatic.");
-        descending.setButtonText("High to low");
+        descending.setButtonText(alien::locale::retranslate("High to low"));
         descending.setName("Strum from high pitch to low pitch");
         addChildComponent(chordTypeLabel);
         addChildComponent(chordType);
@@ -377,6 +378,13 @@ public:
         updateSelection();
     }
 
+    // Buttons, labels and choices in the current language; menus are translated as they are built.
+    void applyLanguage() {
+        alien::locale::retranslateChildren(*this);
+        resized();
+        repaint();
+    }
+
     ~PianoRollEditor() override {
         releaseAudition();
         pitchScroll.removeListener(this);
@@ -472,7 +480,7 @@ public:
         endEdit();
         drag = Drag::none;
         pitchView = view;
-        pitchViewButton.setButtonText(view == PitchView::all ? "All" : view == PitchView::used ? "Used" : "Scale");
+        pitchViewButton.setButtonText(alien::locale::retranslate(view == PitchView::all ? "All" : view == PitchView::used ? "Used" : "Scale"));
         refreshRows();
         if (const auto* note = pattern.find(activeId)) revealPitch(note->pitch);
         statusMessage = view == PitchView::all ? juce::String("Showing all notes")
@@ -725,7 +733,8 @@ public:
         if (!available && activeController() >= 0) setNoteLane(NoteLane::velocity);
     }
     int activeController() const noexcept { return static_cast<int>(noteLane) - controllerLaneFirst; }
-    static juce::String noteLaneName(NoteLane lane) {
+    static juce::String noteLaneName(NoteLane lane) { return alien::locale::retranslate(noteLaneEnglish(lane)); }
+    static juce::String noteLaneEnglish(NoteLane lane) {
         const int controller = static_cast<int>(lane) - controllerLaneFirst;
         switch (controller) {
         case 1: return "CC 1 Modulation";
@@ -1915,7 +1924,7 @@ private:
         juce::PopupMenu lanes;
         for (int i = 0; i < controllerLaneFirst; ++i)
             lanes.addItem(noteLaneBase + i, noteLaneName(static_cast<NoteLane>(i)), true, static_cast<int>(noteLane) == i);
-        if (!controllerLanesAvailable) return lanes;
+        if (!controllerLanesAvailable) { alien::locale::retranslateMenu(lanes); return lanes; }
         const auto addController = [this](juce::PopupMenu& target, int cc) {
             target.addItem(controllerMenuBase + cc, noteLaneName(static_cast<NoteLane>(cc + controllerLaneFirst)),
                            true, activeController() == cc);
@@ -1928,6 +1937,7 @@ private:
             for (int controller = first; controller < first + 16; ++controller) addController(group, controller);
             lanes.addSubMenu("CC " + juce::String(first) + "-" + juce::String(first + 15), group);
         }
+        alien::locale::retranslateMenu(lanes);
         return lanes;
     }
     bool chooseLane(int action) {
@@ -1962,8 +1972,8 @@ public:
         add(6, "Transpose down a semitone", "", selection.count != 0);
         add(7, "Transpose up an octave", "Shift+Up", selection.count != 0);
         add(8, "Transpose down an octave", "Shift+Down", selection.count != 0);
-        add(10, "Transpose up a scale step (" + scaleName() + ")", "Alt+Up", canTransposeInScale());
-        add(11, "Transpose down a scale step (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
+        add(10, alien::locale::retranslate("Transpose up a scale step") + " (" + scaleName() + ")", "Alt+Up", canTransposeInScale());
+        add(11, alien::locale::retranslate("Transpose down a scale step") + " (" + scaleName() + ")", "Alt+Down", canTransposeInScale());
         menu.addSeparator();
         add(9, "Split selected notes at cursor", "", selection.count != 0);
         const bool canEditPerformance = selection.count != 0 && !locked;
@@ -1971,7 +1981,7 @@ public:
         juce::PopupMenu channels;
         channels.addItem(colourAction, "Track default");
         for (int channel = 1; channel <= 16; ++channel)
-            channels.addItem(colourAction + channel, "MIDI Channel " + juce::String(channel));
+            channels.addItem(colourAction + channel, alien::locale::retranslate("MIDI Channel") + " " + juce::String(channel));
         menu.addSubMenu("Note colour and MIDI channel", channels, canEditPerformance);
         add(resetDeviationAction, "Reset velocity deviation", "", canEditPerformance);
         {
@@ -2027,6 +2037,7 @@ public:
         ghosts.addSeparator();
         ghosts.addItem(23, "Edit them with this clip", ghostSource != GhostNoteSource::off, multiClip);
         menu.addSubMenu("Ghost notes", ghosts);
+        alien::locale::retranslateMenu(menu);
         return menu;
     }
 
@@ -2396,7 +2407,7 @@ private:
                                     : tool == 14 ? "Each selected note runs on to the next selected note's start, less the gap. Notes at the last start keep their length."
                                     : "240 ticks = one 1/16 note. Changes apply to selected notes only.",
                           juce::dontSendNotification);
-        applyButton.setButtonText(tool == 6 ? "Done" : "Apply");
+        applyButton.setButtonText(alien::locale::retranslate(tool == 6 ? "Done" : "Apply"));
         seed.setVisible(tool == 1 || tool == 3 || tool == 5 || tool == 12 || tool == 13 || tool == 16);
         seedMelodyPitches.setVisible(tool == 13 || tool == 17);
         shapeContour.setVisible(tool == 17);
@@ -2429,10 +2440,10 @@ private:
         chordSnap.setVisible(tool == 6);
         chordSnap.setEnabled(songChordAvailable);
         if (tool == 1) {
-            descending.setButtonText("High to low");
+            descending.setButtonText(alien::locale::retranslate("High to low"));
             descending.setName("Strum from high pitch to low pitch");
             seed.setName("Processing random seed");
-            seedLabel.setText("Random seed", juce::dontSendNotification);
+            seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
             seed.setRange(1, 999999999, 1);
             configureParameter(0, "Delay (ticks)", "Strum delay ticks", 0, 960, strumSettings.delaySteps * 240.0);
             configureParameter(1, "Velocity +/- %", "Strum velocity variation percent", 0, 100, strumSettings.velocityVariation * 100.0);
@@ -2443,7 +2454,7 @@ private:
             configureParameter(1, "Gate (%)", "Chop gate percent", 5, 100, chopSettings.gate * 100.0);
         } else if (tool == 3) {
             seed.setName("Processing random seed");
-            seedLabel.setText("Random seed", juce::dontSendNotification);
+            seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
             seed.setRange(1, 999999999, 1);
             configureParameter(0, "Timing +/- ticks", "Randomize timing ticks", 0, 960, randomizeSettings.timingSteps * 240.0);
             configureParameter(1, "Velocity +/- %", "Randomize velocity variation percent", 0, 100, randomizeSettings.velocityVariation * 100.0);
@@ -2458,7 +2469,7 @@ private:
             configureParameter(1, "Length (ticks)", "Chord stamp length ticks", 1, 61440, chordSettings.lengthSteps * 240.0);
             configureParameter(2, "Velocity", "Chord stamp velocity", 1, 127, chordSettings.velocity * 127.0f);
             seed.setName("Chord inversion");
-            seedLabel.setText("Inversion", juce::dontSendNotification);
+            seedLabel.setText(alien::locale::retranslate("Inversion"), juce::dontSendNotification);
             seed.setRange(0, 3, 1);
             seed.setValue(chordSettings.inversion, juce::dontSendNotification);
             chordType.setSelectedId(static_cast<int>(chordSettings.type) + 1, juce::dontSendNotification);
@@ -2468,7 +2479,7 @@ private:
             configureParameter(1, "Density (%)", "Seed melody density percent", 0, 100, seedMelodySettings.density);
             configureParameter(2, "Lowest (MIDI)", "Seed melody lowest MIDI pitch", 0, 127 - seedMelodySpan, seedMelodySettings.lowest);
             seed.setName("Seed melody random seed");
-            seedLabel.setText("Random seed", juce::dontSendNotification);
+            seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
             seed.setRange(1, 999999999, 1);
             seed.setValue(seedMelodySettings.seed, juce::dontSendNotification);
             seed.setTooltip("The same seed and settings give the same melody");
@@ -2520,7 +2531,7 @@ private:
         } else if (tool == 16) {
             configureParameter(0, "Rotate by", "Recombine rotate notes", 1, 63, recombineSettings.rotate);
             seed.setName("Recombine random seed");
-            seedLabel.setText("Random seed", juce::dontSendNotification);
+            seedLabel.setText(alien::locale::retranslate("Random seed"), juce::dontSendNotification);
             seed.setRange(1, 999999999, 1);
             seed.setValue(recombineSettings.seed, juce::dontSendNotification);
             recombineMode.setSelectedId(static_cast<int>(recombineSettings.mode) + 1, juce::dontSendNotification);
@@ -2534,7 +2545,7 @@ private:
         } else if (tool == 10) {
             configureParameter(0, "Rate (ticks)", "Arpeggiate rate ticks", 1, 3840, arpeggiateSettings.rateSteps * 240.0);
             configureParameter(1, "Gate (%)", "Arpeggiate gate percent", 5, 100, arpeggiateSettings.gate * 100.0);
-            descending.setButtonText("High to low");
+            descending.setButtonText(alien::locale::retranslate("High to low"));
             descending.setName("Arpeggiate from high pitch to low pitch");
             descending.setToggleState(arpeggiateSettings.descending, juce::dontSendNotification);
         }
@@ -2563,7 +2574,7 @@ private:
         euclideanOctave.setVisible(useDegree);
         if (!active) return;
         seed.setVisible(!useDegree);
-        seedLabel.setText(useDegree ? "Tonic octave" : "Pitch (MIDI)", juce::dontSendNotification);
+        seedLabel.setText(alien::locale::retranslate(useDegree ? "Tonic octave" : "Pitch (MIDI)"), juce::dontSendNotification);
         for (int degree = 1; degree <= 12; ++degree)
             euclideanDegree.setItemEnabled(degree, euclideanDegreePitch(projectMusicalScale, {degree, 4}).has_value());
     }
@@ -2931,7 +2942,8 @@ private:
         juce::PopupMenu menu;
         menu.addItem(1, "All notes", true, pitchView == PitchView::all);
         menu.addItem(2, "Used notes", true, pitchView == PitchView::used);
-        menu.addItem(3, "Scale notes (" + scaleName() + ")", true, pitchView == PitchView::scale);
+        menu.addItem(3, alien::locale::retranslate("Scale notes") + " (" + scaleName() + ")", true, pitchView == PitchView::scale);
+        alien::locale::retranslateMenu(menu);
         juce::Component::SafePointer<PianoRollEditor> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(pitchViewButton), [safe](int choice) {
             if (safe == nullptr || choice == 0) return;
