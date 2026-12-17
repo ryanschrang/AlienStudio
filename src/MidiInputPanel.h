@@ -5,6 +5,7 @@
 #include "MidiInputDeviceManager.h"
 #include "MidiControllerProfile.h"
 #include "MidiPadBank.h"
+#include "StepInput.h"
 #include "DrumSampler.h"
 #include "SysExPanel.h"
 
@@ -13,8 +14,8 @@ class JuceMidiInputBackend final : public MidiInputBackend {
     class Connection final : public MidiInputConnection, private juce::MidiInputCallback {
     public:
         Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank, bool mpk,
-                   sysex::Capture* librarian)
-            : pipe(p), profile(configured), pads(bank), sysexCapture(librarian), token(t), mpkPerformancePort(mpk) {}
+                   sysex::Capture* librarian, step::Queue* steps)
+            : pipe(p), profile(configured), pads(bank), sysexCapture(librarian), stepQueue(steps), token(t), mpkPerformancePort(mpk) {}
         bool open(const std::string& id) { input = juce::MidiInput::openDevice(juce::String(id), this); return input != nullptr; }
         ~Connection() override { stop(); }
         void start() override { if (input && !started) { started = true; input->start(); } }
@@ -46,6 +47,7 @@ class JuceMidiInputBackend final : public MidiInputBackend {
                     pipe.push(token, 0x80 | channel, profile.translate(0x80 | channel, bytes[1], 0), 0);
                 if (route.current >= 0) { pipe.push(token, bytes[0], drumBaseNote + route.current, bytes[2]); return; }
                 if (route.current == MidiPadBank::consume) return;
+                if (stepQueue != nullptr) stepQueue->offer(bytes[1], on ? bytes[2] / 127.0f : 0.0f);
             }
             const int mapped=profile.translate(bytes[0],bytes[1],bytes[2]);
             pipe.push(token,bytes[0],mapped,bytes[2]);
@@ -55,14 +57,15 @@ class JuceMidiInputBackend final : public MidiInputBackend {
         MidiPadBank& pads;
         MidiPadBank::HeldNotes heldPads;
         sysex::Capture* sysexCapture{};
+        step::Queue* stepQueue{};
         MidiInputPipe::Token token;
         const bool mpkPerformancePort;
         std::unique_ptr<juce::MidiInput> input;
         bool started{};
     };
 public:
-    JuceMidiInputBackend(MidiControllerProfile& configured, MidiPadBank& bank, sysex::Capture* librarian = nullptr)
-        : profile(configured), pads(bank), sysexCapture(librarian) {}
+    JuceMidiInputBackend(MidiControllerProfile& configured, MidiPadBank& bank, sysex::Capture* librarian = nullptr, step::Queue* steps = nullptr)
+        : profile(configured), pads(bank), sysexCapture(librarian), stepQueue(steps) {}
     std::vector<MidiInputDevice> available() override {
         std::vector<MidiInputDevice> result;
         for (const auto& d : juce::MidiInput::getAvailableDevices())
@@ -73,7 +76,7 @@ public:
         std::string name=id;
         for(const auto& device:available()) if(device.identifier==id) {name=device.name;break;}
         profile.select(profile.requested(),name);
-        auto connection = std::make_unique<Connection>(pipe, token, profile, pads, isMpkPerformancePort(name), sysexCapture);
+        auto connection = std::make_unique<Connection>(pipe, token, profile, pads, isMpkPerformancePort(name), sysexCapture, stepQueue);
         if (!connection->open(id)) return {};
         return connection;
     }
@@ -81,6 +84,7 @@ private:
     MidiControllerProfile& profile;
     MidiPadBank& pads;
     sysex::Capture* sysexCapture{};
+    step::Queue* stepQueue{};
 };
 
 // Entire component and manager run on the message thread. MIDI callbacks only
@@ -88,7 +92,7 @@ private:
 class MidiInputPanel final : public juce::Component {
 public:
     explicit MidiInputPanel(MidiInputPipe& p, MidiInputBackend* fakeBackend = nullptr)
-        : pipe(p), backend(profile, padBank, sysexCapture.get()), manager(fakeBackend ? *fakeBackend : backend, pipe) {
+        : pipe(p), backend(profile, padBank, sysexCapture.get(), stepInput.get()), manager(fakeBackend ? *fakeBackend : backend, pipe) {
         setName("MIDI input and device management");
         addAndMakeVisible(label); label.setText("MIDI", juce::dontSendNotification);
         addAndMakeVisible(inputs); inputs.setName("MIDI input device");
@@ -174,6 +178,7 @@ public:
     }
     ~MidiInputPanel() override { delete sysexWindow.getComponent(); }
     std::function<void()> onOpenPadBank;
+    step::Queue& stepNotes() { return *stepInput; }
     MidiPadBank& pads() noexcept { return padBank; }
     juce::String connectMpkPads() {
         manager.refresh();
@@ -325,6 +330,7 @@ private:
     MidiInputPipe& pipe;
     MidiControllerProfile profile;
     MidiPadBank padBank;
+    std::shared_ptr<step::Queue> stepInput{std::make_shared<step::Queue>()};   // before the backend that feeds it
     std::shared_ptr<sysex::Capture> sysexCapture{std::make_shared<sysex::Capture>()};   // before the backend that feeds it
     JuceMidiInputBackend backend;
     MidiInputDeviceManager manager;

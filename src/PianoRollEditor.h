@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UiPhrases.h"
+#include "StepInput.h"
 #include <optional>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PianoRollSequence.h"
@@ -594,6 +595,49 @@ public:
         endEdit();
         return result;
     }
+    // Step recording: each key or chord played is written at the amber cursor, one snap long, when the last key is
+    // released, and the cursor moves on (back to the start after the loop's end). One undo step each.
+    bool isStepRecording() const noexcept { return stepRecording; }
+    std::function<void(bool)> onStepRecordingChanged;
+    void setStepRecording(bool on) {
+        if (on == stepRecording || (on && locked)) return;
+        stepRecording = on;
+        stepChord.clear();
+        statusMessage = on ? "Step recording: play notes or chords. Right arrow adds a rest, Left arrow steps back." : "";
+        if (onStepRecordingChanged) onStepRecordingChanged(on);
+        repaint();
+    }
+    void stepNote(int pitch, float velocity) {
+        if (!stepRecording || locked) return;
+        if (velocity > 0.0f) { stepChord.press(pitch, velocity); return; }
+        const auto chord = stepChord.release(pitch);
+        if (chord.empty()) return;
+        std::vector<PianoRollNote> notes;
+        for (const auto& key : chord) {
+            PianoRollNote note;
+            note.pitch = key.pitch; note.velocity = std::min(1.0f, key.velocity); note.lengthSteps = stepLength();
+            notes.push_back(note);
+        }
+        prepareClipboardAction();
+        beginEdit();
+        const auto result = insertNotes(pattern, notes, insertionStep);
+        if (result.changed()) {
+            selection = result.selection;
+            activeId = selection.count != 0 ? selection.ids[0] : 0;
+            advanceStep(1);
+            changed();
+        }
+        endEdit();
+        repaint();
+    }
+    // Moves the cursor one step on (a rest) or back, wrapping around the loop.
+    void advanceStep(int direction) {
+        const double end = static_cast<double>(pattern.loopSteps);
+        double next = insertionStep + direction * stepLength();
+        if (next >= end - 1.0e-9) next = 0.0;
+        else if (next < 0.0) next = std::max(0.0, end - stepLength());
+        setInsertionStep(next);
+    }
     // A MIDI clip dragged from the sample browser (MidiClipDrag.h) drops at the snapped step under the pointer:
     // the amber cursor moves there and the owner imports it as Import MIDI clip... would.
     bool isInterestedInDragSource(const SourceDetails& details) override {
@@ -967,7 +1011,8 @@ public:
         g.fillAll(juce::Colour(0xff16171b));
         g.setColour(juce::Colour(0xff4fe0b6));
         g.setFont(juce::FontOptions(15.0f, juce::Font::bold));
-        g.drawText("PIANO ROLL", 12, 7, 88, 29, juce::Justification::centredLeft);
+        if (stepRecording) g.setColour(juce::Colour(0xffff6b6b));
+        g.drawText(stepRecording ? "STEP REC" : "PIANO ROLL", 12, 7, 88, 29, juce::Justification::centredLeft);
 
         if (panelOpen) {
             g.setColour(juce::Colour(0xff1d1f24));
@@ -1401,6 +1446,12 @@ public:
             || (key.getModifiers().isAnyModifierKeyDown() && !key.getModifiers().isShiftDown())) return false;
         if (code == juce::KeyPress::pageUpKey || code == juce::KeyPress::pageDownKey) {
             setFirstRow(firstRow + (code == juce::KeyPress::pageUpKey ? 12 : -12));
+            return true;
+        }
+        if (stepRecording && !key.getModifiers().isShiftDown()
+            && (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)) {
+            advanceStep(code == juce::KeyPress::rightKey ? 1 : -1);
+            repaint();
             return true;
         }
         const auto* note = pattern.find(activeId);
@@ -1962,6 +2013,12 @@ public:
             item.isEnabled = enabled;
             menu.addItem(std::move(item));
         };
+        add(stepRecordAction, "Step recording", "", !locked);
+        if (stepRecording) {   // tick the entry just added
+            for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+                if (it.getItem().itemID == stepRecordAction) it.getItem().isTicked = true;
+        }
+        menu.addSeparator();
         add(1, "Select all", "Ctrl+A", pattern.notes.size() != 0);
         menu.addSeparator();
         add(2, "Copy", "Ctrl+C", selection.count != 0);
@@ -3051,6 +3108,10 @@ private:
     std::size_t historyPosition {};
     Snapshot editBefore;
     bool editOpen {}, panelOpen {}, locked {};
+    static constexpr int stepRecordAction = 9001;
+    bool stepRecording{};
+    step::Chord stepChord;
+    double stepLength() const { const double snapped = snapSteps(); return snapped > 0.0 ? snapped : 1.0; }
     juce::String statusMessage;
     StrumSettings strumSettings;
     ChopSettings chopSettings;
