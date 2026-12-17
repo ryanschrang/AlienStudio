@@ -56,6 +56,7 @@ struct Edit {
     std::uint32_t other{};          // swapSections: the second section's id (`section` is the first)
     std::vector<timeline::EnvelopePoint> points;   // envelope: the whole new list
     timeline::ClipEnvelopeTarget target{};         // envelope
+    std::optional<std::int64_t> loop{};            // envelope: its repeat length in ticks, 0 follows the clip; absent keeps it
     std::string name;               // renameVersion (`row` is the track, `index` the version's number from 1)
     bool followAutomation{};      // move, copy, duplicate and trim: carry or trim track-owned automation
 };
@@ -605,7 +606,8 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     }
     if (e.kind == Kind::envelope) {
         const auto& r = *song.find(e.clips[0]);
-        if (r.isPattern() || !d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip()) return refuse("Only audio clips have envelopes.");
+        if (r.isPattern()) return refuse("Rack patterns have no envelopes.");
+        if (e.loop && (*e.loop < 0 || *e.loop > timeline::maxLength)) return refuse("An envelope loop is 0 (follow the clip) or a length in ticks.");
         if (!timeline::validEnvelope(e.points, e.target))
             return refuse("An envelope holds up to 64 points in time order; volume is 0 to 2 and pan -1 to 1.");
     }
@@ -639,7 +641,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (!done && e.ticks != song.find(ids[0])->end()) return refuse("Audio can be stretched to between 1/8 and 8 times its own length, up to the next clip.");
         break;
     case Kind::slip: done = next.slip(ids, e.ticks); break;
-    case Kind::envelope: done = next.setEnvelope(ids[0], e.target, e.points); break;
+    case Kind::envelope: done = next.setEnvelope(ids[0], e.target, e.points, e.loop); break;
     case Kind::remove: done = next.remove(ids); break;
     case Kind::mute: done = next.setMuted(ids, e.on); break;
     case Kind::pitch: done = next.setPitch(ids, e.semitones, e.cents); break;

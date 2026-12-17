@@ -206,7 +206,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     continue;
                 }
                 tail.liveWarp = region;
-                tail.offset = region->offset; tail.volume.set(region->volumeEnvelope); tail.pan.set(region->panEnvelope);
+                tail.offset = region->offset; tail.volume.set(region->volumeEnvelope, region->volumeLoop); tail.pan.set(region->panEnvelope, region->panLoop);
                 tail.audio = song->clipFor(*region, track).audio;
                 if (tail.audio == nullptr || tail.audio->streamed()) endTail(track, true);
             }
@@ -811,6 +811,37 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c, 0, padRouteBuffers[t], c, 0, samples);
             padRouteBuffers[t].clear(); padRouteUsed[t] = false;
         }
+    // T1-07: a MIDI clip's volume and pan envelopes act on what its track's instrument plays, ahead of the effects,
+    // ramped across the block. A gap in the playing Song holds the level (release tails stay where the envelope left
+    // them); once the Song is not playing it returns to unity over half a second.
+    {
+        const bool inSong = playNow && modeNow == 2;
+        const float back = sampleRate > 0.0 ? static_cast<float>(samples / (sampleRate * 0.5)) : 1.0f;
+        for (std::size_t t = 0; t < blockTracks; ++t) {
+            const auto& lane = trackLanes[t];
+            auto& held = midiEnvelopeGains[t];
+            float left = held.left, right = held.right;
+            bool jump = false;
+            if (inSong && lane.active) {
+                left = right = 1.0f;
+                if (lane.audio == nullptr) {
+                    const double content = static_cast<double>(lane.offset) + std::max(0.0, timelineTick - static_cast<double>(lane.start));
+                    const float volume = static_cast<float>(lane.volume.at(content, 1.0)), pan = static_cast<float>(lane.pan.at(content, 0.0));
+                    left = volume * (1.0f - std::max(0.0f, pan)); right = volume * (1.0f + std::min(0.0f, pan));
+                }
+                jump = held.from != lane.start;
+                held.from = lane.start;
+            } else if (!inSong) {
+                left = std::min(1.0f, left + back); right = std::min(1.0f, right + back);
+                held.from = -1;
+            }
+            if (held.left != 1.0f || held.right != 1.0f || left != 1.0f || right != 1.0f) {
+                plugins->tracks[t].applyGainRamp(0, 0, samples, jump ? left : held.left, left);
+                plugins->tracks[t].applyGainRamp(1, 0, samples, jump ? right : held.right, right);
+            }
+            held.left = left; held.right = right;
+        }
+    }
     for (std::size_t k = 0; k < padSendBuffers.size(); ++k)
         if (padSendUsed[k]) {
             for (int c = 0; c < 2; ++c) plugins->returns[k].addFrom(c, 0, padSendBuffers[k], c, 0, samples);
@@ -1361,7 +1392,7 @@ void ToneEngine::startTail(std::size_t track, const alien::timeline::Region& reg
     tail = {}; tail.active = true; tail.start = static_cast<double>(region.start);
     tail.end = static_cast<double>(region.start + region.crossfade); tail.gain = left->gain; tail.curve = region.crossfadeCurve;
     tail.audio = audio; tail.origin = left->start; tail.audioOffset = left->audioOffset;
-    tail.offset = left->offset; tail.volume.set(left->volumeEnvelope); tail.pan.set(left->panEnvelope);
+    tail.offset = left->offset; tail.volume.set(left->volumeEnvelope, left->volumeLoop); tail.pan.set(left->panEnvelope, left->panLoop);
     if (left->liveWarp()) {
         if (audio->streamed()) { tail = {}; return; }
         tailPlayers[track].stop();
@@ -1527,7 +1558,7 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
     auto& lane = trackLanes[track];
     lane.active = true; lane.source = region.source; lane.clip = region.clip; lane.start = region.start; lane.end = region.end();
     lane.offset = region.offset; lane.audioOffset = region.audioOffset; lane.gain = region.gain;
-    lane.volume.set(region.volumeEnvelope); lane.pan.set(region.panEnvelope);
+    lane.volume.set(region.volumeEnvelope, region.volumeLoop); lane.pan.set(region.panEnvelope, region.panLoop);
     lane.fadeIn = region.fadeIn; lane.fadeOut = region.fadeOut; lane.loopSource = region.loopSource; lane.reversed = region.reversed; lane.audio = clip.audio;
     lane.fadeInCurve = region.fadeInCurve; lane.fadeOutCurve = region.fadeOutCurve; lane.crossfadeCurve = region.crossfadeCurve;
     lane.crossfade = clip.audio != nullptr ? region.crossfade : 0;
@@ -1636,7 +1667,7 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
         if (lane.liveWarp != nullptr) lane.liveWarp = region;
         lane.start = region->start; lane.end = region->end(); lane.offset = region->offset; lane.audioOffset = region->audioOffset;
         lane.gain = region->gain; lane.fadeIn = region->fadeIn; lane.fadeOut = region->fadeOut;
-        lane.volume.set(region->volumeEnvelope); lane.pan.set(region->panEnvelope);
+        lane.volume.set(region->volumeEnvelope, region->volumeLoop); lane.pan.set(region->panEnvelope, region->panLoop);
         lane.fadeInCurve = region->fadeInCurve; lane.fadeOutCurve = region->fadeOutCurve; lane.crossfadeCurve = region->crossfadeCurve;
         if (tails[track].active) tails[track].curve = region->crossfadeCurve;
         lane.loopSource = effectiveLoopSource; lane.reversed = effectiveReversed;

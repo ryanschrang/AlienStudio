@@ -209,7 +209,7 @@ struct SetClipFollowAction { int track{-1}, scene{-1}; FollowAction action{Follo
 // 7.4: how a Session clip launches. quantization: -1 the project's setting, 0 the next sixteenth, 1/2/4/8 sixteenths, 16..128 bars.
 struct SetClipLaunch { int track{-1}, scene{-1}; int quantization{ClipLaunch::projectDefault}; LaunchMode mode{LaunchMode::trigger}; bool legato{}; };
 // 7.4 part 3: the tempo (0 keeps it) and time signature (numerator 0 keeps it) a scene starts at.
-struct SetSceneTrigger { int scene{-1}; int tempo{}; int numerator{}; int denominator{4}; };
+struct SetSceneTrigger { int scene{-1}; double tempo{}; int numerator{}; int denominator{4}; };
 // PARITY-34 part 1: a rack macro's LFO (shape 0 sine, 1 triangle, 2 saw, 3 square, 4 random; division 0 to 7 from 1/16 to 8 bars).
 // PARITY-34 part 2: a rack macro's envelope follower: it follows the level of Session track `track` (-1 keeps the one it has).
 struct SetMacroFollower { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int track{-1}; double attackMs{10}, releaseMs{200}, depth{0.5}, gain{1}, curve{0}, threshold{0}; };
@@ -336,7 +336,7 @@ struct StretchSongClip { std::uint32_t clip{}; std::int64_t tick{}; };
 enum class TrackVersionAction { add, play, rename, remove };
 struct EditTrackVersion { int track{}; TrackVersionAction action{}; int version{}; std::string name; };
 // Replaces an audio clip's volume or pan envelope (PARITY-18); no points removes it.
-struct SetSongClipEnvelope { std::uint32_t clip{}; timeline::ClipEnvelopeTarget target{}; std::vector<timeline::EnvelopePoint> points; };
+struct SetSongClipEnvelope { std::uint32_t clip{}; timeline::ClipEnvelopeTarget target{}; std::vector<timeline::EnvelopePoint> points; std::optional<std::int64_t> loop{}; };
 struct SlipSongClips { timeline::Ids clips; std::int64_t ticks{}; };
 struct DeleteSongClips { timeline::Ids clips; bool followAutomation{}; };
 struct SetSongClipsMuted { timeline::Ids clips; bool muted{}; };
