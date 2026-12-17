@@ -533,6 +533,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetLivePreset>(&command))
         return c->preset >= 0 && c->preset < alien::presetCount ? "Play the live synth with the sound " + juce::String(alien::presetNames[static_cast<std::size_t>(c->preset)])
                                                                : "Play the live synth with preset " + juce::String(c->preset);
+    if (const auto* c = std::get_if<SetLiveUserPatch>(&command))
+        return c->base >= 0 && c->base < alien::presetCount
+            ? "Play the live synth with a custom patch based on " + juce::String(alien::presetNames[static_cast<std::size_t>(c->base)])
+            : "Play the live synth with a custom patch";
     if (const auto* c = std::get_if<SetLaunchQuantization>(&command))
         return c->steps == 4 ? juce::String("Launch Session clips on the next beat") : c->steps == 16 ? juce::String("Launch Session clips on the next bar")
                                                                                                     : "Launch Session clips every " + juce::String(c->steps) + " steps";
@@ -676,7 +680,19 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetTrackSend>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.send[static_cast<std::size_t>(c->returnSlot)] = static_cast<float>(c->level); return {}; }
     if (const auto* c = std::get_if<SetTrackSendMode>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.sendPre[static_cast<std::size_t>(c->returnSlot)] = c->preFader; return {}; }
     if (const auto* c = std::get_if<SetMasterVolume>(&command)) { d.masterGain=static_cast<float>(c->gain); return {}; }
-    if (const auto* c = std::get_if<SetLivePreset>(&command)) { d.livePreset = c->preset; return {}; }
+    if (const auto* c = std::get_if<SetLivePreset>(&command)) {
+        d.livePreset = c->preset;
+        d.liveUsesCustom = false;
+        if (c->preset >= 0 && c->preset < alien::presetCount)
+            d.liveCustomPatch = alien::presets[static_cast<std::size_t>(c->preset)];
+        return {};
+    }
+    if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) {
+        d.livePreset = c->base;
+        d.liveUsesCustom = true;
+        d.liveCustomPatch = c->patch;
+        return {};
+    }
     if (const auto* c = std::get_if<SetStepOn>(&command)) { d.steps.on[static_cast<std::size_t>(c->step)] = c->on; return {}; }
     if (const auto* c = std::get_if<SetStepPitch>(&command)) { d.steps.pitch[static_cast<std::size_t>(c->step)] = c->pitch; return {}; }
     if (const auto* c = std::get_if<SetStepVelocity>(&command)) { d.steps.velocity[static_cast<std::size_t>(c->step)] = c->velocity; return {}; }
@@ -942,6 +958,10 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto* c = std::get_if<ImportSongAudio>(&command)) { object_ids::PreviewScope trial; auto candidate = d; return song_audio_import::apply(candidate, c->request); }   // a trial run takes no identities
     if (const auto* c = std::get_if<SetLivePreset>(&command))
         return c->preset >= 0 && c->preset < alien::presetCount ? juce::String{} : "Synth presets are numbered 0 to " + juce::String(alien::presetCount - 1) + ".";
+    if (const auto* c = std::get_if<SetLiveUserPatch>(&command))
+        return user_synth::validLive(c->base, c->patch) ? juce::String{}
+            : "A live user patch needs a factory base from 0 to " + juce::String(alien::presetCount - 1)
+              + " and editable values in range.";
     if (const auto* c = std::get_if<SetLaunchQuantization>(&command))
         return c->steps == 4 || c->steps == 16 ? juce::String{} : juce::String("Session clips launch on the next beat (4 steps) or the next bar (16 steps).");
     if (const auto* c = std::get_if<SetTrackVolume>(&command)) {
@@ -1210,6 +1230,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackSendMode>(&command)) return controller.setTrackSendMode(c->track, c->returnSlot, c->preFader);
     if (const auto* c = std::get_if<SetMasterVolume>(&command)) return controller.setMasterVolume(c->gain);
     if (const auto* c = std::get_if<SetLivePreset>(&command)) return controller.setLivePreset(c->preset);
+    if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) return controller.setLiveUserPatch(c->base, c->patch);
     if (const auto* c = std::get_if<SetStepOn>(&command)) return controller.setStepOn(c->step, c->on);
     if (const auto* c = std::get_if<SetStepPitch>(&command)) return controller.setStepPitch(c->step, c->pitch);
     if (const auto* c = std::get_if<SetStepVelocity>(&command)) return controller.setStepVelocity(c->step, c->velocity);

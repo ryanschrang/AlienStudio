@@ -4,6 +4,7 @@
 #include "SessionProject.h"
 #include "DrumPadFxJson.h"
 #include "ControllerMappingJson.h"
+#include "UserSynthPatch.h"
 
 namespace alien {
 
@@ -107,7 +108,8 @@ bool SessionProjectData::valid() const noexcept {
         || bpm < timeline::minTempo || bpm > timeline::maxTempo || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
         || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
         || !recording.valid() || !tuning.valid() || !exportSettings.valid()
-        || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns))
+        || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns)
+        || (synthUsesCustom && !user_synth::validLive(synthPreset, synthPatch)))
         return false;
     if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty() || !masterPlugins.midiEffect.empty() || !masterPlugins.padInserts.empty()) return false;
     for (const auto& pluginRack : plugins) if (!pluginRack.valid()) return false;
@@ -604,6 +606,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         rootObject->setProperty("controllerMappings", juce::var(mappings));
     }
     rootObject->setProperty("synthPreset", project.synthPreset);
+    if (project.synthUsesCustom) rootObject->setProperty("synthPatch", user_synth::toVar(project.synthPreset, project.synthPatch)); // format 118
     if (!project.synthDrum.isDefault()) rootObject->setProperty("synthDrum", rack::detail::drumToVar(project.synthDrum));   // format 60
     if (!project.synthStrings.isDefault()) rootObject->setProperty("synthStrings", rack::detail::stringsToVar(project.synthStrings));
     rootObject->setProperty("masterGain", project.masterGain);
@@ -1694,6 +1697,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         parsed.tuning = std::move(tuning);
     }
     parsed.synthPreset = static_cast<int>(synthPreset);
+    parsed.synthPatch = presets[static_cast<std::size_t>(parsed.synthPreset)];
+    if (rootObject->hasProperty("synthPatch")) {
+        if (formatVersion < 118) { error = "A live synth custom patch requires format 118."; return false; }
+        const auto loaded = user_synth::fromVar(rootObject->getProperty("synthPatch"));
+        if (!loaded || loaded->base != parsed.synthPreset) {
+            error = "Invalid live synth custom patch."; return false;
+        }
+        parsed.synthUsesCustom = true;
+        parsed.synthPatch = loaded->patch;
+    }
     if ((rootObject->hasProperty("synthDrum") && !rack::detail::drumFromVar(rootObject->getProperty("synthDrum"), parsed.synthDrum))
         || (rootObject->hasProperty("synthStrings") && !rack::detail::stringsFromVar(rootObject->getProperty("synthStrings"), parsed.synthStrings))) {
         error = "Invalid live synth drum or string settings."; return false;   // format 60

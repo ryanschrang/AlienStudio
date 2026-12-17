@@ -7,6 +7,7 @@
 #include "SessionAudioClip.h"
 #include "SessionProject.h"
 #include "TrackMixer.h"
+#include "UserSynthPatch.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <array>
@@ -172,6 +173,8 @@ struct ProjectDocument {
     float crossfadePosition{}; // Session mixer crossfader (-1 A .. +1 B); format 101
     RecordSettings recording; // metronome, count-in and recording options
     int livePreset{};
+    bool liveUsesCustom{};       // format 118: live keyboard / step synth plays liveCustomPatch
+    Patch liveCustomPatch{};     // when liveUsesCustom; factory fields outside the editor come from livePreset
     DrumSettings liveDrum;       // how the live synth plays a drum preset (format 60)
     StringSettings liveStrings;  // and a string preset
     int selectedTrack{};
@@ -614,7 +617,9 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
-    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
+    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
+        || (a.liveUsesCustom && !user_synth::sameEditable(a.liveCustomPatch, b.liveCustomPatch))
+        || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
         || a.steps.on != b.steps.on || a.steps.pitch != b.steps.pitch || a.steps.velocity != b.steps.velocity
         || a.tracks.size() != b.tracks.size() || a.scenes.size() != b.scenes.size())
         return false;
@@ -682,7 +687,10 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.exportSettings = doc.exportSettings;
     data.trackFolders = doc.trackFolders;
     data.controllerMappings = doc.controllerMappings;
-    data.synthPreset = doc.livePreset; data.synthDrum = doc.liveDrum; data.synthStrings = doc.liveStrings;
+    data.synthPreset = doc.livePreset;
+    data.synthUsesCustom = doc.liveUsesCustom;
+    data.synthPatch = doc.liveUsesCustom ? doc.liveCustomPatch : presets[static_cast<std::size_t>(juce::jlimit(0, presetCount - 1, doc.livePreset))];
+    data.synthDrum = doc.liveDrum; data.synthStrings = doc.liveStrings;
     for (int t = 0; t < doc.trackCount(); ++t) {
         const auto& track = doc.tracks[static_cast<std::size_t>(t)];
         data.plugins[t] = track.plugins;
@@ -762,7 +770,11 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.exportSettings = data.exportSettings;
     doc.trackFolders = data.trackFolders;
     doc.controllerMappings = data.controllerMappings;
-    doc.livePreset = data.synthPreset; doc.liveDrum = data.synthDrum; doc.liveStrings = data.synthStrings;
+    doc.livePreset = data.synthPreset;
+    doc.liveUsesCustom = data.synthUsesCustom;
+    doc.liveCustomPatch = data.synthUsesCustom ? data.synthPatch
+        : presets[static_cast<std::size_t>(juce::jlimit(0, presetCount - 1, data.synthPreset))];
+    doc.liveDrum = data.synthDrum; doc.liveStrings = data.synthStrings;
     for (int t = 0; t < data.trackCount(); ++t) {
         auto& track = doc.tracks[static_cast<std::size_t>(t)];
         track.plugins = data.plugins[t];

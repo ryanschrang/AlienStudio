@@ -620,6 +620,8 @@ public:
     timeline::TempoMap songTempo() const noexcept { return {doc.timeline.tempoChanges, static_cast<double>(doc.bpm)}; }
     // Live side of SetLivePreset and SetLaunchQuantization. CommandEngine owns the history entry.
     bool setLivePreset(int preset);
+    // Live side of SetLiveUserPatch: a saved user patch for the live keyboard and step synth (PARITY-15).
+    bool setLiveUserPatch(int base, const Patch& patch);
     // Live side of SetLiveDrum and SetLiveStrings: the live synth's drum and string settings, heard from the next block.
     bool setLiveSoundSettings(const DrumSettings& drum, const StringSettings& strings);
     bool setLaunchQuantization(int steps);
