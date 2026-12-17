@@ -285,6 +285,22 @@ static void hostTests() {
         check(racks[0].effects[4].stateBase64 == encoded("live"), "while the healthy plugin's state is captured as usual");
         check(host.diagnosticLog().read().contains("crashed while loading"), "the failure is written to the log");
     }
+    // REQ-05: with plugins off nothing third-party is created, and every saved state survives a snapshot.
+    {
+        add("off", plan());
+        auto runtime = std::make_unique<PluginRuntime>(); PluginHost host(*runtime, {}, factory);
+        std::vector<PluginRackState> racks(1); PluginRackState master;
+        racks[0].effects = {stateFor("off", false, encoded("abc"))};
+        const auto saved = racks;
+        host.externalPluginsOff = true;
+        const auto errors = host.restore(racks, master, 48000);
+        check(errors.contains("switched off") && !runtime->racks[0].effects[0].processor, "a plugin is left unloaded");
+        host.snapshot(racks, master);
+        check(racks[0].effects[0] == saved[0].effects[0], "and keeps its saved state");
+        host.externalPluginsOff = false;
+        host.restore(racks, master, 48000);
+        check(runtime->racks[0].effects[0].processor != nullptr, "it loads once plugins are on again");
+    }
     // T1-09: a crash is passed to onCrash, which may block the plugin, and the report then says so. A host
     // that refuses blocked plugins through its preflight leaves them unloaded next time. Invalid audio is not a crash.
     {

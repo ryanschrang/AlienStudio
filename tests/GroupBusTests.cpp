@@ -150,6 +150,21 @@ static void silentTrackSkip() {
     require(approx(rig.settled().first, 0.3f) && rig.bus(0).peak.load() > 0.19f, "and is heard through it again once it plays");
 }
 
+static void dimSolo() {
+    Rig rig;
+    rig.route(0, 0);
+    rig.engine->cueOutput.soloDim.store(0.5f);
+    require(approx(rig.settled().first, 0.3f), "dim solo changes nothing while nothing is soloed");
+    rig.track(1).solo.store(true);
+    require(approx(rig.settled().first, 0.2f), "the other track, and its bus, play at the dim level");
+    rig.track(1).solo.store(false); rig.track(0).solo.store(true);
+    require(approx(rig.settled().first, 0.25f), "and so does a track on the master");
+    rig.track(1).mute.store(true);
+    require(approx(rig.settled().first, 0.2f), "mute still silences a dimmed track");
+    rig.track(1).mute.store(false); rig.engine->cueOutput.soloDim.store(0.0f);
+    require(approx(rig.settled().first, 0.2f), "with dim off the other track is silent again");
+}
+
 static void soloAcrossBuses() {
     Rig rig;
     rig.route(0, 0);
@@ -902,6 +917,7 @@ int main(int argc, char** argv) {
     silentBusSkip();
     silentTrackSkip();
     soloAcrossBuses();
+    dimSolo();
     busDelayCompensation();
     busRoutingLogic();
     busToBusAudio();

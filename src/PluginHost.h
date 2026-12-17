@@ -201,6 +201,9 @@ public:
     // Message thread: asked before a VST3 plugin is loaded into the session. An empty answer means go ahead;
     // anything else is the reason it must not be (the slot stays in the project with its saved settings).
     std::function<juce::String(const juce::PluginDescription&)> preflight;
+    // Message thread: the next restore leaves every plugin that is not a stock one unloaded, for a project opened
+    // with plugins off. Its slot keeps the saved state, as a missing plugin's does.
+    bool externalPluginsOff{};
     // Message thread: a plugin crashed while being hosted (while loading, preparing, processing, saving its
     // state, answering a query or with its editor). Given its saved description and what happened; answers
     // true if the plugin is now blocked from loading again, which the report then says.
@@ -1019,6 +1022,15 @@ private:
         slot.instanceId=state.instanceId;
         slot.wet.set(state.wet);
         juce::String error; fault::Fault fault;
+        if (externalPluginsOff)
+            if (auto xml=juce::parseXML(state.descriptionXml); xml) {
+                juce::PluginDescription description;
+                if (description.loadFromXml(*xml) && !stock::isStock(description)) {
+                    slot.bypass=state.bypass;
+                    errors+=slot.name+" is switched off\n"; loadProblems[{rack,index}]="switched off";
+                    return;
+                }
+            }
         if (PluginRuntime::isLayerSlot(index) || rack>=maxSessionTracks)
             if (auto xml=juce::parseXML(state.descriptionXml); xml) {
                 juce::PluginDescription description;

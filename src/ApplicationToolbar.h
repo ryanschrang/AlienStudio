@@ -28,6 +28,7 @@ public:
         scriptConsole, publishSnapshot, openSharedSnapshot,
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
+        openPluginsOff = 1060, loadOffPlugins,
         viewBase = 2000, viewCount = 9,
         versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
         recentBase = 2200, recentCount = 10,     // File > Open recent, most recent first
@@ -39,6 +40,7 @@ public:
         bool viewDetached{}, hasDetachedViews{};
         int view{};
         juce::String undoLabel, redoLabel;
+        bool pluginsOff{};
     };
     std::function<State()> queryState;
     // CLOUD-01: whether saves keep versions, and the open project's kept versions (newest first). Asked only
@@ -108,7 +110,8 @@ public:
         switch (id) {
             case newProject: case openProject: case save: case saveAs: case savePortable:
             case newEmptyProject: case saveTemplate: case saveDefaultTemplate: case clearDefaultTemplate: case clearRecentProjects:
-            case saveWindowLayout: case resetWindowLayout: return idle;
+            case saveWindowLayout: case resetWindowLayout: case openPluginsOff: return idle;
+            case loadOffPlugins: return idle && s.pluginsOff;
             case separateAudioStems: case addStemsFromFolder: case scriptConsole: case publishSnapshot: case openSharedSnapshot: return idle;
             case exportSong: return idle && s.hasSong;
             case exportLoop: return idle && s.hasSong && s.hasLoop;
@@ -175,6 +178,8 @@ public:
                     menu.addSubMenu(locale::tr(locale::Id::newFromTemplate), fromTemplate, enabled(newEmptyProject, s));
                 }
                 item(openProject, locale::tr(locale::Id::openProject), keymap.shortcutFor(keys::Action::openProject));
+                item(openPluginsOff, locale::tr(locale::Id::openPluginsOff));
+                if (s.pluginsOff) item(loadOffPlugins, locale::tr(locale::Id::loadOffPlugins));
                 {
                     const auto recent = queryRecentProjects ? queryRecentProjects() : RecentProjects{};
                     juce::PopupMenu recentMenu;

@@ -850,6 +850,18 @@ public:
                 refreshCueOutput();
             };
             refreshCueOutput();
+            dimSelector.setName("Solo dim");
+            dimSelector.setTooltip("What solo does to the other tracks: silence them, or play them quieter. Exports are not affected.");
+            const char* labels[]{"Solo: mute", "Solo: -12 dB", "Solo: -18 dB", "Solo: -24 dB"};
+            for (int i = 0; i < 4; ++i) dimSelector.addItem(labels[i], i + 1);
+            const float dim = cueControls->soloDim.load();
+            dimSelector.setSelectedId(dim <= 0.0f ? 1 : dim > 0.2f ? 2 : dim > 0.09f ? 3 : 4, juce::dontSendNotification);
+            dimSelector.onChange = [this] {
+                constexpr float decibels[]{-100.0f, -12.0f, -18.0f, -24.0f};
+                const int id = dimSelector.getSelectedId();
+                if (id >= 1 && id <= 4) cueControls->soloDim.store(juce::Decibels::decibelsToGain(decibels[id - 1], -100.0f));
+            };
+            addAndMakeVisible(dimSelector);
         }
         for (auto* c : std::array<juce::Component*, 4>{&title, &gainLabel, &gain, &meter}) addAndMakeVisible(c);
         title.setText("MASTER", juce::dontSendNotification);
@@ -898,6 +910,8 @@ public:
             cueSelector.setBounds(r.removeFromBottom(24));
             cueLabel.setBounds(r.removeFromBottom(14));
             r.removeFromBottom(4);
+            dimSelector.setBounds(r.removeFromBottom(24));
+            r.removeFromBottom(4);
         }
         gainLabel.setBounds(r.removeFromTop(12));
         r.removeFromTop(4);
@@ -929,7 +943,7 @@ private:
     std::function<void()> commandExecuted;
     CueOutputControls* cueControls;
     juce::Label cueLabel;
-    juce::ComboBox cueSelector;
+    juce::ComboBox cueSelector, dimSelector;
     std::uint64_t shownOutputs{};
     int shownCueTarget{};
 
