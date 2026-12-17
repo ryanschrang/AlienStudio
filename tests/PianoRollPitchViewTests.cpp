@@ -174,11 +174,41 @@ static void arrows() {
     std::puts("PASS: arrow keys step through the shown rows");
 }
 
+// The Piano Roll relabels itself in Spanish and back, menus included.
+static void spanishLabels() {
+    const auto holds = [](const juce::Component& parent, const juce::String& text) {
+        for (auto* child : parent.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button != nullptr && button->getButtonText() == text) return true;
+        return false;
+    };
+    const auto lists = [](const juce::PopupMenu& menu, const juce::String& text) {
+        for (juce::PopupMenu::MenuItemIterator it(menu, true); it.next();)
+            if (it.getItem().text == text) return true;
+        return false;
+    };
+    PianoRollEditor roll;
+    require(holds(roll, "Load example") && lists(roll.buildEditMenu(), "Copy"), "English to start with");
+    alien::locale::setLanguage(alien::locale::Language::spanish);
+    roll.applyLanguage();
+    require(holds(roll, "Cargar ejemplo"), "a button in Spanish");
+    require(lists(roll.buildEditMenu(), "Copiar") && lists(roll.buildEditMenu(), juce::String::fromUTF8("Rueda de tono")),
+            "menu items and lane names in Spanish");
+    alien::locale::setLanguage(alien::locale::Language::english);
+    roll.applyLanguage();
+    require(holds(roll, "Load example") && lists(roll.buildEditMenu(), "Pitch Bend"), "and back to English");
+    for (const auto& a : alien::locale::phrases)
+        for (const auto& b : alien::locale::phrases)
+            require((&a == &b) == (std::string_view(a.en) == b.en) && (&a == &b) == (std::string_view(a.es) == b.es),
+                    "each wording is listed once, so it translates both ways");
+    std::puts("PASS: the piano roll in Spanish");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     rowLists();
     views();
     gestures();
     arrows();
+    spanishLabels();
     return 0;
 }
