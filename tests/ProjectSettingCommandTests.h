@@ -103,7 +103,8 @@ static void projectSettingCommandChecks() {
         require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 118
                 && juce::JSON::parse(json).hasProperty("synthPatch"), "custom live patch is written in format 118");
         alien::SessionProjectData roundTrip; juce::String loadError;
-        require(alien::parseSessionProject(json, roundTrip, loadError), loadError.toRawUTF8());
+        const bool loaded = alien::parseSessionProject(json, roundTrip, loadError);
+        require(loaded, loadError.isNotEmpty() ? loadError.toRawUTF8() : "custom live patch failed to parse");
         require(roundTrip.synthUsesCustom && roundTrip.synthPatch.cutoff == 1234 && roundTrip.synthPatch.attack == 0.42,
                 "parsed project keeps the custom patch");
         const auto restored = alien::fromProjectData(roundTrip);
@@ -111,8 +112,9 @@ static void projectSettingCommandChecks() {
         auto older = juce::JSON::parse(json);
         older.getDynamicObject()->setProperty("version", 117);
         alien::SessionProjectData refused;
-        require(!alien::parseSessionProject(juce::JSON::toString(older), refused, loadError)
-                && loadError.contains("118"), "synthPatch before format 118 is refused");
+        loadError.clear();
+        const bool acceptedLegacy = alien::parseSessionProject(juce::JSON::toString(older), refused, loadError);
+        require(!acceptedLegacy && loadError.contains("118"), "synthPatch before format 118 is refused");
         require(c.undo() && alien::sameContent(before, c.document()), "leave the project setting suite on the baseline");
     }
 }

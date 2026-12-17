@@ -159,7 +159,7 @@ inline std::optional<Preset> fromVar(const juce::var& value) {
         if (!field.isDouble() && !field.isInt()) return std::nullopt;
         preset.patch.*control.field = static_cast<double>(field);
     }
-    if (!valid(preset)) return std::nullopt;
+        if (!validLive(preset.base, preset.patch)) return std::nullopt;
     return preset;
 }
 
