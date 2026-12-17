@@ -784,6 +784,7 @@ private:
                 case Menu::newEmptyProject:newEmptyProject();break;
                 case Menu::openProject:openProject();break;
                 case Menu::openPluginsOff:openProjectPluginsOff();break;
+                case Menu::importTracks:importProjectTracks();break;
                 case Menu::loadOffPlugins:loadSwitchedOffPlugins();break;
                 case Menu::saveTemplate:controller.chooseTemplateToSave();break;
                 case Menu::saveDefaultTemplate:controller.saveAsDefaultTemplate();break;
@@ -1651,6 +1652,57 @@ private:
         if (project.existsAsFile()) return project.getSiblingFile(project.getFileNameWithoutExtension() + " takes");
         return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Alien Studio takes");
     }
+    // REQ-08: pick a project, tick the tracks to bring in, import them as one Undo step.
+    void importProjectTracks() {
+        controller.chooseProjectToImportFrom([this](std::shared_ptr<const alien::project_import::Request> loaded, const juce::String& error) {
+            if (loaded == nullptr) { statusBar.setProjectStatus("Could not read that project: " + error, error); return; }
+            struct Ticks : juce::Component {
+                juce::OwnedArray<juce::ToggleButton> boxes;
+                juce::Viewport view;
+                juce::Component list;
+            };
+            auto ticks = std::make_shared<Ticks>();
+            const auto& tracks = loaded->source->tracks;
+            constexpr int row = 24, width = 320;
+            for (std::size_t t = 0; t < tracks.size(); ++t) {
+                auto* box = ticks->boxes.add(new juce::ToggleButton(tracks[t].name));
+                box->setBounds(0, static_cast<int>(t) * row, width - 20, row);
+                ticks->list.addAndMakeVisible(box);
+            }
+            ticks->list.setSize(width - 20, static_cast<int>(tracks.size()) * row);
+            ticks->view.setViewedComponent(&ticks->list, false);
+            ticks->view.setBounds(0, 0, width, std::min(12, static_cast<int>(tracks.size())) * row);
+            ticks->addAndMakeVisible(ticks->view);
+            ticks->setSize(width, ticks->view.getHeight());
+            auto* window = new juce::AlertWindow("Import tracks", "Tick the tracks to add to this project.", juce::MessageBoxIconType::NoIcon, this);
+            window->addCustomComponent(ticks.get());
+            window->addButton("Import", 1, juce::KeyPress(juce::KeyPress::returnKey));
+            window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            juce::Component::SafePointer<MainComponent> safe(this);
+            window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, ticks, loaded](int result) {
+                window->removeCustomComponent(0);
+                if (result != 1 || safe == nullptr) return;
+                auto request = std::make_shared<alien::project_import::Request>(*loaded);
+                for (int t = 0; t < ticks->boxes.size(); ++t) if (ticks->boxes[t]->getToggleState()) request->tracks.push_back(t);
+                juce::StringArray notes;
+                auto preview = safe->controller.document();
+                const auto refused = alien::project_import::apply(preview, *request, &notes);
+                const auto done = refused.isEmpty()
+                    ? alien::command::CommandEngine(safe->controller).execute(alien::command::ImportProjectTracks{request})
+                    : alien::command::Result{};
+                if (refused.isNotEmpty() || !done.ok) {
+                    const auto why = refused.isNotEmpty() ? refused : done.error;
+                    safe->statusBar.setProjectStatus(why, why);
+                    return;
+                }
+                const auto message = "Imported " + juce::String(static_cast<int>(request->tracks.size()))
+                    + (request->tracks.size() == 1 ? " track. " : " tracks. ") + notes.joinIntoString(" ");
+                safe->statusBar.setProjectStatus(message, message);
+                safe->refreshAll();
+            }), true);
+        });
+    }
+
     void startSongTake() {
         if (activeCapture) { statusBar.setProjectStatus("Finish the Audio lab take first.", {}); return; }
         auto* device = audio.getCurrentAudioDevice();

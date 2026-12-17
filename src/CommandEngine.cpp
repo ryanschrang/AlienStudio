@@ -602,6 +602,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetTrackPan>(&command)) return "Set pan of " + detail::trackTitle(d, c->track) + " to " + juce::String(c->pan, 6);
     if (const auto* c = std::get_if<SetTrackMute>(&command)) return juce::String(c->muted ? "Mute " : "Unmute ") + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackSolo>(&command)) return juce::String(c->soloed ? "Solo " : "Unsolo ") + detail::trackTitle(d, c->track);
+    if (const auto* c = std::get_if<ImportProjectTracks>(&command)) {
+        const auto count = c->request ? static_cast<int>(c->request->tracks.size()) : 0;
+        return "Import " + juce::String(count) + (count == 1 ? " track" : " tracks") + " from another project";
+    }
     const auto& c = std::get<ColorTrack>(command);
     return "Colour " + detail::trackTitle(d, c.track) + " with colour " + juce::String(c.colour);
 }
@@ -618,6 +622,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     }
     if (const auto edit = sidechainEdit(command)) return sidechain_edit::apply(d, *edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return preset_edit::apply(d, *edit);
+    if (const auto* edit = std::get_if<ImportProjectTracks>(&command)) return edit->request ? project_import::apply(d, *edit->request) : juce::String("Choose at least one track to import.");
     if (const auto* edit = std::get_if<RecordAudioTakes>(&command)) return edit->prepared ? recorded_take::apply(d, *edit->prepared) : juce::String("There are no prepared recorded takes.");
     if (const auto* edit = std::get_if<FreezeTrack>(&command)) return freeze_edit::install(d, *edit, ToneEngine::audioClipLevel);
     if (const auto* edit = std::get_if<PlaceHarmonicMidi>(&command)) return song_placement::applyHarmonicMidi(d, *edit);
@@ -789,6 +794,7 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto edit = busEdit(command)) return bus_edit::refusal(d, *edit);
     if (const auto edit = sidechainEdit(command)) return sidechain_edit::refusal(d, *edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return preset_edit::refusal(d, *edit);
+    if (const auto* edit = std::get_if<ImportProjectTracks>(&command)) return edit->request ? project_import::refusal(d, *edit->request) : juce::String("Choose at least one track to import.");
     if (const auto* edit = std::get_if<RecordAudioTakes>(&command)) return edit->prepared ? juce::String{} : juce::String("There are no prepared recorded takes.");
     if (std::holds_alternative<FreezeTrack>(command)) return {}; // validated by the prepared render reducer
     if (std::holds_alternative<PlaceHarmonicMidi>(command)) return {}; // the reducer validates the entire placement
@@ -1093,6 +1099,9 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
             audioBytes += bytes;
         }
         else if (const auto* f = std::get_if<FreezeTrack>(&command)) audioBytes += f->audio->decodedBytes();
+        else if (const auto* i = std::get_if<ImportProjectTracks>(&command)) {
+            if (i->request) for (const auto& clip : project_import::audio(*i->request)) audioBytes += clip->decodedBytes();
+        }
     if (audioBytes > controller.availableAudioBytes()) return refused("Session audio storage is full (512 MiB limit)");
     const ProjectDocument before = controller.document();
     for (std::size_t i = 0; i < commands.size(); ++i)
@@ -1156,6 +1165,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     }
     if (const auto edit = sidechainEdit(command)) return controller.applySidechainCommand(*edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return controller.applyPluginPresetCommand(*edit);
+    if (const auto* edit = std::get_if<ImportProjectTracks>(&command)) return controller.applyImportTracksCommand(*edit->request);
     if (const auto* edit = std::get_if<RecordAudioTakes>(&command)) return controller.applyRecordedTakesCommand(*edit->prepared);
     if (const auto* edit = std::get_if<FreezeTrack>(&command)) return controller.applyFreezeTrackCommand(*edit);
     if (const auto* edit = std::get_if<PlaceHarmonicMidi>(&command)) return controller.applyHarmonicMidiCommand(*edit);

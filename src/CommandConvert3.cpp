@@ -72,5 +72,6 @@ ALIEN_COMMAND_CONVERSION(SetTrackFolders)
 ALIEN_COMMAND_CONVERSION(StretchSongClip)
 ALIEN_COMMAND_CONVERSION(EditTrackVersion)
 ALIEN_COMMAND_CONVERSION(SetSongClipEnvelope)
-static_assert(std::variant_size_v<CommandVariant> == 224, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(ImportProjectTracks)
+static_assert(std::variant_size_v<CommandVariant> == 225, "list a new command type above");
 } // namespace alien::command

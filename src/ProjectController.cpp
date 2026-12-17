@@ -2296,6 +2296,86 @@ void ProjectController::beginProjectOpen(const juce::File& file, bool recovered,
     pool.addJob(std::move(job));
 }
 
+void ProjectController::chooseProjectToImportFrom(ImportSourceReady done) {
+    if (!canEditMidiClips()) return;
+    projectFileChooser = std::make_unique<juce::FileChooser>("Import tracks from an Alien Studio project",
+        projectFile.getParentDirectory(), "*.alienstudio");
+    std::weak_ptr<int> token = alive;
+    projectFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [this, token, done](const juce::FileChooser& chooser) {
+            if (token.lock() != nullptr && chooser.getResult().existsAsFile()) loadImportSource(chooser.getResult(), done);
+        });
+}
+
+void ProjectController::loadImportSource(const juce::File& file, ImportSourceReady done) {
+    if (busy) return;
+    setBusy(true);
+    status(ui8("Reading project\xe2\x80\xa6"), {});
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, file, done = std::move(done)] {
+        auto result = std::make_shared<LoadResult>(loadProjectFile(file, false));
+        juce::MessageManager::callAsync([this, token, file, result, done] {
+            if (token.lock() == nullptr) return;
+            setBusy(false);
+            if (result->error.isNotEmpty()) { done(nullptr, result->error); return; }
+            auto loaded = std::make_shared<ProjectDocument>(fromProjectData(result->project));
+            auto request = std::make_shared<project_import::Request>();
+            for (int s = 0; s < loaded->sceneCount(); ++s)
+                for (int t = 0; t < loaded->trackCount(); ++t) {
+                    auto clip = loaded->clip(t, s);
+                    if (clip.audioFilePath.isEmpty()) continue;
+                    const auto resolved = resolveProjectAudio(file, clip.audioFilePath);
+                    if (resolved != juce::File{}) {
+                        clip.audioFilePath = resolved.getFullPathName();
+                        clip.audioFileName = resolved.getFileName();
+                    } else clip.audioFileName = MissingMedia::fileNameOf(clip.audioFilePath);
+                    const auto cell = static_cast<std::size_t>(s * loaded->trackCount() + t);
+                    clip.audio = result->audio[cell];
+                    if (const auto pitched = result->pitchRenders.find(cell); pitched != result->pitchRenders.end())
+                        clip.audioPitchRender = pitched->second;
+                    loaded->setClip(t, s, clip, true);
+                    if (result->audio[cell] != nullptr) request->streams.push_back(result->audio[cell]);
+                }
+            for (int t = 0; t < loaded->trackCount(); ++t) for (int p = 0; p < drumPadCount; ++p) {
+                auto& track = loaded->tracks[static_cast<std::size_t>(t)];
+                if (result->drums[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)])
+                    track.drumAssets.edit(static_cast<std::size_t>(p)) = result->drums[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)];
+                if (track.drumPaths[static_cast<std::size_t>(p)].isNotEmpty()) {
+                    const auto resolved = resolveProjectAudio(file, track.drumPaths[static_cast<std::size_t>(p)]);
+                    if (resolved != juce::File{}) track.drumPaths.edit(static_cast<std::size_t>(p)) = resolved.getFullPathName();
+                }
+            }
+            request->source = loaded;
+            done(request, {});
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(std::move(job));
+}
+
+bool ProjectController::applyImportTracksCommand(const project_import::Request& request) {
+    if (!canEditMidiClips()) return false;
+    {
+        object_ids::PreviewScope identities;
+        auto candidate = doc;
+        if (project_import::apply(candidate, request).isNotEmpty()) return false;
+    }
+    if (!prepareEngineTracks(doc.trackCount() + static_cast<int>(request.tracks.size()), "Could not import the tracks")) return false;
+    if (beforeStructureEdit) beforeStructureEdit();
+    auto next = doc;   // with any freshly captured plugin state
+    if (project_import::apply(next, request).isNotEmpty()) return false;
+    const auto savedBytes = retainedBytes, savedSize = retained.size();
+    for (const auto& clip : project_import::audio(request))
+        if (!retain(clip)) { retained.resize(savedSize); retainedBytes = savedBytes; return false; }
+    for (const auto& stream : request.streams) registerStream(stream);
+    const int first = doc.trackCount();
+    doc = std::move(next);
+    for (int t = first; t < doc.trackCount(); ++t) publishStop(static_cast<std::size_t>(t));
+    pushDocumentToEngine();
+    if (onDocumentRestored) onDocumentRestored();   // the host loads the imported plugins
+    return true;
+}
+
 std::optional<session_audio_import::Plan> ProjectController::prepareAudioImport(const juce::File& file,int track,int scene,bool emptyOnly) const {
     if(!canEditMidiClips())return {};
     return session_audio_import::prepare(doc,file,track,scene,emptyOnly);
