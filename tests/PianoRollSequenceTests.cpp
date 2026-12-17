@@ -874,6 +874,19 @@ static void controllerPlaybackTests() {
     run(1);
     require(log.channels == (1u << 3), "controllers follow the channels the notes name");
     scheduler->stop(log);
+
+    // Channel pressure and program change play like the other lanes; stopping releases only the pressure.
+    constexpr int pressure = MidiControllerPoint::channelPressure, program = MidiControllerPoint::programChange;
+    auto lanes = std::make_unique<PianoRollPattern>(*pattern);
+    require(lanes->setControllerPoint({0, program, 5}) && lanes->setControllerPoint({0, pressure, 80}), "new lanes");
+    require(!lanes->setControllerPoint({0, program + 1, 0}) && !lanes->setControllerPoint({0, program, 128}), "lane limits");
+    log.events.clear();
+    require(scheduler->startAt(*lanes, 0, 0.0, log), "start a clip with a program");
+    run(1);
+    require(log.has(program, 5) && log.has(pressure, 80), "program and pressure play");
+    log.events.clear();
+    scheduler->stop(log);
+    require(log.has(pressure, 0) && !log.has(program, 0), "stopping releases pressure and leaves the program");
 }
 
 static void controllerPointTests() {

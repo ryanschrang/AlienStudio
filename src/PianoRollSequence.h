@@ -158,7 +158,7 @@ struct ClipGroove {
 // A clip controller lane's value, sent to a scheduler's send overload as it plays. `channels` is the set of MIDI
 // channels the clip's notes name: bit 0 for notes with none, bits 1-16 for that channel.
 struct ClipControl {
-    int controller{}; // CC 0..127 or MidiControllerPoint::pitchBend
+    int controller{}; // as MidiControllerPoint::controller
     int value{};
     std::uint32_t channels{1};
 };
@@ -172,9 +172,9 @@ struct ClipControl {
 // snapshot through a pointer (PianoRollMailbox, SharedPianoRoll) and the
 // scheduler copies the notes into storage of its own.
 struct MidiControllerPoint {
-    static constexpr int pitchBend = 128;
+    static constexpr int pitchBend = 128, channelPressure = 129, programChange = 130;   // beyond the CC numbers
     int tick{};
-    int controller{}; // CC 0..127 or channel pitch bend
+    int controller{}; // CC 0..127, channel pitch bend, channel pressure or program change
     int value{};
     static constexpr int maxValue(int controller) noexcept { return controller == pitchBend ? 16383 : 127; }
     auto key() const noexcept { return std::pair{tick, controller}; }
@@ -197,7 +197,7 @@ struct PianoRollPattern {
     bool empty() const noexcept { return notes.empty() && controllers.empty() && groove == ClipGroove{}; }
     bool validControllerPoint(MidiControllerPoint point) const noexcept {
         return point.tick >= 0 && point.tick < loopSteps * ticksPerStep
-            && point.controller >= 0 && point.controller <= MidiControllerPoint::pitchBend
+            && point.controller >= 0 && point.controller <= MidiControllerPoint::programChange
             && point.value >= 0 && point.value <= MidiControllerPoint::maxValue(point.controller);
     }
     bool setControllerPoint(MidiControllerPoint point) {
@@ -738,7 +738,7 @@ private:
         send(note.pitch, velocity, on);
     }
     void clearVoices() noexcept { voiceNote.fill(-1); voicesInUse = 0; }
-    static constexpr std::size_t controllerCount = MidiControllerPoint::pitchBend + 1;
+    static constexpr std::size_t controllerCount = MidiControllerPoint::programChange + 1;
     template<class Send>
     static constexpr bool sendsControls = std::is_invocable_v<Send&, ClipControl>;
     template<class Send>
@@ -751,7 +751,7 @@ private:
     // Where a controller rests when no clip is moving it, or -1 for one that keeps its last value.
     static constexpr int restValue(int controller) noexcept {
         if (controller == MidiControllerPoint::pitchBend) return 8192;
-        return controller == 1 || controller == 64 ? 0 : -1;
+        return controller == 1 || controller == 64 || controller == MidiControllerPoint::channelPressure ? 0 : -1;
     }
     template<class Send>
     void restoreControl(int controller, Send&& send) noexcept {
@@ -763,7 +763,8 @@ private:
     template<class Send>
     void restoreControls(Send&& send) noexcept {
         if constexpr (sendsControls<Send>)
-            for (int controller : {1, 64, MidiControllerPoint::pitchBend}) restoreControl(controller, send);
+            for (int controller : {1, 64, MidiControllerPoint::pitchBend, MidiControllerPoint::channelPressure})
+                restoreControl(controller, send);
         sent.fill(-1);
     }
     // The playhead was moved or the clip edited: each controller takes the value it would have had by playing here.
