@@ -1509,10 +1509,26 @@ private:
             liveSound(alien::command::SetLiveStrings{s.position, s.brightness, s.ring, s.stiffness, s.pressure, s.speed});
         };
         devicesView.onPresetChanged = [this](int preset) {
-            if (projectBusy || controller.isBusy() || controller.isRecording() || activeCapture || preset == controller.document().livePreset) return;
+            const auto& live = controller.document();
+            if (projectBusy || controller.isBusy() || controller.isRecording() || activeCapture
+                || (preset == live.livePreset && !live.liveUsesCustom)) return;
             releaseNotes();
             if (!alien::command::CommandEngine(controller).execute(alien::command::SetLivePreset{preset}).changed) return;
             devicesView.setPreset(preset);
+            stepsView.repaint();
+            updateEditorTitle();
+        };
+        devicesView.onUserPatchChanged = [this](alien::user_synth::Preset preset) {
+            const auto& live = controller.document();
+            if (projectBusy || controller.isBusy() || controller.isRecording() || activeCapture
+                || (live.liveUsesCustom && live.livePreset == preset.base
+                    && alien::user_synth::sameEditable(live.liveCustomPatch, preset.patch))) return;
+            releaseNotes();
+            if (!alien::command::CommandEngine(controller)
+                     .execute(alien::command::SetLiveUserPatch{preset.base, preset.patch})
+                     .changed)
+                return;
+            devicesView.setUserPatch(preset);
             stepsView.repaint();
             updateEditorTitle();
         };
@@ -1524,7 +1540,10 @@ private:
         const auto& d = controller.document();
         topBar.setTempo(d.bpm);
         topBar.setRecordSettings(d.recording);
-        devicesView.setPreset(d.livePreset);
+        if (d.liveUsesCustom)
+            devicesView.setUserPatch(alien::user_synth::Preset{"Custom", d.livePreset, d.liveCustomPatch});
+        else
+            devicesView.setPreset(d.livePreset);
         devicesView.presets().setSoundSettings(d.liveDrum, d.liveStrings);
         mixerPanel.rebuild();
         stepsView.refresh();

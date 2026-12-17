@@ -49,6 +49,7 @@ inline constexpr std::string_view supportedCommands[]{
     "SetBusVolume",
     "SetLaunchQuantization",
     "SetLivePreset",
+    "SetLiveUserPatch",
     "SetMasterVolume",
     "SetProjectScale",
     "SetRackChannelMute",

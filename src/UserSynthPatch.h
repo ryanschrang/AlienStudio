@@ -118,4 +118,73 @@ inline bool save(const juce::File& file, const std::vector<Preset>& entries) {
     return temp.getFile().replaceWithText(juce::JSON::toString(juce::var(data)))
         && temp.overwriteTargetFileWithTemporary();
 }
+
+// Editable continuous fields only: waveform and other factory fields come from `base`.
+inline bool sameEditable(const Patch& a, const Patch& b) noexcept {
+    for (const auto& control : controls)
+        if (a.*control.field != b.*control.field) return false;
+    return true;
+}
+
+inline bool validLive(int base, const Patch& patch) noexcept {
+    if (base < 0 || base >= presetCount) return false;
+    for (const auto& control : controls) {
+        const auto value = patch.*control.field;
+        if (!std::isfinite(value) || value < control.min || value > control.max) return false;
+    }
+    return true;
+}
+
+// Project / command JSON for a live custom patch (format 119). Writes `base` and every editable control.
+inline juce::var toVar(int base, const Patch& patch) {
+    juce::var value(new juce::DynamicObject());
+    auto* object = value.getDynamicObject();
+    object->setProperty("base", base);
+    for (const auto& control : controls) object->setProperty(control.key, patch.*control.field);
+    return value;
+}
+
+// Reads `base` plus editable controls. Missing optional controls inherit the factory base. Returns nullopt on bad input.
+inline std::optional<Preset> fromVar(const juce::var& value) {
+    if (!value.isObject()) return std::nullopt;
+    const auto base = value.getProperty("base", {});
+    if (!base.isInt()) return std::nullopt;
+    const int index = static_cast<int>(base);
+    if (index < 0 || index >= presetCount) return std::nullopt;
+    Preset preset{{}, index, presets[static_cast<std::size_t>(index)]};
+    for (std::size_t i = 0; i < controls.size(); ++i) {
+        const auto& control = controls[i];
+        if (i >= requiredControlCount && !value.hasProperty(control.key)) continue;
+        const auto field = value.getProperty(control.key, {});
+        if (!field.isDouble() && !field.isInt()) return std::nullopt;
+        preset.patch.*control.field = static_cast<double>(field);
+    }
+        if (!validLive(preset.base, preset.patch)) return std::nullopt;
+    return preset;
+}
+
+// Message thread publishes; audio thread reads the latest patch without locks or allocation.
+struct LivePatchSlot {
+    void clear() noexcept { active.store(false, std::memory_order_release); }
+    void publish(Patch patch) noexcept {
+        buffers[back] = patch;
+        back = middle.exchange(back | dirty, std::memory_order_acq_rel) & indexMask;
+        active.store(true, std::memory_order_release);
+    }
+    // Refresh the front slot when a newer publish is waiting, then return whether a custom patch is live.
+    bool consume(Patch& out) noexcept {
+        if ((middle.load(std::memory_order_acquire) & dirty) != 0)
+            front = middle.exchange(front, std::memory_order_acq_rel) & indexMask;
+        if (!active.load(std::memory_order_acquire)) return false;
+        out = buffers[front];
+        return true;
+    }
+private:
+    static constexpr unsigned dirty = 4, indexMask = 3;
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    std::array<Patch, 3> buffers{};
+    std::atomic<unsigned> middle{1};
+    unsigned front{}, back{2};
+    std::atomic<bool> active{false};
+};
 } // namespace alien::user_synth
