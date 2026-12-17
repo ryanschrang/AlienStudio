@@ -120,13 +120,21 @@ static void presetBrowserChecks() {
             && oldPresets->back().patch.wtTime == alien::presets[15].wtTime, "older patches inherit missing controls");
     browser.setUserPatchFile(patchFile);
     query("saved test");
-    require(browser.resultCount() == 1 && !apply->isEnabled(), "user patches appear in search and can be auditioned");
+    require(browser.resultCount() == 1, "user patches appear in search and can be auditioned");
     double auditionCutoff = 0.0;
+    alien::user_synth::Preset appliedUser{};
+    int userApplies = 0;
     browser.onPatchAudition = [&](alien::Patch patch, bool retrigger) { if (retrigger) auditionCutoff = patch.cutoff; };
+    browser.onApplyUser = [&](alien::user_synth::Preset preset) { appliedUser = std::move(preset); ++userApplies; browser.setCurrentUserPatch(appliedUser); };
+    require(apply->isEnabled(), "Use preset is available for a saved user patch");
     clickButton(*audition);
     require(auditionCutoff == custom.patch.cutoff, "browser auditions the stored user patch");
+    clickButton(*apply);
+    require(userApplies == 1 && appliedUser.name == custom.name && appliedUser.patch.cutoff == custom.patch.cutoff
+            && !apply->isEnabled(), "Use preset applies a user patch once and marks it current");
     require(patchFile.deleteFile(), "removes preset fixture");
     browser.onPatchAudition = {};
+    browser.onApplyUser = {};
 
     // Clear callbacks before referenced local counters leave scope.
     browser.onStop = {}; browser.onAudition = {}; browser.onApply = {};

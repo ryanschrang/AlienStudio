@@ -65,4 +65,56 @@ static void projectSettingCommandChecks() {
     require(cmd::describe(c.document(), cmd::SetLivePreset{0}).contains(alien::presetNames[0]), "SetLivePreset names the sound");
     require(cmd::describe(c.document(), cmd::SetLaunchQuantization{4}).contains("beat") && cmd::describe(c.document(), cmd::SetLaunchQuantization{16}).contains("bar"),
             "SetLaunchQuantization says beat or bar");
+
+    // PARITY-15: a saved user patch on the live / step synth.
+    {
+        const auto before = c.document();
+        alien::Patch patch = alien::presets[0];
+        patch.cutoff = 1234;
+        patch.attack = 0.42;
+        const cmd::SetLiveUserPatch set{0, patch};
+        const auto preview = commands.preview(cmd::Command{set});
+        require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && !engine->liveCustomPatch.consume(patch),
+                "SetLiveUserPatch Preview changes no live state");
+        const auto result = commands.execute(set);
+        require(result.ok && result.changed && d.liveUsesCustom && d.livePreset == 0 && d.liveCustomPatch.cutoff == 1234
+                && c.undoLabel() == "Change live sound", "SetLiveUserPatch stores the custom patch");
+        alien::Patch heard{};
+        require(engine->liveCustomPatch.consume(heard) && heard.cutoff == 1234 && heard.attack == 0.42,
+                "the engine plays the custom live patch");
+        const auto again = commands.execute(set);
+        require(again.ok && !again.changed, "the same custom patch again is no edit");
+        require(c.undo() && alien::sameContent(before, c.document()) && !engine->liveCustomPatch.consume(heard),
+                "Undo restores the factory live sound");
+        require(c.redo() && d.liveUsesCustom && engine->liveCustomPatch.consume(heard) && heard.cutoff == 1234 && c.undo(),
+                "Redo restores the custom patch");
+        require(commands.execute(cmd::SetLivePreset{2}).changed && !d.liveUsesCustom && !engine->liveCustomPatch.consume(heard)
+                && d.livePreset == 2, "a factory preset clears the custom live patch");
+        require(c.undo(), "undo factory after custom");
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+        require(parsed && parsed->index() == cmd::Command{set}.index(), "SetLiveUserPatch round-trips through JSON");
+        const auto bad = commands.execute(cmd::SetLiveUserPatch{-1, patch});
+        require(!bad.ok && bad.error.contains("factory base"), "a bad base is refused");
+
+        // Project JSON keeps the custom patch (format 119).
+        require(commands.execute(set).changed, "apply custom again for save");
+        const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 119
+                && juce::JSON::parse(json).hasProperty("synthPatch"), "custom live patch is written in format 119");
+        alien::SessionProjectData roundTrip; juce::String loadError;
+        const bool loaded = alien::parseSessionProject(json, roundTrip, loadError);
+        require(loaded, loadError.isNotEmpty() ? loadError.toRawUTF8() : "custom live patch failed to parse");
+        require(roundTrip.synthUsesCustom && roundTrip.synthPatch.cutoff == 1234 && roundTrip.synthPatch.attack == 0.42,
+                "parsed project keeps the custom patch");
+        const auto restored = alien::fromProjectData(roundTrip);
+        require(restored.liveUsesCustom && restored.liveCustomPatch.cutoff == 1234, "document restore keeps the custom patch");
+        auto older = juce::JSON::parse(json);
+        older.getDynamicObject()->setProperty("version", 118);
+        alien::SessionProjectData refused;
+        loadError.clear();
+        const bool acceptedLegacy = alien::parseSessionProject(juce::JSON::toString(older), refused, loadError);
+        require(!acceptedLegacy && loadError.contains("119"), "synthPatch before format 119 is refused");
+        require(c.undo() && alien::sameContent(before, c.document()), "leave the project setting suite on the baseline");
+    }
 }

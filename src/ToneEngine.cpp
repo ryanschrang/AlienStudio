@@ -258,7 +258,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const bool transportStarted = playNow && !previouslyPlaying;
     const bool transportStopped = previouslyPlaying && !playNow;
     wasPlaying = playNow; wasMode = modeNow;
-    synth.setPatch(liveSound.applied(alien::presets[static_cast<std::size_t>(juce::jlimit(0, alien::presetCount - 1, preset.load()))]));
+    {
+        alien::Patch live = alien::presets[static_cast<std::size_t>(juce::jlimit(0, alien::presetCount - 1, preset.load()))];
+        liveCustomPatch.consume(live);
+        synth.setPatch(liveSound.applied(live));
+    }
     // Offline renders have no device mask and include direct tracks in the stereo mix.
     auto* const bounceSink = bounce.load(std::memory_order_acquire);
     // The export's file begins with the first block of playback and runs on through the tail after the song ends, when

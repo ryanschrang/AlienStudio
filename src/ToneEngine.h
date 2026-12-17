@@ -7,6 +7,7 @@
 #include "SynthEngine.h"
 #include "NoteQueue.h"
 #include "FactoryPresetPreview.h"
+#include "UserSynthPatch.h"
 #include "SamplePreview.h"
 #include "LiveLoudness.h"
 #include "MasterCompare.h"
@@ -140,6 +141,7 @@ public:
     std::atomic<bool> arrangementPreparing{false}; // background warp cache is not ready
     std::atomic<double> bpm{120.0};
     std::atomic<int> currentStep{-1}, preset{0};
+    alien::user_synth::LivePatchSlot liveCustomPatch; // PARITY-15: user patch for the live / step synth
     alien::SoundControls liveSound;   // the live synth's drum and string settings (INST-06, INST-05)
     // MIDI-09: the project tuning every built-in synth (live keyboard, Session tracks, rack channels) plays.
     alien::TuningTable tuning;

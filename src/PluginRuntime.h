@@ -164,6 +164,16 @@ public:
         }
         return *existing;
     }
+    // REQ-09: one track's pad chains, when only that rack is loaded again.
+    void clearPadChains(int track) {
+        std::erase_if(padChains, [&](const std::unique_ptr<PadChain>& pad) {
+            const int index = pad->address - padBase;
+            if (index / drumPadCount != track) return false;
+            for (std::size_t slot = 0; slot < pad->slots.size(); ++slot) destroy(pad->slots[slot], pad->address, static_cast<int>(slot));
+            padLookup[static_cast<std::size_t>(index)] = nullptr;
+            return true;
+        });
+    }
     void clearPadChains() {
         for (auto& pad : padChains)
             for (std::size_t slot = 0; slot < pad->slots.size(); ++slot)
