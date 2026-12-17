@@ -51,7 +51,7 @@ inline constexpr Phrase phrases[] = {
     {"Edit live groove...", "Editar groove en directo..."}, {"Bake the live groove into the notes", "Fijar el groove en las notas"},
     {"Remove the live groove", "Quitar el groove en directo"}, {"Clear groove pool", "Vaciar la reserva de grooves"},
     {"Groove Pool", "Reserva de grooves"}, {"Clear MPE expression", "Borrar expresión MPE"},
-    {"MPE expression", "Expresión MPE"}, {"Lane below the notes", "Carril bajo las notas"},
+    {"MPE expression", "Expresión MPE"}, {"Lane below the notes", "Carril bajo las notas"}, {"Add lane", "Añadir carril"}, {"Remove this lane", "Quitar este carril"},
     {"Capture MIDI (what you just played)", "Capturar MIDI (lo que acaba de tocar)"},
     {"Import MIDI clip...", "Importar clip MIDI..."}, {"Import from Starter Pack", "Importar del paquete inicial"},
     {"Import MusicXML clip...", "Importar clip MusicXML..."}, {"Export MIDI clip...", "Exportar clip MIDI..."},

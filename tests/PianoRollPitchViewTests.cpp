@@ -204,6 +204,33 @@ static void spanishLabels() {
 }
 
 // Step recording writes each chord at the cursor, moves on, and undoes a step at a time.
+static void noteLanes() {
+    using Lane = PianoRollEditor::NoteLane;
+    constexpr int modulation = PianoRollEditor::controllerLaneFirst + 1, volume = PianoRollEditor::controllerLaneFirst + 11;
+    PianoRollEditor editor;
+    editor.setSize(900, 520);
+    editor.setNoteLane(static_cast<Lane>(modulation));
+    require(editor.addNoteLane() && editor.shownNoteLanes().size() == 2, "a second lane");
+    editor.setNoteLane(static_cast<Lane>(volume));
+    require(editor.shownNoteLanes()[0] == static_cast<Lane>(modulation) && editor.shownNoteLanes()[1] == static_cast<Lane>(volume), "each lane keeps its own choice");
+    auto click = [&](float y) {
+        const juce::Point<float> at{200.0f, y};
+        editor.mouseDown(mouse(editor, at));
+        editor.mouseUp(mouse(editor, at));
+    };
+    click(350.0f); // the upper lane
+    require(editor.getNoteLane() == static_cast<Lane>(modulation), "the clicked lane becomes current");
+    click(440.0f); // the lower lane
+    require(editor.getNoteLane() == static_cast<Lane>(volume), "and the other");
+    int one = 0, eleven = 0;
+    for (const auto& point : editor.getPattern().controllers) { one += point.controller == 1; eleven += point.controller == 11; }
+    require(one > 0 && eleven > 0, "each lane draws into its own controller");
+    const auto kept = editor.getPattern().controllers.size();
+    require(editor.removeNoteLane() && editor.shownNoteLanes().size() == 1 && editor.getNoteLane() == static_cast<Lane>(modulation), "removing the lane");
+    require(editor.getPattern().controllers.size() == kept, "keeps its data");
+    require(!editor.removeNoteLane(), "one lane always stays");
+}
+
 static void stepRecording() {
     PianoRollEditor roll;
     PianoRollPattern p; p.loopSteps = 4;
@@ -238,6 +265,7 @@ int main() {
     gestures();
     arrows();
     spanishLabels();
+    noteLanes();
     stepRecording();
     return 0;
 }
