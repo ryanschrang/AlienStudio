@@ -835,6 +835,8 @@ private:
     double countInBeatQuarters{1.0}; int countInNumerator{4};    // the count-in's beat and bar
     alien::timeline::MeterMap::Bar clickBar{}; bool clickBarKnown{};   // the bar the song's click is in
     double songTakeLastTick{-1.0};   // song position of the last sample a Song-view take looked at
+    int songMidiPass{};          // REQ-01, audio thread: loop passes of a Song MIDI take
+    double songMidiLastTick{};
     int monitorTrack{-1}; // track whose instrument plays live input during a take, or -1
     alien::StepClock clock;
     struct RackBuses {

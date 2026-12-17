@@ -1,5 +1,6 @@
 #pragma once
 #include <span>
+#include "SongMidiTake.h"
 #include "ProjectDocument.h"
 #include "PerformanceRecording.h"
 #include "Resynthesis.h"
@@ -450,6 +451,7 @@ public:
         bool refused{};                   // the engine could not start the take
         bool discarded{};                 // the clip changed underneath the take, so nothing was kept
         bool noteLimitReached{};          // the clip is at its note limit
+        bool song{};                      // REQ-01: a MIDI take on the Song timeline
         std::uint64_t droppedEvents{};    // played notes the engine had no room to report
         juce::String error;               // a finished take could not be committed
     };
@@ -1006,8 +1008,13 @@ private:
         std::size_t previewedNotes{};
         int fixedSteps{};   // loop recording into an empty clip: its loop for the take, in steps (0: the clip's own)
         RecordingAssembler assembler;
+        bool song{};                        // REQ-01: a MIDI take on the Song timeline
+        SongMidiAssembler songNotes;
+        recorded_take::Target target;
     };
     int loopRecordBars{};
+    RecordStart startSongMidiTake(int track);
+    void finishSongMidiTake();
     // The clip as the take records over it: its notes, with the loop recording length when it sets one.
     PianoRollPattern takeBase() const {
         auto base = doc.clip(take.track, take.scene).notes();

@@ -1591,7 +1591,8 @@ void ProjectController::pollRecording() {
     bool changed = false, ended = false;
     for (RecordEvent event; engine.recording.events.pop(event);) {
         if (event.take != take.id) continue;
-        take.assembler.consume(event);
+        if (take.song) take.songNotes.consume(event);
+        else take.assembler.consume(event);
         changed = true;
         if (event.kind == RecordEventKind::refused) take.refused = true;
         if (event.kind == RecordEventKind::end || event.kind == RecordEventKind::refused) { ended = true; break; }
@@ -1606,6 +1607,20 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     if (!recordAudioTakes) return {false, "Audio recording commands are not connected."};
     if (engine.recording.active()) return {false, "The previous take is still finishing. Try again in a moment."};
     if (engine.patternMode.load() != 2) return {false, "Open the Song view (or turn on Song mode) to record onto the timeline."};
+    // REQ-01: an armed track with a plugin instrument records notes instead of audio, one track at a time.
+    {
+        int instrumentTrack = -1, armedCount = 0;
+        for (int t = 0; t < doc.trackCount() && t < maxSessionTracks; ++t) {
+            const auto& track = doc.tracks[static_cast<std::size_t>(t)];
+            if (!track.settings.armed || track.settings.frozen()) continue;
+            ++armedCount;
+            if (!track.plugins.instrument.descriptionXml.isEmpty()) instrumentTrack = t;
+        }
+        if (instrumentTrack >= 0) {
+            if (armedCount > 1) return {false, "MIDI is recorded onto one instrument track at a time. Disarm the other tracks."};
+            return startSongMidiTake(instrumentTrack);
+        }
+    }
     std::vector<int> armed;
     bool anyArmed = false, frozenArmed=false;
     for (int t = 0; t < doc.trackCount() && t < maxSessionTracks; ++t) {
@@ -1676,6 +1691,87 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     engine.recording.stopRequested.store(false);
     engine.recording.startRequested.store(true);
     return {true, {}};
+}
+
+ProjectController::RecordStart ProjectController::startSongMidiTake(int track) {
+    if (doc.timeline.takes.size() >= timeline::maxTakes)
+        return {false, "The recording take list is full. Forget unused takes in the Takes panel before recording."};
+    take = {};
+    take.active = take.song = true;
+    take.track = track;
+    take.id = ++lastTakeId;
+    take.target = recorded_take::capture(doc);
+    take.songNotes.reset(doc.timeline.loopEnd);
+    take.droppedAtStart = engine.recording.events.droppedCount();
+    for (RecordEvent stale; engine.recording.events.pop(stale);) {}
+    engine.recording.apply(doc.recording);
+    engine.recording.audioTake.store(false);
+    engine.recording.songMidi.store(true);
+    engine.recording.targetTrack.store(track);
+    engine.recording.targetScene.store(0);
+    engine.recording.take.store(take.id);
+    engine.recording.passes.store(0);
+    engine.recording.stopRequested.store(false);
+    engine.recording.startRequested.store(true);
+    return {true, {}};
+}
+
+// Each pass becomes a take; the last one with notes plays. A take longer than one clip holds (16 bars) is split.
+void ProjectController::finishSongMidiTake() {
+    RecordingOutcome outcome;
+    outcome.track = take.track;
+    outcome.song = true;
+    outcome.droppedEvents = engine.recording.events.droppedCount() - take.droppedAtStart;
+    outcome.noteLimitReached = take.songNotes.noteLimitReached();
+    outcome.refused = take.refused && !take.cancelled;
+    const auto notes = take.songNotes;
+    const auto target = take.target;
+    const int track = take.track;
+    take.active = false;
+    auto announce = [&] { if (onRecordingFinished) onRecordingFinished(outcome); };
+    if (notes.noteCount() == 0) { announce(); return; }
+
+    constexpr std::int64_t bar = timeline::ticksPerBar;
+    constexpr std::int64_t chunk = static_cast<std::int64_t>(PianoRollPattern::maxLoopSteps) * PianoRollPattern::ticksPerStep;
+    std::int64_t first = std::numeric_limits<std::int64_t>::max(), last = 0;
+    for (const auto& [cycle, pass] : notes.passes())
+        for (const auto& note : pass) { first = std::min(first, note.start); last = std::max(last, note.start + note.length); }
+    // Passes of a loop all cover the loop, so they can be comped against each other.
+    const bool looped = first >= doc.timeline.loopStart && last <= doc.timeline.loopEnd && doc.timeline.loopEnd > doc.timeline.loopStart;
+    const auto start = looped ? doc.timeline.loopStart : first / bar * bar;
+    const auto end = looped ? doc.timeline.loopEnd : (last + bar - 1) / bar * bar;
+
+    recorded_take::Prepared prepared{target, {}};
+    for (auto from = start; from < end; from += chunk) {
+        recorded_take::Take piece;
+        for (std::size_t i = 0; i < target.tracks.size(); ++i)
+            if (recorded_take::resolve(doc, target, static_cast<int>(i)) == track) piece.track = static_cast<int>(i);
+        const auto length = std::min(chunk, end - from);
+        for (const auto& [cycle, pass] : notes.passes()) {
+            PianoRollPattern pattern;
+            pattern.loopSteps = static_cast<int>((length + PianoRollPattern::ticksPerStep - 1) / PianoRollPattern::ticksPerStep);
+            for (const auto& note : pass) {
+                if (note.start < from || note.start >= from + length) continue;
+                const auto at = static_cast<int>(note.start - from);
+                const auto held = static_cast<int>(std::min(note.length, from + length - note.start));
+                if (pattern.add(note.pitch, PianoRollPattern::fromTicks(at), PianoRollPattern::fromTicks(held), note.velocity) == 0)
+                    outcome.noteLimitReached = true;
+                else ++outcome.notesAdded;
+            }
+            if (pattern.notes.size() == 0) continue;
+            TakePlacement placement;
+            placement.start = from; placement.length = length; placement.valid = true;
+            piece.passes.push_back(placement);
+            piece.patterns.push_back(std::make_shared<const PianoRollPattern>(std::move(pattern)));
+        }
+        if (piece.patterns.empty()) continue;
+        piece.activePass = piece.patterns.size() - 1;
+        // One Take per track in a command: the passes of a later 16-bar piece go in their own.
+        prepared.takes = {std::move(piece)};
+        outcome.error = recordAudioTakes ? recordAudioTakes(prepared) : juce::String("Recording commands are not connected.");
+        if (outcome.error.isNotEmpty()) { outcome.discarded = true; outcome.notesAdded = 0; break; }
+    }
+    announce();
 }
 
 std::vector<int> ProjectController::songTakeTracks() const {
@@ -2485,7 +2581,7 @@ bool ProjectController::applyRecordedTakesCommand(const recorded_take::Prepared&
     const auto savedBytes=retainedBytes, savedSize=retained.size();
     std::set<const SessionAudioClip*> seen;
     retained.reserve(retained.size()+prepared.takes.size());
-    for (const auto& take : prepared.takes) if (seen.insert(take.clip.get()).second && !retain(take.clip)) {
+    for (const auto& take : prepared.takes) if (take.clip && seen.insert(take.clip.get()).second && !retain(take.clip)) {   // a MIDI take has no audio
         retained.resize(savedSize); retainedBytes=savedBytes;
         return false;
     }
@@ -3690,6 +3786,7 @@ void ProjectController::previewTake() {
 }
 
 void ProjectController::finishTake() {
+    if (take.song) { finishSongMidiTake(); return; }
     RecordingOutcome outcome;
     outcome.track = take.track; outcome.scene = take.scene; outcome.replaced = take.replace;
     outcome.droppedEvents = engine.recording.events.droppedCount() - take.droppedAtStart;

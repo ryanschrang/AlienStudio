@@ -1890,8 +1890,14 @@ void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float ve
     const bool validTarget = target >= 0 && target < static_cast<int>(sessionTracks);
     if (!validTarget && kind != alien::RecordEventKind::end && kind != alien::RecordEventKind::refused) return;
     // A refused take still reports its end so the GUI is never left waiting.
-    const auto position = validTarget && static_cast<std::size_t>(target) < boundSlots
+    auto position = validTarget && static_cast<std::size_t>(target) < boundSlots
         ? recordPositionNow(static_cast<std::size_t>(target)) : alien::RecordPosition{};
+    if (recording.songMidi.load(std::memory_order_relaxed)) {   // REQ-01: a place in the Song, not in a clip's loop
+        const double delaySamples = deviceLatencySamples.load(std::memory_order_relaxed)
+            + recording.latencyOffsetMs.load(std::memory_order_relaxed) * sampleRate / 1000.0;
+        position = {songMidiPass, static_cast<std::int32_t>(std::clamp(std::llround(timelineTick - delaySamples * timelineRate),
+                                                                       0ll, static_cast<long long>(std::numeric_limits<std::int32_t>::max())))};
+    }
     alien::RecordEvent event{kind, static_cast<std::uint8_t>(std::clamp(note, 0, 127)), velocity, position.cycle, position.tick,
                              recording.take.load(std::memory_order_relaxed), static_cast<std::uint8_t>(std::clamp(channel, 0, 16))};
     if (expression != nullptr) { event.bendCents = expression->bendCents; event.pressure = expression->pressure; event.slide = expression->slide; }
@@ -1924,6 +1930,10 @@ void ToneEngine::captureNote(int note, float velocity, int channel) noexcept {
     const int target = recording.targetTrack.load(std::memory_order_relaxed);
     const int scene = recording.targetScene.load(std::memory_order_relaxed);
     if (!validRecordingTarget(target, scene)) return;
+    if (recording.songMidi.load(std::memory_order_relaxed)) {
+        pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel);
+        return;
+    }
     const auto& roll = rolls[static_cast<std::size_t>(target)];
     if (!roll.isRunning() || roll.activeClipIndex() != scene) return;
     // Loop recording: a note struck after the last pass is not kept (its note-off still goes, to close a held note).
@@ -1943,6 +1953,7 @@ void ToneEngine::endRecording() noexcept {
     recording.firstCycle.store(-1, std::memory_order_relaxed);
     recording.targetTrack.store(-1, std::memory_order_relaxed);
     recording.targetScene.store(-1, std::memory_order_relaxed);
+    recording.songMidi.store(false, std::memory_order_relaxed);
 }
 
 void ToneEngine::resetRecordingForDeviceChange() noexcept {
@@ -1974,12 +1985,13 @@ void ToneEngine::beginRecording() noexcept {
         songTake->resetReport();
         songTake->latencySamples.store(deviceInputLatencySamples.load() + deviceLatencySamples.load());
         songTakeLastTick = -1.0;
-    } else if (!validRecordingTarget(track, scene) || patternMode.load() != 1) {
+    } else if (!validRecordingTarget(track, scene) || patternMode.load() != (recording.songMidi.load() ? 2 : 1)) {
         pushRecordEvent(alien::RecordEventKind::refused, 0, 0.0f); // tells the GUI the request was refused
         recording.targetTrack.store(-1, std::memory_order_relaxed);
         recording.targetScene.store(-1, std::memory_order_relaxed);
         return;
     }
+    songMidiPass = 0; songMidiLastTick = 0.0;
     const int bars = std::clamp(recording.countInBars.load(), 0, alien::RecordSettings::maxCountInBars);
     if (playing.load()) {
         recording.phase.store(alien::RecordControls::recording);
@@ -2069,10 +2081,13 @@ void ToneEngine::handleRecording() noexcept {
         recording.phase.store(alien::RecordControls::recording);
         lastClickBeat = -1; // the first beat of playback is an accented click
         playing.store(true);
-    } else if (phase != alien::RecordControls::idle && patternMode.load() != (recording.audioTake.load() ? 2 : 1)) {
+    } else if (phase != alien::RecordControls::idle && patternMode.load() != (recording.audioTake.load() || recording.songMidi.load() ? 2 : 1)) {
         endRecording(); // the view changed to one that does not play what the take records over
     } else if (phase == alien::RecordControls::recording && !playing.load()) {
         endRecording(); // playback was stopped
+    } else if (phase == alien::RecordControls::recording && recording.songMidi.load(std::memory_order_relaxed)) {
+        if (timelineTick < songMidiLastTick) ++songMidiPass;   // the Song looped (or was moved back)
+        songMidiLastTick = timelineTick;
     } else if (phase == alien::RecordControls::recording && !recording.audioTake.load(std::memory_order_relaxed)) {
         loopRecordingPass();
     }

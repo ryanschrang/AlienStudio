@@ -243,7 +243,7 @@ bool SessionProjectData::valid() const noexcept {
         for (const auto& r : *list) if (r.rackClip != 0) return false;
     for (const auto& [id, clip] : placementClips)
         if (id == 0 || clip.audioFilePath.isNotEmpty() || clip.link != 0 || clip.rackClip != 0 || !clip.pattern->valid()) return false;
-    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.parked})
+    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes, &timeline.parked})
         for (const auto& region : *list) if (region.clip != 0 && placementClips.count(region.clip) == 0) return false;
     for (std::size_t i = 0; i < stepPitches.size(); ++i)
         if (stepPitches[i] < 0 || stepPitches[i] > 127
@@ -2059,7 +2059,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         if (!parseTimeline(rootObject->getProperty("timeline"), parsed.timeline, error, formatVersion >= 9, formatVersion >= 10, formatVersion < 32, formatVersion >= 35, formatVersion >= 36)) return false;
         for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
             for (const auto& region : *list)
-                if (region.clip != 0 && (formatVersion < 24 || list == &parsed.timeline.takes)) { error = "A timeline region names an invalid clip."; return false; }
+                if (region.clip != 0 && (formatVersion < 24 || (formatVersion < 117 && list == &parsed.timeline.takes))) { error = "A timeline region names an invalid clip."; return false; }
         if (formatVersion < 110 && !parsed.timeline.versions.empty()) { error = "Track versions require format 110."; return false; }
         if (formatVersion < 111)
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})

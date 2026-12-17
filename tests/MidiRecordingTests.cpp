@@ -924,6 +924,50 @@ void overdubTests() {
 
 // T1-04 E1: recording at the compiled limits. With every track and scene in use, a take on the last
 // track's clip in the last scene records there, is one undo step, and plays back from that cell.
+// REQ-01: notes played onto the Song timeline with an instrument track armed. Each loop pass is a take.
+void songMidiTakeTests() {
+    {
+        alien::SongMidiAssembler a;
+        a.reset(3840);
+        auto event = [](RecordEventKind kind, int pitch, int cycle, int tick) {
+            alien::RecordEvent e; e.kind = kind; e.pitch = static_cast<std::uint8_t>(pitch); e.velocity = 0.8f; e.cycle = cycle; e.tick = tick; return e;
+        };
+        a.consume(event(RecordEventKind::noteOn, 60, 0, 960));
+        a.consume(event(RecordEventKind::noteOff, 60, 0, 1920));
+        a.consume(event(RecordEventKind::noteOn, 64, 0, 3000));   // held over the loop's end
+        a.consume(event(RecordEventKind::noteOff, 64, 1, 100));
+        a.consume(event(RecordEventKind::noteOn, 67, 1, 480));    // still held when recording ends
+        a.consume(event(RecordEventKind::end, 0, 1, 1440));
+        const auto& passes = a.passes();
+        require(passes.size() == 2 && passes.at(0).size() == 2 && passes.at(1).size() == 1, "notes are kept by pass");
+        require(passes.at(0)[1].length == 840 && passes.at(1)[0].length == 960, "held notes are cut at the loop's end and at the end");
+    }
+    ControllerRig rig;
+    auto& c = rig.controller;
+    alien::command::routeAudioRecordingEdits(c);
+    rig.engine.patternMode.store(2);
+    require(alien::command::CommandEngine(c).execute(alien::command::InsertDevice{alien::RackStage::track, 0, -1,
+                alien::PluginState{"<PLUGIN name=\"Synth\" format=\"VST3\" isInstrument=\"1\"/>", {}}}).ok, "give the track an instrument");
+    require(c.setTrackArmed(0, true), "arm it");
+    auto settings = c.document().recording; settings.countInBars = 0;
+    require(c.applyRecordSettings(settings), "no count-in");
+    require(c.startSongTake({}, 48000, 0).started, "a MIDI take starts without any audio input");
+    rig.render(48000);
+    rig.tap(62, 24000);
+    c.stopRecording();
+    rig.render(1024);
+    const auto& timeline = c.document().timeline;
+    require(!c.isRecording() && rig.outcomes.size() == 1 && rig.outcomes[0].notesAdded == 1, "the take ends with its note");
+    require(timeline.takes.size() == 1 && timeline.regions.size() == 1 && timeline.takes[0].ownsClip(), "one take, placed on the Song");
+    require(c.document().contentOf(alien::library::ClipId{timeline.takes[0].clip}).pattern->notes.size() == 1, "the take keeps its note");
+    auto saved = std::make_unique<alien::SessionProjectData>(); juce::String error;
+    auto& loaded = *saved;
+    require(alien::parseSessionProject(alien::serializeSessionProject(alien::toProjectData(c.document())), loaded, error)
+            && loaded.timeline.takes.size() == 1, "a MIDI take saves and loads");
+    require(c.undo() && c.document().timeline.takes.empty() && c.document().timeline.regions.empty(), "one Undo removes it");
+    std::cout << "PASS: MIDI takes on the Song\n";
+}
+
 void recordingAtTheLimitsTests() {
     ControllerRig rig;
     auto& c = rig.controller;
@@ -1627,6 +1671,7 @@ int main() {
     musicalContextTests();
     noteRepeatTests();
     arpeggiatorTests();
+    songMidiTakeTests();
     recordingAtTheLimitsTests();
     recordingCommandBoundaryTests();
     replaceTests();

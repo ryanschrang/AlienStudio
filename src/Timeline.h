@@ -554,12 +554,12 @@ struct Timeline {
         if (takes.size() > maxTakes) return false;
         for (std::size_t i = 0; i < takes.size(); ++i) {
             const auto& r = takes[i];
-            if (!r.validEnvelopes() || !r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || r.source < 0 || r.source >= scenes
+            if (!r.validEnvelopes() || !r.validWarpMode() || !validClipPitch(r.transpose, r.detune) || (r.pitchShifted() && !r.playsCell()) || !validWarp(r.warp) || r.id == 0 || r.row < 0 || r.row >= tracks || (r.ownsClip() ? r.source != -1 : r.source < 0 || r.source >= scenes)
                 || r.start < 0 || r.start > length() || r.length < 1 || r.length > length() - r.start
                 || r.offset < 0 || r.offset > maxLength || !std::isfinite(r.audioOffset) || r.audioOffset < 0
                 || !std::isfinite(r.gain) || r.gain < 0 || r.gain > 64
                 || r.fadeIn < 0 || r.fadeOut < 0 || r.crossfade < 0 || r.fadeIn > r.length
-                || r.fadeOut > r.length || r.crossfade > r.length || r.group != 0 || r.clip != 0 || r.rackClip != 0) return false;
+                || r.fadeOut > r.length || r.crossfade > r.length || r.group != 0 || r.rackClip != 0) return false;
             for (std::size_t j = 0; j < i; ++j) if (takes[j].id == r.id) return false;
         }
         if (meterChanges.size() > maxMeterChanges || length() > maxLength) return false;
@@ -744,7 +744,7 @@ struct Timeline {
         // the resulting ordinary audio clips with existing Song editing tools.
         const auto edge = std::min(piece.length / 2, std::max<std::int64_t>(1,
             static_cast<std::int64_t>(std::llround(tickAfter(static_cast<double>(from), 0.005) - static_cast<double>(from)))));
-        piece.fadeIn = piece.fadeOut = edge;
+        piece.fadeIn = piece.fadeOut = piece.ownsClip() ? 0 : edge;   // notes need no edge fades
         Timeline next = *this;
         next.carve(piece.row, from, to);
         for (auto& remaining : next.regions) clampFades(remaining);
@@ -759,11 +759,11 @@ struct Timeline {
         const auto found = std::find_if(takes.begin(), takes.end(), [=](const Region& r) { return r.id == id; });
         if (found == takes.end()) return parts;
         for (const auto& r : regions) {
-            if (r.row != found->row || r.source != found->source || r.muted || r.reversed || r.loopSource) continue;
+            if (r.row != found->row || r.source != found->source || r.clip != found->clip || r.muted || r.reversed || r.loopSource) continue;
             const auto from = std::max(r.start, found->start), to = std::min(r.end(), found->end());
             if (to <= from) continue;
             const double expected = found->audioOffset + tempo.secondsBetween(static_cast<double>(found->start), static_cast<double>(r.start));
-            if (std::abs(r.audioOffset - expected) > 1e-6) continue;
+            if (found->ownsClip() ? r.offset != found->offset + (r.start - found->start) : std::abs(r.audioOffset - expected) > 1e-6) continue;
             parts.emplace_back(from, to);
         }
         std::sort(parts.begin(), parts.end());

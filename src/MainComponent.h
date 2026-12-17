@@ -1660,6 +1660,10 @@ private:
                                                     device->getActiveInputChannels().countNumberOfSetBits());
         if (!start.started) { statusBar.setProjectStatus(start.reason, start.reason); return; }
         const auto& rec = controller.document().recording;
+        if (controller.songTakeTracks().empty()) {   // REQ-01: a MIDI take
+            statusBar.setProjectStatus("Recording MIDI. Press Record or Stop to finish.", {});
+            return;
+        }
         statusBar.setProjectStatus(juce::String("Recording ") + juce::String(static_cast<int>(controller.songTakeTracks().size()))
                                        + (controller.songTakeTracks().size() == 1 ? " track" : " tracks")
                                        + (rec.punch ? " between the loop markers" : "") + ". Press Record or Stop to finish.",
@@ -1691,6 +1695,16 @@ private:
     void finishedRecording(const alien::ProjectController::RecordingOutcome& outcome) {
         const auto where = "Track " + juce::String(outcome.track + 1) + ", Scene " + juce::String(outcome.scene + 1);
         juce::String message;
+        if (outcome.song) {   // REQ-01
+            message = outcome.refused ? juce::String("Recording could not start. Open the Song view and try again.")
+                : outcome.error.isNotEmpty() ? "The take was not kept: " + outcome.error
+                : outcome.notesAdded <= 0 ? juce::String("Nothing was recorded.")
+                : "Recorded " + juce::String(outcome.notesAdded) + (outcome.notesAdded == 1 ? " note" : " notes") + " onto the Song, track " + juce::String(outcome.track + 1);
+            if (outcome.droppedEvents > 0) message += ". Some played notes could not be captured";
+            statusBar.setProjectStatus(message, message);
+            refreshExtraViews();
+            return;
+        }
         if (outcome.refused) message = "Recording could not start. Open the Piano Roll or Session view and try again.";
         else if (outcome.error.isNotEmpty()) message = "The take was not kept: " + outcome.error;
         else if (outcome.discarded) message = "The clip changed while recording, so the take was not kept.";
