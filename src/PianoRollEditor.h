@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Articulations.h"
 #include "UiPhrases.h"
 #include "StepInput.h"
 #include <optional>
@@ -402,6 +403,9 @@ public:
     // Called once per finished edit gesture (and after this editor's own
     // undo/redo), so the owner can record a project-wide undo step.
     std::function<void()> onEditCommitted;
+    // REQ-10: the shown clip's track list; empty and unavailable for a Channel Rack channel.
+    std::function<void()> onEditArticulations;
+    void setArticulations(std::vector<alien::Articulation> list, bool available) { articulationList = std::move(list); articulationsAvailable = available; }
     // Positive velocity starts a preview; zero releases that same pitch.
     std::function<void(int, float)> onAudition;
     std::function<std::optional<timeline::SongChord>(std::int64_t, std::int64_t)> songChordAtCursor;
@@ -2103,6 +2107,15 @@ public:
         for (int channel = 1; channel <= 16; ++channel)
             channels.addItem(colourAction + channel, alien::locale::retranslate("MIDI Channel") + " " + juce::String(channel));
         menu.addSubMenu("Note colour and MIDI channel", channels, canEditPerformance);
+        juce::PopupMenu switches;
+        switches.addItem(noArticulationAction, "None", canEditPerformance);
+        for (int i = 0; i < static_cast<int>(articulationList.size()); ++i) {
+            const auto& a = articulationList[static_cast<std::size_t>(i)];
+            switches.addItem(articulationAction + i, a.name + " (key " + juce::String(a.key) + ")", canEditPerformance);
+        }
+        switches.addSeparator();
+        switches.addItem(editArticulationsAction, "Edit list...");
+        menu.addSubMenu("Articulation", switches, articulationsAvailable);
         add(resetDeviationAction, "Reset velocity deviation", "", canEditPerformance);
         {
             juce::PopupMenu pool;
@@ -2201,6 +2214,15 @@ private:
                 else if (action == exportMidiActionId) safe->chooseMidiExportFile();
                 else if (action == importMusicXmlActionId) safe->chooseMusicXmlFile();
                 else if (action == exportMusicXmlActionId) safe->chooseMusicXmlExportFile();
+                else if (action == editArticulationsAction) { if (safe->onEditArticulations) safe->onEditArticulations(); }
+                else if (action >= noArticulationAction && action < articulationAction + alien::articulations::maxCount) {
+                    const int i = action - articulationAction;
+                    if (i >= static_cast<int>(safe->articulationList.size())) return;
+                    const int key = i < 0 ? -1 : safe->articulationList[static_cast<std::size_t>(i)].key;
+                    safe->beginEdit();
+                    safe->setSelectedPerformance([=](auto& value) { value.keySwitch = static_cast<std::int8_t>(key); });
+                    safe->endEdit();
+                }
                 else if (action == slideAction || action == resetDeviationAction
                         || (action >= colourAction && action <= colourAction + 16)) {
                     safe->beginEdit();
@@ -2227,6 +2249,9 @@ private:
             });
     }
     static constexpr int slideAction = 170, resetDeviationAction = 171, colourAction = 180;
+    static constexpr int editArticulationsAction = 9000, noArticulationAction = 9001, articulationAction = 9002;
+    std::vector<alien::Articulation> articulationList;
+    bool articulationsAvailable{};
     static constexpr int extractGrooveAction = 80, clearGroovesAction = 81, bakeLiveGrooveAction = 82, removeLiveGrooveAction = 83, editLiveGrooveAction = 84,
                          grooveActionBase = 100, liveGrooveActionBase = 140;
     static constexpr std::size_t maxGrooves = 32;
