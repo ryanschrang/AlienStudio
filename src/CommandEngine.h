@@ -336,7 +336,7 @@ struct StretchSongClip { std::uint32_t clip{}; std::int64_t tick{}; };
 enum class TrackVersionAction { add, play, rename, remove };
 struct EditTrackVersion { int track{}; TrackVersionAction action{}; int version{}; std::string name; };
 // Replaces an audio clip's volume or pan envelope (PARITY-18); no points removes it.
-struct SetSongClipEnvelope { std::uint32_t clip{}; timeline::ClipEnvelopeTarget target{}; std::vector<timeline::EnvelopePoint> points; };
+struct SetSongClipEnvelope { std::uint32_t clip{}; timeline::ClipEnvelopeTarget target{}; std::vector<timeline::EnvelopePoint> points; std::optional<std::int64_t> loop{}; };
 struct SlipSongClips { timeline::Ids clips; std::int64_t ticks{}; };
 struct DeleteSongClips { timeline::Ids clips; bool followAutomation{}; };
 struct SetSongClipsMuted { timeline::Ids clips; bool muted{}; };

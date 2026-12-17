@@ -867,6 +867,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 for (const auto& p : *envelope) points.add(juce::Array<juce::var>{static_cast<int>(p.tick), static_cast<double>(p.value)});
                 object->setProperty(key, points);
             }
+            if (r.volumeLoop > 0) object->setProperty("volumeLoop", static_cast<int>(r.volumeLoop));   // format 113
+            if (r.panLoop > 0) object->setProperty("panLoop", static_cast<int>(r.panLoop));
             if (r.isPattern()) object->setProperty("rackClip", instanceIdString(r.rackClip != 0 ? r.rackClip : rack::savedClipId(project.channelRack, r.source)));
             if (savedIndex >= parkedFrom) {   // format 110: which saved track version, counted from 1
                 const auto& all = project.timeline.versions;
@@ -1274,6 +1276,12 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
                 if (pair == nullptr || pair->size() != 2 || !(*pair)[0].isInt() || !((*pair)[1].isDouble() || (*pair)[1].isInt())) { error = "A clip has an invalid envelope."; return false; }
                 envelope->push_back({static_cast<int>((*pair)[0]), static_cast<float>(static_cast<double>((*pair)[1]))});
             }
+        }
+        for (const auto& [key, repeat] : {std::pair{"volumeLoop", &region.volumeLoop}, std::pair{"panLoop", &region.panLoop}}) {
+            if (!r->hasProperty(key)) continue;
+            const auto value = r->getProperty(key);
+            if (!value.isInt() || static_cast<int>(value) <= 0) { error = "A clip has an invalid envelope."; return false; }
+            *repeat = static_cast<int>(value);
         }
         // Absent before version 27: straight fades and an equal-power crossfade.
         const auto curve = [&](const char* key, timeline::FadeCurve& out) {
@@ -2053,6 +2061,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)
                     if (!region.volumeEnvelope.empty() || !region.panEnvelope.empty()) { error = "Clip envelopes require format 111."; return false; }
+        if (formatVersion < 113)
+            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
+                for (const auto& region : *list)
+                    if (region.volumeLoop != 0 || region.panLoop != 0) { error = "Envelope loops require format 113."; return false; }
         if (formatVersion < 27)
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)

@@ -821,7 +821,30 @@ static void trackVersionCommandChecks() {
     require(commands.execute(cmd::EditTrackVersion{0, Action::remove, 2, {}}).changed && song.versions.empty(), "delete the other version");
 }
 
-// PARITY-18 part 2: a clip envelope edit has a script form and refuses what is not an audio clip.
+// T1-07: what a one-track Song of one held note sounds like with these envelopes: the energy of each channel in the first
+// eighth of each of its two bars (120 BPM, 48 kHz).
+static std::array<double, 4> midiEnvelopeEnergy(const alien::timeline::Timeline& timeline) {
+    auto song = std::make_unique<alien::ArrangementPlayback>();
+    song->timeline = timeline;
+    alien::PianoRollPattern held; held.add(69, 0, 32, 0.8f);
+    song->clips[0][0].pattern = held;
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000); engine->patternMode.store(2);
+    engine->arrangementMailbox.publish(*song); engine->playing.store(true);
+    std::array<float, 256> left{}, right{}; std::array<double, 4> energy{};
+    for (int frame = 0; frame < 192000; frame += 256) {
+        float* output[]{left.data(), right.data()};
+        engine->audioDeviceIOCallbackWithContext(nullptr, 0, output, 2, 256, {});
+        for (int i = 0; i < 256; ++i) {
+            const int at = frame + i, bar = at / 96000;
+            if (bar > 1 || at % 96000 < 1024 || at % 96000 >= 12000) continue;
+            energy[static_cast<std::size_t>(bar * 2)] += left[i] * left[i];
+            energy[static_cast<std::size_t>(bar * 2 + 1)] += right[i] * right[i];
+        }
+    }
+    return energy;
+}
+
+// PARITY-18 part 2 and T1-07: a clip envelope edit has a script form, a MIDI clip takes one, and it can repeat.
 static void clipEnvelopeCommandChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine);
@@ -831,7 +854,43 @@ static void clipEnvelopeCommandChecks() {
     const auto& song = c.document().timeline;
     require(commands.execute(cmd::PlaceSongClip{0, 0, 0, 3840}).changed, "a MIDI clip");
     const cmd::SetSongClipEnvelope set{song.regions[0].id, alien::timeline::ClipEnvelopeTarget::pan, {{0, -0.5f}, {960, 0.5f}}};
-    require(!commands.execute(set).ok && song.regions[0].panEnvelope.empty(), "a clip without audio takes no envelope");
+    require(commands.execute(set).changed && song.regions[0].panEnvelope == set.points && song.regions[0].panLoop == 0, "a MIDI clip takes an envelope");
+    const auto id = song.regions[0].id;
+    const cmd::SetSongClipEnvelope repeat{id, alien::timeline::ClipEnvelopeTarget::volume, {{0, 1.0f}, {1920, 0.0f}}, 3840};
+    require(commands.execute(repeat).changed && song.regions[0].volumeLoop == 3840, "an envelope can repeat at its own length");
+    require(commands.execute(cmd::SetSongClipEnvelope{id, repeat.target, {{0, 1.0f}, {960, 0.0f}}}).changed && song.regions[0].volumeLoop == 3840,
+            "editing the points keeps the loop");
+    require(!commands.execute(cmd::SetSongClipEnvelope{id, repeat.target, repeat.points, -1}).ok, "a negative loop is refused");
+    require(c.undo() && c.undo() && song.regions[0].volumeEnvelope.empty() && song.regions[0].volumeLoop == 0, "undo removes the envelope and its loop");
+    require(c.redo(), "redo");
+    {
+        juce::String why;
+        const auto looped = cmd::parse(cmd::name(cmd::Command{repeat}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{repeat}))), why);
+        const auto* again = looped ? std::get_if<cmd::SetSongClipEnvelope>(&*looped) : nullptr;
+        require(again && again->loop == std::int64_t{3840}, "the loop round-trips through the script form");
+        const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        alien::SessionProjectData loaded;
+        require(alien::parseSessionProject(json, loaded, why) && loaded.timeline.regions[0].volumeLoop == 3840, "the loop is saved");
+        auto old = juce::JSON::parse(json);
+        old.getDynamicObject()->setProperty("version", 112);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, why), "a format 112 file cannot hold a loop");
+    }
+    {
+        alien::timeline::Timeline t; t.setLengthBars(2);
+        require(t.placeBars(0, 0, 0, 2), "a two-bar clip");
+        const auto clip = t.regions[0].id;
+        const auto plain = midiEnvelopeEnergy(t);
+        require(plain[0] > 1.0 && plain[1] > 1.0 && plain[2] > 1.0, "the held note sounds");
+        require(t.setEnvelope(clip, alien::timeline::ClipEnvelopeTarget::volume, {{0, 1.0f}, {1920, 0.0f}}), "fade out by half a bar");
+        const auto once = midiEnvelopeEnergy(t);
+        require(once[0] > plain[0] * 0.3 && once[2] < plain[2] * 0.001, "the envelope silences the second bar");
+        require(t.setEnvelope(clip, alien::timeline::ClipEnvelopeTarget::volume, {{0, 1.0f}, {1920, 0.0f}}, 3840), "repeat every bar");
+        require(midiEnvelopeEnergy(t)[2] > plain[2] * 0.3, "a looped envelope starts again in the second bar");
+        require(t.setEnvelope(clip, alien::timeline::ClipEnvelopeTarget::volume, {}) && t.find(clip)->volumeLoop == 0, "no points, no loop");
+        require(t.setEnvelope(clip, alien::timeline::ClipEnvelopeTarget::pan, {{0, -1.0f}}), "pan hard left");
+        const auto left = midiEnvelopeEnergy(t);
+        require(left[0] > plain[0] * 0.3 && left[1] < plain[1] * 0.001, "a pan envelope turns the other side down");
+    }
     juce::String error;
     const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
     const auto* back = parsed ? std::get_if<cmd::SetSongClipEnvelope>(&*parsed) : nullptr;

@@ -517,11 +517,13 @@ private:
         struct Point { std::int32_t tick; float value; };   // half a saved point: every track holds four envelopes
         std::array<Point, alien::timeline::maxEnvelopePoints> points{};
         std::size_t count{};
-        void set(const std::vector<alien::timeline::EnvelopePoint>& source) noexcept {
+        std::int64_t loop{};
+        void set(const std::vector<alien::timeline::EnvelopePoint>& source, std::int64_t repeat) noexcept {
+            loop = repeat;
             count = std::min(source.size(), points.size());
             for (std::size_t i = 0; i < count; ++i) points[i] = {static_cast<std::int32_t>(source[i].tick), source[i].value};
         }
-        double at(double tick, double fallback) const noexcept { return alien::timeline::envelopeValue(points.data(), count, tick, fallback); }
+        double at(double tick, double fallback) const noexcept { return alien::timeline::envelopeValue(points.data(), count, alien::timeline::envelopeTick(tick, loop), fallback); }
     };
     struct TimelineLane {
         bool active{}, midi{};
@@ -783,6 +785,10 @@ private:
     std::uint64_t synchronizedRackSource{alien::rack::RackPlayer::noLaunchRequest};
     std::uint64_t rackSceneDue{alien::rack::RackPlayer::noLaunchRequest}, rackRequestInBlock{alien::rack::RackPlayer::noLaunchRequest};
     std::array<juce::AudioBuffer<float>, sessionTracks> clipBuffers;
+    // T1-07, audio thread only: the left and right gain a MIDI clip's envelopes last left each track's instrument at,
+    // and the start of the region that set it (a new region takes its level at once, without a ramp).
+    struct MidiEnvelopeGain { float left{1.0f}, right{1.0f}; std::int64_t from{-1}; };
+    std::array<MidiEnvelopeGain, sessionTracks> midiEnvelopeGains{};
     // Drum pads with an output of their own add to their track's buffer here, and pads with sends add to the returns' (ROADMAP 6.2).
     // A buffer is zero between blocks: the block that used it clears it after adding it in.
     std::array<juce::AudioBuffer<float>, sessionTracks> padRouteBuffers;

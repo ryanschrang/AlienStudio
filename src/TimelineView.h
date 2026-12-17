@@ -1293,6 +1293,7 @@ public:
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdVersionBase = 240,
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeRemove,
+                   cmdEnvelopeLoopBase = 270,   // five repeat lengths for the volume envelope, then five for pan
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
     juce::PopupMenu placeMenu(int row) const {
@@ -2143,6 +2144,18 @@ private:
                 menu.addSeparator();
                 menu.addItem(cmdSlipLeft, "Slip source left"); menu.addItem(cmdSlipRight, "Slip source right");
                 menu.addItem(cmdSourceLoop, "Loop source"); menu.addItem(cmdReverse, "Reverse"); menu.addItem(cmdNormalize, "Normalize");
+                menu.addItem(cmdEnvelopeVolume, "Edit volume envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::volume);
+                menu.addItem(cmdEnvelopePan, "Edit pan envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::pan);
+                for (int which = 0; which < 2; ++which) {   // T1-07: an envelope can repeat at its own length
+                    const auto& points = which == 0 ? r->volumeEnvelope : r->panEnvelope;
+                    const auto current = which == 0 ? r->volumeLoop : r->panLoop;
+                    juce::PopupMenu loops;
+                    for (std::size_t i = 0; i < envelopeLoops.size(); ++i)
+                        loops.addItem(cmdEnvelopeLoopBase + which * static_cast<int>(envelopeLoops.size()) + static_cast<int>(i),
+                                      envelopeLoops[i].second, true, current == envelopeLoops[i].first);
+                    menu.addSubMenu(which == 0 ? "Volume envelope loop" : "Pan envelope loop", loops, !points.empty());
+                }
+                menu.addItem(cmdEnvelopeRemove, "Remove envelopes", !r->volumeEnvelope.empty() || !r->panEnvelope.empty());
                 if (isAudioRegion(*r)) {   // fades act on audio only
                     const bool canSample = controller.canEditMidiClips() && doc.channelRack.channelCount < rack::maxChannels
                         && !controller.isTrackFrozen(r->row)
@@ -2195,9 +2208,6 @@ private:
                     shapes(timeline::FadeEdge::in, "Fade-in shape", r->fadeInCurve);
                     shapes(timeline::FadeEdge::out, "Fade-out shape", r->fadeOutCurve);
                     shapes(timeline::FadeEdge::crossfade, "Crossfade shape", r->crossfadeCurve);
-                    menu.addItem(cmdEnvelopeVolume, "Edit volume envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::volume);
-                    menu.addItem(cmdEnvelopePan, "Edit pan envelope", true, envelopeClip == r->id && envelopeTarget == timeline::ClipEnvelopeTarget::pan);
-                    menu.addItem(cmdEnvelopeRemove, "Remove envelopes", !r->volumeEnvelope.empty() || !r->panEnvelope.empty());
                 }
             }
             menu.addSeparator();
@@ -2279,6 +2289,14 @@ private:
                         if (const auto* r = committed().find(region); r != nullptr && !(target == timeline::ClipEnvelopeTarget::volume ? r->volumeEnvelope : r->panEnvelope).empty())
                             clipCommand(command::SetSongClipEnvelope{region, target, {}});
                     break;
+                case cmdEnvelopeLoopBase + 0: case cmdEnvelopeLoopBase + 1: case cmdEnvelopeLoopBase + 2: case cmdEnvelopeLoopBase + 3: case cmdEnvelopeLoopBase + 4: case cmdEnvelopeLoopBase + 5: case cmdEnvelopeLoopBase + 6: case cmdEnvelopeLoopBase + 7: case cmdEnvelopeLoopBase + 8: case cmdEnvelopeLoopBase + 9: {
+                    const int entry = id - cmdEnvelopeLoopBase, count = static_cast<int>(envelopeLoops.size());
+                    const auto target = entry < count ? timeline::ClipEnvelopeTarget::volume : timeline::ClipEnvelopeTarget::pan;
+                    if (const auto* r = committed().find(region))
+                        clipCommand(command::SetSongClipEnvelope{region, target, target == timeline::ClipEnvelopeTarget::volume ? r->volumeEnvelope : r->panEnvelope,
+                                                                 envelopeLoops[static_cast<std::size_t>(entry % count)].first});
+                    break;
+                }
                 case cmdSplit: splitAtCursor(); break; case cmdMute: toggleMuteSelection(); break;
                 case cmdSlipLeft: slipSelection(-timeline::ticksPerStep); break; case cmdSlipRight: slipSelection(timeline::ticksPerStep); break;
                 case cmdSourceLoop: toggleSourceLoopSelection(); break; case cmdReverse: toggleReverseSelection(); break;
@@ -3237,9 +3255,16 @@ public:
         const auto area = envelopeArea(r);
         const bool volume = envelopeTarget == timeline::ClipEnvelopeTarget::volume;
         const float part = volume ? p.value / 2.0f : (p.value + 1.0f) / 2.0f;
-        return {static_cast<float>(xForTick(static_cast<double>(r.start + p.tick - r.offset))), area.getBottom() - part * area.getHeight()};
+        std::int64_t shown = p.tick;
+        if (const auto loop = envelopeLoopOf(r); loop > 0 && shown < r.offset) shown += (r.offset - shown + loop - 1) / loop * loop;
+        return {static_cast<float>(xForTick(static_cast<double>(r.start + shown - r.offset))), area.getBottom() - part * area.getHeight()};
     }
 private:
+    static constexpr std::array<std::pair<std::int64_t, const char*>, 5> envelopeLoops{{{0, "Follow the clip"},
+        {timeline::ticksPerBar / 4, "Every beat"}, {timeline::ticksPerBar, "Every bar"}, {timeline::ticksPerBar * 2, "Every 2 bars"}, {timeline::ticksPerBar * 4, "Every 4 bars"}}};
+    std::int64_t envelopeLoopOf(const timeline::Region& r) const {
+        return envelopeTarget == timeline::ClipEnvelopeTarget::volume ? r.volumeLoop : r.panLoop;
+    }
     juce::Rectangle<float> envelopeArea(const timeline::Region& r) const { return regionBounds(r).withTrimmedTop(16.0f).withTrimmedBottom(4.0f); }
     const std::vector<timeline::EnvelopePoint>& envelopeOf(const timeline::Region& r) const {
         return envelopeTarget == timeline::ClipEnvelopeTarget::volume ? r.volumeEnvelope : r.panEnvelope;
@@ -3255,7 +3280,9 @@ private:
         const auto area = envelopeArea(r);
         const float part = juce::jlimit(0.0f, 1.0f, (area.getBottom() - static_cast<float>(p.y)) / std::max(1.0f, area.getHeight()));
         const auto tick = std::clamp(snapTick(tickAtX(static_cast<double>(p.x)), bypass), r.start, r.end());
-        return {r.offset + tick - r.start, envelopeTarget == timeline::ClipEnvelopeTarget::volume ? part * 2.0f : part * 2.0f - 1.0f};
+        auto content = r.offset + tick - r.start;
+        if (const auto loop = envelopeLoopOf(r); loop > 0) content %= loop;
+        return {content, envelopeTarget == timeline::ClipEnvelopeTarget::volume ? part * 2.0f : part * 2.0f - 1.0f};
     }
     void previewEnvelope(std::vector<timeline::EnvelopePoint> points) {
         const auto id = envelopeClip; const auto target = envelopeTarget;
@@ -3317,9 +3344,21 @@ private:
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(box.toNearestInt());
         juce::Path line;
-        line.startNewSubPath(at(r.offset));
-        for (const auto& p : points) if (p.tick > r.offset && p.tick < r.offset + r.length) line.lineTo(envelopePointPosition(r, p));
-        line.lineTo(at(r.offset + r.length));
+        if (const auto loop = envelopeLoopOf(r); loop > 0) {   // the repeats are sampled across the box
+            const auto area = envelopeArea(r);
+            for (float x = box.getX(); ; x = std::min(x + 2.0f, box.getRight())) {
+                const double content = static_cast<double>(r.offset) + tickAtX(x) - static_cast<double>(r.start);
+                const auto value = static_cast<float>(timeline::envelopeValue(points, timeline::envelopeTick(content, loop), plain));
+                const float part = volume ? value / 2.0f : (value + 1.0f) / 2.0f;
+                const juce::Point<float> to{x, area.getBottom() - part * area.getHeight()};
+                if (x <= box.getX()) line.startNewSubPath(to); else line.lineTo(to);
+                if (x >= box.getRight()) break;
+            }
+        } else {
+            line.startNewSubPath(at(r.offset));
+            for (const auto& p : points) if (p.tick > r.offset && p.tick < r.offset + r.length) line.lineTo(envelopePointPosition(r, p));
+            line.lineTo(at(r.offset + r.length));
+        }
         g.setColour(col::accent); g.strokePath(line, juce::PathStrokeType(1.6f));
         for (const auto& p : points) g.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(envelopePointPosition(r, p)));
     }
