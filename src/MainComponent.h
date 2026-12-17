@@ -147,6 +147,9 @@ public:
         alien::command::routeAudioLoopRecording(controller);
         // T2-05: recording an audio loop into a Session cell.
         sessionView.generatedAudioFolder = [this] { return songTakeFolder(); };   // PITCH-01
+        sessionView.colourOnRenameFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("Alien Studio/ColourTracksOnRename");   // REQ-12
+        sessionView.colourOnRename = alien::colour_names::loadColourOnRename(sessionView.colourOnRenameFile);
         sessionView.onRecordAudioLoop = [this](int track, int scene, int bars) {
             if (projectBusy || controller.isBusy()) return;
             auto* device = audio.getCurrentAudioDevice();
