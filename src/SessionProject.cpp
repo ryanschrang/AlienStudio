@@ -56,6 +56,7 @@ void SessionProjectData::resize(int tracks, int scenes) {
     trackSettings.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), TrackSettings{});
     trackNames.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), juce::String{});
     articulations.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), {});
+    trackNotes.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), {});
     trackColours.clear();
     for (int t = 0; t < tracks; ++t) trackColours.push_back(t);
     sceneNames.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), juce::String{});
@@ -730,6 +731,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("sends", juce::var(sends));
         object->setProperty("name", project.trackNames[t]);
         object->setProperty("colour", project.trackColours[t]);
+        if (t < project.trackNotes.size() && project.trackNotes[t].isNotEmpty()) object->setProperty("notes", project.trackNotes[t]);   // format 121
         if (t < project.articulations.size() && !project.articulations[t].empty()) {
             juce::Array<juce::var> list;
             for (const auto& a : project.articulations[t]) {
@@ -984,6 +986,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             object->setProperty("tick", static_cast<int>(m.tick));
             object->setProperty("name", juce::String(juce::CharPointer_UTF8(m.name.c_str())));
             object->setProperty("colour", static_cast<int>(m.colour));
+            if (!m.note.empty()) object->setProperty("note", juce::String::fromUTF8(m.note.c_str()));   // format 121
             markers.add(value);
         }
         timelineObject->setProperty("markers", juce::var(markers));
@@ -1353,6 +1356,11 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
         marker.tick = static_cast<int>(m->getProperty("tick"));
         marker.name = m->getProperty("name").toString().toStdString();
         marker.colour = static_cast<std::uint8_t>(juce::jlimit(0, 255, static_cast<int>(m->getProperty("colour"))));
+        if (m->hasProperty("note")) {
+            const auto note = m->getProperty("note");
+            if (!note.isString() || note.toString().length() > timeline::maxNoteCharacters) { error = "A timeline marker's note is invalid."; return false; }
+            marker.note = note.toString().toStdString();
+        }
         parsed.markers.push_back(marker);
     }
     if (requireSections) {
@@ -1914,6 +1922,11 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             const auto name = object->getProperty("name"), colour = object->getProperty("colour");
             if (name.isString()) parsed.trackNames[static_cast<std::size_t>(i)] = name.toString().substring(0, 64);
             if (colour.isInt()) parsed.trackColours[static_cast<std::size_t>(i)] = juce::jlimit(0, 255, static_cast<int>(colour));
+            if (object->hasProperty("notes")) {
+                const auto notes = object->getProperty("notes");
+                if (!notes.isString() || notes.toString().length() > timeline::maxNoteCharacters) { error = "Invalid track notes."; return false; }
+                if (static_cast<std::size_t>(i) < parsed.trackNotes.size()) parsed.trackNotes[static_cast<std::size_t>(i)] = notes.toString();
+            }
             if (const auto* list = object->getProperty("articulations").getArray()) {
                 std::vector<Articulation> read;
                 for (const auto& entry : *list) read.push_back({entry.getProperty("name", {}).toString(), static_cast<int>(entry.getProperty("key", -1))});

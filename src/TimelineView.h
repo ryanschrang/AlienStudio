@@ -13,6 +13,7 @@
 #include "AutomationTools.h"
 #include "AutomationClips.h"
 #include "CommandEngine.h"
+#include "NoteBox.h"
 #include "ExternalFileDrop.h"
 #include "SampleDrag.h"
 #include "TempoRamp.h"
@@ -64,7 +65,7 @@ inline command::Result enableWarp(ProjectController& controller, std::uint32_t i
 }
 } // namespace tlui
 
-class TimelineCanvas final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget {
+class TimelineCanvas final : public juce::Component, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget, public juce::TooltipClient {
 public:
     static constexpr int headerWidth = 156, markerStripHeight = 20, loopStripHeight = 16, rulerHeight = 24;
     static constexpr int sectionStripHeight = 20, sectionTop = markerStripHeight + loopStripHeight + rulerHeight;
@@ -124,6 +125,7 @@ public:
     std::function<void()> onTakesChanged;                      // a take was comped or forgotten from its lane
     std::function<void(juce::PopupMenu, juce::Rectangle<int>, std::function<void(int)>)> menuLauncher;   // seams: the tests answer for the user
     std::function<void(const juce::String&, const juce::String&, std::function<void(const juce::String&)>)> nameRequester;
+    std::function<void(const juce::String&, const juce::String&, std::function<void(const juce::String&)>)> noteRequester;   // REQ-13; tests
 
     // ---- the document, as the view sees it ------------------------------------------------------------
     const timeline::Timeline& committed() const noexcept { return controller.timeline(); }
@@ -866,6 +868,40 @@ public:
             songCommand(command::RenameSongMarker{id, text});
         });
     }
+    void editMarkerNote(std::uint32_t id) {
+        const auto* m = committed().findMarker(id);
+        if (m == nullptr) return;
+        const auto scope = controller.document().identityScope;
+        juce::Component::SafePointer<TimelineCanvas> safe(this);
+        askForNote("Note on " + juce::String::fromUTF8(m->name.c_str()), juce::String::fromUTF8(m->note.c_str()),
+            [safe, id, scope](const juce::String& text) {
+                if (safe && safe->controller.document().identityScope == scope) safe->songCommand(command::SetSongMarkerNote{id, text});
+            });
+    }
+    void editTrackNotes(int track) {
+        const auto& d = controller.document();
+        if (track < 0 || track >= d.trackCount()) return;
+        const auto id = d.trackId(TrackRole::session, track);
+        const auto scope = d.identityScope;
+        juce::Component::SafePointer<TimelineCanvas> safe(this);
+        askForNote("Notes on " + d.tracks[static_cast<std::size_t>(track)].name, d.tracks[static_cast<std::size_t>(track)].notes,
+            [safe, id, scope](const juce::String& text) {
+                if (!safe || safe->controller.document().identityScope != scope) return;
+                const int slot = safe->controller.document().trackSlot(id, TrackRole::session);
+                if (slot >= 0 && safe->clipCommand(command::SetTrackNotes{slot, text}).changed) { safe->repaint(); safe->notifyView(); }
+            });
+    }
+    void askForNote(const juce::String& title, const juce::String& current, std::function<void(const juce::String&)> done) {
+        if (noteRequester) { noteRequester(title, current, std::move(done)); return; }
+        showNoteBox(*this, title, current, timeline::maxNoteCharacters, std::move(done));
+    }
+    // A marker's note shows when the pointer rests on the marker.
+    juce::String getTooltip() override {
+        const auto hit = hitTest(getMouseXYRelative());
+        if (hit.zone != Zone::markerStrip || hit.marker == 0) return {};
+        const auto* m = committed().findMarker(hit.marker);
+        return m != nullptr ? juce::String::fromUTF8(m->note.c_str()) : juce::String();
+    }
     // Song edits that are commands: tempo, time signature, markers and the loop. A refusal is said here;
     // the caller says why nothing changed. `undoLabel` replaces the command's own Undo name.
     // The Song clip edits are commands too; a refusal is said. Several run as one Undo step named `undoLabel`.
@@ -1295,6 +1331,7 @@ public:
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
                    cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdVersionBase = 240,
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeRemove,
+                   cmdTrackNotes = 290, cmdMarkerNote,
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths for the volume envelope, then five for pan
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
                    cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
@@ -2705,11 +2742,14 @@ private:
             menu.addItem(cmdJump, "Play from here");
             menu.addItem(cmdRename, "Rename...");
             menu.addSubMenu("Colour", colours);
+            const auto* noted = markerById(hit.marker);
+            menu.addItem(cmdMarkerNote, "Note...", true, noted != nullptr && !noted->note.empty());
             menu.addItem(cmdRemoveMarker, "Delete marker");
             launch(std::move(menu), area, [this, marker = hit.marker](int id) {
                 if (id == cmdJump) { if (const auto* m = markerById(marker)) setCursor(m->tick); }
                 else if (id == cmdRename) renameMarker(marker);
                 else if (id == cmdRemoveMarker) removeMarker(marker);
+                else if (id == cmdMarkerNote) editMarkerNote(marker);
                 else if (id >= cmdColourBase && id < cmdColourBase + 8) colourMarker(marker, id - cmdColourBase);
             });
         } else if (hit.zone == Zone::ruler && hit.meterBar >= 0) {
@@ -3021,12 +3061,15 @@ private:
             menu.addItem(cmdVersionDelete, "Delete this version", open && !versions.empty());
             menu.addSeparator();
         }
+        menu.addItem(cmdTrackNotes, "Notes...", !controller.isBusy() && !controller.isRecording(), d.tracks[static_cast<std::size_t>(track)].notes.isNotEmpty());
+        menu.addSeparator();
         const auto takes = takesOf(track).size();
         menu.addItem(cmdTakeLanes, takes == 0 ? juce::String("Show take lanes (no takes yet)") : "Show take lanes (" + juce::String(static_cast<int>(takes)) + ")",
                      takes > 0 || takeLanesShown(track), takeLanesShown(track));
         return menu;
     }
     void recordingMenuChosen(int track, int id) {
+        if (id == cmdTrackNotes) { editTrackNotes(track); return; }
         if (id >= cmdFolderNew && id <= cmdFolderDissolve) folderMenuChosen(track, id);
         else if (id >= cmdVersionNew && id < cmdVersionBase + static_cast<int>(timeline::maxVersionsPerTrack)) versionMenuChosen(track, id);
         else if (id == cmdTakeLanes) toggleTakeLanes(track);
@@ -3709,6 +3752,9 @@ private:
             const auto colour = ui::trackColour(m.colour);
             g.setColour(colour.withAlpha(m.id == selectedMarker ? 1.0f : 0.8f));
             g.fillRoundedRectangle(box, 3.0f);
+            if (!m.note.empty()) {   // REQ-13
+                g.setColour(col::accentInk); g.fillEllipse(box.getRight() - 7.0f, box.getY() + 2.0f, 4.0f, 4.0f);
+            }
             g.setColour(col::accentInk); g.setFont(ui::font(10.5f, true));
             g.drawText(juce::String::fromUTF8(m.name.c_str()), box.toNearestInt().reduced(5, 0), juce::Justification::centredLeft, true);
             if (m.id == selectedMarker) { g.setColour(juce::Colours::white); g.drawRoundedRectangle(box, 3.0f, 1.5f); }

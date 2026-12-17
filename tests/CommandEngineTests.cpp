@@ -1289,6 +1289,34 @@ static void articulationChecks() {
     require(commands.undo() && controller.document().tracks[1].articulations.empty(), "undo takes it back");
 }
 
+// REQ-13: notes on a track and on a Song marker are one Undo step each, saved, and bounded.
+static void noteChecks() {
+    using namespace alien;
+    ToneEngine engine;
+    ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    const juce::String text = juce::String::fromUTF8("Retake the chorus\nSoft \xc3\xa9 vocal");
+    require(commands.execute(cmd::SetTrackNotes{1, text}).ok && controller.document().tracks[1].notes == text, "track notes are set");
+    require(commands.execute(cmd::AddSongMarker{0, "Verse", 1, 77}).ok && commands.execute(cmd::SetSongMarkerNote{77, "Bring the drums in"}).ok
+            && controller.document().timeline.findMarker(77)->note == "Bring the drums in", "a marker takes a note");
+    SessionProjectData loaded;
+    juce::String error;
+    const auto saved = serializeSessionProject(toProjectData(controller.document()));
+    require(parseSessionProject(saved, loaded, error), "the project with notes loads");
+    const auto back = fromProjectData(loaded);
+    require(back.tracks[1].notes == text && back.tracks[0].notes.isEmpty() && back.timeline.markers.size() == 1
+            && back.timeline.markers[0].note == "Bring the drums in", "with both notes");
+    require(commands.undo() && controller.document().timeline.findMarker(77)->note.empty() && controller.document().tracks[1].notes == text, "undo takes the marker note back");
+    require(!commands.execute(cmd::SetTrackNotes{1, juce::String::repeatedString("x", 2001)}).ok && controller.document().tracks[1].notes == text,
+            "an over-long note is refused");
+    require(!commands.execute(cmd::SetSongMarkerNote{77, juce::String::repeatedString("x", 2001)}).ok, "on a marker too");
+    require(!commands.execute(cmd::SetSongMarkerNote{5, "nothing"}).ok, "and a note on a marker that is not there");
+    require(commands.execute(cmd::SetTrackNotes{1, {}}).ok && controller.document().tracks[1].notes.isEmpty(), "notes can be cleared");
+    const auto parsed = juce::JSON::parse(serializeSessionProject(toProjectData(controller.document())));
+    const auto* settings = parsed.getProperty("trackSettings", {}).getArray();
+    require(settings != nullptr && !(*settings)[1].getDynamicObject()->hasProperty("notes"), "and an empty note is not written");
+}
+
 // REQ-11: a tuned pad keeps its length, a stretched one changes length and not pitch.
 static void padStretchChecks() {
     using namespace alien;
@@ -1373,6 +1401,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     importTrackChecks();
     articulationChecks();
+    noteChecks();
     padStretchChecks();
     userScriptChecks();
     userExtensionChecks();
