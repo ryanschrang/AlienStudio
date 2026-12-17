@@ -54,6 +54,7 @@ inline constexpr int rowFromSaved(int row, int lane, bool legacyRows) noexcept {
 }
 inline constexpr std::size_t maxRegions = 4096, maxMarkers = 128, maxTakes = 256, maxSections = 64, maxChords = 256;
 inline constexpr int maxMarkerNameBytes = 32;
+inline constexpr int maxNoteCharacters = 2000;   // REQ-13: a track's or a marker's note
 
 inline constexpr bool isTrackRow(int row) noexcept { return row >= 0 && row < rackRowBase; }
 inline constexpr bool isPatternRow(int row) noexcept { return row >= rackRowBase && row < rowCount; }
@@ -405,6 +406,7 @@ struct Marker {
     std::int64_t tick{};
     std::string name;
     std::uint8_t colour{};
+    std::string note;   // REQ-13: UTF-8, empty for none
     bool operator==(const Marker&) const = default;
 };
 
@@ -1277,6 +1279,10 @@ struct Timeline {
     }
     bool colourMarker(std::uint32_t id, std::uint8_t colour) {
         for (auto& m : markers) if (m.id == id && m.colour != colour) { m.colour = colour; return true; }
+        return false;
+    }
+    bool noteMarker(std::uint32_t id, const std::string& note) {
+        for (auto& m : markers) if (m.id == id && m.note != note) { m.note = note; return true; }
         return false;
     }
     bool removeMarker(std::uint32_t id) {

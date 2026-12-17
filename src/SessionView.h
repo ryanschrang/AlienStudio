@@ -10,6 +10,7 @@
 #include "SessionClipButton.h"
 #include "SessionTrackStrip.h"
 #include "TrackColourNames.h"
+#include "NoteBox.h"
 #include "SoundSettingsMenu.h"
 #include "AudioClipWaveform.h"
 #include "StudioWidgets.h"
@@ -778,6 +779,7 @@ public:
     // Optional presenter for deterministic UI tests and alternative menu hosts.
     // The native asynchronous popup remains the default.
     std::function<void(juce::PopupMenu, std::function<void(int)>)> trackMenuLauncher, sceneMenuLauncher;
+    std::function<void(const juce::String&, const juce::String&, std::function<void(const juce::String&)>)> notePrompt;   // REQ-13; tests
     juce::File colourOnRenameFile;   // REQ-12: set by the host; the option is on while this file exists
     bool colourOnRename{false};
     std::function<void(const juce::String&, const juce::String&, std::function<void(const juce::String&)>)> namePrompt;
@@ -1232,6 +1234,7 @@ private:
         menu.addItem(4, "Add track", d.canAddTrack());
         menu.addItem(5, "Delete track", d.trackCount() > 1);
         menu.addSeparator();
+        menu.addItem(8, "Notes...", controller.canEditMidiClips(), d.tracks[static_cast<std::size_t>(track)].notes.isNotEmpty());
         menu.addItem(6, "Colour tracks by name", !coloursByName().empty());
         menu.addItem(7, "Colour a track by name when renaming it", true, colourOnRename);
         // Drum or string settings (INST-06, INST-05) when the track's synth plays a drum or string preset.
@@ -1258,6 +1261,7 @@ private:
             else if (result == 4) safe->executeTrackCommand(command::CreateTrack{});
             else if (result == 5) safe->executeTrackCommand(command::DeleteTrack{track});
             else if (result == 6) safe->colourTracksByName();
+            else if (result == 8) safe->editTrackNotes(track);
             else if (result == 7) {
                 safe->colourOnRename = !safe->colourOnRename;
                 colour_names::saveColourOnRename(safe->colourOnRenameFile, safe->colourOnRename);
@@ -1412,6 +1416,22 @@ private:
                 const int slot = d.trackSlot(id, TrackRole::session);
                 if (slot >= 0) renameTrackTo(slot, name);
             });
+    }
+
+    void editTrackNotes(int track) {
+        if (track < 0 || track >= controller.document().trackCount()) return;
+        const auto id = controller.document().trackId(TrackRole::session, track);
+        const auto scope = controller.document().identityScope;
+        const auto& current = controller.document().tracks[static_cast<std::size_t>(track)];
+        juce::Component::SafePointer<SessionView> safe(this);
+        auto apply = [safe, id, scope](const juce::String& text) {
+            if (!safe || safe->controller.document().identityScope != scope) return;
+            const int slot = safe->controller.document().trackSlot(id, TrackRole::session);
+            if (slot >= 0) safe->executeTrackCommand(command::SetTrackNotes{slot, text});
+        };
+        const auto title = "Notes on " + current.name;
+        if (notePrompt) notePrompt(title, current.notes, std::move(apply));
+        else showNoteBox(*this, title, current.notes, timeline::maxNoteCharacters, std::move(apply));
     }
 
     // The tracks whose names ask for a colour they do not have.

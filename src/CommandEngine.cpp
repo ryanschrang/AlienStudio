@@ -216,6 +216,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         if (const auto* c = std::get_if<RenameSongMarker>(&command)) return "Rename " + markerTitle(c->marker) + " to \"" + c->name.trim() + "\"";
         if (const auto* c = std::get_if<ColourSongMarker>(&command)) return "Give " + markerTitle(c->marker) + " colour " + juce::String(c->colour);
         if (const auto* c = std::get_if<RemoveSongMarker>(&command)) return "Delete " + markerTitle(c->marker);
+        if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) return (c->note.isEmpty() ? "Clear the note on " : "Write a note on ") + markerTitle(c->marker);
         const auto range = [](std::int64_t start, std::int64_t end) { return " from tick " + juce::String(start) + " to " + juce::String(end); };
         const auto chordName = [](int root, ChordType quality) { return juce::String(timeline::chordRootName(root)) + " " + timeline::chordQualityName(quality); };
         const auto sectionTitle = [&](std::uint32_t id) {
@@ -467,6 +468,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<FlattenTrack>(&command)) return "Flatten " + detail::trackTitle(d, c->track) + " to editable Song audio";
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command))
         return c->chain.empty() ? "Remove MIDI effects from " + detail::trackTitle(d, c->track) : "Edit MIDI effects on " + detail::trackTitle(d, c->track);
+    if (const auto* c = std::get_if<SetTrackNotes>(&command)) return (c->text.isEmpty() ? "Clear the notes on " : "Write notes on ") + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackArticulations>(&command)) return "Edit articulations on " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackArmed>(&command)) return (c->armed ? "Arm " : "Disarm ") + detail::trackTitle(d, c->track) + (c->armed ? " for recording" : "");
     if (const auto* c = std::get_if<SetTrackInput>(&command))
@@ -656,6 +658,10 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
         target.sendClock = c->clock; target.sendProgramChange = c->programChange; target.offsetMs = c->offsetMs;
         return {};
     }
+    if (const auto* c = std::get_if<SetTrackNotes>(&command)) {
+        d.tracks[static_cast<std::size_t>(c->track)].notes = c->text;
+        return {};
+    }
     if (const auto* c = std::get_if<SetTrackArticulations>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].articulations = c->list;
         return {};
@@ -756,6 +762,11 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
 }
 
 juce::String refusal(const ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard) {
+    if (const auto* c = std::get_if<SetTrackNotes>(&command)) {
+        if (c->track < 0 || c->track >= d.trackCount()) return "There is no track " + juce::String(c->track + 1) + ".";
+        return c->text.length() <= timeline::maxNoteCharacters ? juce::String{}
+            : "A note holds at most " + juce::String(timeline::maxNoteCharacters) + " characters.";
+    }
     if (const auto* c = std::get_if<SetTrackArticulations>(&command)) {
         if (c->track < 0 || c->track >= d.trackCount()) return "There is no track " + juce::String(c->track + 1) + ".";
         return articulations::valid(c->list) ? juce::String{} : juce::String("An articulation list holds at most 32 names, each with a key from 0 to 127.");
@@ -1181,6 +1192,8 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
         return (current.sendClock == c->clock && current.sendProgramChange == c->programChange && current.offsetMs == c->offsetMs)
             || controller.setTrackMidiOutputOptions(c->track, c->clock, c->programChange, c->offsetMs);
     }
+    if (const auto* c = std::get_if<SetTrackNotes>(&command))
+        return controller.document().tracks[static_cast<std::size_t>(c->track)].notes == c->text || controller.setTrackNotes(c->track, c->text);
     if (const auto* c = std::get_if<SetTrackArticulations>(&command))
         return controller.document().tracks[static_cast<std::size_t>(c->track)].articulations == c->list || controller.setTrackArticulations(c->track, c->list);
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command))
@@ -1574,6 +1587,7 @@ std::optional<song_edit::Edit> songEdit(const Command& command) {
     if (const auto* c = std::get_if<MoveSongMarker>(&command)) { e.kind = Kind::moveMarker; e.marker = c->marker; e.tick = c->tick; return e; }
     if (const auto* c = std::get_if<RenameSongMarker>(&command)) { e.kind = Kind::renameMarker; e.marker = c->marker; e.name = c->name.toStdString(); return e; }
     if (const auto* c = std::get_if<ColourSongMarker>(&command)) { e.kind = Kind::colourMarker; e.marker = c->marker; e.colour = c->colour; return e; }
+    if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) { e.kind = Kind::noteMarker; e.marker = c->marker; e.name = c->note.toStdString(); return e; }
     if (const auto* c = std::get_if<RemoveSongMarker>(&command)) { e.kind = Kind::removeMarker; e.marker = c->marker; return e; }
     if (const auto* c = std::get_if<SetSongLoop>(&command)) { e.kind = Kind::setLoop; e.tick = c->start; e.end = c->end; e.enabled = c->enabled; return e; }
     if (const auto* c = std::get_if<SetSongLength>(&command)) { e.kind = Kind::setLength; e.bars = c->bars; return e; }
