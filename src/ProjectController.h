@@ -321,6 +321,7 @@ public:
     bool setTrackMidiOutput(int track, MidiOutputTarget target);
     // PARITY-09: replaces a track's MIDI FX chain and hands it to the engine. False when busy, out of range, invalid or unchanged.
     bool setTrackMidiFx(int track, const midifx::ChainSettings& chain);
+    bool setTrackArticulations(int track, const std::vector<Articulation>& list);
     bool setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs);
     bool setTrackMidiInput(int track, int source, int channel);
 

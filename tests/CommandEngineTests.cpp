@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "MidiClipExport.h"
 #include "UserScript.h"
 #include "ControllerDispatcher.h"
 #include "PlaceSongClipFixture.h"
@@ -1246,6 +1247,48 @@ static void automationFollowScriptChecks() {
 }
 
 // REQ-08: tracks of another project come in as new tracks, in one Undo step.
+// REQ-10: key switches go out ahead of the notes that ask for them, and the list is saved and undoable.
+struct SwitchRecorder {
+    std::vector<std::pair<int, bool>> events;   // (note, on); a key switch is recorded as 1000 + its key
+    void operator()(int note, float, bool on) { events.emplace_back(note, on); }
+    void keySwitch(const alien::PianoRollNote& note, bool on) { events.emplace_back(1000 + note.performance.keySwitch, on); }
+};
+static void articulationChecks() {
+    using namespace alien;
+    PianoRollPattern pattern;
+    const auto first = pattern.add(60, 0, 1), second = pattern.add(62, 2, 1), third = pattern.add(64, 4, 1);
+    auto performance = [&](std::uint32_t id, int key) { for (auto& note : pattern.notes) if (note.id == id) note.performance.keySwitch = static_cast<std::int8_t>(key); };
+    performance(first, 24); performance(second, 24); performance(third, 25);
+    PianoRollScheduler scheduler;
+    SwitchRecorder sent;
+    require(scheduler.queuePattern(pattern, 0), "fixture: the clip launches");
+    scheduler.beginBlock(true, 800, 120, sent);
+    for (int s = 0; s < pattern.loopSteps * 100 + 100; ++s) scheduler.nextSample(sent);
+    std::vector<int> ons;
+    for (const auto& e : sent.events) if (e.second) ons.push_back(e.first);
+    require(ons == std::vector<int>({1024, 60, 62, 1025, 64, 1024, 60}), "a switch goes out only when the articulation changes, round the loop");
+
+    std::vector<midi_export::ExportNote> exported;
+    midi_export::detail::collectPianoRollNotes(pattern, 0, static_cast<std::int64_t>(pattern.loopSteps) * PianoRollPattern::ticksPerStep, 0, 1, exported);
+    std::vector<int> keys;
+    for (const auto& note : exported) if (note.pitch < 30) keys.push_back(note.pitch);
+    require(exported.size() == 5 && keys == std::vector<int>({24, 25}), "the exported clip carries each switch once");
+
+    std::vector<Articulation> parsed;
+    require(articulations::parse("Staccato=24, Legato = 25", parsed) && parsed.size() == 2 && parsed[1].name == "Legato" && parsed[1].key == 25
+            && !articulations::parse("Bad=200", parsed) && !articulations::parse("NoKey", parsed) && parsed.size() == 2, "the list reads name=key");
+
+    ToneEngine engine;
+    ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    require(commands.execute(cmd::SetTrackArticulations{1, parsed}).ok && controller.document().tracks[1].articulations == parsed, "the list is set");
+    SessionProjectData loaded;
+    juce::String error;
+    require(parseSessionProject(serializeSessionProject(toProjectData(controller.document())), loaded, error)
+            && fromProjectData(loaded).tracks[1].articulations == parsed, "and saved");
+    require(commands.undo() && controller.document().tracks[1].articulations.empty(), "undo takes it back");
+}
+
 static void importTrackChecks() {
     using namespace alien;
     auto source = std::make_shared<ProjectDocument>(ProjectDocument::createDefault());
@@ -1292,6 +1335,7 @@ int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
     importTrackChecks();
+    articulationChecks();
     userScriptChecks();
     userExtensionChecks();
     userScriptSessionAllowlistChecks();

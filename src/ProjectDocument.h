@@ -105,6 +105,7 @@ struct SessionTrack {
     DrumPadList<juce::String> drumPaths;   // 128 pads in eight banks of 16; only the part used is stored (format 91)
     DrumPadList<DrumSlice> drumSlices;
     DrumPadList<std::shared_ptr<const SessionAudioClip>> drumAssets;
+    std::vector<Articulation> articulations;   // REQ-10
     DrumPadList<DrumPadSettings> drumPads;   // each pad's own sound and choke group (format 83)
     std::uint32_t id = newObjectId();
 };
@@ -620,7 +621,7 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
         return false;
     for (std::size_t t = 0; t < a.tracks.size(); ++t)
         if (a.tracks[t].id != b.tracks[t].id || a.tracks[t].name != b.tracks[t].name
-            || a.tracks[t].plugins != b.tracks[t].plugins || a.tracks[t].drumAssets != b.tracks[t].drumAssets || a.tracks[t].drumSlices != b.tracks[t].drumSlices || a.tracks[t].drumPaths != b.tracks[t].drumPaths || a.tracks[t].drumPads != b.tracks[t].drumPads || a.tracks[t].colour != b.tracks[t].colour || !sameSettings(a.tracks[t].settings, b.tracks[t].settings))
+            || a.tracks[t].plugins != b.tracks[t].plugins || a.tracks[t].drumAssets != b.tracks[t].drumAssets || a.tracks[t].drumSlices != b.tracks[t].drumSlices || a.tracks[t].articulations != b.tracks[t].articulations || a.tracks[t].drumPaths != b.tracks[t].drumPaths || a.tracks[t].drumPads != b.tracks[t].drumPads || a.tracks[t].colour != b.tracks[t].colour || !sameSettings(a.tracks[t].settings, b.tracks[t].settings))
             return false;
     for (std::size_t s = 0; s < a.scenes.size(); ++s)
         if (a.scenes[s].id != b.scenes[s].id || a.scenes[s].name != b.scenes[s].name || a.scenes[s].follow != b.scenes[s].follow || a.scenes[s].trigger != b.scenes[s].trigger) return false;
@@ -692,6 +693,8 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
         data.trackSettings[static_cast<std::size_t>(t)] = track.settings;
         data.trackNames[static_cast<std::size_t>(t)] = track.name;
         data.trackColours[static_cast<std::size_t>(t)] = track.colour;
+        if (data.articulations.size() < static_cast<std::size_t>(t) + 1) data.articulations.resize(static_cast<std::size_t>(t) + 1);
+        data.articulations[static_cast<std::size_t>(t)] = track.articulations;
     }
     for (int s = 0; s < doc.sceneCount(); ++s) {
         data.sceneNames[static_cast<std::size_t>(s)] = doc.scenes[static_cast<std::size_t>(s)].name;
@@ -772,6 +775,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
         track.settings = data.trackSettings[static_cast<std::size_t>(t)];
         if (data.trackNames[static_cast<std::size_t>(t)].isNotEmpty()) track.name = data.trackNames[static_cast<std::size_t>(t)];
         track.colour = data.trackColours[static_cast<std::size_t>(t)];
+        if (static_cast<std::size_t>(t) < data.articulations.size()) track.articulations = data.articulations[static_cast<std::size_t>(t)];
     }
     for (int s = 0; s < data.sceneCount(); ++s) {
         if (data.sceneNames[static_cast<std::size_t>(s)].isNotEmpty())

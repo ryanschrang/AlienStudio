@@ -75,9 +75,11 @@ struct NotePerformance {
     int channel{}; // 0: existing track route; 1..16: explicit MIDI channel / colour
     int velocityDeviation{}; // +/- MIDI velocity units
     bool portamento{};
+    std::int8_t keySwitch{-1}; // REQ-10: articulation; -1 sends none. One byte, in the padding: the engine holds many notes
 
     bool valid() const noexcept {
-        return channel >= 0 && channel <= 16 && velocityDeviation >= 0 && velocityDeviation <= 127;
+        return channel >= 0 && channel <= 16 && velocityDeviation >= 0 && velocityDeviation <= 127
+            && keySwitch >= -1 && keySwitch <= 127;
     }
     bool operator==(const NotePerformance&) const = default;
 };
@@ -580,6 +582,7 @@ public:
         running = false; reconcile = false; step = -1; nextStep = 0; nextEvent = 0; nextControl = 0; untilStep = 0;
         quantizationPhase = 0; quantizationBar = 0;
         activeClip = -1;
+        lastSwitch = -1;   // the next play says which articulation again
     }
     // Ends every note and forgets the loaded clip and any queued one, so playing again starts nothing
     // (a track slot that leaves use, T1-04 C).
@@ -687,6 +690,14 @@ private:
         const auto& n = pattern.notes[index];
         active[index] = true;
         const auto velocity = n.playbackVelocity(cycle);
+        // REQ-10: the key switch goes just before the first note that asks for a different one.
+        if constexpr (requires { send.keySwitch(n, true); }) {
+            if (n.performance.keySwitch >= 0 && n.performance.keySwitch != lastSwitch) {
+                lastSwitch = n.performance.keySwitch;
+                send.keySwitch(n, true);
+                send.keySwitch(n, false);
+            }
+        }
         if (n.performance.portamento) {
             if constexpr (requires { send.slide(n, velocity, 1); }) {
                 const double remaining = n.startStep + n.lengthSteps - std::max(n.startStep, samplePosition());
@@ -900,6 +911,7 @@ private:
     std::array<std::uint16_t, 17 * 128> held{};
     std::array<int, expressionVoices> voiceNote{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // MIDI-08 part 2
     int voicesInUse{};
+    int lastSwitch{-1};
     std::array<Event, PianoRollPattern::maxNotes * 2> events{};
     std::size_t eventCount{}, nextEvent{}, nextControl{};
     // What this clip last sent for each controller, or -1 for one it has not touched.
