@@ -102,11 +102,11 @@ static void projectSettingCommandChecks() {
         const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
         require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 118
                 && juce::JSON::parse(json).hasProperty("synthPatch"), "custom live patch is written in format 118");
-        alien::SessionProjectData parsed; juce::String loadError;
-        require(alien::parseSessionProject(json, parsed, loadError), loadError.toRawUTF8());
-        require(parsed.synthUsesCustom && parsed.synthPatch.cutoff == 1234 && parsed.synthPatch.attack == 0.42,
+        alien::SessionProjectData roundTrip; juce::String loadError;
+        require(alien::parseSessionProject(json, roundTrip, loadError), loadError.toRawUTF8());
+        require(roundTrip.synthUsesCustom && roundTrip.synthPatch.cutoff == 1234 && roundTrip.synthPatch.attack == 0.42,
                 "parsed project keeps the custom patch");
-        const auto restored = alien::fromProjectData(parsed);
+        const auto restored = alien::fromProjectData(roundTrip);
         require(restored.liveUsesCustom && restored.liveCustomPatch.cutoff == 1234, "document restore keeps the custom patch");
         auto older = juce::JSON::parse(json);
         older.getDynamicObject()->setProperty("version", 117);
