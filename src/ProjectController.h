@@ -1,5 +1,6 @@
 #pragma once
 #include <span>
+#include "ProjectImport.h"
 #include "SongMidiTake.h"
 #include "ProjectDocument.h"
 #include "PerformanceRecording.h"
@@ -959,6 +960,14 @@ private:
 
     // Worker thread.
     static LoadResult loadProjectFile(const juce::File& file, bool shared);
+public:
+    // REQ-08: another project, loaded off the message thread with its audio, to import tracks from. `done` gets
+    // nullptr and the reason when it cannot be read. `notes` of the import are those project_import::apply gives.
+    using ImportSourceReady = std::function<void(std::shared_ptr<const project_import::Request>, const juce::String& error)>;
+    void chooseProjectToImportFrom(ImportSourceReady done);
+    void loadImportSource(const juce::File& file, ImportSourceReady done);
+    bool applyImportTracksCommand(const project_import::Request& request);
+private:
 
     void beginProjectOpen(const juce::File& file, bool recovered, bool shared);
     void finishLoad(const juce::File& file, const LoadResult& result, bool recovered, bool shared);

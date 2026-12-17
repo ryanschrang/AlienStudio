@@ -24,6 +24,7 @@ public:
         separateAudioStems,
         addStemsFromFolder,
         newEmptyProject, saveTemplate, saveDefaultTemplate, clearDefaultTemplate, clearRecentProjects,
+        importTracks,                            // File > Import tracks from project..., REQ-08
         commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
         scriptConsole, publishSnapshot, openSharedSnapshot,
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
@@ -110,7 +111,7 @@ public:
         switch (id) {
             case newProject: case openProject: case save: case saveAs: case savePortable:
             case newEmptyProject: case saveTemplate: case saveDefaultTemplate: case clearDefaultTemplate: case clearRecentProjects:
-            case saveWindowLayout: case resetWindowLayout: case openPluginsOff: return idle;
+            case saveWindowLayout: case resetWindowLayout: case openPluginsOff: case importTracks: return idle;
             case loadOffPlugins: return idle && s.pluginsOff;
             case separateAudioStems: case addStemsFromFolder: case scriptConsole: case publishSnapshot: case openSharedSnapshot: return idle;
             case exportSong: return idle && s.hasSong;
@@ -179,6 +180,7 @@ public:
                 }
                 item(openProject, locale::tr(locale::Id::openProject), keymap.shortcutFor(keys::Action::openProject));
                 item(openPluginsOff, locale::tr(locale::Id::openPluginsOff));
+                item(importTracks, locale::tr(locale::Id::importTracks));
                 if (s.pluginsOff) item(loadOffPlugins, locale::tr(locale::Id::loadOffPlugins));
                 {
                     const auto recent = queryRecentProjects ? queryRecentProjects() : RecentProjects{};

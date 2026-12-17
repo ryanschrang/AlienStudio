@@ -63,6 +63,7 @@ enum class Id {
     openRecent,
     clearRecentProjects,
     openPluginsOff,
+    importTracks,
     loadOffPlugins,
     save,
     saveAs,
@@ -210,6 +211,7 @@ inline const char* english(Id id) {
         case Id::openRecent: return "Open recent";
         case Id::clearRecentProjects: return "Clear recent projects";
         case Id::openPluginsOff: return "Open project with plugins off...";
+        case Id::importTracks: return "Import tracks from project...";
         case Id::loadOffPlugins: return "Load switched-off plugins";
         case Id::save: return "Save";
         case Id::saveAs: return "Save as...";
@@ -336,6 +338,7 @@ inline const char* spanish(Id id) {
         case Id::openRecent: return "Abrir recientes";
         case Id::clearRecentProjects: return "Borrar proyectos recientes";
         case Id::openPluginsOff: return "Abrir proyecto con plugins desactivados...";
+        case Id::importTracks: return "Importar pistas de un proyecto...";
         case Id::loadOffPlugins: return "Cargar los plugins desactivados";
         case Id::save: return "Guardar";
         case Id::saveAs: return "Guardar como...";

@@ -682,6 +682,16 @@ struct Timeline {
         if (idOut != nullptr) *idOut = r.id;
         return true;
     }
+    // REQ-08: adds another project's regions on new rows as they are (their fades and overlaps included).
+    bool importRegions(std::vector<Region> incoming) {
+        Timeline next = *this;
+        for (auto& r : incoming) {
+            r.id = newId();
+            if (r.length < 1 || r.start < 0 || !next.ensureLength(r.end())) return false;
+            next.regions.push_back(r);
+        }
+        return adopt(std::move(next));
+    }
     bool freezeTrack(int row, int scene, std::int64_t renderedTicks, double cacheGain=1.0) {
         if (!isTrackRow(row) || scene < 0 || scene >= maxSessionScenes || renderedTicks < 1 || renderedTicks > maxLength) return false;
         if (std::any_of(frozenOriginals.begin(),frozenOriginals.end(),[=](const Region& r){return r.row==row;})) return false;

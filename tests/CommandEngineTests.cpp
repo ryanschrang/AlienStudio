@@ -1245,9 +1245,53 @@ static void automationFollowScriptChecks() {
     }
 }
 
+// REQ-08: tracks of another project come in as new tracks, in one Undo step.
+static void importTrackChecks() {
+    using namespace alien;
+    auto source = std::make_shared<ProjectDocument>(ProjectDocument::createDefault());
+    source->tracks[1].name = "Borrowed";
+    source->tracks[1].settings.send[0] = 0.5f;
+    source->tracks[1].settings.output = 0;
+    source->buses[0].used = true;
+    source->buses[0].name = "Drum bus";
+    PianoRollPattern notes;
+    notes.add(64, 0.0, 2.0);
+    SessionClip cell;
+    cell.pattern = std::make_shared<const PianoRollPattern>(notes);
+    source->setClip(1, 0, cell, true);
+    timeline::Region region;
+    region.row = 1; region.source = -1; region.start = 7680; region.length = 3840;
+    region.clip = source->addPlacementClip(std::make_shared<const PianoRollPattern>(notes), "Riff").value;
+    require(source->timeline.place(region), "fixture: place a Song clip");
+
+    auto engine = std::make_unique<ToneEngine>();
+    auto owner = std::make_unique<ProjectController>(*engine);
+    auto& c = *owner;
+    const auto before = c.document();
+    auto request = std::make_shared<project_import::Request>();
+    request->source = source;
+    require(!command::CommandEngine(c).execute(command::ImportProjectTracks{request}).ok, "importing no tracks is refused");
+    request = std::make_shared<project_import::Request>(*request);
+    request->tracks = {1};
+    const auto done = command::CommandEngine(c).execute(command::ImportProjectTracks{request});
+    require(done.ok && done.changed, "the track imports");
+    const auto& doc = c.document();
+    const int row = before.trackCount();
+    require(doc.trackCount() == row + 1 && doc.tracks.back().name == "Borrowed", "it is added as a new track");
+    require(doc.clip(row, 0).notes().notes.size() == 1, "with its Session clip");
+    require(doc.timeline.regions.size() == 1 && doc.timeline.regions[0].row == row && doc.timeline.regions[0].start == 7680
+            && doc.timeline.regions[0].ownsClip() && doc.placementContent(doc.timeline.regions[0]).notes().notes.size() == 1,
+            "and its Song clip at the same place");
+    const int bus = doc.tracks.back().settings.output;
+    require(bus >= 0 && doc.buses[static_cast<std::size_t>(bus)].name == "Drum bus", "its group bus comes too");
+    require(doc.tracks.back().settings.send[0] == 0.0f, "sends are cleared");
+    require(c.undo() && sameContent(c.document(), before), "one Undo removes all of it");
+}
+
 int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
+    importTrackChecks();
     userScriptChecks();
     userExtensionChecks();
     userScriptSessionAllowlistChecks();
