@@ -428,6 +428,8 @@ private:
 class PianoRollScheduler {
 public:
     static constexpr int expressionVoices = 16;
+    // A controller point as a loaded clip holds it: every scheduler keeps two clips' worth, so it is kept small.
+    struct LoadedControl { std::int32_t tick{}; std::uint16_t controller{}, value{}; };
     // Calls f(voice, value) for each note sounding with its expression, at the playhead. Allocation-free.
     template<class F>
     void expression(F&& f) const noexcept {
@@ -601,7 +603,7 @@ private:
     struct Loaded {
         std::array<PianoRollNote, PianoRollPattern::maxNotes> notes{};
         std::size_t count{};
-        std::array<MidiControllerPoint, PianoRollPattern::maxControllerPoints> controllers{};
+        std::array<LoadedControl, PianoRollPattern::maxControllerPoints> controllers{};
         std::size_t controls{};
         std::uint32_t channels{1};
         int loopSteps{PianoRollPattern::defaultLoopSteps};
@@ -612,7 +614,10 @@ private:
             // A clip's live groove is applied here, once, so the scheduler plays the notes as the groove shapes them.
             if (source.groove.on()) for (std::size_t i = 0; i < count; ++i) notes[i] = source.groove.shape(notes[i], loopSteps);
             controls = std::min(source.controllers.size(), PianoRollPattern::maxControllerPoints);
-            std::copy_n(source.controllers.begin(), static_cast<std::ptrdiff_t>(controls), controllers.begin());
+            for (std::size_t i = 0; i < controls; ++i) {
+                const auto& point = source.controllers[i];
+                controllers[i] = {point.tick, static_cast<std::uint16_t>(point.controller), static_cast<std::uint16_t>(point.value)};
+            }
             channels = 0;
             for (std::size_t i = 0; i < count; ++i) channels |= 1u << std::clamp(notes[i].performance.channel, 0, 16);
             if (channels == 0) channels = 1;
