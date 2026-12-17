@@ -1070,17 +1070,25 @@ static void hardwareDrumPadGateTests() {
     sample.left.assign(sample.frames, 0.25f); sample.buildWaveform();
     auto& track = e.tracks[0];
     track.instrument.store(1);
-    track.monitor.store(static_cast<int>(alien::InputMonitor::always));
-    track.midiInputSource.store(3);
-    track.midiInputChannel.store(10);
+    e.liveDrumTrack.store(0);
     for (int pad = 0; pad < 8; ++pad) {
         e.drumKits[0].samples[pad].store(&sample);
         alien::DrumPadSettings gate;
         gate.gate = true;
         e.drumKits[0].pads[pad].store(gate);
     }
+    offline->render(256);
     const auto akai = e.midi.beginSession(3);
     offline->render(256);
+    e.midi.push(akai, 0x99, 36, 100);
+    require(offline->render(512) > 0 && offline->render(512) > 0, "MPK pad holds through the Drum Sampler MIDI input route");
+    e.midi.push(akai, 0x89, 36, 0);
+    offline->render(512);
+    require(offline->render(512) == 0, "MPK note-off releases the Drum Sampler MIDI input route");
+
+    track.monitor.store(static_cast<int>(alien::InputMonitor::always));
+    track.midiInputSource.store(3);
+    track.midiInputChannel.store(10);
     e.midi.push(akai, 0x98, 36, 100);
     require(offline->render(512) == 0, "channel 9 must not trigger a track set to MIDI channel 10");
     e.midi.push(akai, 0x88, 36, 0);
