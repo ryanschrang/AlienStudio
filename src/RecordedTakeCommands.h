@@ -13,6 +13,8 @@ struct Take {
     TakePlacement placement;
     std::vector<TakePlacement> passes;
     std::size_t activePass{};
+    // REQ-01: a MIDI take instead of audio: the notes of each pass in `passes`, relative to its start.
+    std::vector<std::shared_ptr<const PianoRollPattern>> patterns;
 };
 struct Target { std::uint32_t scope{}; std::vector<std::uint32_t> tracks; };
 struct Prepared { Target target; std::vector<Take> takes; };
@@ -58,7 +60,10 @@ inline juce::String apply(ProjectDocument& d, const Prepared& p) {
         if (row<0) return "A recorded track no longer exists.";
         if (!rows.insert(row).second) return "A recording contains the same track more than once.";
         if (d.tracks[static_cast<std::size_t>(row)].settings.frozen()) return "Unfreeze the recorded track before installing its take.";
-        if (!take.clip || !take.clip->valid() || take.file==juce::File{} || !take.placement.valid)
+        if (!take.patterns.empty()) {
+            if (take.patterns.size()!=take.passes.size()) return "A recorded pass has no notes or no placement.";
+        }
+        else if (!take.clip || !take.clip->valid() || take.file==juce::File{} || !take.placement.valid)
             return "A recorded take has no valid audio or placement.";
     }
     auto next=d;
@@ -66,6 +71,20 @@ inline juce::String apply(ProjectDocument& d, const Prepared& p) {
     int firstTrack=-1, firstScene=-1;
     for (const auto& take : p.takes) {
         const int row=resolve(next,p.target,take.track);
+        if (!take.patterns.empty()) {
+            std::vector<timeline::Region> passes;
+            for (std::size_t i=0;i<take.patterns.size();++i) {
+                const auto clip=next.addPlacementClip(take.patterns[i],"MIDI take");
+                if (!clip) return "The project has no room for another clip.";
+                timeline::Region r;
+                r.row=row; r.source=-1; r.clip=clip.value; r.start=take.passes[i].start; r.length=take.passes[i].length;
+                passes.push_back(r);
+            }
+            const auto active=std::min(take.activePass,passes.size()-1);
+            if (!next.timeline.recordTakes(std::move(passes),active)) return "The recorded passes do not fit in the Song or take list.";
+            if (firstTrack<0) { firstTrack=row; firstScene=std::max(0,next.selectedScene); }
+            continue;
+        }
         int scene=freeScene(next,row);
         if (scene<0) {
             if (const auto why=scene_edit::apply(next,{scene_edit::Kind::create}); why.isNotEmpty()) return why;

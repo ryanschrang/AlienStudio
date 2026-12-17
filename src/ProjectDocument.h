@@ -330,7 +330,7 @@ struct ProjectDocument {
     // Every placement clip the song uses (its regions and frozen originals), each once, ascending.
     std::vector<std::uint64_t> placementClips() const {
         std::vector<std::uint64_t> ids;
-        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.parked})
+        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes, &timeline.parked})
             for (const auto& r : *list) if (r.ownsClip()) ids.push_back(r.clip);
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -813,7 +813,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     std::map<std::uint64_t, std::uint64_t> placed;
     for (const auto& [saved, source] : data.placementClips)
         placed[saved] = doc.addPlacementClip(source.pattern.shared() != nullptr ? source.pattern.shared() : emptyPattern(), source.name).value;
-    for (auto* list : {&doc.timeline.regions, &doc.timeline.frozenOriginals, &doc.timeline.parked})
+    for (auto* list : {&doc.timeline.regions, &doc.timeline.frozenOriginals, &doc.timeline.takes, &doc.timeline.parked})
         for (auto& r : *list) if (r.ownsClip()) { const auto found = placed.find(r.clip); r.clip = found != placed.end() ? found->second : 0; }
     {
         std::vector<TrackEntry> entries;

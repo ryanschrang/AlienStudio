@@ -1,0 +1,2 @@
+roadmap-id: REQ-01
+roadmap: Built: with one armed track that has a plugin instrument, Record in the Song view records notes onto the timeline; each loop pass is a take in the take lanes and can be comped (project format 117). Notes only: no controllers, pitch bend, MPE or punch, and one track at a time. Tracks playing the built-in sounds still record audio when armed. Tested with simulated key presses, not a real MIDI keyboard.
