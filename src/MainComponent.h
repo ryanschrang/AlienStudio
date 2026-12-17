@@ -1285,6 +1285,7 @@ private:
                 ? tracks[static_cast<std::size_t>(source.track)].colour : source.scene + 1;
             return alien::ui::trackColour(colour).withSaturation(0.55f).brighter(0.15f);
         };
+        pianoRoll.onStepRecordingChanged = [this](bool on) { devicesView.midi().stepNotes().setArmed(on); };
         pianoRoll.onAudition = [this](int note, float velocity) { auditionPianoRoll(note, velocity); };
         // Edit > Import MIDI clip: the notes go in at the cursor through the editor, so the import is one edit of
         // whichever clip, placement or rack channel is open, and one project undo step (onChange, onEditCommitted).
@@ -2166,6 +2167,9 @@ private:
             audioTools.setStatus("Recording " + juce::String(activeCapture->frames.load() / activeCapture->sampleRate, 1) + " s / " + juce::String(activeCapture->writtenFrames.load() / activeCapture->sampleRate, 1) + " s written to disk");
             if (activeCapture->done.load()) finishRecording();
         }
+        if (pianoRoll.isStepRecording())
+            for (const auto& key : devicesView.midi().stepNotes().take())
+                if (pianoRoll.isShowing()) pianoRoll.stepNote(key.pitch, key.velocity);
         for (int note = 0; note < 128; ++note) {
             const bool on = engine.midi.isNoteOn(note);
             if (on != keyboardState.isNoteOn(4, note)) {
@@ -2183,12 +2187,16 @@ private:
 
     void handleNoteOn(juce::MidiKeyboardState*, int channel, int note, float velocity) override {
         if (channel == 4) return; // MIDI highlight only; sound uses its own audio pipe.
+        if (pianoRoll.isShowing()) pianoRoll.stepNote(note, velocity);
         if (!keyboardState.isNoteOnForChannels(0x7 & ~(1 << (channel - 1)), note))
             engine.notes.push(note, velocity);
     }
     void handleNoteOff(juce::MidiKeyboardState*, int channel, int note, float) override {
         if (channel == 4) return;
-        if (!keyboardState.isNoteOnForChannels(0x7, note)) engine.notes.push(note, 0);
+        if (!keyboardState.isNoteOnForChannels(0x7, note)) {
+            engine.notes.push(note, 0);
+            pianoRoll.stepNote(note, 0.0f);
+        }
     }
 
     void applyUserAppearance(const alien::prefs::Appearance& nextAppearance, const alien::keys::Keymap& nextKeymap) {

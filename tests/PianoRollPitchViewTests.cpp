@@ -203,6 +203,34 @@ static void spanishLabels() {
     std::puts("PASS: the piano roll in Spanish");
 }
 
+// Step recording writes each chord at the cursor, moves on, and undoes a step at a time.
+static void stepRecording() {
+    PianoRollEditor roll;
+    PianoRollPattern p; p.loopSteps = 4;
+    roll.setPattern(p);
+    roll.stepNote(60, 0.5f); roll.stepNote(60, 0.0f);
+    require(roll.getPattern().notes.size() == 0, "nothing is written while step recording is off");
+    bool armed = false;
+    roll.onStepRecordingChanged = [&armed](bool on) { armed = on; };
+    roll.setStepRecording(true);
+    require(armed, "turning it on says so");
+    roll.stepNote(60, 0.5f); roll.stepNote(64, 0.5f); roll.stepNote(60, 0.0f);
+    require(roll.getPattern().notes.size() == 0 && roll.getInsertionStep() == 0.0, "the chord waits for the last key");
+    roll.stepNote(64, 0.0f);
+    const double length = roll.getInsertionStep();
+    require(roll.getPattern().notes.size() == 2 && length > 0.0, "both notes are written and the cursor moves on");
+    roll.advanceStep(1);
+    require(roll.getInsertionStep() == length * 2 || roll.getInsertionStep() == 0.0, "a rest moves on again");
+    roll.advanceStep(-1);
+    roll.stepNote(67, 1.0f); roll.stepNote(67, 0.0f);
+    require(roll.getPattern().notes.size() == 3, "the next note goes at the cursor");
+    roll.undo();
+    require(roll.getPattern().notes.size() == 2, "one undo takes one step back");
+    roll.undo();
+    require(roll.getPattern().notes.size() == 0, "and a chord undoes whole");
+    std::puts("PASS: step recording");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     rowLists();
@@ -210,5 +238,6 @@ int main() {
     gestures();
     arrows();
     spanishLabels();
+    stepRecording();
     return 0;
 }

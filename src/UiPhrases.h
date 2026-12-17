@@ -41,7 +41,7 @@ inline constexpr Phrase phrases[] = {
     {"Song chord tones", "Notas del acorde"}, {"MIDI pitch", "Altura MIDI"},
     {"Snap to project scale", "Ajustar a la escala"}, {"Scale degree", "Grado de la escala"},
     // Edit menu
-    {"Select all", "Seleccionar todo"}, {"Copy", "Copiar"}, {"Paste", "Pegar"}, {"Duplicate", "Duplicar"},
+    {"Step recording", "Grabación por pasos"}, {"Select all", "Seleccionar todo"}, {"Copy", "Copiar"}, {"Paste", "Pegar"}, {"Duplicate", "Duplicar"},
     {"Transpose up a semitone", "Subir un semitono"}, {"Transpose down a semitone", "Bajar un semitono"},
     {"Transpose up an octave", "Subir una octava"}, {"Transpose down an octave", "Bajar una octava"},
     {"Transpose up a scale step", "Subir un grado"}, {"Transpose down a scale step", "Bajar un grado"},
