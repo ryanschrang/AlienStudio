@@ -582,7 +582,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             const auto scene = "scene " + juce::String(edit->scene + 1) + " (" + d.scenes[static_cast<std::size_t>(edit->scene)].name + ")";
             if (!edit->trigger.hasTempo() && !edit->trigger.hasMeter()) return "Launch " + scene + " without changing the tempo or time signature";
             juce::String what;
-            if (edit->trigger.hasTempo()) what = juce::String(edit->trigger.tempo) + " BPM";
+            if (edit->trigger.hasTempo()) what = tempo_edit::bpmText(edit->trigger.tempo) + " BPM";
             if (edit->trigger.hasMeter()) what += (what.isEmpty() ? "" : " in ") + juce::String(sceneMeterText(edit->trigger));
             return "Launch " + scene + " at " + what;
         }
@@ -1593,7 +1593,7 @@ std::optional<scene_edit::Edit> sceneEdit(const Command& command) {
     if (const auto* c = std::get_if<RenameScene>(&command)) return scene_edit::Edit{Kind::rename, c->scene, -1, c->name};
     if (const auto* c = std::get_if<DeleteScene>(&command)) return scene_edit::Edit{Kind::remove, c->scene};
     if (const auto* c = std::get_if<SetSceneFollowAction>(&command)) return scene_edit::Edit{Kind::follow, c->scene, -1, {}, SceneFollow{c->action, c->bars, c->actionB, c->chanceA}};
-    if (const auto* c = std::get_if<SetSceneTrigger>(&command)) return scene_edit::Edit{Kind::trigger, c->scene, -1, {}, {}, SceneTrigger{c->tempo, c->numerator, c->denominator}};
+    if (const auto* c = std::get_if<SetSceneTrigger>(&command)) return scene_edit::Edit{Kind::trigger, c->scene, -1, {}, {}, SceneTrigger{tempo_edit::rounded(c->tempo), c->numerator, c->denominator}};
     return {};
 }
 

@@ -747,7 +747,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         juce::Array<juce::var> triggers;
         for (const auto& t : project.sceneTriggers) {
             auto entry = juce::var(new juce::DynamicObject());
-            entry.getDynamicObject()->setProperty("tempo", t.tempo);
+            const bool whole = t.tempo == std::floor(t.tempo);   // a whole tempo stays an integer
+            entry.getDynamicObject()->setProperty("tempo", whole ? juce::var(static_cast<int>(t.tempo)) : juce::var(t.tempo));
             entry.getDynamicObject()->setProperty("numerator", t.numerator);
             entry.getDynamicObject()->setProperty("denominator", t.denominator);
             triggers.add(entry);
@@ -1910,9 +1911,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             const auto tempo = entry != nullptr ? entry->getProperty("tempo") : juce::var{};
             const auto numerator = entry != nullptr ? entry->getProperty("numerator") : juce::var{};
             const auto denominator = entry != nullptr ? entry->getProperty("denominator") : juce::var{};
-            if (!tempo.isInt() || !numerator.isInt() || !denominator.isInt()) { error = "Scene tempo triggers are invalid."; return false; }
-            SceneTrigger t{static_cast<int>(tempo), static_cast<int>(numerator), static_cast<int>(denominator)};
+            if (!(tempo.isInt() || tempo.isDouble()) || !numerator.isInt() || !denominator.isInt()) { error = "Scene tempo triggers are invalid."; return false; }
+            SceneTrigger t{static_cast<double>(tempo), static_cast<int>(numerator), static_cast<int>(denominator)};
             if (!t.valid()) { error = "Scene tempo triggers are invalid."; return false; }
+            if (formatVersion < 112 && (tempo.isDouble() || !t.fitsFormat96())) { error = "This scene tempo requires format 112."; return false; }
             parsed.sceneTriggers[static_cast<std::size_t>(i)] = t;
         }
     }
