@@ -2260,6 +2260,55 @@ void ProjectController::decodeSongSample(const juce::File& file, int track, std:
     });
 }
 
+void ProjectController::splitStereoClip(std::uint32_t id, const juce::File& folder, std::function<void(const juce::String&)> done) {
+    if (busy || isRecording() || engine.recording.phase.load() != RecordControls::idle) { done("Stop recording before splitting a clip."); return; }
+    if (const auto why = stereo_split::refusal(doc, id); why.isNotEmpty()) { done(why); return; }
+    const auto& region = *doc.timeline.find(id);
+    auto source = doc.placementContent(region).audio;
+    const auto base = juce::File::createLegalFileName(doc.tracks[static_cast<std::size_t>(region.row)].name);
+    const auto tag = juce::Uuid().toString().substring(0, 8);
+    stereo_split::Request request{id, {folder.getChildFile(base + " L-" + tag + ".wav"), folder.getChildFile(base + " R-" + tag + ".wav")}, {}};
+    setBusy(true);
+    std::weak_ptr<int> token = alive;
+    pool.addJob([this, token, source, request, done = std::move(done)] {
+        auto result = std::make_shared<stereo_split::Request>(request);
+        juce::String error;
+        if (const auto made = request.files[0].getParentDirectory().createDirectory(); made.failed()) error = made.getErrorMessage();
+        for (std::size_t side = 0; side < 2 && error.isEmpty(); ++side)
+            if (stereo_split::writeChannel(result->files[side], *source, static_cast<int>(side), error)) {
+                auto loaded = importSessionAudioClip(result->files[side]);
+                result->clips[side] = loaded.clip;
+                if (!loaded.clip) error = loaded.error;
+            }
+        juce::MessageManager::callAsync([this, token, done, result, error] {
+            if (!token.lock()) return;
+            setBusy(false);
+            done(error.isNotEmpty() ? error : commitStereoSplit(*result));
+        });
+    });
+}
+
+juce::String ProjectController::commitStereoSplit(const stereo_split::Request& request) {
+    {
+        object_ids::PreviewScope identities;
+        auto trial = doc;
+        if (const auto why = stereo_split::apply(trial, request); why.isNotEmpty()) return why;
+    }
+    if (request.clips[0]->decodedBytes() + request.clips[1]->decodedBytes() > availableAudioBytes()) return "Session audio storage is full (512 MiB limit)";
+    if (!prepareEngineTracks(doc.trackCount() + 2, "Could not add the split tracks")) return "Could not add the split tracks.";
+    if (beforeStructureEdit) beforeStructureEdit();
+    auto next = doc;
+    if (const auto why = stereo_split::apply(next, request); why.isNotEmpty()) return why;
+    if (!retain(request.clips[0]) || !retain(request.clips[1])) return "Session audio storage is full (512 MiB limit)";
+    doc = std::move(next);
+    publishStop(static_cast<std::size_t>(doc.trackCount() - 2));
+    publishStop(static_cast<std::size_t>(doc.trackCount() - 1));
+    pushDocumentToEngine();
+    commit("Split stereo into two mono tracks");
+    if (onDocumentRestored) onDocumentRestored();
+    return {};
+}
+
 bool ProjectController::applySongAudioImport(const song_audio_import::Request& request) {
     if (busy || isRecording() || engine.recording.phase.load() != RecordControls::idle) return false;
     auto candidate = doc;
