@@ -29,6 +29,7 @@
 #include "AudioClipImport.h"
 #include "SessionAudioImportPlan.h"
 #include "SongAudioImport.h"
+#include "StereoSplit.h"
 #include "SongPlacementEdit.h"
 #include "DrumPadEdit.h"
 #include "ArrangementWarp.h"
@@ -669,6 +670,8 @@ public:
     bool canImportBrowserSample(int track, int scene, bool song) const;
     // A sample bound for the Song (command::importSampleToSong): decodes the file off the message thread and hands
     // the audio to `done`, which runs ImportSongAudio. A sample for a Session cell takes command::importSampleToCell.
+    // REQ-03: writes the clip's channels to two mono WAVs in `folder` on a worker, then adds two tracks in one Undo step.
+    void splitStereoClip(std::uint32_t region, const juce::File& folder, std::function<void(const juce::String&)> done);
     void decodeSongSample(const juce::File& file, int track, std::function<void(std::shared_ptr<SessionAudioClip>)> done);
     // Live side of ImportSongAudio. CommandEngine owns the history entry.
     bool applySongAudioImport(const song_audio_import::Request& request);
@@ -861,6 +864,7 @@ private:
     // Hands the engine the rack and sound for each channel only when they changed.
     void pushRackToEngine();
     bool retain(const std::shared_ptr<const SessionAudioClip>& clip);
+    juce::String commitStereoSplit(const stereo_split::Request& request);
     // T1-04 D5. Opening a project used to keep the audio of the one it replaced for the controller's
     // lifetime, so every open over an open project grew memory until maxSessionAudioBytes refused the next.
     // Called once the new project, its history and its published Song are in place: a clip that only

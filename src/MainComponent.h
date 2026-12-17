@@ -1078,6 +1078,13 @@ private:
         };
         timelineView.onTitleChanged = [this] { if (tabs.getCurrentTabIndex() == 5) updateEditorTitle(); };
         auto& canvas = timelineView.timelineCanvas();
+        canvas.canSplitStereo = [this](std::uint32_t id) { return alien::stereo_split::refusal(controller.document(), id).isEmpty(); };
+        canvas.onSplitStereo = [this](std::uint32_t id) {
+            if (exportCancellation || projectBusy || controller.isBusy()) return;
+            controller.splitStereoClip(id, songTakeFolder(), [this](const juce::String& error) {
+                timelineView.setStatus(error.isNotEmpty() ? error : juce::String("Split into two mono tracks. The original clip is muted."));
+            });
+        };
         canvas.onConsolidate = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) {
             if (exportCancellation || projectBusy || controller.isBusy()) return;
             if (!controller.canEditMidiClips()) {
