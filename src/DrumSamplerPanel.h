@@ -30,10 +30,10 @@ public:
         sound.setTooltip("This pad's level, balance, pitch, reverse, envelope, filter and choke group. Pads in one choke group cut each other off.");
         sound.onClick = [this] { showSoundMenu(); };
         slice.setButtonText("Slice to 8 pads"); slice.setName("Slice sample to 8 pads");
-        slice.setTooltip("Replace all eight pads with equal slices of the selected pad sample. Undo restores the kit. Pad choke groups keep their settings.");
+        slice.setTooltip("Split the selected range into equal slices on pads 1 to 8 and clear pads 9 to 16. Later banks and pad sound settings stay. Undo restores the kit.");
         slice.onClick = [this] { if (onSlice) onSlice(track.getSelectedId() - 1, pad.getSelectedId() - 1); };
         autoSlice.setButtonText("Auto slice"); autoSlice.setName("Auto slice sample at attacks");
-        autoSlice.setTooltip("Find up to eight slices at attacks in this sample range (one minute maximum). Replaces all pads; unused pads are cleared. Undo restores the kit. No useful attacks leaves it unchanged. Pads 3/4 keep their hat choke.");
+        autoSlice.setTooltip("Find up to eight slices at attacks in this range (one minute maximum). Replace pads 1 to 16, clearing unused pads. Later banks stay. Undo restores the kit. No useful attacks leaves it unchanged.");
         autoSlice.onClick = [this] { if (!editingBusy && onAutoSlice) onAutoSlice(editingTarget); };
         startLabel.setText("Start frame", juce::dontSendNotification);
         endLabel.setText("End (exclusive)", juce::dontSendNotification);
@@ -58,7 +58,9 @@ public:
         load.onClick = [this] { if (onLoad && browser.getSelectedFile(0).existsAsFile())
             onLoad(track.getSelectedId() - 1, pad.getSelectedId() - 1, browser.getSelectedFile(0)); };
         clear.onClick = [this] { if (onClear) onClear(track.getSelectedId() - 1, pad.getSelectedId() - 1); };
-        audition.onClick = [this] { if (onHit) onHit(track.getSelectedId() - 1, pad.getSelectedId() - 1); };
+        audition.setName("Play selected drum pad");
+        audition.setTooltip("Press to play the selected pad. Release to end a Gate pad.");
+        bindAudition(audition, drumBankSize);
         route.addItem("MIDI input: Live synth", 1);
         for (int i = 0; i < 4; ++i) route.addItem("MIDI input: Drum track " + juce::String(i + 1), i + 2);
         route.setSelectedId(1); route.setName("MIDI drum routing");
@@ -67,17 +69,22 @@ public:
             auto& button = pads[static_cast<std::size_t>(i)];
             addAndMakeVisible(button);
             button.setName("Audition drum pad " + juce::String(i + 1));
-            button.onClick = [this, i] { const int index = bankPage * drumBankSize + i; pad.setSelectedId(index + 1); if (onHit) onHit(track.getSelectedId() - 1, index); };
+            bindAudition(button, i);
         }
+        setStatus("Hold to audition. Gate pads fade out on release or end at the sample boundary. Pads 3/4 start in a choke group.");
         refresh();
     }
     std::function<void(int,int,const juce::File&)> onLoad;
-    std::function<void(int,int)> onClear, onHit, onSlice;
+    std::function<void(int,int)> onClear, onHit, onRelease, onSlice;
     std::function<void(int)> onRoute;
     std::function<void(int, int, const DrumPadSettings&)> onPadSound;
     std::function<void(int, int)> onPadPlugins;
     std::function<bool(const DrumSliceTarget&, DrumSlice)> onApplySlice;
     std::function<void(const DrumSliceTarget&)> onAutoSlice;
+    void releaseAuditions() {
+        for (auto& held : heldAuditions) releaseAudition(held);
+    }
+    void visibilityChanged() override { if (!isShowing()) releaseAuditions(); }
     void setSliceTargets(const std::array<std::array<DrumSliceTarget, drumPadCount>, maxSessionTracks>& value) { targets = value; refreshSliceEditor(); }
     void setPaths(const std::array<std::array<juce::String, drumPadCount>, maxSessionTracks>& paths,
                   const std::array<std::array<DrumSlice, drumPadCount>, maxSessionTracks>& ranges = {}) { names = paths; slices = ranges; refresh(); }
@@ -138,8 +145,8 @@ public:
         layer.addSubMenu("Layer of", layerPad); layer.addSubMenu("Plays from velocity", velLow); layer.addSubMenu("Plays up to velocity", velHigh);
         menu.addSubMenu("Level", volume); menu.addSubMenu("Balance", panMenu); menu.addSubMenu("Pitch", tune);
         menu.addItem(cmdReverse, "Reverse", true, s.reverse);
-        menu.addItem(cmdGate, "Gate (plays only while the key is held)", true, s.gate);
-        menu.addSubMenu("Attack", attack); menu.addSubMenu("Decay", decay); menu.addSubMenu("Sustain", sustain); menu.addSubMenu("Choke fade-out", release);
+        menu.addItem(cmdGate, "Gate (fade out when released early)", true, s.gate);
+        menu.addSubMenu("Attack", attack); menu.addSubMenu("Decay", decay); menu.addSubMenu("Sustain", sustain); menu.addSubMenu("Release / choke fade-out", release);
         menu.addSubMenu("Filter", filterMenu); menu.addSubMenu("Choke group", choke);
         menu.addSubMenu("Velocity layers / round robin", layer);
         juce::PopupMenu inserts;
@@ -217,6 +224,32 @@ public:
                 padArea.getY() + (i / 4) * padRowHeight, std::max(0, padWidth - 6), std::max(0, padRowHeight - 10));
     }
 private:
+    struct HeldAudition { int track{-1}, pad{-1}; };
+    void releaseAudition(HeldAudition& held) {
+        const auto previous = held;
+        held = {};
+        if (previous.track >= 0 && onRelease) onRelease(previous.track, previous.pad);
+    }
+    void bindAudition(juce::TextButton& button, int slot) {
+        // Trigger on press and keep the button down when the pointer drags outside.
+        // The release must address the original track and pad even if selection changes.
+        button.setTriggeredOnMouseDown(true);
+        button.onStateChange = [this, &button, slot] {
+            auto& held = heldAuditions[static_cast<std::size_t>(slot)];
+            if (!button.isDown()) { releaseAudition(held); return; }
+            if (held.track >= 0 || !onHit) return;
+            const int t = track.getSelectedId() - 1;
+            const int p = slot == drumBankSize ? pad.getSelectedId() - 1 : bankPage * drumBankSize + slot;
+            if (t < 0 || p < 0) return;
+            held = {t, p};
+            if (slot != drumBankSize) {
+                pad.setSelectedId(p + 1, juce::dontSendNotification);
+                refreshSliceEditor();
+            }
+            onHit(t, p);
+        };
+    }
+    std::array<HeldAudition, drumBankSize + 1> heldAuditions{};
     static constexpr int cmdReverse = 10, cmdReset = 11, cmdGate = 12, cmdPadPlugins = 13, cmdFilter = 20, volumeBase = 100, panBase = 200, tuneBase = 300, attackBase = 400, decayBase = 500,
                          sustainBase = 600, releaseBase = 700, cutoffBase = 800, chokeBase = 900, layerBase = 2000, velMinBase = 1100, velMaxBase = 1200, sendBase = 3000, outputBase = 3200;
     static constexpr int insertBase = 4000, insertStride = 16;
@@ -277,12 +310,14 @@ private:
         for (int slot = 0; slot < drumBankSize; ++slot) {
             const int i = bankPage * drumBankSize + slot;
             const auto& path = names[t][static_cast<std::size_t>(i)];
-            pads[static_cast<std::size_t>(slot)].setButtonText("Pad " + juce::String(i + 1)
-                + " / " + juce::String(drumNoteForPad(i)) + "\n"
-                + (path.isEmpty() ? "Empty" : juce::File(path).getFileName())
-                + (slices[t][i].whole() ? juce::String{} : "\nFrames " + juce::String(slices[t][i].start) + "-" + juce::String(slices[t][i].end)));
+            auto& button = pads[static_cast<std::size_t>(slot)];
+            const auto title = "Pad " + juce::String(i + 1) + " / " + juce::String(drumNoteForPad(i));
+            const auto file = path.isEmpty() ? juce::String("Empty") : juce::File(path).getFileName();
+            const auto range = slices[t][i];
+            button.setButtonText(title + "\n" + file);
+            button.setTooltip(title + "\n" + file
+                + (range.whole() ? juce::String{} : "\nFrames " + juce::String(range.start) + "-" + juce::String(range.end)));
         }
-        setStatus("Load a sample to enable this track's kit. Sequence MIDI 36–51 in its piano roll for pads 1 to 16; pick a bank for the other 112 pads, which play notes 52 to 127 and 0 to 35. Pads 3/4 start as a choke pair.");
         refreshSliceEditor();
     }
     juce::WildcardFileFilter filter;
@@ -290,6 +325,9 @@ private:
     void showBank(int page) {
         bankPage = juce::jlimit(0, drumBankCount - 1, page);
         bankBox.setSelectedId(bankPage + 1, juce::dontSendNotification);
+        const int selected = pad.getSelectedId() - 1;
+        if (selected < 0 || selected / drumBankSize != bankPage)
+            pad.setSelectedId(bankPage * drumBankSize + 1, juce::dontSendNotification);
         refresh();
     }
     int bankPage{};

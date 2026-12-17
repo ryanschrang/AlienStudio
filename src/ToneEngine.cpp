@@ -434,7 +434,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     for (std::size_t t = 0; t < sessionTracks; ++t) {
         NoteQueue::Event hit{};
         for (int n = 0; n < 256 && drumAuditions[t].pop(hit); ++n)
-            if (!panic && t < blockTracks && !plugins->racks[t].frozen && instrumentModes[t] == 1) drumSamplers[t].noteOn(hit.note, hit.velocity, 1);
+            if (hit.velocity <= 0.0f) drumSamplers[t].noteOff(hit.note, 1);
+            else if (!panic && t < blockTracks && !plugins->racks[t].frozen && instrumentModes[t] == 1)
+                drumSamplers[t].noteOn(hit.note, hit.velocity, 1);
         if (drumAuditions[t].panic.exchange(false)) drumSamplers[t].stop(1);
     }
     {   // MIDI-08: the built-in synths follow MPE pressure, slide and the wide bend range while it is on.
@@ -1864,7 +1866,7 @@ void ToneEngine::setTimelineTick(double tick) noexcept {
 
 void ToneEngine::stopMidiDrums() noexcept {
     for (std::size_t t=0;t<sessionTracks;++t) if (plugins->hasInstrument(t)) plugins->silence(t,1);
-    for (auto& sampler : drumSamplers) for (int channel = 1; channel <= 16; ++channel) sampler.stop(channel + 8);
+    for (auto& sampler : drumSamplers) sampler.stopSourcesFrom(8);
 }
 
 alien::RecordPosition ToneEngine::recordPositionNow(std::size_t track) const noexcept {
@@ -2119,7 +2121,7 @@ void ToneEngine::releaseMonitor(std::size_t track) noexcept {
     liveDirect[track].fill(false);
     midiOutputs[track].reset();
     if (plugins->hasInstrument(track)) { plugins->silence(track, 1); return; }
-    if (instrumentModes[track] == 1) { for (int c = 8; c <= 24; ++c) drumSamplers[track].stop(c); return; }
+    if (instrumentModes[track] == 1) { drumSamplers[track].stopSourcesFrom(8); return; }
     for (int source = 64; source <= 80; ++source)
         for (int note = 0; note < 128; ++note) trackSynths[track].noteOff(note, source);
 }
@@ -2260,15 +2262,16 @@ void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::u
         const int selectedSource = controls.midiInputSource.load(std::memory_order_relaxed);
         const int selectedChannel = controls.midiInputChannel.load(std::memory_order_relaxed);
         if (!listens || (selectedSource >= 0 && selectedSource != source)
-            || (selectedChannel != 0 && selectedChannel != channel + 1)) continue;
+            || (selectedChannel != 0 && selectedChannel != channel)) continue;
         routed = true;
+        // The MIDI note state supplies one-based channels (1-16).
         const int noteSource = 64 + static_cast<int>(source) * 16 + channel;
         if (note < 0) {
             if (!monitoring) continue;
             flushMidiFx(track);   // PARITY-09: the chain's notes end with the hard silence
             liveDirect[track].fill(false);
             if (plugins->hasInstrument(track)) {
-                plugins->silence(track, channel + 1);
+                plugins->silence(track, channel);
             } else if (instrumentModes[track] == 1) drumSamplers[track].stop(noteSource - 56);
             else trackSynths[track].allSoundOff(noteSource);
             midiOutputs[track].reset();
@@ -2278,8 +2281,8 @@ void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::u
         if (armed && target == static_cast<int>(track)) captureNote(note, velocity, channel);
         if (monitoring) {
             captureLive(note, velocity, channel);
-            if (velocity > 0.0f) liveTrackNote(track, note, velocity, true, noteSource, channel + 1);
-            else liveTrackNote(track, note, 0.0f, false, noteSource, channel + 1);
+            if (velocity > 0.0f) liveTrackNote(track, note, velocity, true, noteSource, channel);
+            else liveTrackNote(track, note, 0.0f, false, noteSource, channel);
         }
     }
     if (!routed && !hasListeners) {
