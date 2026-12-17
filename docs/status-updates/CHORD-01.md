@@ -1,0 +1,2 @@
+status-state: done
+status-evidence: Named Song sections and the chord track (formats 35 and 36), section and chord arrangement commands, and chord-to-MIDI are in code. SongSectionMoveCommandTests, SongSectionCopyCommandTests, SongSectionSwapCommandTests, SongChordViewTests, TimelineViewTests and SessionProjectTests cover them. Windows listening and DPI checks do not keep this at part. Automatic accompaniment is Tier 3.
