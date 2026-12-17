@@ -6,13 +6,15 @@
 #include "MidiControllerProfile.h"
 #include "MidiPadBank.h"
 #include "DrumSampler.h"
+#include "SysExPanel.h"
 
 namespace alien {
 class JuceMidiInputBackend final : public MidiInputBackend {
     class Connection final : public MidiInputConnection, private juce::MidiInputCallback {
     public:
-        Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank, bool mpk)
-            : pipe(p), profile(configured), pads(bank), token(t), mpkPerformancePort(mpk) {}
+        Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank, bool mpk,
+                   sysex::Capture* librarian)
+            : pipe(p), profile(configured), pads(bank), sysexCapture(librarian), token(t), mpkPerformancePort(mpk) {}
         bool open(const std::string& id) { input = juce::MidiInput::openDevice(juce::String(id), this); return input != nullptr; }
         ~Connection() override { stop(); }
         void start() override { if (input && !started) { started = true; input->start(); } }
@@ -21,6 +23,8 @@ class JuceMidiInputBackend final : public MidiInputBackend {
         void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& message) override {
             const auto* bytes = message.getRawData();
             const auto rawSize = message.getRawDataSize();
+            if (rawSize > 0 && static_cast<std::uint8_t>(bytes[0]) == 0xf0 && sysexCapture != nullptr)
+                sysexCapture->offer(reinterpret_cast<const std::uint8_t*>(bytes), static_cast<std::size_t>(rawSize));
             if (rawSize > 0 && static_cast<std::uint8_t>(bytes[0]) >= 0xf0) {
                 pipe.pushSystem(token, reinterpret_cast<const std::uint8_t*>(bytes), static_cast<std::size_t>(rawSize), juce::Time::getMillisecondCounterHiRes());
                 return;
@@ -50,13 +54,15 @@ class JuceMidiInputBackend final : public MidiInputBackend {
         MidiControllerProfile& profile;
         MidiPadBank& pads;
         MidiPadBank::HeldNotes heldPads;
+        sysex::Capture* sysexCapture{};
         MidiInputPipe::Token token;
         const bool mpkPerformancePort;
         std::unique_ptr<juce::MidiInput> input;
         bool started{};
     };
 public:
-    JuceMidiInputBackend(MidiControllerProfile& configured, MidiPadBank& bank) : profile(configured), pads(bank) {}
+    JuceMidiInputBackend(MidiControllerProfile& configured, MidiPadBank& bank, sysex::Capture* librarian = nullptr)
+        : profile(configured), pads(bank), sysexCapture(librarian) {}
     std::vector<MidiInputDevice> available() override {
         std::vector<MidiInputDevice> result;
         for (const auto& d : juce::MidiInput::getAvailableDevices())
@@ -67,13 +73,14 @@ public:
         std::string name=id;
         for(const auto& device:available()) if(device.identifier==id) {name=device.name;break;}
         profile.select(profile.requested(),name);
-        auto connection = std::make_unique<Connection>(pipe, token, profile, pads, isMpkPerformancePort(name));
+        auto connection = std::make_unique<Connection>(pipe, token, profile, pads, isMpkPerformancePort(name), sysexCapture);
         if (!connection->open(id)) return {};
         return connection;
     }
 private:
     MidiControllerProfile& profile;
     MidiPadBank& pads;
+    sysex::Capture* sysexCapture{};
 };
 
 // Entire component and manager run on the message thread. MIDI callbacks only
@@ -81,7 +88,7 @@ private:
 class MidiInputPanel final : public juce::Component {
 public:
     explicit MidiInputPanel(MidiInputPipe& p, MidiInputBackend* fakeBackend = nullptr)
-        : pipe(p), backend(profile, padBank), manager(fakeBackend ? *fakeBackend : backend, pipe) {
+        : pipe(p), backend(profile, padBank, sysexCapture.get()), manager(fakeBackend ? *fakeBackend : backend, pipe) {
         setName("MIDI input and device management");
         addAndMakeVisible(label); label.setText("MIDI", juce::dontSendNotification);
         addAndMakeVisible(inputs); inputs.setName("MIDI input device");
@@ -160,8 +167,12 @@ public:
         resetMappings.onClick=[this]{profile.resetMappings();syncAssignment();};
         addAndMakeVisible(openPads);
         openPads.onClick = [this] { if (onOpenPadBank) onOpenPadBank(); };
+        addAndMakeVisible(openSysEx); openSysEx.setName("SysEx librarian");
+        openSysEx.setTooltip("Capture, save and send SysEx dumps (.syx)");
+        openSysEx.onClick = [this] { showSysEx(); };
         rebuild(); syncAssignment(); updateStatus();
     }
+    ~MidiInputPanel() override { delete sysexWindow.getComponent(); }
     std::function<void()> onOpenPadBank;
     MidiPadBank& pads() noexcept { return padBank; }
     juce::String connectMpkPads() {
@@ -215,9 +226,10 @@ public:
         ports.setBounds(202,2,66,28); refresh.setBounds(272,2,65,28); testNote.setBounds(344,2,64,28);
         sustain.setBounds(414,2,78,28);
         openPads.setBounds(std::max(0, getWidth() - 96), 38, 96, 28);
+        openSysEx.setBounds(std::max(0, getWidth() - 172), 38, 72, 28);
         const int start=manager.getState()==MidiInputDeviceManager::State::test?498:344;
         status.setBounds(start,2,juce::jmax(1,getWidth()-start),28);
-        auto mapping = juce::Rectangle<int>(38, 38, std::max(0, getWidth() - 140), 28);
+        auto mapping = juce::Rectangle<int>(38, 38, std::max(0, getWidth() - 216), 28);
         const int width = mapping.getWidth();
         profileBox.setBounds(mapping.removeFromLeft(width * 34 / 100).withTrimmedRight(4));
         assignment.setBounds(mapping.removeFromLeft(width * 23 / 100).withTrimmedRight(4));
@@ -225,6 +237,16 @@ public:
         resetMappings.setBounds(mapping);
     }
 private:
+    void showSysEx() {
+        if (sysexWindow != nullptr) { sysexWindow->toFront(true); return; }
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(new SysExPanel(sysexCapture));
+        options.dialogTitle = "SysEx librarian";
+        options.dialogBackgroundColour = juce::Colour(0xff17242c);
+        options.useNativeTitleBar = true;
+        options.resizable = true;
+        sysexWindow = options.launchAsync();
+    }
     void syncAssignment() {
         const int item=assignment.getSelectedId()-1;
         const int value=item<MidiControllerProfile::padCount?profile.padTarget(item):
@@ -303,13 +325,15 @@ private:
     MidiInputPipe& pipe;
     MidiControllerProfile profile;
     MidiPadBank padBank;
+    std::shared_ptr<sysex::Capture> sysexCapture{std::make_shared<sysex::Capture>()};   // before the backend that feeds it
     JuceMidiInputBackend backend;
     MidiInputDeviceManager manager;
     std::vector<MidiInputDevice> listed;
     juce::Label label, status;
     juce::ComboBox inputs,profileBox,assignment;
     juce::Slider mappingValue;
-    juce::TextButton ports{"Ports…"},refresh,testNote,resetMappings,openPads{"Pad Bank..."};
+    juce::TextButton ports{"Ports…"},refresh,testNote,resetMappings,openPads{"Pad Bank..."}, openSysEx{"SysEx..."};
+    juce::Component::SafePointer<juce::DialogWindow> sysexWindow;
     juce::ToggleButton sustain;
     bool testDown{}, testBlocked{};
     unsigned ticks{};
