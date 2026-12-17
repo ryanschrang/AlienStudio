@@ -291,6 +291,7 @@ public:
         pluginPanel.onAdd = [this](bool instrument, int choice) { addPlugin(instrument,choice); };
         pluginPanel.onAction = [this](int op,int slot) { pluginAction(op,slot); };
         pluginPanel.onAddLayer = [this](int choice) { addLayer(choice); };
+        pluginPanel.onAddMidiEffect = [this](int choice) { addMidiEffect(choice); };
         pluginPanel.onRemoveLayer = [this](int layer) { runPluginCommand(alien::command::RemoveInstrumentLayer{pluginTarget(), layer}); };
         pluginPanel.onLayerSettings = [this](int layer, const alien::PluginPanel::LayerEdit& e) {
             runPluginCommand(alien::command::SetInstrumentLayer{pluginTarget(), layer, e.lowKey, e.highKey, e.gain, e.lowVelocity, e.highVelocity, e.transpose});
@@ -3735,6 +3736,14 @@ private:
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&drumPanel));
     }
 
+    void addMidiEffect(int choice) {
+        if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before editing its instrument or effects.");return;}
+        if(projectBusy || controller.isBusy()) return;
+        const auto found=browserChoice(choice);
+        if(!found || pluginTarget()>=alien::maxSessionTracks)return;
+        const auto [stage,rack]=pluginRackAddress();
+        runPluginCommand(alien::command::InsertDevice{stage,rack,alien::device_edit::midiEffectSlot,alien::PluginState{found->createXml()->toString(),{},false}});
+    }
     void addPlugin(bool instrument,int choice) {
         if(controller.isTrackFrozen(pluginTarget())){pluginPanel.setStatus("Unfreeze the track before editing its instrument or effects.");return;}
         if(projectBusy || controller.isBusy()) return;

@@ -526,6 +526,17 @@ static void linkedFolderFormatTests() {
     require(trackFoldersFromVar(trackFoldersToVar(folders), read) && !read.all()[0].linkParameters, "and off by default");
 }
 
+static void midiEffectFormatTests() {
+    using namespace alien;
+    PluginRackState rack;
+    const PluginState midi{"<PLUGIN name=\"Arp\" format=\"VST3\"/>", {}};
+    rack.midiEffect.push_back(midi);
+    PluginRackState read;
+    require(rack.valid() && rackFromVar(rackToVar(rack), read) && read.midiEffect == rack.midiEffect, "the MIDI effect is saved");
+    PluginRackState none, again;
+    require(rackFromVar(rackToVar(none), again) && again.midiEffect.empty(), "and absent when there is none");
+}
+
 static void takeFormatTests() {
     alien::SessionProjectData source;
     alien::timeline::Region take; take.row = 0; take.source = 1; take.length = 3840;
@@ -1414,6 +1425,7 @@ int main() {
     warpFormatChecks();
     freezeFormatTests();
     linkedFolderFormatTests();
+    midiEffectFormatTests();
     takeFormatTests(); trackVersionFormatTests(); clipEnvelopeFormatTests();
     fractionalTempoFormatTests();
     tempoMapFormatTests();

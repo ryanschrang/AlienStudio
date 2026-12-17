@@ -321,6 +321,48 @@ static void hostTests() {
         knob(0)->setValueNotifyingHost(0.2f);
         check(std::abs(knob(1)->get() - 0.8f) < 1.0e-4f, "a change made without a gesture is not passed on");
     }
+    // REQ-02: a MIDI effect rewrites the notes the instrument hears; all notes off still arrives, and a crash in it
+    // leaves every channel told to stop.
+    {
+        struct Transposer final : juce::AudioProcessor {
+            bool fail{};
+            Transposer() : juce::AudioProcessor(BusesProperties()) {}
+            void prepareToPlay(double, int) override {} void releaseResources() override {}
+            void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer& midi) override {
+                if (fail) throw std::runtime_error("plugin bug");
+                juce::MidiBuffer out;
+                for (const auto m : midi) {
+                    const auto message = m.getMessage();
+                    if (message.isNoteOnOrOff()) { auto shifted = message; shifted.setNoteNumber(message.getNoteNumber() + 12); out.addEvent(shifted, m.samplePosition); }
+                }
+                midi.swapWith(out);   // and everything else is swallowed
+            }
+            const juce::String getName() const override { return "Transposer"; }
+            bool acceptsMidi() const override { return true; } bool producesMidi() const override { return true; }
+            bool isMidiEffect() const override { return true; }
+            double getTailLengthSeconds() const override { return 0; }
+            int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram(int) override {}
+            const juce::String getProgramName(int) override { return {}; } void changeProgramName(int, const juce::String&) override {}
+            bool hasEditor() const override { return false; } juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+            void getStateInformation(juce::MemoryBlock&) override {} void setStateInformation(const void*, int) override {}
+        };
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000);
+        auto& slot = runtime->racks[0].midiEffect;
+        slot.processor = std::make_unique<Transposer>(); runtime->prepareSlot(slot, 0, PluginRuntime::midiEffectSlot);
+        juce::MidiBuffer midi; midi.ensureSize(4096);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 3);
+        midi.addEvent(juce::MidiMessage::allNotesOff(2), 0);
+        runtime->processMidiEffect(slot, 0, midi, 64);
+        int notes = 0, offs = 0;
+        for (const auto m : midi) { const auto x = m.getMessage(); if (x.isNoteOn()) notes += x.getNoteNumber() == 72 ? 1 : 100; if (x.isAllNotesOff() && x.getChannel() == 2) ++offs; }
+        check(notes == 1 && offs == 1, "the note is transposed and all notes off still arrives");
+        static_cast<Transposer*>(slot.processor.get())->fail = true;
+        midi.clear(); midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+        runtime->processMidiEffect(slot, 0, midi, 64);
+        notes = 0; offs = 0;
+        for (const auto m : midi) { if (m.getMessage().isNoteOn()) ++notes; if (m.getMessage().isAllNotesOff()) ++offs; }
+        check(slot.faulted.get() && notes == 0 && offs == 16, "a failing MIDI effect is switched off and everything stops");
+    }
     // T1-09: a crash is passed to onCrash, which may block the plugin, and the report then says so. A host
     // that refuses blocked plugins through its preflight leaves them unloaded next time. Invalid audio is not a crash.
     {

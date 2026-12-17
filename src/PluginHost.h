@@ -33,6 +33,33 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateStock(
 }
 // Creates the plugin object. A function, so tests can stand in for the real hosted-format loader.
 using PluginFactory = std::function<std::unique_ptr<juce::AudioProcessor>(const juce::PluginDescription&, double rate, int blockSize, juce::String& error)>;
+// REQ-02: loads a plugin for a track's MIDI effect slot. It must say it is a MIDI effect or makes MIDI; its buses are
+// left as they are. A crash or exception leaves it unloaded (the instance is then abandoned, as instantiatePlugin does).
+inline std::unique_ptr<juce::AudioProcessor> instantiateMidiEffect(const PluginState& state, double rate, juce::String& error,
+                                                                   const PluginFactory& factory, fault::Fault* faultOut) {
+    juce::PluginDescription description;
+    const auto xml = juce::parseXML(state.descriptionXml);
+    if (!xml || !description.loadFromXml(*xml) || description.isInstrument) { error = "Invalid MIDI effect description"; return {}; }
+    struct Attempt { juce::AudioProcessor* plugin{}; juce::String error; bool accepted{}; } attempt;
+    fault::Fault fault;
+    const bool completed = fault::guarded([&] {
+        auto created = factory(description, rate, PluginRuntime::blockSize, attempt.error);
+        attempt.plugin = created.release();
+        if (attempt.plugin == nullptr) return;
+        if (!attempt.plugin->isMidiEffect() && !attempt.plugin->producesMidi()) { attempt.error = "This plugin makes no MIDI, so it cannot be a MIDI effect"; return; }
+        juce::MemoryBlock bytes;
+        if (state.stateBase64.isNotEmpty()) {
+            if (!bytes.fromBase64Encoding(state.stateBase64)) { attempt.error = "Invalid plugin state data"; return; }
+            attempt.plugin->setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
+        }
+        attempt.accepted = true;
+    }, fault);
+    if (faultOut != nullptr) *faultOut = fault;
+    if (!completed) { error = "The plugin crashed while loading"; return {}; }
+    std::unique_ptr<juce::AudioProcessor> plugin(attempt.plugin);
+    if (!attempt.accepted) { error = attempt.error.isNotEmpty() ? attempt.error : juce::String("The plugin could not be loaded"); return {}; }
+    return plugin;
+}
 inline std::unique_ptr<juce::AudioProcessor> createHostedInstance(const juce::PluginDescription& description, double rate, int blockSize, juce::String& error) {
     juce::AudioPluginFormatManager formats; addHostingFormats(formats);
     return formats.createPluginInstance(description,rate,blockSize,error);
@@ -322,6 +349,7 @@ public:
         for (int t=0;t<PluginRuntime::rackCount;++t) {
             auto& rack=runtime.racks[static_cast<std::size_t>(t)];
             runtime.destroy(rack.instrument,t,-1);
+            runtime.destroy(rack.midiEffect,t,PluginRuntime::midiEffectSlot);
             for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,PluginRuntime::fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) runtime.destroy(rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l);
             destroyLayerEffects(rack,t);
@@ -339,6 +367,8 @@ public:
             // Only Session tracks have an instrument; the master, the returns and the buses are effects only.
 
             rack.instrumentAssigned = t < maxSessionTracks && !state.instrument.descriptionXml.isEmpty();
+            if (t < maxSessionTracks && !state.midiEffect.empty())
+                loadSlot(rack.midiEffect,state.midiEffect.front(),false,rate,errors,t,PluginRuntime::midiEffectSlot);
             if (t < maxSessionTracks) loadSlot(rack.instrument,state.instrument,true,rate,errors,t,-1);
             // A track's instrument layers (instrument racks part 2): each a slot of its own, with its keys and level.
             rack.layerCount = t < maxSessionTracks ? juce::jmin(static_cast<int>(state.layers.size()),maxInstrumentLayers) : 0;
@@ -373,10 +403,12 @@ public:
             if (latency > PluginRuntime::maxDelay) {
                 errors += "Rack latency exceeds 96,000 samples; processors left unloaded\n";
                 if (rack.instrument.processor) rack.instrument.processor->removeListener(this);
+                if (rack.midiEffect.processor) rack.midiEffect.processor->removeListener(this);
                 for (auto& slot:rack.effects) if(slot.processor) slot.processor->removeListener(this);
                 for (auto& slot:rack.layers) if(slot.processor) slot.processor->removeListener(this);
                 for (auto& chain:rack.layerEffects) for (auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
                 runtime.destroy(rack.instrument,t,-1);
+                runtime.destroy(rack.midiEffect,t,PluginRuntime::midiEffectSlot);
                 for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,PluginRuntime::fxSlot(i));
                 for (int l=0;l<maxInstrumentLayers;++l) runtime.destroy(rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l);
                 destroyLayerEffects(rack,t);
@@ -648,6 +680,7 @@ public:
                 if (auto* live = slotAt(address, entry.slot)) capture(*live, entry.plugin, address, entry.slot);
             }
             capture(rack.instrument,state.instrument,t,-1);
+            if (!state.midiEffect.empty()) capture(rack.midiEffect,state.midiEffect.front(),t,PluginRuntime::midiEffectSlot);
             for (std::size_t l=0;l<state.layers.size() && l<static_cast<std::size_t>(rack.layerCount);++l) {
                 capture(rack.layers[l],state.layers[l].instrument,t,PluginRuntime::layerSlotBase+static_cast<int>(l));
                 auto& fx=state.layers[l].effects;
@@ -661,7 +694,7 @@ public:
     // VST3 effect with a sidechain input). An effect without one, or one that refuses, stays unkeyed.
     static void applySidechain(PluginRuntime::Slot& slot,const PluginState& state,int index) {
         slot.keyIndex=-1; slot.keyFrom=KeySource::track;
-        if (index<0 || PluginRuntime::isLayerSlot(index) || PluginRuntime::isLayerEffectSlot(index) || !slot.processor || slot.processor->getBusCount(true)<2) return;
+        if (index<0 || index==PluginRuntime::midiEffectSlot || PluginRuntime::isLayerSlot(index) || PluginRuntime::isLayerEffectSlot(index) || !slot.processor || slot.processor->getBusCount(true)<2) return;
         auto layout=slot.processor->getBusesLayout();
         layout.inputBuses.getReference(1)=state.sidechain>=0?juce::AudioChannelSet::stereo():juce::AudioChannelSet::disabled();
         if (slot.processor->setBusesLayout(layout) && state.sidechain>=0) { slot.keyIndex=state.sidechain; slot.keyFrom=state.sidechainFrom; }
@@ -926,6 +959,7 @@ private:
         if (PluginRuntime::isRackChannel(rack)) return slot==-1 ? &runtime.rackChannels[static_cast<std::size_t>(rack-PluginRuntime::channelBase)] : nullptr;
         if (rack<0 || rack>=PluginRuntime::rackCount) return nullptr;
         auto& r=runtime.racks[static_cast<std::size_t>(rack)];
+        if (slot == PluginRuntime::midiEffectSlot) return &r.midiEffect;
         if (PluginRuntime::isLayerSlot(slot) || PluginRuntime::isLayerEffectSlot(slot) || PluginRuntime::isExtraEffectSlot(slot)) return &r.slotAt(slot);
         if (slot<-1 || slot>=PluginRuntime::baseEffectSlots) return nullptr;
         return slot<0 ? &r.instrument : &r.effects[static_cast<std::size_t>(slot)];
@@ -940,6 +974,7 @@ private:
         for (int t=0;t<PluginRuntime::rackCount;++t) {
             auto& rack=runtime.racks[static_cast<std::size_t>(t)];
             if (rack.instrument.processor.get()==processor) return Found{&rack.instrument,t,-1};
+            if (rack.midiEffect.processor.get()==processor) return Found{&rack.midiEffect,t,PluginRuntime::midiEffectSlot};
             for (int l=0;l<maxInstrumentLayers;++l)
                 if (rack.layers[static_cast<std::size_t>(l)].processor.get()==processor) return Found{&rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l};
             for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
@@ -956,6 +991,7 @@ private:
                 + " FX " + juce::String(index + 1);
         }
         if (PluginRuntime::isRackChannel(rack)) return place(rack);
+        if (index==PluginRuntime::midiEffectSlot) return place(rack)+" MIDI effect";
         if (PluginRuntime::isLayerSlot(index)) return place(rack)+" layer "+juce::String(index-PluginRuntime::layerSlotBase+1);
         if (PluginRuntime::isLayerEffectSlot(index)) return place(rack)+" layer "+juce::String((index-PluginRuntime::layerEffectSlotBase)/maxLayerEffects+1)
             +" FX "+juce::String((index-PluginRuntime::layerEffectSlotBase)%maxLayerEffects+1);
@@ -1003,6 +1039,7 @@ private:
     void clearListeners() {
         for (auto& rack:runtime.racks) {
             if(rack.instrument.processor) rack.instrument.processor->removeListener(this);
+            if(rack.midiEffect.processor) rack.midiEffect.processor->removeListener(this);
             for(auto& slot:rack.effects) if(slot.processor) slot.processor->removeListener(this);
             for(auto& slot:rack.layers) if(slot.processor) slot.processor->removeListener(this);
             for(auto& chain:rack.layerEffects) for(auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
@@ -1057,7 +1094,11 @@ private:
         }
         const bool keepAux = instrument && index == -1 && rack >= 0 && rack < maxSessionTracks;
         const auto worker = sandboxWorker.existsAsFile() ? sandboxWorker : defaultSandboxWorkerExecutable();
-        bool usedSandbox = false;
+        if (index==PluginRuntime::midiEffectSlot) {   // REQ-02: in this process only; it need have no audio at all
+            slot.processor=instantiateMidiEffect(state,rate,error,factory,&fault);
+            slot.bypass=state.bypass;
+        }
+        bool usedSandbox = index==PluginRuntime::midiEffectSlot;
         if (sandboxEnabled && !instrument) {
             juce::PluginDescription description;
             if (auto xml = juce::parseXML(state.descriptionXml); xml && description.loadFromXml(*xml)
@@ -1105,7 +1146,7 @@ private:
     void noteEdit(juce::AudioProcessor* processor,int index,const float* value,int gesture) {
         if (!juce::MessageManager::existsAndIsCurrentThread()) return;
         const auto found=findSlot(processor);
-        if (!found || PluginRuntime::isPad(found->rack) || found->slot->instanceId==0) return;
+        if (!found || PluginRuntime::isPad(found->rack) || found->slot->instanceId==0 || found->index==PluginRuntime::midiEffectSlot) return;
         const auto& parameters=processor->getParameters();
         if (index<0 || index>=parameters.size()) return;
         auto* hosted=dynamic_cast<juce::HostedAudioProcessorParameter*>(parameters.getUnchecked(index));
