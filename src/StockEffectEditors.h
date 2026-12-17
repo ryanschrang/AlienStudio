@@ -239,6 +239,7 @@ public:
             }
     }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
+        if (!ui::wheelMovesControls) { juce::Component::mouseWheelMove(e, wheel); return; }
         for (int b = 0; b < 4; ++b) {
             auto* q = quality[static_cast<std::size_t>(b)];
             if (q && handlePosition(b).getDistanceFrom(e.position) < 18.0f) {
@@ -769,7 +770,8 @@ public:
     void mouseDoubleClick(const juce::MouseEvent&) override {
         for (auto* p : {cutoff, resonance}) { p->beginChangeGesture(); p->setValueNotifyingHost(p->getDefaultValue()); p->endChangeGesture(); }
     }
-    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override {
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
+        if (!ui::wheelMovesControls) { juce::Component::mouseWheelMove(e, wheel); return; }
         resonance->beginChangeGesture();
         resonance->setValueNotifyingHost(std::clamp(resonance->getValue() + wheel.deltaY * 0.15f, 0.0f, 1.0f));
         resonance->endChangeGesture();

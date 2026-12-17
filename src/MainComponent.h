@@ -76,6 +76,7 @@ public:
         appearance = alien::prefs::loadAppearance(alien::prefs::appearanceFile());
         keymap = alien::keys::loadKeymap(alien::keys::keymapFile());
         alien::locale::setLanguage(appearance.language);
+        alien::ui::wheelMovesControls = appearance.wheelMovesControls;
         alien::ui::applyPalette(alien::prefs::resolveTheme(appearance).palette);
         studioLookAndFeel.applyCurrentColours();
         if (appearance.scale != 1.0f)
@@ -2348,6 +2349,7 @@ private:
         alien::locale::setLanguage(appearance.language);
         alien::prefs::saveAppearance(appearance, alien::prefs::appearanceFile());
         alien::keys::saveKeymap(keymap, alien::keys::keymapFile());
+        alien::ui::wheelMovesControls = appearance.wheelMovesControls;
         alien::ui::applyPalette(alien::prefs::resolveTheme(appearance).palette);
         studioLookAndFeel.applyCurrentColours();
         juce::Desktop::getInstance().setGlobalScaleFactor(appearance.scale);

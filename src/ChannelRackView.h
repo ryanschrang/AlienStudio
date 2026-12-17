@@ -1347,7 +1347,7 @@ public:
     void mouseExit(const juce::MouseEvent&) override { hover = {-1, -1}; }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
         const int row = rowAt(e.getPosition().y);
-        if (row >= 0 && e.getPosition().x < headerWidth() && (panRect(row).contains(e.getPosition()) || volumeRect(row).contains(e.getPosition()))) {
+        if (ui::wheelMovesControls && row >= 0 && e.getPosition().x < headerWidth() && (panRect(row).contains(e.getPosition()) || volumeRect(row).contains(e.getPosition()))) {
             const bool pan = panRect(row).contains(e.getPosition());
             nudgeKnob(row, pan, wheel.deltaY * (pan ? 0.4f : 0.25f));
             return;

@@ -1892,9 +1892,36 @@ static void trackColourByNameChecks() {
     require(d.tracks[2].name == "Kick" && d.tracks[2].colour == 7, "which a rename leaves alone");
 }
 
+// REQ-14: with the option off the wheel moves neither a Session knob nor a slider.
+static void wheelLockChecks() {
+    Rig rig;
+    juce::MouseWheelDetails wheel; wheel.deltaX = 0.0f; wheel.deltaY = 0.25f; wheel.isReversed = false; wheel.isSmooth = false; wheel.isInertial = false;
+    auto& strip = rig.strip();
+    const auto at = centre(strip.volumeRect(1));
+    const auto turn = [&] { strip.mouseWheelMove(mouse(strip, at, juce::ModifierKeys()), wheel); };
+    ui::StudioLookAndFeel look;
+    juce::Slider slider;
+    slider.setLookAndFeel(&look);
+    slider.setRange(0.0, 1.0);
+    slider.setBounds(0, 0, 100, 24);
+    const auto turnSlider = [&] { slider.setValue(0.5, juce::dontSendNotification); slider.mouseWheelMove(mouse(slider, {50, 12}, juce::ModifierKeys()), wheel); };
+
+    ui::wheelMovesControls = false;
+    slider.sendLookAndFeelChange();
+    const float before = rig.engine.tracks[1].snapshot().gain;
+    turn(); turnSlider();
+    require(rig.engine.tracks[1].snapshot().gain == before && slider.getValue() == 0.5, "locked, the wheel changes nothing");
+    ui::wheelMovesControls = true;
+    slider.sendLookAndFeelChange();
+    turn(); turnSlider();
+    require(rig.engine.tracks[1].snapshot().gain > before && slider.getValue() > 0.5, "unlocked, it turns both");
+    slider.setLookAndFeel(nullptr);
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     trackColourByNameChecks();
+    wheelLockChecks();
     controllerMappingChecks();
     captureSceneChecks();
     masterFaderCommandHistory();
