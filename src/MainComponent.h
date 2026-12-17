@@ -3692,7 +3692,8 @@ private:
         auto runtimeStates=states;
         for(std::size_t t=0;t<runtimeStates.size();++t)if(controller.isTrackFrozen(static_cast<int>(t)))runtimeStates[t]={};
         if (keepRackStates) controller.setRackPluginStates(pluginHost.rackChannelStates());
-        auto errors=pluginHost.restore(runtimeStates,master,returns,buses,deviceRate());
+        // REQ-09: only the racks that changed are loaded again, so audio stops for one rack's plugins, not all.
+        auto errors=pluginHost.restore(runtimeStates,master,returns,buses,deviceRate(),!force && auxRoutes==loadedAuxRoutes);
         errors+=pluginHost.restoreRackChannels(controller.rackPlugins(),deviceRate());
         loadedRackPlugins=rackIds;
         if (!engine.plugins->configureInstrumentOutputs(auxRoutes))

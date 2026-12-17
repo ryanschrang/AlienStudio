@@ -334,30 +334,52 @@ public:
     juce::String restore(const std::vector<PluginRackState>& tracks, const PluginRackState& master, const ReturnRacks& returns, double rate) {
         return restore(tracks, master, returns, BusRacks{}, rate);
     }
+    // `keepUnchanged` (REQ-09): a rack already running exactly what is asked for, its plugins' live settings
+    // included, is left loaded, so editing one rack does not rebuild every plugin in the project.
     juce::String restore(const std::vector<PluginRackState>& tracks, const PluginRackState& master, const ReturnRacks& returns,
-                         const BusRacks& buses, double rate) {
+                         const BusRacks& buses, double rate, bool keepUnchanged = false) {
         // Attribute queued processing faults to the processors that are still
         // installed, before any address can name a replacement.
         juce::String previous;
         drain(previous);
         if (previous.isNotEmpty() && onProblem) onProblem(previous);
-        closeEditors(); clearListeners();
-        runtime.clearPadChains();
+        closeEditors();
+        const PluginRackState empty;
+        const auto wanted=[&](int t) -> const PluginRackState& {
+            return PluginRuntime::isBus(t)?buses[static_cast<std::size_t>(t-PluginRuntime::busBase)]
+                  :PluginRuntime::isReturn(t)?returns[static_cast<std::size_t>(t-PluginRuntime::returnBase)]
+                  :t==maxSessionTracks?master:t<static_cast<int>(tracks.size())?tracks[static_cast<std::size_t>(t)]:empty;
+        };
+        std::array<bool,PluginRuntime::rackCount> keep{};
+        if (keepUnchanged && rate==installedRate)
+            for (int t=0;t<PluginRuntime::rackCount;++t) keep[static_cast<std::size_t>(t)]=running(t,wanted(t));
+        if (std::none_of(keep.begin(),keep.end(),[](bool k){return k;})) { clearListeners(); runtime.clearPadChains(); }
+        for (auto& edit:edits) edit.second.held=false;
+        installedRate=rate;
 
         juce::String errors;
-        loadProblems.clear();
+        std::erase_if(loadProblems,[&](const auto& problem){
+            const int rack=problem.first.first;
+            return rack<0 || rack>=PluginRuntime::rackCount || !keep[static_cast<std::size_t>(rack)];
+        });
         for (int t=0;t<PluginRuntime::rackCount;++t) {
+            if (keep[static_cast<std::size_t>(t)]) continue;
             auto& rack=runtime.racks[static_cast<std::size_t>(t)];
+            unlisten(rack);
+            if (t < maxSessionTracks) {
+                for (auto& pad : runtime.padChains)
+                    if ((pad->address-PluginRuntime::padBase)/drumPadCount==t)
+                        for (auto& slot : pad->slots) if (slot.processor) slot.processor->removeListener(this);
+                runtime.clearPadChains(t);
+            }
+            installed[static_cast<std::size_t>(t)]=wanted(t).devicesForReload();
             runtime.destroy(rack.instrument,t,-1);
             runtime.destroy(rack.midiEffect,t,PluginRuntime::midiEffectSlot);
             for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,PluginRuntime::fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) runtime.destroy(rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l);
             destroyLayerEffects(rack,t);
             rack={};
-            const PluginRackState empty;
-            const auto& state=PluginRuntime::isBus(t)?buses[static_cast<std::size_t>(t-PluginRuntime::busBase)]
-                             :PluginRuntime::isReturn(t)?returns[static_cast<std::size_t>(t-PluginRuntime::returnBase)]
-                             :t==maxSessionTracks?master:t<static_cast<int>(tracks.size())?tracks[static_cast<std::size_t>(t)]:empty;
+            const auto& state=wanted(t);
             if (t < maxSessionTracks) for (const auto& entry : state.padInserts) {
                 if (!entry.valid()) continue;
                 const int address = PluginRuntime::padAddress(t, entry.pad);
@@ -1036,6 +1058,52 @@ private:
         const auto dropped=runtime.faults.droppedCount();
         if (dropped!=reportedDrops) { log.write("warn",juce::String(static_cast<int>(dropped-reportedDrops))+" further plugin fault report(s) were dropped because too many arrived at once."); reportedDrops=dropped; }
     }
+    void unlisten(PluginRuntime::Rack& rack) {
+        if(rack.instrument.processor) rack.instrument.processor->removeListener(this);
+        if(rack.midiEffect.processor) rack.midiEffect.processor->removeListener(this);
+        for(auto& slot:rack.effects) if(slot.processor) slot.processor->removeListener(this);
+        for(auto& slot:rack.layers) if(slot.processor) slot.processor->removeListener(this);
+        for(auto& chain:rack.layerEffects) for(auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
+    }
+    // REQ-09: whether rack `t` is already running `state`. The plugins' live settings are read and compared, so a
+    // change the project has since dropped (an Undo) still loads again. A rack with a load problem or a fault is
+    // never kept, and a plugin that does not save the same bytes twice is simply loaded again.
+    bool running(int t, const PluginRackState& state) {
+        const auto wanted=state.devicesForReload();
+        if (withoutSettings(installed[static_cast<std::size_t>(t)])!=withoutSettings(wanted)) return false;
+        for (const auto& problem : loadProblems) if (problem.first.first==t) return false;
+        auto live=wanted;
+        auto& rack=runtime.racks[static_cast<std::size_t>(t)];
+        bool whole=true;
+        const auto read=[&](PluginRuntime::Slot* slot, PluginState& device, int address, int index) {
+            if (device.descriptionXml.isEmpty()) return;
+            if (slot==nullptr || !slot->processor || slot->faulted.get()) { whole=false; return; }
+            capture(*slot,device,address,index);
+        };
+        if (t < maxSessionTracks) for (auto& entry : live.padInserts) {
+            const int address=PluginRuntime::padAddress(t,entry.pad);
+            read(slotAt(address,entry.slot),entry.plugin,address,entry.slot);
+        }
+        read(&rack.instrument,live.instrument,t,-1);
+        if (!live.midiEffect.empty()) read(&rack.midiEffect,live.midiEffect.front(),t,PluginRuntime::midiEffectSlot);
+        for (std::size_t l=0;l<live.layers.size() && l<static_cast<std::size_t>(maxInstrumentLayers);++l) {
+            read(&rack.layers[l],live.layers[l].instrument,t,PluginRuntime::layerSlotBase+static_cast<int>(l));
+            auto& fx=live.layers[l].effects;
+            for (std::size_t e=0;e<fx.size() && e<static_cast<std::size_t>(maxLayerEffects);++e)
+                read(&rack.layerEffects[l][e],fx[e],t,PluginRuntime::layerEffectSlot(static_cast<int>(l),static_cast<int>(e)));
+        }
+        for (std::size_t i=0;i<live.effects.size() && i<rack.effects.size();++i) read(&rack.effects[i],live.effects[i],t,PluginRuntime::fxSlot(static_cast<int>(i)));
+        return whole && live==wanted;
+    }
+    static PluginRackState withoutSettings(PluginRackState rack) {
+        const auto clear=[](PluginState& device) { device.stateBase64={}; };
+        clear(rack.instrument);
+        for (auto& e : rack.effects) clear(e);
+        for (auto& layer : rack.layers) { clear(layer.instrument); for (auto& e : layer.effects) clear(e); }
+        for (auto& pad : rack.padInserts) clear(pad.plugin);
+        for (auto& midi : rack.midiEffect) clear(midi);
+        return rack;
+    }
     void clearListeners() {
         for (auto& rack:runtime.racks) {
             if(rack.instrument.processor) rack.instrument.processor->removeListener(this);
@@ -1214,6 +1282,8 @@ private:
     PluginFactory factory;
     std::vector<std::pair<juce::AudioProcessor*,std::unique_ptr<EditorWindow>>> editors;
     std::set<const juce::AudioProcessor*> brokenEditors;   // editors that crashed: never reopened this session
+    std::array<PluginRackState,PluginRuntime::rackCount> installed{};   // what each rack was last loaded from
+    double installedRate{};
     std::map<std::pair<int,int>,juce::String> loadProblems;   // (rack, slot) -> why nothing is loaded there
     // P0 WS-5: the person's edits from plugins' windows, by (instance, parameter ID). Kept across reloads, so a lane
     // being recorded never sees its count of moves go back.
