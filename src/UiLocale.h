@@ -152,6 +152,7 @@ enum class Id {
     appearanceSetShortcut,
     appearanceClear,
     appearanceWheel,
+    appearanceEditorTabs,
     appearanceResetShortcuts,
     appearanceStatusSaved,
     appearanceStatusFallback,
@@ -289,6 +290,7 @@ inline const char* english(Id id) {
         case Id::appearanceSetShortcut: return "Set shortcut";
         case Id::appearanceClear: return "Clear";
         case Id::appearanceWheel: return "Mouse wheel moves faders and knobs";
+        case Id::appearanceEditorTabs: return "Open plugin editors in one tabbed window";
         case Id::appearanceResetShortcuts: return "Reset shortcuts";
         case Id::appearanceStatusSaved: return "Saved on this computer. Song files are unchanged. Editors keep their own keys.";
         case Id::appearanceStatusFallback: return "Custom skin could not be read. Showing Graphite.";
@@ -417,6 +419,7 @@ inline const char* spanish(Id id) {
         case Id::appearanceSetShortcut: return "Asignar atajo";
         case Id::appearanceClear: return "Quitar";
         case Id::appearanceWheel: return "La rueda del ratón mueve faders y potenciómetros";
+        case Id::appearanceEditorTabs: return "Abrir los editores de plugins en una sola ventana con pestañas";
         case Id::appearanceResetShortcuts: return "Restablecer atajos";
         case Id::appearanceStatusSaved: return "Guardado en este equipo. Los archivos de canción no cambian. Los editores conservan sus propias teclas.";
         case Id::appearanceStatusFallback: return "No se pudo leer la piel personalizada. Mostrando Graphite.";

@@ -93,6 +93,10 @@ int main() {
     appearance.wheelMovesControls = false;
     require(alien::prefs::saveAppearance(appearance, appearancePath) && !alien::prefs::loadAppearance(appearancePath).wheelMovesControls, "and the choice is kept");
     appearance.wheelMovesControls = true;
+    require(!readBack.tabbedPluginEditors, "editors have their own windows unless chosen");
+    appearance.tabbedPluginEditors = true;
+    require(alien::prefs::saveAppearance(appearance, appearancePath) && alien::prefs::loadAppearance(appearancePath).tabbedPluginEditors, "and the tabbed choice is kept");
+    appearance.tabbedPluginEditors = false;
     appearance.language = alien::locale::Language::spanish;
     require(alien::prefs::saveAppearance(appearance, appearancePath), "appearance with spanish writes");
     const auto spanishBack = alien::prefs::loadAppearance(appearancePath, &ok);

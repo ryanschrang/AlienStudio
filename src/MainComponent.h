@@ -257,6 +257,7 @@ public:
         pluginPanel.setPreflightEnabled(preflight->enabled());
         pluginHost.sandboxWorker = alien::defaultSandboxWorkerExecutable();
         pluginHost.sandboxEnabled = false;
+        pluginHost.tabbedEditors = appearance.tabbedPluginEditors;
         pluginPanel.setSandboxEnabled(false);
         // A plugin that crashed while hosted earlier is refused before the safety check is even asked.
         pluginHost.preflight = [this](const juce::PluginDescription& description) {
@@ -2350,6 +2351,10 @@ private:
         alien::prefs::saveAppearance(appearance, alien::prefs::appearanceFile());
         alien::keys::saveKeymap(keymap, alien::keys::keymapFile());
         alien::ui::wheelMovesControls = appearance.wheelMovesControls;
+        if (pluginHost.tabbedEditors != appearance.tabbedPluginEditors) {
+            pluginHost.closeEditorWindows();   // open ones belong to the other arrangement
+            pluginHost.tabbedEditors = appearance.tabbedPluginEditors;
+        }
         alien::ui::applyPalette(alien::prefs::resolveTheme(appearance).palette);
         studioLookAndFeel.applyCurrentColours();
         juce::Desktop::getInstance().setGlobalScaleFactor(appearance.scale);
