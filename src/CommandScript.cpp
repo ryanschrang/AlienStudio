@@ -356,6 +356,8 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<DeleteReturn>(&command)) { object->setProperty("return", c->returnSlot); return result; }
     if (const auto* c = std::get_if<SetMasterVolume>(&command)) { object->setProperty("gain",c->gain); return result; }
     if (const auto* c = std::get_if<SetLivePreset>(&command)) { object->setProperty("preset", c->preset); return result; }
+    if (const auto* c = std::get_if<SetTrackNotes>(&command)) { object->setProperty("track", c->track); object->setProperty("text", c->text); return result; }
+    if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("note", c->note); return result; }
     if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) {
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
@@ -661,6 +663,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         for (const auto& control : user_synth::controls) livePatchArgs.add(control.key);
         allowed[226] = livePatchArgs;
     }
+    allowed[227] = juce::StringArray{"track", "text"};
+    allowed[228] = juce::StringArray{"marker", "note"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -993,6 +997,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             command = SetLiveUserPatch{base, patch};
             break;
         }
+        case 227: { const int track = integer("track"); command = SetTrackNotes{track, text("text")}; break; }
+        case 228: { const auto id = marker("marker"); command = SetSongMarkerNote{id, text("note")}; break; }
         case 137: command = SetLaunchQuantization{integer("steps")}; break;
         case 139: { const int step = integer("step"); command = SetStepOn{step, boolean("on")}; break; }
         case 140: { const int step = integer("step"); command = SetStepPitch{step, integer("pitch")}; break; }

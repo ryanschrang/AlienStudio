@@ -1918,10 +1918,30 @@ static void wheelLockChecks() {
     slider.setLookAndFeel(nullptr);
 }
 
+// REQ-13: the track menu opens the track's notes.
+static void trackNotesChecks() {
+    Rig rig;
+    std::function<void(int)> menuResult;
+    rig.view.trackMenuLauncher = [&](juce::PopupMenu, std::function<void(int)> done) { menuResult = std::move(done); };
+    juce::String shown;
+    std::function<void(const juce::String&)> write;
+    rig.view.notePrompt = [&](const juce::String&, const juce::String& current, std::function<void(const juce::String&)> done) { shown = current; write = std::move(done); };
+    rig.controller.commit("Baseline");
+    rig.click(centre(rig.strip().nameRect(1)), rightButton);
+    menuResult(8);
+    write("Double this part");
+    require(rig.controller.document().tracks[1].notes == "Double this part" && rig.controller.undoLabel() == "Edit track notes", "the menu writes notes in one Undo step");
+    rig.view.rebuildGrid();
+    rig.click(centre(rig.strip().nameRect(1)), rightButton);
+    menuResult(8);
+    require(shown == "Double this part", "and shows them again");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     trackColourByNameChecks();
     wheelLockChecks();
+    trackNotesChecks();
     controllerMappingChecks();
     captureSceneChecks();
     masterFaderCommandHistory();

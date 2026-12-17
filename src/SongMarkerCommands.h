@@ -11,7 +11,7 @@ namespace alien::song_edit {
 inline constexpr int markerColours = 8;
 
 enum class Kind { addMarker, moveMarker, renameMarker, colourMarker, removeMarker, setLoop,
-                  addSection, editSection, removeSection, addChord, editChord, removeChord, setLength };
+                  addSection, editSection, removeSection, addChord, editChord, removeChord, setLength, noteMarker };
 struct Edit {
     Kind kind{Kind::addMarker};
     std::uint32_t marker{};          // the marker's, section's or chord's id (a new one's id for the adds)
@@ -42,6 +42,7 @@ inline bool changesNothing(const ProjectDocument& d, const Edit& e) {
     case Kind::moveMarker: return m != nullptr && m->tick == e.tick;
     case Kind::renameMarker: return m != nullptr && m->name == timeline::Timeline::markerName(e.name);
     case Kind::colourMarker: return m != nullptr && m->colour == e.colour;
+    case Kind::noteMarker: return m != nullptr && m->note == e.name;
     case Kind::setLoop: return song.loopStart == e.tick && song.loopEnd == e.end && song.loopEnabled == e.enabled;
     case Kind::editSection: { const auto* s = song.findSection(e.marker); return s != nullptr && *s == sectionOf(e); }
     case Kind::editChord: { const auto* c = song.findChord(e.marker); return c != nullptr && *c == chordOf(e); }
@@ -105,6 +106,8 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     if (e.kind == Kind::moveMarker && !inside(e.tick)) return "A marker must be inside the song.";
     if (e.kind == Kind::renameMarker && !named()) return "A marker needs a name.";
     if (e.kind == Kind::colourMarker && !colourOk()) return "A marker colour must be from 0 to 7.";
+    if (e.kind == Kind::noteMarker && juce::String::fromUTF8(e.name.c_str()).length() > timeline::maxNoteCharacters)
+        return "A note holds at most " + juce::String(timeline::maxNoteCharacters) + " characters.";
     return {};
 }
 
@@ -119,6 +122,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::renameMarker: done = song.renameMarker(e.marker, e.name); break;
     case Kind::colourMarker: done = song.colourMarker(e.marker, static_cast<std::uint8_t>(e.colour)); break;
     case Kind::removeMarker: done = song.removeMarker(e.marker); break;
+    case Kind::noteMarker: done = song.noteMarker(e.marker, e.name); break;
     case Kind::addSection: done = song.addSectionWithId(e.marker, e.tick, e.end, e.name, static_cast<std::uint8_t>(e.colour)); break;
     case Kind::editSection: done = song.setSection(sectionOf(e)); break;
     case Kind::removeSection: done = song.removeSection(e.marker); break;
