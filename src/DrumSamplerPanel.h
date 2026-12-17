@@ -71,7 +71,7 @@ public:
             button.setName("Audition drum pad " + juce::String(i + 1));
             bindAudition(button, i);
         }
-        setStatus("Hold to audition. Gate pads release on mouse-up. One-shot pads play their sample range. Pads 3/4 start in a choke group.");
+        setStatus("Hold to audition. Gate pads fade out on release or end at the sample boundary. Pads 3/4 start in a choke group.");
         refresh();
     }
     std::function<void(int,int,const juce::File&)> onLoad;
@@ -145,8 +145,8 @@ public:
         layer.addSubMenu("Layer of", layerPad); layer.addSubMenu("Plays from velocity", velLow); layer.addSubMenu("Plays up to velocity", velHigh);
         menu.addSubMenu("Level", volume); menu.addSubMenu("Balance", panMenu); menu.addSubMenu("Pitch", tune);
         menu.addItem(cmdReverse, "Reverse", true, s.reverse);
-        menu.addItem(cmdGate, "Gate (plays only while the key is held)", true, s.gate);
-        menu.addSubMenu("Attack", attack); menu.addSubMenu("Decay", decay); menu.addSubMenu("Sustain", sustain); menu.addSubMenu("Choke fade-out", release);
+        menu.addItem(cmdGate, "Gate (fade out when released early)", true, s.gate);
+        menu.addSubMenu("Attack", attack); menu.addSubMenu("Decay", decay); menu.addSubMenu("Sustain", sustain); menu.addSubMenu("Release / choke fade-out", release);
         menu.addSubMenu("Filter", filterMenu); menu.addSubMenu("Choke group", choke);
         menu.addSubMenu("Velocity layers / round robin", layer);
         juce::PopupMenu inserts;

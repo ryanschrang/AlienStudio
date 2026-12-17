@@ -343,6 +343,18 @@ static void padGateTests() {
         check(run(d, 2400) > 0.0f, "it is still audible halfway through the release");
         run(d, 24000); check(d.voicesInUse() == 0, "and gone after it");
     }
+    {   // a held gate still finishes at the end of its slice
+        auto source = std::make_shared<alien::SessionAudioClip>();
+        source->sampleRate = 48000; source->channels = 1; source->frames = 12;
+        source->left.assign(12, 1.0f); source->buildWaveform();
+        const auto slice = alien::drumSliceView(source, {3, 9});
+        alien::DrumSampler d; d.prepare(48000); d.setSample(0, slice.get()); d.setPad(0, g);
+        d.noteOn(36, 1.0f);
+        check(run(d, 6) > 0.2f, "a held gate plays through the last frame of its slice");
+        check(run(d, 1) == 0.0f && d.voicesInUse() == 0, "a held gate stops at the exclusive slice end");
+        d.noteOff(36);
+        check(run(d, 1) == 0.0f, "release after the natural end cannot restart the slice");
+    }
     alien::DrumPadControls controls; controls.store(g); check(controls.load().gate, "the controls hold the gate");
 }
 static void padLayerTests() {
