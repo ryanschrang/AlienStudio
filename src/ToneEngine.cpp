@@ -2411,6 +2411,8 @@ void ToneEngine::sendExternalTrackControl(std::size_t track, int controller, int
                   static_cast<std::uint8_t>((value >> 7) & 0x7f), sampleOffset, offset);
     else if (controller == 129 && value >= 0 && value <= 127)
         pipe.push(static_cast<std::uint8_t>(0xd0 | (channel - 1)), static_cast<std::uint8_t>(value), 0, sampleOffset, offset);
+    else if (controller == 130 && value >= 0 && value <= 127)
+        pipe.push(static_cast<std::uint8_t>(0xc0 | (channel - 1)), static_cast<std::uint8_t>(value), 0, sampleOffset, offset);
     else if (controller >= 0 && controller <= 127 && value >= 0 && value <= 127)
         pipe.push(static_cast<std::uint8_t>(0xb0 | (channel - 1)), static_cast<std::uint8_t>(controller),
                   static_cast<std::uint8_t>(value), sampleOffset, offset);
@@ -2514,6 +2516,9 @@ void ToneEngine::sendPatternControl(std::size_t track, alien::ClipControl contro
         if (instrument) {
             const int pluginChannel = channel == 0 ? 2 : channel;
             if (controller == 128) plugins->pitchWheel(track, pluginChannel, value);
+            else if (controller == 129) plugins->channelPressure(track, pluginChannel, value);
+            else if (controller == 130)
+                plugins->shortMidiMessage(track, juce::MidiMessage::programChange(pluginChannel, std::clamp(value, 0, 127)));
             else plugins->controller(track, pluginChannel, controller, value);
         }
     }
@@ -2523,6 +2528,7 @@ void ToneEngine::sendPatternControl(std::size_t track, alien::ClipControl contro
         if (controller == 128) trackSynths[track].setPitchWheel(synthChannel, value);
         else if (controller == 1) trackSynths[track].setModulation(synthChannel, value);
         else if (controller == 74) trackSynths[track].setSlide(synthChannel, value);
+        else if (controller == 129) trackSynths[track].setPressure(synthChannel, value);
     };
     if ((control.channels & 1u) != 0) apply(static_cast<int>(track) + 2);
     if ((control.channels & ~1u) != 0) apply(0);

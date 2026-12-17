@@ -419,13 +419,13 @@ static void uiMenuEnablementChecks() {
 
 static void controllerClipRoundTrip(const juce::File& root) {
     PianoRollPattern pattern;
-    const std::vector<MidiControllerPoint> points{{0, 1, 127}, {123, 64, 127}, {241, 128, 9216}, {488, 64, 0}};
+    const std::vector<MidiControllerPoint> points{{0, 1, 127}, {0, 130, 40}, {123, 64, 127}, {241, 128, 9216}, {300, 129, 77}, {488, 64, 0}};
     for (auto point : points) require(pattern.setControllerPoint(point), "adds a controller point");
     const auto file = root.getChildFile("Controllers.mid");
     require(midi_export::exportClipToFile(file, pattern).ok, "exports a controller-only clip");
     const auto imported = midi_import::read(file);
     require(imported.ok() && imported.notes.empty() && imported.controllers == points,
-            "CC and pitch bend ticks and values survive a clip MIDI round trip");
+            "CC, pitch bend, channel pressure and program ticks and values survive a clip MIDI round trip");
 }
 
 static void songControllerRoundTrip(const juce::File& root) {

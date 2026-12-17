@@ -1317,6 +1317,24 @@ static void clipGrooveProjectTests() {
     require(alien::parseSessionProject(alien::serializeSessionProject(plain), plainLoaded, error) && plainLoaded.clips[0][0].pattern->groove == alien::ClipGroove{}, "a clip without a groove loads as before");
 }
 
+// Format 114: channel pressure and program change points survive save and load, and an older format refuses them.
+static void clipPressureProgramProjectTests() {
+    alien::SessionProjectData source, loaded;
+    auto pattern = std::make_shared<alien::PianoRollPattern>();
+    pattern->add(60, 1.0, 1.0);
+    require(pattern->setControllerPoint({0, alien::MidiControllerPoint::programChange, 12})
+            && pattern->setControllerPoint({240, alien::MidiControllerPoint::channelPressure, 90}), "new lane points");
+    source.clips[0][0].pattern = pattern;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error) && loaded.clips[0][0].pattern->controllers == pattern->controllers,
+            "pressure and program points survive save and load");
+    const juce::String current(alien::sessionProjectFormatVersion);
+    auto old = json.replace("\"version\": " + current, "\"version\": 113").replace("\"version\":" + current, "\"version\":113");
+    alien::SessionProjectData refused;
+    require(old != json && !alien::parseSessionProject(old, refused, error), "format 113 refuses the new lane points");
+}
+
 // PARITY-32 part 3 (format 108): track folders survive save and load; damage and older formats are refused.
 static void trackFolderProjectTests() {
     alien::SessionProjectData source, loaded;
@@ -1396,6 +1414,7 @@ int main() {
     parameterPersistenceTests();
     portableProjectTests();
     clipGrooveProjectTests();
+    clipPressureProgramProjectTests();
     trackFolderProjectTests();
     alien::SessionProjectData source;
     source.launchQuantizationSteps = 4;

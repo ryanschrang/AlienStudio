@@ -234,8 +234,12 @@ inline double rackStepTick(std::int64_t n, float swing) noexcept {
 
 inline TimedEvent controllerEvent(MidiControllerPoint point, std::int64_t tick, int channel) {
     const auto message = point.controller == MidiControllerPoint::pitchBend
-        ? juce::MidiMessage::pitchWheel(channel, point.value)
-        : juce::MidiMessage::controllerEvent(channel, point.controller, point.value);
+            ? juce::MidiMessage::pitchWheel(channel, point.value)
+        : point.controller == MidiControllerPoint::channelPressure
+            ? juce::MidiMessage::channelPressureChange(channel, point.value)
+        : point.controller == MidiControllerPoint::programChange
+            ? juce::MidiMessage::programChange(channel, point.value)
+            : juce::MidiMessage::controllerEvent(channel, point.controller, point.value);
     return {tick, 5, point.controller, message};
 }
 

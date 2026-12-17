@@ -2160,6 +2160,18 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
+    if (formatVersion < 114) {   // before 114 a controller lane held CC and pitch bend only
+        const auto newer = [](const auto& clip) {
+            for (const auto& point : static_cast<const PianoRollPattern&>(clip.pattern).controllers)
+                if (point.controller > MidiControllerPoint::pitchBend) return true;
+            return false;
+        };
+        bool found = false;
+        for (const auto& row : parsed.clips)
+            for (const auto& clip : row) found = found || newer(clip);
+        for (const auto& [id, clip] : parsed.placementClips) found = found || newer(clip);
+        if (found) { error = "Channel pressure and program change points require format 114."; return false; }
+    }
     if (formatVersion < 106) {   // before 106 a MIDI clip had no live groove
         for (const auto& row : parsed.clips)
             for (const auto& clip : row)

@@ -711,7 +711,7 @@ public:
     NoteLane getNoteLane() const noexcept { return noteLane; }
     void setNoteLane(NoteLane lane) {
         if (!controllerLanesAvailable && static_cast<int>(lane) >= controllerLaneFirst) return;
-        if (static_cast<int>(lane) < 0 || static_cast<int>(lane) > controllerLaneFirst + MidiControllerPoint::pitchBend || lane == noteLane) return;
+        if (static_cast<int>(lane) < 0 || static_cast<int>(lane) > controllerLaneFirst + MidiControllerPoint::programChange || lane == noteLane) return;
         if (drag == Drag::expression) { drag = Drag::none; endEdit(); }
         noteLane = lane;
         statusMessage = juce::String("Lane: ") + noteLaneName(lane)
@@ -733,6 +733,8 @@ public:
         case 11: return "CC 11 Expression";
         case 64: return "CC 64 Sustain";
         case MidiControllerPoint::pitchBend: return "Pitch Bend";
+        case MidiControllerPoint::channelPressure: return "Channel Pressure";
+        case MidiControllerPoint::programChange: return "Program Change";
         default: if (controller >= 0) return "CC " + juce::String(controller); break;
         }
         switch (lane) {
@@ -1643,6 +1645,12 @@ private:
         };
         const int first = tickAt(from.first), last = tickAt(to.first);
         const int controller = activeController();
+        // A program is picked, not swept: one point on the sixteenth under the pointer.
+        if (controller == MidiControllerPoint::programChange) {
+            const int tick = last / PianoRollPattern::ticksPerStep * PianoRollPattern::ticksPerStep;
+            if (pattern.setControllerPoint({tick, controller, juce::roundToInt(to.second * 127.0)})) changed();
+            return;
+        }
         const int steps = (std::abs(last - first) + 14) / 15;
         bool edited = false;
         if (last != first) {
@@ -1913,7 +1921,8 @@ private:
                            true, activeController() == cc);
         };
         lanes.addSeparator();
-        for (int controller : {1, 7, 11, 64, MidiControllerPoint::pitchBend}) addController(lanes, controller);
+        for (int controller : {1, 7, 11, 64, MidiControllerPoint::pitchBend, MidiControllerPoint::channelPressure,
+                               MidiControllerPoint::programChange}) addController(lanes, controller);
         for (int first = 0; first < MidiControllerPoint::pitchBend; first += 16) {
             juce::PopupMenu group;
             for (int controller = first; controller < first + 16; ++controller) addController(group, controller);
@@ -1922,7 +1931,7 @@ private:
         return lanes;
     }
     bool chooseLane(int action) {
-        if (action >= controllerMenuBase && action <= controllerMenuBase + MidiControllerPoint::pitchBend) {
+        if (action >= controllerMenuBase && action <= controllerMenuBase + MidiControllerPoint::programChange) {
             setNoteLane(static_cast<NoteLane>(action - controllerMenuBase + controllerLaneFirst));
             return true;
         }

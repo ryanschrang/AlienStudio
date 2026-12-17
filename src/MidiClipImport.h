@@ -99,10 +99,10 @@ inline ImportedClip fromMidiFile(const juce::MidiFile& file) {
                     signed_ = true;
                 }
             }
-            if (m.isController() || m.isPitchWheel()) {
-                const int controller = m.isController() ? m.getControllerNumber() : MidiControllerPoint::pitchBend;
-                controllers[{tick, controller}] = m.isController() ? m.getControllerValue() : m.getPitchWheelValue();
-            }
+            if (m.isController()) controllers[{tick, m.getControllerNumber()}] = m.getControllerValue();
+            else if (m.isPitchWheel()) controllers[{tick, MidiControllerPoint::pitchBend}] = m.getPitchWheelValue();
+            else if (m.isChannelPressure()) controllers[{tick, MidiControllerPoint::channelPressure}] = m.getChannelPressureValue();
+            else if (m.isProgramChange()) controllers[{tick, MidiControllerPoint::programChange}] = m.getProgramChangeNumber();
             if (!m.isNoteOnOrOff()) continue;
             const int key = m.getChannel() * 128 + m.getNoteNumber();
             const auto end = [&](const Open& open) {
