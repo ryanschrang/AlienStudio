@@ -1415,6 +1415,7 @@ std::optional<drum_pad::Edit> drumPadEdit(const Command& command) {
         s.attackMs = static_cast<float>(c->attackMs); s.decayMs = static_cast<float>(c->decayMs); s.sustain = static_cast<float>(c->sustain);
         s.releaseMs = static_cast<float>(c->releaseMs); s.filter = c->filter; s.cutoff = static_cast<float>(c->cutoff); s.choke = c->choke;
         s.layerOf = c->layerOf; s.velMin = c->velMin; s.velMax = c->velMax; s.gate = c->gate; s.output = c->output;
+        s.keepLength = c->keepLength; s.stretch = static_cast<float>(c->stretch);
         for (std::size_t k = 0; k < s.send.size(); ++k) s.send[k] = static_cast<float>(c->send[k]);
         e.keepInserts = !c->inserts;
         if (c->inserts) s.inserts = *c->inserts;

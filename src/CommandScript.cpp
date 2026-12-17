@@ -392,6 +392,7 @@ juce::var arguments(const Command& command) {
         object->setProperty("decayMs", c->decayMs); object->setProperty("sustain", c->sustain); object->setProperty("releaseMs", c->releaseMs);
         object->setProperty("filter", c->filter); object->setProperty("cutoff", c->cutoff); object->setProperty("choke", c->choke);
         object->setProperty("layerOf", c->layerOf); object->setProperty("velMin", c->velMin); object->setProperty("velMax", c->velMax); object->setProperty("gate", c->gate);
+        object->setProperty("keepLength", c->keepLength); object->setProperty("stretch", c->stretch);
         object->setProperty("output", c->output);
         juce::Array<juce::var> sends;
         for (const double level : c->send) sends.add(level);
@@ -648,7 +649,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[220] = juce::StringArray{"next", "folders"};
     allowed[219] = juce::StringArray{"stage", "rack", "macro", "on", "track", "attackMs", "releaseMs", "depth", "gain", "curve", "threshold"};
     allowed[218] = juce::StringArray{"stage", "rack", "macro", "on", "shape", "sync", "rate", "division", "depth", "phase"};
-    allowed[212] = juce::StringArray{"track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send", "inserts"};
+    allowed[212] = juce::StringArray{"keepLength", "stretch", "track", "pad", "volume", "pan", "tune", "reverse", "attackMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "choke", "layerOf", "velMin", "velMax", "gate", "output", "send", "inserts"};
     allowed[207] = juce::StringArray{"channel", "start", "reverse", "fineCents", "envelope", "attackMs", "holdMs", "decayMs", "sustain", "releaseMs", "filter", "cutoff", "loop", "pingPong", "loopStart", "loopEnd", "crossfadeMs"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -1173,6 +1174,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             sound.layerOf = integer("layerOf"); sound.velMin = integer("velMin"); sound.velMax = integer("velMax");
             if (ok && object->hasProperty("gate")) sound.gate = boolean("gate");   // format 90: optional, so older scripts still run
             if (ok && object->hasProperty("output")) sound.output = integer("output");   // format 97: optional
+            if (ok && object->hasProperty("keepLength")) sound.keepLength = boolean("keepLength");   // format 119: optional
+            if (ok && object->hasProperty("stretch")) sound.stretch = number("stretch");
             if (ok && object->hasProperty("send")) {
                 const auto* levels = object->getProperty("send").getArray();
                 if (levels == nullptr || levels->size() != static_cast<int>(sound.send.size())) { error = commandName + " needs \"send\" to be a list of 8 numbers."; ok = false; }

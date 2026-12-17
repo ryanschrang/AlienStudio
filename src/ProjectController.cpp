@@ -605,8 +605,12 @@ void ProjectController::pushDocumentToEngine() {
     for (std::size_t t = 0; t < engine.tracks.size(); ++t)
         for (int pad = 0; pad < drumPadCount; ++pad)
         {
-            engine.drumKits[t].samples[pad].store(t < doc.tracks.size() ? doc.tracks[t].drumAssets[pad].get() : nullptr);
-            engine.drumKits[t].pads[pad].store(t < doc.tracks.size() ? doc.tracks[t].drumPads[pad] : DrumPadSettings::initial(pad));
+            const SessionAudioClip* sample = t < doc.tracks.size() ? doc.tracks[t].drumAssets[pad].get() : nullptr;
+            auto sound = t < doc.tracks.size() ? doc.tracks[t].drumPads[pad] : DrumPadSettings::initial(pad);
+            if (sample != nullptr && drum_stretch::processed(sound))
+                if (const auto copy = stretchedPad(doc.tracks[t].drumAssets[pad], sound)) { sample = copy.get(); sound = drum_stretch::playback(sound); }
+            engine.drumKits[t].samples[pad].store(sample);
+            engine.drumKits[t].pads[pad].store(sound);
         }
     pushRackToEngine();
     publishArrangement();
@@ -2727,6 +2731,12 @@ bool ProjectController::applyDrumPadCommand(const drum_pad::Edit& e) {
     auto candidate = doc;
     if (drum_pad::apply(candidate, e).isNotEmpty()) return false;
     if (e.kind == drum_pad::Kind::load && !retain(e.clip)) return false;
+    if (e.kind == drum_pad::Kind::sound) {   // REQ-11: refused, not silently played plain, when the copy cannot be made
+        const auto t = static_cast<std::size_t>(e.track), p = static_cast<std::size_t>(e.pad);
+        const auto sample = std::as_const(candidate).tracks[t].drumAssets[p];
+        const auto& sound = std::as_const(candidate).tracks[t].drumPads[p];
+        if (sample != nullptr && drum_stretch::processed(sound) && stretchedPad(sample, sound) == nullptr) return false;
+    }
     // Slice views own no PCM. Keep them alive past any in-flight callback, as with loaded samples;
     // their source was counted and retained when it was loaded.
     const auto& was = doc.tracks[static_cast<std::size_t>(e.track)].drumAssets;
@@ -3263,6 +3273,17 @@ void ProjectController::pushRackToEngine() {
                + " may not play. Close other programs, save, and reopen the project.");
     engine.rackMailbox.publish(doc.channelRack.snapshot());
     rackPublished.known = true; rackPublished.clips = clips; rackPublished.project = doc.channelRack;
+}
+
+// REQ-11: the pad's copy, rendered here on the message thread the first time and kept like a loaded sample. Null when
+// it cannot be made or would pass the audio memory limit.
+std::shared_ptr<const SessionAudioClip> ProjectController::stretchedPad(const std::shared_ptr<const SessionAudioClip>& input, const DrumPadSettings& sound) {
+    if (auto made = stretchedPads.find(input, sound)) return made;
+    if (input->decodedBytes() > maxSessionAudioBytes - retainedBytes) return {};
+    auto copy = drum_stretch::render(*input, sound);
+    if (copy == nullptr || !retain(copy)) return {};
+    stretchedPads.add(input, sound, copy);
+    return copy;
 }
 
 bool ProjectController::retain(const std::shared_ptr<const SessionAudioClip>& clip) {

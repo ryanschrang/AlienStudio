@@ -807,6 +807,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     o->setProperty("filter", s.filter); o->setProperty("cutoff", static_cast<double>(s.cutoff)); o->setProperty("choke", s.choke);
                     if (s.layered()) { o->setProperty("layerOf", s.layerOf); o->setProperty("velMin", s.velMin); o->setProperty("velMax", s.velMax); }   // format 84
                     if (s.gate) o->setProperty("gate", true);   // format 90
+                    if (s.keepLength) o->setProperty("keepLength", true);   // format 119
+                    if (s.stretch != 1.0f) o->setProperty("stretch", s.stretch);
                     if (s.output != 0) o->setProperty("output", s.output);   // format 97
                     if (s.sends()) { juce::Array<juce::var> sends; for (const float level : s.send) sends.add(static_cast<double>(level)); o->setProperty("send", juce::var(sends)); }
                     if (s.hasInserts()) o->setProperty("inserts", drumPadInsertsToVar(s.inserts));
@@ -2029,6 +2031,8 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     if (levels == nullptr || levels->size() != DrumPadSettings::sendCount || !number((*levels)[0], s.send[0])) { error = "Invalid drum pad settings."; return false; }
                     for (int k = 1; k < levels->size(); ++k) if (!number((*levels)[k], s.send[static_cast<std::size_t>(k)])) { error = "Invalid drum pad settings."; return false; }
                 }
+                if (o->hasProperty("keepLength")) s.keepLength = static_cast<bool>(o->getProperty("keepLength"));   // format 119
+                if (o->hasProperty("stretch")) s.stretch = static_cast<float>(static_cast<double>(o->getProperty("stretch")));
                 if (o->hasProperty("gate")) {   // format 90
                     if (!o->getProperty("gate").isBool()) { error = "Invalid drum pad settings."; return false; }
                     s.gate = static_cast<bool>(o->getProperty("gate"));
