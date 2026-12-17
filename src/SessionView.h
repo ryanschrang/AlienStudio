@@ -9,6 +9,7 @@
 #include "SampleDrag.h"
 #include "SessionClipButton.h"
 #include "SessionTrackStrip.h"
+#include "TrackColourNames.h"
 #include "SoundSettingsMenu.h"
 #include "AudioClipWaveform.h"
 #include "StudioWidgets.h"
@@ -777,6 +778,8 @@ public:
     // Optional presenter for deterministic UI tests and alternative menu hosts.
     // The native asynchronous popup remains the default.
     std::function<void(juce::PopupMenu, std::function<void(int)>)> trackMenuLauncher, sceneMenuLauncher;
+    juce::File colourOnRenameFile;   // REQ-12: set by the host; the option is on while this file exists
+    bool colourOnRename{false};
     std::function<void(const juce::String&, const juce::String&, std::function<void(const juce::String&)>)> namePrompt;
     std::function<void(int, bool)> onTrackMixEdited;    // legacy host hook; Session controls now use commands
     std::function<void(int)> onTrackMixCommandExecuted; // mixer command already committed; refresh only
@@ -1228,6 +1231,9 @@ private:
         menu.addSeparator();
         menu.addItem(4, "Add track", d.canAddTrack());
         menu.addItem(5, "Delete track", d.trackCount() > 1);
+        menu.addSeparator();
+        menu.addItem(6, "Colour tracks by name", !coloursByName().empty());
+        menu.addItem(7, "Colour a track by name when renaming it", true, colourOnRename);
         // Drum or string settings (INST-06, INST-05) when the track's synth plays a drum or string preset.
         const auto& settings = d.tracks[static_cast<std::size_t>(track)].settings;
         const auto plays = [&settings](Waveform kind) {
@@ -1251,6 +1257,11 @@ private:
             else if (result == 3) safe->executeTrackCommand(command::MoveTrack{track, track + 1});
             else if (result == 4) safe->executeTrackCommand(command::CreateTrack{});
             else if (result == 5) safe->executeTrackCommand(command::DeleteTrack{track});
+            else if (result == 6) safe->colourTracksByName();
+            else if (result == 7) {
+                safe->colourOnRename = !safe->colourOnRename;
+                colour_names::saveColourOnRename(safe->colourOnRenameFile, safe->colourOnRename);
+            }
         };
         if (trackMenuLauncher) { trackMenuLauncher(std::move(menu), std::move(done)); return; }
         menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), std::move(done));
@@ -1399,8 +1410,38 @@ private:
                 const auto& d = controller.document();
                 if (d.identityScope != scope) return;
                 const int slot = d.trackSlot(id, TrackRole::session);
-                if (slot >= 0) executeTrackCommand(command::RenameTrack{slot, name});
+                if (slot >= 0) renameTrackTo(slot, name);
             });
+    }
+
+    // The tracks whose names ask for a colour they do not have.
+    std::vector<command::Command> coloursByName() const {
+        std::vector<command::Command> commands;
+        const auto& tracks = controller.document().tracks;
+        for (int t = 0; t < controller.document().trackCount(); ++t) {
+            const auto& track = tracks[static_cast<std::size_t>(t)];
+            const int colour = colour_names::colourFor(track.name);
+            if (colour >= 0 && colour != track.colour) commands.push_back(command::ColorTrack{t, colour});
+        }
+        return commands;
+    }
+
+    void colourTracksByName() {
+        const auto commands = coloursByName();
+        if (commands.empty()) return;
+        if (command::CommandEngine(controller).batch(commands, "Colour tracks by name").changed) structureChanged(true);
+    }
+
+    // With the option on, a track still wearing the colour its place gave it takes its new name's colour, in the same Undo step.
+    void renameTrackTo(int slot, const juce::String& name) {
+        const int colour = colour_names::colourFor(name);
+        const int now = controller.document().tracks[static_cast<std::size_t>(slot)].colour;
+        if (!colourOnRename || colour < 0 || colour == now || now != slot % track_structure::colourCount) {
+            executeTrackCommand(command::RenameTrack{slot, name});
+            return;
+        }
+        if (command::CommandEngine(controller).batch({command::RenameTrack{slot, name}, command::ColorTrack{slot, colour}}, "Rename track").changed)
+            structureChanged(true);
     }
 
     void setSceneTempo(int scene, double tempo) {

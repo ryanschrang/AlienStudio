@@ -1845,8 +1845,56 @@ static void controllerMappingChecks() {
     require(std::pair{rig.controller.document().selectedTrack, rig.controller.document().selectedScene} == selected, "a clip that is not there is ignored");
 }
 
+// REQ-12: colours chosen from track names, from the menu in one Undo step and optionally on rename.
+static void trackColourByNameChecks() {
+    using colour_names::colourFor;
+    require(colourFor("Kick 2") == 6 && colourFor("SNARE_top") == 2 && colourFor("Hi-hat") == 2 && colourFor("Sub bass") == 4
+        && colourFor("Lead Vox") == 3 && colourFor("gtr") == 5 && colourFor("Piano") == 0 && colourFor("Warm pad") == 1
+        && colourFor("FX riser") == 7, "each family of names has its colour");
+    require(colourFor("Bass drum") == 6, "the first row of the table wins: a bass drum is a drum");
+    require(colourFor("Bassoon") == -1 && colourFor("Track 3") == -1 && colourFor({}) == -1, "only whole known words match");
+
+    Rig rig;
+    std::function<void(int)> menuResult;
+    rig.view.trackMenuLauncher = [&](juce::PopupMenu, std::function<void(int)> done) { menuResult = std::move(done); };
+    std::function<void(const juce::String&)> rename;
+    rig.view.namePrompt = [&](const juce::String&, const juce::String&, std::function<void(const juce::String&)> done) { rename = std::move(done); };
+    const auto& d = rig.controller.document();
+    require(rig.controller.renameTrack(0, "Bass") && rig.controller.renameTrack(1, "Vocals"), "two tracks named");
+    rig.controller.commit("Baseline");
+    const auto baseline = d;
+    rig.view.rebuildGrid();
+    auto& strip = rig.strip();
+    rig.click(centre(strip.nameRect(0)), rightButton);
+    menuResult(6);
+    require(d.tracks[0].colour == 4 && d.tracks[1].colour == 3 && d.tracks[2].colour == baseline.tracks[2].colour
+        && rig.controller.undoLabel() == "Colour tracks by name", "the menu colours every track with a known name");
+    require(rig.controller.undo() && sameContent(d, baseline), "one Undo takes all the colours back");
+
+    rig.view.rebuildGrid();
+    rig.click(centre(strip.nameRect(2)), leftButton, 2);
+    rename("Snare");
+    require(d.tracks[2].name == "Snare" && d.tracks[2].colour == 2, "with the option off a rename keeps the colour");
+    require(rig.controller.undo(), "restore the name");
+    rig.view.rebuildGrid();
+    rig.click(centre(strip.nameRect(2)), rightButton);
+    menuResult(7);
+    require(rig.view.colourOnRename, "the menu turns the option on");
+    rig.click(centre(strip.nameRect(2)), leftButton, 2);
+    rename("Kick");
+    require(d.tracks[2].name == "Kick" && d.tracks[2].colour == 6 && rig.controller.undoLabel() == "Rename track",
+        "with the option on a rename also colours the track");
+    require(rig.controller.undo() && sameContent(d, baseline), "one Undo takes the name and colour back");
+    require(rig.controller.setTrackColour(2, 7), "a colour chosen by hand");
+    rig.view.rebuildGrid();
+    rig.click(centre(strip.nameRect(2)), leftButton, 2);
+    rename("Kick");
+    require(d.tracks[2].name == "Kick" && d.tracks[2].colour == 7, "which a rename leaves alone");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    trackColourByNameChecks();
     controllerMappingChecks();
     captureSceneChecks();
     masterFaderCommandHistory();
