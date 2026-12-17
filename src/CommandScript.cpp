@@ -224,6 +224,7 @@ juce::var arguments(const Command& command) {
         juce::Array<juce::var> points;
         for (const auto& p : c->points) points.add(juce::Array<juce::var>{static_cast<juce::int64>(p.tick), static_cast<double>(p.value)});
         object->setProperty("points", points);
+        if (c->loop) object->setProperty("loop", static_cast<juce::int64>(*c->loop));
         return result;
     }
     if (const auto edit = songClipEdit(command)) {
@@ -632,7 +633,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[204] = juce::StringArray{"clips", "semitones", "cents"};
     allowed[221] = juce::StringArray{"clip", "tick"};
     allowed[222] = juce::StringArray{"track", "action", "version", "name"};
-    allowed[223] = juce::StringArray{"clip", "target", "points"};
+    allowed[223] = juce::StringArray{"clip", "target", "points", "loop"};
     allowed[205] = juce::StringArray{"track"};
     allowed[206] = juce::StringArray{"track", "devices"};
     allowed[208] = juce::StringArray{"pattern"};
@@ -1108,6 +1109,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     edit.points.push_back({static_cast<juce::int64>((*pair)[0]), static_cast<float>(static_cast<double>((*pair)[1]))});
                 }
             if (ok && !listed) { error = commandName + " needs \"points\", a list of [tick, value] pairs."; ok = false; }
+            if (object != nullptr && object->hasProperty("loop")) edit.loop = wide("loop");
             command = std::move(edit);
             break;
         }

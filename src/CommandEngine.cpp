@@ -1476,7 +1476,7 @@ std::optional<song_clip::Edit> songClipEdit(const Command& command) {
         constexpr Kind kinds[] = {Kind::addVersion, Kind::playVersion, Kind::renameVersion, Kind::removeVersion};
         e.kind = kinds[static_cast<int>(c->action)]; e.row = c->track; e.index = c->version; e.name = c->name; return e;
     }
-    if (const auto* c = std::get_if<SetSongClipEnvelope>(&command)) { e.kind = Kind::envelope; e.clips = {c->clip}; e.target = c->target; e.points = c->points; return e; }
+    if (const auto* c = std::get_if<SetSongClipEnvelope>(&command)) { e.kind = Kind::envelope; e.clips = {c->clip}; e.target = c->target; e.points = c->points; e.loop = c->loop; return e; }
     if (const auto* c = std::get_if<StretchSongClip>(&command)) { e.kind = Kind::stretch; e.clips = {c->clip}; e.ticks = c->tick; return e; }
     if (const auto* c = std::get_if<SlipSongClips>(&command)) { e.kind = Kind::slip; e.clips = c->clips; e.ticks = c->ticks; return e; }
     if (const auto* c = std::get_if<DeleteSongClips>(&command)) { e.kind = Kind::remove; e.clips = c->clips; e.followAutomation = c->followAutomation; return e; }

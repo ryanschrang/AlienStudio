@@ -304,6 +304,10 @@ struct EnvelopePoint {
     bool operator==(const EnvelopePoint&) const = default;
 };
 inline constexpr std::size_t maxEnvelopePoints = 64;
+// T1-07: an envelope may repeat at its own length instead of following the clip. `loop` in ticks, 0 follows the clip.
+inline double envelopeTick(double tick, std::int64_t loop) noexcept {
+    return loop > 0 && tick > 0.0 ? std::fmod(tick, static_cast<double>(loop)) : tick;
+}
 // Volume multiplies the clip's gain (0 to 2); pan turns one side down (-1 left to 1 right).
 enum class ClipEnvelopeTarget { volume, pan };
 inline bool validEnvelope(const std::vector<EnvelopePoint>& points, ClipEnvelopeTarget target) noexcept {
@@ -374,10 +378,13 @@ struct Region {
     bool playsCell() const noexcept { return !isPattern() && clip == 0; }
     // The parked track version this region belongs to (Timeline::parked); 0 everywhere else.
     std::uint32_t version{};
-    std::vector<EnvelopePoint> volumeEnvelope, panEnvelope;   // audio clips only
+    std::vector<EnvelopePoint> volumeEnvelope, panEnvelope;   // audio and MIDI clips, never rack patterns
+    std::int64_t volumeLoop{}, panLoop{};   // each envelope's own repeat length; 0 follows the clip
     bool validEnvelopes() const noexcept {
         return validEnvelope(volumeEnvelope, ClipEnvelopeTarget::volume) && validEnvelope(panEnvelope, ClipEnvelopeTarget::pan)
-            && (!isPattern() || (volumeEnvelope.empty() && panEnvelope.empty()));
+            && (!isPattern() || (volumeEnvelope.empty() && panEnvelope.empty()))
+            && volumeLoop >= 0 && volumeLoop <= maxLength && (volumeLoop == 0 || !volumeEnvelope.empty())
+            && panLoop >= 0 && panLoop <= maxLength && (panLoop == 0 || !panEnvelope.empty());
     }
     bool operator==(const Region&) const = default;
 };
@@ -655,7 +662,7 @@ struct Timeline {
             const auto& a = regions[i]; const auto& b = o.regions[i];
             if (a.row != b.row || a.source != b.source || a.clip != b.clip || a.rackClip != b.rackClip || a.start != b.start || a.length != b.length
                 || a.warp != b.warp || a.warpMode != b.warpMode || a.transpose != b.transpose || a.detune != b.detune || a.offset != b.offset || a.audioOffset != b.audioOffset || a.gain != b.gain
-                || a.volumeEnvelope != b.volumeEnvelope || a.panEnvelope != b.panEnvelope || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
+                || a.volumeEnvelope != b.volumeEnvelope || a.panEnvelope != b.panEnvelope || a.volumeLoop != b.volumeLoop || a.panLoop != b.panLoop || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
                 || a.reversed != b.reversed || a.muted != b.muted
                 || a.fadeInCurve != b.fadeInCurve || a.fadeOutCurve != b.fadeOutCurve || a.crossfadeCurve != b.crossfadeCurve) return false;
         }
@@ -839,14 +846,17 @@ struct Timeline {
     // Moves the right edge of one audio region and time-stretches its audio to fit (PARITY-16): the same part of the
     // source then fills the new length, through warp markers. The edge cannot pass the next region on its row, and the
     // audio cannot be stretched past 8x or squeezed past 1/8 of its own running time.
-    // Replaces one of an audio clip's envelopes. No points removes it.
-    bool setEnvelope(std::uint32_t id, ClipEnvelopeTarget target, std::vector<EnvelopePoint> points) {
+    // Replaces one of a clip's envelopes, and its repeat length when one is given. No points removes both.
+    bool setEnvelope(std::uint32_t id, ClipEnvelopeTarget target, std::vector<EnvelopePoint> points, std::optional<std::int64_t> loop = {}) {
         Timeline next = *this;
         Region* r = next.find(id);
         if (r == nullptr || r->isPattern()) return false;
         auto& envelope = target == ClipEnvelopeTarget::volume ? r->volumeEnvelope : r->panEnvelope;
-        if (envelope == points) return false;
+        auto& repeat = target == ClipEnvelopeTarget::volume ? r->volumeLoop : r->panLoop;
+        const std::int64_t length = points.empty() ? 0 : loop.value_or(repeat);
+        if (envelope == points && repeat == length) return false;
         envelope = std::move(points);
+        repeat = length;
         return adopt(std::move(next));
     }
     bool stretch(std::uint32_t id, std::int64_t newEnd) {
@@ -883,6 +893,8 @@ struct Timeline {
             for (auto& p : *envelope) p.tick = std::min<std::int64_t>(scaled(p.tick), maxLength);
             envelope->erase(std::unique(envelope->begin(), envelope->end(), [](const EnvelopePoint& a, const EnvelopePoint& b) { return a.tick == b.tick; }), envelope->end());
         }
+        for (auto* repeat : {&r->volumeLoop, &r->panLoop})
+            if (*repeat > 0) *repeat = std::clamp<std::int64_t>(scaled(*repeat), 1, maxLength);
         r->offset = scaled(r->offset);
         r->length = length;
         r->warp = std::move(markers);
