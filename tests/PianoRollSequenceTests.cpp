@@ -8,6 +8,7 @@
 #include <memory>
 #include <new>
 #include <thread>
+#include <vector>
 
 static std::atomic<std::size_t> allocations{};
 void* operator new(std::size_t size) {
@@ -794,6 +795,87 @@ static void expressionTests() {
     editing.stop(editRecord);
 }
 
+// The clip's controller lanes as they play: order against notes, loop wrap, seek, edit and stop.
+struct ControlLog {
+    int samples{};
+    std::vector<std::array<int, 3>> events;   // sample, controller (-1 note on, -2 note off), value
+    std::uint32_t channels{};
+    void operator()(int note, float, bool on) { events.push_back({samples, on ? -1 : -2, note}); }
+    void operator()(alien::ClipControl c) { events.push_back({samples, c.controller, c.value}); channels = c.channels; }
+    bool has(int controller, int value) const {
+        for (const auto& e : events) if (e[1] == controller && e[2] == value) return true;
+        return false;
+    }
+};
+
+static void controllerPlaybackTests() {
+    constexpr int bend = MidiControllerPoint::pitchBend;
+    auto pattern = std::make_unique<PianoRollPattern>();
+    pattern->loopSteps = 4;
+    pattern->notes.push_back({1, 60, 1.0, 1.0});
+    pattern->setControllerPoint({0, 7, 90});
+    pattern->setControllerPoint({240, bend, 12000});   // with the note's start
+    pattern->setControllerPoint({600, 64, 127});
+
+    auto scheduler = std::make_unique<PianoRollScheduler>();
+    auto mailbox = std::make_unique<PianoRollMailbox>();
+    require(mailbox->publish(*pattern), "publish controller clip");
+    ControlLog log;
+    const auto run = [&](int samples) {
+        for (int i = 0; i < samples; ++i) { scheduler->nextSample(log); ++log.samples; }
+    };
+    scheduler->beginBlock(*mailbox, true, 48000.0, 120.0, log);
+    run(24000);   // one pass
+    require(log.events.size() == 5, "one pass plays three points and one note");
+    require(log.events[0] == std::array<int, 3>{0, 7, 90}, "the first point plays at once");
+    require(log.events[1][0] == 6000 && log.events[1][1] == bend && log.events[2][1] == -1,
+            "a point comes before the note it starts with");
+    require(log.events[4][1] == 64 && log.events[4][0] >= 14999 && log.events[4][0] <= 15001, "a point plays at its tick");
+    require(log.channels == 1u, "notes with no channel give the plain channel");
+
+    log.events.clear();
+    run(1);
+    require(log.has(7, 90) && !log.has(bend, 8192), "the loop wrap replays the start and leaves the bend");
+
+    log.events.clear();
+    scheduler->stop(log);
+    require(log.has(bend, 8192) && log.has(64, 0), "stopping centres the bend and lifts the pedal");
+    require(!log.has(7, 0), "other controllers keep their value");
+    log.events.clear();
+    scheduler->stop(log);
+    require(log.events.empty(), "a second stop sends nothing");
+
+    // Entering part-way takes the values playing there would have left.
+    log.events.clear();
+    scheduler->setTiming(48000.0, 120.0);
+    require(scheduler->startAt(*pattern, 0, 3.0, log), "start part-way");
+    run(1);
+    require(log.has(7, 90) && log.has(bend, 12000) && log.has(64, 127) && log.events.size() == 3, "a seek chases each lane");
+
+    // In a later pass, a point further on in the loop still holds from the pass before.
+    scheduler->stop(log);
+    log.events.clear();
+    require(scheduler->startAt(*pattern, 0, 4.5, log), "start in the second pass");
+    run(1);
+    require(log.has(7, 90) && log.has(bend, 12000) && log.has(64, 127), "a looped seek chases round the loop");
+
+    // Editing while playing: a changed value is sent, a deleted lane goes back to rest.
+    log.events.clear();
+    pattern->setControllerPoint({0, 7, 40});
+    pattern->eraseControllerPoint({600, 64, 127});
+    require(scheduler->updatePattern(*pattern, log), "edit while playing");
+    run(1);
+    require(log.has(7, 40) && log.has(64, 0), "an edit sends the new value and releases a deleted pedal");
+
+    auto grouped = std::make_unique<PianoRollPattern>(*pattern);
+    grouped->notes[0].performance.channel = 3;
+    scheduler->stop(log);
+    require(scheduler->startAt(*grouped, 0, 0.0, log), "start a clip with a note channel");
+    run(1);
+    require(log.channels == (1u << 3), "controllers follow the channels the notes name");
+    scheduler->stop(log);
+}
+
 static void controllerPointTests() {
     PianoRollPattern pattern;
     require(pattern.setControllerPoint({480, 64, 127}), "insert sustain");
@@ -867,6 +949,7 @@ int main() {
     densePlaybackTest();
     performanceNoteTests();
     controllerPointTests();
+    controllerPlaybackTests();
     modelTests();
     expressionTests();
     fractionalModelTests();

@@ -2398,11 +2398,12 @@ void ToneEngine::hardwareMidiNote(void* context, int track, int note, float velo
     static_cast<ToneEngine*>(context)->sendExternalTrackNote(static_cast<std::size_t>(track), note, velocity, on, sampleOffset);
 }
 
-void ToneEngine::sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset) noexcept {
+void ToneEngine::sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset,
+                                          int channelOverride) noexcept {
     if (track >= sessionTracks || !tracks[track].midiOutputActive.load(std::memory_order_acquire)) return;
     auto& pipe = midiOutputs[track];
     if (!pipe.enabled()) return;
-    const int channel = tracks[track].midiChannel.load(std::memory_order_relaxed);
+    const int channel = channelOverride != 0 ? channelOverride : tracks[track].midiChannel.load(std::memory_order_relaxed);
     if (channel < 1 || channel > 16) return;
     const auto offset = tracks[track].midiOffsetMs.load(std::memory_order_relaxed);
     if (controller == 128 && value >= 0 && value <= 16383)
@@ -2500,6 +2501,31 @@ void ToneEngine::sendPatternDirect(std::size_t track, int note, float velocity, 
     if (plugins->racks[track].frozen && on) return;
     const int source = static_cast<int>(track) + 2;
     dispatchTrackNote(track, note, velocity, on, source, 2);
+}
+
+void ToneEngine::sendPatternControl(std::size_t track, alien::ClipControl control) noexcept {
+    if (track >= sessionTracks || plugins->racks[track].frozen) return;
+    const bool instrument = plugins->hasInstrument(track);
+    const int controller = control.controller, value = control.value;
+    // Channel 0 is a note with no channel of its own: the track's output channel, and plug-in channel 2.
+    for (int channel = 0; channel <= 16; ++channel) {
+        if ((control.channels & (1u << channel)) == 0) continue;
+        sendExternalTrackControl(track, controller, value, plugins->sampleOffset, channel);
+        if (instrument) {
+            const int pluginChannel = channel == 0 ? 2 : channel;
+            if (controller == 128) plugins->pitchWheel(track, pluginChannel, value);
+            else plugins->controller(track, pluginChannel, controller, value);
+        }
+    }
+    if (instrument || instrumentModes[track] != 0) return;
+    // The built-in synth: clip notes play on channel track + 2, notes with a channel of their own on channel 0.
+    auto apply = [&](int synthChannel) {
+        if (controller == 128) trackSynths[track].setPitchWheel(synthChannel, value);
+        else if (controller == 1) trackSynths[track].setModulation(synthChannel, value);
+        else if (controller == 74) trackSynths[track].setSlide(synthChannel, value);
+    };
+    if ((control.channels & 1u) != 0) apply(static_cast<int>(track) + 2);
+    if ((control.channels & ~1u) != 0) apply(0);
 }
 
 void ToneEngine::flushMidiFx(std::size_t track) noexcept {

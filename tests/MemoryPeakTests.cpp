@@ -668,9 +668,12 @@ static void rackQueueTests() {
         // The startup budget still catches allocating schedulers or hit queues for unused slots.
         constexpr std::size_t extraNotes = alien::PianoRollPattern::maxNotes - 1024;
         const auto noteGrowth = engine->reservedNoteSlots() * 2 * extraNotes * sizeof(alien::PianoRollNote);
+        // T1-06: each prepared scheduler also holds its two clips' controller lanes.
+        const auto controlGrowth = engine->reservedNoteSlots() * 2 * alien::PianoRollPattern::maxControllerPoints
+            * sizeof(alien::PianoRollScheduler::LoadedControl);
         const auto rackGrowth = static_cast<std::size_t>(defaultChannels) * extraNotes
             * (chunk / alien::rack::RackPlayer::pendingPerChannel);
-        const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024 + noteGrowth + rackGrowth
+        const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024 + noteGrowth + rackGrowth + controlGrowth
             + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue
             // Each track's drum kit controls: 128 pads, each with its sample pointer, sound settings and sends (ROADMAP 6.2)
             + static_cast<std::size_t>(alien::maxSessionTracks) * sizeof(alien::DrumKitControls)
