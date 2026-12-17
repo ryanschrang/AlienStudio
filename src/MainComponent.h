@@ -1290,6 +1290,7 @@ private:
             if (rollEditRefused) { rollEditRefused = false; loadSelectedClip(); }
             if (rollTarget.placement != 0) timelineView.refresh();
         };
+        pianoRoll.onEditArticulations = [this] { editArticulations(); };
         pianoRoll.onGhostSourceChanged = [this](alien::GhostNoteSource) {
             if (pianoRoll.isMultiClipEditing() || multiClip.active()) loadSelectedClip();   // a different set of clips to edit
             else refreshGhostNotes();
@@ -1554,6 +1555,38 @@ private:
         refreshExtraViews();
     }
 
+    int articulationTrack() const {   // REQ-10
+        if (rollTarget.rack) return -1;
+        return rollTarget.placement != 0 ? controller.placementTrack(rollTarget.placement) : controller.document().selectedTrack;
+    }
+    void refreshArticulations() {
+        const int t = articulationTrack();
+        const bool ok = t >= 0 && t < controller.document().trackCount();
+        pianoRoll.setArticulations(ok ? controller.document().tracks[static_cast<std::size_t>(t)].articulations : std::vector<alien::Articulation>{}, ok);
+    }
+    void editArticulations() {
+        const int track = articulationTrack();
+        if (track < 0 || track >= controller.document().trackCount()) return;
+        auto window = std::make_shared<juce::AlertWindow>("Articulations",
+            "One per entry as name=key, separated by commas; the key is the instrument's key switch, 0 to 127 (middle C is 60).",
+            juce::MessageBoxIconType::NoIcon);
+        window->addTextEditor("list", alien::articulations::text(controller.document().tracks[static_cast<std::size_t>(track)].articulations));
+        window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<MainComponent> safe(this);
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, track](int result) {
+            if (safe == nullptr || result != 1) return;
+            std::vector<alien::Articulation> list;
+            if (!alien::articulations::parse(window->getTextEditorContents("list"), list)) {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Articulations",
+                                                       "That list was not saved: each entry needs a name, =, and a key from 0 to 127.");
+                return;
+            }
+            alien::command::CommandEngine(safe->controller).execute(alien::command::SetTrackArticulations{track, list});
+            safe->refreshArticulations();
+        }));
+    }
+
     void loadSelectedClip(bool allowMultiClip = true) {
         pianoRoll.setProjectScaleContext(controller.document().musicalScale, controller.document().identityScope);
         topBar.setTuning(controller.document().tuning);   // MIDI-09
@@ -1572,6 +1605,7 @@ private:
             pianoRoll.setPattern(alien::rack::channelNotes(rack.pattern(rack.selectedPattern), rollTarget.channel));
         } else if (!loadMultiClip(allowMultiClip)) pianoRoll.setPattern(controller.document().selectedClip().notes());
         pianoRoll.setControllerLanesAvailable(!rollTarget.rack && !multiClip.active());
+        refreshArticulations();
         pianoRoll.setEnabled(rollTarget.rack || ((rollTarget.placement != 0 || controller.document().selectedClip().rackClip == 0) && !controller.isTrackFrozen(rollTarget.placement != 0 ? controller.placementTrack(rollTarget.placement)
                                                                                                  : controller.document().selectedTrack)));
         refreshGhostNotes();
@@ -3711,7 +3745,8 @@ private:
         auto runtimeStates=states;
         for(std::size_t t=0;t<runtimeStates.size();++t)if(controller.isTrackFrozen(static_cast<int>(t)))runtimeStates[t]={};
         if (keepRackStates) controller.setRackPluginStates(pluginHost.rackChannelStates());
-        auto errors=pluginHost.restore(runtimeStates,master,returns,buses,deviceRate());
+        // REQ-09: only the racks that changed are loaded again, so audio stops for one rack's plugins, not all.
+        auto errors=pluginHost.restore(runtimeStates,master,returns,buses,deviceRate(),!force && auxRoutes==loadedAuxRoutes);
         errors+=pluginHost.restoreRackChannels(controller.rackPlugins(),deviceRate());
         loadedRackPlugins=rackIds;
         if (!engine.plugins->configureInstrumentOutputs(auxRoutes))

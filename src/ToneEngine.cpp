@@ -2523,6 +2523,13 @@ void ToneEngine::sendGroupedPattern(std::size_t track, const alien::PianoRollNot
     else trackSynths[track].noteOff(note.pitch, -channel);
 }
 
+void ToneEngine::sendKeySwitch(std::size_t track, const alien::PianoRollNote& note, bool on) noexcept {
+    if (plugins->racks[track].frozen && on) return;
+    const int channel = note.performance.channel, key = note.performance.keySwitch;
+    sendExternalTrackNote(track, key, on ? 0.8f : 0.0f, on, plugins->sampleOffset, channel);
+    if (plugins->hasInstrument(track)) plugins->note(track, key, on ? 0.8f : 0.0f, on, channel != 0 ? channel : 2);
+}
+
 void ToneEngine::slidePattern(std::size_t track, const alien::PianoRollNote& note, float velocity, int samples) noexcept {
     if (plugins->racks[track].frozen || plugins->hasInstrument(track) || instrumentModes[track] != 0) return;
     const int source = note.performance.channel == 0 ? static_cast<int>(track) + 2 : -note.performance.channel;

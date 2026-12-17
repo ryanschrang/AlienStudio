@@ -97,11 +97,11 @@ static void projectSettingCommandChecks() {
         const auto bad = commands.execute(cmd::SetLiveUserPatch{-1, patch});
         require(!bad.ok && bad.error.contains("factory base"), "a bad base is refused");
 
-        // Project JSON keeps the custom patch (format 118).
+        // Project JSON keeps the custom patch (format 119).
         require(commands.execute(set).changed, "apply custom again for save");
         const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
-        require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 118
-                && juce::JSON::parse(json).hasProperty("synthPatch"), "custom live patch is written in format 118");
+        require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 119
+                && juce::JSON::parse(json).hasProperty("synthPatch"), "custom live patch is written in format 119");
         alien::SessionProjectData roundTrip; juce::String loadError;
         const bool loaded = alien::parseSessionProject(json, roundTrip, loadError);
         require(loaded, loadError.isNotEmpty() ? loadError.toRawUTF8() : "custom live patch failed to parse");
@@ -110,11 +110,11 @@ static void projectSettingCommandChecks() {
         const auto restored = alien::fromProjectData(roundTrip);
         require(restored.liveUsesCustom && restored.liveCustomPatch.cutoff == 1234, "document restore keeps the custom patch");
         auto older = juce::JSON::parse(json);
-        older.getDynamicObject()->setProperty("version", 117);
+        older.getDynamicObject()->setProperty("version", 118);
         alien::SessionProjectData refused;
         loadError.clear();
         const bool acceptedLegacy = alien::parseSessionProject(juce::JSON::toString(older), refused, loadError);
-        require(!acceptedLegacy && loadError.contains("118"), "synthPatch before format 118 is refused");
+        require(!acceptedLegacy && loadError.contains("119"), "synthPatch before format 119 is refused");
         require(c.undo() && alien::sameContent(before, c.document()), "leave the project setting suite on the baseline");
     }
 }

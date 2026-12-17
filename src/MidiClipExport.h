@@ -258,6 +258,18 @@ inline void collectPianoRollControllers(const PianoRollPattern& pattern,
     }
 }
 
+// REQ-10: a one-tick key switch, a tick ahead of the first note that asks for a different articulation.
+struct SwitchedNote { std::int64_t tick{}; int channel{}, key{}; };
+inline void addKeySwitches(std::vector<SwitchedNote>& notes, std::vector<ExportNote>& out) {
+    std::stable_sort(notes.begin(), notes.end(), [](const SwitchedNote& a, const SwitchedNote& b) { return a.tick < b.tick; });
+    int last = -1;
+    for (const auto& n : notes) {
+        if (n.key == last) continue;
+        last = n.key;
+        out.push_back({n.channel, n.key, std::max<std::int64_t>(0, n.tick - 1), 1, 100});
+    }
+}
+
 inline void collectPianoRollNotes(const PianoRollPattern& pattern,
                                   std::int64_t cStart, std::int64_t cEnd, std::int64_t tickShift,
                                   int channel, std::vector<ExportNote>& out) {
@@ -265,6 +277,7 @@ inline void collectPianoRollNotes(const PianoRollPattern& pattern,
     const std::int64_t loopTicks = static_cast<std::int64_t>(std::max(1, pattern.loopSteps)) * PianoRollPattern::ticksPerStep;
     const std::int64_t firstPass = std::max<std::int64_t>(0, cStart / loopTicks);
     const std::int64_t lastPass = std::max(firstPass, (cEnd - 1) / loopTicks);
+    std::vector<SwitchedNote> switched;
     for (std::int64_t pass = firstPass; pass <= lastPass; ++pass) {
         const std::int64_t passOffset = pass * loopTicks;
         for (const auto& written : pattern.notes) {
@@ -278,8 +291,10 @@ inline void collectPianoRollNotes(const PianoRollPattern& pattern,
             if (end <= start) continue;
             out.push_back({note.performance.channel != 0 ? note.performance.channel : channel, std::clamp(note.pitch, 0, 127), start - cStart + tickShift,
                            end - start, velocityToMidi(note.velocity)});
+            if (note.performance.keySwitch >= 0) switched.push_back({start - cStart + tickShift, out.back().channel, note.performance.keySwitch});
         }
     }
+    addKeySwitches(switched, out);
 }
 
 inline void collectRackPatternNotes(const rack::Project& rack, int patternIndex,
@@ -424,6 +439,12 @@ inline juce::MidiFile buildClipMidiFile(const PianoRollPattern& pattern,
                          std::max<std::int64_t>(1, PianoRollPattern::toTicks(n.lengthSteps)),
                          velocityToMidi(n.velocity)});
     }
+    std::vector<detail::SwitchedNote> switched;
+    for (const auto& n : pattern.notes)
+        if (n.performance.keySwitch >= 0 && !n.performance.portamento && n.probability > 0.0f)
+            switched.push_back({std::max<std::int64_t>(0, PianoRollPattern::toTicks(n.startStep)),
+                                n.performance.channel != 0 ? n.performance.channel : ch, n.performance.keySwitch});
+    detail::addKeySwitches(switched, notes);
     sanitizeNotes(notes);
 
     std::int64_t clipEnd = static_cast<std::int64_t>(std::max(1, pattern.loopSteps)) * PianoRollPattern::ticksPerStep;

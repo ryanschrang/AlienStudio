@@ -135,7 +135,7 @@ inline bool validLive(int base, const Patch& patch) noexcept {
     return true;
 }
 
-// Project / command JSON for a live custom patch (format 118). Writes `base` and every editable control.
+// Project / command JSON for a live custom patch (format 119). Writes `base` and every editable control.
 inline juce::var toVar(int base, const Patch& patch) {
     juce::var value(new juce::DynamicObject());
     auto* object = value.getDynamicObject();

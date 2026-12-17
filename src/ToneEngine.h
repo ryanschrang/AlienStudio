@@ -734,6 +734,7 @@ private:
         void group(const alien::PianoRollNote& note, float velocity, bool on) const noexcept {
             engine->sendGroupedPattern(track, note, velocity, on);
         }
+        void keySwitch(const alien::PianoRollNote& note, bool on) const noexcept { engine->sendKeySwitch(track, note, on); }
         void slide(const alien::PianoRollNote& note, float velocity, int samples) const noexcept {
             engine->slidePattern(track, note, velocity, samples);
         }
@@ -753,6 +754,8 @@ private:
     // A clip's controller lane: to the track's instrument and its hardware MIDI output, on the clip's channels.
     void sendPatternControl(std::size_t track, alien::ClipControl control) noexcept;
     void sendGroupedPattern(std::size_t track, const alien::PianoRollNote& note, float velocity, bool on) noexcept;
+    // REQ-10: to a plug-in instrument and the MIDI output only; the built-in instruments would play it as a note.
+    void sendKeySwitch(std::size_t track, const alien::PianoRollNote& note, bool on) noexcept;
     void slidePattern(std::size_t track, const alien::PianoRollNote& note, float velocity, int samples) noexcept;
     // PARITY-09: a clip note after the track's MIDI FX chain (sendPattern is what the clip plays into the chain).
     void sendPatternDirect(std::size_t track, int note, float velocity, bool on) noexcept;

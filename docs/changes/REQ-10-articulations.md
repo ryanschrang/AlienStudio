@@ -1,0 +1,2 @@
+roadmap-id: REQ-10
+roadmap: Partial: each track has a list of named key switches (piano roll menu, Articulation); a note stores one, and playback, plug-in instruments, MIDI output and MIDI file export send the key switch before the first note that needs it. Built-in instruments ignore it. A note set to None sends nothing, and changing a key in the list leaves notes already set on the old key. No vendor map import. Not tested with a real sample library or hardware.

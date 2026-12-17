@@ -55,6 +55,7 @@ void SessionProjectData::resize(int tracks, int scenes) {
     drumPads.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), initialDrumPads());
     trackSettings.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), TrackSettings{});
     trackNames.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), juce::String{});
+    articulations.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), {});
     trackColours.clear();
     for (int t = 0; t < tracks; ++t) trackColours.push_back(t);
     sceneNames.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), juce::String{});
@@ -365,6 +366,7 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         if (note.performance.channel != 0) noteObject->setProperty("colourChannel", note.performance.channel);
         if (note.performance.velocityDeviation != 0) noteObject->setProperty("velocityDeviation", note.performance.velocityDeviation);
         if (note.performance.portamento) noteObject->setProperty("portamento", true);
+        if (note.performance.keySwitch >= 0) noteObject->setProperty("keySwitch", note.performance.keySwitch);
         if (note.expression.present) {   // format 56 (MIDI-08 part 2)
             auto expression = juce::var(new juce::DynamicObject());
             juce::Array<juce::var> bend, pressure, slide;
@@ -606,7 +608,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         rootObject->setProperty("controllerMappings", juce::var(mappings));
     }
     rootObject->setProperty("synthPreset", project.synthPreset);
-    if (project.synthUsesCustom) rootObject->setProperty("synthPatch", user_synth::toVar(project.synthPreset, project.synthPatch)); // format 118
+    if (project.synthUsesCustom) rootObject->setProperty("synthPatch", user_synth::toVar(project.synthPreset, project.synthPatch)); // format 119
     if (!project.synthDrum.isDefault()) rootObject->setProperty("synthDrum", rack::detail::drumToVar(project.synthDrum));   // format 60
     if (!project.synthStrings.isDefault()) rootObject->setProperty("synthStrings", rack::detail::stringsToVar(project.synthStrings));
     rootObject->setProperty("masterGain", project.masterGain);
@@ -728,6 +730,15 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("sends", juce::var(sends));
         object->setProperty("name", project.trackNames[t]);
         object->setProperty("colour", project.trackColours[t]);
+        if (t < project.articulations.size() && !project.articulations[t].empty()) {
+            juce::Array<juce::var> list;
+            for (const auto& a : project.articulations[t]) {
+                auto* entry = new juce::DynamicObject();
+                entry->setProperty("name", a.name); entry->setProperty("key", a.key);
+                list.add(juce::var(entry));
+            }
+            object->setProperty("articulations", juce::var(list));
+        }
         settings.add(value);
     }
     rootObject->setProperty("trackSettings", juce::var(settings));
@@ -1162,7 +1173,8 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         const auto channel = note->hasProperty("colourChannel") ? note->getProperty("colourChannel") : juce::var(0);
         const auto deviation = note->hasProperty("velocityDeviation") ? note->getProperty("velocityDeviation") : juce::var(0);
         const auto slide = note->hasProperty("portamento") ? note->getProperty("portamento") : juce::var(false);
-        const NotePerformance performance{static_cast<int>(channel), static_cast<int>(deviation), static_cast<bool>(slide)};
+        const int keySwitch = note->hasProperty("keySwitch") ? juce::jlimit(-1, 127, static_cast<int>(note->getProperty("keySwitch"))) : -1;
+        const NotePerformance performance{static_cast<int>(channel), static_cast<int>(deviation), static_cast<bool>(slide), static_cast<std::int8_t>(keySwitch)};
         if (!channel.isInt() || !deviation.isInt() || !slide.isBool() || !performance.valid()) {
             error = "A MIDI note has invalid performance settings."; return false;
         }
@@ -1699,7 +1711,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
     parsed.synthPreset = static_cast<int>(synthPreset);
     parsed.synthPatch = presets[static_cast<std::size_t>(parsed.synthPreset)];
     if (rootObject->hasProperty("synthPatch")) {
-        if (formatVersion < 118) { error = "A live synth custom patch requires format 118."; return false; }
+        if (formatVersion < 119) { error = "A live synth custom patch requires format 119."; return false; }
         const auto loaded = user_synth::fromVar(rootObject->getProperty("synthPatch"));
         if (!loaded || loaded->base != parsed.synthPreset) {
             error = "Invalid live synth custom patch."; return false;
@@ -1900,6 +1912,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             const auto name = object->getProperty("name"), colour = object->getProperty("colour");
             if (name.isString()) parsed.trackNames[static_cast<std::size_t>(i)] = name.toString().substring(0, 64);
             if (colour.isInt()) parsed.trackColours[static_cast<std::size_t>(i)] = juce::jlimit(0, 255, static_cast<int>(colour));
+            if (const auto* list = object->getProperty("articulations").getArray()) {
+                std::vector<Articulation> read;
+                for (const auto& entry : *list) read.push_back({entry.getProperty("name", {}).toString(), static_cast<int>(entry.getProperty("key", -1))});
+                if (!articulations::valid(read)) { error = "Invalid articulation list."; return false; }
+                if (static_cast<std::size_t>(i) < parsed.articulations.size()) parsed.articulations[static_cast<std::size_t>(i)] = std::move(read);
+            }
         }
     }
     if (const auto* names = rootObject->getProperty("sceneNames").getArray())

@@ -467,6 +467,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<FlattenTrack>(&command)) return "Flatten " + detail::trackTitle(d, c->track) + " to editable Song audio";
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command))
         return c->chain.empty() ? "Remove MIDI effects from " + detail::trackTitle(d, c->track) : "Edit MIDI effects on " + detail::trackTitle(d, c->track);
+    if (const auto* c = std::get_if<SetTrackArticulations>(&command)) return "Edit articulations on " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackArmed>(&command)) return (c->armed ? "Arm " : "Disarm ") + detail::trackTitle(d, c->track) + (c->armed ? " for recording" : "");
     if (const auto* c = std::get_if<SetTrackInput>(&command))
         return "Record " + detail::trackTitle(d, c->track) + (c->stereo ? " from inputs " + juce::String(c->input + 1) + " and " + juce::String(c->input + 2) : " from input " + juce::String(c->input + 1));
@@ -655,6 +656,10 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
         target.sendClock = c->clock; target.sendProgramChange = c->programChange; target.offsetMs = c->offsetMs;
         return {};
     }
+    if (const auto* c = std::get_if<SetTrackArticulations>(&command)) {
+        d.tracks[static_cast<std::size_t>(c->track)].articulations = c->list;
+        return {};
+    }
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].settings.midiFx = c->chain;
         automation_edit::pruneMidiFxLanes(d, c->track);
@@ -751,6 +756,10 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
 }
 
 juce::String refusal(const ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard) {
+    if (const auto* c = std::get_if<SetTrackArticulations>(&command)) {
+        if (c->track < 0 || c->track >= d.trackCount()) return "There is no track " + juce::String(c->track + 1) + ".";
+        return articulations::valid(c->list) ? juce::String{} : juce::String("An articulation list holds at most 32 names, each with a key from 0 to 127.");
+    }
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command)) {
         if (c->track < 0 || c->track >= d.trackCount()) return "There is no track " + juce::String(c->track + 1) + ".";
         return c->chain.valid() ? juce::String{} : juce::String("A MIDI effect chain holds at most " + juce::String(midifx::maxDevices) + " known devices with every number in its range.");
@@ -1172,6 +1181,8 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
         return (current.sendClock == c->clock && current.sendProgramChange == c->programChange && current.offsetMs == c->offsetMs)
             || controller.setTrackMidiOutputOptions(c->track, c->clock, c->programChange, c->offsetMs);
     }
+    if (const auto* c = std::get_if<SetTrackArticulations>(&command))
+        return controller.document().tracks[static_cast<std::size_t>(c->track)].articulations == c->list || controller.setTrackArticulations(c->track, c->list);
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command))
         return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.midiFx == c->chain || controller.setTrackMidiFx(c->track, c->chain);
     if (const auto* c = std::get_if<SetTrackMidiInput>(&command)) {

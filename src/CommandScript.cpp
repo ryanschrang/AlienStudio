@@ -658,7 +658,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     {
         juce::StringArray livePatchArgs{"base"};
         for (const auto& control : user_synth::controls) livePatchArgs.add(control.key);
-        allowed[225] = livePatchArgs;
+        allowed[226] = livePatchArgs;
     }
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
@@ -974,7 +974,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 20: { const int t = integer("track"), s = integer("scene"), to = integer("toTrack"), scene = integer("toScene"); command = MoveClip{t, s, to, scene}; break; }
         case 24: command = SetMasterVolume{number("gain")}; break;
         case 136: command = SetLivePreset{integer("preset")}; break;
-        case 225: {   // SetLiveUserPatch: factory base plus editable continuous fields
+        case 226: {   // SetLiveUserPatch: factory base plus editable continuous fields
             const int base = integer("base");
             Patch patch = (base >= 0 && base < presetCount) ? presets[static_cast<std::size_t>(base)] : Patch{};
             if (ok && object != nullptr) {
