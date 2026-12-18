@@ -786,6 +786,13 @@ if(BUILD_TESTING)
     add_test(NAME SampleTempoDetectTests COMMAND SampleTempoDetectTests)
     set_tests_properties(SampleTempoDetectTests PROPERTIES TIMEOUT 90)
 
+    add_executable(AudioGrooveExtractTests tests/AudioGrooveExtractTests.cpp)
+    target_include_directories(AudioGrooveExtractTests PRIVATE src)
+    target_compile_definitions(AudioGrooveExtractTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(AudioGrooveExtractTests PRIVATE juce::juce_audio_formats Threads::Threads)
+    add_test(NAME AudioGrooveExtractTests COMMAND AudioGrooveExtractTests)
+    set_tests_properties(AudioGrooveExtractTests PROPERTIES TIMEOUT 90)
+
     add_executable(SampleKeyDetectTests tests/SampleKeyDetectTests.cpp)
     target_include_directories(SampleKeyDetectTests PRIVATE src)
     target_compile_definitions(SampleKeyDetectTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)

@@ -48,6 +48,7 @@ inline constexpr Phrase phrases[] = {
     {"Split selected notes at cursor", "Dividir las notas en el cursor"}, {"Toggle slide notes", "Alternar notas deslizantes"},
     {"Track default", "El de la pista"}, {"MIDI Channel", "Canal MIDI"}, {"Note colour and MIDI channel", "Color y canal MIDI"},
     {"Reset velocity deviation", "Restablecer desviación de velocidad"}, {"Extract groove from clip", "Extraer groove del clip"},
+    {"Extract groove from audio to Groove Pool", "Extraer groove del audio a la reserva"},
     {"Edit live groove...", "Editar groove en directo..."}, {"Bake the live groove into the notes", "Fijar el groove en las notas"},
     {"Remove the live groove", "Quitar el groove en directo"}, {"Clear groove pool", "Vaciar la reserva de grooves"},
     {"Groove Pool", "Reserva de grooves"}, {"Clear MPE expression", "Borrar expresión MPE"},

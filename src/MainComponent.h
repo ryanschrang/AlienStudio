@@ -151,6 +151,9 @@ public:
         alien::command::routeAudioLoopRecording(controller);
         // T2-05: recording an audio loop into a Session cell.
         sessionView.generatedAudioFolder = [this] { return songTakeFolder(); };   // PITCH-01
+        sessionView.onAddGrooveToPool = [this](const juce::String& name, const alien::groove::Template& groove) {
+            return pianoRoll.addGrooveToPool(name, groove);
+        };
         sessionView.colourOnRenameFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
             .getChildFile("Alien Studio/ColourTracksOnRename");   // REQ-12
         sessionView.colourOnRename = alien::colour_names::loadColourOnRename(sessionView.colourOnRenameFile);
@@ -1141,6 +1144,9 @@ private:
         timelineView.onExport = [this](std::int64_t from, std::int64_t to) { chooseWavExport(from, to); };
         timelineView.onExportStems = [this](std::int64_t from, std::int64_t to) { chooseStemExport(from, to); };
         timelineView.onExportMidi = [this](std::int64_t from, std::int64_t to) { chooseMidiSongExport(from, to); };
+        timelineView.onAddGrooveToPool = [this](const juce::String& name, const alien::groove::Template& groove) {
+            return pianoRoll.addGrooveToPool(name, groove);
+        };
         timelineView.onFreezeTrack=[this](int track){startTrackFreeze(track);};
         // The automation editor offers the parameters of the plugins on the chosen track (T1-09).
         timelineView.trackAutomation().pluginParameters = [this](int track) {

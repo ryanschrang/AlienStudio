@@ -13,6 +13,7 @@
 #include "NoteBox.h"
 #include "SoundSettingsMenu.h"
 #include "AudioClipWaveform.h"
+#include "AudioGrooveExtract.h"
 #include "StudioWidgets.h"
 #include "SynthEngine.h"
 #include <functional>
@@ -314,6 +315,8 @@ public:
     static constexpr int clipLaunchQuantBase = 4300, clipLaunchModeBase = 4400, clipLaunchLegato = 4410;
     // T2-05: record the track's audio input into an empty cell as a loop of so many bars, or cancel that recording.
     std::function<void(int, int, int)> onRecordAudioLoop;
+    // PARITY-29: add an extracted audio groove to the piano-roll Groove Pool. Returns false when the pool is full.
+    std::function<bool(const juce::String&, const groove::Template&)> onAddGrooveToPool;
     // PITCH-01: where audio made from a clip (a pitch-corrected copy) is saved; the app's takes folder.
     std::function<juce::File()> generatedAudioFolder;
     std::function<void()> onCancelAudioLoop;
@@ -389,7 +392,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -487,6 +490,9 @@ public:
                              ? "Set the project tempo from this clip (heard " + juce::String(sourceClip.audio->detectedBpm, 1) + " BPM)"
                              : juce::String("Set the project tempo from this clip (detect)"),
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
+        if (sourceClip.isAudioClip())   // PARITY-29: audio → Groove Pool
+            menu.addItem(extractAudioGroove, "Extract groove from audio to Groove Pool",
+                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && onAddGrooveToPool != nullptr);
         if (sourceClip.isAudioClip())
             menu.addItem(matchTempo, "Match to the project tempo (new clip in the next empty cell)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);
@@ -536,7 +542,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99) || choice == multisampleScene || choice == multisampleTrack;
-            if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -658,6 +664,19 @@ public:
                                                                     : ". The project is already at " + juce::String(found.bpm) + " BPM.")
                                           + " It can be off by half or double, so check by ear.", {});
                 if (found.result.changed) safe->structureChanged(false);
+                return;
+            }
+            if (choice == extractAudioGroove) {
+                if (!safe->onAddGrooveToPool) return;
+                const auto clip = c.document().clip(track, scene);
+                if (!clip.isAudioClip() || clip.audio == nullptr) { safe->setImportStatus("That cell has no audio.", {}); return; }
+                const auto extracted = groove::extractFromClip(*clip.audio, c.document().bpm);
+                if (!extracted.value) { safe->setImportStatus(extracted.error, {}); return; }
+                auto name = clip.audioFileName.trim();
+                if (name.isEmpty()) name = juce::File(clip.audioFilePath).getFileNameWithoutExtension();
+                if (name.isEmpty()) name = "Audio groove";
+                if (!safe->onAddGrooveToPool(name, extracted.value->groove)) return;
+                safe->setImportStatus("Heard " + juce::String(extracted.value->bpm, 1) + " BPM; added the groove to the Groove Pool. Commit or play it live from Create.", {});
                 return;
             }
             if (choice == matchTempo) {
