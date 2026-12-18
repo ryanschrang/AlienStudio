@@ -1,8 +1,19 @@
 #include "Midi2UmpOutput.h"
+#include <atomic>
 #include <cstdlib>
 #include <iostream>
+#include <new>
 #include <string>
 #include <vector>
+
+static std::atomic<std::size_t> allocations{};
+void* operator new(std::size_t n) {
+    allocations.fetch_add(1, std::memory_order_relaxed);
+    if (auto* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc{};
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 static void require(bool ok, const char* message) {
     if (!ok) { std::cerr << message << '\n'; std::exit(1); }
@@ -120,7 +131,70 @@ static void windowsBackendTests() {
     WindowsUmpOutputBackend real;
     const auto availability = real.probe();
     require(availability != Availability::refused && !real.open("any") && real.lastRefuse() != Availability::ready, "the real probe never opens an endpoint in this build");
-    require(std::string(availabilityMessage(Availability::sdkRuntimeUnavailable)).size() > 0, "the refusal has a message");
+    require(std::string(availabilityMessageOut(Availability::sdkRuntimeUnavailable)).size() > 0, "the refusal has a message");
+}
+
+static void pipeRoundTripTests() {
+    require(isUmpOutputId("ump:endpoint-a") && !isUmpOutputId("endpoint-a") && !isUmpOutputId("ump:"),
+        "UMP output ids use the ump: prefix");
+    require(makeUmpOutputId("a") == "ump:a" && stripUmpOutputId("ump:a") == "a", "prefix helpers round-trip");
+
+    FixtureUmpOutputBackend backend;
+    backend.setEndpoints({{"synth", "Fixture synth", true}, {"plain", "No UMP", false}});
+    require(!backend.open("plain") && backend.lastRefuse() == Availability::refused, "non-UMP endpoints are refused");
+    auto connection = backend.open("synth");
+    require(connection && backend.lastRefuse() == Availability::ready, "UMP-capable fixture opens");
+
+    alien::MidiOutputPipe pipe;
+    pipe.setEnabled(true);
+    pipe.beginBlock(48000.0, 1000.0);
+    const auto before = allocations.load(std::memory_order_relaxed);
+    require(pipe.push(0x90, 60, 100, 0), "pipe accepts note-on");
+    require(pipe.push(0x80, 60, 0, 24), "pipe accepts note-off");
+    require(pipe.pushRealtime(0xf8, 48), "pipe accepts clock");
+    require(allocations.load(std::memory_order_relaxed) == before, "pipe push does not allocate");
+    pipe.endBlock();
+
+    require(drainPipeToUmp(pipe, *connection, UmpMode::midi2) == 3, "three encodable events drain to UMP");
+    require(backend.sentWords().size() == 5, "MIDI 2.0 note-on/off are two words each plus one clock word");
+
+    // Decode the first packet back through the existing input path.
+    Packet parsed{};
+    require(parse(backend.sentWords().data(), 2, parsed)
+            && (parsed.kind == Kind::midi2ChannelVoice || parsed.kind == Kind::midi1ChannelVoice),
+        "first packet is channel voice");
+    int status = -1, a = -1, b = -1, emitted = 0;
+    routeMidi1(parsed, [&](int s, int x, int y) noexcept { status = s; a = x; b = y; ++emitted; });
+    require(emitted == 1 && status == 0x90 && a == 60 && std::abs(b - 100) <= 1, "note-on round-trips through UMP encode");
+
+    // Stack-only encode path: a connection that keeps no heap copy.
+    struct CountingConnection final : UmpOutputConnection {
+        bool send(const std::uint32_t* words, std::size_t count) override {
+            if (!wholePackets(words, count)) return false;
+            total += count;
+            return true;
+        }
+        void close() override {}
+        std::size_t total{};
+    } counter;
+    alien::MidiOutputPipe again;
+    again.setEnabled(true);
+    again.beginBlock(48000.0, 2000.0);
+    require(again.push(0xb0, 7, 64) && again.push(0xe0, 0, 64), "controller and pitch bend queue");
+    again.endBlock();
+    const auto beforeDrain = allocations.load(std::memory_order_relaxed);
+    require(drainPipeToUmp(again, counter, UmpMode::midi2) == 2, "two more events drain without a heap sink");
+    require(allocations.load(std::memory_order_relaxed) == beforeDrain, "drainPipeToUmp does not allocate");
+    require(counter.total == 4, "MIDI 2.0 CC and pitch bend are two words each");
+
+    const std::uint8_t sysex[] = {0xf0, 0x7f, 0x7f, 0x01, 0x01, 0, 0, 0, 0, 0xf7};
+    require(!sendMidi1Bytes(*connection, sysex, sizeof(sysex)), "SysEx is refused on the UMP output path in this slice");
+    require(!sendMidi1Bytes(*connection, nullptr, 1) && !sendMidi1Bytes(*connection, sysex, 0), "null or empty sends are refused");
+
+    // No backend / closed connection refuses cleanly.
+    connection->close();
+    const std::uint8_t note[3] = {0x90, 60, 100};
+    require(!sendMidi1Bytes(*connection, note, 3), "send after close is refused");
 }
 
 int main() {
@@ -130,6 +204,7 @@ int main() {
     systemAndRefusalTests();
     backendTests();
     windowsBackendTests();
-    std::cout << "PASS: MIDI 2.0 UMP output (encoder, scaling, backend contract)" << std::endl;
+    pipeRoundTripTests();
+    std::cout << "PASS: MIDI 2.0 UMP output (encoder, scaling, backend contract, pipe drain)" << std::endl;
     return 0;
 }
