@@ -1,6 +1,9 @@
 #pragma once
 #include <juce_core/juce_core.h>
+#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <optional>
 #include <vector>
 
 // PARITY-35 part 1: which stem files a separation wrote, and the track each one goes on. The four WAV names are the
@@ -21,4 +24,29 @@ inline std::vector<Entry> plan(const juce::File& directory) {
     }
     return entries;
 }
+
+// PARITY-35 part 2: where the four stem tracks start. A Song clip that plays the separated file from its first sample,
+// unstretched and at its own pitch, is "aligned": stems placed at its start line up with it sample for sample, so it
+// can be muted in their place. A trimmed, warped or transposed clip is not aligned, because the stems are the whole
+// file at its own speed and pitch.
+struct SourceClip {
+    std::uint32_t id{};
+    std::int64_t start{};
+    bool muted{}, aligned{};
+};
+struct Placement {
+    std::int64_t tick{};
+    std::vector<std::uint32_t> mute;   // the original clip the stems replace, or nothing
+};
+// The earliest aligned clip that is still heard: the stems go under it and it is muted. None when no clip qualifies.
+inline std::optional<Placement> underOriginal(const std::vector<SourceClip>& clips) {
+    const SourceClip* best = nullptr;
+    for (const auto& clip : clips)
+        if (clip.aligned && !clip.muted && (best == nullptr || clip.start < best->start || (clip.start == best->start && clip.id < best->id)))
+            best = &clip;
+    if (best == nullptr) return std::nullopt;
+    return Placement{best->start, {best->id}};
+}
+// The stems at the Song cursor (clamped to the Song's start), with nothing muted.
+inline Placement atTick(std::int64_t cursor) { return Placement{std::max<std::int64_t>(0, cursor), {}}; }
 } // namespace alien::stem_import
