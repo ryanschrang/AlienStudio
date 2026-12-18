@@ -1613,6 +1613,17 @@ private:
             stepsView.repaint();
             updateEditorTitle();
         };
+        devicesView.onTrackUserPatch = [this](alien::user_synth::Preset preset) {   // PARITY-15
+            if (projectBusy || controller.isBusy() || controller.isRecording() || activeCapture) return;
+            const auto& d = controller.document();
+            const int track = d.selectedTrack;
+            const auto result = alien::command::CommandEngine(controller).execute(alien::command::SetTrackUserPatch{track, preset.base, preset.patch});
+            if (!result.ok) { statusBar.setProjectStatus(result.error, result.error); return; }
+            if (!result.changed) return;
+            mixerPanel.rebuild();
+            const auto note = "Track " + juce::String(track + 1) + " plays the patch " + preset.name + ".";
+            statusBar.setProjectStatus(note, note);
+        };
         keyboardDock.onOctaveShift = [this](int delta) { typingInput.typing.shift(delta); updateOctave(); };
     }
 

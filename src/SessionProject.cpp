@@ -680,6 +680,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         auto value = juce::var(new juce::DynamicObject());
         auto* object = value.getDynamicObject();
         object->setProperty("preset", track.preset);
+        if (track.usesCustomPatch) object->setProperty("userPatch", user_synth::toVar(track.preset, track.customPatch));   // format 125
         object->setProperty("instrument", track.instrument);
         object->setProperty("gain", track.gain);
         object->setProperty("pan", track.pan);
@@ -1810,6 +1811,13 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             auto& track = parsed.trackSettings[static_cast<std::size_t>(i)];
             track = {static_cast<int>(p), static_cast<float>(g), static_cast<float>(pan),
                 static_cast<bool>(mute), static_cast<bool>(solo)};
+            if (object->hasProperty("userPatch")) {   // PARITY-15: a saved user patch on the track's synth
+                if (formatVersion < 125) { error = "A track's user synth patch requires format 125."; return false; }
+                const auto loaded = user_synth::fromVar(object->getProperty("userPatch"));
+                if (!loaded || loaded->base != track.preset) { error = "Invalid track user synth patch."; return false; }
+                track.usesCustomPatch = true;
+                track.customPatch = loaded->patch;
+            }
             if (object->hasProperty("stereoWidth")) {
                 const auto value = object->getProperty("stereoWidth");
                 const auto width = static_cast<double>(value);

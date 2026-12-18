@@ -14,6 +14,7 @@
 #include "MidiFx.h"
 #include "CueOutput.h"
 #include "InstrumentAuxInput.h"
+#include "UserSynthPatch.h"
 
 namespace alien {
 // Audio input channels a track can listen to, counted among the device's enabled inputs.
@@ -110,6 +111,10 @@ struct TrackSettings {
     bool invertPolarity{};
     SplitPanSettings splitPan;
     CrossfadeSide crossfade{CrossfadeSide::off}; // Session mixer A/B assignment (T2-05, format 101)
+    // PARITY-15 (format 125): the track's synth plays a saved user patch based on `preset`, not the factory preset.
+    // The engine keeps it in a patch slot, not in atomics, so snapshot() leaves these at their defaults.
+    bool usesCustomPatch{};
+    Patch customPatch{};
     bool frozen() const noexcept { return freezeScene >= 0; }
     bool valid() const noexcept {
         for (const float level : send) if (!std::isfinite(level) || level < 0 || level > 1) return false;
@@ -122,7 +127,8 @@ struct TrackSettings {
             && std::isfinite(midiOut.offsetMs) && midiOut.offsetMs >= -5000.0 && midiOut.offsetMs <= 5000.0
             && midiOut.deviceName.length() <= 255 && (midiOut.deviceIdentifier.isEmpty() || midiOut.valid())
             && midiInputSource >= -1 && midiInputSource < 16 && midiInputChannel >= 0 && midiInputChannel <= 16
-            && auxInput.valid() && midiFx.valid() && vca >= -1 && vca < maxVcas;
+            && auxInput.valid() && midiFx.valid() && vca >= -1 && vca < maxVcas
+            && (!usesCustomPatch || user_synth::validLive(preset, customPatch));
     }
     // Whether the track plays its input now.
     bool monitoring() const noexcept {
@@ -156,6 +162,7 @@ struct SoundControls {
 };
 
 struct TrackControls {
+    user_synth::LivePatchSlot customPatch;   // PARITY-15: a user patch for the track's synth (message thread publishes)
     std::atomic<CrossfadeSide> crossfadeSide{CrossfadeSide::off};
     std::atomic<int> preset{0}, instrument{0}, input{0}, monitor{0}, freezeScene{-1}, output{-1}, midiInputSource{-1}, midiInputChannel{0}, vca{-1};
     std::atomic<float> gain{1.0f}, pan{0.0f}, peak{0.0f}, stereoWidth{1.0f};
@@ -212,6 +219,7 @@ struct TrackControls {
         armed.store(s.armed); input.store(s.input); stereoInput.store(s.stereoInput); monitor.store(s.monitor);
         for (std::size_t r = 0; r < s.send.size(); ++r) { send[r].store(s.send[r]); sendPre[r].store(s.sendPre[r]); }
         setSound(s.drum, s.strings);
+        if (s.usesCustomPatch) customPatch.publish(s.customPatch); else customPatch.clear();
     }
     void setSplitPan(const SplitPanSettings& settings) noexcept {
         splitLeft.store(settings.left, std::memory_order_relaxed);

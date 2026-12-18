@@ -367,6 +367,8 @@ public:
     bool setTrackMute(int track, bool muted);
     // Live side of SetTrackSound. CommandEngine owns the history entry.
     bool setTrackSound(int track, int preset, bool drumKit);
+    // PARITY-15: the track's synth plays a saved user patch on factory base `base` (a factory sound clears it).
+    bool setTrackUserPatch(int track, int base, const Patch& patch);
     // Live side of SetTrackDrum and SetTrackStrings: the track's drum and string settings, heard from the next block.
     bool setTrackSoundSettings(int track, const DrumSettings& drum, const StringSettings& strings);
     bool setTrackSolo(int track, bool soloed);
