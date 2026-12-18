@@ -1379,6 +1379,110 @@ static void directTrackOutputTests() {
     require(!audible(0) && !audible(1), "offline fallback still respects track mute");
 }
 
+static void talkbackTests() {
+    // Prefs round-trip (machine-local dim + optional MIDI bind).
+    {
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("alien-talkback-prefs-" + juce::String(juce::Random::getSystemRandom().nextInt()));
+        dir.createDirectory();
+        const auto path = dir.getChildFile("Talkback.json");
+        alien::prefs::Talkback prefs;
+        prefs.dimDb = -24.0f;
+        prefs.midiChannel = 2;
+        prefs.midiControl = 64;
+        prefs.midiSource = 0;
+        require(alien::prefs::saveTalkback(prefs, path), "talkback prefs save");
+        bool ok = false;
+        const auto loaded = alien::prefs::loadTalkback(path, &ok);
+        require(ok && std::abs(loaded.dimDb - (-24.0f)) < 0.01f, "talkback dim round-trips");
+        require(loaded.midiChannel == 2 && loaded.midiControl == 64 && loaded.midiSource == 0, "talkback MIDI bind round-trips");
+        path.deleteFile();
+        dir.deleteRecursively();
+    }
+
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    constexpr int frames = 256;
+    std::array<std::array<float, frames>, 4> audio{};
+    std::array<float, frames> micL{}, micR{}, silence{};
+    for (int i = 0; i < frames; ++i) {
+        micL[static_cast<std::size_t>(i)] = 0.5f;
+        micR[static_cast<std::size_t>(i)] = -0.25f;
+    }
+    float* outputs[]{audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data()};
+    const float* liveIn[]{micL.data(), micR.data()};
+    const float* quietIn[]{silence.data(), silence.data()};
+    const auto clear = [&] {
+        for (auto& channel : audio) channel.fill(0.0f);
+    };
+    const auto energy = [](const std::array<float, frames>& channel) {
+        double sum = 0.0;
+        for (float sample : channel) sum += static_cast<double>(sample) * sample;
+        return sum;
+    };
+    const auto render = [&](const float* const* in, int inCount, int channels = 4) {
+        const auto before = allocationCount;
+        engine->audioDeviceIOCallbackWithContext(in, inCount, outputs, channels, frames, {});
+        require(allocationCount == before, "talkback path never allocates on the callback");
+    };
+
+    require(!engine->talkback.setEngaged(true, 0), "talkback refuses engage with no input device");
+    require(!engine->talkback.engaged.load(), "talkback stays off when refused");
+    require(engine->talkback.refusedNoInput.load(), "talkback records the no-input refusal");
+
+    engine->talkback.setDimDb(-20.0f);
+    require(std::abs(engine->talkback.dimGain.load() - std::pow(10.0f, -20.0f / 20.0f)) < 1.0e-5f,
+            "talkback dim dB converts to linear gain");
+
+    // Cue on Main + factory preview: dim the monitor while held (silent mic so dim is measurable).
+    require(engine->factoryPresetPreview.request(0), "queue preview for talkback dim");
+    engine->cueOutput.activeChannels.store(0b1111);
+    engine->cueOutput.target.store(alien::cueOnMain);
+    clear();
+    render(quietIn, 2);
+    const double mainBefore = energy(audio[0]) + energy(audio[1]);
+    require(mainBefore > 1.0e-6, "preview is audible on Main before talkback");
+
+    require(engine->talkback.setEngaged(true, 2), "talkback engages with stereo input");
+    clear();
+    render(quietIn, 2);
+    const double mainDimmed = energy(audio[0]) + energy(audio[1]);
+    require(mainDimmed < mainBefore * 0.05, "talkback dims Main while held");
+
+    clear();
+    render(liveIn, 2);
+    require(std::abs(audio[0][0]) > 0.4f, "talkback on Main cue injects mic onto Main");
+
+    require(engine->talkback.setEngaged(false, 2), "talkback releases");
+    clear();
+    render(quietIn, 2);
+    const double mainAfter = energy(audio[0]) + energy(audio[1]);
+    require(mainAfter > mainDimmed * 10.0, "releasing talkback restores Main level");
+
+    // Private Cue: mic goes to the cue pair; Main stays free of the mic.
+    engine->factoryPresetPreview.stop();
+    require(engine->factoryPresetPreview.request(0), "queue preview for private cue talkback");
+    engine->cueOutput.target.store(2);
+    require(engine->talkback.setEngaged(true, 2), "talkback engages for private Cue");
+    clear();
+    render(liveIn, 2);
+    require(std::abs(audio[2][0]) > 0.4f && std::abs(audio[3][0]) > 0.2f, "talkback routes mic into Cue pair");
+    require(std::abs(audio[0][0]) < 0.05f && std::abs(audio[1][0]) < 0.05f, "private-cue talkback does not spill mic onto Main");
+    require(engine->talkback.setEngaged(false, 2), "release after private cue talkback");
+
+    // MIDI CC bind (machine-local): press engages, release clears.
+    engine->talkback.midiChannel.store(0);
+    engine->talkback.midiControl.store(16);
+    engine->talkback.midiSource.store(0);
+    engine->talkback.processMidi(0, 16, 127, false, false, 2);
+    require(engine->talkback.engaged.load(), "MIDI CC press engages talkback");
+    engine->talkback.processMidi(0, 16, 0, false, false, 2);
+    require(!engine->talkback.engaged.load(), "MIDI CC release clears talkback");
+    engine->talkback.processMidi(0, 16, 127, false, false, 0);
+    require(!engine->talkback.engaged.load() && engine->talkback.refusedNoInput.load(),
+            "MIDI engage refuses without input");
+}
+
 static void cueOutputTests() {
     auto engine = std::make_unique<ToneEngine>();
     engine->prepare(48000);
@@ -1691,6 +1795,7 @@ int main() {
     sessionAudioLoopEngineTests();
     directTrackOutputTests();
     cueOutputTests();
+    talkbackTests();
     surroundMonitorTests();
     samplePreviewTests();
     factoryPresetPreviewTests();
