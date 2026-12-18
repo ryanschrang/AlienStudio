@@ -315,7 +315,7 @@ private:
         status.setText(message, juce::dontSendNotification);
         status.setColour(juce::Label::textColourId, active ? juce::Colour(0xff7ee8a2)
             : state == State::error || state == State::disconnected ? juce::Colour(0xffffc478) : juce::Colour(0xffc5d6df));
-        auto tip = state == State::error ? "Could not open the selected MIDI input. Close other MIDI applications and click Refresh to retry."
+        juce::String tip = state == State::error ? "Could not open the selected MIDI input. Close other MIDI applications and click Refresh to retry."
             : state == State::disconnected ? "Controller disconnected. Its notes were released. Reconnect the same port to resume automatically, or select another input."
             : "MIDI notes and CC64 sustain play the current synth preset independently of computer/mouse piano and sequencer notes.";
         const auto ump = umpBackend.probe();
