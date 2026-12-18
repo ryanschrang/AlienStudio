@@ -1,6 +1,7 @@
 #pragma once
 #include <set>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "TrackLoad.h"
 #include "TrackMixer.h"
 #include "ProjectController.h"
 #include "CommandEngine.h"
@@ -52,7 +53,7 @@ public:
     MixerChannelStrip(ProjectController& projectController, int trackIndex, TrackControls& trackControls)
         : controller(projectController), track(trackIndex), owner(controller.document().tracks[static_cast<std::size_t>(track)].id),
           controls(trackControls) {
-        for (auto* c : std::array<juce::Component*, 14>{&title, &preset, &gainLabel, &gain, &panMode, &pan,
+        for (auto* c : std::array<juce::Component*, 15>{&title, &loadLabel, &preset, &gainLabel, &gain, &panMode, &pan,
                                                         &splitLeft, &splitRight, &widthLabel, &width,
                                                         &polarity, &mute, &solo, &meter})
             addAndMakeVisible(c);
@@ -74,6 +75,12 @@ public:
         gain.setRange(0, 200, 1);
         gain.setSkewFactorFromMidPoint(50.0);
         gain.setTooltip("Track volume. Double-click to reset to 0 dB.");
+        loadLabel.setFont(ui::font(10.0f));
+        loadLabel.setJustificationType(juce::Justification::centred);
+        loadLabel.setColour(juce::Label::textColourId, ui::colours::textDim);
+        loadLabel.setTooltip("CPU: how much of each audio block this track's plugins use (smoothed). The time is the delay they add; every track is held back to match the slowest.");
+        loadLabel.setInterceptsMouseClicks(true, false);
+        updateLoad();
         gain.setDoubleClickReturnValue(true, 100.0);
         gain.textFromValueFunction = [](double v) { return mixer_text::gainToText(v); };
         gain.valueFromTextFunction = [](const juce::String& t) { return mixer_text::textToGain(t, 200.0); };
@@ -299,7 +306,18 @@ public:
         pan.updateText();
     }
 
-    void tick() { meter.setPeak(controls.peak.load()); }
+    // REQ-17: "CPU 3%  12 ms" above the volume fader; hidden while the track has no plugins.
+    std::function<double(int)> latencyMs;
+    void updateLoad() {
+        const auto& tracks = controller.document().tracks;
+        const bool any = track >= 0 && track < static_cast<int>(tracks.size()) && [&] {
+            const auto& rack = tracks[static_cast<std::size_t>(track)].plugins;
+            return !rack.effects.empty() || !rack.midiEffect.empty() || rack.instrument.descriptionXml.isNotEmpty();
+        }();
+        loadLabel.setVisible(any);
+        if (any) loadLabel.setText(track_load::text(controls.load.load(std::memory_order_relaxed), latencyMs ? latencyMs(track) : 0.0), juce::dontSendNotification);
+    }
+    void tick() { meter.setPeak(controls.peak.load()); updateLoad(); }
 
     void resized() override {
         auto r = getLocalBounds().reduced(8, 8);
@@ -353,7 +371,9 @@ public:
         mute.setBounds(buttons.removeFromLeft((buttons.getWidth() - 4) / 2));
         buttons.removeFromLeft(4);
         solo.setBounds(buttons);
-        r.removeFromTop(10);
+        r.removeFromTop(6);
+        loadLabel.setBounds(r.removeFromTop(14));
+        r.removeFromTop(4);
         gainLabel.setBounds(r.removeFromTop(12));
         r.removeFromTop(4);
         const int faderW = 40, meterW = 6;
@@ -380,6 +400,7 @@ public:
 
     // Geometry and controls shared with the tests.
     juce::Slider& sendKnob(int r) { return sends[static_cast<std::size_t>(r)]; }
+    const juce::Label& loadReadout() const { return loadLabel; }   // REQ-17
     juce::TextButton& sendMode(int r) { return sendModes[static_cast<std::size_t>(r)]; }
     void configureCrossfade(CrossfadeSide side, std::function<void(CrossfadeSide)> changed) {
         addAndMakeVisible(crossfade);
@@ -455,7 +476,7 @@ private:
     }
 
     TrackControls& controls;
-    juce::Label title, gainLabel, widthLabel, sendsLabel, outputLabel;
+    juce::Label title, gainLabel, widthLabel, sendsLabel, outputLabel, loadLabel;
     juce::ComboBox preset, output, crossfade, vcaBox;
 
     juce::Slider gain, pan, splitLeft, splitRight, width;
@@ -1056,6 +1077,7 @@ public:
     // Called whenever a strip control changes the engine. "committed" is true
     // for discrete changes and at the end of a fader/knob drag.
     std::function<void(int)> onTrackMixCommandExecuted;
+    std::function<double(int)> trackLatencyMs;   // REQ-17: the milliseconds a track's plugins delay it (the owner knows the rate)
     // Master edits are already committed by CommandEngine; refresh only.
     std::function<void()> onMasterCommandExecuted;
     // A return or bus strip's volume, pan, mute or solo changed. The command owns the undo step.
@@ -1090,6 +1112,7 @@ public:
         }
         for (int t = 0; t < d.trackCount() && t < static_cast<int>(controls.size()); ++t) {
             auto strip = std::make_unique<MixerChannelStrip>(controller, t, controls[static_cast<std::size_t>(t)]);
+            strip->latencyMs = [this](int index) { return trackLatencyMs ? trackLatencyMs(index) : 0.0; };
             strip->onMixCommandExecuted = [this, t] { if (onTrackMixCommandExecuted) onTrackMixCommandExecuted(t); };
             strip->onOutputChosen = [this, t](int output) { chooseOutput(t, output); };
             strip->onVcaChosen = [this, t](int vca) { chooseVca(false, t, vca); };

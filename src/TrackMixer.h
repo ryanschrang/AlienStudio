@@ -162,6 +162,7 @@ struct TrackControls {
     std::atomic<bool> invertPolarity{false};
     std::atomic<float> splitLeft{-1.0f}, splitRight{1.0f};
     std::atomic<bool> splitPanEnabled{false};
+    std::atomic<float> load{0.0f};   // REQ-17: share of a block the track's plugins take (see TrackLoad.h)
     std::atomic<float> inputPeak{0.0f};   // loudest input sample since the GUI last read it (armed or monitoring tracks)
     std::atomic<bool> mute{false}, solo{false}, armed{false}, stereoInput{false};
     std::array<std::atomic<float>, maxReturns> send{};

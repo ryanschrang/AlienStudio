@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -566,6 +567,26 @@ static void hostTests() {
         check(host.openEditor(0, 0).isEmpty() && host.editorTabs() == nullptr && plans["tab-a"]->editorsAlive == 1, "with the option off each editor has its own window");
         host.closeEditorWindows();
         check(plans["tab-a"]->editorsAlive == 0, "and closing it closes the editor under the MIDI Learn bar");
+    }
+    // REQ-17: CPU share and delay per track.
+    {
+        using namespace alien::track_load;
+        check(share(0, 10000000, 512, 48000) == 0.0f && share(-5, 10000000, 512, 48000) == 0.0f && share(100, 0, 512, 48000) == 0.0f
+              && share(100, 10000000, 0, 48000) == 0.0f && share(100, 10000000, 512, 0.0) == 0.0f, "no time, no clock, no samples or no rate is zero");
+        const auto half = share(static_cast<std::int64_t>(0.5 * 10000000.0 * 512.0 / 48000.0), 10000000, 512, 48000);
+        check(std::abs(half - 0.5f) < 0.001f, "half the block's time reads as half");
+        check(share(std::numeric_limits<std::int64_t>::max(), 10000000, 512, 48000) == maxShare, "a huge reading is capped");
+        check(percent(0.034f) == 3 && percent(std::nanf("")) == 0 && percent(-1.0f) == 0 && percent(99.0f) == 400, "percent rounds, clamps and never reads NaN");
+        float v = 0.0f; for (int i = 0; i < 400; ++i) v = smoothed(v, 0.5f);
+        check(v > 0.49f && v <= 0.5f && smoothed(std::nanf(""), 0.25f) == 0.25f && smoothed(0.5f, std::nanf("")) < 0.5f, "smoothing settles and recovers from a bad value");
+        check(latencyMs(480, 48000) == 10.0 && latencyMs(-3, 48000) == 0.0 && latencyMs(480, 0.0) == 0.0, "latency in milliseconds");
+        check(text(0.034f, 12.4) == "CPU 3%  12 ms" && text(std::nanf(""), std::nanf("")) == "CPU 0%  0 ms", "the readout text");
+        auto rt = std::make_unique<PluginRuntime>(); auto a = std::make_shared<Counters>(); auto slow = plan(); slow->latency = 240;
+        place(*rt, 0, 0, slow, a);
+        check(rt->reportedLatency(0) == 240 && latencyMs(rt->reportedLatency(0), 48000) == 5.0, "a plugin that reports 240 samples is 5 ms at 48 kHz");
+        for (int b = 0; b < 8; ++b) { rt->begin(64, 120, true, 0); fill(*rt, 0, 0.25f, 64); rt->effectsAndAlign(64); }
+        const float load = rt->trackLoad[0].load();
+        check(std::isfinite(load) && load >= 0.0f && load <= maxShare && rt->trackLoad[1].load() == 0.0f, "the runtime publishes a sane load and leaves an empty track at zero");
     }
     // T1-04 D21: undo history and autosave copy the whole document, plugin states included. A state that did not
     // change keeps its string, so all those copies share one buffer; only a state that changed takes a new one.
