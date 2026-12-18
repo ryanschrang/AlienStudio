@@ -4393,6 +4393,12 @@ private:
             follow.addSubMenu("Depth (negative moves it down)", depth);
             for (int i = 0; i < 4; ++i) gain.addItem(180 + i, "x" + juce::String(gains[i]), true, std::abs(f.gain - gains[i]) < 0.001f);
             follow.addSubMenu("Sensitivity", gain);
+            // PARITY-34 part 4: the response curve and threshold (format 107) get an on-screen control.
+            juce::PopupMenu curve, threshold;
+            for (int i = 0; i < 5; ++i) curve.addItem(190 + i, alien::followerCurveNames[i], true, std::abs(f.curve - alien::followerCurves[i]) < 0.001f);
+            follow.addSubMenu("Response curve", curve);
+            for (int i = 0; i < 5; ++i) threshold.addItem(195 + i, alien::followerThresholdNames[i], true, std::abs(f.threshold - alien::followerThresholds[i]) < 0.001f);
+            follow.addSubMenu("Threshold (ignore quiet levels)", threshold);
             menu.addSubMenu(f.on ? "Envelope follower (on)" : "Envelope follower", follow);
         }
         juce::Component::SafePointer<MainComponent> safe(this);
@@ -4410,7 +4416,9 @@ private:
                 else if (id >= 150 && id < 160) f.attackMs = attacks[id - 150];
                 else if (id >= 160 && id < 170) f.releaseMs = releases[id - 160];
                 else if (id >= 170 && id < 180) { f.depth = depths[id - 170]; f.on = true; }
-                else if (id >= 180 && id < 190) f.gain = gains[id - 180];
+                else if (id >= 180 && id < 184) f.gain = gains[id - 180];
+                else if (id >= 190 && id < 195) f.curve = alien::followerCurves[id - 190];
+                else if (id >= 195 && id < 200) f.threshold = alien::followerThresholds[id - 195];
                 safe->runMacroCommands({cmd::SetMacroFollower{stage, rack, macro, f.on, track, f.attackMs, f.releaseMs, f.depth, f.gain, f.curve, f.threshold}}, "Change macro follower");
                 return;
             }
