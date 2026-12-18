@@ -211,6 +211,11 @@ juce::var arguments(const Command& command) {
     }
     if (const auto* c = std::get_if<CompSongTake>(&command)) { object->setProperty("take", static_cast<juce::int64>(c->take)); object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end)); return result; }
     if (const auto* c = std::get_if<ForgetSongTake>(&command)) { object->setProperty("take", static_cast<juce::int64>(c->take)); return result; }
+    if (const auto* c = std::get_if<CompTrackPlaylist>(&command)) {
+        object->setProperty("track", c->track); object->setProperty("playlist", c->playlist);
+        object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end));
+        return result;
+    }
     if (const auto* c = std::get_if<EditTrackVersion>(&command)) {
         static const char* const actions[] = {"add", "play", "rename", "remove"};
         object->setProperty("track", c->track); object->setProperty("action", actions[static_cast<int>(c->action)]);
@@ -667,6 +672,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[227] = juce::StringArray{"track", "text"};
     allowed[228] = juce::StringArray{"marker", "note"};
     allowed[229] = juce::StringArray{"stage", "rack", "slot", "label"};
+    allowed[230] = juce::StringArray{"track", "playlist", "start", "end"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1001,6 +1007,10 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 227: { const int track = integer("track"); command = SetTrackNotes{track, text("text")}; break; }
         case 228: { const auto id = marker("marker"); command = SetSongMarkerNote{id, text("note")}; break; }
+        case 230: {
+            command = CompTrackPlaylist{integer("track"), integer("playlist"), wide("start"), wide("end")};
+            break;
+        }
         case 229: {
             const auto stageText = text("stage"); const int rack = integer("rack"), slot = integer("slot"); const auto label = text("label");
             if (!ok) break;
