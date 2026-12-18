@@ -587,6 +587,7 @@ static void hostTests() {
         for (int b = 0; b < 8; ++b) { rt->begin(64, 120, true, 0); fill(*rt, 0, 0.25f, 64); rt->effectsAndAlign(64); }
         const float load = rt->trackLoad[0].load();
         check(std::isfinite(load) && load >= 0.0f && load <= maxShare && rt->trackLoad[1].load() == 0.0f, "the runtime publishes a sane load and leaves an empty track at zero");
+    }
     // REQ-16: a name given to a plugin is what reports use, and giving one does not reload the plugin.
     {
         add("named", plan());
