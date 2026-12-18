@@ -65,6 +65,20 @@ public:
         clockHint.setFont(ui::font(12.0f));
         addAndMakeVisible(clockHint);
 
+        styleLabel(mapLabel, locale::tr(locale::Id::oscAddressMap));
+        addAndMakeVisible(mapLabel);
+        mapEditor.setName(locale::tr(locale::Id::oscAddressMap));
+        mapEditor.setMultiLine(true, false);
+        mapEditor.setReturnKeyStartsNewLine(true);
+        mapEditor.setScrollbarsShown(true);
+        mapEditor.setTextToShowWhenEmpty("/fader1 /track/1/volume", ui::colours::textDim);
+        mapEditor.setText(juce::String(osc_control::mapText(settings.addressMap)), juce::dontSendNotification);
+        addAndMakeVisible(mapEditor);
+        styleLabel(mapHint, locale::tr(locale::Id::oscAddressMapHint));
+        mapHint.setColour(juce::Label::textColourId, ui::colours::textDim);
+        mapHint.setFont(ui::font(12.0f));
+        addAndMakeVisible(mapHint);
+
         applyButton.setButtonText(locale::tr(locale::Id::oscApply));
         applyButton.setName(locale::tr(locale::Id::oscApply));
         applyButton.onClick = [this] { apply(); };
@@ -84,7 +98,7 @@ public:
         formStatus.setName("OSC form status");
         addAndMakeVisible(formStatus);
 
-        setSize(480, 420);
+        setSize(480, 560);
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(ui::colours::surface); }
@@ -112,7 +126,11 @@ public:
         enableClockFollow.setBounds(area.removeFromTop(28));
         area.removeFromTop(4);
         clockHint.setBounds(area.removeFromTop(36));
-        area.removeFromTop(12);
+        area.removeFromTop(10);
+        mapLabel.setBounds(area.removeFromTop(22));
+        mapEditor.setBounds(area.removeFromTop(84));
+        mapHint.setBounds(area.removeFromTop(30));
+        area.removeFromTop(10);
         applyButton.setBounds(area.removeFromTop(28).removeFromLeft(120));
         area.removeFromTop(10);
         formStatus.setBounds(area.removeFromTop(24));
@@ -131,6 +149,14 @@ private:
         next.port = portEditor.getText().getIntValue();
         next.feedbackPort = feedbackPortEditor.getText().getIntValue();
         next.feedbackHost = hostEditor.getText().trim();
+        int badLine = 0;
+        auto mappingError = osc_control::MappingError::none;
+        const auto map = osc_control::parseMapText(mapEditor.getText().toStdString(), badLine, mappingError);
+        if (!map) {
+            formStatus.setText(locale::tr(locale::Id::oscBadMapping).replace("%1", juce::String(badLine)), juce::dontSendNotification);
+            return;
+        }
+        next.addressMap = *map;
 
         if (!OscSettings::validPort(next.port)) {
             formStatus.setText(locale::tr(locale::Id::oscBadListenPort), juce::dontSendNotification);
@@ -159,9 +185,9 @@ private:
     }
 
     OscSettings settings;
-    juce::Label title, portLabel, hostLabel, feedbackPortLabel, clockHint, hint, runtime, formStatus;
+    juce::Label title, portLabel, hostLabel, feedbackPortLabel, clockHint, mapLabel, mapHint, hint, runtime, formStatus;
     juce::ToggleButton enableListen, enableFeedback, enableClockFollow;
-    juce::TextEditor portEditor, hostEditor, feedbackPortEditor;
+    juce::TextEditor portEditor, hostEditor, feedbackPortEditor, mapEditor;
     juce::TextButton applyButton;
 };
 

@@ -122,7 +122,43 @@ int main() {
         check(!saveOscSettings(file, OscSettings{true, 80, false, "127.0.0.1", 9001, true}), "save refuses a bad listen port");
         check(!saveOscSettings(file, OscSettings{true, 9000, true, "", 9001, true}), "save refuses an empty feedback host");
         check(!saveOscSettings(file, OscSettings{true, 9000, true, "127.0.0.1", 22, true}), "save refuses a bad feedback port");
+        // Custom address maps round-trip; a refused mapping in the file is skipped and the rest still load.
+        OscSettings mapped{true, 9333, false, "127.0.0.1", 9001, true, {{"/fader1", "/track/2/volume"}, {"/go", "/transport/play"}}};
+        check(saveOscSettings(file, mapped) && loadOscSettings(file) == mapped, "custom address maps round-trip");
+        OscSettings badMap = mapped;
+        badMap.addressMap.push_back({"/fader1", "/tempo"});
+        check(!saveOscSettings(file, badMap), "save refuses a repeated custom address");
+        check(file.replaceWithText("<OSC enabled=\"1\" port=\"9123\"><Map from=\"/tempo\" to=\"/transport/stop\"/><Map from=\"/x\" to=\"/nope\"/>"
+                                   "<Map from=\"/ok\" to=\"/master/volume\"/></OSC>"), "write a file with refused maps");
+        check(loadOscSettings(file).addressMap == AddressMap{{"/ok", "/master/volume"}}, "refused maps in the file are skipped, the rest load");
         file.deleteFile();
+    }
+    {   // Custom address maps: what a mapping may be, and how the Settings text is read.
+        check(validCustomAddress("/fader1") && validCustomAddress("/my-desk/knob_2.a") && !validCustomAddress("fader")
+              && !validCustomAddress("/a//b") && !validCustomAddress("/fader*") && !validCustomAddress("/a b") && !validCustomAddress("/" + std::string(70, 'a')),
+              "a custom address is a plain OSC address with no pattern characters");
+        check(validTarget("/transport/play") && validTarget("/tempo") && validTarget("/track/12/mute") && validTarget("/master/volume")
+              && validTarget("/beat") && validTarget("/alien/transport/stop") && !validTarget("/track/0/mute") && !validTarget("/nope") && !validTarget("/track/1"),
+              "a target is any built-in address, clock ones included");
+        check(checkMapping({}, {"/go", "/transport/play"}) == MappingError::none, "a good mapping");
+        check(checkMapping({}, {"/tempo", "/transport/play"}) == MappingError::badFrom, "a built-in address cannot be remapped");
+        check(checkMapping({}, {"/go", "/go/now"}) == MappingError::badTo, "an unknown target is refused");
+        check(checkMapping({{"/go", "/tempo"}}, {"/go", "/transport/play"}) == MappingError::duplicateFrom, "one address maps once");
+        AddressMap full;
+        for (std::size_t i = 0; i < maxMappings; ++i) full.push_back({"/m" + std::to_string(i), "/transport/play"});
+        check(checkMapping(full, {"/extra", "/transport/play"}) == MappingError::tooMany, "at most 64 mappings");
+        int line = 0; MappingError error{};
+        const auto map = parseMapText("\n  /go   /transport/play\r\n\n/fader1\t/track/1/volume\n", line, error);
+        check(map && *map == AddressMap{{"/go", "/transport/play"}, {"/fader1", "/track/1/volume"}} && line == 0, "map text: blank lines, spaces, tabs and CRLF");
+        check(map && parseMapText(mapText(*map), line, error) == map, "map text round-trips");
+        check(!parseMapText("/go /transport/play\n/half\n", line, error) && line == 2 && error == MappingError::badTo, "a line without a target names its line");
+        check(!parseMapText("/a /tempo\n/b /tempo extra\n", line, error) && line == 2, "a line with three words is refused");
+        check(!parseMapText("/a /tempo\n/a /beat", line, error) && line == 2 && error == MappingError::duplicateFrom, "a repeat is refused");
+        check(parseMapText("", line, error) == AddressMap{}, "empty text is an empty map");
+        const AddressMap m{{"/fader1", "/track/2/volume"}};
+        check(resolve(m, "/fader1") == "/track/2/volume" && resolve(m, "/tempo") == "/tempo" && resolve(m, "/fader") == "/fader", "resolve rewrites only an exact match");
+        check(parse(resolve(m, "/fader1"), {num(0.25)}, 4) == Action{Kind::trackVolume, 1, 0.5} && !parse(resolve(m, "/fader1"), {num(0.25)}, 1),
+              "a mapped address is refused like its target (a missing track)");
     }
 
     // The real socket path: an OSCSender on loopback reaches the receiver, and a refused message does not.
@@ -184,6 +220,17 @@ int main() {
         check(mailbox.consume(read) && read.action == SyncAction::setTempo && read.tempo == 96.0, "alien tempo → setTempo");
         check(mailbox.consume(read) && read.action == SyncAction::stop, "alien stop → stop");
     }
+    // A custom address reaches the receiver as its built-in action and clock action; the built-in one still works.
+    got.clear(); clocks.clear();
+    remote.addressMap = {{"/fader1", "/track/3/pan"}, {"/go", "/transport/play"}};
+    check(sender.send(juce::OSCMessage("/fader1", -0.5f)) && sender.send(juce::OSCMessage("/go", 1)) && sender.send(juce::OSCMessage("/fader2", 0.5f))
+          && sender.send(juce::OSCMessage("/master/volume", 0.5f)), "send custom addresses");
+    for (int i = 0; i < 100 && got.size() < 3; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    check(got.size() == 3 && got[0] == Action{Kind::trackPan, 2, -0.5} && got[1].kind == Kind::play && got[2] == Action{Kind::masterVolume, -1, 1.0},
+          "mapped addresses arrive as their targets and an unmapped unknown one is dropped");
+    check(clocks.size() == 1 && clocks[0].kind == ClockKind::start, "a mapped play is also a clock start");
+    while (true) { SyncCommand drain{}; if (!mailbox.consume(drain)) break; }
+    remote.addressMap.clear();
     remote.stop();
     check(!remote.isListening(), "stopped");
     got.clear();

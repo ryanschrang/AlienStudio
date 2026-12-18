@@ -137,6 +137,9 @@ enum class Id {
     oscApply,
     oscEnableClockFollow,
     oscClockHint,
+    oscAddressMap,
+    oscAddressMapHint,
+    oscBadMapping,
     oscSecurityHint,
     oscBadListenPort,
     oscBadFeedbackPort,
@@ -296,6 +299,9 @@ inline const char* english(Id id) {
         case Id::oscApply: return "Apply";
         case Id::oscEnableClockFollow: return "Follow OSC clock when Sync: OSC is selected";
         case Id::oscClockHint: return "Clock whitelist: /tempo, /beat, /transport/play|stop (and /alien/transport/…). Choose Sync: OSC in the top bar.";
+        case Id::oscAddressMap: return "Custom addresses";
+        case Id::oscAddressMapHint: return "One per line: your address, a space, then the built-in address it stands for, e.g. /fader1 /track/1/volume";
+        case Id::oscBadMapping: return "Custom address line %1 is not valid: use a new plain address, then a built-in one.";
         case Id::oscSecurityHint: return "OSC has no authentication. Anyone on the network can send the whitelisted controls while listen is on. Prefer a trusted LAN or leave it off.";
         case Id::oscBadListenPort: return "Listen port must be 1024–65535.";
         case Id::oscBadFeedbackPort: return "Feedback port must be 1024–65535.";
@@ -442,6 +448,9 @@ inline const char* spanish(Id id) {
         case Id::oscApply: return "Aplicar";
         case Id::oscEnableClockFollow: return "Seguir reloj OSC cuando Sync: OSC está seleccionado";
         case Id::oscClockHint: return "Reloj: /tempo, /beat, /transport/play|stop (y /alien/transport/…). Elija Sync: OSC en la barra superior.";
+        case Id::oscAddressMap: return "Direcciones propias";
+        case Id::oscAddressMapHint: return "Una por línea: su dirección, un espacio y la dirección integrada que sustituye, p. ej. /fader1 /track/1/volume";
+        case Id::oscBadMapping: return "La línea %1 de direcciones propias no es válida: use una dirección nueva y simple, y luego una integrada.";
         case Id::oscSecurityHint: return "OSC no tiene autenticación. Cualquiera en la red puede enviar los controles permitidos mientras la escucha esté activa. Prefiera una red de confianza o déjelo apagado.";
         case Id::oscBadListenPort: return "El puerto de escucha debe ser 1024–65535.";
         case Id::oscBadFeedbackPort: return "El puerto de feedback debe ser 1024–65535.";

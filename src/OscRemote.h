@@ -21,6 +21,8 @@ struct OscSettings {
     int feedbackPort{9001};
     // When Sync: OSC is selected, follow /tempo /beat /transport play|stop on the listen port.
     bool clockFollowEnabled{true};
+    // Custom addresses, each standing for one built-in address (<Map from="/fader1" to="/track/1/volume"/>).
+    osc_control::AddressMap addressMap;
 
     static bool validPort(int p) noexcept { return p >= 1024 && p <= 65535; }
     // Hostname or dotted IPv4; no spaces; keep it short enough for a settings field.
@@ -50,6 +52,11 @@ inline OscSettings loadOscSettings(const juce::File& file) {
     if (OscSettings::validHost(host)) settings.feedbackHost = host;
     const int feedbackPort = xml->getIntAttribute("feedbackPort", settings.feedbackPort);
     if (OscSettings::validPort(feedbackPort)) settings.feedbackPort = feedbackPort;
+    // A mapping that is refused (bad address, a repeat, past the limit) is skipped; the others still load.
+    for (auto* map : xml->getChildWithTagNameIterator("Map")) {
+        const osc_control::AddressMapping mapping{map->getStringAttribute("from").toStdString(), map->getStringAttribute("to").toStdString()};
+        if (osc_control::checkMapping(settings.addressMap, mapping) == osc_control::MappingError::none) settings.addressMap.push_back(mapping);
+    }
     return settings;
 }
 
@@ -57,6 +64,10 @@ inline bool saveOscSettings(const juce::File& file, const OscSettings& settings)
     if (!OscSettings::validPort(settings.port) || !OscSettings::validPort(settings.feedbackPort)
         || !OscSettings::validHost(settings.feedbackHost))
         return false;
+    for (std::size_t i = 0; i < settings.addressMap.size(); ++i) {
+        const osc_control::AddressMap before(settings.addressMap.begin(), settings.addressMap.begin() + static_cast<std::ptrdiff_t>(i));
+        if (osc_control::checkMapping(before, settings.addressMap[i]) != osc_control::MappingError::none) return false;
+    }
     auto xml = std::make_unique<juce::XmlElement>("OSC");
     xml->setAttribute("enabled", settings.enabled ? 1 : 0);
     xml->setAttribute("port", settings.port);
@@ -64,6 +75,11 @@ inline bool saveOscSettings(const juce::File& file, const OscSettings& settings)
     xml->setAttribute("feedbackHost", settings.feedbackHost.trim());
     xml->setAttribute("feedbackPort", settings.feedbackPort);
     xml->setAttribute("clockFollow", settings.clockFollowEnabled ? 1 : 0);
+    for (const auto& mapping : settings.addressMap) {
+        auto* map = xml->createNewChildElement("Map");
+        map->setAttribute("from", juce::String(mapping.from));
+        map->setAttribute("to", juce::String(mapping.to));
+    }
     return file.getParentDirectory().createDirectory().wasOk() && xml->writeTo(file);
 }
 
@@ -73,6 +89,8 @@ public:
     std::function<void(const osc_control::Action&)> onAction;
     std::function<void(const osc_control::ClockAction&)> onClock;
     std::function<int()> trackCount = [] { return 0; };
+    // Custom addresses (message thread only, like every callback here).
+    osc_control::AddressMap addressMap;
 
     // False when the port cannot be bound. A second start closes the first.
     bool start(int port) {
@@ -102,7 +120,8 @@ private:
             else args.push_back({false, 0.0});
             if (args.size() > 4) break;
         }
-        const auto address = message.getAddressPattern().toString().toStdString();
+        const auto received = message.getAddressPattern().toString().toStdString();
+        const auto& address = osc_control::resolve(addressMap, received);
         if (onClock) {
             if (auto clock = osc_control::parseClock(address, args)) onClock(*clock);
         }
