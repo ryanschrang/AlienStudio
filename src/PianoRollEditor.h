@@ -16,6 +16,7 @@
 #include "PianoRollProgression.h"
 #include "PianoRollEuclidean.h"
 #include "PianoRollSeedMelody.h"
+#include "PianoRollBassLine.h"
 #include "PianoRollShapeMelody.h"
 #include "PianoRollScale.h"
 #include "PianoRollPitchRows.h"
@@ -157,6 +158,7 @@ public:
         tools.addItem("Pitch mirror", 21);  // MIDI-05: runs at once, like Reverse
         tools.addItem("Double", 22);        // MIDI-05
         tools.addItem("Stretch", 23);       // MIDI-05
+        tools.addItem("Bass line", 24);     // INTEL-01: from the Song chords
         tools.setSelectedId(1, juce::dontSendNotification);
         tools.setTooltip("Choose a note processing tool, then open its settings");
         tools.onChange = [this] {
@@ -239,6 +241,13 @@ public:
         seedMelodyPitches.addItem("Project scale", 2);
         seedMelodyPitches.addItem("Song chord tones", 3);
         seedMelodyPitches.setTooltip("Which pitches the melody may use. Song chord tones uses the project scale, or any pitch, where there is no chord.");
+        addChildComponent(bassStyle);   // INTEL-01 Bass line: which pattern the bass plays
+        bassStyle.setName("Bass line style");
+        bassStyle.addItem("Quarter notes", 1);
+        bassStyle.addItem("Root and fifth", 2);
+        bassStyle.addItem("Eighth notes", 3);
+        bassStyle.setSelectedId(1, juce::dontSendNotification);
+        bassStyle.setTooltip("The bass pattern: the chord's root on every beat, the root then the fifth, or eighth notes.");
         addChildComponent(euclideanPitchMode);
         euclideanPitchMode.setName("Euclidean pitch mode");
         euclideanPitchMode.addItem("MIDI pitch", 1);
@@ -528,6 +537,13 @@ public:
         for (const auto& span : songChordSpans())
             for (int step = span.start; step < span.end && step < pattern.loopSteps; ++step) classes[static_cast<std::size_t>(step)] = span.classes;
         return classes;
+    }
+    // INTEL-01: the Song chord's root pitch class at each whole step of the loop (-1 where there is no chord).
+    std::vector<int> songChordRootsByStep() const {
+        std::vector<int> roots(static_cast<std::size_t>(pattern.loopSteps), -1);
+        for (const auto& span : songChordSpans())
+            for (int step = span.start; step < span.end && step < pattern.loopSteps; ++step) roots[static_cast<std::size_t>(step)] = span.root;
+        return roots;
     }
     // INTEL-01: the pitch a note at `step` takes when Snap to Song chords is on and a Song chord is there (moving
     // `direction`: +1 up, -1 down, 0 placing), or nothing so the scale snap (or no snap) applies.
@@ -1009,6 +1025,8 @@ public:
             followProjectScale.setBounds(16, 113, 170, 26);
             useProjectScale.setBounds(194, 113, 170, 26);
             projectScaleSummary.setBounds(380, 113, juce::jmax(0, getWidth() - 580), 26);
+        } else if (tools.getSelectedId() == 24) {
+            bassStyle.setBounds(16, 113, 190, 26);
         } else if (tools.getSelectedId() == 18) {
             connectScale.setBounds(16, 113, 170, 26);
         } else if (tools.getSelectedId() == 22) {
@@ -1884,13 +1902,14 @@ private:
         exampleButton.setEnabled(pattern.notes.size() == 0);
         undoButton.setEnabled(canUndo());
         redoButton.setEnabled(canRedo());
-        applyButton.setEnabled(tools.getSelectedId() == 5 || tools.getSelectedId() == 6 || tools.getSelectedId() == 11 || tools.getSelectedId() == 12 || tools.getSelectedId() == 13 || tools.getSelectedId() == 17 || selection.count != 0);
+        applyButton.setEnabled(tools.getSelectedId() == 5 || tools.getSelectedId() == 6 || tools.getSelectedId() == 11 || tools.getSelectedId() == 12 || tools.getSelectedId() == 13 || tools.getSelectedId() == 17 || tools.getSelectedId() == 24 || selection.count != 0);
         if (panelOpen)
             panelTitle.setText(tools.getSelectedId() == 5
                                ? "Chord stamp at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 11 ? "Chord progression at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 12 ? "Euclidean rhythm at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 13 ? "Seed melody at step " + juce::String(insertionStep + 1.0, 3)
+                               : tools.getSelectedId() == 24 ? "Bass line at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 17 ? "Shape melody at step " + juce::String(insertionStep + 1.0, 3)
                                : tools.getSelectedId() == 6 ? "Scale highlighting and snapping"
                                : tools.getText() + " selected notes  |  "
@@ -2530,6 +2549,7 @@ private:
                                     : tool == 11 ? "Chord progression at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 12 ? "Euclidean rhythm at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 13 ? "Seed melody at step " + juce::String(insertionStep + 1.0, 3)
+                                    : tool == 24 ? "Bass line at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 17 ? "Shape melody at step " + juce::String(insertionStep + 1.0, 3)
                                     : tool == 6 ? "Scale highlighting and snapping"
                                     : tool == 10 ? "Arpeggiate selected chords"
@@ -2537,6 +2557,7 @@ private:
                                       + " selected", juce::dontSendNotification);
         panelHelp.setText(tool == 5 ? "Choose a voicing, preview it, then add the chord as one undoable edit."
                                     : tool == 11 ? "Four diatonic triads. 16 steps = one bar. Inserts at the cursor; existing notes are kept. Undo removes all four."
+                                    : tool == 24 ? "A bass line from the Song chord track: each chord's root low in the register, from the lowest pitch up. Inserts at the cursor; keeps existing notes. Needs Song chords."
                                     : tool == 13 ? "A melody from the seed (the same seed gives the same melody), up to an octave and a fifth above the lowest pitch. Inserts at the cursor; keeps existing notes."
                                     : tool == 12 ? "One sixteenth per step; half-step notes at velocity 102. Hits <= steps; rotation < steps. Inserts at cursor; keeps existing notes."
                                     : tool == 6 ? "Changes apply immediately. Snap affects newly drawn notes and pitch moves; existing notes stay unchanged."
@@ -2555,6 +2576,7 @@ private:
         applyButton.setButtonText(alien::locale::retranslate(tool == 6 ? "Done" : "Apply"));
         seed.setVisible(tool == 1 || tool == 3 || tool == 5 || tool == 12 || tool == 13 || tool == 16);
         seedMelodyPitches.setVisible(tool == 13 || tool == 17);
+        bassStyle.setVisible(tool == 24);
         shapeContour.setVisible(tool == 17);
         recombineMode.setVisible(tool == 16);
         seedMelodyPitches.setItemEnabled(2, projectMusicalScale.defined && projectMusicalScale.valid());
@@ -2619,6 +2641,11 @@ private:
             seed.setValue(chordSettings.inversion, juce::dontSendNotification);
             chordType.setSelectedId(static_cast<int>(chordSettings.type) + 1, juce::dontSendNotification);
             updateChordSource();
+        } else if (tool == 24) {
+            configureParameter(0, "Steps", "Bass line steps", 1, 64, bassLineSettings.steps);
+            configureParameter(1, "Lowest (MIDI)", "Bass line lowest MIDI pitch", 0, bassLineHighestLowest, bassLineSettings.lowest);
+            configureParameter(2, "Velocity", "Bass line velocity", 1, 127, bassLineSettings.velocity);
+            bassStyle.setSelectedId(static_cast<int>(bassLineSettings.style) + 1, juce::dontSendNotification);
         } else if (tool == 13) {
             configureParameter(0, "Steps", "Seed melody steps", 1, 64, seedMelodySettings.steps);
             configureParameter(1, "Density (%)", "Seed melody density percent", 0, 100, seedMelodySettings.density);
@@ -2738,7 +2765,7 @@ private:
         progressionMode.setVisible(false);
         for (auto& degree : progressionDegrees) degree.setVisible(false);
         for (auto* child : std::initializer_list<juce::Component*> { &panelTitle, &panelHelp, &applyButton,
-                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &recombineMode, &shapeContour,
+                                                                 &cancelButton, &seed, &seedLabel, &descending, &euclideanPitchMode, &seedMelodyPitches, &bassStyle, &recombineMode, &shapeContour,
                                                                  &euclideanDegree, &euclideanOctave, &randomizeScale, &randomizeChords, &connectScale, &doubleScale,
                                                                  &chordType, &chordTypeLabel, &previewChordButton, &useSongChord,
                                                                  &scaleRoot, &scaleRootLabel, &scaleType, &scaleTypeLabel,
@@ -2775,6 +2802,23 @@ private:
                     : result.status == SeedMelodyStatus::capacityExceeded ? "No changes: the melody exceeds the clip note limit."
                     : result.status == SeedMelodyStatus::noScale ? "No changes: define a project scale first, or choose Any pitch."
                     : "No changes: check Steps, Note every and the lowest pitch.";
+                panelHelp.setText(statusMessage, juce::dontSendNotification); updateSelection();
+            }
+            return;
+        }
+        if (tools.getSelectedId() == 24) {   // INTEL-01 Bass line
+            bassLineSettings = {static_cast<int>(parameters[0].getValue()), static_cast<int>(parameters[1].getValue()),
+                static_cast<int>(parameters[2].getValue()), static_cast<BassStyle>(std::clamp(bassStyle.getSelectedId() - 1, 0, 2))};
+            const auto roots = songChordAvailable ? songChordRootsByStep() : std::vector<int>{};
+            const auto result = insertBassLine(pattern, insertionStep, bassLineSettings, roots.empty() ? nullptr : &roots);
+            if (result.changed()) {
+                selection = result.selection; activeId = selection.ids[0]; changed(); endEdit(); closeToolPanel();
+            } else {
+                endEdit();
+                statusMessage = result.status == BassLineStatus::noChords ? "No changes: the Song has no chords for this clip. Add chords on the chord track first."
+                    : result.status == BassLineStatus::outOfBounds ? "No changes: the bass line does not fit after the cursor. Reduce Steps or move the cursor."
+                    : result.status == BassLineStatus::capacityExceeded ? "No changes: the bass line exceeds the clip note limit."
+                    : "No changes: check Steps, the lowest pitch and Velocity.";
                 panelHelp.setText(statusMessage, juce::dontSendNotification); updateSelection();
             }
             return;
@@ -3169,6 +3213,7 @@ private:
     bool songChordAvailable{};
     juce::ComboBox euclideanPitchMode, euclideanDegree;
     juce::ComboBox seedMelodyPitches;   // MIDI-05
+    juce::ComboBox bassStyle;           // INTEL-01
     juce::ComboBox recombineMode;       // MIDI-05
     juce::ComboBox shapeContour;        // MIDI-05
     juce::Slider euclideanOctave;
@@ -3210,6 +3255,7 @@ private:
     ArpeggiateSettings arpeggiateSettings;
     EuclideanSettings euclideanSettings;
     SeedMelodySettings seedMelodySettings;   // MIDI-05
+    BassLineSettings bassLineSettings;       // INTEL-01
     LegatoSettings legatoSettings;           // MIDI-05
     FlamSettings flamSettings;               // MIDI-05
     RecombineSettings recombineSettings;     // MIDI-05
