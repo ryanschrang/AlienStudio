@@ -1538,4 +1538,116 @@ private:
     std::array<std::array<BiquadState, 2>, 2> state{};
 };
 
+// Cabinet / Amp: tube-ish asymmetric drive into a speaker-cabinet filter bank
+// (Ableton Amp+Cabinet lite). No IR load and no fixed latency — dry and wet share
+// the sample index. Cab type sets high-pass / low-pass / presence; tone tilts the
+// presence shelf; character picks the soft-clip hardness.
+class CabinetAmp {
+public:
+    enum class Character { clean, crunch, hot };
+    enum class Cab { closed1x12, closed2x12, closed4x12, openBack };
+    struct Settings {
+        double driveDb{18};
+        Character character{Character::crunch};
+        Cab cab{Cab::closed2x12};
+        double tone{0.55}; // 0 dull … 1 bright presence
+        double mix{1}, outputDb{};
+    };
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&drive, &tone, &mix, &output}) control->configure(rate, 12);
+        ready = true; reset();
+    }
+    void reset() noexcept {
+        for (auto& c : highPass) c = {};
+        for (auto& c : lowPass) c = {};
+        for (auto& c : presence) c = {};
+        character = Character::crunch; cab = Cab::closed2x12; lastTone = -1;
+        snapNext = true; redesign();
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (!ready || samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) {
+            return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
+        };
+        s.driveDb = bounded(s.driveDb, 0, 40, 18);
+        s.tone = bounded(s.tone, 0, 1, 0.55);
+        s.mix = bounded(s.mix, 0, 1, 1);
+        s.outputDb = bounded(s.outputDb, -24, 12, 0);
+        if (snapNext) {
+            drive.reset(s.driveDb); tone.reset(s.tone); mix.reset(s.mix); output.reset(s.outputDb);
+            character = s.character; cab = s.cab; snapNext = false; redesign();
+        }
+        if (s.character != character || s.cab != cab) {
+            character = s.character; cab = s.cab;
+            for (auto& c : highPass) c = {};
+            for (auto& c : lowPass) c = {};
+            for (auto& c : presence) c = {};
+            redesign();
+        }
+        drive.setTarget(s.driveDb); tone.setTarget(s.tone); mix.setTarget(s.mix); output.setTarget(s.outputDb);
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            const double gain = dbToGain(drive.advance(1));
+            const double amount = mix.advance(1), trim = dbToGain(output.advance(1));
+            const double toneAmt = tone.advance(1);
+            if (toneAmt != lastTone) { lastTone = toneAmt; redesignPresence(toneAmt); }
+            double wetL = shape(dryL * gain), wetR = shape(dryR * gain);
+            wetL = highPass[0].process(hpCoeffs, wetL);
+            wetR = highPass[1].process(hpCoeffs, wetR);
+            wetL = lowPass[0].process(lpCoeffs, wetL);
+            wetR = lowPass[1].process(lpCoeffs, wetR);
+            wetL = presence[0].process(presenceCoeffs, wetL);
+            wetR = presence[1].process(presenceCoeffs, wetR);
+            // Presence can lift peaks above the amp curve; a light tanh keeps the wet path bounded.
+            wetL = std::tanh(wetL); wetR = std::tanh(wetR);
+            left[i] = static_cast<float>((dryL * (1.0 - amount) + wetL * amount) * trim);
+            right[i] = static_cast<float>((dryR * (1.0 - amount) + wetR * amount) * trim);
+        }
+    }
+private:
+    struct CabShape { double highPassHz, lowPassHz, presenceHz, presenceDb; };
+    static CabShape shapeFor(Cab c) noexcept {
+        switch (c) {
+            case Cab::closed1x12: return {95, 6200, 3200, 3.5};
+            case Cab::closed4x12: return {55, 4800, 2200, 2.0};
+            case Cab::openBack: return {110, 8500, 4000, 1.5};
+            default: return {70, 5500, 2800, 2.8}; // 2x12
+        }
+    }
+    double shape(double x) const noexcept {
+        // Clean ≈ gentle tanh; crunch adds even harmonics; hot is harder.
+        switch (character) {
+            case Character::clean: return std::tanh(x);
+            case Character::hot: {
+                const double y = x >= 0 ? std::tanh(1.6 * x) : std::tanh(2.2 * x) / 1.15;
+                return y;
+            }
+            default: { // crunch
+                const double y = x >= 0 ? std::tanh(x) : std::tanh(1.45 * x) / 1.45;
+                return y;
+            }
+        }
+    }
+    void redesign() noexcept {
+        const auto band = shapeFor(cab);
+        hpCoeffs = designFilter(FilterMode::highPass, band.highPassHz, MultimodeFilter::butterworthQ, rate);
+        lpCoeffs = designFilter(FilterMode::lowPass, band.lowPassHz, MultimodeFilter::butterworthQ, rate);
+        redesignPresence(tone.value());
+    }
+    void redesignPresence(double toneAmt) noexcept {
+        const auto band = shapeFor(cab);
+        // Tone 0 → −6 dB dull, 0.55 → cab default presence, 1 → +6 dB bright.
+        const double presenceDb = band.presenceDb + (toneAmt - 0.55) * (12.0 / 0.55);
+        presenceCoeffs = designBiquad(BiquadKind::peak, band.presenceHz, presenceDb, 0.9, rate);
+    }
+    double rate{44100}, lastTone{-1};
+    Smoother drive, tone, mix, output;
+    Character character{Character::crunch};
+    Cab cab{Cab::closed2x12};
+    BiquadCoefficients hpCoeffs{}, lpCoeffs{}, presenceCoeffs{};
+    std::array<BiquadState, 2> highPass{}, lowPass{}, presence{};
+    bool ready{}, snapNext{true};
+};
+
 } // namespace alien::dsp
