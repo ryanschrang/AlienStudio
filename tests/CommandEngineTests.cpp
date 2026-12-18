@@ -792,7 +792,7 @@ static void trackFolderCommandChecks() {
     require(c.undo() && d.trackFolders == folders, "undoing the delete brings the track back into the folder");
 }
 
-// PARITY-32 part 3b: each version change is one Undo step with a script form, and a frozen or missing track refuses.
+// PARITY-32 part 3b / playlists: each playlist change is one Undo step with a script form, and a frozen or missing track refuses.
 static void trackVersionCommandChecks() {
     using Action = cmd::TrackVersionAction;
     auto engine = std::make_unique<ToneEngine>();
@@ -801,17 +801,17 @@ static void trackVersionCommandChecks() {
     c.pushDocumentToEngine();
     c.markAsNewBaseline();
     const auto& song = c.document().timeline;
-    require(commands.execute(cmd::PlaceSongClip{0, 0, 0, 3840}).changed, "a clip to version");
+    require(commands.execute(cmd::PlaceSongClip{0, 0, 0, 3840}).changed, "a clip to playlist");
     require(commands.execute(cmd::EditTrackVersion{0, Action::add, 0, {}}).changed && song.versions.size() == 2 && song.parked.size() == 1
-                && c.undoLabel() == "Change track versions", "a new version");
+                && c.undoLabel() == "Change track playlists", "a new playlist");
     require(c.undo() && song.versions.empty() && song.parked.empty() && c.redo() && song.versions.size() == 2, "one Undo step");
     require(commands.execute(cmd::EditTrackVersion{0, Action::rename, 2, "Sparse"}).changed && song.versions[1].name == "Sparse", "rename");
-    require(commands.execute(cmd::DeleteSongClips{{song.regions[0].id}, false}).changed, "empty the new version");
-    require(commands.execute(cmd::EditTrackVersion{0, Action::play, 1, {}}).changed && song.regions.size() == 1, "the old version still has the clip");
+    require(commands.execute(cmd::DeleteSongClips{{song.regions[0].id}, false}).changed, "empty the new playlist");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::play, 1, {}}).changed && song.regions.size() == 1, "the old playlist still has the clip");
     const auto same = commands.execute(cmd::EditTrackVersion{0, Action::play, 1, {}});
-    require(same.ok && !same.changed, "playing the playing version changes nothing");
+    require(same.ok && !same.changed, "playing the playing playlist changes nothing");
     require(!commands.execute(cmd::EditTrackVersion{0, Action::play, 3, {}}).ok && !commands.execute(cmd::EditTrackVersion{99, Action::add, 0, {}}).ok
-                && !commands.execute(cmd::EditTrackVersion{0, Action::rename, 1, "  "}).ok, "a missing version, a missing track and a blank name are refused");
+                && !commands.execute(cmd::EditTrackVersion{0, Action::rename, 1, "  "}).ok, "a missing playlist, a missing track and a blank name are refused");
     juce::String error;
     const cmd::EditTrackVersion rename{0, Action::rename, 2, "Chorus"};
     const auto parsed = cmd::parse(cmd::name(cmd::Command{rename}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{rename}))), error);
@@ -819,7 +819,16 @@ static void trackVersionCommandChecks() {
     const auto* back = parsed ? std::get_if<cmd::EditTrackVersion>(&*parsed) : nullptr;
     require(back && back->track == 0 && back->action == Action::rename && back->version == 2 && back->name == "Chorus", "EditTrackVersion round-trips through its script form");
     require(!cmd::parse("EditTrackVersion", juce::JSON::parse("{\"track\": 0, \"action\": \"swap\"}"), error), "an unknown action is refused");
-    require(commands.execute(cmd::EditTrackVersion{0, Action::remove, 2, {}}).changed && song.versions.empty(), "delete the other version");
+    // Comp the parked playlist's clip range back into the empty active arrangement.
+    require(commands.execute(cmd::EditTrackVersion{0, Action::play, 2, {}}).changed && song.regions.empty(), "switch to the empty playlist");
+    require(commands.execute(cmd::CompTrackPlaylist{0, 1, 0, 3840}).changed && song.regions.size() == 1 && song.parked.size() == 1
+                && c.undoLabel() == "Comp track playlist", "comp from the inactive playlist");
+    const auto compScript = cmd::CompTrackPlaylist{0, 1, 0, 1920};
+    const auto parsedComp = cmd::parse(cmd::name(cmd::Command{compScript}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{compScript}))), error);
+    const auto* backComp = parsedComp ? std::get_if<cmd::CompTrackPlaylist>(&*parsedComp) : nullptr;
+    require(backComp && backComp->track == 0 && backComp->playlist == 1 && backComp->start == 0 && backComp->end == 1920, "CompTrackPlaylist round-trips");
+    require(!commands.execute(cmd::CompTrackPlaylist{0, 2, 0, 3840}).ok, "comping the active playlist is refused");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::remove, 2, {}}).changed && song.versions.empty(), "delete the other playlist");
 }
 
 // T1-07: what a one-track Song of one held note sounds like with these envelopes: the energy of each channel in the first
@@ -1504,6 +1513,7 @@ int main() {
     automationWriterChecks();
     automationClipsChecks();
     clipGrooveChecks();
+    grooveFileChecks();
     tempoRampChecks();
     automationToolsChecks();
     removeClipAudioChecks();

@@ -249,10 +249,11 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::stretch: return "Stretch " + clips + " to end at tick " + ticks;
         case Kind::envelope: return juce::String(edit->points.empty() ? "Remove the " : "Set the ")
             + timeline::envelopeTargetName(edit->target) + " envelope of " + clips;
-        case Kind::addVersion: return "Start a new version of track " + juce::String(edit->row + 1);
-        case Kind::playVersion: return "Play version " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1);
-        case Kind::renameVersion: return "Rename version " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1) + " to \"" + juce::String::fromUTF8(edit->name.c_str()).trim() + "\"";
-        case Kind::removeVersion: return "Delete version " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1);
+        case Kind::addVersion: return "Start a new playlist of track " + juce::String(edit->row + 1);
+        case Kind::playVersion: return "Play playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1);
+        case Kind::renameVersion: return "Rename playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1) + " to \"" + juce::String::fromUTF8(edit->name.c_str()).trim() + "\"";
+        case Kind::removeVersion: return "Delete playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1);
+        case Kind::compPlaylist: return "Comp ticks " + ticks + " to " + juce::String(edit->end) + " from playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1);
         case Kind::slip: return "Slip the source under " + clips + " by " + ticks + " ticks";
         case Kind::remove: return "Delete " + clips;
         case Kind::mute: return (edit->on ? "Mute " : "Unmute ") + clips;
@@ -1536,6 +1537,9 @@ std::optional<song_clip::Edit> songClipEdit(const Command& command) {
     if (const auto* c = std::get_if<EditTrackVersion>(&command)) {
         constexpr Kind kinds[] = {Kind::addVersion, Kind::playVersion, Kind::renameVersion, Kind::removeVersion};
         e.kind = kinds[static_cast<int>(c->action)]; e.row = c->track; e.index = c->version; e.name = c->name; return e;
+    }
+    if (const auto* c = std::get_if<CompTrackPlaylist>(&command)) {
+        e.kind = Kind::compPlaylist; e.row = c->track; e.index = c->playlist; e.ticks = c->start; e.end = c->end; return e;
     }
     if (const auto* c = std::get_if<SetSongClipEnvelope>(&command)) { e.kind = Kind::envelope; e.clips = {c->clip}; e.target = c->target; e.points = c->points; e.loop = c->loop; return e; }
     if (const auto* c = std::get_if<StretchSongClip>(&command)) { e.kind = Kind::stretch; e.clips = {c->clip}; e.ticks = c->tick; return e; }

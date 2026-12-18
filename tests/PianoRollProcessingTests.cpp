@@ -483,6 +483,7 @@ static void splitTests() {
 
 #include "PianoRollEuclideanTests.h"
 #include "PianoRollSeedMelodyTests.h"
+#include "PianoRollBassLineTests.h"
 #include "PianoRollLegatoTests.h"
 #include "PianoRollFlamTests.h"
 #include "PianoRollRecombineTests.h"
@@ -657,6 +658,7 @@ int main() {
     legatoTests();
     euclideanTests();
     seedMelodyTests();
+    bassLineTests();
     splitTests();
     transposeTests();
     selectionTests(); strumTests(); chopTests(); chopExpressionTests(); randomizeTests(); quantizeTests();

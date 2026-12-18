@@ -883,45 +883,50 @@ static void stretchChecks() {
 
 #include "SongSectionModelTests.h"
 #include "SongChordModelTests.h"
-// PARITY-32 part 3b: a track holds named versions of its arrangement; only the active one is in `regions`.
+// PARITY-32 part 3b / playlists: a track holds named playlists of its arrangement; only the active one is in `regions`.
 static void versionChecks() {
     Timeline t;
-    check(t.placeBars(0, 0, 0, 2) && t.placeBars(1, 0, 0, 2), "versions: two tracks with a clip each");
-    check(!t.newVersion(rackRowBase), "a rack lane takes no versions");
-    check(t.newVersion(0), "a new version of track 1");
+    check(t.placeBars(0, 0, 0, 2) && t.placeBars(1, 0, 0, 2), "playlists: two tracks with a clip each");
+    check(!t.newVersion(rackRowBase), "a rack lane takes no playlists");
+    check(t.newVersion(0), "a new playlist of track 1");
     auto v = t.versionsOf(0);
-    check(v.size() == 2 && !v[0]->active && v[1]->active && v[0]->name == "Version 1" && v[1]->name == "Version 2", "the old content is Version 1, the copy Version 2 and active");
+    check(v.size() == 2 && !v[0]->active && v[1]->active && v[0]->name == "Playlist 1" && v[1]->name == "Playlist 2", "the old content is Playlist 1, the copy Playlist 2 and active");
     check(t.regions.size() == 2 && t.parked.size() == 1 && t.valid(), "the copy plays, the original is parked");
-    check(t.move({t.regionAt(0, 0)->id}, 4 * ticksPerBar), "edit Version 2");
-    check(t.switchVersion(0, 1) && t.regionAt(0, 0) != nullptr && t.regionAt(0, 4 * ticksPerBar) == nullptr, "Version 1 kept its own arrangement");
+    check(t.move({t.regionAt(0, 0)->id}, 4 * ticksPerBar), "edit Playlist 2");
+    check(t.switchVersion(0, 1) && t.regionAt(0, 0) != nullptr && t.regionAt(0, 4 * ticksPerBar) == nullptr, "Playlist 1 kept its own arrangement");
     check(t.regionAt(1, 0) != nullptr && t.valid(), "the other track is untouched");
-    check(!t.switchVersion(0, 1), "switching to the version already playing changes nothing");
-    check(!t.switchVersion(0, 3) && !t.switchVersion(1, 1), "a version that does not exist is refused");
-    check(t.switchVersion(0, 2) && t.regionAt(0, 4 * ticksPerBar) != nullptr, "Version 2 comes back with its edit");
+    check(!t.switchVersion(0, 1), "switching to the playlist already playing changes nothing");
+    check(!t.switchVersion(0, 3) && !t.switchVersion(1, 1), "a playlist that does not exist is refused");
+    check(t.switchVersion(0, 2) && t.regionAt(0, 4 * ticksPerBar) != nullptr, "Playlist 2 comes back with its edit");
     check(t.contentEnd() == 6 * ticksPerBar && t.switchVersion(0, 1) && t.contentEnd() == 6 * ticksPerBar, "a parked clip still counts towards the song's length");
     check(t.renameVersion(0, 2, "Chorus idea") && t.versionsOf(0)[1]->name == "Chorus idea", "rename");
     check(!t.renameVersion(0, 2, "") && !t.renameVersion(0, 2, "Chorus idea"), "a blank or unchanged name is refused");
+    // Comp the moved clip from inactive Playlist 2 into the active Playlist 1 for that bar only.
+    check(t.compPlaylist(0, 2, 4 * ticksPerBar, 6 * ticksPerBar) && t.regionAt(0, 4 * ticksPerBar) != nullptr
+              && t.regionAt(0, 0) != nullptr && t.parked.size() == 1 && t.valid(), "comp pulls the parked clip into the active playlist");
+    check(!t.compPlaylist(0, 1, 0, ticksPerBar), "comping the active playlist is refused");
+    check(!t.compPlaylist(0, 2, 10 * ticksPerBar, 11 * ticksPerBar), "a range with no parked clips is refused");
 
     Timeline moved = t;
     moved.tracksSwapped(0, 1);
-    check(moved.versionsOf(1).size() == 2 && moved.versionsOf(0).empty() && moved.switchVersion(1, 2) && moved.regionAt(1, 4 * ticksPerBar) != nullptr && moved.valid(), "versions follow a moved track");
+    check(moved.versionsOf(1).size() == 2 && moved.versionsOf(0).empty() && moved.switchVersion(1, 2) && moved.regionAt(1, 4 * ticksPerBar) != nullptr && moved.valid(), "playlists follow a moved track");
     Timeline scenes = t;
     scenes.sceneInserted(0);
     check(scenes.parked.front().source == 1 && scenes.valid(), "parked clips follow a scene inserted above");
     Timeline gone = t;
     gone.trackDeleted(0);
-    check(gone.versions.empty() && gone.parked.empty() && gone.valid(), "deleting a track drops its versions");
+    check(gone.versions.empty() && gone.parked.empty() && gone.valid(), "deleting a track drops its playlists");
 
-    check(t.deleteVersion(0, 1) && t.versions.empty() && t.parked.empty() && t.regionAt(0, 4 * ticksPerBar) != nullptr, "deleting the active version plays the other, and one version is no list at all");
+    check(t.deleteVersion(0, 1) && t.versions.empty() && t.parked.empty() && t.regionAt(0, 4 * ticksPerBar) != nullptr, "deleting the active playlist plays the other, and one playlist is no list at all");
     check(!t.deleteVersion(0, 1), "nothing left to delete");
-    for (std::size_t i = 1; i < maxVersionsPerTrack; ++i) check(t.newVersion(0), "versions up to the limit");
+    for (std::size_t i = 1; i < maxVersionsPerTrack; ++i) check(t.newVersion(0), "playlists up to the limit");
     check(!t.newVersion(0) && t.valid(), "no more than the limit");
 
     Timeline bad = t;
     bad.versions.front().active = true;
-    check(!bad.valid(), "two active versions are damage");
+    check(!bad.valid(), "two active playlists are damage");
     bad = t; bad.parked.front().version = 0;
-    check(!bad.valid(), "a parked clip must name an inactive version");
+    check(!bad.valid(), "a parked clip must name an inactive playlist");
 }
 
 // PARITY-18 part 2: a clip's volume and pan envelopes, in ticks of its content so trims and splits keep them in place.

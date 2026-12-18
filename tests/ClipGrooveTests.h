@@ -2,6 +2,7 @@
 // PARITY-29 part 2: a groove a clip carries shapes how it plays and leaves its notes alone; Commit writes the same
 // result into the notes; the same groove always gives the same result.
 #include "PianoRollGroove.h"
+#include "PianoRollGrooveFile.h"
 
 static void clipGrooveChecks() {
     using namespace alien;
@@ -66,4 +67,67 @@ static void clipGrooveChecks() {
     for (plain.sample = 0; plain.sample < 1600; ++plain.sample) a1.nextSample(plain);
     for (grooved.sample = 0; grooved.sample < 1600; ++grooved.sample) a2.nextSample(grooved);
     require(plain.n > 0 && grooved.n > 0 && grooved.ev[0].first > plain.ev[0].first, "the player starts the swung note later than the straight one");
+}
+
+// PARITY-29 groove files: save and load give the same groove; anything malformed is refused with a reason.
+static void grooveFileChecks() {
+    using namespace alien;
+    groove::Template swing;
+    swing.grid[1] = {60, -0.2}; swing.grid[3] = {-45, 0.125}; swing.grid[15] = {120, 1.0}; swing.grid[7] = {-120, -1.0};
+    juce::String name, error;
+    groove::Template loaded;
+    const auto text = groove::grooveToText("1. Shuffle", swing);
+    require(groove::grooveFromText(text, name, loaded, error) && name == "1. Shuffle" && error.isEmpty(), "a groove file loads");
+    bool same = true;
+    for (std::size_t i = 0; i < swing.grid.size(); ++i)
+        same = same && loaded.grid[i].timingTicks == swing.grid[i].timingTicks && loaded.grid[i].velocityDelta == swing.grid[i].velocityDelta;
+    require(same, "a loaded groove has the saved timings and velocity changes exactly");
+    require(groove::grooveToText("1. Shuffle", swing) == text, "saving the same groove twice writes the same text");
+    // A loaded groove shapes notes the way the saved one did.
+    PianoRollPattern p; p.loopSteps = 16; p.add(60, 1.0, 1.0, 0.8f); p.add(62, 3.0, 1.0, 0.8f);
+    const groove::Settings settings{100, 100, 0, 100, 1};
+    const auto before = groove::apply(p, swing, settings), after = groove::apply(p, loaded, settings);
+    require(before && after && samePianoRollPattern(*before, *after), "a loaded groove commits the same result");
+
+    // File round trip, in a folder of our own.
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-groove-test-" + juce::String(juce::Time::currentTimeMillis()));
+    require(folder.createDirectory().wasOk(), "a test folder exists");
+    const auto file = folder.getChildFile("shuffle.agr");
+    require(groove::saveGrooveFile(file, "Shuffle", swing, error) && file.existsAsFile(), "a groove file is written");
+    groove::Template again; juce::String again_name;
+    require(groove::loadGrooveFile(file, again_name, again, error) && again_name == "Shuffle" && again.grid[1].timingTicks == 60, "a groove file is read back");
+    require(!groove::loadGrooveFile(folder.getChildFile("missing.agr"), again_name, again, error) && error.isNotEmpty(), "a missing file is refused");
+    const auto big = folder.getChildFile("big.agr");
+    big.replaceWithText(juce::String::repeatedString("x", groove::grooveFileMaxBytes + 1));
+    require(!groove::loadGrooveFile(big, again_name, again, error) && error.contains("too large"), "an oversized file is refused");
+    folder.deleteRecursively();
+
+    // Mutations: every one is refused, and the target is left as it was.
+    const auto refused = [&](const juce::String& bad) {
+        juce::String n = "keep"; groove::Template t = swing; juce::String e;
+        const bool ok = groove::grooveFromText(bad, n, t, e);
+        return !ok && e.isNotEmpty() && n == "keep" && t.grid[1].timingTicks == 60;
+    };
+    const auto mutate = [&](const juce::String& from, const juce::String& to) { return text.replace(from, to); };
+    require(refused("") && refused("not json") && refused("[]") && refused("{}"), "empty, non-JSON and empty objects are refused");
+    require(refused(mutate("alien-groove", "other")) && refused(mutate("\"version\": 1", "\"version\": 2")) && refused(mutate("\"version\": 1", "\"version\": \"1\"")), "a wrong format or version is refused");
+    require(refused(mutate("\"1. Shuffle\"", "\"\"")) && refused(mutate("\"1. Shuffle\"", "\"" + juce::String::repeatedString("a", 65) + "\"")) && refused(mutate("\"1. Shuffle\"", "\"a\\nb\"")) && refused(mutate("\"1. Shuffle\"", "7")), "a missing, long, multi-line or non-text name is refused");
+    require(refused(mutate("\"timing\": 60", "\"timing\": 121")) && refused(mutate("\"timing\": 60", "\"timing\": -121")) && refused(mutate("\"timing\": 60", "\"timing\": 60.5"))
+            && refused(mutate("\"timing\": 60", "\"timing\": 99999999999999")) && refused(mutate("\"timing\": 60", "\"timing\": \"60\"")), "timing outside half a step, fractional, huge or not a number is refused");
+    const auto withVelocity = [&](const juce::var& value) {
+        juce::var tree = juce::JSON::parse(text);
+        tree.getDynamicObject()->getProperty("cells").getArray()->getReference(15).getDynamicObject()->setProperty("velocity", value);
+        return juce::JSON::toString(tree);
+    };
+    require(refused(withVelocity(1.5)) && refused(withVelocity(-1.01)) && refused(withVelocity("1")) && refused(withVelocity(juce::var())), "a velocity change outside -1 to 1 or not a number is refused");
+    require(groove::grooveFromText(withVelocity(1), name, loaded, error) && loaded.grid[15].velocityDelta == 1.0, "a whole-number velocity change is accepted");
+    require(refused(mutate("\"timing\": 60", "\"timing\": null")) && refused(text.replace("\"cells\"", "\"cell\"")), "a missing field is refused");
+    auto fewer = text; fewer = fewer.replaceFirstOccurrenceOf("\"cells\": [", "\"cells\": [0,");
+    require(refused(fewer), "a cell that is not a cell is refused");
+    juce::var parsed = juce::JSON::parse(text);
+    auto* cells = parsed.getDynamicObject()->getProperty("cells").getArray();
+    cells->removeLast();
+    require(refused(juce::JSON::toString(parsed)), "fifteen cells are refused");
+    cells->add(cells->getFirst()); cells->add(cells->getFirst());
+    require(refused(juce::JSON::toString(parsed)), "seventeen cells are refused");
 }

@@ -17,7 +17,7 @@
 namespace alien::song_clip {
 enum class Kind { move, trimStart, trimEnd, slip, remove, mute, gain, fades, fadeIn, fadeOut, fadeShape, clearFades,
                   crossfade, group, ungroup, loopSource, reverse, split, duplicate, copy, comp, forget,
-                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections, stretch, addVersion, playVersion, renameVersion, removeVersion, envelope };
+                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections, stretch, addVersion, playVersion, renameVersion, removeVersion, envelope, compPlaylist };
 inline constexpr bool versionEdit(Kind k) noexcept { return k >= Kind::addVersion && k <= Kind::removeVersion; }
 // What a Song Paste carries: the copied clips, with rows and sources already this project's and starts relative to
 // the earliest, and the placement clips' notes and names as they were copied, so a paste can bring back one that was
@@ -57,8 +57,9 @@ struct Edit {
     std::vector<timeline::EnvelopePoint> points;   // envelope: the whole new list
     timeline::ClipEnvelopeTarget target{};         // envelope
     std::optional<std::int64_t> loop{};            // envelope: its repeat length in ticks, 0 follows the clip; absent keeps it
-    std::string name;               // renameVersion (`row` is the track, `index` the version's number from 1)
+    std::string name;               // renameVersion (`row` is the track, `index` the playlist/version number from 1)
     bool followAutomation{};      // move, copy, duplicate and trim: carry or trim track-owned automation
+    // compPlaylist: `row` is the track, `index` the playlist number from 1, `ticks`..`end` the range to pull in
 };
 
 inline bool audioOnly(Kind k) noexcept {
@@ -517,23 +518,29 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         std::sort(next.chords.begin(), next.chords.end(), [](const timeline::SongChord& p, const timeline::SongChord& q) { return p.start < q.start; });
         return settle(std::move(next), true);
     }
-    if (versionEdit(e.kind)) {
+    if (versionEdit(e.kind) || e.kind == Kind::compPlaylist) {
         if (e.row < 0 || e.row >= d.trackCount()) return refuse("That track does not exist.");
         const auto track = "track " + juce::String(e.row + 1);
-        if (d.tracks[static_cast<std::size_t>(e.row)].settings.frozen()) return refuse("Unfreeze " + track + " before changing its versions.");
+        if (d.tracks[static_cast<std::size_t>(e.row)].settings.frozen()) return refuse("Unfreeze " + track + " before changing its playlists.");
         const auto count = static_cast<int>(song.versionsOf(e.row).size());
-        if (e.kind != Kind::addVersion && (e.index < 1 || e.index > count)) return refuse("There is no version " + juce::String(e.index) + " on " + track + ".");
+        if (e.kind != Kind::addVersion && (e.index < 1 || e.index > count)) return refuse("There is no playlist " + juce::String(e.index) + " on " + track + ".");
         Timeline next = song;
         next.tempo = d.bpm;
         if (e.kind == Kind::addVersion) {
-            if (!next.newVersion(e.row)) return refuse("A track holds at most " + juce::String(static_cast<int>(timeline::maxVersionsPerTrack)) + " versions.");
+            if (!next.newVersion(e.row)) return refuse("A track holds at most " + juce::String(static_cast<int>(timeline::maxVersionsPerTrack)) + " playlists.");
         } else if (e.kind == Kind::playVersion) {
             if (song.versionsOf(e.row)[static_cast<std::size_t>(e.index - 1)]->active) return {};
-            if (!next.switchVersion(e.row, e.index)) return refuse("That version does not fit in the song.");
+            if (!next.switchVersion(e.row, e.index)) return refuse("That playlist does not fit in the song.");
         } else if (e.kind == Kind::renameVersion) {
-            if (juce::String::fromUTF8(e.name.c_str()).trim().isEmpty()) return refuse("A version name cannot be blank.");
+            if (juce::String::fromUTF8(e.name.c_str()).trim().isEmpty()) return refuse("A playlist name cannot be blank.");
             next.renameVersion(e.row, e.index, e.name);   // the same name again changes nothing
-        } else if (!next.deleteVersion(e.row, e.index)) return refuse("That version cannot be deleted.");
+        } else if (e.kind == Kind::compPlaylist) {
+            if (song.versionsOf(e.row)[static_cast<std::size_t>(e.index - 1)]->active)
+                return refuse("Comp from an inactive playlist, not the one that is already playing.");
+            if (e.ticks < 0 || e.end <= e.ticks || e.end > timeline::maxLength) return refuse("Choose a range inside the song.");
+            if (!next.compPlaylist(e.row, e.index, e.ticks, e.end) || !next.valid(d.trackCount(), d.sceneCount(), d.channelRack.patternCount))
+                return refuse("That playlist has no clips in that range.");
+        } else if (!next.deleteVersion(e.row, e.index)) return refuse("That playlist cannot be deleted.");
         return settle(std::move(next), true);
     }
     if (e.clips.empty()) return refuse("Choose at least one Song clip.");
@@ -668,7 +675,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::moveWarp: done = next.moveWarpMarker(ids[0], static_cast<std::size_t>(e.index), e.ticks); break;
     case Kind::removeWarp: done = next.removeWarpMarker(ids[0], static_cast<std::size_t>(e.index)); break;
     case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: case Kind::swapSections:
-    case Kind::addVersion: case Kind::playVersion: case Kind::renameVersion: case Kind::removeVersion: break;   // handled above
+    case Kind::addVersion: case Kind::playVersion: case Kind::renameVersion: case Kind::removeVersion: case Kind::compPlaylist: break;   // handled above
     }
     if (done && e.followAutomation && (e.kind == Kind::move || e.kind == Kind::copy || e.kind == Kind::duplicate
                                       || e.kind == Kind::trimStart || e.kind == Kind::trimEnd || e.kind == Kind::remove)) {

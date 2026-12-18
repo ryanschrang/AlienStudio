@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 27> catalog{{
+inline constexpr std::array<Info, 28> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -55,6 +55,8 @@ inline constexpr std::array<Info, 27> catalog{{
     {"autofilter", "Alien Auto Filter", "Resonant multimode filter with free-running LFO on cutoff, depth, shape, mix and output"},
     // T2-02 residual: Cabinet/Amp after guitar overdrive chains (append-only).
     {"cabinet", "Alien Cabinet/Amp", "Amp drive into a speaker-cabinet filter bank with character, cab type, tone, mix and output"},
+    // T2-02 residual: Beat Repeat after Cabinet/Amp (append-only).
+    {"beatrepeat", "Alien Beat Repeat", "Tempo-synced grid capture and gated looping with variation and mix"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -155,6 +157,13 @@ inline constexpr const char *drive = "drive", *character = "character", *cab = "
 inline const juce::StringArray& characterNames() { static const juce::StringArray n{"Clean", "Crunch", "Hot"}; return n; }
 inline const juce::StringArray& cabNames() {
     static const juce::StringArray n{"1x12 Closed", "2x12 Closed", "4x12 Closed", "Open back"};
+    return n;
+}
+}
+namespace beatrepeat {
+inline constexpr const char *interval = "interval", *gate = "gate", *variation = "variation", *mix = "mix";
+inline const juce::StringArray& intervalNames() {
+    static const juce::StringArray n{"1/32", "1/16", "1/8", "1/8 triplet", "1/4", "1/2", "1 bar", "2 bars"};
     return n;
 }
 }
@@ -1342,6 +1351,47 @@ private:
     dsp::CabinetAmp engine;
 };
 
+class BeatRepeatEffect final : public Effect {
+public:
+    BeatRepeatEffect() : Effect(catalog[27], layout()) {
+        interval = source(beatrepeat::interval); gate = source(beatrepeat::gate);
+        variation = source(beatrepeat::variation); mix = source(beatrepeat::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings(hostTempo()));
+    }
+    double getTailLengthSeconds() const override { return 0; }
+    dsp::BeatRepeat::Settings settings(double bpm) const noexcept {
+        dsp::BeatRepeat::Settings s;
+        s.interval = std::clamp(static_cast<int>(value(interval) + 0.5), 0, static_cast<int>(dsp::beatRepeatBeats.size()) - 1);
+        s.gate = value(gate); s.variation = value(variation); s.mix = value(mix); s.bpm = bpm;
+        return s;
+    }
+private:
+    double hostTempo() const noexcept {
+        if (auto* head = getPlayHead())
+            if (auto position = head->getPosition())
+                if (auto bpm = position->getBpm()) return *bpm;
+        return 120.0;
+    }
+    static Layout layout() {
+        Layout l;
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{beatrepeat::interval, 1}, "Interval",
+                                                           beatrepeat::intervalNames(), 1));
+        l.add(floatParameter(beatrepeat::gate, "Gate", {0, 1, 0}, .5f, percentFormat()));
+        l.add(floatParameter(beatrepeat::variation, "Variation", {0, 1, 0}, 0, percentFormat()));
+        l.add(floatParameter(beatrepeat::mix, "Mix", {0, 1, 0}, .5f, percentFormat()));
+        return l;
+    }
+    Source interval, gate, variation, mix;
+    dsp::BeatRepeat engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1379,6 +1429,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[24].id) return std::make_unique<VinylEffect>();
     if (id == catalog[25].id) return std::make_unique<AutoFilterEffect>();
     if (id == catalog[26].id) return std::make_unique<CabinetAmpEffect>();
+    if (id == catalog[27].id) return std::make_unique<BeatRepeatEffect>();
     return {};
 }
 

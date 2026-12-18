@@ -1526,6 +1526,28 @@ static void fadeShapeTests() {
     require(worst < 1.0e-4, "an S-curve crossfade follows the S on both sides");
 }
 
+// PARITY-32 playlists: only the active playlist's clips sound; switching changes playback without losing the other.
+static void playlistPlaybackTests() {
+    Rig a, b;
+    auto songA = newSong(4), songB = newSong(4);
+    songA->clips[0][0].pattern = oneNote(60, 0, 4);
+    songB->clips[0][0].pattern = oneNote(60, 0, 4);
+    place(*songA, regionOf(0, 0, 0, 2 * ticksPerBar));
+    place(*songB, regionOf(0, 0, 0, 2 * ticksPerBar));
+    require(songA->timeline.newVersion(0), "playlist fixture: alternate take");
+    require(songA->timeline.move({songA->timeline.regions.front().id}, 2 * ticksPerBar), "move the active playlist later");
+    require(songA->timeline.switchVersion(0, 1), "play the earlier playlist");
+    // songA now plays at bar 0 (playlist 1); songB still has its clip at bar 0 but we compare against playlist 2's later placement.
+    auto later = std::make_shared<alien::ArrangementPlayback>(*songA);
+    require(later->timeline.switchVersion(0, 2), "playlist 2 for the second render");
+    a.publish(songA); b.publish(later);
+    a.seek(0); a.play(); a.render(barFrames);
+    b.seek(0); b.play(); b.render(barFrames);
+    require(a.energy(0, barFrames / 2) > 0.001, "the active playlist sounds at its clip");
+    require(b.energy(0, barFrames / 2) == 0, "the inactive playlist's later clip does not sound yet");
+    require(a.energy(0, barFrames) > b.energy(0, barFrames), "switching playlists changes what plays");
+}
+
 static void takeCompPlaybackTests() {
     const auto first = makeSine(2, 220), second = makeSine(2, 660);
     auto song = newSong(2);
@@ -1727,6 +1749,7 @@ int main() {
     timed("live Re-Pitch", liveRepitchChecks);
     timed("warped audio", warpedPlaybackChecks);
     timed("streamed Session rack scene", streamedSessionRackScene);
+    timed("track playlists", playlistPlaybackTests);
     timed("take comp", takeCompPlaybackTests);
     timed("fades", fadeTests);
     timed("fade shapes", fadeShapeTests);

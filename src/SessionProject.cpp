@@ -905,15 +905,15 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             regions.add(value);
         }
         timelineObject->setProperty("regions", juce::var(regions));
-        if (!project.timeline.versions.empty()) {   // format 110: track versions
-            juce::Array<juce::var> versions;
+        if (!project.timeline.versions.empty()) {   // format 123: track playlists (format 110 wrote "versions")
+            juce::Array<juce::var> playlists;
             for (const auto& v : project.timeline.versions) {
                 auto value = juce::var(new juce::DynamicObject()); auto* object = value.getDynamicObject();
                 object->setProperty("row", v.row); object->setProperty("name", juce::String::fromUTF8(v.name.c_str()));
                 object->setProperty("active", v.active);
-                versions.add(value);
+                playlists.add(value);
             }
-            timelineObject->setProperty("versions", juce::var(versions));
+            timelineObject->setProperty("playlists", juce::var(playlists));
         }
         juce::Array<juce::var> automationValues;
         for (const auto& lane : project.timeline.automationLanes) {
@@ -1223,17 +1223,24 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
         || markers->size() > static_cast<int>(timeline::maxMarkers)) {
         error = "The project's timeline has too many regions or markers."; return false;
     }
-    if (object->hasProperty("versions")) {
-        const auto value = object->getProperty("versions"); const auto* list = value.getArray();
-        if (list == nullptr || list->size() > static_cast<int>(timeline::maxVersionsPerTrack * maxSessionTracks)) { error = "Invalid track versions."; return false; }
+    const auto readPlaylists = [&](const juce::var& value, const char* badList, const char* badFields) {
+        const auto* list = value.getArray();
+        if (list == nullptr || list->size() > static_cast<int>(timeline::maxVersionsPerTrack * maxSessionTracks)) { error = badList; return false; }
         for (const auto& item : *list) {
             const auto* v = item.getDynamicObject();
             if (!v || !v->getProperty("row").isInt() || !v->getProperty("name").isString() || !v->getProperty("active").isBool()) {
-                error = "Invalid track version fields."; return false;
+                error = badFields; return false;
             }
             parsed.versions.push_back({timeline::newId(), static_cast<int>(v->getProperty("row")),
                 v->getProperty("name").toString().toStdString(), static_cast<bool>(v->getProperty("active"))});
         }
+        return true;
+    };
+    // Format 123 writes "playlists"; format 110–122 wrote "versions". Prefer playlists when both are present.
+    if (object->hasProperty("playlists")) {
+        if (!readPlaylists(object->getProperty("playlists"), "Invalid track playlists.", "Invalid track playlist fields.")) return false;
+    } else if (object->hasProperty("versions")) {
+        if (!readPlaylists(object->getProperty("versions"), "Invalid track versions.", "Invalid track version fields.")) return false;
     }
     std::vector<std::pair<int, std::uint32_t>> groups;
     for (const auto& item : *regions) {
@@ -2114,6 +2121,12 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             for (const auto& region : *list)
                 if (region.clip != 0 && (formatVersion < 24 || (formatVersion < 117 && list == &parsed.timeline.takes))) { error = "A timeline region names an invalid clip."; return false; }
         if (formatVersion < 110 && !parsed.timeline.versions.empty()) { error = "Track versions require format 110."; return false; }
+        if (formatVersion < 123) {
+            if (const auto* timelineObject = rootObject->getProperty("timeline").getDynamicObject();
+                timelineObject != nullptr && timelineObject->hasProperty("playlists")) {
+                error = "Track playlists require format 123."; return false;
+            }
+        }
         if (formatVersion < 111)
             for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)

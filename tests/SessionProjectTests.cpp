@@ -568,26 +568,36 @@ static void takeFormatTests() {
 
 static void trackVersionFormatTests() {
     alien::SessionProjectData source;
-    require(source.timeline.placeBars(0, 1, 0, 1), "versions format clip");
-    source.clips[1][0].audioFilePath = "C:/versions/loop.wav";
-    require(source.timeline.newVersion(0) && source.timeline.renameVersion(0, 2, "Sparse"), "versions format fixture");
-    require(source.timeline.move({source.timeline.regions[0].id}, 3840), "versions format edit");
+    require(source.timeline.placeBars(0, 1, 0, 1), "playlists format clip");
+    source.clips[1][0].audioFilePath = "C:/playlists/loop.wav";
+    require(source.timeline.newVersion(0) && source.timeline.renameVersion(0, 2, "Sparse"), "playlists format fixture");
+    require(source.timeline.move({source.timeline.regions[0].id}, 3840), "playlists format edit");
     alien::SessionProjectData loaded; juce::String error;
     const auto json = alien::serializeSessionProject(source);
-    require(json.isNotEmpty() && alien::parseSessionProject(json, loaded, error), "versions round-trip");
+    require(json.isNotEmpty() && alien::parseSessionProject(json, loaded, error), "playlists round-trip");
+    require(juce::JSON::parse(json).getProperty("timeline", {}).getDynamicObject()->hasProperty("playlists")
+        && !juce::JSON::parse(json).getProperty("timeline", {}).getDynamicObject()->hasProperty("versions"), "format 123 writes playlists");
     require(loaded.timeline.versions.size() == 2 && loaded.timeline.versions[1].name == "Sparse" && loaded.timeline.versions[1].active
         && loaded.timeline.parked.size() == 1 && loaded.timeline.regions.size() == 1 && loaded.timeline.regions[0].start == 3840, "names, the playing one and each arrangement survive");
-    require(loaded.timeline.switchVersion(0, 1) && loaded.timeline.regions[0].start == 0, "the loaded version 1 plays again");
+    require(loaded.timeline.switchVersion(0, 1) && loaded.timeline.regions[0].start == 0, "the loaded playlist 1 plays again");
     const auto prior = loaded.timeline;
     const auto damaged = [&](auto edit, const char* why) {
         auto broken = juce::JSON::parse(json);
         edit(*broken.getProperty("timeline", {}).getDynamicObject(), *broken.getDynamicObject());
         require(!alien::parseSessionProject(juce::JSON::toString(broken), loaded, error) && loaded.timeline == prior, why);
     };
-    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.getProperty("versions").getArray()->getReference(0).getDynamicObject()->setProperty("active", true); }, "two playing versions are refused");
-    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { auto* r = t.getProperty("regions").getArray(); r->getReference(r->size() - 1).getDynamicObject()->setProperty("version", 9); }, "a clip of a missing version is refused");
-    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.removeProperty("versions"); }, "parked clips without their versions are refused");
-    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 109); }, "versions need format 110");
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.getProperty("playlists").getArray()->getReference(0).getDynamicObject()->setProperty("active", true); }, "two playing playlists are refused");
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { auto* r = t.getProperty("regions").getArray(); r->getReference(r->size() - 1).getDynamicObject()->setProperty("version", 9); }, "a clip of a missing playlist is refused");
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.removeProperty("playlists"); }, "parked clips without their playlists are refused");
+    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 109); }, "legacy versions need format 110");
+    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 122); }, "playlists need format 123");
+    // Format 110–122 projects that still write "versions" keep loading.
+    auto legacy = juce::JSON::parse(json);
+    legacy.getDynamicObject()->setProperty("version", 110);
+    auto* timeline = legacy.getProperty("timeline", {}).getDynamicObject();
+    timeline->setProperty("versions", timeline->getProperty("playlists"));
+    timeline->removeProperty("playlists");
+    require(alien::parseSessionProject(juce::JSON::toString(legacy), loaded, error) && loaded.timeline.versions.size() == 2, "format 110 versions still load");
 }
 
 static void clipEnvelopeFormatTests() {

@@ -1,27 +1,39 @@
 #pragma once
-// PARITY-19 (slice 1): the opt-in OSC listener. Off unless Alien Studio's OscRemote.xml (beside AudioDevice.xml in
-// the application-data folder) says enabled="1"; then it listens on that UDP port and hands each accepted message
-// to `onAction` on the message thread. The audio thread is never involved. JUCE's receiver listens on every network
-// interface and OSC has no authentication, so anyone on the network can send these few controls: leave it off on
-// untrusted networks.
+// PARITY-19: opt-in OSC listener and optional feedback sender. Off unless Alien Studio's OscRemote.xml (beside
+// AudioDevice.xml in the application-data folder) says enabled="1"; then it listens on that UDP port and hands each
+// accepted message to `onAction` on the message thread. Feedback (when feedbackEnabled="1") sends transport/tempo
+// and mute/solo mirrors to feedbackHost:feedbackPort. The audio thread is never involved. JUCE's receiver listens on
+// every network interface and OSC has no authentication, so anyone on the network can send these few controls: leave
+// it off on untrusted networks.
 #include "OscControl.h"
 #include <juce_core/juce_core.h>
 #include <juce_osc/juce_osc.h>
 #include <functional>
+#include <memory>
 
 namespace alien {
 
 struct OscSettings {
     bool enabled{false};
     int port{9000};
+    bool feedbackEnabled{false};
+    juce::String feedbackHost{"127.0.0.1"};
+    int feedbackPort{9001};
+
     static bool validPort(int p) noexcept { return p >= 1024 && p <= 65535; }
+    // Hostname or dotted IPv4; no spaces; keep it short enough for a settings field.
+    static bool validHost(const juce::String& host) noexcept {
+        const auto trimmed = host.trim();
+        return trimmed.isNotEmpty() && trimmed.length() <= 253 && !trimmed.containsAnyOf(" \t\r\n");
+    }
     bool operator==(const OscSettings&) const = default;
 };
 
 inline juce::File oscSettingsFile() {
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Alien Studio").getChildFile("OscRemote.xml");
 }
-// A missing, unreadable or invalid file means off (and the default port).
+
+// A missing, unreadable or invalid file means off (and the default ports/host).
 inline OscSettings loadOscSettings(const juce::File& file) {
     OscSettings settings;
     if (!file.existsAsFile()) return settings;
@@ -30,7 +42,25 @@ inline OscSettings loadOscSettings(const juce::File& file) {
     const int port = xml->getIntAttribute("port", settings.port);
     if (OscSettings::validPort(port)) settings.port = port;
     settings.enabled = xml->getIntAttribute("enabled", 0) == 1;
+    settings.feedbackEnabled = xml->getIntAttribute("feedbackEnabled", 0) == 1;
+    const auto host = xml->getStringAttribute("feedbackHost", settings.feedbackHost).trim();
+    if (OscSettings::validHost(host)) settings.feedbackHost = host;
+    const int feedbackPort = xml->getIntAttribute("feedbackPort", settings.feedbackPort);
+    if (OscSettings::validPort(feedbackPort)) settings.feedbackPort = feedbackPort;
     return settings;
+}
+
+inline bool saveOscSettings(const juce::File& file, const OscSettings& settings) {
+    if (!OscSettings::validPort(settings.port) || !OscSettings::validPort(settings.feedbackPort)
+        || !OscSettings::validHost(settings.feedbackHost))
+        return false;
+    auto xml = std::make_unique<juce::XmlElement>("OSC");
+    xml->setAttribute("enabled", settings.enabled ? 1 : 0);
+    xml->setAttribute("port", settings.port);
+    xml->setAttribute("feedbackEnabled", settings.feedbackEnabled ? 1 : 0);
+    xml->setAttribute("feedbackHost", settings.feedbackHost.trim());
+    xml->setAttribute("feedbackPort", settings.feedbackPort);
+    return file.getParentDirectory().createDirectory().wasOk() && xml->writeTo(file);
 }
 
 class OscRemote final : private juce::OSCReceiver::Listener<juce::OSCReceiver::MessageLoopCallback> {
@@ -81,6 +111,43 @@ private:
     juce::OSCReceiver receiver;
     bool listening{false};
     int boundPort{0};
+};
+
+// Message-thread OSC feedback sender. Connects to one peer; send() is a no-op when disconnected.
+class OscFeedback {
+public:
+    bool connect(const juce::String& host, int port) {
+        disconnect();
+        if (!OscSettings::validHost(host) || !OscSettings::validPort(port)) return false;
+        if (!sender.connect(host.trim(), port)) return false;
+        connected = true;
+        peerHost = host.trim();
+        peerPort = port;
+        return true;
+    }
+    void disconnect() {
+        if (!connected) return;
+        sender.disconnect();
+        connected = false;
+        peerHost = {};
+        peerPort = 0;
+    }
+    bool isConnected() const noexcept { return connected; }
+    juce::String host() const { return peerHost; }
+    int port() const noexcept { return peerPort; }
+
+    bool send(const osc_control::Feedback& message) {
+        if (!connected) return false;
+        return sender.send(juce::OSCMessage(message.address.c_str(), message.value));
+    }
+
+    ~OscFeedback() { disconnect(); }
+
+private:
+    juce::OSCSender sender;
+    bool connected{false};
+    juce::String peerHost;
+    int peerPort{0};
 };
 
 }

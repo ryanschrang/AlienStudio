@@ -57,6 +57,10 @@ inline command::Result forgetTake(ProjectController& controller, std::uint32_t i
 inline command::Result compTake(ProjectController& controller, std::uint32_t id, std::int64_t from, std::int64_t to) {
     return command::CommandEngine(controller).execute(command::CompSongTake{id, from, to});
 }
+// Pulls `from`..`to` from an inactive track playlist into the active arrangement (CompTrackPlaylist).
+inline command::Result compPlaylist(ProjectController& controller, int track, int playlist, std::int64_t from, std::int64_t to) {
+    return command::CommandEngine(controller).execute(command::CompTrackPlaylist{track, playlist, from, to});
+}
 // Turns warp on for an audio clip, fitting its source to it (SetSongClipWarp), as one undo step.
 inline command::Result enableWarp(ProjectController& controller, std::uint32_t id) {
     const auto markers = controller.fittedWarp(id);
@@ -76,10 +80,11 @@ public:
     static constexpr int smallRowHeight = 30, largeRowHeight = 74;
     static constexpr int inlineAutomationHeight = 124;
     static constexpr int takeLaneHeight = 30;   // one recording take under its track, when the track shows its take lanes
+    static constexpr int playlistLaneHeight = 30;   // one inactive playlist under its track, when playlist lanes are shown
     static constexpr float fadeHandleHeight = 10.0f;   // the top strip of an audio clip where its fade handles are grabbed
     static constexpr double minPixelsPerTick = 0.00001, maxPixelsPerTick = 0.6, defaultPixelsPerTick = 64.0 / 3840.0;
 
-    enum class Zone { none, corner, header, markerStrip, loopStrip, ruler, region, lane, take, sectionStrip, chordStrip };
+    enum class Zone { none, corner, header, markerStrip, loopStrip, ruler, region, lane, take, playlist, sectionStrip, chordStrip };
     enum class Edge { none, left, right };
     struct Hit {
         Zone zone{Zone::none};
@@ -93,6 +98,9 @@ public:
         std::uint32_t take{0};    // a take lane under a track (its label in the header, or the lane itself)
         int warp{-1}; // index of a marker handle along the bottom of the region
         int takeLane{-1};         // which of the track's take lanes, from 0
+        std::uint32_t playlist{}; // an inactive playlist lane under a track (TrackVersion id)
+        int playlistLane{-1};     // which inactive playlist lane, from 0
+        int playlistNumber{};     // 1-based index in versionsOf for CompTrackPlaylist
         std::uint32_t section{};
         std::uint32_t chord{};
     };
@@ -261,7 +269,9 @@ public:
     double tickAtX(double x) const noexcept { return scrollX + (x - headerWidth) / ppt; }
     int rowTop(int displayRow) const noexcept { return topHeight + displayRow * rowPx + extraLanesAbove(displayRow) - scrollYpx; }
     int blockHeight(int displayRow) const noexcept {
-        return rowHeightAt(displayRow) + automationHeightAt(displayRow) + takeLaneCount(timelineRow(displayRow)) * takeLaneHeight;
+        const int row = timelineRow(displayRow);
+        return rowHeightAt(displayRow) + automationHeightAt(displayRow)
+            + takeLaneCount(row) * takeLaneHeight + playlistLaneCount(row) * playlistLaneHeight;
     }
     int automationHeightAt(int displayRow) const noexcept {
         return inlineAutomationRow >= 0 && displayRow == inlineAutomationRow && !rowHidden(displayRow) ? inlineAutomationHeight : 0;
@@ -281,7 +291,7 @@ public:
     int displayRowAt(int y) const noexcept {
         if (y < topHeight) return -1;
         const int at = y - topHeight + scrollYpx;
-        if (laneTracks.empty() && inlineAutomationRow < 0 && trackHeights.empty() && controller.document().trackFolders.empty()) {
+        if (laneTracks.empty() && playlistTracks.empty() && inlineAutomationRow < 0 && trackHeights.empty() && controller.document().trackFolders.empty()) {
             const int row = at / rowPx;
             return row >= 0 && row < displayRowCount() ? row : -1;
         }
@@ -355,10 +365,13 @@ public:
     }
     int extraLanesAboveFixed(int displayRow) const noexcept {
         const int automation = inlineAutomationRow >= 0 && inlineAutomationRow < displayRow && !rowHidden(inlineAutomationRow) ? inlineAutomationHeight : 0;
-        if (laneTracks.empty()) return automation;
-        int lanes = 0;
-        for (int t = 0, tracks = std::min(displayRow, trackCount()); t < tracks; ++t) lanes += takeLaneCount(t);
-        return automation + lanes * takeLaneHeight;
+        if (laneTracks.empty() && playlistTracks.empty()) return automation;
+        int takeLanes = 0, playLanes = 0;
+        for (int t = 0, tracks = std::min(displayRow, trackCount()); t < tracks; ++t) {
+            takeLanes += takeLaneCount(t);
+            playLanes += playlistLaneCount(t);
+        }
+        return automation + takeLanes * takeLaneHeight + playLanes * playlistLaneHeight;
     }
     bool setTakeLanesShown(int track, bool show) {
         const auto& d = controller.document();
@@ -373,6 +386,64 @@ public:
     bool toggleTakeLanes(int track) {
         if (!takeLanesShown(track) && takesOf(track).empty()) { say("This track has no recording takes yet."); return false; }
         return setTakeLanesShown(track, !takeLanesShown(track));
+    }
+    // ---- playlist lanes (PARITY-32) ------------------------------------------------------------------------------------
+    // Inactive playlists of a track can open under its row (view-only, like take lanes). Comp a range into the active one.
+    bool playlistLanesShown(int track) const noexcept {
+        const auto& d = controller.document();
+        if (playlistScope != d.identityScope) return false;
+        if (track < 0 || track >= d.trackCount()) return false;
+        return std::find(playlistTracks.begin(), playlistTracks.end(), d.trackId(TrackRole::session, track)) != playlistTracks.end();
+    }
+    int playlistLaneCount(int row) const noexcept {
+        if (playlistTracks.empty() || !playlistLanesShown(row) || rowHidden(row)) return 0;
+        return static_cast<int>(committed().parkedPlaylistsOf(row).size());
+    }
+    bool setPlaylistLanesShown(int track, bool show) {
+        const auto& d = controller.document();
+        if (track < 0 || track >= d.trackCount() || playlistLanesShown(track) == show) return false;
+        if (playlistScope != d.identityScope) { playlistTracks.clear(); playlistScope = d.identityScope; }
+        const auto id = d.trackId(TrackRole::session, track);
+        if (show) playlistTracks.push_back(id); else std::erase(playlistTracks, id);
+        scrollYpx = std::clamp(scrollYpx, 0, maxScrollY());
+        repaint(); notifyView();
+        return true;
+    }
+    bool togglePlaylistLanes(int track) {
+        if (!playlistLanesShown(track) && committed().versionsOf(track).empty()) {
+            say("This track has no playlists yet. Make one from the track header menu.");
+            return false;
+        }
+        return setPlaylistLanesShown(track, !playlistLanesShown(track));
+    }
+    juce::Rectangle<int> playlistLaneBounds(int track, int lane) const noexcept {
+        const int displayRow = displayRowOf(track);
+        return {0, rowTop(displayRow) + rowHeightAt(displayRow) + automationHeightAt(displayRow)
+                    + takeLaneCount(track) * takeLaneHeight + lane * playlistLaneHeight,
+                getWidth(), playlistLaneHeight};
+    }
+    juce::Rectangle<int> playlistLanesButtonRect(int displayRow) const {
+        return {headerWidth - 52, rowTop(displayRow) + 28, 20, 11};
+    }
+    // 1-based playlist number for an inactive playlist id on a track, or 0.
+    int playlistNumberOf(int track, std::uint32_t id) const noexcept {
+        int number = 0;
+        for (const auto* v : committed().versionsOf(track)) {
+            ++number;
+            if (v->id == id) return v->active ? 0 : number;
+        }
+        return 0;
+    }
+    bool compFromPlaylist(int track, int playlist, std::int64_t from, std::int64_t to) {
+        if (controller.isBusy()) { say("Wait for the save, import or export to finish before changing the arrangement."); return false; }
+        const auto result = tlui::compPlaylist(controller, track, playlist, from, to);
+        if (!result.ok) say(result.error);
+        const bool done = result.changed;
+        if (done) {
+            afterEdit();
+            say("Comped bar " + barBeat(from) + " to " + barBeat(to) + " from the playlist. Undo restores the previous arrangement.");
+        }
+        return done;
     }
     // Lane `lane` under a track, across the header and the lanes.
     juce::Rectangle<int> takeLaneBounds(int track, int lane) const noexcept {
@@ -635,10 +706,11 @@ public:
         if (!markerThere) selectedMarker = 0;
         if (takeById(selectedTake) == nullptr) selectedTake = 0;
         if (laneScope != controller.document().identityScope) {
-            laneTracks.clear(); trackHeights.clear(); laneScope = controller.document().identityScope; timeSelection.reset();
+            laneTracks.clear(); playlistTracks.clear(); trackHeights.clear(); laneScope = playlistScope = controller.document().identityScope; timeSelection.reset();
         }
         if (timeSelection && timeSelection->second > t.length()) timeSelection.reset();
         std::erase_if(laneTracks, [&](TrackId id) { return controller.document().trackSlot(id, TrackRole::session) < 0; });
+        std::erase_if(playlistTracks, [&](TrackId id) { return controller.document().trackSlot(id, TrackRole::session) < 0; });
         std::erase_if(trackHeights, [&](const auto& own) { return controller.document().trackSlot(own.first, TrackRole::session) < 0; });
         cursor = std::clamp<std::int64_t>(cursor, 0, t.length());
         const int d = displayRowOf(focus);
@@ -1332,7 +1404,7 @@ public:
                    cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
-                   cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdVersionBase = 240,
+                   cmdVersionNew = 230, cmdVersionRename, cmdVersionDelete, cmdPlaylistLanes = 234, cmdVersionBase = 240,
                    cmdEnvelopeVolume = 260, cmdEnvelopePan, cmdEnvelopeVelocity, cmdEnvelopeCc, cmdEnvelopeRemove,
                    cmdTrackNotes = 290, cmdMarkerNote,
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths each for volume, pan, velocity, cc (20 ids)
@@ -1506,12 +1578,26 @@ public:
         }
         hit.displayRow = displayRowAt(p.y);
         if (const int below = hit.displayRow >= 0 ? p.y - rowTop(hit.displayRow) - rowHeightAt(hit.displayRow) : -1; below >= 0) {
-            // Under the row: one of its track's take lanes, in the header (its label) or across the lanes.
-            const int takeOffset = below - automationHeightAt(hit.displayRow);
-            if (takeOffset < 0 || takeLaneCount(timelineRow(hit.displayRow)) == 0) return hit;
-            const auto list = takesOf(timelineRow(hit.displayRow));
-            const int lane = takeOffset / takeLaneHeight;
-            if (lane < static_cast<int>(list.size())) { hit.zone = Zone::take; hit.take = list[static_cast<std::size_t>(lane)]->id; hit.takeLane = lane; }
+            // Under the row: take lanes, then inactive playlist lanes (header labels or across the lanes).
+            const int row = timelineRow(hit.displayRow);
+            int offset = below - automationHeightAt(hit.displayRow);
+            if (offset < 0) return hit;
+            const int takes = takeLaneCount(row);
+            if (offset < takes * takeLaneHeight) {
+                const auto list = takesOf(row);
+                const int lane = offset / takeLaneHeight;
+                if (lane < static_cast<int>(list.size())) { hit.zone = Zone::take; hit.take = list[static_cast<std::size_t>(lane)]->id; hit.takeLane = lane; }
+                return hit;
+            }
+            offset -= takes * takeLaneHeight;
+            const int plays = playlistLaneCount(row);
+            if (plays == 0 || offset >= plays * playlistLaneHeight) return hit;
+            const auto list = committed().parkedPlaylistsOf(row);
+            const int lane = offset / playlistLaneHeight;
+            if (lane < static_cast<int>(list.size())) {
+                hit.zone = Zone::playlist; hit.playlist = list[static_cast<std::size_t>(lane)]->id; hit.playlistLane = lane;
+                hit.playlistNumber = playlistNumberOf(row, hit.playlist);
+            }
             return hit;
         }
         if (p.x < headerWidth) { hit.zone = hit.displayRow >= 0 ? Zone::header : Zone::none; return hit; }
@@ -1601,6 +1687,8 @@ public:
                 if (!timeline::isPatternRow(row) && isFolderLead(row) && folderToggleRect(hit.displayRow).expanded(2).contains(e.getPosition())) { toggleFolder(row); break; }
                 if (!timeline::isPatternRow(row) && armRect(hit.displayRow).expanded(2).contains(e.getPosition())) { toggleArm(row); break; }
                 if (!takesOf(row).empty() && takeLanesButtonRect(hit.displayRow).expanded(2).contains(e.getPosition())) { toggleTakeLanes(row); break; }
+                if ((!committed().versionsOf(row).empty() || playlistLanesShown(row))
+                    && playlistLanesButtonRect(hit.displayRow).expanded(2).contains(e.getPosition())) { togglePlaylistLanes(row); break; }
                 setFocusRow(row); scrollRowIntoView(focus);
             }
             break;
@@ -1713,6 +1801,13 @@ public:
             // A click picks the take; a drag across it comps that range (on release, one undo step).
             selectTake(hit.take);
             if (e.x >= headerWidth) { drag.kind = DragKind::comp; drag.grabbed = hit.take; drag.base = baseTimeline(); }
+            break;
+        case Zone::playlist:
+            // A drag across an inactive playlist comps that range into the active arrangement.
+            if (e.x >= headerWidth && hit.playlistNumber > 0) {
+                drag.kind = DragKind::compPlaylist; drag.grabbed = hit.playlist; drag.emptyRow = timelineRow(hit.displayRow);
+                drag.warpIndex = static_cast<std::size_t>(hit.playlistNumber); drag.base = baseTimeline();
+            }
             break;
         default: break;
         }
@@ -1869,6 +1964,19 @@ public:
             drag.apply = [=](timeline::Timeline& t) { return t.compTake(id, from, to); };
             updatePreview(); break;
         }
+        case DragKind::compPlaylist: {
+            const int track = drag.emptyRow, number = static_cast<int>(drag.warpIndex);
+            if (number < 1) break;
+            auto from = snapTick(drag.anchorTick, bypass), to = snapTick(tickNow, bypass);
+            if (to < from) std::swap(from, to);
+            from = std::max<std::int64_t>(0, from); to = std::min(to, committed().length());
+            drag.newAnchor = from; drag.edgeTick = to;
+            if (to <= from) { drag.apply = nullptr; preview.reset(); repaint(); break; }
+            drag.label = "Comp track playlist";
+            drag.apply = [=](timeline::Timeline& t) { return t.compPlaylist(track, number, from, to); };
+            drag.change = command::CompTrackPlaylist{track, number, from, to};
+            updatePreview(); break;
+        }
         default: break;
         }
     }
@@ -1931,6 +2039,11 @@ public:
             if (active && finished.apply) {
                 compFromTake(finished.grabbed, finished.newAnchor, finished.edgeTick);   // a refusal says why
             } else if (!active) setCursor(snapTick(finished.anchorTick, bypass));   // a click: the take is picked, and plays from there
+            break;
+        case DragKind::compPlaylist:
+            if (active && finished.apply) {
+                compFromPlaylist(finished.emptyRow, static_cast<int>(finished.warpIndex), finished.newAnchor, finished.edgeTick);
+            } else if (!active) setCursor(snapTick(finished.anchorTick, bypass));
             break;
         default: break;
         }
@@ -2062,7 +2175,7 @@ public:
 private:
     std::uint32_t envelopeClip{};   // 0: no envelope is being edited
     timeline::ClipEnvelopeTarget envelopeTarget{};
-    enum class DragKind { envelope, stretch, warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp };
+    enum class DragKind { envelope, stretch, warp, none, scrub, timeRange, move, copy, slip, trimStart, trimEnd, fadeIn, fadeOut, marker, tempo, loopNew, loopStart, loopEnd, loopMove, marquee, comp, compPlaylist };
     struct Drag {
         DragKind kind{DragKind::none};
         bool active{};
@@ -2934,7 +3047,7 @@ public:
         if (id == cmdVersionNew) edit(Action::add, 0);
         else if (id == cmdVersionDelete && playing > 0) edit(Action::remove, playing);
         else if (id == cmdVersionRename && playing > 0)
-            askForName("Rename version", juce::String::fromUTF8(current.c_str()), [edit, playing](const juce::String& text) {
+            askForName("Rename playlist", juce::String::fromUTF8(current.c_str()), [edit, playing](const juce::String& text) {
                 if (text.trim().isNotEmpty()) edit(Action::rename, playing, text.toStdString());
             });
         else if (id >= cmdVersionBase) edit(Action::play, id - cmdVersionBase + 1);
@@ -3068,7 +3181,7 @@ private:
             menu.addItem(cmdFolderDissolve, "Dissolve folder", mine != nullptr);
             menu.addSeparator();
         }
-        {   // PARITY-32: track versions
+        {   // PARITY-32: track playlists (stored as versions)
             const auto versions = controller.timeline().versionsOf(track);
             const bool open = !s.frozen() && !controller.isRecording() && !controller.isBusy();
             int number = 0;
@@ -3076,9 +3189,13 @@ private:
                 menu.addItem(cmdVersionBase + number, "Play " + juce::String::fromUTF8(v->name.c_str()), open, v->active);
                 ++number;
             }
-            menu.addItem(cmdVersionNew, "New version of this track", open && versions.size() < timeline::maxVersionsPerTrack);
-            menu.addItem(cmdVersionRename, "Rename version...", open && !versions.empty());
-            menu.addItem(cmdVersionDelete, "Delete this version", open && !versions.empty());
+            menu.addItem(cmdVersionNew, "New playlist of this track", open && versions.size() < timeline::maxVersionsPerTrack);
+            menu.addItem(cmdVersionRename, "Rename playlist...", open && !versions.empty());
+            menu.addItem(cmdVersionDelete, "Delete this playlist", open && !versions.empty());
+            menu.addItem(cmdPlaylistLanes,
+                         versions.empty() ? juce::String("Show playlist lanes (no playlists yet)")
+                                          : "Show playlist lanes (" + juce::String(static_cast<int>(versions.size())) + ")",
+                         !versions.empty() || playlistLanesShown(track), playlistLanesShown(track));
             menu.addSeparator();
         }
         menu.addItem(cmdTrackNotes, "Notes...", !controller.isBusy() && !controller.isRecording(), d.tracks[static_cast<std::size_t>(track)].notes.isNotEmpty());
@@ -3091,8 +3208,9 @@ private:
     void recordingMenuChosen(int track, int id) {
         if (id == cmdTrackNotes) { editTrackNotes(track); return; }
         if (id >= cmdFolderNew && id <= cmdFolderDissolve) folderMenuChosen(track, id);
-        else if (id >= cmdVersionNew && id < cmdVersionBase + static_cast<int>(timeline::maxVersionsPerTrack)) versionMenuChosen(track, id);
+        else if (id != cmdPlaylistLanes && id >= cmdVersionNew && id < cmdVersionBase + static_cast<int>(timeline::maxVersionsPerTrack)) versionMenuChosen(track, id);
         else if (id == cmdTakeLanes) toggleTakeLanes(track);
+        else if (id == cmdPlaylistLanes) togglePlaylistLanes(track);
         else if(id==cmdFreeze){if(onFreezeTrack)onFreezeTrack(track);}
         else if(id==cmdUnfreeze){if(onUnfreezeTrack)onUnfreezeTrack(track);}
         else if (id == cmdFlatten) {
@@ -3203,6 +3321,23 @@ private:
                 const auto box = takeBounds(take->id);
                 if (box.getRight() < headerWidth || box.getX() > getWidth() || box.getBottom() < topHeight || box.getY() > getHeight()) continue;
                 paintTake(g, t, *take, box);
+            }
+        }
+        // Inactive playlists, in their lanes (PARITY-32).
+        for (int track = 0; track < trackCount() && !playlistTracks.empty(); ++track) {
+            if (playlistLaneCount(track) == 0) continue;
+            const auto playlists = t.parkedPlaylistsOf(track);
+            for (std::size_t lane = 0; lane < playlists.size(); ++lane) {
+                for (const auto& r : t.parked) {
+                    if (r.version != playlists[lane]->id || r.row != track) continue;
+                    const float x0 = static_cast<float>(xForTick(static_cast<double>(r.start)));
+                    const float x1 = static_cast<float>(xForTick(static_cast<double>(r.end())));
+                    const auto area = playlistLaneBounds(track, static_cast<int>(lane));
+                    const juce::Rectangle<float> box{x0, static_cast<float>(area.getY() + 2), std::max(1.0f, x1 - x0), static_cast<float>(playlistLaneHeight - 4)};
+                    if (box.getRight() < headerWidth || box.getX() > getWidth() || box.getBottom() < topHeight || box.getY() > getHeight()) continue;
+                    g.setColour(rowColour(track).withAlpha(0.22f)); g.fillRoundedRectangle(box, 3.0f);
+                    g.setColour(rowColour(track).withAlpha(0.75f)); g.drawRoundedRectangle(box, 3.0f, 1.0f);
+                }
             }
         }
         if (preview && drag.base && (drag.kind == DragKind::move || drag.kind == DragKind::copy)) {
@@ -3632,7 +3767,7 @@ private:
             if (isLane) { g.drawText("Channel Rack", 12, y + 24, textWidth, 14, juce::Justification::centredLeft, true); }
             else paintRecordingControls(g, i, row);
             g.setColour(col::line); g.fillRect(0, y + rowHeightAt(i) - 1, headerWidth, 1);
-            if (!isLane) paintTakeLaneHeaders(g, i, row);
+            if (!isLane) { paintTakeLaneHeaders(g, i, row); paintPlaylistLaneHeaders(g, i, row); }
         }
         g.setColour(col::lineStrong); g.fillRect(headerWidth - 1, topHeight, 1, getHeight() - topHeight);
     }
@@ -3658,6 +3793,27 @@ private:
             const bool plays = !shown().takePlays(list[lane]->id, tempo).empty();
             g.setColour(plays ? col::text : col::textDim); g.setFont(ui::font(11.0f, plays));
             g.drawText("Take " + juce::String(static_cast<int>(lane) + 1) + (plays ? "  (playing)" : ""), area.withTrimmedLeft(14), juce::Justification::centredLeft, true);
+        }
+    }
+
+    void paintPlaylistLaneHeaders(juce::Graphics& g, int displayRow, int track) {
+        namespace col = ui::colours;
+        const auto list = committed().versionsOf(track);
+        if (list.empty()) return;
+        const bool open = playlistLanesShown(track);
+        const auto button = playlistLanesButtonRect(displayRow).toFloat();
+        g.setColour(open ? col::accent.withAlpha(0.55f) : col::control); g.fillRoundedRectangle(button, 2.5f);
+        g.setColour(open ? col::accentInk : col::textDim); g.setFont(ui::monoFont(9.0f));
+        g.drawText("P", button.toNearestInt(), juce::Justification::centred, false);
+        if (!open) return;
+        const auto parked = committed().parkedPlaylistsOf(track);
+        for (std::size_t lane = 0; lane < parked.size(); ++lane) {
+            const auto area = playlistLaneBounds(track, static_cast<int>(lane)).withWidth(headerWidth - 1);
+            g.setColour(col::inset); g.fillRect(area);
+            g.setColour(rowColour(track).withAlpha(0.45f)); g.fillRect(area.withWidth(4).withTrimmedLeft(2));
+            g.setColour(col::line); g.fillRect(area.withHeight(1));
+            g.setColour(col::textDim); g.setFont(ui::font(11.0f));
+            g.drawText(juce::String::fromUTF8(parked[lane]->name.c_str()), area.withTrimmedLeft(14), juce::Justification::centredLeft, true);
         }
     }
 
@@ -3816,6 +3972,8 @@ private:
     std::uint32_t laneScope{};
     std::vector<std::pair<TrackId, int>> trackHeights;   // tracks with a row height of their own (PARITY-32; view only, not saved)
     std::vector<TrackId> laneTracks;   // ids of the tracks showing their take lanes (view only, not saved)
+    std::vector<TrackId> playlistTracks;   // ids of the tracks showing inactive playlist lanes (view only, not saved)
+    std::uint32_t playlistScope{};
     std::uint32_t selectedTake{0};
     DropPlan dropGhost;   // where a row dragged from the clip list would land, while it is over the lanes
     Drag drag;

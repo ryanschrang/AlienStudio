@@ -468,8 +468,9 @@ struct Region {
     bool operator==(const Region&) const = default;
 };
 
-// PARITY-32 part 3b: one named arrangement of a track. A row has either none or at least two, exactly one active.
-// The active version's clips are the row's clips in Timeline::regions; the others' wait in Timeline::parked.
+// PARITY-32 part 3b / playlists: one named arrangement of a track (a playlist). A row has either none or at least
+// two, exactly one active. The active playlist's clips are the row's clips in Timeline::regions; the others wait in
+// Timeline::parked. UI and docs call these playlists; the type name stays TrackVersion for the format-110 field.
 struct TrackVersion {
     std::uint32_t id{};
     int row{};
@@ -1456,19 +1457,25 @@ struct Timeline {
         return found;
     }
 
-    // ---- track versions -------------------------------------------------------------------
+    // ---- track versions / playlists -------------------------------------------------------
     std::vector<const TrackVersion*> versionsOf(int row) const {
         std::vector<const TrackVersion*> list;
         for (const auto& v : versions) if (v.row == row) list.push_back(&v);
         return list;
     }
-    // Versions are named by their place in the row's list, from 1.
+    // Inactive playlists of a row, in the same order as versionsOf (the active one is omitted).
+    std::vector<const TrackVersion*> parkedPlaylistsOf(int row) const {
+        std::vector<const TrackVersion*> list;
+        for (const auto& v : versions) if (v.row == row && !v.active) list.push_back(&v);
+        return list;
+    }
+    // Playlists are named by their place in the row's list, from 1.
     bool newVersion(int row) {
         const auto count = versionsOf(row).size();
         const auto added = count == 0 ? 2u : 1u;
         if (!isTrackRow(row) || frozenRow(row) || count + added > maxVersionsPerTrack) return false;
         Timeline next = *this;
-        if (count == 0) next.versions.push_back({newId(), row, "Version 1", true});
+        if (count == 0) next.versions.push_back({newId(), row, "Playlist 1", true});
         std::uint32_t was = 0;
         for (auto& v : next.versions) if (v.row == row && v.active) { was = v.id; v.active = false; }
         for (const auto& r : next.regions) if (!r.isPattern() && r.row == row) {
@@ -1479,8 +1486,8 @@ struct Timeline {
         const auto taken = [&](const std::string& name) {
             return std::any_of(next.versions.begin(), next.versions.end(), [&](const TrackVersion& v) { return v.row == row && v.name == name; });
         };
-        while (taken("Version " + std::to_string(number))) ++number;
-        next.versions.push_back({newId(), row, "Version " + std::to_string(number), true});
+        while (taken("Playlist " + std::to_string(number))) ++number;
+        next.versions.push_back({newId(), row, "Playlist " + std::to_string(number), true});
         if (next.parked.size() > maxRegions) return false;
         return adopt(std::move(next));
     }
@@ -1526,6 +1533,37 @@ struct Timeline {
             const auto last = left.front()->id;
             std::erase_if(next.versions, [&](const TrackVersion& v) { return v.id == last; });
         }
+        return adopt(std::move(next));
+    }
+    // PARITY-32 playlists: copy overlapping clips of an inactive playlist into the active arrangement for [from, to).
+    // The inactive playlist is kept; the active arrangement is carved first. Refuses the active playlist and empty ranges.
+    bool compPlaylist(int row, int number, std::int64_t from, std::int64_t to) {
+        const auto list = versionsOf(row);
+        if (frozenRow(row) || number < 1 || number > static_cast<int>(list.size()) || list[static_cast<std::size_t>(number - 1)]->active)
+            return false;
+        if (to <= from || from < 0 || to > maxLength) return false;
+        const auto id = list[static_cast<std::size_t>(number - 1)]->id;
+        std::vector<Region> pieces;
+        for (const auto& parkedClip : parked) {
+            if (parkedClip.version != id || parkedClip.row != row || parkedClip.isPattern()) continue;
+            const auto overlapFrom = std::max(parkedClip.start, from), overlapTo = std::min(parkedClip.end(), to);
+            if (overlapTo <= overlapFrom) continue;
+            Region piece = parkedClip;
+            const auto delta = overlapFrom - piece.start;
+            piece.audioOffset = piece.warp.empty()
+                ? std::max(0.0, piece.audioOffset + secondsBetween(static_cast<double>(piece.start), static_cast<double>(overlapFrom)))
+                : std::max(0.0, warpSeconds(piece.warp, static_cast<double>(piece.offset + delta)));
+            piece.offset = std::max<std::int64_t>(0, piece.offset + delta);
+            piece.start = overlapFrom; piece.length = overlapTo - overlapFrom;
+            piece.version = 0; piece.muted = false; piece.group = 0; piece.crossfade = 0;
+            piece.id = newId();
+            pieces.push_back(piece);
+        }
+        if (pieces.empty()) return false;
+        Timeline next = *this;
+        next.carve(row, from, to);
+        for (auto& piece : pieces) { clampFades(piece); next.regions.push_back(piece); }
+        next.ensureLength(to);
         return adopt(std::move(next));
     }
 

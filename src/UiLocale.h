@@ -119,12 +119,29 @@ enum class Id {
     // Options / Help / Tools
     audioSettings,
     midiInputControllerSettings,
+    oscRemoteSettings,
     pluginInstrumentsFx,
     recoverRecordedTakes,
     themeShortcutsScaling,
     commandPalette,
     aboutAlienStudio,
     scriptConsole,
+
+    // OSC settings panel (PARITY-19)
+    oscSettingsTitle,
+    oscEnableListen,
+    oscListenPort,
+    oscEnableFeedback,
+    oscFeedbackHost,
+    oscFeedbackPort,
+    oscApply,
+    oscSecurityHint,
+    oscBadListenPort,
+    oscBadFeedbackPort,
+    oscBadHost,
+    oscSamePortWarning,
+    oscSaveFailed,
+    oscSaved,
 
     // Toolbar chrome
     toolbarAudioSettings,
@@ -261,12 +278,27 @@ inline const char* english(Id id) {
         case Id::recordingOptions: return "Recording options...";
         case Id::audioSettings: return "Audio settings...";
         case Id::midiInputControllerSettings: return "MIDI input / controller settings...";
+        case Id::oscRemoteSettings: return "OSC remote control...";
         case Id::pluginInstrumentsFx: return "Plugin instruments & FX...";
         case Id::recoverRecordedTakes: return "Recover recorded takes...";
         case Id::themeShortcutsScaling: return "Theme, shortcuts and scaling...";
         case Id::commandPalette: return "Command palette...";
         case Id::aboutAlienStudio: return "About Alien Studio...";
         case Id::scriptConsole: return "Script Console...";
+        case Id::oscSettingsTitle: return "OSC remote control";
+        case Id::oscEnableListen: return "Listen for OSC (UDP, no password)";
+        case Id::oscListenPort: return "Listen port";
+        case Id::oscEnableFeedback: return "Send feedback (transport, tempo, mute, solo)";
+        case Id::oscFeedbackHost: return "Feedback host";
+        case Id::oscFeedbackPort: return "Feedback port";
+        case Id::oscApply: return "Apply";
+        case Id::oscSecurityHint: return "OSC has no authentication. Anyone on the network can send the whitelisted controls while listen is on. Prefer a trusted LAN or leave it off.";
+        case Id::oscBadListenPort: return "Listen port must be 1024–65535.";
+        case Id::oscBadFeedbackPort: return "Feedback port must be 1024–65535.";
+        case Id::oscBadHost: return "Feedback host must be a non-empty hostname or address without spaces.";
+        case Id::oscSamePortWarning: return "Listen and feedback cannot share the same localhost port (echo loop).";
+        case Id::oscSaveFailed: return "Could not save OscRemote.xml.";
+        case Id::oscSaved: return "Saved on this computer. Song files are unchanged.";
         case Id::toolbarAudioSettings: return "Audio settings";
         case Id::toolbarMidi: return "MIDI";
         case Id::tooltipAudioSettings: return "Audio input/output device, sample rate and buffer size (Ctrl+,)";
@@ -390,12 +422,27 @@ inline const char* spanish(Id id) {
         case Id::recordingOptions: return "Opciones de grabación...";
         case Id::audioSettings: return "Ajustes de audio...";
         case Id::midiInputControllerSettings: return "Entrada MIDI / ajustes de controlador...";
+        case Id::oscRemoteSettings: return "Control remoto OSC...";
         case Id::pluginInstrumentsFx: return "Instrumentos y efectos plugin...";
         case Id::recoverRecordedTakes: return "Recuperar tomas grabadas...";
         case Id::themeShortcutsScaling: return "Tema, atajos y escala...";
         case Id::commandPalette: return "Paleta de comandos...";
         case Id::aboutAlienStudio: return "Acerca de Alien Studio...";
         case Id::scriptConsole: return "Consola de scripts...";
+        case Id::oscSettingsTitle: return "Control remoto OSC";
+        case Id::oscEnableListen: return "Escuchar OSC (UDP, sin contraseña)";
+        case Id::oscListenPort: return "Puerto de escucha";
+        case Id::oscEnableFeedback: return "Enviar feedback (transporte, tempo, mute, solo)";
+        case Id::oscFeedbackHost: return "Host de feedback";
+        case Id::oscFeedbackPort: return "Puerto de feedback";
+        case Id::oscApply: return "Aplicar";
+        case Id::oscSecurityHint: return "OSC no tiene autenticación. Cualquiera en la red puede enviar los controles permitidos mientras la escucha esté activa. Prefiera una red de confianza o déjelo apagado.";
+        case Id::oscBadListenPort: return "El puerto de escucha debe ser 1024–65535.";
+        case Id::oscBadFeedbackPort: return "El puerto de feedback debe ser 1024–65535.";
+        case Id::oscBadHost: return "El host de feedback debe ser un nombre o dirección no vacío sin espacios.";
+        case Id::oscSamePortWarning: return "Escucha y feedback no pueden compartir el mismo puerto en localhost (bucle).";
+        case Id::oscSaveFailed: return "No se pudo guardar OscRemote.xml.";
+        case Id::oscSaved: return "Guardado en este equipo. Los archivos de canción no cambian.";
         case Id::toolbarAudioSettings: return "Ajustes de audio";
         case Id::toolbarMidi: return "MIDI";
         case Id::tooltipAudioSettings: return "Dispositivo de entrada/salida, frecuencia de muestreo y tamaño de búfer (Ctrl+,)";
