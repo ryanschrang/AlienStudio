@@ -453,11 +453,12 @@ public:
     // channel's plugin instrument (T1-09), one submenu per channel.
     struct ParameterChoice { automation::ParameterTarget target; juce::String plugin, parameter; };
     static constexpr int channelRackChoices = PluginRuntime::channelBase + PluginRuntime::maxRackChannels;
-    std::vector<ParameterChoice> parameterChoices(int rack) {
+    std::vector<ParameterChoice> parameterChoices(int rack, std::uint64_t onlyInstance = 0, std::size_t limit = 0) {
         std::vector<ParameterChoice> choices;
         if ((rack < 0 || rack >= PluginRuntime::rackCount) && rack != channelRackChoices) return choices;
         auto collect = [&](PluginRuntime::Slot& slot, int index, int at = -1) {
-            if (!slot.processor || slot.faulted.get() || slot.instanceId == 0) return;
+            if (!slot.processor || slot.faulted.get() || slot.instanceId == 0
+                || (onlyInstance != 0 && slot.instanceId != onlyInstance)) return;
             const auto plugin = (at >= 0 ? "Channel " + juce::String(at + 1) + ": "
                                  : index < 0 ? juce::String("Instrument: ")
                                  : PluginRuntime::isLayerSlot(index) ? "Layer " + juce::String(index - PluginRuntime::layerSlotBase + 1) + ": "
@@ -472,6 +473,7 @@ public:
                     if (hosted == nullptr || !hosted->isAutomatable()) continue;
                     automation::ParameterTarget target{slot.instanceId, hosted->getParameterID().toStdString()};
                     if (target.valid()) found.push_back({std::move(target), plugin, hosted->getName(64)});
+                    if (limit != 0 && found.size() >= limit) break;
                 }
             }, fault)) { runtime.markFaulted(slot, at >= 0 ? PluginRuntime::channelBase + at : rack, index, PluginPhase::query, fault); return; }
             choices.insert(choices.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
@@ -544,6 +546,25 @@ public:
         }
         for (int i = 0; i < r.effectCount; ++i) read(r.effects[static_cast<std::size_t>(i)], PluginRuntime::fxSlot(i));
         return value;
+    }
+    // A compact editor control reads the current normalized value and the processor's
+    // own display string. Both calls use the same guarded lifetime/identity path.
+    struct ParameterReading { float value{}; juce::String text; };
+    std::optional<ParameterReading> parameterReading(const automation::ParameterTarget& target) {
+        const auto found = findInstance(target.instance);
+        if (!found || found->slot->faulted.get()) return std::nullopt;
+        const auto id = juce::String::fromUTF8(target.parameterId.c_str());
+        std::optional<ParameterReading> reading;
+        fault::Fault fault;
+        if (!fault::guarded([&] {
+            for (auto* p : found->slot->processor->getParameters())
+                if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p); hosted && hosted->getParameterID() == id) {
+                    const auto value = p->getValue();
+                    if (std::isfinite(value)) reading = ParameterReading{value, p->getText(value, 20)};
+                    break;
+                }
+        }, fault)) { runtime.markFaulted(*found->slot, found->rack, found->index, PluginPhase::query, fault); return std::nullopt; }
+        return reading;
     }
     // P0 WS-5: what the person is doing to a loaded plugin's parameter, found by identity anywhere (a mixer rack's slot
     // or a Channel Rack channel's instrument), for recording its lane; nothing when the plugin or parameter is not

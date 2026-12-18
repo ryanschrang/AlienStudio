@@ -12,6 +12,7 @@
 #include "MusicXmlClip.h"
 #include "MidiCapture.h"
 #include "CompactWorkspace.h"
+#include "FxDock.h"
 #include "TrackMixerPanel.h"
 #include "ProjectController.h"
 #include "StepSequencerView.h"
@@ -310,22 +311,29 @@ public:
         };
         pluginPanel.onInstrumentOutputs = [this](juce::Component& button) { showInstrumentOutputs(button); };
         pluginPanel.onEffectMix = [this](int layer, int effect, std::uint64_t instance, float wet, bool commit) {
-            if (projectBusy || controller.isBusy()) return;
-            const auto [stage, rack] = pluginRackAddress();
-            const auto* state = alien::sidechain_edit::rackOf(controller.document(), stage, rack);
-            if (state == nullptr || (stage == alien::RackStage::track && controller.isTrackFrozen(rack))) return;
-            const auto* selected = alien::device_edit::mixEffect(*state, layer, effect);
-            if (selected == nullptr || selected->instanceId != instance) return;
-            if (commit && selected->wet != wet) {
-                if (const auto error = controller.setEffectSlotMix({stage, rack, layer, effect, instance}, wet); error.isNotEmpty()) {
-                    pluginPanel.setStatus(error);
-                    return;
-                }
-            }
-            const int index = layer < 0 ? alien::fxSlotCode(effect) : alien::PluginRuntime::layerEffectSlot(layer, effect);
-            auto& live = engine.plugins->racks[static_cast<std::size_t>(pluginTarget())].slotAt(index);
-            if (live.instanceId == instance) live.wet.set(wet);
-            if (commit) refreshPlugins();
+            setRackEffectMix(pluginTarget(), layer, effect, instance, wet, commit);
+        };
+        fxDock.onDestination = [this] { refreshFxDock(); };
+        fxDock.onAdd = [this](juce::Component& anchor) { addFxFromDock(anchor); };
+        fxDock.onAction = [this](int destination, int slot, std::uint64_t instance, alien::FxDock::Action action) {
+            fxDockAction(destination, slot, instance, action);
+        };
+        fxDock.onMix = [this](int destination, int slot, std::uint64_t instance, float wet, bool commit) {
+            if (isCurrentFxDock(destination)) setRackEffectMix(destination, -1, slot, instance, wet, commit);
+        };
+        fxDock.onCancelMix = [this](int destination, int slot, std::uint64_t instance) {
+            const auto* state = rackFor(destination);
+            if (!state || slot < 0 || slot >= static_cast<int>(state->effects.size())
+                || state->effects[slot].instanceId != instance) return;
+            // A canceled gesture returns the running host mix to the saved value.
+            auto& live = engine.plugins->racks[static_cast<std::size_t>(destination)].slotAt(alien::fxSlotCode(slot));
+            if (live.instanceId == instance) live.wet.set(state->effects[slot].wet);
+        };
+        fxDock.onParameter = [this](int destination, std::uint64_t instance, const juce::String& parameter, float value) {
+            if (!isCurrentFxDock(destination) || !fxDockCanEdit(destination)) return;
+            const auto* state = rackFor(destination);
+            if (state && std::any_of(state->effects.begin(), state->effects.end(), [instance](const auto& fx) { return fx.instanceId == instance; }))
+                pluginHost.setParameterFromControl({instance, parameter.toStdString()}, value);
         };
         pluginPanel.onParallelRack = [this](int chains, bool selectorOn, double selector) {
             const auto [stage, rack] = pluginRackAddress();
@@ -380,6 +388,7 @@ public:
         tabs.getTabbedButtonBar().addChangeListener(this);
         addAndMakeVisible(workspace);
         workspace.onViewChanged = [this](bool) { releaseNotes(); syncViewButtons(); };
+        workspace.onFxDockChanged = [this](bool visible) { if (visible) refreshFxDock(); };
 
         // The first clip starts out holding the piano roll's (empty) pattern and queued.
         controller.initializeStartupClip(0, 0, pianoRoll.getPattern());
@@ -2341,6 +2350,17 @@ private:
         else pianoRoll.setPlayheadStep(engine.sessionTrackPositions[static_cast<std::size_t>(d.selectedTrack)].load() / 1000.0);
         pluginHost.poll();   // plugins that failed on the audio thread are reported here, never from it
         if (pluginHost.changed.exchange(false)) controller.runtimePluginEdited();
+        if (workspace.isFxDockVisible()) {
+            const int destination = fxDockTarget();
+            if (!isCurrentFxDock(destination) || fxDockEditable != fxDockCanEdit(destination))
+                refreshFxDock();
+            if (statusTicks % 4 == 0)
+                fxDock.updateReadings([this](std::uint64_t instance, const juce::String& id) -> std::optional<alien::FxDock::Reading> {
+                    const auto reading = pluginHost.parameterReading({instance, id.toStdString()});
+                    if (!reading) return std::nullopt;
+                    return alien::FxDock::Reading{reading->value, reading->text};
+                });
+        }
         if (++statusTicks % 10 == 0) updateEngineStatus();
         if (statusTicks % (20 * 60) == 0) controller.autosaveIfNeeded(); // Once a minute.
     }
@@ -3679,7 +3699,148 @@ private:
         pluginPanel.refresh(names,alien::PluginRuntime::isBus(t)?d.buses[static_cast<std::size_t>(t-alien::PluginRuntime::busBase)].plugins
                                   :alien::PluginRuntime::isReturn(t)?d.returns[static_cast<std::size_t>(t-alien::PluginRuntime::returnBase)].plugins
                                   :t==alien::maxSessionTracks?d.masterPlugins:d.tracks[static_cast<std::size_t>(t)].plugins,knownPlugins,busNames,returnNames);
-
+        refreshFxDock();
+    }
+    int fxDockTarget() const {
+        const auto& d = controller.document();
+        const int requested = fxDock.requestedDestination();
+        if (requested == alien::PluginRuntime::masterIndex) return requested;
+        if (alien::PluginRuntime::isBus(requested) && d.buses[requested - alien::PluginRuntime::busBase].used) return requested;
+        if (alien::PluginRuntime::isReturn(requested) && d.returns[requested - alien::PluginRuntime::returnBase].used) return requested;
+        return d.selectedTrack;
+    }
+    const alien::PluginRackState* rackFor(int destination) const {
+        const auto [stage, rack] = rackAddress(destination);
+        return alien::sidechain_edit::rackOf(controller.document(), stage, rack);
+    }
+    alien::TrackId fxRackIdentity(int destination) const {
+        const auto [stage, rack] = rackAddress(destination);
+        const auto role = stage == alien::RackStage::track ? alien::TrackRole::session
+            : stage == alien::RackStage::bus ? alien::TrackRole::bus
+            : stage == alien::RackStage::returnTrack ? alien::TrackRole::returnTrack : alien::TrackRole::master;
+        return controller.document().trackId(role, rack);
+    }
+    bool isCurrentFxDock(int destination) const {
+        return workspace.isFxDockVisible() && destination == fxDock.displayedDestination()
+            && destination == fxDockTarget() && fxDockScope == controller.document().identityScope
+            && fxDockIdentity == fxRackIdentity(destination);
+    }
+    bool fxDockCanEdit(int destination) const {
+        return !projectBusy && !controller.isBusy()
+            && !controller.isTrackFrozen(destination);
+    }
+    void refreshFxDock() {
+        if (!workspace.isFxDockVisible()) return;
+        const auto& d = controller.document();
+        std::vector<alien::FxDock::Destination> destinations{{-1, "Selected track: " + d.tracks[d.selectedTrack].name},
+            {alien::PluginRuntime::masterIndex, "Master FX"}};
+        for (int r = 0; r < alien::maxReturns; ++r) if (d.returns[r].used)
+            destinations.push_back({alien::PluginRuntime::returnIndex(r), d.returns[r].name + " FX"});
+        for (int b = 0; b < alien::maxBuses; ++b) if (d.buses[b].used)
+            destinations.push_back({alien::PluginRuntime::busIndex(b), d.buses[b].name + " FX"});
+        fxDock.setDestinations(destinations);
+        const int destination = fxDockTarget();
+        const auto* rack = rackFor(destination);
+        if (!rack) return;
+        fxDockScope = d.identityScope;
+        fxDockIdentity = fxRackIdentity(destination);
+        fxDockEditable = fxDockCanEdit(destination);
+        const bool parallel = rack->parallel.active();
+        std::vector<alien::FxDock::Effect> cards;
+        cards.reserve(rack->effects.size());
+        for (std::size_t i = 0; i < rack->effects.size(); ++i) {
+            const auto& effect = rack->effects[i];
+            alien::FxDock::Effect card;
+            card.slot = static_cast<int>(i);
+            card.instance = effect.instanceId;
+            card.name = alien::pluginDisplayName(effect);
+            card.health = pluginHost.health(destination, alien::fxSlotCode(card.slot));
+            card.bypass = effect.bypass;
+            card.wet = effect.wet;
+            card.editable = fxDockEditable;
+            const auto sameChain = [&](const alien::PluginState& other) { return !parallel || other.chain == effect.chain; };
+            card.canMoveEarlier = std::any_of(rack->effects.begin(), rack->effects.begin() + card.slot, sameChain);
+            card.canMoveLater = std::any_of(rack->effects.begin() + card.slot + 1, rack->effects.end(), sameChain);
+            juce::PluginDescription description;
+            const auto xml = juce::parseXML(effect.descriptionXml);
+            const bool stock = xml && description.loadFromXml(*xml) && alien::stock::isStock(description);
+            card.detail = (parallel ? "Chain " + juce::String::charToString(static_cast<juce::juce_wchar>('A' + effect.chain)) + " / " : juce::String{})
+                + (stock ? juce::String("Alien Studio FX") : description.pluginFormatName.isNotEmpty() ? description.pluginFormatName : juce::String("Audio FX"));
+            if (stock && card.health.isEmpty() && card.instance != 0) {
+                const auto choices = pluginHost.parameterChoices(destination, card.instance, card.parameters.size());
+                for (std::size_t p = 0; p < choices.size(); ++p) {
+                    const auto& choice = choices[p];
+                    auto& parameter = card.parameters[p];
+                    parameter.id = juce::String(choice.target.parameterId);
+                    parameter.name = choice.parameter;
+                    if (const auto reading = pluginHost.parameterReading(choice.target)) {
+                        parameter.value = reading->value; parameter.text = reading->text; parameter.enabled = true;
+                    }
+                }
+            }
+            cards.push_back(std::move(card));
+        }
+        if (parallel) std::stable_sort(cards.begin(), cards.end(), [&](const auto& a, const auto& b) {
+            return rack->effects[a.slot].chain < rack->effects[b.slot].chain;
+        });
+        const auto count = juce::String(static_cast<int>(cards.size())) + (cards.size() == 1 ? " effect" : " effects");
+        fxDock.setRack(destination, cards, fxDockEditable, parallel
+            ? count + " / " + juce::String(rack->parallel.chains) + " parallel chains" : count + " / Series");
+    }
+    void fxDockAction(int destination, int slot, std::uint64_t instance, alien::FxDock::Action action) {
+        if (!isCurrentFxDock(destination) || !fxDockCanEdit(destination)) return;
+        const auto* state = rackFor(destination);
+        if (!state || slot < 0 || slot >= static_cast<int>(state->effects.size()) || state->effects[slot].instanceId != instance) return;
+        using Action = alien::FxDock::Action;
+        if (action == Action::open) {
+            const auto problem = pluginHost.openEditor(destination, alien::fxSlotCode(slot));
+            if (problem.isNotEmpty()) { refreshFxDock(); fxDock.setStatus(problem); }
+            return;
+        }
+        const auto [stage, rack] = rackAddress(destination);
+        if (action == Action::earlier || action == Action::later) {
+            const int step = action == Action::earlier ? -1 : 1;
+            const auto& effects = state->effects;
+            for (int next = slot + step; next >= 0 && next < static_cast<int>(effects.size()); next += step) {
+                if (!state->parallel.active() || effects[next].chain == effects[slot].chain) {
+                    runPluginCommand(alien::command::MoveDevice{stage, rack, slot, next});
+                    return;
+                }
+            }
+            return;
+        }
+        const int op = action == Action::bypass ? 1 : 2;
+        if (const auto edit = alien::command::pluginPanelCommand(controller.document(), stage, rack, op, slot))
+            runPluginCommand(*edit);
+    }
+    void addFxFromDock(juce::Component& anchor) {
+        const int destination = fxDockTarget();
+        if (!isCurrentFxDock(destination) || !fxDockCanEdit(destination)) return;
+        const auto scope = fxDockScope;
+        const auto identity = fxDockIdentity;
+        juce::PopupMenu menu, stockMenu, pluginMenu;
+        std::vector<juce::PluginDescription> descriptions;
+        for (const auto& entry : alien::PluginBrowser::entriesFor(knownPlugins, pluginPanel.isBlocked)) {
+            if (entry.instrument) continue;
+            if (const auto description = browserChoice(entry.choice)) {
+                descriptions.push_back(*description);
+                (entry.stock ? stockMenu : pluginMenu).addItem(static_cast<int>(descriptions.size()), entry.name, !entry.blocked);
+            }
+        }
+        menu.addSubMenu("Alien Studio effects", stockMenu);
+        menu.addSubMenu("Installed plug-ins", pluginMenu, pluginMenu.getNumItems() > 0);
+        juce::Component::SafePointer<MainComponent> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+            [safe, destination, scope, identity, descriptions = std::move(descriptions)](int id) {
+                if (!safe || id <= 0 || id > static_cast<int>(descriptions.size())
+                    || !safe->isCurrentFxDock(destination) || !safe->fxDockCanEdit(destination)
+                    || safe->fxDockScope != scope || safe->fxDockIdentity != identity) return;
+                const auto* rack = safe->rackFor(destination);
+                if (!rack) return;
+                const auto [stage, address] = rackAddress(destination);
+                safe->runPluginCommand(alien::command::InsertDevice{stage, address, static_cast<int>(rack->effects.size()),
+                    alien::PluginState{descriptions[static_cast<std::size_t>(id - 1)].createXml()->toString(), {}, false}});
+            });
     }
     double deviceRate() const { auto* device=audio.getCurrentAudioDevice(); return device?device->getCurrentSampleRate():44100.0; }
     // Why plugin state is being copied into the document. Reading it means
@@ -4237,17 +4398,39 @@ private:
     }
 
     // The rack the Plugins page shows, as commands name it.
-    std::pair<alien::RackStage,int> pluginRackAddress() const {
-        const int t=pluginTarget();
+    static std::pair<alien::RackStage,int> rackAddress(int t) {
         const auto stage=alien::PluginRuntime::stageOf(t);
         return {stage,stage==alien::RackStage::bus?t-alien::PluginRuntime::busBase:stage==alien::RackStage::returnTrack?t-alien::PluginRuntime::returnBase:stage==alien::RackStage::master?0:t};
+    }
+    std::pair<alien::RackStage,int> pluginRackAddress() const { return rackAddress(pluginTarget()); }
+    void setRackEffectMix(int destination, int layer, int effect, std::uint64_t instance, float wet, bool commit) {
+        if (projectBusy || controller.isBusy()) return;
+        const auto [stage, rack] = rackAddress(destination);
+        const auto* state = rackFor(destination);
+        if (!state || (stage == alien::RackStage::track && controller.isTrackFrozen(rack))) return;
+        const auto* selected = alien::device_edit::mixEffect(*state, layer, effect);
+        if (!selected || selected->instanceId != instance) return;
+        if (commit && selected->wet != wet) {
+            if (const auto error = controller.setEffectSlotMix({stage, rack, layer, effect, instance}, wet); error.isNotEmpty()) {
+                pluginPanel.setStatus(error);
+                if (workspace.isFxDockVisible()) fxDock.setStatus(error);
+                return;
+            }
+        }
+        const int index = layer < 0 ? alien::fxSlotCode(effect) : alien::PluginRuntime::layerEffectSlot(layer, effect);
+        auto& live = engine.plugins->racks[static_cast<std::size_t>(destination)].slotAt(index);
+        if (live.instanceId == instance) live.wet.set(wet);
+        if (commit) refreshPlugins();
     }
     // True if the command changed the racks. Reasons for a refusal go to the panel's status line.
     bool runPluginCommand(const alien::command::Command& edit) {
         if(projectBusy || controller.isBusy())return false;
         alien::command::CommandEngine commands(controller);
         const auto result=commands.executeWithPlugins(edit,[this]{snapshotPlugins(SnapshotReason::always);},[this]{restorePlugins();});
-        if(!result.ok)pluginPanel.setStatus(result.error);
+        if (!result.ok) {
+            pluginPanel.setStatus(result.error);
+            if (workspace.isFxDockVisible()) fxDock.setStatus(result.error);
+        }
         return result.ok && result.changed;
     }
 
@@ -4896,7 +5079,11 @@ private:
 
     alien::DevicesView devicesView{engine.midi, engine.midiOutputs};
     juce::TabbedComponent tabs{juce::TabbedButtonBar::TabsAtTop};
-    alien::CompactWorkspace workspace{tabs, devicesView};
+    alien::FxDock fxDock;
+    alien::CompactWorkspace workspace{tabs, devicesView, &fxDock};
+    std::uint32_t fxDockScope{};
+    alien::TrackId fxDockIdentity{};
+    bool fxDockEditable{};
     TypingPianoRouter typingInput{*this, keyboardState};
     juce::Component::SafePointer<juce::Component> keySource;
     alien::CommandPalette palette;                       // PARITY-23: added as a child last (constructor) so it is on top
