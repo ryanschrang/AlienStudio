@@ -6,6 +6,7 @@
 // CommandEngine command, so undo, saving and the audio engine need nothing from
 // this file; a drag is previewed on a copy and committed once, so each gesture is
 // one undo step.
+#include "AudioGrooveExtract.h"
 #include "ClipBin.h"
 #include "ChordDetect.h"
 #include "ChordDetectAudio.h"
@@ -127,6 +128,8 @@ public:
     std::function<void(std::uint32_t region)> onOpenPlacement; // Open the notes with this occurrence as context.
     std::function<void(int track, int scene, bool sceneAdded)> onClipCreated;   // a new empty clip was made for a track (a scene is added when none was free)
     std::function<void(const juce::String&)> onMessage;
+    // PARITY-29: add an extracted audio groove to the piano-roll Groove Pool.
+    std::function<bool(const juce::String&, const groove::Template&)> onAddGrooveToPool;
     std::function<void()> onRackSampleCreated;
     std::function<void()> onViewChanged;                       // zoom or scroll changed
     std::function<void()> onStateChanged;                      // selection, cursor, loop or length changed
@@ -1400,7 +1403,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch, cmdExtractAudioGroove,
                    cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
@@ -2357,6 +2360,8 @@ private:
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
                     menu.addItem(cmdDetectTransients,"Detect transients as warp markers",!r->warp.empty());
                     menu.addItem(cmdQuantizeAudio,"Quantize audio to grid (from transients)",!r->warp.empty());
+                    menu.addItem(cmdExtractAudioGroove, "Extract groove from audio to Groove Pool",
+                                 source.audio != nullptr && !source.audio->streamed() && onAddGrooveToPool != nullptr);
                     menu.addItem(cmdDisableWarp,"Disable warp",!r->warp.empty());
                     menu.addItem(cmdRebuildWarp,"Rebuild edited audio",r->needsWarpCache());
                     menu.addItem(cmdFade, "Fade in and out"); menu.addItem(cmdCrossfade, "Crossfade", canCrossfadeSelection());
@@ -2450,6 +2455,28 @@ private:
                 case cmdRebuildWarp: controller.retryWarpPreparation();break;
                 case cmdDetectTransients: detectTransients(region); break;
                 case cmdQuantizeAudio: detectTransients(region, true); break;
+                case cmdExtractAudioGroove: {
+                    if (!onAddGrooveToPool) { say("The Groove Pool is not available."); break; }
+                    const auto& current = controller.document();
+                    const auto* placement = committed().find(region);
+                    if (scope != current.identityScope || placement == nullptr || placement->isPattern()) {
+                        say("That Song clip changed while the menu was open.");
+                        break;
+                    }
+                    const auto clip = current.placementContent(*placement);
+                    if (!audio || clip.audio != audio || clip.audioFilePath != path) {
+                        say("That Song clip's audio changed while the menu was open.");
+                        break;
+                    }
+                    const auto extracted = groove::extractFromClip(*clip.audio, current.bpm);
+                    if (!extracted.value) { say(extracted.error); break; }
+                    auto name = clip.audioFileName.trim();
+                    if (name.isEmpty()) name = juce::File(clip.audioFilePath).getFileNameWithoutExtension();
+                    if (name.isEmpty()) name = "Audio groove";
+                    if (!onAddGrooveToPool(name, extracted.value->groove)) break;
+                    say("Heard " + juce::String(extracted.value->bpm, 1) + " BPM; added the groove to the Groove Pool. Commit or play it live from Create.");
+                    break;
+                }
                 case cmdEnvelopeVolume: editEnvelope(region, timeline::ClipEnvelopeTarget::volume); break;
                 case cmdEnvelopePan: editEnvelope(region, timeline::ClipEnvelopeTarget::pan); break;
                 case cmdEnvelopeVelocity: editEnvelope(region, timeline::ClipEnvelopeTarget::velocity); break;
@@ -4766,6 +4793,9 @@ public:
         namespace col = ui::colours;
         canvas.onFreezeTrack=[this](int track){if(onFreezeTrack)onFreezeTrack(track);};
         canvas.onUnfreezeTrack=[this](int track){if(onUnfreezeTrack)onUnfreezeTrack(track);};
+        canvas.onAddGrooveToPool = [this](const juce::String& name, const groove::Template& groove) {
+            return onAddGrooveToPool ? onAddGrooveToPool(name, groove) : false;
+        };
         setName("Arrangement");
         addAndMakeVisible(sectionsButton);
         sectionsButton.setButtonText("Sections...");
@@ -4878,6 +4908,8 @@ public:
     std::function<void(std::int64_t from, std::int64_t to)> onExportStems;
     std::function<void(std::int64_t from, std::int64_t to)> onExportMidi;
     std::function<void(std::int64_t from, std::int64_t to)> onExport;   // to == -1: through the end of the song; while exporting, the button asks to cancel with (0, -1)
+    // PARITY-29: Session/Song audio extract lands in the piano-roll Groove Pool.
+    std::function<bool(const juce::String&, const groove::Template&)> onAddGrooveToPool;
     std::function<void()> onTitleChanged;                                // the subtitle (length, clips, loop) changed
     std::function<void(juce::PopupMenu, std::function<void(int)>)> menuLauncher;   // lets the tests answer for the user
 

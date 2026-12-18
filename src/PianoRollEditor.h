@@ -581,6 +581,16 @@ public:
     std::function<void(const juce::File&)> onImportMusicXmlFile;
     std::function<void(const juce::File&)> onExportMusicXmlFile;
     std::function<juce::String()> queryExportName;
+    // PARITY-29: Session/Song audio extract (AudioGrooveExtract.h) lands in the same Groove Pool as MIDI extract.
+    bool addGrooveToPool(juce::String name, const groove::Template& value) {
+        if (grooves.size() >= maxGrooves) { showStatus("No changes: the Groove Pool is full."); return false; }
+        if (name.isEmpty()) name = "Audio groove";
+        const auto label = juce::String(static_cast<int>(grooves.size() + 1)) + ". " + name;
+        grooves.push_back({label, value});
+        showStatus("Added " + label + " to the Groove Pool.");
+        return true;
+    }
+    bool groovePoolHasRoom() const noexcept { return grooves.size() < maxGrooves; }
     // Capture MIDI (MIDI-04). With this set, the Edit menu offers "Capture MIDI"; the owner turns what was just
     // played into notes (MidiCapture.h) and answers with importNotes, like an import.
     std::function<void()> onCaptureMidi;
