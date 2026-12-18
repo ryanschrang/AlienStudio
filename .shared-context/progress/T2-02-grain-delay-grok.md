@@ -9,6 +9,6 @@ files: src/StockDsp.h, src/StockEffects.h, src/StockEffectEditors.h, tests/Stock
 format-bump: none
 depends-on: PR #879 Beat Repeat (stacked)
 blocked-by: none
-next: wait Windows Debug CI; restack if #879 moves
-updated: 2026-12-18T08:15:00Z
-notes: Hard claim PR #882 stacked on #879. Catalog graindelay index 28 (size 29). Local StockDspTests PASS. Out of scope: SF2, full Live Grain Delay parity.
+next: ready for review/merge after #879; restack if parent moves
+updated: 2026-12-18T08:36:00Z
+notes: Windows Debug CI PASS. Catalog graindelay index 28 (size 29). Out of scope: SF2, full Live Grain Delay parity. Listening still pending.
