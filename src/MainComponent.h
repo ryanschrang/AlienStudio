@@ -74,6 +74,8 @@ public:
         setLookAndFeel(&studioLookAndFeel);
         juce::LookAndFeel::setDefaultLookAndFeel(&studioLookAndFeel);
         appearance = alien::prefs::loadAppearance(alien::prefs::appearanceFile());
+        talkbackPrefs = alien::prefs::loadTalkback(alien::prefs::talkbackFile());
+        alien::prefs::applyTo(engine.talkback, talkbackPrefs);
         keymap = alien::keys::loadKeymap(alien::keys::keymapFile());
         alien::locale::setLanguage(appearance.language);
         alien::ui::wheelMovesControls = appearance.wheelMovesControls;
@@ -966,7 +968,10 @@ private:
             return std::nullopt;
         };
         sessionView.lastTouchedParameter = [this] { return pluginHost.lastTouchedParameter(); };
-        sessionView.onControllerLearnArmed = [this] { cancelPluginMidiLearn(); };
+        sessionView.onControllerLearnArmed = [this] {
+            cancelPluginMidiLearn();
+            mixerPanel.cancelTalkbackLearn();
+        };
         pluginHost.linkedRacks = [this](int rack) {
             std::vector<int> peers;
             const auto& d = controller.document();
@@ -1444,6 +1449,11 @@ private:
             loadSelectedClip();
         };
         mixerPanel.onMasterCommandExecuted = [this] { updateEditorTitle(); };
+        mixerPanel.onTalkbackLearnRequest = [this] {
+            sessionView.cancelControllerLearn();
+            cancelPluginMidiLearn();
+            mixerPanel.beginTalkbackLearn(&engine.controllerMappings);
+        };
         mixerPanel.onStripCommandExecuted = [this] { updateEditorTitle(); };
         mixerPanel.beforeBusDeleted = [this] { snapshotPlugins(SnapshotReason::whenEdited); };
         mixerPanel.beforeReturnDeleted = [this] { snapshotPlugins(SnapshotReason::whenEdited); };
@@ -2557,6 +2567,7 @@ private:
     static std::int64_t learnClockMs() { return static_cast<std::int64_t>(juce::Time::getMillisecondCounterHiRes()); }
     void armPluginMidiLearn(std::uint64_t instance) {
         sessionView.cancelControllerLearn();
+        mixerPanel.cancelTalkbackLearn();
         engine.controllerMappings.cancelLearn();
         pluginLearn.arm(learnClockMs(), instance);
         pluginLearnMessage = {}; pluginLearnName = {}; pluginLearnMessageInstance = instance;
@@ -4750,7 +4761,10 @@ private:
     alien::SessionView sessionView{controller, engine};
     alien::ControllerDispatcher controllerDispatcher;   // P0 WS-3: mapped MIDI controls to edits
     alien::AutomationWriter automationWriter;           // P0 WS-5: armed automation lanes record mixer moves
-    alien::TrackMixerPanel mixerPanel{controller, engine.tracks, engine.returns, engine.masterControls, engine.buses, &engine.crossfadePosition, &engine.cueOutput};
+    alien::TrackMixerPanel mixerPanel{controller, engine.tracks, engine.returns, engine.masterControls, engine.buses,
+                                      &engine.crossfadePosition, &engine.cueOutput, &engine.talkback,
+                                      [this] { return engine.plugins->hardware.inputCount.load(); },
+                                      [this] { saveTalkbackPrefs(); }};
 
     alien::DevicesView devicesView{engine.midi, engine.midiOutputs};
     juce::TabbedComponent tabs{juce::TabbedButtonBar::TabsAtTop};
@@ -4803,7 +4817,19 @@ private:
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
     juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow;
     alien::prefs::Appearance appearance;
+    alien::prefs::Talkback talkbackPrefs;
     alien::keys::Keymap keymap = alien::keys::Keymap::stock();
+
+    void saveTalkbackPrefs() {
+        talkbackPrefs.dimDb = [&] {
+            const float gain = engine.talkback.dimGain.load();
+            return gain > 1.0e-6f ? 20.0f * std::log10(gain) : alien::talkbackMinDimDb;
+        }();
+        talkbackPrefs.midiChannel = engine.talkback.midiChannel.load();
+        talkbackPrefs.midiControl = engine.talkback.midiControl.load();
+        talkbackPrefs.midiSource = engine.talkback.midiSource.load();
+        alien::prefs::saveTalkback(talkbackPrefs, alien::prefs::talkbackFile());
+    }
     std::shared_ptr<std::atomic<bool>> audioWorkCancellation, exportCancellation;
     std::shared_ptr<alien::RealtimeBounce> realtimeBounce;   // what the last real-time export listened to (kept: the audio thread may still hold it)
     std::atomic<std::int64_t> deviceDropouts{0};   // the device's dropout count, for the export's worker to read
