@@ -622,6 +622,22 @@ static void clipEnvelopeFormatTests() {
     damaged([](juce::DynamicObject& clip, juce::DynamicObject&) { clip.setProperty("volumeEnvelope", "loud"); }, "an envelope that is not a list is refused");
     damaged([](juce::DynamicObject& clip, juce::DynamicObject&) { clip.getProperty("panEnvelope").getArray()->getReference(0).getArray()->set(1, 3.0); }, "a value out of range is refused");
     damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 110); }, "envelopes need format 111");
+    // PARITY-18 residual: velocity and CC1 on a MIDI clip (format 124).
+    alien::SessionProjectData midi;
+    require(midi.timeline.placeBars(0, 0, 0, 1), "MIDI envelope format clip");
+    const auto midiId = midi.timeline.regions[0].id;
+    const std::vector<alien::timeline::EnvelopePoint> velocity{{0, 1.0f}, {1920, 0.25f}}, cc{{0, 0.0f}, {960, 1.0f}};
+    require(midi.timeline.setEnvelope(midiId, alien::timeline::ClipEnvelopeTarget::velocity, velocity, 3840)
+        && midi.timeline.setEnvelope(midiId, alien::timeline::ClipEnvelopeTarget::cc, cc), "MIDI envelope format fixture");
+    const auto midiJson = alien::serializeSessionProject(midi);
+    require(midiJson.isNotEmpty() && alien::parseSessionProject(midiJson, loaded, error), "MIDI envelopes round-trip");
+    require(static_cast<int>(juce::JSON::parse(midiJson).getProperty("version", 0)) >= 124
+                && loaded.timeline.regions[0].velocityEnvelope == velocity
+                && loaded.timeline.regions[0].ccEnvelope == cc && loaded.timeline.regions[0].velocityLoop == 3840,
+            "velocity, CC and their loops survive format 124");
+    auto old = juce::JSON::parse(midiJson);
+    old.getDynamicObject()->setProperty("version", 123);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "velocity/CC envelopes need format 124");
 }
 
 static void freezeFormatTests() {

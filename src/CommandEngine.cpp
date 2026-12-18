@@ -247,7 +247,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::trimStart: return "Trim the start of " + clips + " to tick " + ticks;
         case Kind::trimEnd: return "End " + clips + " at tick " + ticks;
         case Kind::stretch: return "Stretch " + clips + " to end at tick " + ticks;
-        case Kind::envelope: return juce::String(edit->points.empty() ? "Remove the " : "Set the ") + (edit->target == timeline::ClipEnvelopeTarget::volume ? "volume" : "pan") + " envelope of " + clips;
+        case Kind::envelope: return juce::String(edit->points.empty() ? "Remove the " : "Set the ")
+            + timeline::envelopeTargetName(edit->target) + " envelope of " + clips;
         case Kind::addVersion: return "Start a new playlist of track " + juce::String(edit->row + 1);
         case Kind::playVersion: return "Play playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1);
         case Kind::renameVersion: return "Rename playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1) + " to \"" + juce::String::fromUTF8(edit->name.c_str()).trim() + "\"";

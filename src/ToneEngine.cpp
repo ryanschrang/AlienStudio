@@ -40,6 +40,7 @@ ToneEngine::ToneEngine() {
         requestedPianoRollClip[t].store(-1, std::memory_order_relaxed);
         activePianoRollClip[t].store(-1, std::memory_order_relaxed);
         recordedLoopScene[t] = -1;
+        midiClipCcLast[t] = -1;
     }
     // Like a new project: returns A-D.
     for (int r = 0; r < alien::defaultReturns; ++r) returns[static_cast<std::size_t>(r)].active.store(true, std::memory_order_relaxed);
@@ -808,6 +809,20 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         lfoSeconds += block;
         lfoBeats += block * clockTempo(modeNow) / 60.0;
     }
+    // PARITY-18: MIDI clip CC1 envelopes, once per block at the block's first song tick, before instruments.
+    // sampleOffset 0 so the CC sits at the front of the block's MIDI (notes already queued during the sample loop).
+    if (playNow && modeNow == 2) {
+        const double at = automationTicks[0] >= 0.0 ? automationTicks[0] : timelineTick;
+        const int restoreOffset = plugins->sampleOffset;
+        plugins->sampleOffset = 0;
+        for (std::size_t t = 0; t < blockTracks; ++t) {
+            const auto& lane = trackLanes[t];
+            if (!lane.active || lane.audio != nullptr) continue;
+            const double content = static_cast<double>(lane.offset) + std::max(0.0, at - static_cast<double>(lane.start));
+            applyMidiClipCc(t, content);
+        }
+        plugins->sampleOffset = restoreOffset;
+    }
     plugins->instruments(samples);
     for (std::size_t t = 0; t < blockTracks; ++t)
         for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c,0,clipBuffers[t],c,0,samples);
@@ -854,6 +869,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             } else if (!inSong) {
                 left = std::min(1.0f, left + back); right = std::min(1.0f, right + back);
                 held.from = -1;
+                midiClipCcLast[t] = -1;
             }
             if (held.left != 1.0f || held.right != 1.0f || left != 1.0f || right != 1.0f) {
                 plugins->tracks[t].applyGainRamp(0, 0, samples, jump ? left : held.left, left);
@@ -1611,6 +1627,8 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
     lane.active = true; lane.source = region.source; lane.clip = region.clip; lane.start = region.start; lane.end = region.end();
     lane.offset = region.offset; lane.audioOffset = region.audioOffset; lane.gain = region.gain;
     lane.volume.set(region.volumeEnvelope, region.volumeLoop); lane.pan.set(region.panEnvelope, region.panLoop);
+    lane.velocity.set(region.velocityEnvelope, region.velocityLoop); lane.cc.set(region.ccEnvelope, region.ccLoop);
+    midiClipCcLast[track] = -1;
     lane.fadeIn = region.fadeIn; lane.fadeOut = region.fadeOut; lane.loopSource = region.loopSource; lane.reversed = region.reversed; lane.audio = clip.audio;
     lane.fadeInCurve = region.fadeInCurve; lane.fadeOutCurve = region.fadeOutCurve; lane.crossfadeCurve = region.crossfadeCurve;
     lane.crossfade = clip.audio != nullptr ? region.crossfade : 0;
@@ -1720,6 +1738,7 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
         lane.start = region->start; lane.end = region->end(); lane.offset = region->offset; lane.audioOffset = region->audioOffset;
         lane.gain = region->gain; lane.fadeIn = region->fadeIn; lane.fadeOut = region->fadeOut;
         lane.volume.set(region->volumeEnvelope, region->volumeLoop); lane.pan.set(region->panEnvelope, region->panLoop);
+        lane.velocity.set(region->velocityEnvelope, region->velocityLoop); lane.cc.set(region->ccEnvelope, region->ccLoop);
         lane.fadeInCurve = region->fadeInCurve; lane.fadeOutCurve = region->fadeOutCurve; lane.crossfadeCurve = region->crossfadeCurve;
         if (tails[track].active) tails[track].curve = region->crossfadeCurve;
         lane.loopSource = effectiveLoopSource; lane.reversed = effectiveReversed;
@@ -2542,6 +2561,25 @@ void ToneEngine::updatePatternExpression(std::size_t track) noexcept {
     rolls[track].expression([&voices](int voice, alien::NoteExpression::Value x) {
         voices.setExpression(alien::SynthEngine::expressionChannel + voice, x.bendSemitones, x.pressure, x.slide);
     });
+}
+
+float ToneEngine::clipVelocityScale(std::size_t track, float velocity, bool on) const noexcept {
+    if (!on || track >= sessionTracks) return velocity;
+    const auto& lane = trackLanes[track];
+    if (!lane.active || !lane.midi || lane.velocity.count == 0) return velocity;
+    const double content = static_cast<double>(lane.offset) + std::max(0.0, timelineTick - static_cast<double>(lane.start));
+    const float scale = static_cast<float>(lane.velocity.at(content, 1.0));
+    return std::clamp(velocity * scale, 1.0f / 127.0f, 1.0f);
+}
+
+void ToneEngine::applyMidiClipCc(std::size_t track, double contentTick) noexcept {
+    if (track >= sessionTracks) return;
+    const auto& lane = trackLanes[track];
+    if (!lane.active || lane.audio != nullptr || lane.cc.count == 0) { midiClipCcLast[track] = -1; return; }
+    const int value = juce::jlimit(0, 127, juce::roundToInt(lane.cc.at(contentTick, 0.0) * 127.0));
+    if (value == midiClipCcLast[track]) return;
+    midiClipCcLast[track] = value;
+    sendPatternControl(track, alien::ClipControl{midiClipCcController, value, 1u});
 }
 
 void ToneEngine::sendPattern(std::size_t track, int note, float velocity, bool on) noexcept {

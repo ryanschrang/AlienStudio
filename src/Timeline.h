@@ -28,6 +28,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -310,9 +311,48 @@ inline double envelopeTick(double tick, std::int64_t loop) noexcept {
     return loop > 0 && tick > 0.0 ? std::fmod(tick, static_cast<double>(loop)) : tick;
 }
 // Volume multiplies the clip's gain (0 to 2); pan turns one side down (-1 left to 1 right).
-enum class ClipEnvelopeTarget { volume, pan };
+// PARITY-18 / T1-07 residual: velocity multiplies note velocity (0 to 2); cc is 0 to 1 (sent as CC1).
+enum class ClipEnvelopeTarget { volume, pan, velocity, cc };
+inline constexpr const char* envelopeTargetName(ClipEnvelopeTarget target) noexcept {
+    switch (target) {
+    case ClipEnvelopeTarget::volume: return "volume";
+    case ClipEnvelopeTarget::pan: return "pan";
+    case ClipEnvelopeTarget::velocity: return "velocity";
+    case ClipEnvelopeTarget::cc: return "cc";
+    }
+    return "volume";
+}
+inline bool envelopeTargetFromName(std::string_view name, ClipEnvelopeTarget& out) noexcept {
+    if (name == "volume") { out = ClipEnvelopeTarget::volume; return true; }
+    if (name == "pan") { out = ClipEnvelopeTarget::pan; return true; }
+    if (name == "velocity") { out = ClipEnvelopeTarget::velocity; return true; }
+    if (name == "cc") { out = ClipEnvelopeTarget::cc; return true; }
+    return false;
+}
+inline float envelopeLow(ClipEnvelopeTarget target) noexcept {
+    return target == ClipEnvelopeTarget::pan ? -1.0f : 0.0f;
+}
+inline float envelopeHigh(ClipEnvelopeTarget target) noexcept {
+    switch (target) {
+    case ClipEnvelopeTarget::volume: case ClipEnvelopeTarget::velocity: return 2.0f;
+    case ClipEnvelopeTarget::pan: case ClipEnvelopeTarget::cc: return 1.0f;
+    }
+    return 1.0f;
+}
+inline double envelopeFallback(ClipEnvelopeTarget target) noexcept {
+    return target == ClipEnvelopeTarget::volume || target == ClipEnvelopeTarget::velocity ? 1.0 : 0.0;
+}
+// Maps a 0..1 vertical part of the editor to the target's stored value.
+inline float envelopeValueFromPart(ClipEnvelopeTarget target, float part) noexcept {
+    const float p = std::clamp(part, 0.0f, 1.0f);
+    return envelopeLow(target) + p * (envelopeHigh(target) - envelopeLow(target));
+}
+inline float envelopePartFromValue(ClipEnvelopeTarget target, float value) noexcept {
+    const float span = envelopeHigh(target) - envelopeLow(target);
+    return span > 0.0f ? (value - envelopeLow(target)) / span : 0.0f;
+}
 inline bool validEnvelope(const std::vector<EnvelopePoint>& points, ClipEnvelopeTarget target) noexcept {
-    const float low = target == ClipEnvelopeTarget::volume ? 0.0f : -1.0f, high = target == ClipEnvelopeTarget::volume ? 2.0f : 1.0f;
+    const float low = envelopeLow(target), high = envelopeHigh(target);
     if (points.size() > maxEnvelopePoints) return false;
     for (std::size_t i = 0; i < points.size(); ++i) {
         const auto& p = points[i];
@@ -380,12 +420,50 @@ struct Region {
     // The parked track version this region belongs to (Timeline::parked); 0 everywhere else.
     std::uint32_t version{};
     std::vector<EnvelopePoint> volumeEnvelope, panEnvelope;   // audio and MIDI clips, never rack patterns
+    std::vector<EnvelopePoint> velocityEnvelope, ccEnvelope;  // MIDI clips only (format 124); CC is CC1
     std::int64_t volumeLoop{}, panLoop{};   // each envelope's own repeat length; 0 follows the clip
+    std::int64_t velocityLoop{}, ccLoop{};
+    const std::vector<EnvelopePoint>& envelope(ClipEnvelopeTarget target) const noexcept {
+        switch (target) {
+        case ClipEnvelopeTarget::volume: return volumeEnvelope;
+        case ClipEnvelopeTarget::pan: return panEnvelope;
+        case ClipEnvelopeTarget::velocity: return velocityEnvelope;
+        case ClipEnvelopeTarget::cc: return ccEnvelope;
+        }
+        return volumeEnvelope;
+    }
+    std::vector<EnvelopePoint>& envelope(ClipEnvelopeTarget target) noexcept {
+        return const_cast<std::vector<EnvelopePoint>&>(std::as_const(*this).envelope(target));
+    }
+    std::int64_t envelopeLoop(ClipEnvelopeTarget target) const noexcept {
+        switch (target) {
+        case ClipEnvelopeTarget::volume: return volumeLoop;
+        case ClipEnvelopeTarget::pan: return panLoop;
+        case ClipEnvelopeTarget::velocity: return velocityLoop;
+        case ClipEnvelopeTarget::cc: return ccLoop;
+        }
+        return 0;
+    }
+    std::int64_t& envelopeLoop(ClipEnvelopeTarget target) noexcept {
+        switch (target) {
+        case ClipEnvelopeTarget::volume: return volumeLoop;
+        case ClipEnvelopeTarget::pan: return panLoop;
+        case ClipEnvelopeTarget::velocity: return velocityLoop;
+        case ClipEnvelopeTarget::cc: return ccLoop;
+        }
+        return volumeLoop;
+    }
     bool validEnvelopes() const noexcept {
-        return validEnvelope(volumeEnvelope, ClipEnvelopeTarget::volume) && validEnvelope(panEnvelope, ClipEnvelopeTarget::pan)
-            && (!isPattern() || (volumeEnvelope.empty() && panEnvelope.empty()))
-            && volumeLoop >= 0 && volumeLoop <= maxLength && (volumeLoop == 0 || !volumeEnvelope.empty())
-            && panLoop >= 0 && panLoop <= maxLength && (panLoop == 0 || !panEnvelope.empty());
+        const auto ok = [&](ClipEnvelopeTarget target) {
+            return validEnvelope(envelope(target), target)
+                && envelopeLoop(target) >= 0 && envelopeLoop(target) <= maxLength
+                && (envelopeLoop(target) == 0 || !envelope(target).empty());
+        };
+        if (!ok(ClipEnvelopeTarget::volume) || !ok(ClipEnvelopeTarget::pan) || !ok(ClipEnvelopeTarget::velocity) || !ok(ClipEnvelopeTarget::cc))
+            return false;
+        if (isPattern() && (!volumeEnvelope.empty() || !panEnvelope.empty() || !velocityEnvelope.empty() || !ccEnvelope.empty()))
+            return false;
+        return true;
     }
     bool operator==(const Region&) const = default;
 };
@@ -665,7 +743,10 @@ struct Timeline {
             const auto& a = regions[i]; const auto& b = o.regions[i];
             if (a.row != b.row || a.source != b.source || a.clip != b.clip || a.rackClip != b.rackClip || a.start != b.start || a.length != b.length
                 || a.warp != b.warp || a.warpMode != b.warpMode || a.transpose != b.transpose || a.detune != b.detune || a.offset != b.offset || a.audioOffset != b.audioOffset || a.gain != b.gain
-                || a.volumeEnvelope != b.volumeEnvelope || a.panEnvelope != b.panEnvelope || a.volumeLoop != b.volumeLoop || a.panLoop != b.panLoop || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
+                || a.volumeEnvelope != b.volumeEnvelope || a.panEnvelope != b.panEnvelope
+                || a.velocityEnvelope != b.velocityEnvelope || a.ccEnvelope != b.ccEnvelope
+                || a.volumeLoop != b.volumeLoop || a.panLoop != b.panLoop || a.velocityLoop != b.velocityLoop || a.ccLoop != b.ccLoop
+                || a.fadeIn != b.fadeIn || a.fadeOut != b.fadeOut || a.crossfade != b.crossfade || a.loopSource != b.loopSource
                 || a.reversed != b.reversed || a.muted != b.muted
                 || a.fadeInCurve != b.fadeInCurve || a.fadeOutCurve != b.fadeOutCurve || a.crossfadeCurve != b.crossfadeCurve) return false;
         }
@@ -863,9 +944,9 @@ struct Timeline {
     bool setEnvelope(std::uint32_t id, ClipEnvelopeTarget target, std::vector<EnvelopePoint> points, std::optional<std::int64_t> loop = {}) {
         Timeline next = *this;
         Region* r = next.find(id);
-        if (r == nullptr || r->isPattern()) return false;
-        auto& envelope = target == ClipEnvelopeTarget::volume ? r->volumeEnvelope : r->panEnvelope;
-        auto& repeat = target == ClipEnvelopeTarget::volume ? r->volumeLoop : r->panLoop;
+        if (r == nullptr || r->isPattern() || !validEnvelope(points, target)) return false;
+        auto& envelope = r->envelope(target);
+        auto& repeat = r->envelopeLoop(target);
         const std::int64_t length = points.empty() ? 0 : loop.value_or(repeat);
         if (envelope == points && repeat == length) return false;
         envelope = std::move(points);
@@ -902,12 +983,13 @@ struct Timeline {
         const auto scaled = [factor](std::int64_t tick) { return static_cast<std::int64_t>(std::llround(static_cast<double>(tick) * factor)); };
         for (auto& m : markers) m.tick = scaled(m.tick);
         if (!validWarp(markers)) return false;
-        for (auto* envelope : {&r->volumeEnvelope, &r->panEnvelope}) {
-            for (auto& p : *envelope) p.tick = std::min<std::int64_t>(scaled(p.tick), maxLength);
-            envelope->erase(std::unique(envelope->begin(), envelope->end(), [](const EnvelopePoint& a, const EnvelopePoint& b) { return a.tick == b.tick; }), envelope->end());
+        for (auto target : {ClipEnvelopeTarget::volume, ClipEnvelopeTarget::pan, ClipEnvelopeTarget::velocity, ClipEnvelopeTarget::cc}) {
+            auto& envelope = r->envelope(target);
+            for (auto& p : envelope) p.tick = std::min<std::int64_t>(scaled(p.tick), maxLength);
+            envelope.erase(std::unique(envelope.begin(), envelope.end(), [](const EnvelopePoint& a, const EnvelopePoint& b) { return a.tick == b.tick; }), envelope.end());
+            auto& repeat = r->envelopeLoop(target);
+            if (repeat > 0) repeat = std::clamp<std::int64_t>(scaled(repeat), 1, maxLength);
         }
-        for (auto* repeat : {&r->volumeLoop, &r->panLoop})
-            if (*repeat > 0) *repeat = std::clamp<std::int64_t>(scaled(*repeat), 1, maxLength);
         r->offset = scaled(r->offset);
         r->length = length;
         r->warp = std::move(markers);
