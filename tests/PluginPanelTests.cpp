@@ -1,6 +1,8 @@
 // The Plugins panel: what it shows next to a slot that has a problem, the scan buttons, and the Scan menu's commands.
 // Driven through the real buttons and callbacks. The pop-up menu itself needs a window and is not shown here.
 #include "PluginPanel.h"
+#include "FxDock.h"
+#include "CompactWorkspace.h"
 #include <algorithm>
 #include <tuple>
 #include <iostream>
@@ -35,6 +37,92 @@ static juce::PluginDescription described(const juce::String& name, const juce::S
 
 // T1-10: the plugin browser lists stock effects and scanned plugins, searches and filters them, keeps
 // choice ids stable for the add path, marks blocked plugins, and adds only what the destination takes.
+static void fxDockTests() {
+    constexpr int master = maxSessionTracks;
+    FxDock dock;
+    juce::Component editor, devices;
+    CompactWorkspace workspace(editor, devices, &dock);
+    workspace.setSize(960, 600);
+    const int fullHeight = editor.getHeight();
+    check(!dock.isVisible(), "FX dock starts collapsed");
+    workspace.showFxDock(true);
+    check(dock.isVisible() && editor.isVisible() && editor.getHeight() < fullHeight,
+        "FX dock and editor occupy separate visible areas");
+    check(!dock.getBounds().intersects(editor.getBounds()), "dock does not cover the editor");
+    workspace.showDevices(true);
+    check(devices.isVisible() && dock.isVisible(), "FX dock remains available with device workspace");
+    workspace.showDevices(false);
+
+    auto control = [](juce::Component& parent, const juce::String& name) -> juce::Component* {
+        const auto find = [&](auto&& self, juce::Component& node) -> juce::Component* {
+            if (node.getName() == name) return &node;
+            for (auto* child : node.getChildren())
+                if (auto* result = self(self, *child)) return result;
+            return nullptr;
+        };
+        return find(find, parent);
+    };
+    dock.setDestinations({{-1, "Selected track: Track 1"}, {master, "Master FX"}});
+    int destinationChanges = 0;
+    dock.onDestination = [&] { ++destinationChanges; };
+    auto* picker = dynamic_cast<juce::ComboBox*>(control(dock, "FX dock destination"));
+    check(picker && dock.requestedDestination() == -1, "dock follows the selected track by default");
+    picker->setSelectedId(master + 2, juce::sendNotificationSync);
+    check(dock.requestedDestination() == master && destinationChanges == 1, "dock selects the master rack");
+
+    FxDock::Effect eq, reverb;
+    eq.name = "Alien EQ"; eq.instance = 11; eq.slot = 0; eq.editable = true; eq.wet = 0.5f;
+    eq.parameters[0] = {"freq", "Frequency", "100 Hz", 0.25f, true};
+    eq.canMoveLater = true;
+    reverb.name = "Room Reverb"; reverb.instance = 12; reverb.slot = 1; reverb.editable = true;
+    reverb.bypass = true; reverb.canMoveEarlier = true;
+    dock.setRack(master, {eq, reverb}, true, "2 effects / Series");
+    auto* first = control(dock, "FX Alien EQ");
+    auto* second = control(dock, "FX Room Reverb");
+    check(first && second && first->getRight() < second->getX(), "effects appear as ordered, separate cards");
+    auto* bypass = dynamic_cast<juce::TextButton*>(control(dock, "Bypass Room Reverb"));
+    auto* mix = dynamic_cast<juce::Slider*>(control(dock, "Dry/wet Alien EQ"));
+    auto* knob = dynamic_cast<juce::Slider*>(control(dock, "Alien EQ Frequency"));
+    check(bypass && mix && knob && bypass->getButtonText() == "Off" && mix->getValue() == 50.0,
+        "cards show bypass and saved dry/wet values");
+    std::tuple<int, int, std::uint64_t, FxDock::Action> action{};
+    dock.onAction = [&](int where, int slot, std::uint64_t instance, FxDock::Action op) { action = {where, slot, instance, op}; };
+    bypass->onClick();
+    check(action == std::tuple{master, 1, std::uint64_t{12}, FxDock::Action::bypass}, "bypass targets the displayed instance");
+    std::vector<bool> commits;
+    dock.onMix = [&](int where, int slot, std::uint64_t instance, float wet, bool commit) {
+        check(where == master && slot == 0 && instance == 11 && std::abs(wet - 0.75f) < 0.001f,
+            "mix reports destination, slot, instance and live value");
+        commits.push_back(commit);
+    };
+    mix->onDragStart();
+    mix->setValue(75, juce::sendNotificationSync);
+    mix->onDragEnd();
+    check(commits == std::vector<bool>{false, true}, "one mix gesture previews then commits once");
+    bool adjusted = false;
+    dock.onParameter = [&](int where, std::uint64_t instance, const juce::String& id, float value) {
+        adjusted = where == master && instance == 11 && id == "freq" && std::abs(value - 0.6f) < 0.001f;
+    };
+    knob->setValue(0.6, juce::sendNotificationSync);
+    check(adjusted, "stock parameter knob edits the correct parameter");
+    dock.updateReadings([](std::uint64_t, const juce::String&) -> std::optional<FxDock::Reading> {
+        return FxDock::Reading{0.4f, "200 Hz"};
+    });
+    check(std::abs(knob->getValue() - 0.4) < 0.001, "live parameter reading updates the knob");
+    eq.wet = 0.75f;
+    dock.setRack(master, {eq, reverb}, true, "2 effects / Series");
+    check(control(dock, "FX Alien EQ") == first && mix->getValue() == 75.0, "mix refresh keeps the card and controls alive");
+
+    bool canceled = false;
+    dock.onCancelMix = [&](int where, int slot, std::uint64_t instance) { canceled = where == master && slot == 0 && instance == 11; };
+    mix->onDragStart();
+    dock.setRack(0, {}, true, "0 effects");
+    check(canceled && !control(dock, "FX Alien EQ") && dock.displayedDestination() == 0,
+        "switching racks cancels a held gesture and removes the previous cards");
+    workspace.showFxDock(false);
+    check(!dock.isVisible() && editor.getHeight() == fullHeight, "closing the FX dock restores the editor size");
+}
+
 static void browserTests() {
     juce::KnownPluginList known;
     // Added out of name order; the browser sorts by name, but choice ids follow the known list.
@@ -596,6 +684,7 @@ int main() {
 
     slotMixChecks();
     browserTests();
+    fxDockTests();
     if (failures != 0) { std::cerr << failures << " check(s) failed\n"; return 1; }
     std::cout << "PASS: the Plugins panel shows slot problems, scan progress, commands and its plugin browser\n";
     return 0;
