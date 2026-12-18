@@ -42,6 +42,7 @@
 #include "WavExport.h"
 #include "AudioDeviceSettings.h"
 #include "OscRemote.h"
+#include "OscSettingsPanel.h"
 #include "AudioOutputFallback.h"
 #include "SurroundMonitor.h"
 #if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
@@ -428,10 +429,8 @@ public:
         // Opt-in OSC remote control (OscRemote.xml in the application-data folder); off unless that file turns it on.
         oscRemote.trackCount = [this] { return controller.document().trackCount(); };
         oscRemote.onAction = [this](const alien::osc_control::Action& action) { applyOscAction(action); };
-        juce::String oscStatus;
-        if (const auto osc = alien::loadOscSettings(alien::oscSettingsFile()); osc.enabled)
-            oscStatus = oscRemote.start(osc.port) ? "OSC remote control is on: UDP port " + juce::String(osc.port) + ", no password, anyone on the network can send it."
-                                                  : "OSC remote control could not listen on UDP port " + juce::String(osc.port) + ".";
+        applyOscRuntime(alien::loadOscSettings(alien::oscSettingsFile()), false);
+        const auto oscStatus = oscRuntimeStatusText();
         syncViewButtons();
         startTimerHz(20);
         resized();
@@ -464,6 +463,9 @@ public:
         padBankWindow.reset();
         padBankChooser.reset();
         audioSettingsWindow = nullptr;
+        oscSettingsWindow = nullptr;
+        oscFeedback.disconnect();
+        oscRemote.stop();
         audio.closeAudioDevice();
         juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
         setLookAndFeel(nullptr);
@@ -641,6 +643,7 @@ private:
         case Kind::trackVolume: commands.execute(SetTrackVolume{action.track, action.value}, key); return;
         case Kind::trackPan: commands.execute(SetTrackPan{action.track, action.value}, key); return;
         case Kind::trackMute: commands.execute(SetTrackMute{action.track, action.value > 0.5}); return;
+        case Kind::trackSolo: commands.execute(SetTrackSolo{action.track, action.value > 0.5}); return;
         case Kind::masterVolume: commands.execute(SetMasterVolume{action.value}, key); return;
         }
     }
@@ -832,6 +835,7 @@ private:
                 }
                 case Menu::songMode:setSongMode(!songPlayback);break;
                 case Menu::audioSettings:showAudioSettings();break;
+                case Menu::oscSettings:showOscSettings();break;
                 case Menu::recordingOptions:topBar.openRecordingOptions();break;
                 case Menu::plugins:showView(7);break;
                 case Menu::sampleBrowser:workspace.showDevices(true);devicesView.samples().focusSearch();break;
@@ -2257,6 +2261,7 @@ private:
                             && controller.recordingScene() == controller.document().selectedScene);
         const bool isPlaying = engine.playing.load();
         topBar.setPlaying(isPlaying);
+        tickOscFeedback();
         const bool stepMode = engine.patternMode.load() == 0;
         const int currentStep = stepMode && isPlaying ? engine.currentStep.load() : -1;
         stepsView.setPlayhead(currentStep);
@@ -2708,6 +2713,101 @@ private:
         options.useNativeTitleBar = true;
         options.resizable = false;
         appearanceWindow = options.launchAsync();
+    }
+
+    juce::String oscRuntimeStatusText() const {
+        juce::StringArray parts;
+        if (oscRemote.isListening())
+            parts.add("Listening on UDP " + juce::String(oscRemote.port()) + " (no password)");
+        else if (oscSettings.enabled)
+            parts.add("Listen failed on UDP " + juce::String(oscSettings.port));
+        else
+            parts.add("Listen off");
+        if (oscFeedback.isConnected())
+            parts.add("Feedback to " + oscFeedback.host() + ":" + juce::String(oscFeedback.port()));
+        else if (oscSettings.feedbackEnabled)
+            parts.add("Feedback failed (" + oscSettings.feedbackHost + ":" + juce::String(oscSettings.feedbackPort) + ")");
+        else
+            parts.add("Feedback off");
+        return parts.joinIntoString(" · ");
+    }
+
+    void refreshOscSettingsPanelStatus() {
+        if (auto* panel = dynamic_cast<alien::OscSettingsPanel*>(oscSettingsWindow != nullptr ? oscSettingsWindow->getContentComponent() : nullptr))
+            panel->setRuntimeStatus(oscRuntimeStatusText());
+    }
+
+    // Start/stop listen + feedback from machine-local settings. Message thread only.
+    void applyOscRuntime(const alien::OscSettings& next, bool announce) {
+        oscSettings = next;
+        oscFeedbackSnapshot = {};
+        oscRemote.stop();
+        oscFeedback.disconnect();
+        if (oscSettings.enabled) {
+            if (!oscRemote.start(oscSettings.port))
+                /* keep enabled flag so the status can say the bind failed */;
+        }
+        if (oscSettings.feedbackEnabled)
+            oscFeedback.connect(oscSettings.feedbackHost, oscSettings.feedbackPort);
+        refreshOscSettingsPanelStatus();
+        if (announce) {
+            const auto note = oscRuntimeStatusText();
+            statusBar.setProjectStatus(note, note);
+        }
+    }
+
+    void tickOscFeedback() {
+        if (!oscFeedback.isConnected()) return;
+        const auto& doc = controller.document();
+        const int tracks = doc.trackCount();
+        const bool playing = engine.playing.load();
+        const double bpm = doc.bpm;
+        const bool first = !oscFeedbackSnapshot.valid;
+        if (first || oscFeedbackSnapshot.playing != playing)
+            oscFeedback.send(alien::osc_control::playingFeedback(playing));
+        if (first || oscFeedbackSnapshot.bpm != bpm)
+            if (const auto tempo = alien::osc_control::tempoFeedback(bpm))
+                oscFeedback.send(*tempo);
+        const int sendTracks = juce::jmin(tracks, 64);
+        if (static_cast<int>(oscFeedbackSnapshot.mute.size()) != sendTracks
+            || static_cast<int>(oscFeedbackSnapshot.solo.size()) != sendTracks) {
+            // 255 = unknown; forces a full mute/solo dump after track-count changes.
+            oscFeedbackSnapshot.mute.assign(static_cast<std::size_t>(sendTracks), 255);
+            oscFeedbackSnapshot.solo.assign(static_cast<std::size_t>(sendTracks), 255);
+        }
+        for (int i = 0; i < sendTracks; ++i) {
+            const bool mute = doc.tracks[static_cast<std::size_t>(i)].settings.mute;
+            const bool solo = doc.tracks[static_cast<std::size_t>(i)].settings.solo;
+            const auto muteBit = static_cast<std::uint8_t>(mute ? 1 : 0);
+            const auto soloBit = static_cast<std::uint8_t>(solo ? 1 : 0);
+            if (first || oscFeedbackSnapshot.mute[static_cast<std::size_t>(i)] != muteBit)
+                if (const auto msg = alien::osc_control::trackMuteFeedback(i, mute, tracks))
+                    oscFeedback.send(*msg);
+            if (first || oscFeedbackSnapshot.solo[static_cast<std::size_t>(i)] != soloBit)
+                if (const auto msg = alien::osc_control::trackSoloFeedback(i, solo, tracks))
+                    oscFeedback.send(*msg);
+            oscFeedbackSnapshot.mute[static_cast<std::size_t>(i)] = muteBit;
+            oscFeedbackSnapshot.solo[static_cast<std::size_t>(i)] = soloBit;
+        }
+        oscFeedbackSnapshot.valid = true;
+        oscFeedbackSnapshot.playing = playing;
+        oscFeedbackSnapshot.bpm = bpm;
+    }
+
+    void showOscSettings() {
+        if (projectBusy || activeCapture) return;
+        if (oscSettingsWindow != nullptr) { oscSettingsWindow->toFront(true); refreshOscSettingsPanelStatus(); return; }
+        auto* panel = new alien::OscSettingsPanel(oscSettings);
+        panel->onApplied = [this](const alien::OscSettings& next) { applyOscRuntime(next, true); };
+        panel->setRuntimeStatus(oscRuntimeStatusText());
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned(panel);
+        options.dialogTitle = alien::locale::tr(alien::locale::Id::oscSettingsTitle);
+        options.dialogBackgroundColour = alien::ui::colours::surface;
+        options.componentToCentreAround = this;
+        options.useNativeTitleBar = true;
+        options.resizable = false;
+        oscSettingsWindow = options.launchAsync();
     }
 
     void showAudioSettings() {
@@ -4743,6 +4843,14 @@ private:
     alien::capture::CaptureHistory captureHistory;   // notes played live, for Edit > Capture MIDI (MIDI-04)
     juce::AudioDeviceManager audio;
     alien::OscRemote oscRemote;
+    alien::OscFeedback oscFeedback;
+    alien::OscSettings oscSettings;
+    struct OscFeedbackSnapshot {
+        bool valid{false};
+        bool playing{false};
+        double bpm{0.0};
+        std::vector<std::uint8_t> mute, solo;
+    } oscFeedbackSnapshot;
     juce::MidiKeyboardState keyboardState;
     alien::ProjectController controller{engine};
     alien::PluginMidiLearn pluginLearn;
@@ -4834,7 +4942,7 @@ private:
     juce::File lastSharedFolder;
     juce::File externalExportEncoder;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
-    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow;
+    juce::Component::SafePointer<juce::DialogWindow> appearanceWindow, scriptConsoleWindow, oscSettingsWindow;
     alien::prefs::Appearance appearance;
     alien::prefs::Talkback talkbackPrefs;
     alien::keys::Keymap keymap = alien::keys::Keymap::stock();

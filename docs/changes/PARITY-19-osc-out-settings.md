@@ -1,0 +1,2 @@
+checklist-id: SYNC-01
+checklist: OSC remote (PARITY-19 slice 2): Options > OSC remote control Settings for listen port and optional feedback host/port (OscRemote.xml); feedback out for /transport/playing, /tempo, /track/N/mute and /solo (solo also on the in-path); OscControlTests cover validation, save refusals, listen and feedback loopback; real OSC app and firewall pending; OSC clock sync and custom address maps not done.
