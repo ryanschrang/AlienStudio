@@ -60,6 +60,7 @@
 #include "PluginPresetBrowser.h"
 #include "PluginPreflight.h"
 #include "PluginBlocklist.h"
+#include "HelpDocuments.h"
 
 // The application window's content. It owns the audio engine and device, the
 // project controller and every view, and wires them together. Views never talk
@@ -900,6 +901,8 @@ private:
                 case Menu::recoverTakes:showView(6);chooseTakeRecovery();break;
                 case Menu::shortcuts: showAppearance(); break;
                 case Menu::commandPalette:openCommandPalette();break;
+                case Menu::userManual:openHelpDocument(alien::help::Document::userManual);break;
+                case Menu::whatsNew:openHelpDocument(alien::help::Document::whatsNew);break;
                 case Menu::scriptConsole:openScriptConsole();break;
                 case Menu::about:
                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"About Alien Studio",
@@ -4990,6 +4993,18 @@ private:
             case C::openScanLog: openDiagnosticFile(lastScanFile(), "No scan has been run yet."); break;
             case C::openProblemLog: openDiagnosticFile(hostLogFile(), "No plugin problems have been logged."); break;
         }
+    }
+    // Help > User manual / What's New: the PDF the build put in Documentation beside the app, in the default
+    // PDF viewer; without a local copy (or a viewer), the same file on GitHub in the browser.
+    void openHelpDocument(alien::help::Document document) {
+        const auto appFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+        const auto file = alien::help::installedFile(appFolder, document);
+        if (file.existsAsFile() && file.startAsProcess()) return;
+        if (alien::help::onlineUrl(document).launchInDefaultBrowser()) return;
+        if (file.existsAsFile()) { file.revealToUser(); return; }
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Alien Studio",
+            "The document was not found beside the app and the browser could not be opened.\n\n"
+                + alien::help::onlineUrl(document).toString(false), "OK", this);
     }
     void openDiagnosticFile(const juce::File& file, const juce::String& missing) {
         if (!file.existsAsFile()) { pluginPanel.setStatus(missing); return; }

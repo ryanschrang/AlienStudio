@@ -124,6 +124,8 @@ enum class Id {
     recoverRecordedTakes,
     themeShortcutsScaling,
     commandPalette,
+    userManual,
+    whatsNew,
     aboutAlienStudio,
     scriptConsole,
 
@@ -288,6 +290,8 @@ inline const char* english(Id id) {
         case Id::recoverRecordedTakes: return "Recover recorded takes...";
         case Id::themeShortcutsScaling: return "Theme, shortcuts and scaling...";
         case Id::commandPalette: return "Command palette...";
+        case Id::userManual: return "User manual";
+        case Id::whatsNew: return "What's New";
         case Id::aboutAlienStudio: return "About Alien Studio...";
         case Id::scriptConsole: return "Script Console...";
         case Id::oscSettingsTitle: return "OSC remote control";
@@ -437,6 +441,8 @@ inline const char* spanish(Id id) {
         case Id::recoverRecordedTakes: return "Recuperar tomas grabadas...";
         case Id::themeShortcutsScaling: return "Tema, atajos y escala...";
         case Id::commandPalette: return "Paleta de comandos...";
+        case Id::userManual: return "Manual de usuario";
+        case Id::whatsNew: return "Novedades";
         case Id::aboutAlienStudio: return "Acerca de Alien Studio...";
         case Id::scriptConsole: return "Consola de scripts...";
         case Id::oscSettingsTitle: return "Control remoto OSC";

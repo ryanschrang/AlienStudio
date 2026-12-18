@@ -4,10 +4,15 @@ name: Windows build
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - 'roadmap-status.html'
+    # Docs-only pushes are skipped, except the two PDFs the app ships (Help > User manual / What's New).
+    # Later patterns override earlier ones.
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - '!roadmap-status.html'
+      - 'docs/Alien_Studio_User_Manual.pdf'
+      - 'docs/Alien_Studio_README.pdf'
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -37,6 +42,7 @@ jobs:
           path: |
             build/AlienStudio_artefacts/Release/*.exe
             build/AlienStudio_artefacts/Release/Starter Pack/
+            build/AlienStudio_artefacts/Release/Documentation/
           if-no-files-found: error
       - name: Upload plugin check tool
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

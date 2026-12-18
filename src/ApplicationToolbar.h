@@ -28,6 +28,7 @@ public:
         commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
         scriptConsole, publishSnapshot, openSharedSnapshot,
         oscSettings = 1070,                      // Options > OSC remote control..., PARITY-19
+        userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
         openPluginsOff = 1060, loadOffPlugins,
@@ -124,6 +125,7 @@ public:
             case record: return !s.busy || s.recording;
             case devices: case keyboard: case playStop: case metronome: case midiSettings:
             case plugins: case sampleBrowser: case presetBrowser: case pluginBrowser: case shortcuts: case about: case quit: case commandPalette:
+            case userManual: case whatsNew:
             case keepVersionHistory: return true;
             case detachView: return !s.deviceView && s.view >= 0 && s.view < viewCount;
             case dockView: return !s.deviceView && s.viewDetached;
@@ -277,6 +279,9 @@ public:
                 menu.addSeparator(); item(recoverTakes, locale::tr(locale::Id::recoverRecordedTakes));
                 menu.addSeparator(); item(shortcuts, locale::tr(locale::Id::themeShortcutsScaling)); break;
             case 5:
+                item(userManual, locale::tr(locale::Id::userManual));
+                item(whatsNew, locale::tr(locale::Id::whatsNew));
+                menu.addSeparator();
                 item(shortcuts, locale::tr(locale::Id::themeShortcutsScaling));
                 item(commandPalette, locale::tr(locale::Id::commandPalette),
                      keymap.shortcutFor(keys::Action::commandPalette));
