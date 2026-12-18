@@ -27,6 +27,7 @@ public:
         importTracks,                            // File > Import tracks from project..., REQ-08
         commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
         scriptConsole, publishSnapshot, openSharedSnapshot,
+        oscSettings = 1070,                      // Options > OSC remote control..., PARITY-19
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
         openPluginsOff = 1060, loadOffPlugins,
@@ -119,7 +120,7 @@ public:
             case exportMidi: return idle && s.hasSong;
             case undo: return idle && s.undoLabel.isNotEmpty();
             case redo: return idle && s.redoLabel.isNotEmpty();
-            case audioSettings: case recordingOptions: case recoverTakes: case songMode: return idle;
+            case audioSettings: case recordingOptions: case recoverTakes: case songMode: case oscSettings: return idle;
             case record: return !s.busy || s.recording;
             case devices: case keyboard: case playStop: case metronome: case midiSettings:
             case plugins: case sampleBrowser: case presetBrowser: case pluginBrowser: case shortcuts: case about: case quit: case commandPalette:
@@ -270,6 +271,7 @@ public:
                 item(audioSettings, locale::tr(locale::Id::audioSettings),
                      keymap.shortcutFor(keys::Action::audioSettings));
                 item(midiSettings, locale::tr(locale::Id::midiInputControllerSettings));
+                item(oscSettings, locale::tr(locale::Id::oscRemoteSettings));
                 item(recordingOptions, locale::tr(locale::Id::recordingOptions));
                 item(plugins, locale::tr(locale::Id::pluginInstrumentsFx));
                 menu.addSeparator(); item(recoverTakes, locale::tr(locale::Id::recoverRecordedTakes));

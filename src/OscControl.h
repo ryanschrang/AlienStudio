@@ -1,10 +1,12 @@
 #pragma once
-// PARITY-19 (slice 1): the pure half of OSC remote control. An OSC message is checked against a short whitelist and
+// PARITY-19: the pure half of OSC remote control. An OSC message is checked against a short whitelist and
 // turned into one plain Action; nothing here touches the network or the project, so it is tested without a socket.
 //   /transport/play   /transport/stop                (a button: with one argument, only a value above 0 acts)
 //   /tempo <number>                                   whole BPM 20 to 999, anything else is refused
-//   /track/<n>/volume <0..1>   /track/<n>/pan <-1..1>   /track/<n>/mute <0|1>      n counts from 1
+//   /track/<n>/volume <0..1>   /track/<n>/pan <-1..1>   /track/<n>/mute <0|1>   /track/<n>/solo <0|1>
+//                                                     n counts from 1
 //   /master/volume <0..1>
+// Feedback (out) uses the same addresses for mute/solo/tempo, plus /transport/playing <0|1> for play state.
 // A fader value 0..1 maps to gain 0..2 (0.5 is unity), the same as a MIDI-mapped fader. Out-of-range fader and pan
 // values are clamped; NaN, infinity, the wrong argument count or type, an unknown or over-long address, and a track
 // that does not exist are refused.
@@ -17,11 +19,11 @@
 
 namespace alien::osc_control {
 
-enum class Kind { play, stop, tempo, trackVolume, trackPan, trackMute, masterVolume };
+enum class Kind { play, stop, tempo, trackVolume, trackPan, trackMute, trackSolo, masterVolume };
 struct Action {
     Kind kind{Kind::play};
     int track{-1};       // zero-based Session track slot, -1 when the action has none
-    double value{};      // gain 0..2, pan -1..1, bpm, or 1/0 for mute
+    double value{};      // gain 0..2, pan -1..1, bpm, or 1/0 for mute/solo
     bool operator==(const Action&) const = default;
 };
 // An OSC argument: only 32-bit int and float are accepted, so everything else arrives as numeric = false.
@@ -64,8 +66,34 @@ inline std::optional<Action> parse(const std::string& address, const std::vector
         if (parts[2] == "volume") return Action{Kind::trackVolume, track, fader(value)};
         if (parts[2] == "pan") return Action{Kind::trackPan, track, std::clamp(value, -1.0, 1.0)};
         if (parts[2] == "mute") return Action{Kind::trackMute, track, value > 0.5 ? 1.0 : 0.0};
+        if (parts[2] == "solo") return Action{Kind::trackSolo, track, value > 0.5 ? 1.0 : 0.0};
     }
     return std::nullopt;
+}
+
+// Feedback (out): address + one float. Pure so tests do not need a socket.
+struct Feedback {
+    std::string address;
+    float value{};
+    bool operator==(const Feedback&) const = default;
+};
+
+inline Feedback playingFeedback(bool playing) { return {"/transport/playing", playing ? 1.0f : 0.0f}; }
+
+inline std::optional<Feedback> tempoFeedback(double bpm) {
+    const double rounded = std::round(bpm);
+    if (rounded < minTempo || rounded > maxTempo) return std::nullopt;
+    return Feedback{"/tempo", static_cast<float>(rounded)};
+}
+
+inline std::optional<Feedback> trackMuteFeedback(int zeroBasedTrack, bool mute, int trackCount) {
+    if (zeroBasedTrack < 0 || zeroBasedTrack >= trackCount) return std::nullopt;
+    return Feedback{"/track/" + std::to_string(zeroBasedTrack + 1) + "/mute", mute ? 1.0f : 0.0f};
+}
+
+inline std::optional<Feedback> trackSoloFeedback(int zeroBasedTrack, bool solo, int trackCount) {
+    if (zeroBasedTrack < 0 || zeroBasedTrack >= trackCount) return std::nullopt;
+    return Feedback{"/track/" + std::to_string(zeroBasedTrack + 1) + "/solo", solo ? 1.0f : 0.0f};
 }
 
 }
