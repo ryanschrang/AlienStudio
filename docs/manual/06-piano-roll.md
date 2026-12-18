@@ -1,0 +1,101 @@
+# Piano Roll and MIDI editing
+
+The Piano Roll edits the notes and controller data of a MIDI clip or a Channel Rack channel. Notes are shown as bars on a grid. The vertical position sets the pitch and the horizontal position sets the time.
+
+## Opening the Piano Roll
+
+![The Piano Roll with the note grid, Snap selector, velocity and chance lanes.](screenshots/piano-roll.png)
+
+Open the Piano Roll in one of these ways:
+
+- In **Session**, select a clip and click **Edit clip**.
+- In the **Rack**, open a channel's menu and choose its piano roll.
+- Click **Piano Roll** on the toolbar to edit the current clip.
+
+## Creating and editing notes
+
+| Action | How to do it |
+| --- | --- |
+| Add a note | Click an empty part of the grid |
+| Delete a note | Right-click the note, or select it and press `Delete` |
+| Select notes | Ctrl-click notes, Shift-drag across empty grid, or press `Ctrl+A` |
+| Move notes | Drag the selected notes |
+| Change length | Drag the right edge of a note |
+| Copy and paste | `Ctrl+C`, then click the ruler or grid where you want to paste and press `Ctrl+V` |
+| Duplicate | `Ctrl+D` |
+
+Choose a **Snap** value to set the grid resolution for new and moved notes. Adjust **Velocity** and **Chance** in the lanes below the notes. The **Edit** menu contains further operations such as split and transpose.
+
+> **Note:** The Piano Roll has its own note clipboard. Copy notes with `Ctrl+C` in the Piano Roll before you paste them there.
+
+> **Caution:** A duplicated clip can be linked to its source. Editing a linked clip changes every linked placement. Create an independent copy if you want to change only one placement.
+
+## Note tools
+
+The note tools transform the selected notes. Select the notes or a range, apply a tool, then listen. Press `Ctrl+Z` to undo the change if you do not like the result.
+
+- **Strum**, **Legato** and **Flam** change the timing and length of chords and repeated notes.
+- **Stretch** makes the selection longer or shorter.
+- **Pitch mirror** inverts the melody around a pitch.
+- **Velocity ramps** create a gradual change in velocity.
+- **Melody generators** and the bass-line generator create new notes. They can follow the project scale and chord tools.
+
+## Controller lanes
+
+Controller lanes show MIDI data other than notes, such as control change (CC) messages, channel pressure and program changes.
+
+1. Open **Lane below** the note grid and choose a controller.
+2. To show more than one lane, choose **Add lane**. You can show up to four lanes at the same time.
+3. Draw values in the lane, or record them from a controller.
+4. Listen to the receiving instrument.
+
+The choice of visible lanes is a view setting and is not saved in the project.
+
+> **Note:** An instrument or plugin ignores controllers that it does not support.
+
+## Articulations
+
+Orchestral and other sample libraries often use key switches to select articulations, such as legato, staccato or pizzicato. The **Articulation** menu stores a list of named key switches for each track.
+
+1. Open the **Articulation** menu and add the key switches that your instrument uses.
+2. Select a note and assign an articulation to it.
+
+During plugin playback, MIDI output and MIDI export, Alien Studio sends the key switch before the first note that uses it. Built-in instruments ignore articulations.
+
+## MPE and alternative tunings
+
+MIDI Polyphonic Expression (MPE) gives each note its own pitch bend, pressure and timbre. Alien Studio records, edits and plays back per-note expression with instruments that support MPE. Play two notes at the same time to confirm that the expression of one note does not affect the other.
+
+Alternative tunings apply to the built-in synths and to Channel Rack samples. Drum pads, audio clips and third-party plugins can handle tuning differently.
+
+## Recording MIDI
+
+1. Select the destination track, clip or instrument.
+2. Open **Recording options** and choose **Overdub** to add notes to existing notes, or **Replace** to start a new take.
+3. Click **Record** and play.
+4. Click **Record** or **Play** to stop.
+5. Review and correct the notes in the Piano Roll.
+
+### Recording MIDI takes in Song
+
+To record several takes in a loop, arm one track that has a plugin instrument, set a loop range in **Song** and click **Record**. Each loop pass becomes a take lane. Choose the best parts of each take to build a comp (see Section 9.7).
+
+> **Note:** MIDI take recording records notes on one track at a time. Controller data, pitch bend, MPE and punch recording are not part of take recording. Armed tracks that use a built-in instrument record audio.
+
+## Step recording
+
+Step recording enters notes one at a time without playing in real time.
+
+1. Choose **Edit › Step recording**.
+2. Play a note or chord. Alien Studio inserts it at the cursor, with the length of one **Snap** value, and moves the cursor forward.
+3. Press `Right` to insert a rest, or `Left` to step back.
+4. Choose **Edit › Step recording** again to return to normal playing.
+
+## Exporting and importing MIDI
+
+The **File** menu imports and exports MIDI data:
+
+- **Import MIDI clip...** and **Export MIDI clip...** exchange a clip as a Standard MIDI File.
+- **Export MIDI pattern...** exports a Channel Rack pattern.
+- **Export MIDI...** exports the Song as a Standard MIDI File (.mid).
+- **Import MusicXML clip...** and **Export MusicXML clip...** exchange a clip with notation software.

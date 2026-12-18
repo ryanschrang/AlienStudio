@@ -5,7 +5,7 @@ Alien Studio is an original Windows DAW built around production, arrangement and
 
 Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 64 scenes.
 
-Use the [repository](https://github.com/ryanschrang/AlienStudio) and the full manual for complete instructions. This booklet groups important additions by workflow. The manual's change register lists merged PRs in the comparison range.
+Use the [repository](https://github.com/ryanschrang/AlienStudio) and the full manual for complete instructions. This booklet groups important additions by workflow. The change register at the end of this booklet lists every merged PR in the comparison range.
 
 ## Drum Sampler and pad playback
 ![Drum Sampler with 128-pad kit support shown in groups of 16.](manual/screenshots/drums.png)
@@ -50,7 +50,7 @@ New stock effects include cabinet/amp (#870), beat repeat (#879) and grain delay
 - #843 adds fractional scene tempo; #878 adds track playlists; #857 adds MIDI takes/comp workflows.
 - #899 and #895 add device-specific profile behavior and note/pressure routing.
 
-Use the manual's Pattern production, Piano Roll and Session chapters for the full workflows.
+Use the manual's Channel Rack, Piano Roll and Session chapters for the full workflows.
 
 ## Arrangement, automation and synchronization
 ![Song arrangement with ruler, tracks, automation and clip placement.](manual/screenshots/song.png)

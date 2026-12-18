@@ -8,7 +8,7 @@ Alien Studio is an **independent, original application**, not affiliated with or
 
 ## User documentation — December 18, 2026
 
-- [Alien Studio User Manual (PDF)](docs/Alien_Studio_User_Manual.pdf) — first project, editing, MIDI controllers, recording, mixing/FX, plugins, troubleshooting and the full comparison-period change register.
+- [Alien Studio User Manual (PDF)](docs/Alien_Studio_User_Manual.pdf) — installation, a quick-start tutorial, every workspace, recording, MIDI controllers, mixing and effects, plugins, keyboard shortcuts, troubleshooting, specifications, glossary and index.
 - [What's New / PDF README](docs/Alien_Studio_README.pdf) — illustrated release highlights and current verification status.
 - [Editable manual sources and regeneration](docs/manual/README.md) • [Release highlights source](docs/RELEASE_HIGHLIGHTS.md).
 - [Historical feature summary (October 2026)](docs/Alien_Studio_Feature_Summary.pdf).
