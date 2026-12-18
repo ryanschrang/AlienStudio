@@ -1650,4 +1650,143 @@ private:
     bool ready{}, snapNext{true};
 };
 
+// Beat Repeat: tempo-synced grid capture and gated looping (Ableton Beat Repeat–inspired).
+// Each interval locks the preceding grid chunk, then loops it for `gate` of the interval
+// with optional pitch variation on successive loops. Dry and wet share the sample index
+// (no fixed latency). Mix is smoothed; gate edges use a short linear fade.
+inline constexpr std::array<double, 8> beatRepeatBeats{0.125, 0.25, 0.5, 1.0 / 3.0, 1.0, 2.0, 4.0, 8.0};
+inline double beatRepeatIntervalSamples(int division, double bpm, double sampleRate) noexcept {
+    const double beats = beatRepeatBeats[static_cast<std::size_t>(std::clamp(division, 0, static_cast<int>(beatRepeatBeats.size()) - 1))];
+    const double seconds = 60.0 / std::clamp(bpm, 20.0, 400.0) * beats;
+    return std::max(2.0, seconds * sampleRate);
+}
+
+class BeatRepeat {
+public:
+    struct Settings {
+        int interval{1}; // index into beatRepeatBeats (default 1/16)
+        double gate{0.5}; // 0..1 fraction of the interval that loops the capture
+        double variation{0}; // 0..1 pitch chaos on successive loops
+        double mix{0.5};
+        double bpm{120};
+    };
+    static constexpr double maxSeconds = 4.0;
+    static constexpr int fadeSamples = 64;
+
+    void prepare(double sampleRate) {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        capacity = std::max(8, static_cast<int>(std::ceil(maxSeconds * rate)) + 8);
+        historyL.assign(static_cast<std::size_t>(capacity), 0.0f);
+        historyR.assign(static_cast<std::size_t>(capacity), 0.0f);
+        sliceL.assign(static_cast<std::size_t>(capacity), 0.0f);
+        sliceR.assign(static_cast<std::size_t>(capacity), 0.0f);
+        mix.configure(rate, 12);
+        ready = true;
+        reset();
+    }
+    void reset() noexcept {
+        std::fill(historyL.begin(), historyL.end(), 0.0f);
+        std::fill(historyR.begin(), historyR.end(), 0.0f);
+        std::fill(sliceL.begin(), sliceL.end(), 0.0f);
+        std::fill(sliceR.begin(), sliceR.end(), 0.0f);
+        write = 0; filled = 0; intervalPos = 0; sliceLen = 0;
+        playPos = 0; playRate = 1; rng = 0xA341316Cu; snapNext = true;
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (!ready || samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) {
+            return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
+        };
+        s.interval = std::clamp(s.interval, 0, static_cast<int>(beatRepeatBeats.size()) - 1);
+        s.gate = bounded(s.gate, 0, 1, 0.5);
+        s.variation = bounded(s.variation, 0, 1, 0);
+        s.mix = bounded(s.mix, 0, 1, 0.5);
+        s.bpm = bounded(s.bpm, 20, 400, 120);
+        const int intervalLen = std::clamp(static_cast<int>(std::lround(beatRepeatIntervalSamples(s.interval, s.bpm, rate))),
+                                           2, capacity);
+        if (snapNext) {
+            mix.reset(s.mix);
+            snapNext = false;
+            capture(intervalLen);
+            playPos = 0;
+            playRate = 1;
+            intervalPos = 0;
+        }
+        mix.setTarget(s.mix);
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            historyL[static_cast<std::size_t>(write)] = static_cast<float>(dryL);
+            historyR[static_cast<std::size_t>(write)] = static_cast<float>(dryR);
+            write = write + 1 == capacity ? 0 : write + 1;
+            if (filled < capacity) ++filled;
+
+            if (intervalPos == 0) {
+                capture(intervalLen);
+                playPos = 0;
+                playRate = variationRate(s.variation);
+            }
+
+            const int gateLen = static_cast<int>(std::lround(s.gate * static_cast<double>(intervalLen)));
+            double wetL = dryL, wetR = dryR;
+            if (gateLen > 0 && sliceLen > 0 && intervalPos < gateLen) {
+                readSlice(playPos, wetL, wetR);
+                double edge = 1.0;
+                const int fade = std::min(fadeSamples, std::max(1, gateLen / 4));
+                if (intervalPos < fade) edge = static_cast<double>(intervalPos) / static_cast<double>(fade);
+                const int fromEnd = gateLen - intervalPos;
+                if (fromEnd < fade) edge = std::min(edge, static_cast<double>(fromEnd) / static_cast<double>(fade));
+                wetL = dryL + edge * (wetL - dryL);
+                wetR = dryR + edge * (wetR - dryR);
+                playPos += playRate;
+                while (playPos >= static_cast<double>(sliceLen) && sliceLen > 0) {
+                    playPos -= static_cast<double>(sliceLen);
+                    playRate = variationRate(s.variation);
+                }
+            }
+
+            const double amount = mix.advance(1);
+            left[i] = static_cast<float>(dryL * (1.0 - amount) + wetL * amount);
+            right[i] = static_cast<float>(dryR * (1.0 - amount) + wetR * amount);
+
+            ++intervalPos;
+            if (intervalPos >= intervalLen) intervalPos = 0;
+        }
+    }
+private:
+    void capture(int len) noexcept {
+        sliceLen = std::clamp(len, 1, std::max(1, filled));
+        for (int i = 0; i < sliceLen; ++i) {
+            int index = write - sliceLen + i;
+            while (index < 0) index += capacity;
+            sliceL[static_cast<std::size_t>(i)] = historyL[static_cast<std::size_t>(index)];
+            sliceR[static_cast<std::size_t>(i)] = historyR[static_cast<std::size_t>(index)];
+        }
+    }
+    void readSlice(double pos, double& outL, double& outR) const noexcept {
+        if (sliceLen <= 0) { outL = outR = 0; return; }
+        pos = std::clamp(pos, 0.0, static_cast<double>(sliceLen - 1));
+        const int i0 = static_cast<int>(pos);
+        const int i1 = i0 + 1 < sliceLen ? i0 + 1 : 0;
+        const double t = pos - i0;
+        const double l0 = sliceL[static_cast<std::size_t>(i0)], l1 = sliceL[static_cast<std::size_t>(i1)];
+        const double r0 = sliceR[static_cast<std::size_t>(i0)], r1 = sliceR[static_cast<std::size_t>(i1)];
+        outL = l0 + t * (l1 - l0);
+        outR = r0 + t * (r1 - r0);
+    }
+    double variationRate(double variation) noexcept {
+        if (variation <= 0) return 1.0;
+        rng = rng * 1664525u + 1013904223u;
+        // Map to one of five discrete ratios centred on 1.0; scale by variation.
+        const int step = static_cast<int>((rng >> 16) % 5) - 2; // -2..+2
+        return 1.0 + variation * 0.12 * static_cast<double>(step);
+    }
+    double rate{44100};
+    int capacity{8}, write{}, filled{}, intervalPos{}, sliceLen{};
+    double playPos{}, playRate{1};
+    std::uint32_t rng{0xA341316Cu};
+    Smoother mix;
+    std::vector<float> historyL, historyR, sliceL, sliceR;
+    bool ready{}, snapNext{true};
+};
+
 } // namespace alien::dsp

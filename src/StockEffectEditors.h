@@ -1054,6 +1054,30 @@ private:
     std::unique_ptr<Attachments::ComboBoxAttachment> characterAttachment, cabAttachment;
 };
 
+class BeatRepeatEditor final : public EffectEditor {
+public:
+    explicit BeatRepeatEditor(BeatRepeatEffect& e) : EffectEditor(e, juce::Colour(0xff6ec1e0), 640, 280) {
+        addKnob(beatrepeat::gate, "Gate"); addKnob(beatrepeat::variation, "Variation");
+        addKnob(beatrepeat::mix, "Mix");
+        interval.addItemList(beatrepeat::intervalNames(), 1);
+        interval.setTitle("Interval");
+        addAndMakeVisible(interval);
+        intervalAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, beatrepeat::interval, interval);
+        follow(interval, beatrepeat::interval);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        auto menus = area.removeFromTop(36);
+        interval.setBounds(menus.removeFromLeft(menus.getWidth() / 2).reduced(4, 2));
+        area.removeFromTop(8);
+        layoutKnobs(area, 0, 3, area.getWidth() / 3);
+    }
+private:
+    juce::ComboBox interval;
+    std::unique_ptr<Attachments::ComboBoxAttachment> intervalAttachment;
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1220,6 +1244,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[24].id) return new VinylEditor(static_cast<VinylEffect&>(effect));
     if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
     if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
+    if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
