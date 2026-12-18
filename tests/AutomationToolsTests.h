@@ -115,4 +115,71 @@ static void automationToolsChecks() {
         require(commands.execute(cmd::WriteAutomationLane{lane, drawn.from, drawn.to, std::make_shared<const std::vector<au::Point>>(drawn.points)}).ok && held() == drawn.points, "a drawn stroke is written to the lane");
         require(c.undo() && held().empty(), "one Undo takes the whole stroke back");
     }
+    // PARITY-33 part 3: flip, reverse and tilt.
+    {
+        const auto valueAt = [](const std::vector<au::Point>& points, std::int64_t tick) { au::Lane l; l.points = points; return l.valueAt(static_cast<double>(tick), 0.0f); };
+        const std::vector<au::Point> lane{point(0, 0.2f), point(480, 0.9f, au::Curve::hold), point(960, 0.4f, au::Curve::exponential), point(1440, 0.6f)};
+        const auto flipped = tools::flip(lane, 0, 1440, 0.0f, 1.0f);
+        require(flipped.size() == lane.size() && std::abs(flipped[0].value - 0.8f) < 1e-6f && std::abs(flipped[1].value - 0.1f) < 1e-6f
+                && flipped[1].curve == au::Curve::hold && flipped[2].curve == au::Curve::exponential, "flip turns the values upside down and keeps the curves");
+        for (std::int64_t t = 0; t <= 1440; t += 60)
+            require(std::abs(valueAt(flipped, t) - (1.0f - valueAt(lane, t))) < 1e-5f, "a flipped lane plays the original upside down at every tick");
+        const auto ranged = tools::flip({point(0, 2.0f), point(100, 0.5f)}, 0, 100, 0.0f, 2.0f);
+        require(ranged[0].value == 0.0f && ranged[1].value == 1.5f, "flip uses the lane's own range");
+        require(tools::flip(lane, 480, 960, 0.0f, 1.0f).size() == 2, "only the range is flipped");
+
+        // Reverse: a straight line and a bezier are exact; a hold jumps at the other end; an exponential follows its shape.
+        const auto backwards = tools::reverse({point(0, 0.0f), point(960, 1.0f)}, 0, 960);
+        require(backwards.size() == 2 && backwards[0].tick == 0 && backwards[0].value == 1.0f && backwards[1].tick == 960 && backwards[1].value == 0.0f, "a ramp up reversed is a ramp down");
+        auto curvy = point(0, 0.0f, au::Curve::bezier); curvy.handle1 = 0.1f; curvy.handle2 = 0.3f;
+        const std::vector<au::Point> bent{curvy, point(960, 1.0f)};
+        const auto unbent = tools::reverse(bent, 0, 960);
+        require(unbent.size() == 2 && unbent[0].curve == au::Curve::bezier && au::validShape(unbent[0]) && au::validShape(unbent[1]), "a reversed bezier is still a valid bezier");
+        for (std::int64_t t = 0; t <= 960; t += 40)
+            require(std::abs(valueAt(unbent, t) - valueAt(bent, 960 - t)) < 1e-5f, "a reversed bezier plays the original backwards");
+        const std::vector<au::Point> step{point(0, 0.2f, au::Curve::hold), point(960, 0.8f)};
+        const auto stepBack = tools::reverse(step, 0, 960);
+        require(valueAt(stepBack, 0) == 0.8f && std::abs(valueAt(stepBack, 2) - 0.2f) < 1e-6f && std::abs(valueAt(stepBack, 959) - 0.2f) < 1e-6f
+                && std::abs(valueAt(stepBack, 960) - 0.2f) < 1e-6f, "a reversed hold jumps at its start and holds the earlier value");
+        const std::vector<au::Point> rising{point(0, 0.0f, au::Curve::exponential), point(960, 1.0f)};
+        const auto falling = tools::reverse(rising, 0, 960);
+        require(falling.size() == static_cast<std::size_t>(tools::exponentialPieces) + 1, "a reversed exponential is written as straight pieces");
+        double worst = 0.0;
+        for (std::int64_t t = 0; t <= 960; t += 10) worst = std::max(worst, std::abs(static_cast<double>(valueAt(falling, t)) - valueAt(rising, 960 - t)));
+        require(worst < 0.05, "the straight pieces follow the reversed exponential closely");
+        const auto inner = tools::reverse(lane, 480, 1440);
+        require(inner.front().tick == 480 && inner.front().value == 0.6f && inner.back().tick == 1440 && inner.back().value == 0.9f
+                && inner.back().curve == au::Curve::linear, "reverse mirrors inside the range and keeps the curve after it");
+        bool ordered = true; for (std::size_t i = 1; i < inner.size(); ++i) ordered = ordered && inner[i].tick > inner[i - 1].tick;
+        require(ordered, "reversed points are in tick order");
+        for (const auto& p : inner) require(au::validShape(p), "reversed points have valid shapes");
+        require(tools::reverse({}, 0, 100).empty() && tools::reverse({point(10, 0.3f)}, 0, 100).front().tick == 90, "empty and single-point ranges reverse simply");
+
+        // Tilt lowers the start and raises the end (or the other way), keeps the middle and stays inside the range.
+        const std::vector<au::Point> flat{point(0, 0.5f), point(500, 0.5f), point(1000, 0.5f)};
+        const auto up = tools::tilt(flat, 0, 1000, 0.5, 0.0f, 1.0f);
+        require(std::abs(up[0].value - 0.25f) < 1e-6f && std::abs(up[1].value - 0.5f) < 1e-6f && std::abs(up[2].value - 0.75f) < 1e-6f, "tilting up lowers the start and raises the end");
+        const auto down = tools::tilt(flat, 0, 1000, -0.5, 0.0f, 1.0f);
+        require(down[0].value > down[2].value, "a negative tilt leans the range down");
+        const auto clamped = tools::tilt({point(0, 0.05f), point(1000, 0.95f)}, 0, 1000, 1.0, 0.0f, 1.0f);
+        require(clamped[0].value == 0.0f && clamped[1].value == 1.0f, "tilted values stay inside the lane's range");
+        require(tools::tilt(flat, 0, 1000, 0.0, 0.0f, 1.0f) == flat, "no tilt changes nothing");
+
+        // Written through WriteAutomationLane, a transform is one Undo step.
+        auto engine = std::make_unique<ToneEngine>();
+        alien::ProjectController c(*engine);
+        cmd::CommandEngine commands(c);
+        c.pushDocumentToEngine();
+        c.markAsNewBaseline();
+        alien::automation_edit::LaneRef ref; ref.track = 0; ref.parameter = au::Parameter::volume;
+        const auto held = [&]() { for (const auto& l : c.timeline().automationLanes) if (l.track == 0 && l.parameter == au::Parameter::volume) return l.points; return std::vector<au::Point>{}; };
+        const auto lo = au::minimum(au::Parameter::volume), hi = au::maximum(au::Parameter::volume);
+        const std::vector<au::Point> source{point(0, 0.2f), point(480, 1.4f, au::Curve::hold), point(960, 0.7f)};
+        require(commands.execute(cmd::WriteAutomationLane{ref, 0, 960, std::make_shared<const std::vector<au::Point>>(source)}).ok && held() == source, "a lane to transform");
+        for (const auto& shaped : {tools::flip(source, 0, 960, lo, hi), tools::reverse(source, 0, 960), tools::tilt(source, 0, 960, 0.25, lo, hi)}) {
+            require(commands.execute(cmd::WriteAutomationLane{ref, 0, 960, std::make_shared<const std::vector<au::Point>>(shaped)}).ok && held() == shaped, "a transformed range is written to the lane");
+            require(alien::toProjectData(c.document()).valid(), "the project stays valid after a transform");
+            require(c.undo() && held() == source, "one Undo takes the transform back");
+        }
+    }
 }
