@@ -9,6 +9,6 @@ files: src/StockDsp.h, src/StockEffects.h, src/StockEffectEditors.h, tests/Stock
 format-bump: none
 depends-on: none
 blocked-by: none
-next: await CI (Windows listening still not verified)
-updated: 2026-12-18T07:10:00Z
-notes: PR #879 open. Local Linux StockDspTests + StockEffectsTests PASS. Catalog append beatrepeat (index 27; size 28). No format bump. Soft-release #875 is docs-only. Grain Delay / SF2 deferred.
+next: ready for review/merge (Windows listening still not verified)
+updated: 2026-12-18T07:55:00Z
+notes: PR #879 ready — Windows Debug CI green, mergeable/clean, no review comments. Local Linux tests PASS. Grain Delay / SF2 deferred.
