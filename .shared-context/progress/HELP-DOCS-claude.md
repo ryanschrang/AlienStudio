@@ -3,7 +3,7 @@ title: Help menu opens the User Manual and What's New PDFs; Windows builds ship 
 agent: claude
 branch: claude/project-thread-m3fwyw
 status: in-review
-pr: 
+pr: #910
 cloud-agent: 
 files: src/HelpDocuments.h, src/ApplicationToolbar.h, src/UiLocale.h, src/MainComponent.h, CMakeLists.txt, packaging/windows/AlienStudio.iss, .github/workflows/windows-build.yml, .github/workflows/windows-ci.yml, .github/workflows/windows-nightly.yml, tests/HelpDocumentsTests.cpp, tests/ApplicationToolbarTests.h
 format-bump: none
