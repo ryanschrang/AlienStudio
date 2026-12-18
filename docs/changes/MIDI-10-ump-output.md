@@ -1,0 +1,4 @@
+roadmap-id: T1-09
+roadmap: MIDI-10 output slice — Midi2UmpOutput.h encodes MIDI 1.0 channel-voice and system-realtime messages as UMP words (MIDI 1.0 packets, or upgraded to MIDI 2.0 packets with min-center-max scaling) and defines an output backend contract with a fixture backend and a Windows MIDI Services probe that refuses cleanly (no App SDK); Midi2UmpOutputTests round-trip every message through the existing input decoder without hardware. Not routed into the MIDI Out panel; SysEx over UMP, MIDI-CI and per-note controllers remain; no MIDI 2.0 device tested.
+checklist-id: MIDI-10
+checklist: MIDI-10 UMP output encoder and backend contract (Midi2UmpOutput.h, Midi2UmpOutputTests); not wired to the MIDI Out panel; real UMP device NOT RUN; existing input decodes MIDI 2.0 program change from bits 23-16 of the second word (the specification puts the program in bits 31-24): to be checked.
