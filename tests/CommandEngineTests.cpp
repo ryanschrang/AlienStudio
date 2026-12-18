@@ -1469,6 +1469,7 @@ int main() {
     automationWriterChecks();
     automationClipsChecks();
     clipGrooveChecks();
+    grooveFileChecks();
     tempoRampChecks();
     automationToolsChecks();
     removeClipAudioChecks();
