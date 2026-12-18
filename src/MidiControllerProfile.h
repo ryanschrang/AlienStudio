@@ -8,7 +8,7 @@
 
 namespace alien {
 
-enum class MidiControllerFamily { automatic, generic, mpkMini, mpkMiniPlus, mpkMiniIV, mpd218 };
+enum class MidiControllerFamily { automatic, generic, mpkMini, mpkMiniPlus, mpkMiniIV, mpd218, flkey2Mini };
 
 inline bool isMpkPerformancePort(std::string name) {
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -23,9 +23,24 @@ inline bool isMpd218Port(std::string name) {
     return name.find("mpd218") != std::string::npos || name.find("mpd 218") != std::string::npos
         || name.find("mpd-218") != std::string::npos;
 }
+// Novation also uses the Windows USB product string "FLkey Mini MK2".
+inline bool isFlkey2MiniName(const std::string& lowerName) {
+    return lowerName.find("flkey 2 mini") != std::string::npos
+        || lowerName.find("flkey mini mk2") != std::string::npos;
+}
+inline bool isFlkeyDawPort(const std::string& lowerName) {
+    return lowerName.find("daw") != std::string::npos || lowerName.find("midiin2") != std::string::npos
+        || lowerName.find("midiout2") != std::string::npos || lowerName.find("midi in 2") != std::string::npos
+        || lowerName.find("midi out 2") != std::string::npos;
+}
+inline bool isFlkey2MiniPerformancePort(std::string name) {
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return isFlkey2MiniName(name) && !isFlkeyDawPort(name);
+}
 enum class MidiActivityKind { none, key, pad, knob, modulation, sustain, pitchBend };
 
 inline MidiControllerFamily recognizeMidiController(const std::string& deviceName) {
+    if (isFlkey2MiniPerformancePort(deviceName)) return MidiControllerFamily::flkey2Mini;
     if (isMpd218Port(deviceName)) return MidiControllerFamily::mpd218;
     std::string name=deviceName;
     std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
@@ -43,6 +58,7 @@ inline const char* midiControllerFamilyName(MidiControllerFamily family) noexcep
     case MidiControllerFamily::mpkMiniPlus: return "Akai MPK mini Plus";
     case MidiControllerFamily::mpkMiniIV: return "Akai MPK mini IV";
     case MidiControllerFamily::mpd218: return "Akai MPD218";
+    case MidiControllerFamily::flkey2Mini: return "Novation FLkey 2 Mini";
     case MidiControllerFamily::generic: return "Generic MIDI";
     default: return "Automatic";
     }
@@ -64,8 +80,9 @@ public:
         requestedFamily.store(static_cast<int>(requested), std::memory_order_release);
         const auto next = requested == MidiControllerFamily::automatic ? recognizeMidiController(deviceName) : requested;
         activeFamily.store(static_cast<int>(next), std::memory_order_release);
-        if (next != MidiControllerFamily::mpd218 && previous != next
-            && (previous != MidiControllerFamily::mpd218 || configuredMpkCcBase.load() != knobCcBase(next)))
+        if (next != MidiControllerFamily::mpd218 && next != MidiControllerFamily::flkey2Mini && previous != next
+            && ((previous != MidiControllerFamily::mpd218 && previous != MidiControllerFamily::flkey2Mini)
+                || configuredMpkCcBase.load() != knobCcBase(next)))
             applyMpkKnobDefaults(next);
     }
     MidiControllerFamily requested() const noexcept {
@@ -75,10 +92,11 @@ public:
         return static_cast<MidiControllerFamily>(activeFamily.load(std::memory_order_acquire));
     }
     bool isAkai() const noexcept { return isAkaiFamily(active()); }
-    int numPads() const noexcept { return active() == MidiControllerFamily::mpd218 ? mpdPadCount : padCount; }
-    int numKnobs() const noexcept { return active() == MidiControllerFamily::mpd218 ? mpdKnobCount : knobCount; }
+    int numPads() const noexcept { return active() == MidiControllerFamily::flkey2Mini ? 0 : active() == MidiControllerFamily::mpd218 ? mpdPadCount : padCount; }
+    int numKnobs() const noexcept { return active() == MidiControllerFamily::flkey2Mini ? 0 : active() == MidiControllerFamily::mpd218 ? mpdKnobCount : knobCount; }
 
     void resetMappings() noexcept {
+        if (active() == MidiControllerFamily::flkey2Mini) return;
         if (active() == MidiControllerFamily::mpd218) { resetMpdMappings(); return; }
         for (int i = 0; i < padCount; ++i) padTargets[i].store(36 + i, std::memory_order_relaxed);
         applyMpkKnobDefaults(active());
@@ -110,6 +128,8 @@ public:
         // even when another connected device is selected in the profile editor.
         const auto choice = requested();
         if (choice == MidiControllerFamily::automatic
+            || (isAkaiFamily(choice) && detected == MidiControllerFamily::flkey2Mini)
+            || (choice == MidiControllerFamily::flkey2Mini && isAkaiFamily(detected))
             || (isAkaiFamily(choice) && isAkaiFamily(detected)
                 && (choice == MidiControllerFamily::mpd218) != (detected == MidiControllerFamily::mpd218)))
             return translateWithFamily(detected, status, data1, data2);
@@ -127,7 +147,8 @@ private:
     static constexpr int miniIvKnobCcBase = 24;
 
     static bool isAkaiFamily(MidiControllerFamily family) noexcept {
-        return family != MidiControllerFamily::automatic && family != MidiControllerFamily::generic;
+        return family == MidiControllerFamily::mpkMini || family == MidiControllerFamily::mpkMiniPlus
+            || family == MidiControllerFamily::mpkMiniIV || family == MidiControllerFamily::mpd218;
     }
     static int knobCcBase(MidiControllerFamily family) noexcept {
         return family == MidiControllerFamily::mpkMiniIV ? miniIvKnobCcBase : classicKnobCcBase;

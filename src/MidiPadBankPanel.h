@@ -12,8 +12,8 @@ public:
     using Mode = MidiPadBank::Mode;
     MidiPadBankPanel(MidiPadBank& bank, std::array<int, MidiPadBank::size>& colours)
         : input(bank), padColours(colours) {
-        for (auto* child : std::array<juce::Component*, 14>{&mode, &banks, &padCount, &selectedScene, &track, &browse, &learn,
-                &clear, &colour, &play, &status, &layout, &connect, &connectMpd}) addAndMakeVisible(child);
+        for (auto* child : std::array<juce::Component*, 15>{&mode, &banks, &padCount, &selectedScene, &track, &browse, &learn,
+                &clear, &colour, &play, &status, &layout, &connect, &connectMpd, &connectFlkey}) addAndMakeVisible(child);
         mode.setName("Pad Bank MIDI mode");
         mode.addItem("Mouse only (drums)", 1);
         mode.addItem("Drum samples", 2);
@@ -50,13 +50,15 @@ public:
         layout.addItem("Akai MPD218 (Ch 10, 36-51)", 2);
         layout.addItem("Novation Launchpad (Programmer)", 3);
         layout.addItem("Akai MPK mini IV (Ch 10, 36-51)", 4);
+        layout.addItem("FLkey 2 Mini (Ch 10, 84-99)", 5);
         layout.setTooltip("Replaces MIDI assignments. Use MIDI Learn for other channels or pad layouts.");
         layout.onChange = [this] {
             const int id = layout.getSelectedId();
             if (id <= 0) return;
             const auto preset = static_cast<MidiPadBank::Layout>(id - 1);
             input.applyLayout(preset);
-            if (preset == MidiPadBank::Layout::mpkMini || preset == MidiPadBank::Layout::mpd218) setPadCount(16);
+            if (preset == MidiPadBank::Layout::mpkMini || preset == MidiPadBank::Layout::mpd218
+                || preset == MidiPadBank::Layout::flkey2Mini) setPadCount(16);
             else if (onSave) onSave();
             layout.setSelectedId(0, juce::dontSendNotification);
             status.setText("Controller layout loaded.", juce::dontSendNotification);
@@ -71,6 +73,15 @@ public:
             if (!onConnectMpd) return;
             const auto result = onConnectMpd();
             if (result.startsWith("MPD218 connected.")) setPadCount(16);
+            status.setText(result, juce::dontSendNotification);
+            status.setTooltip(result);
+        };
+        connectFlkey.setName("Connect FLkey");
+        connectFlkey.setTooltip("Enable the FLkey 2 Mini performance MIDI port and show all 16 pads.");
+        connectFlkey.onClick = [this] {
+            if (!onConnectFlkey) return;
+            const auto result = onConnectFlkey();
+            if (result.startsWith("FLkey 2 Mini connected.")) setPadCount(16);
             status.setText(result, juce::dontSendNotification);
             status.setTooltip(result);
         };
@@ -105,7 +116,7 @@ public:
     std::function<void(Mode)> onMode;
     std::function<void(int)> onFirstScene, onBrowse, onPlay;
     std::function<void()> onSave, onUseSelectedScene;
-    std::function<juce::String()> onConnectMpk, onConnectMpd;
+    std::function<juce::String()> onConnectMpk, onConnectMpd, onConnectFlkey;
 
     void setMode(Mode value) { mode.setSelectedId(static_cast<int>(value) + 1, juce::dontSendNotification); }
     void setFirstScene(int offset) {
@@ -177,6 +188,8 @@ public:
             tools.removeFromLeft(5);
         }
         colour.setBounds(tools.removeFromLeft(118));
+        tools.removeFromLeft(5);
+        connectFlkey.setBounds(tools.removeFromLeft(116));
         auto footer = area.removeFromTop(38).reduced(0, 4);
         layout.setBounds(footer.removeFromRight(212));
         footer.removeFromRight(6);
@@ -219,7 +232,7 @@ private:
     std::array<std::uint32_t, MidiPadBank::size> flashUntil{};
     int selected{}, firstScene{}, displayedScenes{-1}, displayedCount{-1}, displayedScene{-1};
     juce::ComboBox mode, colour, layout, banks, padCount;
-    juce::TextButton selectedScene{"Use selected clip"}, connect{"Connect Mini IV"}, connectMpd{"Connect MPD218"};
+    juce::TextButton selectedScene{"Use selected clip"}, connect{"Connect Mini IV"}, connectMpd{"Connect MPD218"}, connectFlkey{"Connect FLkey"};
     juce::Label track, status;
     juce::TextButton browse{"Browse..."}, play{"Play"}, learn{"MIDI Learn"}, clear{"Unmap"};
 };

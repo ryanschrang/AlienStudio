@@ -152,9 +152,10 @@ public:
         sustain.onClick = [this] { manager.sendTest(0xb0, 64, sustain.getToggleState() ? 127 : 0); };
         addAndMakeVisible(status); status.setName("MIDI input status and activity");
         addAndMakeVisible(profileBox); profileBox.setName("MIDI controller profile");
-        profileBox.setTooltip("Automatic selects Akai MPK mini or MPD218 profiles from each MIDI device name");
+        profileBox.setTooltip("Automatic recognizes Akai MPK mini, MPD218 and Novation FLkey 2 Mini performance ports.");
         profileBox.addItem("Automatic",1); profileBox.addItem("Generic MIDI",2);
         profileBox.addItem("Akai MPK mini",3); profileBox.addItem("MPK mini Plus",4); profileBox.addItem("MPK mini IV",5); profileBox.addItem("Akai MPD218",6);
+        profileBox.addItem("FLkey 2 Mini",7);
         profileBox.setSelectedId(1,juce::dontSendNotification);
         profileBox.onChange=[this] {
             profile.select(static_cast<MidiControllerFamily>(profileBox.getSelectedId()-1),manager.selectedName());
@@ -185,16 +186,19 @@ public:
     std::function<void()> onOpenPadBank;
     step::Queue& stepNotes() { return *stepInput; }
     MidiPadBank& pads() noexcept { return padBank; }
-    juce::String connectMpkPads() { return connectPadController(false); }
-    juce::String connectMpd218Pads() { return connectPadController(true); }
+    juce::String connectMpkPads() { return connectPadController("MPK mini IV", isMpkPerformancePort); }
+    juce::String connectMpd218Pads() { return connectPadController("MPD218", isMpd218Port); }
+    juce::String connectFlkeyPads() {
+        return connectPadController("FLkey 2 Mini", isFlkey2MiniPerformancePort, "Choose a layout or use MIDI Learn.");
+    }
 private:
-    juce::String connectPadController(bool mpd) {
-        const juce::String name = mpd ? "MPD218" : "MPK mini IV";
+    juce::String connectPadController(const juce::String& name, bool (*matches)(std::string),
+                                      const char* successHint = "Hit a pad in Note mode.") {
         manager.refresh();
         const auto& devices = manager.getDevices();
         const MidiInputDevice* performance = nullptr;
         for (const auto& device : devices) {
-            if (!(mpd ? isMpd218Port(device.name) : isMpkPerformancePort(device.name))) continue;
+            if (!matches(device.name)) continue;
             if (performance != nullptr) return "Choose your " + name + " MIDI port in MIDI settings.";
             performance = &device;
         }
@@ -212,7 +216,7 @@ private:
         clearActivity();
         rebuild();
         updateStatus();
-        return manager.isConnected(id) ? name + " connected. Hit a pad in Note mode."
+        return manager.isConnected(id) ? name + " connected. " + successHint
                                        : "Could not open the " + name + " port. Close other MIDI apps and press Refresh.";
     }
 public:
@@ -265,6 +269,12 @@ private:
     }
     void refreshAssignments() {
         const int pads = profile.numPads(), knobs = profile.numKnobs();
+        const bool assignable = pads + knobs > 0;
+        assignment.setEnabled(assignable);
+        mappingValue.setEnabled(assignable);
+        resetMappings.setEnabled(assignable);
+        assignment.setTextWhenNothingSelected(assignable ? "" : "Use MIDI Learn");
+        // FLkey custom assignments are programmed on the device or learned by the destination.
         if (assignment.getNumItems() != pads + knobs) {
             const bool mpd = pads == MidiControllerProfile::mpdPadCount;
             auto label = [mpd](const juce::String& kind, int index, int bankSize) {

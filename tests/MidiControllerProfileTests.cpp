@@ -169,6 +169,21 @@ static void checkMidiPadBank() {
     check(bank.press(9, 36) == 0 && bank.press(0, 36) == Bank::forward,
         "MPD218 channel-10 notes match without capturing the same note on channel 1");
 
+    Bank flkey;
+    flkey.setMode(Bank::Mode::drums);
+    flkey.setCount(16);
+    flkey.applyLayout(Bank::Layout::flkey2Mini);
+    Bank::HeldNotes flkeyHeld;
+    for (int pad = 0; pad < 16; ++pad) {
+        const int note = 84 + pad;
+        const auto press = flkeyHeld.route(flkey, 9, note, true, 110);
+        check(press.current == pad && press.pitch == 36 + pad
+            && flkeyHeld.pressurePitch(9, note, note) == 36 + pad
+            && flkeyHeld.route(flkey, 9, note, false).pitch == 36 + pad,
+            "FLkey layout routes every pad, pressure and note-off to its drum sample");
+        check(flkey.press(0, note) == Bank::forward, "FLkey layout leaves keyboard channel 1 alone");
+    }
+
     bank.setMode(Bank::Mode::clips);
     bank.applyLayout(Bank::Layout::launchpad);
     check(notes.route(bank, 0, 82, true).current == Bank::consume && bank.takeClip() == 1,
@@ -250,6 +265,14 @@ static void checkHuiMixer() {
           && hui::isPortName("FLkey 2 37 DAW In", true) && !hui::isPortName("FLkey 2 37 MIDI", true)
           && !hui::isPortName("FLkey 37 DAW", true), "FLkey 2 discovery leaves the keyboard port and original FLkey alone");
 
+    check(hui::isPortName("MIDIIN2 (FLkey Mini MK2 MIDI)", true)
+        && hui::isPortName("MIDIOUT2 (FLkey Mini MK2 MIDI)", true)
+        && hui::isPortName("MIDI OUT 2 (FLkey 2 Mini 25)", true)
+        && hui::isPortName("FLkey Mini MK2 25 DAW In", true)
+        && hui::isPortName("FLkey 2 Mini 25 DAW Out", true)
+        && !hui::isPortName("FLkey Mini MK2 25 MIDI In", true)
+        && !hui::isPortName("FLkey Mini MK1 DAW In", true),
+        "HUI discovery supports the Mini MK2 Windows aliases");
     mcu::Mixer mixer;
     mixer.resize(10);
     hui::Input input;
@@ -328,6 +351,31 @@ int main(){
     check(recognizeMidiController("Akai Professional MPD218") == MidiControllerFamily::mpd218
         && isMpd218Port("MPD 218 MIDI 1") && isMpd218Port("MPD-218") && !isMpd218Port("MPD226"),
         "recognize MPD218 Windows port names");
+    check(isFlkey2MiniPerformancePort("FLkey Mini MK2 25 MIDI In")
+        && isFlkey2MiniPerformancePort("FLkey 2 Mini MIDI")
+        && !isFlkey2MiniPerformancePort("MIDIIN2 (FLkey Mini MK2 MIDI)")
+        && !isFlkey2MiniPerformancePort("MIDI IN 2 (FLkey 2 Mini 25)")
+        && !isFlkey2MiniPerformancePort("FLkey Mini MK2 25 DAW In")
+        && !isFlkey2MiniPerformancePort("FLkey Mini MK1 MIDI"),
+        "FLkey Mini MK2 distinguishes performance and DAW endpoints");
+    MidiControllerProfile flkey;
+    flkey.select(MidiControllerFamily::automatic, "FLkey Mini MK2 MIDI");
+    check(flkey.active() == MidiControllerFamily::flkey2Mini && !flkey.isAkai()
+        && flkey.numPads() == 0 && flkey.numKnobs() == 0,
+        "FLkey has a named performance profile without fixed custom assignments");
+    flkey.select(MidiControllerFamily::mpkMiniIV, "MPK mini IV");
+    flkey.setPadTarget(0, 45);
+    flkey.setKnobTarget(0, 100);
+    check(flkey.translateForDevice(MidiControllerFamily::flkey2Mini, 0x90, 36, 92) == 36
+        && flkey.translateForDevice(MidiControllerFamily::flkey2Mini, 0xb0, 24, 65) == 24
+        && flkey.translateForDevice(MidiControllerFamily::flkey2Mini, 0xa9, 84, 77) == 84
+        && flkey.translateForDevice(MidiControllerFamily::flkey2Mini, 0x89, 84, 0) == 84,
+        "FLkey keyboard, encoders, pressure and release preserve their original MIDI");
+    flkey.select(MidiControllerFamily::flkey2Mini, "FLkey Mini MK2 MIDI");
+    check(flkey.translateForDevice(MidiControllerFamily::mpkMiniIV, 0x99, 36, 92) == 45
+        && flkey.translateForDevice(MidiControllerFamily::mpkMiniIV, 0xb0, 24, 40) == 100
+        && flkey.translate(0xb0, 64, 127) == 64 && flkey.lastActivity() == MidiActivityKind::sustain,
+        "FLkey selection preserves other controller mappings and sustain");
     MidiControllerProfile mpd;
     mpd.select(MidiControllerFamily::automatic, "MPD218");
     check(mpd.isAkai() && mpd.numPads() == 48 && mpd.numKnobs() == 18, "MPD editor exposes three pad and control banks");

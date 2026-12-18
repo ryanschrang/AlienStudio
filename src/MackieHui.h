@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MackieControl.h"
+#include "MidiControllerProfile.h"
 #include <utility>
 
 namespace alien::hui {
@@ -12,9 +13,8 @@ inline constexpr int bankZone = 0x0a, encoderZone = 0x0b, transportZone = 0x0e;
 inline bool isPortName(std::string name, bool flkey) {
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     if (flkey)
-        return name.find("flkey 2") != std::string::npos
-            && (name.find("daw") != std::string::npos || name.find("midiin2") != std::string::npos
-                || name.find("midiout2") != std::string::npos);
+        return (name.find("flkey 2") != std::string::npos || isFlkey2MiniName(name))
+            && isFlkeyDawPort(name);
     return name == "hui" || name.find("baby hui") != std::string::npos
         || (name.find("mackie") != std::string::npos && name.find("hui") != std::string::npos);
 }
