@@ -83,6 +83,30 @@ add_custom_command(TARGET AlienStudio POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${ALIEN_STARTER_PACK}" "$<TARGET_FILE_DIR:AlienStudio>/Starter Pack"
     VERBATIM)
 
+# Help > User manual and Help > What's New open these PDFs from a Documentation folder next to the executable
+# (src/HelpDocuments.h holds the same names). The installer and the Release artifact ship that folder. A PDF
+# not in the checkout is skipped, and the app then opens the copy on GitHub instead.
+set(ALIEN_HELP_DOCUMENTS
+    "Alien_Studio_User_Manual.pdf=Alien Studio User Manual.pdf"
+    "Alien_Studio_README.pdf=What's New in Alien Studio.pdf")
+foreach(entry IN LISTS ALIEN_HELP_DOCUMENTS)
+    string(FIND "${entry}" "=" split)
+    string(SUBSTRING "${entry}" 0 ${split} source_name)
+    math(EXPR after "${split} + 1")
+    string(SUBSTRING "${entry}" ${after} -1 installed_name)
+    set(source_file "${CMAKE_CURRENT_SOURCE_DIR}/docs/${source_name}")
+    if(EXISTS "${source_file}")
+        add_custom_command(TARGET AlienStudio POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:AlienStudio>/Documentation"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source_file}" "$<TARGET_FILE_DIR:AlienStudio>/Documentation/${installed_name}"
+            VERBATIM)
+    else()
+        message(STATUS "Help document docs/${source_name} not found; Help will open it on GitHub")
+    endif()
+endforeach()
+# Reconfigure when a file is added to docs/, so a PDF that arrives with a pull is picked up by the next build.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/docs")
+
 # AlienPluginCheck: a command-line tool that scans for VST3 plugins and tests whether Alien Studio can
 # host them, each in its own process. Built with the app so it can be run on a machine with real plugins.
 juce_add_console_app(AlienPluginCheck PRODUCT_NAME "AlienPluginCheck" COMPANY_NAME "Alien Studio")
@@ -907,6 +931,12 @@ if(BUILD_TESTING)
     target_compile_definitions(AutomationTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_link_libraries(AutomationTests PRIVATE juce::juce_core)
     add_test(NAME AutomationTests COMMAND AutomationTests)
+    add_executable(HelpDocumentsTests tests/HelpDocumentsTests.cpp)
+    target_include_directories(HelpDocumentsTests PRIVATE src)
+    target_compile_definitions(HelpDocumentsTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0
+        ALIEN_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(HelpDocumentsTests PRIVATE juce::juce_core)
+    add_test(NAME HelpDocumentsTests COMMAND HelpDocumentsTests)
     add_executable(ParameterAutomationTests tests/ParameterAutomationTests.cpp)
     target_include_directories(ParameterAutomationTests PRIVATE src)
     add_test(NAME ParameterAutomationTests COMMAND ParameterAutomationTests)
