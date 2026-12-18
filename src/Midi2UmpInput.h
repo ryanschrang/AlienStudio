@@ -24,6 +24,10 @@
 #endif
 #include <windows.h>
 #include <objbase.h>
+// Windows RPC headers define small as a macro; JUCE uses it as an enum name.
+#ifdef small
+#undef small
+#endif
 #endif
 
 namespace alien::midi2 {
