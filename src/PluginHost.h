@@ -7,6 +7,7 @@
 #include "ParameterAutomation.h"
 #include "SandboxPlugin.h"
 #include "StockEffectEditors.h"
+#include "PluginEditorTabs.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <functional>
 #include <map>
@@ -286,7 +287,8 @@ public:
             setSize(editor->getWidth(), editor->getHeight() + barHeight);
             refresh();
         }
-        ~EditorFrame() override { editor->removeComponentListener(this); }
+        // The frame owns the editor: destroying the frame closes the plug-in's editor with it.
+        ~EditorFrame() override { editor->removeComponentListener(this); delete editor; }
         void resized() override {
             auto area = getLocalBounds();
             auto bar = area.removeFromTop(barHeight).reduced(4, 2);
@@ -319,7 +321,7 @@ public:
             const auto text = hooks.status ? hooks.status(id) : juce::String();
             if (status.getText() != text) status.setText(text, juce::dontSendNotification);
         }
-        juce::AudioProcessorEditor* editor;   // owned by the window's content (this frame's child)
+        juce::AudioProcessorEditor* editor;   // this frame's child, deleted with it
         LearnHooks& hooks;
         std::function<std::uint64_t()> instanceOf;
         juce::TextButton learn, clear;
@@ -742,7 +744,9 @@ public:
         // One editor per processor. Closing hides it; rack restore destroys it
         // before the processor, avoiding editor/instance lifetime races.
         for (auto& e:editors) if (e.first==processor) { e.second->setVisible(true); e.second->toFront(true); return {}; }
-        auto window=std::make_unique<EditorWindow>(processor->getName());
+        if (auto* tabs=editorTabs(); tabs!=nullptr && tabs->select(processor)) { tabWindow->setVisible(true); tabWindow->toFront(true); return {}; }
+        const bool tabbed=tabbedEditors;
+        auto window=tabbed?nullptr:std::make_unique<EditorWindow>(processor->getName());
         juce::AudioProcessorEditor* editor=nullptr; fault::Fault fault;
         const bool created=fault::guarded([&]{
             editor=processor->createEditorIfNeeded();
@@ -751,23 +755,28 @@ public:
         if (!created) { brokenEditors.insert(processor); return report("error",label+" failed while opening its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable."); }
         if (editor==nullptr) return report("error",label+" did not provide an editor.");
         const bool shown=fault::guarded([&]{
-            if (PluginRuntime::isPad(track)) window->setContentOwned(editor, true);
-            else {
-                auto* frame = new EditorFrame(editor, learnHooks, [this, processor]() -> std::uint64_t {
-                    const auto found = findSlot(processor);
-                    return found && found->slot ? found->slot->instanceId : 0;
-                });
-                window->setContentOwned(frame, true);
+            std::unique_ptr<juce::Component> content;
+            if (PluginRuntime::isPad(track)) content.reset(editor);
+            else content=std::make_unique<EditorFrame>(editor, learnHooks, [this, processor]() -> std::uint64_t {
+                const auto found = findSlot(processor);
+                return found && found->slot ? found->slot->instanceId : 0;
+            });
+            if (tabbed) {
+                showInTab(processor,label,std::move(content));
+            } else {
+                window->setContentOwned(content.release(), true);
+                window->setResizable(editor->isResizable(), false);
+                window->centreWithSize(window->getWidth(),window->getHeight()); window->setVisible(true);
             }
-            window->setResizable(editor->isResizable(), false);
-            window->centreWithSize(window->getWidth(),window->getHeight()); window->setVisible(true);
         },fault);
         if (!shown) {
             brokenEditors.insert(processor);
-            window.release();   // half-built and attached to the plugin: leaving it alone is the only safe option
+            // Half-built and attached to the plugin: leaving it alone is the only safe option.
+            if (window) window.release();
+            else if (auto* tabs=editorTabs(); tabs!=nullptr) tabs->take(tabs->indexOf(processor)).release();
             return report("error",label+" failed while showing its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable.");
         }
-        editors.emplace_back(processor,std::move(window));
+        if (window) editors.emplace_back(processor,std::move(window));
         return {};
     }
     // Message thread, from the UI timer: reports any plugin the audio thread has switched off.
@@ -959,10 +968,54 @@ public:
     }
     // Message thread, with the device callback detached, before an offline snapshot.
     void closeEditorWindows() { closeEditors(); }
+    // REQ-15: editors opened while this is set share one tabbed window.
+    bool tabbedEditors{false};
+    PluginEditorTabs* editorTabs() const { return tabWindow ? dynamic_cast<PluginEditorTabs*>(tabWindow->getContentComponent()) : nullptr; }
     const DiagnosticLog& diagnosticLog() const noexcept { return log; }
     std::atomic<bool> changed{};
 private:
+    void showInTab(const juce::AudioProcessor* processor,const juce::String& title,std::unique_ptr<juce::Component> content) {
+        if (!tabWindow) {
+            tabWindow=std::make_unique<EditorWindow>("Plug-in editors");
+            auto tabs=std::make_unique<PluginEditorTabs>();
+            tabs->onCloseTab=[this](const void* key) {
+                // Later, not inside the click: closing the last tab destroys the window the button is in.
+                juce::MessageManager::callAsync([this, alive=std::weak_ptr<bool>(lifetime), key] { if (!alive.expired()) closeEditorTab(key); });
+            };
+            tabWindow->setContentOwned(tabs.release(), true);
+        }
+        editorTabs()->add(processor,title,std::move(content));
+        if (!tabWindow->isVisible()) tabWindow->centreWithSize(tabWindow->getWidth(),tabWindow->getHeight());
+        tabWindow->setVisible(true); tabWindow->toFront(true);
+    }
+    void destroyEditor(const juce::AudioProcessor* processor,std::unique_ptr<juce::Component>& content) {
+        fault::Fault fault;
+        if (!fault::guarded([&]{ content.reset(); },fault)) {
+            if (const auto found=findSlot(processor)) runtime.markFaulted(*found->slot,found->rack,found->index,PluginPhase::editor,fault);
+            brokenEditors.insert(processor);
+        }
+    }
+public:
+    // Closes one tab of the tabbed window, and the window with its last tab.
+    void closeEditorTab(const void* key) {
+        auto* tabs=editorTabs();
+        if (tabs==nullptr) return;
+        const int index=tabs->indexOf(key);
+        if (index<0) return;
+        auto content=tabs->take(index);
+        destroyEditor(static_cast<const juce::AudioProcessor*>(key),content);
+        if (tabs->size()==0) tabWindow.reset();
+    }
+private:
     void closeEditors() {
+        if (auto* tabs=editorTabs(); tabs!=nullptr) {
+            while (tabs->size()>0) {
+                const auto* processor=static_cast<const juce::AudioProcessor*>(tabs->keyAt(tabs->size()-1));
+                auto content=tabs->take(tabs->size()-1);
+                destroyEditor(processor,content);
+            }
+        }
+        tabWindow.reset();
         for (auto& e:editors) {
             fault::Fault fault;
             if (!fault::guarded([&]{ e.second.reset(); },fault)) {
@@ -1282,6 +1335,8 @@ private:
     PluginFactory factory;
     std::vector<std::pair<juce::AudioProcessor*,std::unique_ptr<EditorWindow>>> editors;
     std::set<const juce::AudioProcessor*> brokenEditors;   // editors that crashed: never reopened this session
+    std::unique_ptr<EditorWindow> tabWindow;               // REQ-15: null until a tabbed editor opens
+    std::shared_ptr<bool> lifetime=std::make_shared<bool>(true);
     std::array<PluginRackState,PluginRuntime::rackCount> installed{};   // what each rack was last loaded from
     double installedRate{};
     std::map<std::pair<int,int>,juce::String> loadProblems;   // (rack, slot) -> why nothing is loaded there

@@ -41,6 +41,9 @@ public:
         addAndMakeVisible(wheel);
         wheel.setToggleState(appearance.wheelMovesControls, juce::dontSendNotification);
         wheel.onClick = [this] { appearance.wheelMovesControls = wheel.getToggleState(); publish({}); };
+        addAndMakeVisible(editorTabs);
+        editorTabs.setToggleState(appearance.tabbedPluginEditors, juce::dontSendNotification);
+        editorTabs.onClick = [this] { appearance.tabbedPluginEditors = editorTabs.getToggleState(); publish({}); };
         addAndMakeVisible(list);
         list.setName("Shortcuts");
         list.setModel(this);
@@ -103,6 +106,7 @@ public:
         scale.setBounds(row.removeFromLeft(160));
         area.removeFromTop(8);
         wheel.setBounds(area.removeFromTop(28));
+        editorTabs.setBounds(area.removeFromTop(28));
         area.removeFromTop(22);
         status.setBounds(area.removeFromBottom(36));
         area.removeFromBottom(8);
@@ -166,6 +170,8 @@ private:
         setKey.setName(locale::tr(locale::Id::appearanceSetShortcut));
         clearKey.setButtonText(locale::tr(locale::Id::appearanceClear));
         clearKey.setName(locale::tr(locale::Id::appearanceClear));
+        editorTabs.setButtonText(locale::tr(locale::Id::appearanceEditorTabs));
+        editorTabs.setName(locale::tr(locale::Id::appearanceEditorTabs));
         wheel.setButtonText(locale::tr(locale::Id::appearanceWheel));
         wheel.setName(locale::tr(locale::Id::appearanceWheel));
         resetKeys.setButtonText(locale::tr(locale::Id::appearanceResetShortcuts));
@@ -308,6 +314,7 @@ private:
     juce::Label languageLabel, themeLabel, scaleLabel, status;
     juce::ComboBox language, theme, scale;
     juce::ToggleButton wheel;   // REQ-14
+    juce::ToggleButton editorTabs;   // REQ-15
     juce::TextButton customFile, saveSkinButton, setKey, clearKey, resetKeys;
     juce::ListBox list;
     std::unique_ptr<juce::FileChooser> chooser;

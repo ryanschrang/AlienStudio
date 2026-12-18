@@ -1,0 +1,2 @@
+roadmap-id: REQ-15
+roadmap: Partial: an option in the Appearance window, off by default, opens plugin editors as tabs of one window, sized to the editor in front, with a "Close tab" button. The tabbed window cannot be resized by hand. Sandboxed plugins keep their own windows. Tested with stand-in plugins only, not with real VST3 editors. Also fixes editors under the MIDI Learn bar not being destroyed when their window closed.

@@ -34,6 +34,8 @@ struct Plan {
     Fail inProcess{Fail::none};
     int afterBlocks{0};                     // behave for this many blocks first
     bool crashPrepare{}, crashRelease{}, crashGetState{}, crashSetState{}, crashTail{}, crashEditor{}, crashLatencyChange{};
+    bool realEditor{};
+    int editorsAlive{};
     float gain{1};
     int latency{0};
     std::string state{"live"};              // what getStateInformation saves
@@ -72,7 +74,16 @@ public:
     int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; } void changeProgramName(int, const juce::String&) override {}
     bool hasEditor() const override { return true; }
-    juce::AudioProcessorEditor* createEditor() override { if (plan->crashEditor) crash(); return nullptr; }
+    juce::AudioProcessorEditor* createEditor() override {
+        if (plan->crashEditor) crash();
+        if (!plan->realEditor) return nullptr;
+        struct Editor final : juce::AudioProcessorEditor {
+            Editor(juce::AudioProcessor& p, int& count) : juce::AudioProcessorEditor(p), alive(count) { ++alive; setSize(420, 240); }
+            ~Editor() override { --alive; }
+            int& alive;
+        };
+        return new Editor(*this, plan->editorsAlive);
+    }
     void getStateInformation(juce::MemoryBlock& d) override { if (plan->crashGetState) crash(); d.append(plan->state.data(), plan->state.size()); }
     void setStateInformation(const void*, int) override { if (plan->crashSetState) crash(); }
     std::shared_ptr<Plan> plan; std::shared_ptr<Counters> counters; bool instrument; int blocks{0};
@@ -529,6 +540,32 @@ static void hostTests() {
         PluginFault f; check(!runtime->faults.pop(f), "no audio fault is recorded for an editor failure");
         runtime->racks[0].effects[1].faulted.set(true);
         check(host.openEditor(0, 1).contains("has failed and is switched off"), "a failed plugin's editor is not opened");
+    }
+    // REQ-15: editors in one tabbed window; closing a tab, or reloading, destroys them.
+    {
+        add("tab-a", plan()); add("tab-b", plan());
+        plans["tab-a"]->realEditor = plans["tab-b"]->realEditor = true;
+        auto runtime = std::make_unique<PluginRuntime>(); PluginHost host(*runtime, {}, factory);
+        std::vector<PluginRackState> racks(1); PluginRackState master; racks[0].effects = {stateFor("tab-a", false), stateFor("tab-b", false)};
+        host.restore(racks, master, 48000);
+        host.tabbedEditors = true;
+        check(host.openEditor(0, 0).isEmpty() && host.openEditor(0, 1).isEmpty(), "two editors open");
+        auto* tabs = host.editorTabs();
+        check(tabs != nullptr && tabs->size() == 2 && tabs->current() == 1, "as two tabs of one window");
+        if (tabs != nullptr && tabs->size() == 2) {
+            check(tabs->getWidth() == 420 && tabs->getHeight() == 240 + 28 + PluginEditorTabs::barHeight, "sized to the editor in front");
+            check(tabs->titleAt(0) != tabs->titleAt(1), "each tab is named for its plugin");
+            check(host.openEditor(0, 0).isEmpty() && tabs->size() == 2 && tabs->current() == 0, "opening one again brings its tab forward");
+            host.closeEditorTab(tabs->keyAt(0));
+            check(tabs->size() == 1 && plans["tab-a"]->editorsAlive == 0 && plans["tab-b"]->editorsAlive == 1, "closing a tab closes that editor");
+            check(host.openEditor(0, 0).isEmpty() && tabs->size() == 2 && plans["tab-a"]->editorsAlive == 1, "and it opens afresh");
+        }
+        host.closeEditorWindows();
+        check(host.editorTabs() == nullptr && plans["tab-a"]->editorsAlive == 0 && plans["tab-b"]->editorsAlive == 0, "closing the editors empties the window");
+        host.tabbedEditors = false;
+        check(host.openEditor(0, 0).isEmpty() && host.editorTabs() == nullptr && plans["tab-a"]->editorsAlive == 1, "with the option off each editor has its own window");
+        host.closeEditorWindows();
+        check(plans["tab-a"]->editorsAlive == 0, "and closing it closes the editor under the MIDI Learn bar");
     }
     // T1-04 D21: undo history and autosave copy the whole document, plugin states included. A state that did not
     // change keeps its string, so all those copies share one buffer; only a state that changed takes a new one.
