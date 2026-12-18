@@ -1052,17 +1052,18 @@ public:
     }
     // PARITY-24 part 2: a gradual tempo change from `from` (the cursor) to `to`: asks for the tempo it ends on, then
     // replaces the tempo changes in between with a run of small steps (TempoRamp.h) as one Undo step.
-    void askTempoRamp(std::int64_t from, std::int64_t to) {
+    // Part 3: `shape` bends the ramp (Ease in, Ease out, S-curve); Straight is the part 2 line.
+    void askTempoRamp(std::int64_t from, std::int64_t to, tempo_ramp::Shape shape = tempo_ramp::Shape::straight) {
         if (from <= 0 || to <= from) { say("Put the cursor after the start of the song, then ramp to a later point."); return; }
         if (to > committed().length()) { say("A tempo ramp must end inside the song."); return; }
         const double start = controller.songTempo().tempoAt(static_cast<double>(from));
         const double now = controller.songTempo().tempoAt(static_cast<double>(to));
         askForName("Ramp from " + tempoLabel(start) + " at bar " + barBeat(from) + " to this tempo at bar " + barBeat(to) + " (20-999 BPM)",
-            juce::String(now, std::abs(now - std::round(now)) < 0.005 ? 0 : 2), [this, from, to, start](const juce::String& text) {
+            juce::String(now, std::abs(now - std::round(now)) < 0.005 ? 0 : 2), [this, from, to, start, shape](const juce::String& text) {
                 const auto value = text.trim().upToFirstOccurrenceOf(" ", false, true);
                 const double bpm = value.getDoubleValue();
                 if (value.isEmpty() || !value.containsOnly("0123456789.") || !timeline::validTempo(bpm)) { say("Enter a tempo from 20 to 999 BPM."); return; }
-                const auto ramp = tempo_ramp::steps(from, to, start, bpm);
+                const auto ramp = tempo_ramp::steps(from, to, start, bpm, shape);
                 if (ramp.empty()) { say("That ramp cannot be made."); return; }
                 std::vector<command::Command> edits;
                 for (const auto& change : committed().tempoChanges)
@@ -1412,7 +1413,8 @@ public:
                    cmdTrackNotes = 290, cmdMarkerNote,
                    cmdEnvelopeLoopBase = 270,   // five repeat lengths each for volume, pan, velocity, cc (20 ids)
                    cmdMonitorBase = 210, cmdInputMonoBase = 300, cmdInputStereoBase = 400,
-                   cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000 };
+                   cmdMidiSourceBase = 600, cmdMidiChannelBase = 620, cmdInternalBase = 1000,
+                   cmdRampShapeBase = 11000 };   // PARITY-24 part 3: one per tempo_ramp::Shape
     juce::PopupMenu placeMenu(int row) const {
         juce::PopupMenu menu;
         const auto& d = controller.document();
@@ -2939,7 +2941,12 @@ private:
                 menu.addItem(cmdConsolidate, "Consolidate time selection (Ctrl+J)", timeSelection.has_value() && onConsolidate != nullptr);
                 menu.addSeparator();
                 menu.addItem(cmdTempo, "Add tempo change here...", tick > 0);
-                menu.addItem(cmdRampTempo, "Ramp tempo from the cursor to here...", cursor > 0 && tick > cursor);
+                {   // PARITY-24 part 3: the ramp's shape is chosen first, then its end tempo is asked for.
+                    juce::PopupMenu ramp;
+                    static constexpr const char* shapes[] = {"Straight...", "Ease in (slow, then faster)...", "Ease out (fast, then slower)...", "S-curve (gentle at both ends)..."};
+                    for (int s = 0; s < tempo_ramp::shapeCount; ++s) ramp.addItem(cmdRampShapeBase + s, shapes[s]);
+                    menu.addSubMenu("Ramp tempo from the cursor to here", ramp, cursor > 0 && tick > cursor);
+                }
                 menu.addItem(cmdRemoveTempo, "Remove all tempo changes", !committed().tempoChanges.empty());
                 menu.addSeparator();
                 const auto bar = static_cast<int>(committed().meterMap().barAt(static_cast<double>(tick)).index);
@@ -2950,7 +2957,8 @@ private:
                 if (id == cmdAddMarker) { setCursor(tick, false); addMarkerAtCursor(); }
                 else if (id == cmdConsolidate && timeSelection) consolidateSelection();
                 else if (id == cmdTempo) askTempo(tick);
-                else if (id == cmdRampTempo) askTempoRamp(cursor, tick);
+                else if (id >= cmdRampShapeBase && id < cmdRampShapeBase + tempo_ramp::shapeCount)
+                    askTempoRamp(cursor, tick, static_cast<tempo_ramp::Shape>(id - cmdRampShapeBase));
                 else if (id == cmdRemoveTempo) songCommand(command::ClearTempoChanges{});
                 else if (id == cmdMeter) askMeter(static_cast<int>(committed().meterMap().barAt(static_cast<double>(tick)).index));
                 else if (id == cmdRemoveMeter) songCommand(command::ClearMeterChanges{});
