@@ -63,6 +63,17 @@ static void checkMidiInputPanel() {
     backend.devices.push_back({"performance", "MPK mini IV"});
     require(panel.connectMpkPads().contains("connected") && backend.lastOpened == "performance",
             "Connect Mini IV chooses the Windows performance endpoint");
+    backend.devices.push_back({"mpd", "Akai Professional MPD218"});
+    require(panel.connectMpd218Pads().contains("connected") && backend.lastOpened == "mpd",
+            "Connect MPD218 enables its own MIDI endpoint");
+    auto* profile = dynamic_cast<juce::ComboBox*>(control("MIDI controller profile"));
+    auto* assignments = dynamic_cast<juce::ComboBox*>(control("MIDI pad or knob assignment"));
+    require(profile && assignments && profile->getNumItems() == 6, "profile picker contains MPD218");
+    profile->setSelectedId(6, juce::sendNotificationSync);
+    require(assignments->getNumItems() == 66 && assignments->getItemText(47) == "Pad C 16"
+        && assignments->getItemText(65) == "Knob C 6", "MPD editor shows all hardware banks");
+    profile->setSelectedId(5, juce::sendNotificationSync);
+    require(assignments->getNumItems() == 24, "switching to MPK restores its assignment count");
     for (auto* c : panel.getChildren()) if (c->isVisible())
         require(panel.getLocalBounds().contains(c->getBounds()), "MIDI controls fit the smallest app width");
     host.removeFromDesktop();
@@ -99,6 +110,15 @@ static void checkMidiPadBankPanel() {
     auto refresh = [&] { padBank.update("Track 1", labels, 32, true, 0); };
     refresh();
     require(!last->isVisible(), "8 pads initially hide Bank B");
+    auto* layout = dynamic_cast<juce::ComboBox*>(find("Load hardware pad layout"));
+    auto* connectMpd = dynamic_cast<juce::TextButton*>(find("Connect MPD218"));
+    require(layout && connectMpd, "MPD layout and connection controls are visible");
+    layout->setSelectedId(2, juce::sendNotificationSync);
+    require(bank.count() == 16 && bank.binding(15) == 9 * 128 + 51, "MPD layout uses sixteen pads");
+    count->setSelectedId(8, juce::sendNotificationSync);
+    padBank.onConnectMpd = [] { return juce::String("MPD218 connected. Hit a pad in Note mode."); };
+    connectMpd->onClick();
+    require(bank.count() == 16, "MPD quick connection shows all sixteen physical pads");
     count->setSelectedId(16, juce::sendNotificationSync);
     refresh();
     require(last->isVisible() && padBank.getLocalBounds().contains(last->getBounds()), "16 pads display both MPK banks");

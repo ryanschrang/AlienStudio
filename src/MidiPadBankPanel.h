@@ -12,8 +12,8 @@ public:
     using Mode = MidiPadBank::Mode;
     MidiPadBankPanel(MidiPadBank& bank, std::array<int, MidiPadBank::size>& colours)
         : input(bank), padColours(colours) {
-        for (auto* child : std::array<juce::Component*, 13>{&mode, &banks, &padCount, &selectedScene, &track, &browse, &learn,
-                &clear, &colour, &play, &status, &layout, &connect}) addAndMakeVisible(child);
+        for (auto* child : std::array<juce::Component*, 14>{&mode, &banks, &padCount, &selectedScene, &track, &browse, &learn,
+                &clear, &colour, &play, &status, &layout, &connect, &connectMpd}) addAndMakeVisible(child);
         mode.setName("Pad Bank MIDI mode");
         mode.addItem("Mouse only (drums)", 1);
         mode.addItem("Drum samples", 2);
@@ -47,7 +47,7 @@ public:
         layout.setName("Load hardware pad layout");
         layout.setTextWhenNothingSelected("Controller layouts...");
         layout.addItem("Akai APC Mini MK2 (Session)", 1);
-        layout.addItem("Akai MPD218 (channel 10, notes 36-43)", 2);
+        layout.addItem("Akai MPD218 (Ch 10, 36-51)", 2);
         layout.addItem("Novation Launchpad (Programmer)", 3);
         layout.addItem("Akai MPK mini IV (Ch 10, 36-51)", 4);
         layout.setTooltip("Replaces MIDI assignments. Use MIDI Learn for other channels or pad layouts.");
@@ -56,7 +56,7 @@ public:
             if (id <= 0) return;
             const auto preset = static_cast<MidiPadBank::Layout>(id - 1);
             input.applyLayout(preset);
-            if (preset == MidiPadBank::Layout::mpkMini) setPadCount(16);
+            if (preset == MidiPadBank::Layout::mpkMini || preset == MidiPadBank::Layout::mpd218) setPadCount(16);
             else if (onSave) onSave();
             layout.setSelectedId(0, juce::dontSendNotification);
             status.setText("Controller layout loaded.", juce::dontSendNotification);
@@ -64,6 +64,15 @@ public:
         connect.setTooltip("Enable the MPK mini IV performance MIDI port.");
         connect.onClick = [this] {
             if (onConnectMpk) status.setText(onConnectMpk(), juce::dontSendNotification);
+        };
+        connectMpd.setName("Connect MPD218");
+        connectMpd.setTooltip("Enable the MPD218 MIDI port and show all 16 pads in the current virtual bank.");
+        connectMpd.onClick = [this] {
+            if (!onConnectMpd) return;
+            const auto result = onConnectMpd();
+            if (result.startsWith("MPD218 connected.")) setPadCount(16);
+            status.setText(result, juce::dontSendNotification);
+            status.setTooltip(result);
         };
         browse.onClick = [this] { if (onBrowse) onBrowse(selected); };
         learn.onClick = [this] {
@@ -96,7 +105,7 @@ public:
     std::function<void(Mode)> onMode;
     std::function<void(int)> onFirstScene, onBrowse, onPlay;
     std::function<void()> onSave, onUseSelectedScene;
-    std::function<juce::String()> onConnectMpk;
+    std::function<juce::String()> onConnectMpk, onConnectMpd;
 
     void setMode(Mode value) { mode.setSelectedId(static_cast<int>(value) + 1, juce::dontSendNotification); }
     void setFirstScene(int offset) {
@@ -126,7 +135,7 @@ public:
             auto& pad = pads[i];
             pad.setVisible(i < static_cast<std::size_t>(input.count()));
             const int key = input.binding(static_cast<int>(i));
-            const auto binding = key == MidiPadBank::unassigned ? juce::String("Auto Mini IV / MIDI Learn")
+            const auto binding = key == MidiPadBank::unassigned ? juce::String("Auto Akai / MIDI Learn")
                 : key == MidiPadBank::unmapped ? juce::String("Unmapped") : "Ch " + juce::String(key / 128 + 1) + " / " + juce::String(key % 128);
             const auto paint = ui::trackColour(padColours[i]);
             const auto face = flash ? paint.brighter(0.18f) : paint.darker(i == static_cast<std::size_t>(selected) ? 0.10f : 0.45f);
@@ -171,7 +180,10 @@ public:
         auto footer = area.removeFromTop(38).reduced(0, 4);
         layout.setBounds(footer.removeFromRight(212));
         footer.removeFromRight(6);
+        connectMpd.setBounds(footer.removeFromRight(110));
+        footer.removeFromRight(6);
         connect.setBounds(footer.removeFromRight(101));
+        footer.removeFromRight(6);
         status.setBounds(footer);
     }
 
@@ -207,7 +219,7 @@ private:
     std::array<std::uint32_t, MidiPadBank::size> flashUntil{};
     int selected{}, firstScene{}, displayedScenes{-1}, displayedCount{-1}, displayedScene{-1};
     juce::ComboBox mode, colour, layout, banks, padCount;
-    juce::TextButton selectedScene{"Use selected clip"}, connect{"Connect Mini IV"};
+    juce::TextButton selectedScene{"Use selected clip"}, connect{"Connect Mini IV"}, connectMpd{"Connect MPD218"};
     juce::Label track, status;
     juce::TextButton browse{"Browse..."}, play{"Play"}, learn{"MIDI Learn"}, clear{"Unmap"};
 };

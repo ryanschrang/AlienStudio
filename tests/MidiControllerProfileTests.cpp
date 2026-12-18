@@ -207,6 +207,38 @@ static void checkMidiPadBank() {
     mpk.setCount(4);
     check(mpk.press(9, 40) == Bank::forward && mpk.binding(4) >= 0, "smaller layouts hide pads without erasing bindings");
     check(Bank::sceneBankStart(1, 16) == 16 && Bank::synthNote(15) == 75, "bank pages and instrument pitches");
+
+    Bank mpd;
+    mpd.setCount(16);
+    mpd.setMode(Bank::Mode::drums);
+    Bank::HeldNotes mpdNotes;
+    for (int pad = 0; pad < 16; ++pad) {
+        auto on = mpdNotes.route(mpd, 9, 36 + pad, true, 91, true);
+        auto off = mpdNotes.route(mpd, 9, 36 + pad, false, 0, true);
+        check(on.current == pad && on.pitch == 36 + pad && off.pitch == on.pitch, "MPD bank A auto maps all 16 notes and releases");
+    }
+    auto customPress = mpdNotes.route(mpd, 9, 36, true, 100, true, 72);
+    check(customPress.pitch == 72 && mpdNotes.route(mpd, 9, 36, false, 0, true, 73).pitch == 72,
+        "automatic drum mapping honors the profile target and its matching release");
+    mpd.applyLayout(Bank::Layout::mpd218);
+    check(mpdNotes.route(mpd, 9, 36, true, 100, true, 72).pitch == 36,
+        "explicit pad bank layout takes priority over a profile target");
+    mpdNotes.route(mpd, 9, 36, false, 0, true, 72);
+    check(mpd.binding(15) == 9 * 128 + 51, "MPD layout binds the full 16-pad bank");
+    for (int note = 52; note <= 83; ++note) {
+        auto on = mpdNotes.route(mpd, 9, note, true, 100, true);
+        auto off = mpdNotes.route(mpd, 9, note, false, 0, true);
+        check(on.current == Bank::forward && on.pitch == note && off.pitch == note, "MPD banks B and C reach distinct Drum Sampler pads");
+    }
+    auto on = mpdNotes.route(mpd, 9, 52, true, 100, true, 77);
+    check(on.pitch == 77 && mpdNotes.pressurePitch(9, 52, 78) == 77, "MPD remapped note and aftertouch follow the held pitch");
+    auto rehit = mpdNotes.route(mpd, 9, 52, true, 100, true, 78);
+    check(rehit.releasePitch == 77 && rehit.pitch == 78, "remapping a held pad releases its original pitch before retrigger");
+    auto off = mpdNotes.route(mpd, 9, 52, false, 0, true, 79);
+    check(off.pitch == 78, "a pad's release retains the translated pitch despite an edit");
+    mpd.setMode(Bank::Mode::clips);
+    check(mpdNotes.route(mpd, 9, 51, true, 95, true).pitch == -1 && mpd.takeClip() == 15
+        && mpdNotes.pressurePitch(9, 51, 51) == -1, "MPD clip launches consume note and pressure for all 16 pads");
 }
 
 static void checkHuiMixer() {
@@ -293,6 +325,39 @@ int main(){
        && !isMpkPerformancePort("MPK mini IV DAW Port") && !isMpkPerformancePort("MPK mini IV Plugin Port"),
        "prefer the performance port over the Windows auxiliary endpoints");
     check(recognizeMidiController("USB Keyboard")==MidiControllerFamily::generic,"preserve generic devices");
+    check(recognizeMidiController("Akai Professional MPD218") == MidiControllerFamily::mpd218
+        && isMpd218Port("MPD 218 MIDI 1") && isMpd218Port("MPD-218") && !isMpd218Port("MPD226"),
+        "recognize MPD218 Windows port names");
+    MidiControllerProfile mpd;
+    mpd.select(MidiControllerFamily::automatic, "MPD218");
+    check(mpd.isAkai() && mpd.numPads() == 48 && mpd.numKnobs() == 18, "MPD editor exposes three pad and control banks");
+    for (int pad = 0; pad < 48; ++pad) {
+        const int note = 36 + pad;
+        check(mpd.padTarget(pad) == note && mpd.translate(0x99, note, 92) == note
+            && mpd.lastActivity() == MidiActivityKind::pad && mpd.lastControl() == pad
+            && mpd.translate(0x89, note, 0) == note, "each MPD pad preserves note, velocity and release");
+    }
+    for (int knob = 0; knob < 18; ++knob) {
+        const int cc = MidiControllerProfile::mpdKnobCcs[knob];
+        check(mpd.knobTarget(knob) == cc && mpd.translate(0xb0, cc, 97) == cc
+            && mpd.lastActivity() == MidiActivityKind::knob && mpd.lastControl() == knob, "MPD control-bank knobs preserve their factory CCs");
+    }
+    mpd.setPadTarget(47, 100); mpd.setKnobTarget(17, 91);
+    check(mpd.translate(0xa9, 83, 72) == 100 && mpd.translate(0x89, 83, 0) == 100
+        && mpd.translate(0xb0, 27, 31) == 91, "MPD bank C assignments translate pressure, release and knobs");
+    check(mpd.translate(0x90, 83, 100) == 83 && mpd.translate(0xb9, 27, 31) == 27, "nonfactory channels pass through for MIDI Learn");
+    mpd.select(MidiControllerFamily::automatic, "MPK mini IV");
+    mpd.setPadTarget(0, 48);
+    check(mpd.translateForDevice(MidiControllerFamily::mpd218, 0x99, 83, 70) == 100
+        && mpd.translateForDevice(MidiControllerFamily::mpkMiniIV, 0x99, 36, 70) == 48
+        && mpd.translateForDevice(MidiControllerFamily::mpd218, 0x99, 36, 70) == 36,
+        "connected MPK and MPD ports retain independent pad mappings");
+    mpd.select(MidiControllerFamily::mpd218, "MPK mini IV");
+    check(mpd.translateForDevice(MidiControllerFamily::mpkMiniIV, 0x99, 36, 70) == 48,
+        "editing the MPD profile does not apply it to a recognized MPK");
+    mpd.resetMappings();
+    check(mpd.padTarget(47) == 83 && mpd.knobTarget(17) == 27 && mpd.padTarget(48) == -1,
+        "MPD reset restores every bank");
     MidiControllerProfile profile;
     profile.select(MidiControllerFamily::automatic,"Akai Professional MPK mini 3");
     check(profile.isAkai()&&profile.active()==MidiControllerFamily::mpkMini,"automatic profile activates");
