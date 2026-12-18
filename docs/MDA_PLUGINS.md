@@ -1,6 +1,6 @@
 # MDA plugins
 
-Alien Studio can host the MDA JUCE port as VST3 effects and instruments. This optional build uses the [MIT-licensed upstream project](https://github.com/hollance/mda-plugins-juce) at a pinned revision with JUCE 8.0.10, the DAW's JUCE version. The upstream source is credited to Paul Kellett and M. I. Hollemans. Every resulting bundle contains the upstream license.
+Alien Studio can host the MDA JUCE port as VST3 effects and instruments. This optional build uses the [MIT-licensed upstream project](https://github.com/hollance/mda-plugins-juce) at a pinned revision with JUCE 8.0.10, the DAW's JUCE version. The upstream source is credited to Paul Kellett and M. I. Hollemans. Every resulting bundle contains the MDA and JUCE license notices and the pinned build script. The open-source JUCE 8 modules use AGPLv3 terms, as stated in the [JUCE license](https://github.com/juce-framework/JUCE/blob/8.0.10/LICENSE.md).
 
 ## Build on Windows
 
@@ -24,3 +24,7 @@ The remaining 20 effects are Ambience, Bandisto, BeatBox, Degrade, Delay, Detune
 
 The [PlugInGuru MDA source archive](https://github.com/pluginguru/mda-effects) is another MIT-licensed collection of the original algorithms. Its current wrappers require the discontinued VST 2.4 SDK. Additional effects from that archive would need a VST3 port before Alien Studio can host them.
 The optional Windows MDA plugins workflow also builds downloadable VST3 bundles. Run it with ALL to produce the complete suite, or supply a semicolon-separated selection. Pull requests touching the build use Delay and DX10 as representative effect and instrument build checks.
+
+## Verification
+
+Windows x64 Release builds of mda Delay and mda DX10 were scanned and passed AlienPluginCheck quick compatibility tests (load, bus layout, audio processing, state round trip and unload). All 24 upstream processors passed MSVC syntax checks with JUCE 8.0.10, and CMake generated all 24 packaging targets. The other 22 binaries and interactive plugin editors still require runtime verification.

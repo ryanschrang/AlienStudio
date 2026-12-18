@@ -67,12 +67,17 @@ foreach(plugin IN LISTS mda_plugins)
         JUCE_VST3_CAN_REPLACE_VST2=0 _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(${target} PRIVATE juce::juce_audio_utils)
     get_target_property(bundle ${target}_VST3 JUCE_PLUGIN_ARTEFACT_FILE)
-    add_custom_command(TARGET ${target}_VST3 POST_BUILD
+    add_custom_target(${target}_package
         COMMAND ${CMAKE_COMMAND} -E make_directory "${bundle}/Contents/Resources"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${mda_SOURCE_DIR}/LICENSE.txt"
             "${bundle}/Contents/Resources/LICENSE-MDA.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${JUCE_SOURCE_DIR}/LICENSE.md"
+            "${bundle}/Contents/Resources/LICENSE-JUCE.md"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
+            "${bundle}/Contents/Resources/Build-MDA.cmake"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${bundle}"
             "${CMAKE_BINARY_DIR}/VST3/$<CONFIG>/mda ${plugin}.vst3"
+        DEPENDS ${target}_VST3
         VERBATIM)
-    add_dependencies(AlienMdaPlugins ${target}_VST3)
+    add_dependencies(AlienMdaPlugins ${target}_package)
 endforeach()
