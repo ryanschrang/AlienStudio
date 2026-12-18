@@ -2,7 +2,8 @@
 // MIDI-10 / PARITY-41 residual: device UMP → live MIDI 1.0 input pipe.
 // Feeds Universal MIDI Packet words through midi2::route into MidiInputPipe.
 // Fixture backend covers CI without hardware. Windows backend probes for
-// Windows MIDI Services and refuses cleanly when UMP transport is unavailable.
+// Windows MIDI Services; opens a real App SDK endpoint when the SDK bridge is
+// linked or injected, and refuses cleanly otherwise.
 // Out of scope: SysEx librarian, MIDI-CI, high-res plugin delivery, UMP output.
 #include "Midi2Ump.h"
 #include "MidiInputEngine.h"
@@ -102,6 +103,23 @@ public:
     virtual std::unique_ptr<UmpInputConnection> open(const std::string& id, MidiInputPipe&, MidiInputPipe::Token) = 0;
     virtual Availability lastRefuse() const noexcept { return Availability::refused; }
 };
+
+// Optional Windows MIDI Services App SDK surface used by WindowsUmpInputBackend.
+// Production builds link the WinRT projection (ALIEN_HAVE_WINDOWS_MIDI_SERVICES);
+// tests inject StubWindowsMidiServicesSdk without hardware.
+class WindowsMidiServicesSdk {
+public:
+    virtual ~WindowsMidiServicesSdk() = default;
+    virtual Availability probe() = 0;
+    virtual std::vector<UmpEndpoint> enumerate() = 0;
+    virtual std::unique_ptr<UmpInputConnection> openEndpoint(const std::string& id, MidiInputPipe&,
+                                                             MidiInputPipe::Token) = 0;
+    virtual Availability lastRefuse() const noexcept = 0;
+};
+
+#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
+std::unique_ptr<WindowsMidiServicesSdk> makeWindowsMidiServicesAppSdk();
+#endif
 
 // Message-thread lifecycle for UMP endpoints writing into a shared MidiInputPipe.
 class UmpInputDeviceManager {
@@ -277,9 +295,77 @@ private:
     Connection* last{};
 };
 
-// Probe Windows MIDI Services without the App SDK (COM activation of the
-// in-box transport placeholder). Actual endpoint open needs the App SDK
-// runtime linked (ALIEN_HAVE_WINDOWS_MIDI_SERVICES); until then open refuses.
+// CI stub for the App SDK surface: enumerate/open without Windows or hardware.
+class StubWindowsMidiServicesSdk final : public WindowsMidiServicesSdk {
+public:
+    class Connection final : public UmpInputConnection {
+    public:
+        Connection(MidiInputPipe& p, MidiInputPipe::Token t) : pipe(p), token(t) {}
+        void start() override { started = true; }
+        void stop() override { started = false; }
+        std::size_t inject(const std::uint32_t* words, std::size_t count, double timestampMs = 0.0) noexcept {
+            if (!started || words == nullptr || count == 0) return 0;
+            return feedPipe(pipe, token, words, count, timestampMs);
+        }
+
+    private:
+        MidiInputPipe& pipe;
+        MidiInputPipe::Token token;
+        bool started{};
+    };
+
+    void setEndpoints(std::vector<UmpEndpoint> list) {
+        endpoints = std::move(list);
+        refuse = Availability::ready;
+    }
+    void setProbeResult(Availability value) noexcept { probeResult = value; }
+    void setOpenFail(bool fail) noexcept { forceOpenFail = fail; }
+
+    Availability probe() override {
+        refuse = probeResult;
+        return refuse;
+    }
+    std::vector<UmpEndpoint> enumerate() override {
+        if (probe() != Availability::ready) return {};
+        return endpoints;
+    }
+    std::unique_ptr<UmpInputConnection> openEndpoint(const std::string& id, MidiInputPipe& pipe,
+                                                     MidiInputPipe::Token token) override {
+        if (probe() != Availability::ready) return {};
+        if (forceOpenFail) {
+            refuse = Availability::openFailed;
+            last = nullptr;
+            return {};
+        }
+        for (const auto& e : endpoints) {
+            if (e.identifier != id) continue;
+            if (!e.umpCapable) {
+                refuse = Availability::refused;
+                last = nullptr;
+                return {};
+            }
+            auto connection = std::make_unique<Connection>(pipe, token);
+            last = connection.get();
+            refuse = Availability::ready;
+            return connection;
+        }
+        refuse = Availability::noEndpoint;
+        last = nullptr;
+        return {};
+    }
+    Availability lastRefuse() const noexcept override { return refuse; }
+    Connection* lastConnection() const noexcept { return last; }
+
+private:
+    std::vector<UmpEndpoint> endpoints;
+    Availability probeResult{Availability::ready};
+    Availability refuse{Availability::ready};
+    bool forceOpenFail{};
+    Connection* last{};
+};
+
+// Probe Windows MIDI Services (COM placeholder) and open via App SDK when linked
+// or when a test injects WindowsMidiServicesSdk. Without an SDK, open refuses.
 class WindowsUmpInputBackend final : public UmpInputBackend {
 public:
     Availability probe() override {
@@ -289,19 +375,20 @@ public:
             return refuse;
         }
         if (cached) return refuse;
+        if (auto* sdk = resolveSdk()) {
+            refuse = sdk->probe();
+            cached = true;
+            return refuse;
+        }
 #if !defined(_WIN32)
         refuse = Availability::osNotSupported;
 #else
         if (!servicePresent()) {
             refuse = Availability::serviceUnavailable;
         } else {
-#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES)
-            refuse = Availability::ready;
-#else
             // Service bits may be present, but this build does not link the App SDK
             // projection needed to open UMP endpoints. Refuse open cleanly.
             refuse = Availability::sdkRuntimeUnavailable;
-#endif
         }
 #endif
         cached = true;
@@ -309,28 +396,33 @@ public:
     }
     std::vector<UmpEndpoint> available() override {
         if (probe() != Availability::ready) return {};
-#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
-        // Real enumeration lands when the App SDK is linked.
-        return endpointsOverride;
-#else
+        if (auto* sdk = resolveSdk()) return sdk->enumerate();
         return {};
-#endif
     }
-    std::unique_ptr<UmpInputConnection> open(const std::string&, MidiInputPipe&, MidiInputPipe::Token) override {
+    std::unique_ptr<UmpInputConnection> open(const std::string& id, MidiInputPipe& pipe,
+                                             MidiInputPipe::Token token) override {
         const auto availability = probe();
         if (availability != Availability::ready) {
             refuse = availability;
             return {};
         }
-#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
-        refuse = Availability::openFailed; // placeholder until SDK wiring lands
-        return {};
-#else
+        if (auto* sdk = resolveSdk()) {
+            auto connection = sdk->openEndpoint(id, pipe, token);
+            refuse = connection ? Availability::ready : sdk->lastRefuse();
+            if (!connection && refuse == Availability::ready) refuse = Availability::openFailed;
+            return connection;
+        }
         refuse = Availability::sdkRuntimeUnavailable;
         return {};
-#endif
     }
     Availability lastRefuse() const noexcept override { return refuse; }
+
+    // Inject an App SDK bridge (tests) or clear to use the linked WinRT default.
+    void setSdk(WindowsMidiServicesSdk* sdk) noexcept {
+        injectedSdk = sdk;
+        cached = false;
+    }
+    WindowsMidiServicesSdk* sdk() const noexcept { return resolveSdk(); }
 
     // Test hook: force a probe result without touching COM (non-Windows CI).
     void setProbeOverride(Availability forced) noexcept {
@@ -345,6 +437,15 @@ public:
     void invalidateProbe() noexcept { cached = false; }
 
 private:
+    WindowsMidiServicesSdk* resolveSdk() const noexcept {
+        if (injectedSdk != nullptr) return injectedSdk;
+#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
+        if (!ownedSdk) ownedSdk = makeWindowsMidiServicesAppSdk();
+        return ownedSdk.get();
+#else
+        return nullptr;
+#endif
+    }
 #if defined(_WIN32)
     bool servicePresent() {
         // microsoft/MIDI detectmidi sample: activate MidiSrvTransport placeholder.
@@ -366,9 +467,14 @@ private:
     bool cached{};
     bool overrideProbe{};
     Availability probeOverride{Availability::osNotSupported};
+    WindowsMidiServicesSdk* injectedSdk{};
 #if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
-    std::vector<UmpEndpoint> endpointsOverride;
+    mutable std::unique_ptr<WindowsMidiServicesSdk> ownedSdk;
 #endif
 };
 
 } // namespace alien::midi2
+
+#if defined(ALIEN_HAVE_WINDOWS_MIDI_SERVICES) && defined(_WIN32)
+#include "WindowsMidiServicesAppSdk.h"
+#endif
