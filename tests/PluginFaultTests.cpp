@@ -567,6 +567,23 @@ static void hostTests() {
         host.closeEditorWindows();
         check(plans["tab-a"]->editorsAlive == 0, "and closing it closes the editor under the MIDI Learn bar");
     }
+    // REQ-16: a name given to a plugin is what reports use, and giving one does not reload the plugin.
+    {
+        add("named", plan());
+        auto runtime = std::make_unique<PluginRuntime>(); PluginHost host(*runtime, {}, factory);
+        std::vector<PluginRackState> racks(1); PluginRackState master; racks[0].effects = {stateFor("named", false)};
+        host.restore(racks, master, 48000);
+        ReturnRacks returns; BusRacks buses; host.snapshot(racks, master, returns, buses);   // the project holds what is running
+        const int loaded = counters["named"]->prepared.load();
+        check(loaded > 0 && runtime->racks[0].effects[0].name == "named", "a plugin is reported by its own name");
+        racks[0].effects[0].label = "Lead verb";
+        host.restore(racks, master, returns, buses, 48000, true);
+        check(counters["named"]->prepared.load() == loaded, "renaming does not load the plugin again");
+        check(runtime->racks[0].effects[0].name == "Lead verb", "but reports now use the new name");
+        racks[0].effects[0].label.clear();
+        host.restore(racks, master, returns, buses, 48000, true);
+        check(counters["named"]->prepared.load() == loaded && runtime->racks[0].effects[0].name == "named", "and clearing it brings the plugin's own name back");
+    }
     // T1-04 D21: undo history and autosave copy the whole document, plugin states included. A state that did not
     // change keeps its string, so all those copies share one buffer; only a state that changed takes a new one.
     {

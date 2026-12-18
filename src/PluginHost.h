@@ -358,6 +358,7 @@ public:
         if (std::none_of(keep.begin(),keep.end(),[](bool k){return k;})) { clearListeners(); runtime.clearPadChains(); }
         for (auto& edit:edits) edit.second.held=false;
         installedRate=rate;
+        for (int t=0;t<PluginRuntime::rackCount;++t) if (keep[static_cast<std::size_t>(t)]) refreshNames(t,wanted(t).devicesForReload());
 
         juce::String errors;
         std::erase_if(loadProblems,[&](const auto& problem){
@@ -1148,8 +1149,20 @@ private:
         for (std::size_t i=0;i<live.effects.size() && i<rack.effects.size();++i) read(&rack.effects[i],live.effects[i],t,PluginRuntime::fxSlot(static_cast<int>(i)));
         return whole && live==wanted;
     }
+    // A rack that stays loaded takes the names the project now gives its plugins (REQ-16).
+    void refreshNames(int t,const PluginRackState& state) {
+        auto& rack=runtime.racks[static_cast<std::size_t>(t)];
+        const auto name=[](PluginRuntime::Slot& slot,const PluginState& device) { if (slot.processor && device.descriptionXml.isNotEmpty()) slot.name=pluginDisplayName(device); };
+        name(rack.instrument,state.instrument);
+        if (!state.midiEffect.empty()) name(rack.midiEffect,state.midiEffect.front());
+        for (std::size_t l=0;l<state.layers.size() && l<static_cast<std::size_t>(maxInstrumentLayers);++l) {
+            name(rack.layers[l],state.layers[l].instrument);
+            for (std::size_t e=0;e<state.layers[l].effects.size() && e<static_cast<std::size_t>(maxLayerEffects);++e) name(rack.layerEffects[l][e],state.layers[l].effects[e]);
+        }
+        for (std::size_t i=0;i<state.effects.size() && i<rack.effects.size();++i) name(rack.effects[i],state.effects[i]);
+    }
     static PluginRackState withoutSettings(PluginRackState rack) {
-        const auto clear=[](PluginState& device) { device.stateBase64={}; };
+        const auto clear=[](PluginState& device) { device.stateBase64={}; device.label={}; };   // a name change does not reload a plugin (REQ-16)
         clear(rack.instrument);
         for (auto& e : rack.effects) clear(e);
         for (auto& layer : rack.layers) { clear(layer.instrument); for (auto& e : layer.effects) clear(e); }

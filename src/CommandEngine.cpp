@@ -404,6 +404,9 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetEffectChain>(&command))
         return "Move FX " + juce::String(c->slot + 1) + " of " + detail::rackTitle(d, c->stage, c->rack) + " to chain " + juce::String(c->chain + 1);
     if (const auto* c = std::get_if<MoveDevice>(&command)) return "Move " + detail::deviceTitle(d, c->stage, c->rack, c->slot) + " to FX slot " + juce::String(c->to + 1);
+    if (const auto* c = std::get_if<SetDeviceLabel>(&command))
+        return c->label.trim().isEmpty() ? "Clear the name of " + detail::deviceTitle(d, c->stage, c->rack, c->slot)
+                                         : "Rename " + detail::deviceTitle(d, c->stage, c->rack, c->slot) + " to \"" + c->label.trim() + "\"";
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) return juce::String(c->bypassed ? "Bypass " : "Enable ") + detail::deviceTitle(d, c->stage, c->rack, c->slot);
     if (const auto edit = macroEdit(command); edit && (edit->kind == macro_edit::Kind::storeVariation || edit->kind == macro_edit::Kind::removeVariation || edit->kind == macro_edit::Kind::renameVariation)) {
         const auto rackName = detail::rackTitle(d, edit->stage, edit->rack);
@@ -1366,6 +1369,7 @@ std::optional<device_edit::Edit> deviceEdit(const Command& command) {
     if (const auto* c = std::get_if<RemoveDevice>(&command)) return device_edit::Edit{Kind::remove, c->stage, c->rack, c->slot};
     if (const auto* c = std::get_if<MoveDevice>(&command)) return device_edit::Edit{Kind::move, c->stage, c->rack, c->slot, c->to};
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) return device_edit::Edit{Kind::bypass, c->stage, c->rack, c->slot, -1, c->bypassed};
+    if (const auto* c = std::get_if<SetDeviceLabel>(&command)) { device_edit::Edit e{Kind::label, c->stage, c->rack, c->slot}; e.label = c->label; return e; }
     if (const auto* c = std::get_if<SetParallelRack>(&command)) {
         device_edit::Edit e{Kind::setChains, c->stage, c->rack}; e.chains = c->chains; e.selectorOn = c->selectorOn; e.selector = static_cast<float>(c->selector); return e;
     }

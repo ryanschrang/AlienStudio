@@ -337,6 +337,7 @@ juce::var arguments(const Command& command) {
         if (const auto* c = std::get_if<UnmapRackMacro>(&command)) { object->setProperty("instance", instanceIdString(c->instance)); object->setProperty("parameter", c->parameter); }
         return result;
     }
+    if (const auto* c = std::get_if<SetDeviceLabel>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("label", c->label); return result; }
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) { object->setProperty("stage", detail::stageName(c->stage)); object->setProperty("rack", c->rack); object->setProperty("slot", c->slot); object->setProperty("bypassed", c->bypassed); return result; }
     if (const auto* c = std::get_if<SetTrackSend>(&command)) { object->setProperty("track", c->track); object->setProperty("return", c->returnSlot); object->setProperty("level", c->level); return result; }
     if (const auto* c = std::get_if<SetTrackSendMode>(&command)) { object->setProperty("track", c->track); object->setProperty("return", c->returnSlot); object->setProperty("preFader", c->preFader); return result; }
@@ -665,6 +666,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     }
     allowed[227] = juce::StringArray{"track", "text"};
     allowed[228] = juce::StringArray{"marker", "note"};
+    allowed[229] = juce::StringArray{"stage", "rack", "slot", "label"};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -999,6 +1001,14 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         }
         case 227: { const int track = integer("track"); command = SetTrackNotes{track, text("text")}; break; }
         case 228: { const auto id = marker("marker"); command = SetSongMarkerNote{id, text("note")}; break; }
+        case 229: {
+            const auto stageText = text("stage"); const int rack = integer("rack"), slot = integer("slot"); const auto label = text("label");
+            if (!ok) break;
+            const auto stage = detail::stageNamed(stageText);
+            if (!stage) { ok = false; error = commandName + " needs a \"stage\" of track, bus, return or master."; break; }
+            command = SetDeviceLabel{*stage, rack, slot, label};
+            break;
+        }
         case 137: command = SetLaunchQuantization{integer("steps")}; break;
         case 139: { const int step = integer("step"); command = SetStepOn{step, boolean("on")}; break; }
         case 140: { const int step = integer("step"); command = SetStepPitch{step, integer("pitch")}; break; }

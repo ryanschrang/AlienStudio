@@ -51,6 +51,8 @@ inline const char* keySourceName(KeySource from) noexcept {
 // rack's input and are mixed back together. Each FX slot belongs to one chain (PluginState::chain); inside a chain the
 // slots run in slot order. A chain with no FX is the dry path. The chains wait for the slowest one, so they sum in time.
 inline constexpr int maxParallelChains = 4;
+// REQ-16: a name the user gave one plugin in a rack; empty means the plugin's own name.
+inline constexpr int maxPluginLabelChars = 64;
 struct PluginState {
     juce::String descriptionXml, stateBase64;
     bool bypass{};
@@ -60,6 +62,7 @@ struct PluginState {
     int sidechain{-1};
     KeySource sidechainFrom{KeySource::track};   // a track before its FX unless saved otherwise (format 25)
     float wet{1.0f}; // host mix, separate from the processor state
+    juce::String label;   // REQ-16
     int chain{0};   // an FX slot's parallel chain (format 81): 0 on everything but an effect of a rack with parallel chains
     PluginState() = default;
     PluginState(juce::String description, juce::String state, bool bypassed = false)
@@ -72,11 +75,13 @@ struct PluginState {
         return (descriptionXml.isEmpty() ? instanceId == 0 && sidechain == -1 : instanceId != 0) && sidechain >= -1 && sidechain < keySlots(sidechainFrom)
             && (sidechain >= 0 || sidechainFrom == KeySource::track) && chain >= 0 && chain < maxParallelChains
             && std::isfinite(wet) && wet >= 0.0f && wet <= 1.0f
+            && label.length() <= maxPluginLabelChars && !label.containsAnyOf("\r\n\t") && (label.isEmpty() || descriptionXml.isNotEmpty())
             && descriptionXml.length() <= 65536 && stateBase64.length() <= maxPluginStateChars
             && (descriptionXml.isEmpty() ? stateBase64.isEmpty() : juce::parseXML(descriptionXml) != nullptr);
     }
 };
 inline juce::String pluginDisplayName(const PluginState& p) {
+    if (p.label.isNotEmpty()) return p.label;
     if (auto xml = juce::parseXML(p.descriptionXml)) {
         const auto name = xml->getStringAttribute("name");
         if (name.isNotEmpty()) return name;
@@ -358,6 +363,7 @@ inline juce::var pluginToVar(const PluginState& p) {
     if (p.sidechain >= 0 && p.sidechainFrom != KeySource::track) o->setProperty("sidechainFrom", keySourceName(p.sidechainFrom));
     if (p.wet != 1.0f) o->setProperty("hostWet", p.wet);
     if (p.chain != 0) o->setProperty("chain", p.chain);   // format 81
+    if (p.label.isNotEmpty()) o->setProperty("label", p.label);   // format 122
     return value;
 }
 inline juce::var rackToVar(const PluginRackState& rack) {
@@ -490,6 +496,10 @@ inline bool pluginFromVar(const juce::var& value, PluginState& p) {
     if (o->hasProperty("chain")) {   // format 81: absent on a serial effect
         if (!o->getProperty("chain").isInt()) return false;
         parsed.chain = static_cast<int>(o->getProperty("chain"));
+    }
+    if (o->hasProperty("label")) {   // format 122: absent on a plugin with its own name
+        if (!o->getProperty("label").isString()) return false;
+        parsed.label = o->getProperty("label").toString();
     }
     if (!parsed.valid()) return false;
     p = std::move(parsed); return true;
