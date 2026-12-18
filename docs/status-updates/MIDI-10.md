@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: This PR adds Midi2UmpInput.h UMP→MIDI 1.0 live pipe + Fixture/Windows backends (probe/refuse) + Midi2UmpInputTests; Windows MIDI Services App SDK endpoint open, MIDI-CI, SysEx and UMP output remain
+status-evidence: #868 UMP→MIDI 1.0 pipe + probe/refuse; this PR adds Windows MIDI Services App SDK endpoint enumerate/open (optional ALIEN_WINDOWS_MIDI_SERVICES) + StubWindowsMidiServicesSdk Midi2UmpInputTests without hardware; MIDI-CI, SysEx librarian, high-res plugin delivery and UMP output remain

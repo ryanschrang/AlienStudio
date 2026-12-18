@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: #723 poly pressure/program change; #802 Midi2Ump parse/route; this PR adds Midi2UmpInput.h device/fixture UMP→MidiInputPipe + Windows MIDI Services probe/refuse + Midi2UmpInputTests; SysEx librarian, App SDK endpoint open, high-res plugin delivery remain
+status-evidence: #723 poly pressure/program change; #802 Midi2Ump parse/route; #868 Midi2UmpInput pipe + probe; this PR adds App SDK endpoint open (linked or stub) into MidiInputPipe + Midi2UmpInputTests; SysEx librarian and high-res plugin delivery remain

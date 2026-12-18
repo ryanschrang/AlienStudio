@@ -176,6 +176,55 @@ static void windowsRefuseTests() {
     backend.clearProbeOverride();
 }
 
+static void appSdkStubEndpointOpenTests() {
+    using namespace alien::midi2;
+    StubWindowsMidiServicesSdk sdk;
+    sdk.setEndpoints({{"\\\\?\\SWD#MIDISRV#MIDI_DIAG_LOOPBACK_A#", "Diag Loopback A", true}});
+    WindowsUmpInputBackend backend;
+    backend.setSdk(&sdk);
+    alien::MidiInputPipe pipe;
+    UmpInputDeviceManager manager(backend, pipe);
+
+    require(manager.probe() == Availability::ready, "injected App SDK probes ready");
+    require(backend.available().size() == 1
+        && backend.available()[0].identifier.find("MIDI_DIAG_LOOPBACK_A") != std::string::npos,
+        "App SDK stub enumerates endpoint");
+    require(manager.selectEndpoint(backend.available()[0].identifier),
+        "App SDK stub endpoint opens");
+    require(manager.getState() == UmpInputDeviceManager::State::connected, "manager connected via App SDK");
+    auto* connection = sdk.lastConnection();
+    require(connection != nullptr, "stub connection retained");
+
+    const std::array<std::uint32_t, 2> note{
+        midi2Word0(0, 0x9, 0, 67, 0),
+        (std::uint32_t{0x8000} << 16)
+    };
+    require(connection->inject(note.data(), note.size()) == 2, "App SDK stub inject feeds UMP");
+    std::array<int, 3> heard{-1, -1, -1};
+    pipe.processRoutedWithToken(
+        [&](int n, float v, int ch, std::uint8_t) noexcept { heard = {n, v > 0.0f ? 1 : 0, ch}; },
+        [](int, int, int, std::uint8_t, alien::MidiInputPipe::Token) noexcept {},
+        [](int, int, bool) noexcept { return false; },
+        [](int, int, int, std::uint8_t) noexcept {});
+    require(heard[0] == 67 && heard[1] == 1 && heard[2] == 1,
+        "App SDK open path delivers MIDI 1.0 note through feedPipe");
+
+    sdk.setOpenFail(true);
+    backend.invalidateProbe();
+    require(!manager.selectEndpoint(backend.available()[0].identifier),
+        "App SDK openFailed refuses cleanly");
+    require(manager.getState() == UmpInputDeviceManager::State::error, "open fail is error state");
+    require(manager.refuseReason() == Availability::openFailed
+        || backend.lastRefuse() == Availability::openFailed,
+        "openFailed refuse recorded");
+
+    sdk.setOpenFail(false);
+    sdk.setEndpoints({});
+    backend.invalidateProbe();
+    require(backend.available().empty(), "empty App SDK enumeration");
+    require(!manager.selectEndpoint("missing"), "missing endpoint refused");
+}
+
 static void nullAndEmptyFeedTests() {
     using namespace alien::midi2;
     alien::MidiInputPipe pipe;
@@ -192,6 +241,7 @@ int main() {
     fixtureBackendInjectTests();
     fixtureCarryAndNonCapableRefuseTests();
     windowsRefuseTests();
+    appSdkStubEndpointOpenTests();
     nullAndEmptyFeedTests();
     std::cout << "Midi2UmpInputTests passed\n";
     return 0;
