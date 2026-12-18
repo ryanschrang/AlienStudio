@@ -338,8 +338,10 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             rack.frozen=settings.frozen();
         }
         // A drum or string preset plays with the track's drum or string settings (a copy on the stack, no allocation).
-        trackSynths[t].setPatch(settings.strings.applied(settings.drum.applied(
-            alien::presets[static_cast<std::size_t>(std::clamp(settings.preset, 0, alien::presetCount - 1))])));
+        // PARITY-15: a saved user patch on the track replaces the factory preset (copied from its slot, no allocation).
+        alien::Patch trackPatch = alien::presets[static_cast<std::size_t>(std::clamp(settings.preset, 0, alien::presetCount - 1))];
+        tracks[t].customPatch->consume(trackPatch);
+        trackSynths[t].setPatch(settings.strings.applied(settings.drum.applied(trackPatch)));
         trackMixers[t].setTarget(settings, anySolo);
         // A pre-fader send skips the fader but not mute or solo; a post-fader one hears all three.
         const float gate = settings.mute || (anySolo && !settings.solo) ? 0.0f : trackDim[t];

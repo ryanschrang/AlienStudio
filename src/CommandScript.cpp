@@ -364,6 +364,12 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<SetLivePreset>(&command)) { object->setProperty("preset", c->preset); return result; }
     if (const auto* c = std::get_if<SetTrackNotes>(&command)) { object->setProperty("track", c->track); object->setProperty("text", c->text); return result; }
     if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) { object->setProperty("marker", static_cast<juce::int64>(c->marker)); object->setProperty("note", c->note); return result; }
+    if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
+        object->setProperty("track", c->track);
+        object->setProperty("base", c->base);
+        for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
+        return result;
+    }
     if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) {
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
@@ -673,6 +679,11 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     allowed[228] = juce::StringArray{"marker", "note"};
     allowed[229] = juce::StringArray{"stage", "rack", "slot", "label"};
     allowed[230] = juce::StringArray{"track", "playlist", "start", "end"};
+    {
+        juce::StringArray trackPatchArgs{"track", "base"};
+        for (const auto& control : user_synth::controls) trackPatchArgs.add(control.key);
+        allowed[231] = trackPatchArgs;
+    }
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1009,6 +1020,25 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 228: { const auto id = marker("marker"); command = SetSongMarkerNote{id, text("note")}; break; }
         case 230: {
             command = CompTrackPlaylist{integer("track"), integer("playlist"), wide("start"), wide("end")};
+            break;
+        }
+        case 231: {   // SetTrackUserPatch: a track, a factory base and the editable continuous fields
+            const int track = integer("track");
+            const int base = integer("base");
+            Patch patch = (base >= 0 && base < presetCount) ? presets[static_cast<std::size_t>(base)] : Patch{};
+            if (ok && object != nullptr) {
+                for (const auto& control : user_synth::controls) {
+                    if (!object->hasProperty(control.key)) continue;
+                    const auto value = object->getProperty(control.key);
+                    if (!value.isDouble() && !value.isInt()) {
+                        error = commandName + " needs a number \"" + juce::String(control.key) + "\" argument.";
+                        ok = false;
+                        break;
+                    }
+                    patch.*control.field = static_cast<double>(value);
+                }
+            }
+            command = SetTrackUserPatch{track, base, patch};
             break;
         }
         case 229: {

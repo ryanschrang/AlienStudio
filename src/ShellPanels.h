@@ -172,10 +172,12 @@ public:
         sampleBrowser.loadPersistedLibrary();
         browser.onApply = [this](int index) { if (onPresetChanged) onPresetChanged(index); };
         browser.onApplyUser = [this](user_synth::Preset preset) { if (onUserPatchChanged) onUserPatchChanged(std::move(preset)); };
+        browser.onApplyUserToTrack = [this](user_synth::Preset preset) { if (onTrackUserPatch) onTrackUserPatch(std::move(preset)); };
     }
 
     std::function<void(int)> onPresetChanged;
     std::function<void(user_synth::Preset)> onUserPatchChanged;
+    std::function<void(user_synth::Preset)> onTrackUserPatch;   // PARITY-15
 
     void setPreset(int index) { browser.setCurrentPreset(index); }
     void setUserPatch(const user_synth::Preset& preset) { browser.setCurrentUserPatch(preset); }

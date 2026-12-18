@@ -72,6 +72,7 @@ inline constexpr std::string_view supportedCommands[]{
     "SetTrackSend",
     "SetTrackSendMode",
     "SetTrackSolo",
+    "SetTrackUserPatch",
     "SetTrackVolume",
 };
 

@@ -1016,7 +1016,27 @@ bool ProjectController::setTrackSound(int track, int preset, bool drumKit) {
     auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
     settings.instrument = drumKit ? 1 : 0;
     engine.tracks[static_cast<std::size_t>(track)].instrument.store(settings.instrument);
-    if (!drumKit) { settings.preset = preset; engine.tracks[static_cast<std::size_t>(track)].preset.store(preset); }
+    if (!drumKit) {
+        settings.preset = preset;
+        settings.usesCustomPatch = false;   // a factory sound replaces a user patch (PARITY-15)
+        engine.tracks[static_cast<std::size_t>(track)].preset.store(preset);
+        engine.tracks[static_cast<std::size_t>(track)].customPatch->clear();
+    }
+    return true;
+}
+
+bool ProjectController::setTrackUserPatch(int track, int base, const Patch& patch) {
+    if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size()) || isTrackFrozen(track)
+        || !user_synth::validLive(base, patch)) return false;
+    auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    settings.instrument = 0;
+    settings.preset = base;
+    settings.usesCustomPatch = true;
+    settings.customPatch = patch;
+    auto& controls = engine.tracks[static_cast<std::size_t>(track)];
+    controls.customPatch->publish(patch);   // before the preset, so the block that sees the base also sees the patch
+    controls.instrument.store(0);
+    controls.preset.store(base);
     return true;
 }
 
@@ -1045,6 +1065,12 @@ void ProjectController::trackSettingsEdited(int track) {
     // back to the document.
     next.midiOut = previous.midiOut;
     next.midiFx = previous.midiFx;   // PARITY-09: the engine's snapshot carries no MIDI FX chain
+    next.usesCustomPatch = previous.usesCustomPatch;   // PARITY-15: nor the track's user patch
+    next.customPatch = previous.customPatch;
+    if (next.preset != previous.preset && previous.usesCustomPatch) {   // another factory sound took the track over
+        next.usesCustomPatch = false;
+        engine.tracks[static_cast<std::size_t>(track)].customPatch->clear();
+    }
     if(previous.frozen()) {
         next.preset=previous.preset;next.instrument=previous.instrument;next.freezeScene=previous.freezeScene;
         engine.tracks[static_cast<std::size_t>(track)].preset.store(previous.preset);

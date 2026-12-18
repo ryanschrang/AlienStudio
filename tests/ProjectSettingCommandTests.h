@@ -117,4 +117,56 @@ static void projectSettingCommandChecks() {
         require(!acceptedLegacy && loadError.contains("119"), "synthPatch before format 119 is refused");
         require(c.undo() && alien::sameContent(before, c.document()), "leave the project setting suite on the baseline");
     }
+
+    // PARITY-15: a saved user patch on a Session track's synth (format 125).
+    {
+        require(d.trackCount() >= 2, "the default project has tracks for the track patch checks");
+        const auto before = c.document();
+        alien::Patch patch = alien::presets[3];
+        patch.cutoff = 2345;
+        patch.release = 1.5;
+        const cmd::SetTrackUserPatch set{1, 3, patch};
+        alien::Patch heard{};
+        const auto preview = commands.preview(cmd::Command{set});
+        require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && !engine->tracks[1].customPatch->consume(heard),
+                "SetTrackUserPatch Preview changes no track");
+        const auto result = commands.execute(set);
+        const auto& track = d.tracks[1].settings;
+        require(result.ok && result.changed && track.usesCustomPatch && track.preset == 3 && track.instrument == 0 && track.customPatch.cutoff == 2345
+                && c.undoLabel() == "Change track sound", "SetTrackUserPatch stores the patch on the track");
+        require(engine->tracks[1].customPatch->consume(heard) && heard.cutoff == 2345 && heard.release == 1.5 && engine->tracks[1].preset.load() == 3
+                && !engine->tracks[0].customPatch->consume(heard), "the engine plays the patch on that track only");
+        require(cmd::describe(c.document(), cmd::Command{set}).contains(alien::presetNames[3]), "SetTrackUserPatch names its base");
+        require(commands.execute(set).ok && !commands.execute(set).changed, "the same patch again is no edit");
+        require(c.undo() && alien::sameContent(before, c.document()) && !engine->tracks[1].customPatch->consume(heard),
+                "Undo puts the factory sound back");
+        require(c.redo() && d.tracks[1].settings.usesCustomPatch && engine->tracks[1].customPatch->consume(heard) && heard.cutoff == 2345,
+                "Redo plays the patch again");
+        require(commands.execute(cmd::SetTrackSound{1, 4, false}).changed && !d.tracks[1].settings.usesCustomPatch
+                && !engine->tracks[1].customPatch->consume(heard), "a factory sound on the track clears its patch");
+        require(c.undo() && d.tracks[1].settings.usesCustomPatch, "undo the factory sound");
+        require(!commands.execute(cmd::SetTrackUserPatch{1, -1, patch}).ok && !commands.execute(cmd::SetTrackUserPatch{99, 3, patch}).ok,
+                "a bad base or track is refused");
+        auto wild = patch; wild.cutoff = 1.0e9;
+        require(!commands.execute(cmd::SetTrackUserPatch{1, 3, wild}).ok, "an out-of-range value is refused");
+        juce::String error;
+        const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+        const auto* back = parsed ? std::get_if<cmd::SetTrackUserPatch>(&*parsed) : nullptr;
+        require(back != nullptr && back->track == 1 && back->base == 3 && back->patch.cutoff == 2345, "SetTrackUserPatch round-trips through JSON");
+
+        const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        alien::SessionProjectData roundTrip; juce::String loadError;
+        require(static_cast<int>(juce::JSON::parse(json).getProperty("version", 0)) >= 125, "a track patch is saved in format 125");
+        require(alien::parseSessionProject(json, roundTrip, loadError), loadError.isNotEmpty() ? loadError.toRawUTF8() : "track patch failed to parse");
+        require(roundTrip.trackSettings[1].usesCustomPatch && roundTrip.trackSettings[1].customPatch.cutoff == 2345 && !roundTrip.trackSettings[0].usesCustomPatch,
+                "the parsed project keeps the track patch");
+        const auto restored = alien::fromProjectData(roundTrip);
+        require(restored.tracks[1].settings.usesCustomPatch && restored.tracks[1].settings.customPatch.release == 1.5, "the document keeps the track patch");
+        auto older = juce::JSON::parse(json);
+        older.getDynamicObject()->setProperty("version", 124);
+        alien::SessionProjectData refused; loadError.clear();
+        require(!alien::parseSessionProject(juce::JSON::toString(older), refused, loadError) && loadError.contains("125"),
+                "a track patch before format 125 is refused");
+        require(c.undo() && alien::sameContent(before, c.document()), "leave the suite on the baseline");
+    }
 }

@@ -506,6 +506,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             + ", ring x" + juce::String(s.ring, 2) + ", stiffness +" + juce::String(s.stiffness, 4) + ", bow pressure "
             + juce::String(s.pressure, 2) + " and bow speed " + juce::String(s.speed, 2);
     }
+    if (const auto* c = std::get_if<SetTrackUserPatch>(&command))
+        return "Play " + detail::trackTitle(d, c->track) + (c->base >= 0 && c->base < alien::presetCount
+            ? " with a custom patch based on " + juce::String(alien::presetNames[static_cast<std::size_t>(c->base)])
+            : juce::String(" with a custom patch"));
     if (const auto* c = std::get_if<SetTrackSound>(&command))
         return "Play " + detail::trackTitle(d, c->track) + (c->drumKit ? juce::String(" with the drum kit")
             : c->preset >= 0 && c->preset < alien::presetCount ? " with the sound " + juce::String(alien::presetNames[static_cast<std::size_t>(c->preset)])
@@ -722,7 +726,15 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetTrackSound>(&command)) {
         auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
         settings.instrument = c->drumKit ? 1 : 0;
-        if (!c->drumKit) settings.preset = c->preset;
+        if (!c->drumKit) { settings.preset = c->preset; settings.usesCustomPatch = false; }
+        return {};
+    }
+    if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
+        auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
+        settings.instrument = 0;
+        settings.preset = c->base;
+        settings.usesCustomPatch = true;
+        settings.customPatch = c->patch;
         return {};
     }
     if (const auto edit = drumPadEdit(command)) return drum_pad::apply(d, *edit);
@@ -959,6 +971,12 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         if (const auto why = track(c->track); why.isNotEmpty()) return why;
         if (d.tracks[static_cast<std::size_t>(c->track)].settings.frozen()) return "Unfreeze the track before changing its sound.";
         return c->drumKit || (c->preset >= 0 && c->preset < alien::presetCount) ? juce::String{} : "Synth presets are numbered 0 to " + juce::String(alien::presetCount - 1) + ".";
+    }
+    if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
+        if (const auto why = track(c->track); why.isNotEmpty()) return why;
+        if (d.tracks[static_cast<std::size_t>(c->track)].settings.frozen()) return "Unfreeze the track before changing its sound.";
+        return user_synth::validLive(c->base, c->patch) ? juce::String{}
+            : "A track user patch needs a factory base from 0 to " + juce::String(alien::presetCount - 1) + " and editable values in range.";
     }
     if (const auto* c = std::get_if<SetProjectTuning>(&command))
         return detail::projectTuning(*c).valid() ? juce::String{}
@@ -1267,6 +1285,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackInput>(&command)) return controller.setTrackInput(c->track, c->input, c->stereo);
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) return controller.setTrackMonitor(c->track, c->mode);
     if (const auto* c = std::get_if<SetTrackSound>(&command)) return controller.setTrackSound(c->track, c->preset, c->drumKit);
+    if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) return controller.setTrackUserPatch(c->track, c->base, c->patch);
     if (const auto* c = std::get_if<SetLiveDrum>(&command)) return controller.setLiveSoundSettings(drumOf(*c), controller.document().liveStrings);
     if (const auto* c = std::get_if<SetLiveStrings>(&command)) return controller.setLiveSoundSettings(controller.document().liveDrum, stringsOf(*c));
     if (const auto* c = std::get_if<SetTrackDrum>(&command)) {
