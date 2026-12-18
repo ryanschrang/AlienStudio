@@ -3,7 +3,7 @@ title: Curved tempo ramps (ease in, ease out, S-curve)
 agent: claude
 branch: claude/parity-24-curved-ramps
 status: review
-pr: pending
+pr: https://github.com/ryanschrang/AlienStudio/pull/902
 cloud-agent: 
 files: src/TempoRamp.h, src/TimelineView.h, tests/TempoRampTests.h
 format-bump: none
