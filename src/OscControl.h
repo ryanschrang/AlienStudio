@@ -12,6 +12,9 @@
 // A fader value 0..1 maps to gain 0..2 (0.5 is unity), the same as a MIDI-mapped fader. Out-of-range fader and pan
 // values are clamped; NaN, infinity, the wrong argument count or type, an unknown or over-long address, and a track
 // that does not exist are refused.
+// Custom address maps (OscRemote.xml): a user address such as /fader1 can stand for one built-in address such as
+// /track/1/volume. A mapped address is rewritten to its built-in address before parse/parseClock, so it is checked
+// and refused exactly like the built-in one; the built-in addresses keep working.
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -57,6 +60,81 @@ inline std::optional<std::vector<std::string>> splitAddress(const std::string& a
     return parts;
 }
 } // namespace detail
+
+// One custom address and the built-in address it stands for.
+struct AddressMapping {
+    std::string from, to;
+    bool operator==(const AddressMapping&) const = default;
+};
+using AddressMap = std::vector<AddressMapping>;
+inline constexpr std::size_t maxMappings = 64;
+
+// Why a mapping is refused (none when it is accepted).
+enum class MappingError { none, badFrom, badTo, duplicateFrom, tooMany };
+
+inline std::optional<ClockAction> parseClock(const std::string& address, const std::vector<Argument>& args);
+inline std::optional<Action> parse(const std::string& address, const std::vector<Argument>& args, int trackCount);
+
+// A user address: an OSC address of at most maxAddressLength characters, no empty part, and only letters, digits and
+// - _ . in its parts (no OSC pattern characters such as * ? [ ] { }, which would match more than one address).
+inline bool validCustomAddress(const std::string& address) {
+    if (!detail::splitAddress(address, {})) return false;
+    return std::all_of(address.begin(), address.end(), [](char c) {
+        return c == '/' || c == '-' || c == '_' || c == '.' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    });
+}
+// A target is a built-in address that acts with some argument: a button, a tempo, a fader, or a track the largest
+// project could have (a track number that does not exist when the message arrives is refused then, as always).
+inline bool validTarget(const std::string& address) {
+    constexpr int anyTrackCount = 9999;
+    for (const double value : {1.0, 120.0})
+        if (parse(address, {{true, value}}, anyTrackCount) || parseClock(address, {{true, value}})) return true;
+    return false;
+}
+inline MappingError checkMapping(const AddressMap& existing, const AddressMapping& mapping) {
+    if (!validCustomAddress(mapping.from) || validTarget(mapping.from)) return MappingError::badFrom;   // never shadow a built-in address
+    if (!validTarget(mapping.to)) return MappingError::badTo;
+    for (const auto& m : existing) if (m.from == mapping.from) return MappingError::duplicateFrom;
+    if (existing.size() >= maxMappings) return MappingError::tooMany;
+    return MappingError::none;
+}
+// The address a message is parsed as: its mapped built-in address, or itself.
+inline const std::string& resolve(const AddressMap& map, const std::string& address) {
+    for (const auto& m : map) if (m.from == address) return m.to;
+    return address;
+}
+// The text form in Settings: one mapping per line, "<your address> <built-in address>", blank lines ignored.
+// On a bad line, returns nothing and sets errorLine (counting from 1) and error.
+inline std::optional<AddressMap> parseMapText(const std::string& text, int& errorLine, MappingError& error) {
+    AddressMap map;
+    errorLine = 0; error = MappingError::none;
+    int lineNumber = 0;
+    for (std::size_t start = 0; start <= text.size();) {
+        const auto end = text.find('\n', start);
+        auto line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        ++lineNumber;
+        start = end == std::string::npos ? text.size() + 1 : end + 1;
+        std::vector<std::string> words;
+        for (std::size_t i = 0; i < line.size();) {
+            while (i < line.size() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r')) ++i;
+            std::size_t j = i;
+            while (j < line.size() && line[j] != ' ' && line[j] != '\t' && line[j] != '\r') ++j;
+            if (j > i) words.push_back(line.substr(i, j - i));
+            i = j;
+        }
+        if (words.empty()) continue;
+        const AddressMapping mapping{words[0], words.size() > 1 ? words[1] : std::string{}};
+        auto problem = words.size() != 2 ? (words.size() < 2 ? MappingError::badTo : MappingError::badFrom) : checkMapping(map, mapping);
+        if (problem != MappingError::none) { errorLine = lineNumber; error = problem; return std::nullopt; }
+        map.push_back(mapping);
+    }
+    return map;
+}
+inline std::string mapText(const AddressMap& map) {
+    std::string text;
+    for (const auto& m : map) text += m.from + " " + m.to + "\n";
+    return text;
+}
 
 inline std::optional<ClockAction> parseClock(const std::string& address, const std::vector<Argument>& args) {
     const auto partsOpt = detail::splitAddress(address, args);

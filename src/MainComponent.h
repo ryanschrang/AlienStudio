@@ -2823,6 +2823,7 @@ private:
         oscSettings = next;
         oscFeedbackSnapshot = {};
         oscRemote.stop();
+        oscRemote.addressMap = oscSettings.addressMap;   // PARITY-19: custom addresses
         oscFeedback.disconnect();
         if (oscSettings.enabled) {
             if (!oscRemote.start(oscSettings.port))

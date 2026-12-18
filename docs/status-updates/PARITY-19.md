@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: #827 control in; #877 Settings/out/feedback; this PR adds Sync: OSC (tempo/beat/play/stop whitelist → ExternalSync), OscRemote.xml clockFollow + Settings status, and OscControlTests for parse refusals and 127.0.0.1 clock→mailbox. Custom address maps still open; not tried with a real OSC app.
+status-evidence: #827 control in; #877 Settings/out/feedback; #892 Sync: OSC clock (tempo/beat/play/stop into ExternalSync); this PR adds custom address maps (OscRemote.xml <Map>, a Settings text box, osc_control::resolve before parse/parseClock) with OscControlTests for the checks, the Settings text, save/load and loopback. Still open: Ableton Link redo, full MTC, feedback on custom addresses; not tried with a real OSC app.
