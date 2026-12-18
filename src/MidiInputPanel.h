@@ -14,9 +14,10 @@ namespace alien {
 class JuceMidiInputBackend final : public MidiInputBackend {
     class Connection final : public MidiInputConnection, private juce::MidiInputCallback {
     public:
-        Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank, bool mpk,
-                   sysex::Capture* librarian, step::Queue* steps)
-            : pipe(p), profile(configured), pads(bank), sysexCapture(librarian), stepQueue(steps), token(t), mpkPerformancePort(mpk) {}
+        Connection(MidiInputPipe& p, MidiInputPipe::Token t, MidiControllerProfile& configured, MidiPadBank& bank,
+                   MidiControllerFamily family, bool chromaticPort, sysex::Capture* librarian, step::Queue* steps)
+            : pipe(p), profile(configured), pads(bank), sysexCapture(librarian), stepQueue(steps), token(t),
+              detectedFamily(family), chromaticPerformancePort(chromaticPort) {}
         bool open(const std::string& id) { input = juce::MidiInput::openDevice(juce::String(id), this); return input != nullptr; }
         ~Connection() override { stop(); }
         void start() override { if (input && !started) { started = true; input->start(); } }
@@ -38,20 +39,23 @@ class JuceMidiInputBackend final : public MidiInputBackend {
                 return;
             }
             if (rawSize != 3) return;
+            const int channel = bytes[0] & 0x0f;
+            const int mapped = profile.translateForDevice(detectedFamily, bytes[0], bytes[1], bytes[2]);
             if (type == 0x80 || type == 0x90) {
                 const bool on = type == 0x90 && bytes[2] != 0;
-                const int channel = bytes[0] & 0x0f;
-                const auto route = heldPads.route(pads, channel, bytes[1], on, bytes[2], mpkPerformancePort);
-                if (route.releasePrevious >= 0)
-                    pipe.push(token, 0x80 | channel, drumBaseNote + route.releasePrevious, 0);
-                else if (route.releasePrevious == MidiPadBank::forward)
-                    pipe.push(token, 0x80 | channel, profile.translate(0x80 | channel, bytes[1], 0), 0);
-                if (route.current >= 0) { pipe.push(token, bytes[0], drumBaseNote + route.current, bytes[2]); return; }
-                if (route.current == MidiPadBank::consume) return;
-                if (stepQueue != nullptr) stepQueue->offer(bytes[1], on ? bytes[2] / 127.0f : 0.0f);
+                const auto route = heldPads.route(pads, channel, bytes[1], on, bytes[2], chromaticPerformancePort, mapped);
+                if (route.releasePitch >= 0) pipe.push(token, 0x80 | channel, route.releasePitch, 0);
+                if (route.current == MidiPadBank::forward && stepQueue != nullptr)
+                    stepQueue->offer(bytes[1], on ? bytes[2] / 127.0f : 0.0f);
+                if (route.pitch >= 0) pipe.push(token, bytes[0], route.pitch, bytes[2]);
+                return;
             }
-            const int mapped=profile.translate(bytes[0],bytes[1],bytes[2]);
-            pipe.push(token,bytes[0],mapped,bytes[2]);
+            if (type == 0xa0) {
+                const int pitch = heldPads.pressurePitch(channel, bytes[1], mapped);
+                if (pitch >= 0) pipe.push(token, bytes[0], pitch, bytes[2]);
+                return;
+            }
+            pipe.push(token, bytes[0], mapped, bytes[2]);
         }
         MidiInputPipe& pipe;
         MidiControllerProfile& profile;
@@ -60,7 +64,8 @@ class JuceMidiInputBackend final : public MidiInputBackend {
         sysex::Capture* sysexCapture{};
         step::Queue* stepQueue{};
         MidiInputPipe::Token token;
-        const bool mpkPerformancePort;
+        const MidiControllerFamily detectedFamily;
+        const bool chromaticPerformancePort;
         std::unique_ptr<juce::MidiInput> input;
         bool started{};
     };
@@ -76,8 +81,8 @@ public:
     std::unique_ptr<MidiInputConnection> open(const std::string& id, MidiInputPipe& pipe, MidiInputPipe::Token token) override {
         std::string name=id;
         for(const auto& device:available()) if(device.identifier==id) {name=device.name;break;}
-        profile.select(profile.requested(),name);
-        auto connection = std::make_unique<Connection>(pipe, token, profile, pads, isMpkPerformancePort(name), sysexCapture, stepQueue);
+        auto connection = std::make_unique<Connection>(pipe, token, profile, pads, recognizeMidiController(name),
+            isMpkPerformancePort(name) || isMpd218Port(name), sysexCapture, stepQueue);
         if (!connection->open(id)) return {};
         return connection;
     }
@@ -147,26 +152,25 @@ public:
         sustain.onClick = [this] { manager.sendTest(0xb0, 64, sustain.getToggleState() ? 127 : 0); };
         addAndMakeVisible(status); status.setName("MIDI input status and activity");
         addAndMakeVisible(profileBox); profileBox.setName("MIDI controller profile");
-        profileBox.setTooltip("Automatic selects Akai MPK mini IV (or older mini / Plus) from the Windows MIDI device name");
+        profileBox.setTooltip("Automatic selects Akai MPK mini or MPD218 profiles from each MIDI device name");
         profileBox.addItem("Automatic",1); profileBox.addItem("Generic MIDI",2);
-        profileBox.addItem("Akai MPK mini",3); profileBox.addItem("MPK mini Plus",4); profileBox.addItem("MPK mini IV",5);
+        profileBox.addItem("Akai MPK mini",3); profileBox.addItem("MPK mini Plus",4); profileBox.addItem("MPK mini IV",5); profileBox.addItem("Akai MPD218",6);
         profileBox.setSelectedId(1,juce::dontSendNotification);
         profileBox.onChange=[this] {
             profile.select(static_cast<MidiControllerFamily>(profileBox.getSelectedId()-1),manager.selectedName());
+            refreshAssignments();
             updateStatus();
         };
-        addAndMakeVisible(assignment); assignment.setName("MPK pad or knob assignment");
-        for(int i=0;i<MidiControllerProfile::padCount;++i) assignment.addItem("Pad "+juce::String(i+1),i+1);
-        for(int i=0;i<MidiControllerProfile::knobCount;++i) assignment.addItem("Knob "+juce::String(i+1),MidiControllerProfile::padCount+i+1);
-        assignment.setSelectedId(1,juce::dontSendNotification);
+        addAndMakeVisible(assignment); assignment.setName("MIDI pad or knob assignment");
+        refreshAssignments();
         assignment.onChange=[this]{syncAssignment();};
-        addAndMakeVisible(mappingValue); mappingValue.setName("MPK assignment MIDI number");
+        addAndMakeVisible(mappingValue); mappingValue.setName("MIDI assignment number");
         mappingValue.setRange(0,127,1); mappingValue.setSliderStyle(juce::Slider::IncDecButtons);
         mappingValue.setTextBoxStyle(juce::Slider::TextBoxLeft,false,92,26);
         mappingValue.onValueChange=[this] {
             const int item=assignment.getSelectedId()-1,value=static_cast<int>(mappingValue.getValue());
-            if(item>=0&&item<MidiControllerProfile::padCount) profile.setPadTarget(item,value);
-            else if(item>=MidiControllerProfile::padCount) profile.setKnobTarget(item-MidiControllerProfile::padCount,value);
+            if(item>=0&&item<profile.numPads()) profile.setPadTarget(item,value);
+            else if(item>=profile.numPads()) profile.setKnobTarget(item-profile.numPads(),value);
         };
         addAndMakeVisible(resetMappings); resetMappings.setButtonText("Reset map");
         resetMappings.onClick=[this]{profile.resetMappings();syncAssignment();};
@@ -181,16 +185,20 @@ public:
     std::function<void()> onOpenPadBank;
     step::Queue& stepNotes() { return *stepInput; }
     MidiPadBank& pads() noexcept { return padBank; }
-    juce::String connectMpkPads() {
+    juce::String connectMpkPads() { return connectPadController(false); }
+    juce::String connectMpd218Pads() { return connectPadController(true); }
+private:
+    juce::String connectPadController(bool mpd) {
+        const juce::String name = mpd ? "MPD218" : "MPK mini IV";
         manager.refresh();
         const auto& devices = manager.getDevices();
         const MidiInputDevice* performance = nullptr;
         for (const auto& device : devices) {
-            if (!isMpkPerformancePort(device.name)) continue;
-            if (performance != nullptr) return "Choose your MPK mini IV MIDI port in MIDI settings.";
+            if (!(mpd ? isMpd218Port(device.name) : isMpkPerformancePort(device.name))) continue;
+            if (performance != nullptr) return "Choose your " + name + " MIDI port in MIDI settings.";
             performance = &device;
         }
-        if (performance == nullptr) return "No MPK mini IV performance port found. Check USB and refresh MIDI settings.";
+        if (performance == nullptr) return "No " + name + " performance port found. Check USB and refresh MIDI settings.";
         const auto id = performance->identifier;
         if (!manager.isEnabled(id)) {
             const auto& enabled = manager.enabledIdentifiers();
@@ -198,15 +206,16 @@ public:
                 resetTestButtons();
                 manager.selectDevice(id);
             } else if (!manager.enableDevice(id, true)) {
-                return "Free an input slot in MIDI settings to connect the MPK mini IV.";
+                return "Free an input slot in MIDI settings to connect the " + name + ".";
             }
         }
         clearActivity();
         rebuild();
         updateStatus();
-        return manager.isConnected(id) ? "MPK mini IV connected. Hit a pad in Note mode."
-                                       : "Could not open the MPK mini IV port. Close other MIDI apps and press Refresh.";
+        return manager.isConnected(id) ? name + " connected. Hit a pad in Note mode."
+                                       : "Could not open the " + name + " port. Close other MIDI apps and press Refresh.";
     }
+public:
     void resetTestButtons() {
         if (testDown) manager.sendTest(0x80, 60, 0);
         if (sustain.getToggleState()) manager.sendTest(0xb0, 64, 0);
@@ -254,10 +263,25 @@ private:
         options.resizable = true;
         sysexWindow = options.launchAsync();
     }
+    void refreshAssignments() {
+        const int pads = profile.numPads(), knobs = profile.numKnobs();
+        if (assignment.getNumItems() != pads + knobs) {
+            const bool mpd = pads == MidiControllerProfile::mpdPadCount;
+            auto label = [mpd](const juce::String& kind, int index, int bankSize) {
+                return kind + (mpd ? " " + juce::String::charToString(static_cast<juce::juce_wchar>('A' + index / bankSize)) : juce::String{})
+                    + " " + juce::String(index % bankSize + 1);
+            };
+            assignment.clear(juce::dontSendNotification);
+            for (int i = 0; i < pads; ++i) assignment.addItem(label("Pad", i, 16), i + 1);
+            for (int i = 0; i < knobs; ++i) assignment.addItem(label("Knob", i, mpd ? 6 : 8), pads + i + 1);
+            assignment.setSelectedId(1, juce::dontSendNotification);
+        }
+        syncAssignment();
+    }
     void syncAssignment() {
         const int item=assignment.getSelectedId()-1;
-        const int value=item<MidiControllerProfile::padCount?profile.padTarget(item):
-            profile.knobTarget(item-MidiControllerProfile::padCount);
+        const int value=item<profile.numPads()?profile.padTarget(item):
+            profile.knobTarget(item-profile.numPads());
         if(value>=0) mappingValue.setValue(value,juce::dontSendNotification);
     }
     void clearActivity() {
@@ -266,6 +290,8 @@ private:
         activityUntil = overflowUntil = 0;
     }
     void rebuild() {
+        profile.select(profile.requested(), manager.selectedName());
+        refreshAssignments();
         listed = manager.getDevices();
         const auto activePorts = std::count_if(manager.enabledIdentifiers().begin(), manager.enabledIdentifiers().end(), [](const auto& id) { return !id.empty(); });
         ports.setButtonText("Ports (" + juce::String(static_cast<int>(activePorts)) + ")");

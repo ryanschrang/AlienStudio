@@ -1,5 +1,7 @@
 #include "ToneEngine.h"
 #include "ExternalSyncEngine.h"
+#include "MidiControllerProfile.h"
+#include "MidiPadBank.h"
 #include "PianoRollProcessing.h"
 #include "PianoRollClipboard.h"
 #include <algorithm>
@@ -1107,6 +1109,44 @@ static void hardwareDrumPadGateTests() {
     require(offline->render(512) == 0, "MIDI reset immediately stops pads on non-primary device slots");
 }
 
+static void hardwareMpd218GateTests() {
+    auto offline = std::make_unique<OfflineEngine>();
+    auto& e = offline->engine;
+    alien::SessionAudioClip sample;
+    sample.sampleRate = 48000; sample.channels = 1; sample.frames = 48000;
+    sample.left.assign(sample.frames, 0.25f); sample.buildWaveform();
+    auto& track = e.tracks[0];
+    track.instrument.store(1);
+    track.monitor.store(static_cast<int>(alien::InputMonitor::always));
+    track.midiInputChannel.store(10);
+    track.midiInputSource.store(2);
+    alien::DrumPadSettings gate;
+    gate.gate = true;
+    alien::MidiControllerProfile profile;
+    profile.select(alien::MidiControllerFamily::automatic, "Akai MPD218");
+    alien::MidiPadBank bank;
+    bank.setCount(16);
+    bank.setMode(alien::MidiPadBank::Mode::drums);
+    alien::MidiPadBank::HeldNotes held;
+    const auto mpd = e.midi.beginSession(2);
+    for (int pad = 0; pad < alien::MidiControllerProfile::mpdPadCount; ++pad) {
+        e.drumKits[0].samples[pad].store(&sample);
+        e.drumKits[0].pads[pad].store(gate);
+    }
+    offline->render(256);
+    for (int pad = 0; pad < alien::MidiControllerProfile::mpdPadCount; ++pad) {
+        const int note = 36 + pad;
+        const auto press = held.route(bank, 9, note, true, 110, true, profile.translate(0x99, note, 110));
+        require(press.pitch == alien::drumNoteForPad(pad), "MPD bank A, B and C map to distinct kit pads");
+        e.midi.push(mpd, 0x99, press.pitch, 110);
+        require(offline->render(512) > 0 && offline->render(512) > 0, "each MPD218 pad sounds while held");
+        const auto release = held.route(bank, 9, note, false, 0, true, profile.translate(0x89, note, 0));
+        e.midi.push(mpd, 0x89, release.pitch, 0);
+        offline->render(512);
+        require(offline->render(512) == 0, "each of the 48 MPD218 pads releases its gate");
+    }
+}
+
 static void arrangementCaptureRealtimeTests() {
     auto engine=std::make_unique<ToneEngine>();engine->prepare(48000);
     auto song=std::make_unique<alien::ArrangementPlayback>();song->timeline.setLengthBars(1);
@@ -1805,6 +1845,7 @@ int main() {
     arrangementCaptureRealtimeTests();
     drumTrackIntegrationTests();
     hardwareDrumPadGateTests();
+    hardwareMpd218GateTests();
     drumPadRoutingTests();
     drumPadInsertRoutingTests();
     independentTrackMixerTests();

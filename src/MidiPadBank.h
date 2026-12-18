@@ -26,7 +26,7 @@ public:
             case Layout::mpkMini:
             case Layout::mpd218: {
                 std::array<int, size> result{};
-                for (int pad = 0; pad < size; ++pad) result[pad] = layout == Layout::mpkMini || pad < defaultCount ? 9 * 128 + 36 + pad : unassigned;
+                for (int pad = 0; pad < size; ++pad) result[pad] = 9 * 128 + 36 + pad;
                 return result;
             }
             case Layout::launchpad: return {81, 82, 83, 84, 71, 72, 73, 74, -1, -1, -1, -1, -1, -1, -1, -1};
@@ -82,7 +82,7 @@ public:
     }
 
     // Call on note-on. Each connection remembers the result until note-off, even if the mapping changes.
-    int press(int channel, int note, int velocity = 100, bool mpkPerformancePort = false) noexcept {
+    int press(int channel, int note, int velocity = 100, bool chromaticPerformancePort = false) noexcept {
         if (channel < 0 || channel >= 16 || note < 0 || note >= 128) return forward;
         const int key = channel * 128 + note;
         int state = learning.load(std::memory_order_acquire);
@@ -94,8 +94,8 @@ public:
         int pad = 0;
         while (pad < visible && binding(pad) != key) ++pad;
         if (pad == visible) {
-            // The common MPK performance layout is channel 10. Keep channel 1 available to the keybed.
-            if (!mpkPerformancePort || channel != 9 || note < 36 || note >= 36 + visible
+            // MPK and MPD chromatic pads use channel 10; keep channel 1 free for keys and knobs.
+            if (!chromaticPerformancePort || channel != 9 || note < 36 || note >= 36 + visible
                 || binding(note - 36) != unassigned) return forward;
             pad = note - 36;
         }
@@ -112,17 +112,33 @@ public:
     // One instance per input port. A release follows the route selected by its press.
     class HeldNotes {
     public:
-        struct Route { int current; int releasePrevious; };
-        Route route(MidiPadBank& bank, int channel, int note, bool on, int velocity = 100, bool mpkPerformancePort = false) noexcept {
-            if (channel < 0 || channel >= 16 || note < 0 || note >= 128) return {forward, unused};
-            auto& stored = routes[channel * 128 + note];
+        struct Route { int current; int releasePrevious; int pitch; int releasePitch; };
+        Route route(MidiPadBank& bank, int channel, int note, bool on, int velocity = 100,
+                    bool chromaticPerformancePort = false, int translatedNote = -1) noexcept {
+            if (channel < 0 || channel >= 16 || note < 0 || note >= 128) return {forward, unused, -1, -1};
+            if (translatedNote < 0 || translatedNote >= 128) translatedNote = note;
+            const int key = channel * 128 + note;
+            auto& stored = routes[key];
+            auto& sent = pitches[key];
             const int previous = stored + unused;
-            const int current = on ? bank.press(channel, note, velocity, mpkPerformancePort) : previous;
+            const int previousPitch = sent == 0 ? -1 : sent - 1;
+            const int current = on ? bank.press(channel, note, velocity, chromaticPerformancePort) : previous;
+            const int pitch = !on && previous != unused ? previousPitch
+                : current >= 0 && bank.binding(current) != unassigned ? 36 + current
+                : current == consume ? -1 : translatedNote;
+            const bool changed = on && previous != unused && (current != previous || pitch != previousPitch);
             stored = on ? static_cast<unsigned char>(current - unused) : 0;
-            return {current == unused ? forward : current, on && current != previous ? previous : unused};
+            sent = on && pitch >= 0 ? static_cast<unsigned char>(pitch + 1) : 0;
+            return {current == unused ? forward : current, changed ? previous : unused, pitch, changed ? previousPitch : -1};
+        }
+        int pressurePitch(int channel, int note, int translatedNote) const noexcept {
+            if (channel < 0 || channel >= 16 || note < 0 || note >= 128) return -1;
+            const int key = channel * 128 + note;
+            if (routes[key] == consume - unused) return -1;
+            return pitches[key] == 0 ? translatedNote : pitches[key] - 1;
         }
     private:
-        std::array<unsigned char, noteCount> routes{};
+        std::array<unsigned char, noteCount> routes{}, pitches{};
     };
     unsigned takeHits() noexcept { return hits.exchange(0, std::memory_order_relaxed); }
     int takeClip() noexcept { return pendingClip.exchange(-1, std::memory_order_acq_rel); }

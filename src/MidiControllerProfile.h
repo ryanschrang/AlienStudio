@@ -8,7 +8,7 @@
 
 namespace alien {
 
-enum class MidiControllerFamily { automatic, generic, mpkMini, mpkMiniPlus, mpkMiniIV };
+enum class MidiControllerFamily { automatic, generic, mpkMini, mpkMiniPlus, mpkMiniIV, mpd218 };
 
 inline bool isMpkPerformancePort(std::string name) {
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -18,9 +18,15 @@ inline bool isMpkPerformancePort(std::string name) {
         if (name.find(port) != std::string::npos) return false;
     return true;
 }
+inline bool isMpd218Port(std::string name) {
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return name.find("mpd218") != std::string::npos || name.find("mpd 218") != std::string::npos
+        || name.find("mpd-218") != std::string::npos;
+}
 enum class MidiActivityKind { none, key, pad, knob, modulation, sustain, pitchBend };
 
 inline MidiControllerFamily recognizeMidiController(const std::string& deviceName) {
+    if (isMpd218Port(deviceName)) return MidiControllerFamily::mpd218;
     std::string name=deviceName;
     std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
     if(name.find("mpk mini") == std::string::npos && name.find("mpkmini") == std::string::npos)
@@ -36,6 +42,7 @@ inline const char* midiControllerFamilyName(MidiControllerFamily family) noexcep
     case MidiControllerFamily::mpkMini: return "Akai MPK mini";
     case MidiControllerFamily::mpkMiniPlus: return "Akai MPK mini Plus";
     case MidiControllerFamily::mpkMiniIV: return "Akai MPK mini IV";
+    case MidiControllerFamily::mpd218: return "Akai MPD218";
     case MidiControllerFamily::generic: return "Generic MIDI";
     default: return "Automatic";
     }
@@ -45,17 +52,21 @@ inline const char* midiControllerFamilyName(MidiControllerFamily family) noexcep
 // operation is a bounded scan over atomics; it never locks or allocates.
 class MidiControllerProfile {
 public:
-    static constexpr int padCount=16, knobCount=8;
-    MidiControllerProfile() { resetMappings(); }
+    static constexpr int padCount = 16, knobCount = 8, mpdPadCount = 48, mpdKnobCount = 18;
+    // Factory program 1 (chroma10): three banks of 16 notes on channel 10
+    // and six absolute CC knobs per control bank on channel 1.
+    static constexpr std::array<int, mpdKnobCount> mpdKnobCcs{3, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+
+    MidiControllerProfile() { resetMpdMappings(); resetMappings(); }
 
     void select(MidiControllerFamily requested, const std::string& deviceName) noexcept {
         const auto previous = active();
-        requestedFamily.store(static_cast<int>(requested),std::memory_order_release);
-        const auto detected=recognizeMidiController(deviceName);
-        const auto next = requested == MidiControllerFamily::automatic ? detected : requested;
+        requestedFamily.store(static_cast<int>(requested), std::memory_order_release);
+        const auto next = requested == MidiControllerFamily::automatic ? recognizeMidiController(deviceName) : requested;
         activeFamily.store(static_cast<int>(next), std::memory_order_release);
-        // Mini IV DAW programs send knobs on CC 24-31; older minis use 70-77.
-        if (previous != next) applyFamilyKnobDefaults();
+        if (next != MidiControllerFamily::mpd218 && previous != next
+            && (previous != MidiControllerFamily::mpd218 || configuredMpkCcBase.load() != knobCcBase(next)))
+            applyMpkKnobDefaults(next);
     }
     MidiControllerFamily requested() const noexcept {
         return static_cast<MidiControllerFamily>(requestedFamily.load(std::memory_order_acquire));
@@ -63,63 +74,46 @@ public:
     MidiControllerFamily active() const noexcept {
         return static_cast<MidiControllerFamily>(activeFamily.load(std::memory_order_acquire));
     }
-    bool isAkai() const noexcept {
-        const auto f=active();
-        return f==MidiControllerFamily::mpkMini || f==MidiControllerFamily::mpkMiniPlus
-            || f==MidiControllerFamily::mpkMiniIV;
-    }
+    bool isAkai() const noexcept { return isAkaiFamily(active()); }
+    int numPads() const noexcept { return active() == MidiControllerFamily::mpd218 ? mpdPadCount : padCount; }
+    int numKnobs() const noexcept { return active() == MidiControllerFamily::mpd218 ? mpdKnobCount : knobCount; }
 
     void resetMappings() noexcept {
-        for(int i=0;i<padCount;++i) {
-            padInputs[static_cast<std::size_t>(i)].store(36+i,std::memory_order_relaxed);
-            padTargets[static_cast<std::size_t>(i)].store(36+i,std::memory_order_relaxed);
-        }
-        applyFamilyKnobDefaults();
+        if (active() == MidiControllerFamily::mpd218) { resetMpdMappings(); return; }
+        for (int i = 0; i < padCount; ++i) padTargets[i].store(36 + i, std::memory_order_relaxed);
+        applyMpkKnobDefaults(active());
     }
-    void setPadTarget(int pad,int note) noexcept {
-        if(pad>=0&&pad<padCount&&note>=0&&note<128)
-            padTargets[static_cast<std::size_t>(pad)].store(note,std::memory_order_release);
+    void setPadTarget(int pad, int note) noexcept {
+        if (pad < 0 || pad >= numPads() || note < 0 || note >= 128) return;
+        if (active() == MidiControllerFamily::mpd218) mpdPadTargets[pad].store(note, std::memory_order_release);
+        else padTargets[pad].store(note, std::memory_order_release);
     }
-    void setKnobTarget(int knob,int cc) noexcept {
-        if(knob>=0&&knob<knobCount&&cc>=0&&cc<128)
-            knobTargets[static_cast<std::size_t>(knob)].store(cc,std::memory_order_release);
+    void setKnobTarget(int knob, int cc) noexcept {
+        if (knob < 0 || knob >= numKnobs() || cc < 0 || cc >= 128) return;
+        if (active() == MidiControllerFamily::mpd218) mpdKnobTargets[knob].store(cc, std::memory_order_release);
+        else knobTargets[knob].store(cc, std::memory_order_release);
     }
     int padTarget(int pad) const noexcept {
-        return pad>=0&&pad<padCount?padTargets[static_cast<std::size_t>(pad)].load(std::memory_order_acquire):-1;
+        if (pad < 0 || pad >= numPads()) return -1;
+        return active() == MidiControllerFamily::mpd218 ? mpdPadTargets[pad].load() : padTargets[pad].load();
     }
     int knobTarget(int knob) const noexcept {
-        return knob>=0&&knob<knobCount?knobTargets[static_cast<std::size_t>(knob)].load(std::memory_order_acquire):-1;
+        if (knob < 0 || knob >= numKnobs()) return -1;
+        return active() == MidiControllerFamily::mpd218 ? mpdKnobTargets[knob].load() : knobTargets[knob].load();
     }
 
-    // status is the high nibble. Returns the translated first data byte.
-    int translate(int status,int data1,int data2) noexcept {
-        const int type=status&0xf0;
-        if(!isAkai()) {
-            publish(type==0xe0?MidiActivityKind::pitchBend:
-                type==0xb0?(data1==1?MidiActivityKind::modulation:data1==64?MidiActivityKind::sustain:MidiActivityKind::knob):
-                MidiActivityKind::key,data1,data2);
-            return data1;
-        }
-        if(type==0x80||type==0x90||type==0xa0) {
-            for(int i=0;i<padCount;++i)
-                if(padInputs[static_cast<std::size_t>(i)].load(std::memory_order_relaxed)==data1) {
-                    const int mapped=padTargets[static_cast<std::size_t>(i)].load(std::memory_order_relaxed);
-                    publish(MidiActivityKind::pad,i,data2); return mapped;
-                }
-            publish(MidiActivityKind::key,data1,data2); return data1;
-        }
-        if(type==0xb0) {
-            if(data1==1) {publish(MidiActivityKind::modulation,data1,data2);return data1;}
-            if(data1==64) {publish(MidiActivityKind::sustain,data1,data2);return data1;}
-            for(int i=0;i<knobCount;++i)
-                if(knobInputs[static_cast<std::size_t>(i)].load(std::memory_order_relaxed)==data1) {
-                    const int mapped=knobTargets[static_cast<std::size_t>(i)].load(std::memory_order_relaxed);
-                    publish(MidiActivityKind::knob,i,data2); return mapped;
-                }
-            publish(MidiActivityKind::knob,data1,data2); return data1;
-        }
-        if(type==0xe0) publish(MidiActivityKind::pitchBend,data1|(data2<<7),data2);
-        return data1;
+    int translate(int status, int data1, int data2) noexcept {
+        return translateWithFamily(active(), status, data1, data2);
+    }
+    int translateForDevice(MidiControllerFamily detected, int status, int data1, int data2) noexcept {
+        // In Automatic mode each open port uses its own detected controller family,
+        // even when another connected device is selected in the profile editor.
+        const auto choice = requested();
+        if (choice == MidiControllerFamily::automatic
+            || (isAkaiFamily(choice) && isAkaiFamily(detected)
+                && (choice == MidiControllerFamily::mpd218) != (detected == MidiControllerFamily::mpd218)))
+            return translateWithFamily(detected, status, data1, data2);
+        return translateWithFamily(choice, status, data1, data2);
     }
 
     MidiActivityKind lastActivity() const noexcept {
@@ -129,18 +123,56 @@ public:
     int lastValue() const noexcept { return activityValue.load(std::memory_order_acquire); }
     std::uint64_t activityRevision() const noexcept { return revision.load(std::memory_order_acquire); }
 private:
-    static constexpr int classicKnobCcBase = 70; // MPK mini / Plus factory-style knobs
-    static constexpr int miniIvKnobCcBase = 24;  // Mini IV DAW program (LIVE-confirmed)
+    static constexpr int classicKnobCcBase = 70;
+    static constexpr int miniIvKnobCcBase = 24;
 
-    int knobCcBase() const noexcept {
-        return active() == MidiControllerFamily::mpkMiniIV ? miniIvKnobCcBase : classicKnobCcBase;
+    static bool isAkaiFamily(MidiControllerFamily family) noexcept {
+        return family != MidiControllerFamily::automatic && family != MidiControllerFamily::generic;
     }
-    void applyFamilyKnobDefaults() noexcept {
-        const int base = knobCcBase();
-        for (int i = 0; i < knobCount; ++i) {
-            knobInputs[static_cast<std::size_t>(i)].store(base + i, std::memory_order_relaxed);
-            knobTargets[static_cast<std::size_t>(i)].store(base + i, std::memory_order_relaxed);
-        }
+    static int knobCcBase(MidiControllerFamily family) noexcept {
+        return family == MidiControllerFamily::mpkMiniIV ? miniIvKnobCcBase : classicKnobCcBase;
+    }
+    void applyMpkKnobDefaults(MidiControllerFamily family) noexcept {
+        const int base = knobCcBase(family);
+        for (int i = 0; i < knobCount; ++i) knobTargets[i].store(base + i, std::memory_order_relaxed);
+        configuredMpkCcBase.store(base, std::memory_order_release);
+    }
+    void resetMpdMappings() noexcept {
+        for (int i = 0; i < mpdPadCount; ++i) mpdPadTargets[i].store(36 + i, std::memory_order_relaxed);
+        for (int i = 0; i < mpdKnobCount; ++i) mpdKnobTargets[i].store(mpdKnobCcs[i], std::memory_order_relaxed);
+    }
+    int translateWithFamily(MidiControllerFamily family, int status, int data1, int data2) noexcept {
+        const int type = status & 0xf0, channel = status & 0x0f;
+        const bool mpd = family == MidiControllerFamily::mpd218;
+        const bool akai = isAkaiFamily(family);
+        if (type == 0x80 || type == 0x90 || type == 0xa0) {
+            const int pad = data1 - 36;
+            if (akai && pad >= 0 && pad < (mpd ? mpdPadCount : padCount) && (!mpd || channel == 9)) {
+                publish(MidiActivityKind::pad, pad, data2);
+                return mpd ? mpdPadTargets[pad].load(std::memory_order_relaxed) : padTargets[pad].load(std::memory_order_relaxed);
+            }
+            publish(MidiActivityKind::key, data1, data2);
+        } else if (type == 0xb0) {
+            if (data1 == 1) publish(MidiActivityKind::modulation, data1, data2);
+            else if (data1 == 64) publish(MidiActivityKind::sustain, data1, data2);
+            else if (mpd && channel == 0) {
+                for (int i = 0; i < mpdKnobCount; ++i) if (mpdKnobCcs[i] == data1) {
+                    publish(MidiActivityKind::knob, i, data2);
+                    return mpdKnobTargets[i].load(std::memory_order_relaxed);
+                }
+                publish(MidiActivityKind::knob, data1, data2);
+            } else if (akai && !mpd) {
+                const auto base = knobCcBase(family);
+                const int knob = data1 - base;
+                if (knob >= 0 && knob < knobCount) {
+                    publish(MidiActivityKind::knob, knob, data2);
+                    return configuredMpkCcBase.load(std::memory_order_acquire) == base
+                        ? knobTargets[knob].load(std::memory_order_relaxed) : data1;
+                }
+                publish(MidiActivityKind::knob, data1, data2);
+            } else publish(MidiActivityKind::knob, data1, data2);
+        } else if (type == 0xe0) publish(MidiActivityKind::pitchBend, akai ? data1 | (data2 << 7) : data1, data2);
+        return data1;
     }
     void publish(MidiActivityKind kind,int control,int value) noexcept {
         activityControl.store(control,std::memory_order_relaxed);
@@ -148,8 +180,11 @@ private:
         activityKind.store(static_cast<int>(kind),std::memory_order_release);
         revision.fetch_add(1,std::memory_order_release);
     }
-    std::array<std::atomic<int>,padCount> padInputs{},padTargets{};
-    std::array<std::atomic<int>,knobCount> knobInputs{},knobTargets{};
+    std::array<std::atomic<int>, padCount> padTargets{};
+    std::array<std::atomic<int>, knobCount> knobTargets{};
+    std::array<std::atomic<int>, mpdPadCount> mpdPadTargets{};
+    std::array<std::atomic<int>, mpdKnobCount> mpdKnobTargets{};
+    std::atomic<int> configuredMpkCcBase{classicKnobCcBase};
     std::atomic<int> requestedFamily{static_cast<int>(MidiControllerFamily::automatic)};
     std::atomic<int> activeFamily{static_cast<int>(MidiControllerFamily::generic)};
     std::atomic<int> activityKind{},activityControl{},activityValue{};
