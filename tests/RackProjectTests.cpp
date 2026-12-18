@@ -117,6 +117,20 @@ static void roundTripAndValidation() {
                 "a rack without a name column width opens with the default one");
     }
 
+    {   // A Rack user patch round-trips, and older formats refuse it.
+        alien::SessionProjectData custom;
+        auto patch = alien::presets[9]; patch.attack = 0.5;
+        require(custom.channelRack.setInstrumentPatch(0, 9, patch), "custom rack patch fixture");
+        alien::SessionProjectData loaded;
+        const auto customJson = alien::serializeSessionProject(custom);
+        require(alien::parseSessionProject(customJson, loaded, error)
+            && loaded.channelRack == custom.channelRack && loaded.channelRack.channels[0].synthPatch().attack == 0.5,
+            "custom rack patch round-trips by content");
+        auto oldPatch = juce::JSON::parse(customJson);
+        oldPatch.getDynamicObject()->setProperty("version", 125);
+        require(!alien::parseSessionProject(juce::JSON::toString(oldPatch), loaded, error), "format 125 refuses a rack custom patch");
+    }
+
     // The default rack is what a project without one (any older file) opens with.
     auto old = juce::JSON::parse(json);   // (a var holds its object by reference: parse afresh for every variant)
     old.getDynamicObject()->removeProperty("channelRack");

@@ -300,7 +300,7 @@ struct DeleteRackPattern { int pattern{-1}; };
 // What a rack channel plays. A plugin's identity is carried, so Preview and execute agree. Copied steps exist only as data, so PasteRackSteps has no script form.
 struct SetRackChannelSound { int channel{-1}; juce::String sound; };
 struct SilenceRackChannel { int channel{-1}; };
-struct SetRackChannelSynth { int channel{-1}, preset{-1}; };
+struct SetRackChannelSynth { int channel{-1}, preset{-1}; std::optional<Patch> patch; };
 struct SetRackChannelPlugin { int channel{-1}; juce::String description, name; std::uint64_t instance{rack_channel::freshInstance()}; };
 struct PasteRackSteps { int pattern{-1}, channel{-1}; std::shared_ptr<const rack::Project::StepRow> row; };
 // Edits that carry their content as data, so like PasteRackSteps none has a script form.

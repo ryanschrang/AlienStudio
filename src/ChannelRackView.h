@@ -403,7 +403,7 @@ public:
             sound.addItem(builtinBase + static_cast<int>(i), rack::builtinSounds[i].name, true, info.sample == std::string("builtin:") + rack::builtinSounds[i].id);
         juce::PopupMenu synths;
         for (int preset = 0; preset < alien::presetCount; ++preset)
-            synths.addItem(synthBase + preset, alien::presetNames[static_cast<std::size_t>(preset)], true, channel.instrumentPreset == preset);
+            synths.addItem(synthBase + preset, alien::presetNames[static_cast<std::size_t>(preset)], true, channel.instrumentPreset == preset && !channel.customPatch.value);
         sound.addSubMenu("Built-in synth", synths);
         juce::PopupMenu instruments;
         const auto names = pluginInstruments ? pluginInstruments() : juce::StringArray();
