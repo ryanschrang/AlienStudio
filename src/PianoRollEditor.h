@@ -293,7 +293,9 @@ public:
         for (const auto& item : std::initializer_list<std::pair<const char*, int>> {
                  {"Major", 1}, {"Minor", 2}, {"Diminished", 3}, {"Augmented", 4},
                  {"Suspended 2", 5}, {"Suspended 4", 6}, {"Dominant 7", 7},
-                 {"Major 7", 8}, {"Minor 7", 9} }) chordType.addItem(item.first, item.second);
+                 {"Major 7", 8}, {"Minor 7", 9},
+                 {"Major 6", 10}, {"Minor 6", 11}, {"Diminished 7", 12}, {"Half-diminished 7", 13},
+                 {"Minor-major 7", 14}, {"7sus4", 15} }) chordType.addItem(item.first, item.second);
         chordType.setSelectedId(1, juce::dontSendNotification);
         chordType.onChange = [this] { updateChordInversionRange(); refreshChordPreview(); };
         addChildComponent(useSongChord);
@@ -3104,7 +3106,7 @@ private:
     }
     ChordStampSettings currentChordSettings() const {
         return { static_cast<int>(parameters[0].getValue()),
-                 static_cast<ChordType>(juce::jlimit(1, 9, chordType.getSelectedId()) - 1),
+                 static_cast<ChordType>(juce::jlimit(1, 15, chordType.getSelectedId()) - 1),
                  static_cast<int>(seed.getValue()), parameters[1].getValue() / 240.0,
                  static_cast<float>(parameters[2].getValue() / 127.0) };
     }
@@ -3132,7 +3134,7 @@ private:
     }
     void updateChordInversionRange() {
         ChordStampSettings settings;
-        settings.type = static_cast<ChordType>(juce::jlimit(1, 9, chordType.getSelectedId()) - 1);
+        settings.type = static_cast<ChordType>(juce::jlimit(1, 15, chordType.getSelectedId()) - 1);
         if (useSongChord.getToggleState()) {
             const auto chord = currentSongChord();
             if (chord) settings.type = chord->quality;
