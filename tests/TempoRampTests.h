@@ -38,4 +38,40 @@ static void tempoRampChecks() {
     require(std::abs(map.tempoAt(0.0) - 80.0) < 1.5 && std::abs(map.tempoAt(3840.0 * 4.0) - 160.0) < 1e-9, "the map reads the start and end tempo");
     const auto back = map.tickAfter(0.0, stepped);
     require(std::abs(back - 3840.0 * 4.0) < 1.0, "seconds map back to the ramp's end tick");
+    // PARITY-24 part 3: curved ramps. Every shape starts and ends where a straight ramp does and never turns back.
+    for (int k = 0; k < ramp::shapeCount; ++k) {
+        const auto shape = static_cast<ramp::Shape>(k);
+        require(ramp::shaped(shape, 0.0) == 0.0 && ramp::shaped(shape, 1.0) == 1.0 && ramp::shaped(shape, -1.0) == 0.0 && ramp::shaped(shape, 2.0) == 1.0, "a shape runs from 0 to 1");
+        const auto curved = ramp::steps(3840, 3840 * 3, 100.0, 140.0, shape);
+        require(curved.size() == steps.size() && curved.front().tick == steps.front().tick && curved.back().tick == steps.back().tick && curved.back().bpm == 140.0,
+                "a curved ramp has the straight ramp's steps and ends on the target");
+        bool up = true;
+        for (std::size_t i = 1; i < curved.size(); ++i) up = up && curved[i].bpm >= curved[i - 1].bpm && curved[i].tick > curved[i - 1].tick;
+        require(up, "a curved accelerando never slows and its steps are in order");
+        const auto curvedDown = ramp::steps(0, 3840, 160.0, 80.0, shape);
+        bool down = true;
+        for (std::size_t i = 1; i < curvedDown.size(); ++i) down = down && curvedDown[i].bpm <= curvedDown[i - 1].bpm;
+        require(down && curvedDown.back().bpm == 80.0, "a curved ritardando never speeds up and lands on the target");
+        require(ramp::steps(0, 3840 * 400, 60.0, 180.0, shape).size() <= ramp::maxRampSteps + 1, "a long curved ramp keeps to the step limit");
+    }
+    require(ramp::steps(0, 3840, 100.0, 140.0, ramp::Shape::straight) == ramp::steps(0, 3840, 100.0, 140.0), "Straight is the part 2 ramp");
+    const auto at = [](const std::vector<tl::TempoChange>& r, std::size_t i) { return r[i].bpm; };
+    const auto straightRamp = ramp::steps(0, 3840 * 4, 100.0, 200.0);
+    const auto easeIn = ramp::steps(0, 3840 * 4, 100.0, 200.0, ramp::Shape::easeIn);
+    const auto easeOut = ramp::steps(0, 3840 * 4, 100.0, 200.0, ramp::Shape::easeOut);
+    const auto sCurve = ramp::steps(0, 3840 * 4, 100.0, 200.0, ramp::Shape::sCurve);
+    const std::size_t quarter = straightRamp.size() / 4, half = (straightRamp.size() - 1) / 2;
+    require(at(easeIn, quarter) < at(straightRamp, quarter) && at(easeOut, quarter) > at(straightRamp, quarter), "ease in lags a straight ramp early on and ease out leads it");
+    require(at(sCurve, quarter) < at(straightRamp, quarter) && std::abs(at(sCurve, half) - at(straightRamp, half)) < 4.0, "an S-curve starts gently and crosses the line near the middle");
+    require(at(easeIn, 1) - at(easeIn, 0) < at(easeIn, easeIn.size() - 2) - at(easeIn, easeIn.size() - 3), "ease in changes slowly first and quickly last");
+    require(at(easeOut, 1) - at(easeOut, 0) > at(easeOut, easeOut.size() - 2) - at(easeOut, easeOut.size() - 3), "ease out changes quickly first and slowly last");
+    // The curved steps take the time their curve takes: 60 / bpm(beat) summed finely over the ramp.
+    for (int k = 1; k < ramp::shapeCount; ++k) {
+        const auto shape = static_cast<ramp::Shape>(k);
+        const tl::TempoMap curvedMap{ramp::steps(0, 3840 * 4, 80.0, 160.0, shape), 80.0};
+        double exactCurve = 0.0;
+        constexpr int slices = 20000;
+        for (int i = 0; i < slices; ++i) exactCurve += (16.0 / slices) * 60.0 / (80.0 + 80.0 * ramp::shaped(shape, (i + 0.5) / slices));
+        require(std::abs(curvedMap.secondsBetween(0.0, 3840.0 * 4.0) - exactCurve) < 0.05, "a curved stepped ramp takes the time its curve takes");
+    }
 }
