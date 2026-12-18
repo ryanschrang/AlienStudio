@@ -8,6 +8,7 @@
 #include "PluginFault.h"
 #include "PluginState.h"
 #include "SessionCapacity.h"
+#include "TrackLoad.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
 #include <array>
@@ -204,6 +205,9 @@ public:
     std::array<Rack, rackCount> racks;
     std::array<Slot, maxRackChannels> rackChannels;   // the rack's plugin instruments, by channel
     std::array<juce::AudioBuffer<float>, maxSessionTracks> tracks;
+    // REQ-17: per track, the smoothed share of a block's time its instrument and FX take (track_load::share). The audio
+    // thread is the only writer.
+    std::array<std::atomic<float>, maxSessionTracks> trackLoad{};
     juce::AudioBuffer<float> live, master;
     std::array<juce::AudioBuffer<float>, maxReturns> returns;   // what the tracks send to each return, then its FX
     std::array<juce::AudioBuffer<float>, maxBuses> buses;       // the tracks routed to each group bus, then its FX
@@ -798,6 +802,7 @@ public:
             auto& rack = racks[t];
             auto& slot = rack.instrument;
             if (rack.frozen || (!rack.instrumentAssigned && rack.layerCount == 0)) continue;
+            LoadTimer timer{loadTicks[t]};
             tracks[t].clear();   // the instrument and layers replace the built-in sound
             processMidiEffect(rack.midiEffect, static_cast<int>(t), midi[t], samples);
             if (rack.instrumentAssigned && slot.processor && !slot.bypass) process(slot, static_cast<int>(t), -1, tracks[t], midi[t], samples);
@@ -865,8 +870,13 @@ public:
         int maximum = 0;
         for (std::size_t t = 0; t < inUse; ++t) {
             auto& rack = racks[t];
-            runEffects(rack, static_cast<int>(t), tracks[t], samples);
+            if (rack.effectCount > 0) { LoadTimer timer{loadTicks[t]}; runEffects(rack, static_cast<int>(t), tracks[t], samples); }
+            else runEffects(rack, static_cast<int>(t), tracks[t], samples);
             maximum = std::max(maximum, trackLatency(t));
+            // REQ-17: what this block took (instrument and FX), smoothed, for the Mixer to read. One store, no lock.
+            trackLoad[t].store(track_load::smoothed(trackLoad[t].load(std::memory_order_relaxed),
+                track_load::share(loadTicks[t], juce::Time::getHighResolutionTicksPerSecond(), samples, rate)), std::memory_order_relaxed);
+            loadTicks[t] = 0;
         }
         for (std::size_t t = 0; t < inUse; ++t) align(delays[t],tracks[t],samples,maximum-trackLatency(t));
         align(delays[maxSessionTracks],live,samples,maximum);
@@ -1347,6 +1357,12 @@ private:
     std::array<LiveEvent, rackLiveEvents> liveEvents{};   // this block's live MIDI for the rack's instruments (liveRack)
     int liveCount{};
     double rate{44100};
+    // Adds the time it lives to a counter: the instrument and FX of one track, for trackLoad.
+    struct LoadTimer {
+        std::int64_t& sink; const std::int64_t start{juce::Time::getHighResolutionTicks()};
+        ~LoadTimer() { sink += juce::Time::getHighResolutionTicks() - start; }
+    };
+    std::array<std::int64_t, maxSessionTracks> loadTicks{};   // audio thread: this block's time so far, per track
     juce::int64 renderedSamples{};
     int currentSamples{};
 };

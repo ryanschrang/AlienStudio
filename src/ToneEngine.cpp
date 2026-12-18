@@ -184,7 +184,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     else plugins->begin(samples, bpm.load(), playNow, transportBeat);
     plugins->useTracks(blockTracks);
-    for (auto t = inUse; t < tracksInUse; ++t) releaseTrackSlot(t);
+    for (auto t = inUse; t < tracksInUse; ++t) { releaseTrackSlot(t); tracks[t].load.store(0.0f, std::memory_order_relaxed); plugins->trackLoad[t].store(0.0f, std::memory_order_relaxed); }
     for (auto t = entering; t < inUse; ++t) tracks[t].peak.store(0.0f, std::memory_order_relaxed);
     tracksInUse = inUse;
     for (auto& b : clipBuffers) b.clear();
@@ -872,6 +872,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     renderRack(samples, playNow && (modeNow == 3 || modeNow == 1), rackTimelineBlock, modeNow == 3);
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPreTapBase + static_cast<int>(t), plugins->tracks[t], samples);
     plugins->effectsAndAlign(samples);
+    for (std::size_t t = 0; t < blockTracks; ++t) tracks[t].load.store(plugins->trackLoad[t].load(std::memory_order_relaxed), std::memory_order_relaxed);
     for (auto cued = pflTracks; cued != 0; cued &= cued - 1) {
         const auto track = static_cast<std::size_t>(std::countr_zero(cued));
         if (track >= inUse) break;

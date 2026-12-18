@@ -1472,6 +1472,7 @@ private:
         };
 
         mixerPanel.onTrackMixCommandExecuted = [this](int) { sessionView.repaint(); };
+        mixerPanel.trackLatencyMs = [this](int t) { return alien::track_load::latencyMs(engine.plugins->reportedLatency(t), engine.deviceRate()); };   // REQ-17
         // Session mixer commands own their history; the host only refreshes the Mixer.
         sessionView.onTrackMixCommandExecuted = [this](int) {
             mixerPanel.refreshSettings();
