@@ -1,4 +1,2 @@
-roadmap-id: PARITY-19
-roadmap: custom OSC address maps: Options > OSC remote control takes one mapping per line (your address, then the built-in address it stands for, such as /fader1 /track/1/volume), saved as <Map> entries in OscRemote.xml (no project format change); a mapped message is checked and refused exactly like its built-in address, clock sync included, and the built-in addresses keep working; a built-in address cannot be remapped, pattern characters are refused and at most 64 mappings are kept; OscControlTests cover the checks, the Settings text, save/load and a loopback packet through a mapping; feedback still uses the built-in addresses; not tried with a real OSC app
 checklist-id: SYNC-01
 checklist: Custom OSC address maps (PARITY-19): OscRemote.xml <Map from to>, Settings text box, osc_control::resolve before parse/parseClock; OscControlTests cover validation, text parsing, save/load and loopback; real OSC app pending.
