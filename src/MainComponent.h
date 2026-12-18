@@ -4436,7 +4436,26 @@ private:
         const int t=pluginTarget();
         if(op==0){const auto problem=pluginHost.openEditor(t,slot);if(problem.isNotEmpty()){pluginPanel.setStatus(problem);refreshPlugins();}return;}
         const auto [stage,rack]=pluginRackAddress();
+        if(op==5){renamePlugin(stage,rack,slot);return;}
         if(const auto edit=alien::command::pluginPanelCommand(controller.document(),stage,rack,op,slot))runPluginCommand(*edit);
+    }
+    // REQ-16: the user's own name for one plugin in a rack; an empty answer goes back to the plugin's own name.
+    void renamePlugin(alien::RackStage stage,int rack,int slot) {
+        const auto* found=alien::sidechain_edit::rackOf(controller.document(),stage,rack);
+        if(found==nullptr)return;
+        const alien::PluginState* device=slot==alien::device_edit::midiEffectSlot?(found->midiEffect.empty()?nullptr:&found->midiEffect.front())
+            :slot==alien::device_edit::instrumentSlot?&found->instrument
+            :slot>=0&&slot<static_cast<int>(found->effects.size())?&found->effects[static_cast<std::size_t>(slot)]:nullptr;
+        if(device==nullptr||device->descriptionXml.isEmpty()){pluginPanel.setStatus("Choose a plugin to rename first.");return;}
+        auto* window=new juce::AlertWindow("Rename plugin","Leave it empty to use the plugin's own name.",juce::MessageBoxIconType::NoIcon,this);
+        window->addTextEditor("name",device->label);
+        window->getTextEditor("name")->setInputRestrictions(alien::maxPluginLabelChars);
+        window->addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<MainComponent> safe(this);
+        window->enterModalState(true,juce::ModalCallbackFunction::create([safe,window,stage,rack,slot](int result){
+            if(safe!=nullptr&&result==1)safe->runPluginCommand(alien::command::SetDeviceLabel{stage,rack,slot,window->getTextEditorContents("name").trim()});
+        }),true);
     }
 
     void chooseConvolutionResponse(int slot, std::uint64_t instance, bool chamber) {

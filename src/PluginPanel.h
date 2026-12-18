@@ -24,7 +24,7 @@ public:
     // Choice ids: stock effects are stockBase + catalog index; scanned VST3 plugins are index + 1.
     static constexpr int stockBase = PluginBrowser::stockBase;
     PluginPanel() {
-        for (auto* c:std::array<juce::Component*,16>{&target,&browser,&slot,&liveInput,&scan,&cancelScan,&addInstrument,&addEffect,&open,&bypass,&sidechain,&impulse,&up,&down,&remove,&status}) addAndMakeVisible(c);
+        for (auto* c:std::array<juce::Component*,17>{&target,&browser,&slot,&liveInput,&scan,&cancelScan,&addInstrument,&addEffect,&open,&bypass,&sidechain,&impulse,&up,&down,&remove,&rename,&status}) addAndMakeVisible(c);
         impulse.setVisible(false);
         cancelScan.setVisible(false);
         // Instrument racks part 2 (T2-02): add the chosen instrument as a layer on the track, and set a layer's keys and level.
@@ -106,7 +106,7 @@ public:
         masteringTarget.setSelectedId(1,juce::dontSendNotification);
         masteringTarget.setTooltip("What Analyse and master leans toward: the loudness the limiter's gain aims for and the broad tonal balance the EQ moves toward. These are starting points, not measured genre curves.");
         scan.setButtonText("Scan plugins..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
-        open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
+        open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); rename.setButtonText("Rename..."); rename.setName("Rename plug-in"); rename.setTooltip("Give this plugin a name of your own, shown in this rack and in messages about it. Leave it empty to use the plugin's own name."); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
         target.setName("Plugin destination track, return or master"); slot.setName("Instrument or FX slot");
         liveInput.setName("Live MIDI destination");
         liveInput.setTooltip("Hardware MIDI, typing keyboard and on-screen piano. Recording uses its armed track.");
@@ -135,7 +135,7 @@ public:
             if(onAdd)onAdd(instrument,choice);
         };
         browser.onSelectionChanged=[this]{updateAddButtons();};
-        open.onClick=[this]{action(0);}; bypass.onClick=[this]{action(1);}; remove.onClick=[this]{action(2);}; up.onClick=[this]{action(3);}; down.onClick=[this]{action(4);};
+        open.onClick=[this]{action(0);}; bypass.onClick=[this]{action(1);}; remove.onClick=[this]{action(2);}; up.onClick=[this]{action(3);}; down.onClick=[this]{action(4);}; rename.onClick=[this]{action(5);};
         sidechain.setButtonText("Sidechain..."); sidechain.setName("Sidechain source");
         sidechain.setTooltip("Key this effect from another track: a compressor then ducks this sound whenever that track plays (for example a bass ducking to the kick).");
         sidechain.onClick=[this]{showSidechainMenu();};
@@ -619,7 +619,7 @@ public:
         impulse.setBounds(sidechain.getBounds());
         layerKeys.setBounds(up.getBounds());
         r.removeFromTop(4); row = r.removeFromTop(34);
-        wetLabel.setBounds(row.removeFromLeft(72)); wetMix.setBounds(row.removeFromLeft(104));
+        wetLabel.setBounds(row.removeFromLeft(72)); wetMix.setBounds(row.removeFromLeft(104)); row.removeFromLeft(8); rename.setBounds(row.removeFromLeft(118));
         instrumentOutputs.setBounds(wetLabel.getBounds().withWidth(176));
         r.removeFromTop(10);row=r.removeFromTop(macroRowHeight);
         {
@@ -692,7 +692,7 @@ private:
     juce::String problem(int where,int index) const{if(!health)return {};const auto text=health(where,index);return text.isEmpty()?juce::String():"  ["+text+"]";}
     juce::String name(const PluginState& p) const {
         auto xml=juce::parseXML(p.descriptionXml);
-        auto text=(xml?xml->getStringAttribute("name"):"Empty")+(p.bypass?" [bypassed]":"");
+        auto own=xml?xml->getStringAttribute("name"):juce::String("Empty"); if(p.label.isNotEmpty()) own=p.label+" ("+own+")"; auto text=own+(p.bypass?" [bypassed]":"");   /* REQ-16 */
         if(p.sidechain>=0) text+=" [keyed by "+keyName(p.sidechainFrom,p.sidechain)+"]";
         return text;
     }
@@ -713,7 +713,7 @@ private:
         const bool layerRow=selectedLayer()>=0, layer=selectedLayerGroup()>=0;
         layerKeys.setVisible(layerRow); up.setVisible(!layerRow); down.setVisible(!layerRow);
         up.setEnabled(!layer); down.setEnabled(!layer);
-        bypass.setEnabled(!layer); presets.setEnabled(!layer);
+        bypass.setEnabled(!layer); presets.setEnabled(!layer); rename.setEnabled(!layer && !layerRow && selectedLayerEffect().first<0 && slot.getSelectedId()>0);
         const int group=selectedLayerGroup();
         addEffect.setTooltip(group>=0?"Add the chosen effect to layer "+juce::String(group+1)+"'s own FX, which only that layer plays through."
                                      :"Add the chosen effect at the end of this rack's FX.");
@@ -746,7 +746,7 @@ private:
     }
     void action(int op){
         if(slot.getSelectedId()==midiEffectId){
-            if(onAction && op<3)onAction(op,op==0?PluginRuntime::midiEffectSlot:device_edit::midiEffectSlot);
+            if(onAction && (op<3 || op==5))onAction(op,op==0?PluginRuntime::midiEffectSlot:device_edit::midiEffectSlot);
             return;
         }
         if(const int layer=selectedLayer();layer>=0){
@@ -850,7 +850,7 @@ private:
     ParallelRack parallelRack;             // the shown rack's parallel chains
     std::vector<int> effectChains;         // the chain of each of the shown rack's FX
     PluginBrowser browser;
-    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset,macroVariations,parallel;
+    juce::TextButton scan,cancelScan,addInstrument,addEffect,rename,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset,macroVariations,parallel;
     std::vector<std::uint64_t> convolutionSlots;
     std::array<juce::Slider,rackMacroCount> macroKnobs;
     std::array<juce::TextButton,rackMacroCount> macroNames;
