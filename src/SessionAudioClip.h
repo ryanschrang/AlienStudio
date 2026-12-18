@@ -50,6 +50,8 @@ struct SessionAudioClip {
     double detectedBpm{}, heardBpm{};
     float tempoConfidence{};
     int tempoBars{};
+    // PARITY-03: ascending REX/REX2 slice starts from import (0 included when markers exist). Not saved.
+    std::vector<std::int64_t> importSliceBounds;
 
     float sampleAt(int channel, std::size_t frame) const noexcept {
         const auto& source = sliceSource ? *sliceSource : *this;
