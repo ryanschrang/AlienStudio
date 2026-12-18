@@ -924,11 +924,14 @@ public:
         else if (result.changed) afterEdit();
         return result.changed;
     }
-    void detectTransients(std::uint32_t id) {
+    // REQ-18: with `quantize`, the detected markers are snapped onto the grid as it is now (one Undo step).
+    void detectTransients(std::uint32_t id, bool quantize = false) {
         juce::Component::SafePointer<TimelineCanvas> safe(this);
-        controller.detectRegionTransients(id, [safe, &c = controller](std::uint32_t clip, std::vector<timeline::WarpMarker> markers) {
+        const auto grid = gridTicks();
+        controller.detectRegionTransients(id, [safe, quantize, grid, &c = controller](std::uint32_t clip, std::vector<timeline::WarpMarker> markers) {
             // The canvas may be gone by now; the edit is still the project's.
-            const auto result = command::CommandEngine(c).batch({command::SetSongClipWarp{clip, std::move(markers)}}, "Detect warp transients");
+            if (quantize) markers = quantizeWarpMarkers(markers, grid, 1.0);
+            const auto result = command::CommandEngine(c).batch({command::SetSongClipWarp{clip, std::move(markers)}}, quantize ? "Quantize audio" : "Detect warp transients");
             if (safe == nullptr) return;
             if (!result.ok) safe->say(result.error);
             else if (result.changed) safe->afterEdit();
@@ -1325,7 +1328,7 @@ public:
     enum Command { cmdSplit = 1, cmdMute, cmdDuplicate, cmdCopy, cmdCut, cmdDelete, cmdGroup, cmdUngroup, cmdOpen, cmdPaste, cmdSelectAll, cmdAddMarker,
                    cmdSlipLeft, cmdSlipRight, cmdSourceLoop, cmdReverse, cmdNormalize, cmdFade, cmdCrossfade,
                    cmdRename, cmdRemoveMarker, cmdJump, cmdLoopSelection, cmdRemoveFades, cmdTempo, cmdRampTempo, cmdRemoveTempo, cmdMeter, cmdRemoveMeter, cmdMakeUnique, cmdSplitStereo, cmdDetectChords, cmdFitChords, cmdDetectSelectedChords, cmdConsolidate, cmdColourBase = 100, cmdFadeShapeBase = 500,
-                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
+                   cmdWarp = 40, cmdAddWarp, cmdRemoveWarp, cmdDetectTransients, cmdQuantizeAudio, cmdDisableWarp, cmdRebuildWarp, cmdLiveRepitch, cmdCachedWarp, cmdStretch, cmdStretchHalf, cmdQuickSampleSource, cmdQuickGranularSource, cmdQuickResynthesisSource, cmdClipPitch,
                    cmdQuickSliceBase = 6000,
                    cmdArm = 200, cmdFreeze = 201, cmdUnfreeze = 202, cmdTakeLanes = 203, cmdPlayTake = 204, cmdPlayTakeLoop = 205, cmdForgetTake = 206, cmdFlatten = 207,
                    cmdFolderNew = 220, cmdFolderAddAbove, cmdFolderLeave, cmdFolderToggle, cmdFolderRename, cmdFolderLink, cmdFolderDissolve,
@@ -2231,6 +2234,7 @@ private:
                     menu.addItem(cmdAddWarp,"Add warp marker here",!r->warp.empty());
                     menu.addItem(cmdRemoveWarp,"Remove warp marker",hit.warp>0 && hit.warp+1<static_cast<int>(r->warp.size()));
                     menu.addItem(cmdDetectTransients,"Detect transients as warp markers",!r->warp.empty());
+                    menu.addItem(cmdQuantizeAudio,"Quantize audio to grid (from transients)",!r->warp.empty());
                     menu.addItem(cmdDisableWarp,"Disable warp",!r->warp.empty());
                     menu.addItem(cmdRebuildWarp,"Rebuild edited audio",r->needsWarpCache());
                     menu.addItem(cmdFade, "Fade in and out"); menu.addItem(cmdCrossfade, "Crossfade", canCrossfadeSelection());
@@ -2323,6 +2327,7 @@ private:
                 case cmdDisableWarp: clipCommand(command::SetSongClipWarp{region, {}}, "Disable audio warp"); break;
                 case cmdRebuildWarp: controller.retryWarpPreparation();break;
                 case cmdDetectTransients: detectTransients(region); break;
+                case cmdQuantizeAudio: detectTransients(region, true); break;
                 case cmdEnvelopeVolume: editEnvelope(region, timeline::ClipEnvelopeTarget::volume); break;
                 case cmdEnvelopePan: editEnvelope(region, timeline::ClipEnvelopeTarget::pan); break;
                 case cmdEnvelopeRemove:
