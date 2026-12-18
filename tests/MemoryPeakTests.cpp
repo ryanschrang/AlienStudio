@@ -689,9 +689,12 @@ static void rackQueueTests() {
             + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
                 * (alien::SynthEngine::maxVoices * (4 + 1 + alien::unison::voices) * sizeof(double)
                    + 4 * sizeof(double))
-            // PARITY-18: each track's clip lane and crossfade tail hold a volume and a pan envelope of up to 64 points
-            + (static_cast<std::size_t>(alien::maxSessionTracks) * 2 + static_cast<std::size_t>(alien::timeline::rackLanes))
-                * 2 * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float));
+            // PARITY-18: clip lanes hold volume, pan, velocity and CC1 envelopes (4 × 64 points); crossfade tails
+            // still hold volume and pan only. Rack lanes share TimelineLane's four envelopes.
+            + static_cast<std::size_t>(alien::maxSessionTracks)
+                * (4 + 2) * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float))
+            + static_cast<std::size_t>(alien::timeline::rackLanes)
+                * 4 * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float));
         std::cout << "Engine heap after construction: " << std::fixed << std::setprecision(1)
                   << static_cast<double>(made) / (1024.0 * 1024.0) << " MiB (limit "
                   << static_cast<double>(engineLimit) / (1024.0 * 1024.0) << " MiB; rack hit queue "
