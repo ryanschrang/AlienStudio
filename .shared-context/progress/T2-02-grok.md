@@ -9,6 +9,6 @@ files: src/StockDsp.h, src/StockEffects.h, src/StockEffectEditors.h, tests/Stock
 format-bump: none
 depends-on: none
 blocked-by: none
-next: wait for CI on #870; mark ready for review when green
-updated: 2026-12-18T03:20:00Z
-notes: Draft PR #870 claims T2-02 Cabinet/Amp. Local Linux StockDspTests + StockEffectsTests PASS. No format bump. Beat Repeat / Grain Delay / SF2 deferred.
+next: ready for review; await merge (Windows listening still not verified)
+updated: 2026-12-18T04:05:00Z
+notes: PR #870 ready for review. CI green (Windows Debug). Local Linux StockDspTests + StockEffectsTests PASS. No format bump. Beat Repeat / Grain Delay / SF2 deferred.
