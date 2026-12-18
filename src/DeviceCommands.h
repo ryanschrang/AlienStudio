@@ -15,7 +15,7 @@ inline constexpr int maxEffects = maxEffectSlots;
 // addLayerEffect and removeLayerEffect edit a layer's own FX (part 3): `slot` is the layer, `to` the effect removed.
 // setChains, setChainMix and setChain edit the rack's parallel chains (ROADMAP 6.3): setChains turns the chains on (2 to 4) or off
 // (0) and sets the selector; setChainMix sets one chain's level, pan and mute; setChain moves an FX slot to a chain.
-enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer, addLayerEffect, removeLayerEffect, setChains, setChainMix, setChain };
+enum class Kind { insert, remove, move, bypass, addLayer, removeLayer, setLayer, addLayerEffect, removeLayerEffect, setChains, setChainMix, setChain, label };   // label (REQ-16): give a device a name of the user's
 struct Edit {
     Kind kind{Kind::remove};
     RackStage stage{RackStage::track};
@@ -34,6 +34,7 @@ struct Edit {
     bool mute{false};                        // setChainMix
     bool selectorOn{false};                  // setChains
     float selector{0.0f};                    // setChains
+    juce::String label;                      // label: the new name, empty to go back to the plugin's own
 };
 inline bool chainKind(Kind k) noexcept { return k == Kind::setChains || k == Kind::setChainMix || k == Kind::setChain; }
 inline bool layerKind(Kind k) noexcept {
@@ -131,6 +132,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         return identityUsed(d, e.device.instanceId) ? "That device is already in the project." : juce::String{};
     }
     if (const auto why = missingDevice(*rack, e.stage, e.slot); why.isNotEmpty()) return why;
+    if (e.kind == Kind::label && (e.label.length() > maxPluginLabelChars || e.label.containsAnyOf("\r\n\t"))) return "A plugin's name is at most " + juce::String(maxPluginLabelChars) + " characters on one line.";
     if (e.kind == Kind::move) {
         if (e.slot == midiEffectSlot) return "A MIDI effect stays in its own slot.";
         if (e.slot == instrumentSlot) return "An instrument stays in its own slot.";
@@ -163,6 +165,10 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     case Kind::bypass:
         (e.slot == midiEffectSlot ? rack.midiEffect.front() : e.slot == instrumentSlot ? rack.instrument
             : rack.effects[static_cast<std::size_t>(e.slot)]).bypass = e.bypassed;
+        break;
+    case Kind::label:
+        (e.slot == midiEffectSlot ? rack.midiEffect.front() : e.slot == instrumentSlot ? rack.instrument
+            : rack.effects[static_cast<std::size_t>(e.slot)]).label = e.label.trim();
         break;
     case Kind::addLayer: rack.layers.push_back({e.device, e.lowKey, e.highKey, e.gain, {}, e.lowVelocity, e.highVelocity, e.transpose}); break;
     case Kind::addLayerEffect: rack.layers[static_cast<std::size_t>(e.slot)].effects.push_back(e.device); break;

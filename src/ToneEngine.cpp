@@ -97,6 +97,7 @@ void ToneEngine::prepare(double rate) {
 
 void ToneEngine::audioDeviceStopped() {
     cueOutput.activeChannels.store(0);
+    talkback.setEngaged(false, 0);
     if (auto* take = capture.load()) take->done.store(true);
     if (auto* sink = bounce.load()) sink->done.store(true);   // the export hears the device go: what it holds is not the song
     resetRecordingForDeviceChange();
@@ -114,6 +115,7 @@ void ToneEngine::resetMidiInput() noexcept {
     midi.resetAudio([this](int n, float v, int ch) { sendMidi(n, v, ch); });
     controllerEvents.push({});
     controllerMappings.releaseHeldNotes();
+    talkback.setEngaged(false, 0);
 }
 
 void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, int inputChannels, float* const* outputs, int channels, int samples, const juce::AudioIODeviceCallbackContext&) {
@@ -453,6 +455,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             if (channel < 0) {
                 controllerEvents.push({});   // a reset: held mapped buttons count as released
                 controllerMappings.releaseHeldNotes();
+                talkback.setEngaged(false, 0);
                 stopMidiDrums(); resetMidiControllers();
                 expressionNow.fill({}); expressionChanged = 0;   // MIDI-08 part 2
                 return;
@@ -484,16 +487,21 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             if (!routed && !hasListeners) sendMidiControl(channel, controller, value);
             noteExpressionChange(channel, controller, value);   // MIDI-08 part 2
             if(controller<128) {
+                talkback.processMidi(channel, controller, value, false, false, deviceInputCount);
                 if (controllerMappings.processCC(channel, controller, value))   // P0 WS-3: a mapped control moved
                     controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value),
                                            source, token});
             }
         },
         [this](int channel, int note, bool on) noexcept {   // P0 WS-3 part 5: a pad mapped to a target is taken, not played
+            const bool talkbackBound = talkback.midiSource.load(std::memory_order_relaxed) == 1
+                && talkback.midiChannel.load(std::memory_order_relaxed) == channel
+                && talkback.midiControl.load(std::memory_order_relaxed) == note;
+            if (talkbackBound) talkback.processMidi(channel, note, on ? 127 : 0, true, on, deviceInputCount);
             const auto outcome = controllerMappings.processNote(channel, note, on);
             if (outcome.releaseCode >= 0) controllerEvents.push({static_cast<std::int16_t>(outcome.releaseCode), 0});
             if (outcome.code >= 0) controllerEvents.push({static_cast<std::int16_t>(outcome.code), static_cast<std::int16_t>(on ? 127 : 0)});
-            return outcome.consumed;
+            return outcome.consumed || talkbackBound;
         },
         [this](int status, int data1, int data2, std::uint8_t source) noexcept {
             routeLiveChannelVoice(status, data1, data2, source);
@@ -985,6 +993,23 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const bool hearReference = referenceListening.load(std::memory_order_relaxed);
     const bool cueOnMain = cueTarget == alien::cueOnMain;
     const bool sharedCue = cueAvailable && (directChannels & (std::uint64_t{1} << cueChannel)) != 0;
+    // Talkback: while held, dim the monitor mix and inject the device mic into the cue/monitor path.
+    // Exports (bounce) never hear talkback or its dim. Offline/bounce paths leave bounceSink set.
+    const float* talkbackLeft = nullptr;
+    const float* talkbackRight = nullptr;
+    if (bounceSink == nullptr && talkback.engaged.load(std::memory_order_relaxed)) {
+        const int first = talkback.inputFirst.load(std::memory_order_relaxed);
+        talkbackLeft = inputChannel(first, outputOffset);
+        talkbackRight = talkback.stereoInput.load(std::memory_order_relaxed) ? inputChannel(first + 1, outputOffset) : talkbackLeft;
+        if (talkbackLeft == nullptr && talkbackRight == nullptr)
+            talkback.setEngaged(false, 0);
+    }
+    const bool talkbackLive = bounceSink == nullptr && talkback.engaged.load(std::memory_order_relaxed)
+        && (talkbackLeft != nullptr || talkbackRight != nullptr);
+    const float talkbackDim = talkbackLive
+        ? std::clamp(talkback.dimGain.load(std::memory_order_relaxed), 0.0f, 1.0f) : 1.0f;
+    const bool talkbackOnCue = talkbackLive && cueAvailable;
+    const bool talkbackOnMain = talkbackLive && !cueAvailable; // cue Off: hear talkback on Main
     for (int i = 0; i < samples; ++i) {
         masterRamp += masterRampCoefficient * (masterTarget - masterRamp);
         if (std::abs(masterRamp - masterTarget) < 1.0e-6f) masterRamp = masterTarget;
@@ -1006,8 +1031,19 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         const float mixLeft = hearReference ? reference[0] : compared[0];
         const float mixRight = hearReference ? reference[1] : compared[1];
         const float extraLeft = preview + sampleAudition[0] * masterRamp, extraRight = preview + sampleAudition[1] * masterRamp;
-        const float left = mixLeft * masterRamp + (cueOnMain ? extraLeft : 0.0f);
-        const float right = mixRight * masterRamp + (cueOnMain ? extraRight : 0.0f);
+        float tbL = 0.0f, tbR = 0.0f;
+        if (talkbackLive) {
+            tbL = talkbackLeft != nullptr ? talkbackLeft[i] : 0.0f;
+            tbR = talkbackRight != nullptr ? talkbackRight[i] : tbL;
+            if (!std::isfinite(tbL)) tbL = 0.0f;
+            if (!std::isfinite(tbR)) tbR = 0.0f;
+        }
+        // Dim the whole monitor mix; talkback mic is added after so it stays audible.
+        const bool talkbackToMain = talkbackOnMain || (talkbackLive && cueOnMain);
+        const float left = (mixLeft * masterRamp + (cueOnMain ? extraLeft : 0.0f)) * talkbackDim
+            + (talkbackToMain ? tbL : 0.0f);
+        const float right = (mixRight * masterRamp + (cueOnMain ? extraRight : 0.0f)) * talkbackDim
+            + (talkbackToMain ? tbR : 0.0f);
         if (std::isfinite(left) && std::isfinite(right)) {
             masterPeak = std::max(masterPeak, std::max(std::abs(left), std::abs(right)));
             // While the reference is heard, the meter pauses, so it keeps measuring the mix alone. It measures the
@@ -1052,7 +1088,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         if (cueAvailable) {
             for (int c = 0; c < 2; ++c) {
                 auto& out = outputs[cueChannel + c][i + outputOffset];
-                const float previewAndClick = (c == 0 ? extraLeft : extraRight) + clickSample;
+                const float previewAndClick = (c == 0 ? extraLeft : extraRight) + clickSample
+                    + (talkbackOnCue ? (c == 0 ? tbL : tbR) : 0.0f);
                 if (std::isfinite(previewAndClick)) out += previewAndClick;
                 if (!sharedCue) out = std::isfinite(out) ? alien::softLimit(out) : 0.0f;
             }

@@ -1028,6 +1028,32 @@ private:
     std::unique_ptr<Attachments::ComboBoxAttachment> modeAttachment, slopeAttachment, shapeAttachment;
 };
 
+class CabinetAmpEditor final : public EffectEditor {
+public:
+    explicit CabinetAmpEditor(CabinetAmpEffect& e) : EffectEditor(e, juce::Colour(0xffe08a4f), 640, 280) {
+        addKnob(cabinet::drive, "Drive"); addKnob(cabinet::tone, "Tone");
+        addKnob(cabinet::mix, "Mix"); addKnob(cabinet::output, "Output");
+        character.addItemList(cabinet::characterNames(), 1); cab.addItemList(cabinet::cabNames(), 1);
+        character.setTitle("Amp character"); cab.setTitle("Cabinet");
+        addAndMakeVisible(character); addAndMakeVisible(cab);
+        characterAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, cabinet::character, character);
+        cabAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, cabinet::cab, cab);
+        follow(character, cabinet::character); follow(cab, cabinet::cab);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        auto menus = area.removeFromTop(36);
+        character.setBounds(menus.removeFromLeft(menus.getWidth() / 2).reduced(4, 2));
+        cab.setBounds(menus.reduced(4, 2));
+        area.removeFromTop(8);
+        layoutKnobs(area, 0, 4, area.getWidth() / 4);
+    }
+private:
+    juce::ComboBox character, cab;
+    std::unique_ptr<Attachments::ComboBoxAttachment> characterAttachment, cabAttachment;
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1193,6 +1219,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[23].id) return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
     if (id == catalog[24].id) return new VinylEditor(static_cast<VinylEffect&>(effect));
     if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
+    if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }

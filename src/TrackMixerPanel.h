@@ -9,6 +9,9 @@
 #include "OutputRoutingView.h"
 #include "TrackSidechainView.h"
 #include "SynthEngine.h"
+#include "CueOutput.h"
+#include "Talkback.h"
+#include "MidiControllerMappings.h"
 #include <array>
 #include <cmath>
 #include <functional>
@@ -848,11 +851,36 @@ private:
 // The master channel: one fader for the whole mix (-inf to +12 dB) and an output
 // meter. The meter reads before the output soft clipper, so its red clip light
 // shows when the mix is hot enough to be bent by it.
+// Momentary hold button for talkback (press = engage, release = clear).
+class TalkbackHoldButton final : public juce::TextButton {
+public:
+    std::function<void(bool)> onHold;
+    std::function<void()> onMenu;
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (e.mods.isPopupMenu()) {
+            if (onMenu) onMenu();
+            return;
+        }
+        juce::TextButton::mouseDown(e);
+        if (onHold) onHold(true);
+    }
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (e.mods.isPopupMenu()) return;
+        juce::TextButton::mouseUp(e);
+        if (onHold) onHold(false);
+    }
+};
+
 class MasterChannelStrip final : public juce::Component {
 public:
     MasterChannelStrip(ProjectController& projectController, MasterControls& masterControls,
-                       std::function<void()> commandCallback, CueOutputControls* cue)
-        : controller(projectController), controls(masterControls), commandExecuted(std::move(commandCallback)), cueControls(cue) {
+                       std::function<void()> commandCallback, CueOutputControls* cue,
+                       TalkbackControls* talkbackControls = nullptr,
+                       std::function<int()> inputCount = {},
+                       std::function<void()> talkbackPrefsChanged = {})
+        : controller(projectController), controls(masterControls), commandExecuted(std::move(commandCallback)),
+          cueControls(cue), talkback(talkbackControls), availableInputs(std::move(inputCount)),
+          onTalkbackPrefsChanged(std::move(talkbackPrefsChanged)) {
         if (cueControls != nullptr) {
             cueLabel.setText("CUE OUTPUT", juce::dontSendNotification);
             cueLabel.setFont(ui::font(10.0f, true));
@@ -883,6 +911,39 @@ public:
                 if (id >= 1 && id <= 4) cueControls->soloDim.store(juce::Decibels::decibelsToGain(decibels[id - 1], -100.0f));
             };
             addAndMakeVisible(dimSelector);
+        }
+        if (talkback != nullptr) {
+            talkbackButton.setButtonText("TB");
+            talkbackButton.setName("Talkback");
+            talkbackButton.setTooltip("Hold to send the audio input to Cue (or Main) and dim the mix. Right-click to MIDI Learn.");
+            talkbackButton.setColour(juce::TextButton::buttonColourId, ui::colours::control);
+            talkbackButton.setColour(juce::TextButton::buttonOnColourId, ui::colours::warning);
+            talkbackButton.setColour(juce::TextButton::textColourOnId, ui::colours::accentInk);
+            talkbackButton.setClickingTogglesState(false);
+            talkbackButton.onHold = [this](bool on) {
+                const int inputs = availableInputs ? availableInputs() : 0;
+                if (!talkback->setEngaged(on, inputs) && on)
+                    talkbackButton.setTooltip("Talkback needs an audio input device. Enable input in Audio settings.");
+                else
+                    talkbackButton.setTooltip("Hold to send the audio input to Cue (or Main) and dim the mix. Right-click to MIDI Learn.");
+                talkbackButton.setToggleState(talkback->engaged.load(), juce::dontSendNotification);
+            };
+            talkbackButton.onMenu = [this] { showTalkbackMenu(); };
+            addAndMakeVisible(talkbackButton);
+            talkbackDim.setName("Talkback dim");
+            talkbackDim.setTooltip("How far the mix is turned down while talkback is held. Saved on this machine.");
+            constexpr float dimChoices[]{-12.0f, -18.0f, -20.0f, -24.0f, -30.0f};
+            for (int i = 0; i < 5; ++i)
+                talkbackDim.addItem("TB dim: " + juce::String(static_cast<int>(dimChoices[i])) + " dB", i + 1);
+            refreshTalkbackDim();
+            talkbackDim.onChange = [this] {
+                constexpr float dimChoices[]{-12.0f, -18.0f, -20.0f, -24.0f, -30.0f};
+                const int id = talkbackDim.getSelectedId();
+                if (id < 1 || id > 5 || talkback == nullptr) return;
+                talkback->setDimDb(dimChoices[id - 1]);
+                if (onTalkbackPrefsChanged) onTalkbackPrefsChanged();
+            };
+            addAndMakeVisible(talkbackDim);
         }
         for (auto* c : std::array<juce::Component*, 4>{&title, &gainLabel, &gain, &meter}) addAndMakeVisible(c);
         title.setText("MASTER", juce::dontSendNotification);
@@ -920,8 +981,16 @@ public:
     void refreshSettings() {
         gain.setValue(controls.gain.load() * 100, juce::dontSendNotification);
         gain.updateText();
+        refreshTalkbackDim();
     }
-    void tick() { meter.setPeak(controls.peak.load()); refreshCueOutput(); }
+    void tick() {
+        meter.setPeak(controls.peak.load());
+        refreshCueOutput();
+        if (talkback != nullptr) {
+            talkbackButton.setToggleState(talkback->engaged.load(), juce::dontSendNotification);
+            tickTalkbackLearn();
+        }
+    }
 
     void resized() override {
         auto r = getLocalBounds().reduced(8, 8);
@@ -932,6 +1001,13 @@ public:
             cueLabel.setBounds(r.removeFromBottom(14));
             r.removeFromBottom(4);
             dimSelector.setBounds(r.removeFromBottom(24));
+            r.removeFromBottom(4);
+        }
+        if (talkback != nullptr) {
+            auto row = r.removeFromBottom(24);
+            talkbackButton.setBounds(row.removeFromLeft(36));
+            row.removeFromLeft(4);
+            talkbackDim.setBounds(row);
             r.removeFromBottom(4);
         }
         gainLabel.setBounds(r.removeFromTop(12));
@@ -958,15 +1034,38 @@ public:
         }
     }
 
+    // For tests and MIDI-learn wiring from MainComponent.
+    TalkbackHoldButton& talkbackHold() { return talkbackButton; }
+    juce::ComboBox& talkbackDimBox() { return talkbackDim; }
+    bool talkbackLearning() const { return learningTalkback; }
+    void beginTalkbackLearn(MidiControllerMappings* mappings) {
+        learnMappings = mappings;
+        learningTalkback = mappings != nullptr;
+        if (mappings != nullptr) mappings->beginLearn(MidiControllerMappings::Learn::any);
+        talkbackButton.setButtonText(learningTalkback ? "…" : "TB");
+    }
+    void cancelTalkbackLearn() {
+        if (learnMappings != nullptr) learnMappings->cancelLearn();
+        learningTalkback = false;
+        learnMappings = nullptr;
+        talkbackButton.setButtonText("TB");
+    }
+
 private:
     ProjectController& controller;
     MasterControls& controls;
     std::function<void()> commandExecuted;
-    CueOutputControls* cueControls;
+    CueOutputControls* cueControls{};
+    TalkbackControls* talkback{};
+    std::function<int()> availableInputs;
+    std::function<void()> onTalkbackPrefsChanged;
     juce::Label cueLabel;
-    juce::ComboBox cueSelector, dimSelector;
+    juce::ComboBox cueSelector, dimSelector, talkbackDim;
+    TalkbackHoldButton talkbackButton;
     std::uint64_t shownOutputs{};
     int shownCueTarget{};
+    bool learningTalkback{};
+    MidiControllerMappings* learnMappings{};
 
     void refreshCueOutput() {
         if (cueControls == nullptr) return;
@@ -984,6 +1083,61 @@ private:
         const int id = target == cueOnMain ? 1 : target == cueMuted ? 2 : target + 3;
         cueSelector.setSelectedId(id, juce::dontSendNotification);
     }
+
+    void refreshTalkbackDim() {
+        if (talkback == nullptr || talkbackDim.getNumItems() == 0) return;
+        const float gain = talkback->dimGain.load();
+        const float db = gain > 1.0e-6f ? 20.0f * std::log10(gain) : talkbackMinDimDb;
+        constexpr float choices[]{-12.0f, -18.0f, -20.0f, -24.0f, -30.0f};
+        int best = 3; // -20 default
+        float bestDistance = std::abs(db - choices[2]);
+        for (int i = 0; i < 5; ++i) {
+            const float distance = std::abs(db - choices[i]);
+            if (distance < bestDistance) { best = i + 1; bestDistance = distance; }
+        }
+        talkbackDim.setSelectedId(best, juce::dontSendNotification);
+    }
+
+    void showTalkbackMenu() {
+        if (talkback == nullptr) return;
+        juce::PopupMenu menu;
+        const bool bound = talkback->midiSource.load() >= 0;
+        menu.addItem(1, learningTalkback ? "Cancel MIDI Learn" : "MIDI Learn…", true, learningTalkback);
+        menu.addItem(2, "Clear MIDI", bound);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&talkbackButton),
+            [this](int result) {
+                if (result == 1) {
+                    if (learningTalkback) cancelTalkbackLearn();
+                    else if (onTalkbackLearnRequest) onTalkbackLearnRequest();
+                } else if (result == 2) {
+                    talkback->midiChannel.store(-1);
+                    talkback->midiControl.store(-1);
+                    talkback->midiSource.store(-1);
+                    cancelTalkbackLearn();
+                    if (onTalkbackPrefsChanged) onTalkbackPrefsChanged();
+                }
+            });
+    }
+
+    void tickTalkbackLearn() {
+        if (!learningTalkback || learnMappings == nullptr) return;
+        const int code = learnMappings->takeLearned();
+        if (code < 0) return;
+        const bool note = code >= controller_map::noteCodeBase;
+        const int local = note ? code - controller_map::noteCodeBase : code;
+        talkback->midiChannel.store(local / 128);
+        talkback->midiControl.store(local % 128);
+        talkback->midiSource.store(note ? 1 : 0);
+        learningTalkback = false;
+        learnMappings = nullptr;
+        talkbackButton.setButtonText("TB");
+        if (onTalkbackPrefsChanged) onTalkbackPrefsChanged();
+    }
+
+public:
+    std::function<void()> onTalkbackLearnRequest;
+
+private:
     bool dragging{};
     std::uint32_t gestureScope{};
     juce::String gesture;
@@ -1004,10 +1158,19 @@ public:
                     std::array<ReturnControls, maxReturns>& engineReturnControls,
                     MasterControls& masterControls,
                     std::array<BusControls, maxBuses>& engineBusControls,
-                    std::atomic<float>* liveCrossfade = nullptr, CueOutputControls* cue = nullptr)
+                    std::atomic<float>* liveCrossfade = nullptr, CueOutputControls* cue = nullptr,
+                    TalkbackControls* talkbackControls = nullptr,
+                    std::function<int()> inputCount = {},
+                    std::function<void()> talkbackPrefsChanged = {})
         : controller(projectController), controls(engineControls), returnControls(engineReturnControls), busControls(engineBusControls), crossfadePosition(liveCrossfade), outputControls(cue),
 
-          masterStrip(projectController, masterControls, [this] { if (onMasterCommandExecuted) onMasterCommandExecuted(); }, cue), routingGraph(projectController), sidechainGraph(projectController) {
+          masterStrip(projectController, masterControls, [this] { if (onMasterCommandExecuted) onMasterCommandExecuted(); },
+                      cue, talkbackControls, std::move(inputCount), std::move(talkbackPrefsChanged)),
+          routingGraph(projectController), sidechainGraph(projectController) {
+        masterStrip.onTalkbackLearnRequest = [this] {
+            if (onTalkbackLearnRequest) onTalkbackLearnRequest();
+            else masterStrip.beginTalkbackLearn(nullptr);
+        };
         if (crossfadePosition) {
             addAndMakeVisible(crossfadeLabel);
             crossfadeLabel.setText("Crossfader", juce::dontSendNotification);
@@ -1080,6 +1243,11 @@ public:
     std::function<double(int)> trackLatencyMs;   // REQ-17: the milliseconds a track's plugins delay it (the owner knows the rate)
     // Master edits are already committed by CommandEngine; refresh only.
     std::function<void()> onMasterCommandExecuted;
+    // Talkback MIDI Learn: owner supplies the engine's MidiControllerMappings.
+    std::function<void()> onTalkbackLearnRequest;
+    void beginTalkbackLearn(MidiControllerMappings* mappings) { masterStrip.beginTalkbackLearn(mappings); }
+    void cancelTalkbackLearn() { masterStrip.cancelTalkbackLearn(); }
+    MasterChannelStrip& master() { return masterStrip; }
     // A return or bus strip's volume, pan, mute or solo changed. The command owns the undo step.
     std::function<void()> onStripCommandExecuted;
     // A track's output changed. The command owns the undo step; the host only follows.

@@ -43,6 +43,33 @@ static void deviceCommandChecks() {
     require(sameBypass.ok && !sameBypass.changed, "the same state is a no-op");
     require(c.undo() && !trackRack().effects[1].bypass, "one Undo enables it");
 
+    // REQ-16: a name of the user's own; the plugin's own name comes back when it is cleared.
+    require(commands.execute(cmd::SetDeviceLabel{RackStage::track, 0, 1, "  Vocal verb  "}).changed && trackRack().effects[1].label == "Vocal verb", "a plugin can be renamed, trimmed");
+    require(alien::pluginDisplayName(trackRack().effects[1]) == "Vocal verb" && names(trackRack()) == "A,Vocal verb,C", "and shows the new name");
+    require(c.undoLabel() == "Rename plugin" && commands.preview(cmd::SetDeviceLabel{RackStage::track, 0, 1, "Other"}).changes[0].contains("Rename Vocal verb"), "it is one Undo step, and Preview says what changes");
+    const auto idB = trackRack().effects[1].instanceId;
+    require(commands.execute(cmd::MoveDevice{RackStage::track, 0, 1, 2}).changed && trackRack().effects[2].label == "Vocal verb" && trackRack().effects[2].instanceId == idB, "the name moves with its plugin");
+    require(c.undo() && c.undo() && trackRack().effects[1].label.isEmpty() && names(trackRack()) == "A,B,C", "Undo takes the name back");
+    require(c.redo() && trackRack().effects[1].label == "Vocal verb", "Redo gives it again");
+    const auto sameLabel = commands.execute(cmd::SetDeviceLabel{RackStage::track, 0, 1, "Vocal verb"});
+    require(sameLabel.ok && !sameLabel.changed, "the same name is a no-op");
+    require(!commands.execute(cmd::SetDeviceLabel{RackStage::track, 0, 1, juce::String::repeatedString("x", 65)}).ok
+                && !commands.execute(cmd::SetDeviceLabel{RackStage::track, 0, 1, "two\nlines"}).ok
+                && !commands.execute(cmd::SetDeviceLabel{RackStage::track, 0, 7, "nothing here"}).ok
+                && trackRack().effects[1].label == "Vocal verb", "a name that is too long, has two lines or has no plugin is refused");
+    {
+        alien::PluginState back;
+        require(alien::pluginFromVar(alien::pluginToVar(trackRack().effects[1]), back) && back.label == "Vocal verb" && back == trackRack().effects[1], "the name is saved and loaded");
+        auto unnamed = trackRack().effects[0];
+        const auto written = juce::JSON::toString(alien::pluginToVar(unnamed));
+        require(!written.contains("\"label\"") && alien::pluginFromVar(juce::JSON::parse(written), back) && back.label.isEmpty(), "a plugin with its own name saves no label, and an older file loads without one");
+        auto bad = alien::pluginToVar(trackRack().effects[1]);
+        bad.getDynamicObject()->setProperty("label", juce::String::repeatedString("y", 65));
+        require(!alien::pluginFromVar(bad, back), "an over-long saved name is refused");
+    }
+    require(commands.execute(cmd::SetDeviceLabel{RackStage::track, 0, 1, {}}).changed && trackRack().effects[1].label.isEmpty() && c.undoLabel() == "Rename plugin" && commands.preview(cmd::SetDeviceLabel{RackStage::track, 0, 1, {}}).changes[0].contains("Clear the name of B"), "an empty name clears it");
+    require(c.undo() && c.undo(), "name fixture undone");
+
     // A key on a device stays with it through a move.
     require(commands.execute(cmd::SetSidechain{RackStage::track, 0, 0, alien::KeySource::track, 2}).changed, "key fixture");
     require(commands.execute(cmd::MoveDevice{RackStage::track, 0, 0, 1}).changed && trackRack().effects[1].sidechain == 2 && trackRack().effects[0].sidechain == -1, "a key moves with its effect");
