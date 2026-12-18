@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 #include "MidiInputDeviceManager.h"
+#include "Midi2UmpInput.h"
 #include "MidiControllerProfile.h"
 #include "MidiPadBank.h"
 #include "StepInput.h"
@@ -222,6 +223,7 @@ public:
     void refreshDevices(bool retry = false) {
         const auto previous = manager.getState();
         manager.refresh(retry);
+        if (retry) umpBackend.invalidateProbe();
         if (retry || previous != manager.getState()) clearActivity();
         if (listed != manager.getDevices() || previous != manager.getState()) rebuild();
         updateStatus();
@@ -313,9 +315,12 @@ private:
         status.setText(message, juce::dontSendNotification);
         status.setColour(juce::Label::textColourId, active ? juce::Colour(0xff7ee8a2)
             : state == State::error || state == State::disconnected ? juce::Colour(0xffffc478) : juce::Colour(0xffc5d6df));
-        auto tip = state == State::error ? "Could not open the selected MIDI input. Close other MIDI applications and click Refresh to retry."
+        juce::String tip = state == State::error ? "Could not open the selected MIDI input. Close other MIDI applications and click Refresh to retry."
             : state == State::disconnected ? "Controller disconnected. Its notes were released. Reconnect the same port to resume automatically, or select another input."
             : "MIDI notes and CC64 sustain play the current synth preset independently of computer/mouse piano and sequencer notes.";
+        const auto ump = umpBackend.probe();
+        tip += " UMP: ";
+        tip += midi2::availabilityMessage(ump);
         status.setTooltip(tip);
         if (pipe.overflowCount() != lastOverflow) {
             lastOverflow = pipe.overflowCount();
@@ -334,6 +339,7 @@ private:
     std::shared_ptr<sysex::Capture> sysexCapture{std::make_shared<sysex::Capture>()};   // before the backend that feeds it
     JuceMidiInputBackend backend;
     MidiInputDeviceManager manager;
+    midi2::WindowsUmpInputBackend umpBackend;
     std::vector<MidiInputDevice> listed;
     juce::Label label, status;
     juce::ComboBox inputs,profileBox,assignment;
