@@ -78,5 +78,6 @@ ALIEN_COMMAND_CONVERSION(SetLiveUserPatch)
 ALIEN_COMMAND_CONVERSION(SetTrackNotes)
 ALIEN_COMMAND_CONVERSION(SetSongMarkerNote)
 ALIEN_COMMAND_CONVERSION(SetDeviceLabel)
-static_assert(std::variant_size_v<CommandVariant> == 230, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(CompTrackPlaylist)
+static_assert(std::variant_size_v<CommandVariant> == 231, "list a new command type above");
 } // namespace alien::command

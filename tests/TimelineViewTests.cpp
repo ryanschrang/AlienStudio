@@ -313,19 +313,22 @@ static void trackHeightChecks() {
 
 // PARITY-32 part 3: a collapsed folder takes its other members out of the Song view; the rows below close up, a click lands
 // on the right row, focus steps over the hidden rows, and expanding brings everything back.
-// PARITY-32 part 3b: the header menu makes, switches and deletes a track's versions, and the header names the playing one.
+// PARITY-32 part 3b / playlists: the header menu makes, switches and deletes a track's playlists, and the header names the playing one.
 static void trackVersionViewChecks() {
     Rig rig;
     auto& c = rig.c;
     const auto& d = rig.controller.document();
     const auto plain = d.tracks[0].name;
-    require(c.headerName(0) == plain, "a track without versions shows its name alone");
+    require(c.headerName(0) == plain, "a track without playlists shows its name alone");
     c.versionMenuChosen(0, TimelineCanvas::cmdVersionNew);
-    require(d.timeline.versions.size() == 2 && c.headerName(0) == plain + " [Version 2]", "a new version plays and is named on the header");
+    require(d.timeline.versions.size() == 2 && c.headerName(0) == plain + " [Playlist 2]", "a new playlist plays and is named on the header");
     c.versionMenuChosen(0, TimelineCanvas::cmdVersionBase);
-    require(c.headerName(0) == plain + " [Version 1]", "a version in the list plays it");
+    require(c.headerName(0) == plain + " [Playlist 1]", "a playlist in the list plays it");
+    require(c.setPlaylistLanesShown(0, true) && c.playlistLaneCount(0) == 1, "inactive playlist lanes open under the track");
+    const int contentWith = c.contentHeight();
+    require(c.setPlaylistLanesShown(0, false) && c.playlistLaneCount(0) == 0 && c.contentHeight() < contentWith, "hiding playlist lanes shrinks the view");
     c.versionMenuChosen(0, TimelineCanvas::cmdVersionDelete);
-    require(d.timeline.versions.empty() && c.headerName(0) == plain, "deleting down to one leaves no versions");
+    require(d.timeline.versions.empty() && c.headerName(0) == plain, "deleting down to one leaves no playlists");
 }
 
 static void trackFolderViewChecks() {
