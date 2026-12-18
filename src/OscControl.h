@@ -6,6 +6,8 @@
 //   /track/<n>/volume <0..1>   /track/<n>/pan <-1..1>   /track/<n>/mute <0|1>   /track/<n>/solo <0|1>
 //                                                     n counts from 1
 //   /master/volume <0..1>
+// Clock sync (Sync: OSC): same play/stop/tempo addresses, plus /beat <quarter-note position>, and the
+// /alien/transport/{play,stop,tempo,beat} aliases. parseClock refuses malformed packets the same way.
 // Feedback (out) uses the same addresses for mute/solo/tempo, plus /transport/playing <0|1> for play state.
 // A fader value 0..1 maps to gain 0..2 (0.5 is unity), the same as a MIDI-mapped fader. Out-of-range fader and pan
 // values are clamped; NaN, infinity, the wrong argument count or type, an unknown or over-long address, and a track
@@ -26,13 +28,22 @@ struct Action {
     double value{};      // gain 0..2, pan -1..1, bpm, or 1/0 for mute/solo
     bool operator==(const Action&) const = default;
 };
+// Clock messages when Sync: OSC is selected (published as SyncCommand on the message thread).
+enum class ClockKind { start, stop, tempo, beat };
+struct ClockAction {
+    ClockKind kind{ClockKind::stop};
+    double value{};      // bpm for tempo, quarter-note position for beat
+    bool operator==(const ClockAction&) const = default;
+};
 // An OSC argument: only 32-bit int and float are accepted, so everything else arrives as numeric = false.
 struct Argument { bool numeric{false}; double value{}; };
 
 inline constexpr std::size_t maxAddressLength = 64;
 inline constexpr int minTempo = 20, maxTempo = 999;
+inline constexpr double maxBeatPosition = 1.0e9;
 
-inline std::optional<Action> parse(const std::string& address, const std::vector<Argument>& args, int trackCount) {
+namespace detail {
+inline std::optional<std::vector<std::string>> splitAddress(const std::string& address, const std::vector<Argument>& args) {
     if (address.empty() || address.size() > maxAddressLength || address.front() != '/' || args.size() > 1) return std::nullopt;
     for (const auto& a : args) if (!a.numeric || !std::isfinite(a.value)) return std::nullopt;
     std::vector<std::string> parts;
@@ -43,6 +54,51 @@ inline std::optional<Action> parse(const std::string& address, const std::vector
         start = end + 1;
     }
     for (const auto& p : parts) if (p.empty()) return std::nullopt;
+    return parts;
+}
+} // namespace detail
+
+inline std::optional<ClockAction> parseClock(const std::string& address, const std::vector<Argument>& args) {
+    const auto partsOpt = detail::splitAddress(address, args);
+    if (!partsOpt) return std::nullopt;
+    const auto& parts = *partsOpt;
+    const bool hasValue = args.size() == 1;
+    const double value = hasValue ? args[0].value : 0.0;
+
+    auto tempo = [&]() -> std::optional<ClockAction> {
+        if (!hasValue) return std::nullopt;
+        const double bpm = std::round(value);
+        if (bpm < minTempo || bpm > maxTempo) return std::nullopt;
+        return ClockAction{ClockKind::tempo, bpm};
+    };
+    auto beat = [&]() -> std::optional<ClockAction> {
+        if (!hasValue || value < 0.0 || value > maxBeatPosition) return std::nullopt;
+        return ClockAction{ClockKind::beat, value};
+    };
+    auto transportButton = [&](ClockKind kind) -> std::optional<ClockAction> {
+        if (hasValue && value <= 0.0) return std::nullopt;
+        return ClockAction{kind, 0.0};
+    };
+
+    if (parts.size() == 2 && parts[0] == "transport") {
+        if (parts[1] == "play") return transportButton(ClockKind::start);
+        if (parts[1] == "stop") return transportButton(ClockKind::stop);
+    }
+    if (parts.size() == 1 && parts[0] == "tempo") return tempo();
+    if (parts.size() == 1 && parts[0] == "beat") return beat();
+    if (parts.size() == 3 && parts[0] == "alien" && parts[1] == "transport") {
+        if (parts[2] == "play") return transportButton(ClockKind::start);
+        if (parts[2] == "stop") return transportButton(ClockKind::stop);
+        if (parts[2] == "tempo") return tempo();
+        if (parts[2] == "beat") return beat();
+    }
+    return std::nullopt;
+}
+
+inline std::optional<Action> parse(const std::string& address, const std::vector<Argument>& args, int trackCount) {
+    const auto partsOpt = detail::splitAddress(address, args);
+    if (!partsOpt) return std::nullopt;
+    const auto& parts = *partsOpt;
     const bool hasValue = args.size() == 1;
     const double value = hasValue ? args[0].value : 0.0;
     auto fader = [&](double v) { return std::clamp(v, 0.0, 1.0) * 2.0; };

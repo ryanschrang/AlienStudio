@@ -104,6 +104,7 @@ public:
         syncSource.addItem("Sync: MIDI Clock", 2);
         syncSource.addItem("Sync: Ableton Link", 3);
         syncSource.addItem("Sync: MTC / SMPTE", 4);
+        syncSource.addItem("Sync: OSC", 5);
         syncSource.setSelectedId(1, juce::dontSendNotification);
         syncSource.setTooltip("Choose the external transport clock source");
         syncSource.onChange = [this] { if (onSyncSourceChanged) onSyncSourceChanged(syncSource.getSelectedId() - 1); };

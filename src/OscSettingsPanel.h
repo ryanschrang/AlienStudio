@@ -55,6 +55,16 @@ public:
         feedbackPortEditor.setText(juce::String(settings.feedbackPort), juce::dontSendNotification);
         addAndMakeVisible(feedbackPortEditor);
 
+        enableClockFollow.setButtonText(locale::tr(locale::Id::oscEnableClockFollow));
+        enableClockFollow.setName(locale::tr(locale::Id::oscEnableClockFollow));
+        enableClockFollow.setToggleState(settings.clockFollowEnabled, juce::dontSendNotification);
+        addAndMakeVisible(enableClockFollow);
+
+        styleLabel(clockHint, locale::tr(locale::Id::oscClockHint));
+        clockHint.setColour(juce::Label::textColourId, ui::colours::textDim);
+        clockHint.setFont(ui::font(12.0f));
+        addAndMakeVisible(clockHint);
+
         applyButton.setButtonText(locale::tr(locale::Id::oscApply));
         applyButton.setName(locale::tr(locale::Id::oscApply));
         applyButton.onClick = [this] { apply(); };
@@ -74,7 +84,7 @@ public:
         formStatus.setName("OSC form status");
         addAndMakeVisible(formStatus);
 
-        setSize(480, 340);
+        setSize(480, 420);
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(ui::colours::surface); }
@@ -98,6 +108,10 @@ public:
         row = area.removeFromTop(28);
         feedbackPortLabel.setBounds(row.removeFromLeft(120));
         feedbackPortEditor.setBounds(row.removeFromLeft(100));
+        area.removeFromTop(14);
+        enableClockFollow.setBounds(area.removeFromTop(28));
+        area.removeFromTop(4);
+        clockHint.setBounds(area.removeFromTop(36));
         area.removeFromTop(12);
         applyButton.setBounds(area.removeFromTop(28).removeFromLeft(120));
         area.removeFromTop(10);
@@ -113,6 +127,7 @@ private:
         OscSettings next = settings;
         next.enabled = enableListen.getToggleState();
         next.feedbackEnabled = enableFeedback.getToggleState();
+        next.clockFollowEnabled = enableClockFollow.getToggleState();
         next.port = portEditor.getText().getIntValue();
         next.feedbackPort = feedbackPortEditor.getText().getIntValue();
         next.feedbackHost = hostEditor.getText().trim();
@@ -144,8 +159,8 @@ private:
     }
 
     OscSettings settings;
-    juce::Label title, portLabel, hostLabel, feedbackPortLabel, hint, runtime, formStatus;
-    juce::ToggleButton enableListen, enableFeedback;
+    juce::Label title, portLabel, hostLabel, feedbackPortLabel, clockHint, hint, runtime, formStatus;
+    juce::ToggleButton enableListen, enableFeedback, enableClockFollow;
     juce::TextEditor portEditor, hostEditor, feedbackPortEditor;
     juce::TextButton applyButton;
 };
