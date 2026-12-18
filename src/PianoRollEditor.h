@@ -8,6 +8,7 @@
 #include "PianoRollSequence.h"
 #include "PianoRollProcessing.h"
 #include "PianoRollGroove.h"
+#include "PianoRollGrooveFile.h"
 #include "PianoRollClipboard.h"
 #include "PianoRollGhostNotes.h"
 #include "PianoRollChordStamp.h"
@@ -2145,6 +2146,12 @@ public:
             // PARITY-29 part 2: a groove the clip carries and plays live, leaving its notes as written.
             for (std::size_t i = 0; i < grooves.size(); ++i)
                 pool.addItem(liveGrooveActionBase + static_cast<int>(i), "Play " + grooves[i].name + " live...", singleClip && !locked);
+            // PARITY-29: groove files (.agr) carry a groove between projects.
+            pool.addSeparator();
+            for (std::size_t i = 0; i < grooves.size(); ++i)
+                pool.addItem(saveGrooveActionBase + static_cast<int>(i), "Save " + grooves[i].name + " to file...");
+            pool.addItem(loadGrooveAction, "Load groove from file...", grooves.size() < maxGrooves);
+            pool.addSeparator();
             pool.addItem(editLiveGrooveAction, "Edit live groove...", editingClips == 1 && !locked && pattern.groove.on());
             pool.addItem(bakeLiveGrooveAction, "Bake the live groove into the notes", editingClips == 1 && !locked && pattern.groove.on());
             pool.addItem(removeLiveGrooveAction, "Remove the live groove", editingClips == 1 && !locked && !(pattern.groove == ClipGroove{}));
@@ -2255,6 +2262,9 @@ private:
                     safe->endEdit();
                 }
                 else if (action == extractGrooveAction) safe->extractClipGroove();
+                else if (action == loadGrooveAction) safe->chooseGrooveToLoad();
+                else if (action >= saveGrooveActionBase && action < saveGrooveActionBase + static_cast<int>(maxGrooves))
+                    safe->chooseGrooveToSave(static_cast<std::size_t>(action - saveGrooveActionBase));
                 else if (action == clearGroovesAction) { safe->grooves.clear(); safe->showStatus("Groove Pool cleared."); }
                 else if (action >= grooveActionBase && action < grooveActionBase + static_cast<int>(maxGrooves))
                     safe->askCommitGroove(static_cast<std::size_t>(action - grooveActionBase), false);
@@ -2272,11 +2282,50 @@ private:
     std::vector<alien::Articulation> articulationList;
     bool articulationsAvailable{};
     static constexpr int extractGrooveAction = 80, clearGroovesAction = 81, bakeLiveGrooveAction = 82, removeLiveGrooveAction = 83, editLiveGrooveAction = 84,
-                         grooveActionBase = 100, liveGrooveActionBase = 140;
+                         grooveActionBase = 100, liveGrooveActionBase = 140, loadGrooveAction = 85, saveGrooveActionBase = 200;
     static constexpr std::size_t maxGrooves = 32;
     struct NamedGroove { juce::String name; groove::Template value; };
     std::vector<NamedGroove> grooves;
     std::uint64_t grooveTargetRevision{};
+
+    void chooseGrooveToSave(std::size_t index) {
+        if (index >= grooves.size()) return;
+        auto stem = juce::File::createLegalFileName(grooves[index].name.trim()).trimCharactersAtStart(". ").trimCharactersAtEnd(". ");
+        if (stem.isEmpty()) stem = "Groove";
+        const auto suggested = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(stem + groove::grooveFileExtension);
+        midiChooser = std::make_unique<juce::FileChooser>("Save groove", suggested, juce::String("*") + groove::grooveFileExtension);
+        juce::Component::SafePointer<PianoRollEditor> safe(this);
+        const auto saved = grooves[index];
+        midiChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safe, saved](const juce::FileChooser& chooser) {
+                if (safe == nullptr || chooser.getResult() == juce::File{}) return;
+                auto file = chooser.getResult();
+                if (!file.hasFileExtension(groove::grooveFileExtension)) file = file.withFileExtension(groove::grooveFileExtension);
+                juce::String error;
+                safe->showStatus(groove::saveGrooveFile(file, saved.name, saved.value, error) ? "Saved " + saved.name + " to " + file.getFileName() + "." : "No changes: " + error);
+            });
+    }
+    void chooseGrooveToLoad() {
+        if (grooves.size() >= maxGrooves) return;
+        midiChooser = std::make_unique<juce::FileChooser>("Load groove", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                                                          juce::String("*") + groove::grooveFileExtension);
+        juce::Component::SafePointer<PianoRollEditor> safe(this);
+        midiChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe](const juce::FileChooser& chooser) {
+                if (safe == nullptr || !chooser.getResult().existsAsFile()) return;
+                safe->addGrooveFromFile(chooser.getResult());
+            });
+    }
+    void addGrooveFromFile(const juce::File& file) {
+        juce::String name, error;
+        groove::Template loaded;
+        if (grooves.size() >= maxGrooves) { showStatus("No changes: the Groove Pool is full."); return; }
+        if (!groove::loadGrooveFile(file, name, loaded, error)) { showStatus("No changes: " + error); return; }
+        const auto label = juce::String(static_cast<int>(grooves.size() + 1)) + ". " + name;
+        grooves.push_back({label, loaded});
+        showStatus("Added " + label + " to the Groove Pool.");
+    }
 
     void extractClipGroove() {
         if (editingClips != 1 || grooves.size() >= maxGrooves) return;
