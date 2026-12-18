@@ -1,9 +1,9 @@
 id: PARITY-33
 title: Automation transforms: flip, reverse, tilt
 agent: claude
-branch: claude/parity-33-automation-transforms
+branch: claude/project-thread-aprlvc
 status: review
-pr: pending
+pr: https://github.com/ryanschrang/AlienStudio/pull/901
 cloud-agent: 
 files: src/AutomationTools.h, src/TimelineView.h, tests/AutomationToolsTests.h
 format-bump: none
