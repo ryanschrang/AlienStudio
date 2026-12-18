@@ -3,7 +3,7 @@ title: On-screen controls for the macro follower's curve and threshold
 agent: claude
 branch: claude/parity-34-follower-controls
 status: review
-pr: pending
+pr: https://github.com/ryanschrang/AlienStudio/pull/903
 cloud-agent: 
 files: src/MacroFollower.h, src/MainComponent.h, tests/RackMacroCommandTests.h
 format-bump: none
