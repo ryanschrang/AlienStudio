@@ -19,6 +19,8 @@ struct OscSettings {
     bool feedbackEnabled{false};
     juce::String feedbackHost{"127.0.0.1"};
     int feedbackPort{9001};
+    // When Sync: OSC is selected, follow /tempo /beat /transport play|stop on the listen port.
+    bool clockFollowEnabled{true};
 
     static bool validPort(int p) noexcept { return p >= 1024 && p <= 65535; }
     // Hostname or dotted IPv4; no spaces; keep it short enough for a settings field.
@@ -43,6 +45,7 @@ inline OscSettings loadOscSettings(const juce::File& file) {
     if (OscSettings::validPort(port)) settings.port = port;
     settings.enabled = xml->getIntAttribute("enabled", 0) == 1;
     settings.feedbackEnabled = xml->getIntAttribute("feedbackEnabled", 0) == 1;
+    settings.clockFollowEnabled = xml->getIntAttribute("clockFollow", 1) == 1;
     const auto host = xml->getStringAttribute("feedbackHost", settings.feedbackHost).trim();
     if (OscSettings::validHost(host)) settings.feedbackHost = host;
     const int feedbackPort = xml->getIntAttribute("feedbackPort", settings.feedbackPort);
@@ -60,13 +63,15 @@ inline bool saveOscSettings(const juce::File& file, const OscSettings& settings)
     xml->setAttribute("feedbackEnabled", settings.feedbackEnabled ? 1 : 0);
     xml->setAttribute("feedbackHost", settings.feedbackHost.trim());
     xml->setAttribute("feedbackPort", settings.feedbackPort);
+    xml->setAttribute("clockFollow", settings.clockFollowEnabled ? 1 : 0);
     return file.getParentDirectory().createDirectory().wasOk() && xml->writeTo(file);
 }
 
 class OscRemote final : private juce::OSCReceiver::Listener<juce::OSCReceiver::MessageLoopCallback> {
 public:
-    // Called on the message thread with each accepted action.
+    // Called on the message thread with each accepted action / clock message.
     std::function<void(const osc_control::Action&)> onAction;
+    std::function<void(const osc_control::ClockAction&)> onClock;
     std::function<int()> trackCount = [] { return 0; };
 
     // False when the port cannot be bound. A second start closes the first.
@@ -89,7 +94,7 @@ public:
 
 private:
     void handle(const juce::OSCMessage& message) {
-        if (!onAction) return;
+        if (!onAction && !onClock) return;
         std::vector<osc_control::Argument> args;
         for (const auto& a : message) {
             if (a.isInt32()) args.push_back({true, static_cast<double>(a.getInt32())});
@@ -97,7 +102,13 @@ private:
             else args.push_back({false, 0.0});
             if (args.size() > 4) break;
         }
-        if (auto action = osc_control::parse(message.getAddressPattern().toString().toStdString(), args, trackCount())) onAction(*action);
+        const auto address = message.getAddressPattern().toString().toStdString();
+        if (onClock) {
+            if (auto clock = osc_control::parseClock(address, args)) onClock(*clock);
+        }
+        if (onAction) {
+            if (auto action = osc_control::parse(address, args, trackCount())) onAction(*action);
+        }
     }
     void oscMessageReceived(const juce::OSCMessage& message) override { handle(message); }
     void oscBundleReceived(const juce::OSCBundle& bundle) override { handleBundle(bundle, 0); }

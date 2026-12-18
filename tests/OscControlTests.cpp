@@ -1,6 +1,8 @@
-// PARITY-19: OSC message validation (pure), settings load/save, listen loopback, and feedback send on 127.0.0.1.
-// Not tested here: a real OSC app, a firewall, or driving a project; the app applies each accepted Action through
-// the Command Engine and ticks feedback from the message-thread timer.
+// PARITY-19: OSC message validation (pure), settings load/save, listen loopback, feedback send, and clock sync
+// packets on 127.0.0.1. Not tested here: a real OSC app, a firewall, or driving a project; the app applies each
+// accepted Action through the Command Engine (or SyncCommand when Sync: OSC is selected) and ticks feedback from
+// the message-thread timer.
+#include "ExternalSyncEngine.h"
 #include "OscControl.h"
 #include "OscRemote.h"
 #include <cstdlib>
@@ -81,6 +83,21 @@ int main() {
     check(!parse("/" + std::string(70, 'a'), none, 4), "an over-long address is refused");
     check(!parse("/track/1/volume", one, 0), "no tracks, nothing to move");
 
+    check(parseClock("/transport/play", none) == ClockAction{ClockKind::start, 0.0}, "clock play");
+    check(parseClock("/transport/stop", none) == ClockAction{ClockKind::stop, 0.0}, "clock stop");
+    check(parseClock("/tempo", {num(128.4)}) == ClockAction{ClockKind::tempo, 128.0}, "clock tempo rounds");
+    check(parseClock("/beat", {num(3.25)}) == ClockAction{ClockKind::beat, 3.25}, "clock beat");
+    check(parseClock("/alien/transport/tempo", {num(100)}) == ClockAction{ClockKind::tempo, 100.0}, "alien tempo alias");
+    check(parseClock("/alien/transport/beat", {num(1.5)}) == ClockAction{ClockKind::beat, 1.5}, "alien beat alias");
+    check(parseClock("/alien/transport/play", one) == ClockAction{ClockKind::start, 0.0}, "alien play alias");
+    check(!parseClock("/tempo", none) && !parseClock("/tempo", {num(19)}) && !parseClock("/beat", {num(-1)}),
+          "malformed clock tempo/beat refused");
+    check(!parseClock("/beat", {num(std::numeric_limits<double>::quiet_NaN())})
+          && !parseClock("/tempo", {num(std::numeric_limits<double>::infinity())}), "clock refuses NaN/inf");
+    check(!parseClock("/transport/record", none) && !parseClock("/alien/transport/position", {num(1)}),
+          "clock whitelist rejects unknown addresses");
+    check(!parseClock("/track/1/mute", one), "mixer messages are not clock");
+
     check(playingFeedback(true) == Feedback{"/transport/playing", 1.0f} && playingFeedback(false) == Feedback{"/transport/playing", 0.0f}, "playing feedback");
     check(tempoFeedback(128.4) == Feedback{"/tempo", 128.0f} && !tempoFeedback(19) && !tempoFeedback(1000), "tempo feedback");
     check(trackMuteFeedback(0, true, 4) == Feedback{"/track/1/mute", 1.0f} && trackSoloFeedback(2, false, 4) == Feedback{"/track/3/solo", 0.0f}, "mute/solo feedback addresses");
@@ -93,16 +110,18 @@ int main() {
     {
         const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("alien-osc", ".xml");
         check(file.replaceWithText("<OSC enabled=\"1\" port=\"9123\"/>"), "write settings");
-        check(loadOscSettings(file) == OscSettings{true, 9123, false, "127.0.0.1", 9001}, "settings load defaults feedback off");
+        check(loadOscSettings(file) == OscSettings{true, 9123, false, "127.0.0.1", 9001, true}, "settings load defaults feedback off and clock follow on");
         check(file.replaceWithText("<OSC enabled=\"1\" port=\"80\"/>"), "write bad port");
-        check(loadOscSettings(file) == OscSettings{true, 9000, false, "127.0.0.1", 9001}, "a port below 1024 falls back to the default");
+        check(loadOscSettings(file) == OscSettings{true, 9000, false, "127.0.0.1", 9001, true}, "a port below 1024 falls back to the default");
+        check(file.replaceWithText("<OSC enabled=\"1\" port=\"9123\" clockFollow=\"0\"/>"), "write clock follow off");
+        check(loadOscSettings(file) == OscSettings{true, 9123, false, "127.0.0.1", 9001, false}, "clockFollow=0 disables follow");
         check(file.replaceWithText("not xml") && !loadOscSettings(file).enabled, "unreadable settings mean off");
-        OscSettings saved{true, 9333, true, "127.0.0.1", 9444};
+        OscSettings saved{true, 9333, true, "127.0.0.1", 9444, false};
         check(saveOscSettings(file, saved), "save settings");
-        check(loadOscSettings(file) == saved, "round-trip save/load including feedback");
-        check(!saveOscSettings(file, OscSettings{true, 80, false, "127.0.0.1", 9001}), "save refuses a bad listen port");
-        check(!saveOscSettings(file, OscSettings{true, 9000, true, "", 9001}), "save refuses an empty feedback host");
-        check(!saveOscSettings(file, OscSettings{true, 9000, true, "127.0.0.1", 22}), "save refuses a bad feedback port");
+        check(loadOscSettings(file) == saved, "round-trip save/load including feedback and clock follow");
+        check(!saveOscSettings(file, OscSettings{true, 80, false, "127.0.0.1", 9001, true}), "save refuses a bad listen port");
+        check(!saveOscSettings(file, OscSettings{true, 9000, true, "", 9001, true}), "save refuses an empty feedback host");
+        check(!saveOscSettings(file, OscSettings{true, 9000, true, "127.0.0.1", 22, true}), "save refuses a bad feedback port");
         file.deleteFile();
     }
 
@@ -110,8 +129,22 @@ int main() {
     juce::ScopedJuceInitialiser_GUI initialiser;
     OscRemote remote;
     std::vector<Action> got;
+    std::vector<ClockAction> clocks;
+    ExternalSyncMailbox<16> mailbox;
+    const auto generation = mailbox.advanceGeneration();
     remote.trackCount = [] { return 4; };
     remote.onAction = [&](const Action& a) { got.push_back(a); };
+    remote.onClock = [&](const ClockAction& c) {
+        clocks.push_back(c);
+        SyncCommand command{generation, SyncSource::osc, SyncAction::stop, 0.0, 120.0, 0, 1.0};
+        switch (c.kind) {
+        case ClockKind::start: command.action = SyncAction::start; break;
+        case ClockKind::stop: command.action = SyncAction::stop; break;
+        case ClockKind::tempo: command.action = SyncAction::setTempo; command.tempo = c.value; break;
+        case ClockKind::beat: command.action = SyncAction::setBeatPhase; command.position = c.value; break;
+        }
+        mailbox.publish(command);
+    };
     check(!remote.start(80), "a privileged port is refused");
     int port = 0;
     // Windows can reserve whole blocks of ports (Hyper-V does on CI runners), so try several separate ranges.
@@ -126,12 +159,38 @@ int main() {
     check(got.size() == 4, "exactly the four valid messages arrive (the unknown address and the missing track are dropped)");
     check(got[0] == Action{Kind::trackVolume, 1, 0.5} && got[1] == Action{Kind::tempo, -1, 140}
           && got[2] == Action{Kind::trackSolo, 0, 1.0} && got[3].kind == Kind::play, "they arrive as the right actions, in order, a bundle included");
+    check(clocks.size() == 2 && clocks[0] == ClockAction{ClockKind::tempo, 140.0} && clocks[1].kind == ClockKind::start,
+          "tempo and play also arrive as clock actions");
+    {
+        SyncCommand read{};
+        check(mailbox.consume(read) && read.source == SyncSource::osc && read.action == SyncAction::setTempo
+              && read.tempo == 140.0, "clock tempo publishes SyncCommand");
+        check(mailbox.consume(read) && read.action == SyncAction::start, "clock play publishes SyncCommand");
+        check(!mailbox.consume(read), "mailbox drained after clock publishes");
+    }
+    // Dedicated clock packets (beat + alien aliases) and a refused malformed tempo.
+    clocks.clear();
+    check(sender.send(juce::OSCMessage("/beat", 4.0f))
+          && sender.send(juce::OSCMessage("/alien/transport/tempo", 96.0f))
+          && sender.send(juce::OSCMessage("/tempo", 19.0f))
+          && sender.send(juce::OSCMessage("/alien/transport/stop")), "send clock packets");
+    for (int i = 0; i < 100 && clocks.size() < 3; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    check(clocks.size() == 3, "three valid clock packets arrive; out-of-range tempo is dropped");
+    check(clocks[0] == ClockAction{ClockKind::beat, 4.0} && clocks[1] == ClockAction{ClockKind::tempo, 96.0}
+          && clocks[2].kind == ClockKind::stop, "beat, alien tempo, and stop clock actions");
+    {
+        SyncCommand read{};
+        check(mailbox.consume(read) && read.action == SyncAction::setBeatPhase && read.position == 4.0, "beat → setBeatPhase");
+        check(mailbox.consume(read) && read.action == SyncAction::setTempo && read.tempo == 96.0, "alien tempo → setTempo");
+        check(mailbox.consume(read) && read.action == SyncAction::stop, "alien stop → stop");
+    }
     remote.stop();
     check(!remote.isListening(), "stopped");
     got.clear();
+    clocks.clear();
     sender.send(juce::OSCMessage("/transport/stop"));
     for (int i = 0; i < 10; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
-    check(got.empty(), "nothing arrives once it is stopped");
+    check(got.empty() && clocks.empty(), "nothing arrives once it is stopped");
 
     // Feedback send: OscFeedback reaches a loopback receiver; bad ports/hosts are refused.
     OscFeedback feedback;
@@ -160,5 +219,5 @@ int main() {
     check(capture.got.empty(), "nothing is sent once feedback is disconnected");
     capture.stop();
 
-    std::cout << "PASS: OSC control validation, settings, listen loopback and feedback send\n";
+    std::cout << "PASS: OSC control validation, settings, listen loopback, feedback send and clock sync\n";
 }

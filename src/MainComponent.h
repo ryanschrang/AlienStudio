@@ -428,6 +428,7 @@ public:
         audio.addAudioCallback(&engine);
         // Opt-in OSC remote control (OscRemote.xml in the application-data folder); off unless that file turns it on.
         oscRemote.trackCount = [this] { return controller.document().trackCount(); };
+        oscRemote.onClock = [this](const alien::osc_control::ClockAction& clock) { applyOscClock(clock); };
         oscRemote.onAction = [this](const alien::osc_control::Action& action) { applyOscAction(action); };
         applyOscRuntime(alien::loadOscSettings(alien::oscSettingsFile()), false);
         const auto oscStatus = oscRuntimeStatusText();
@@ -630,9 +631,46 @@ private:
 
     // PARITY-19 slice 1: one accepted OSC message, on the message thread, through the same commands a mapped MIDI
     // control uses (a fader move within the history's coalescing time is one Undo step; transport and tempo are plain).
+    bool oscClockFollowActive() const noexcept {
+        return oscSettings.clockFollowEnabled
+            && engine.syncSource.load(std::memory_order_acquire) == alien::SyncSource::osc;
+    }
+
+    // Message thread only: publish SyncCommands when Sync: OSC + clock follow are on.
+    void applyOscClock(const alien::osc_control::ClockAction& clock) {
+        if (!oscClockFollowActive()) return;
+        using ClockKind = alien::osc_control::ClockKind;
+        const auto generation = engine.externalSync.generation();
+        if (generation == 0) return;
+        const double nowMs = juce::Time::getMillisecondCounterHiRes();
+        const double tempo = engine.bpm.load(std::memory_order_relaxed);
+        alien::SyncCommand command{generation, alien::SyncSource::osc, alien::SyncAction::stop, 0.0, tempo, 0, nowMs};
+        switch (clock.kind) {
+        case ClockKind::start:
+            command.action = alien::SyncAction::start;
+            break;
+        case ClockKind::stop:
+            command.action = alien::SyncAction::stop;
+            break;
+        case ClockKind::tempo:
+            command.action = alien::SyncAction::setTempo;
+            command.tempo = clock.value;
+            break;
+        case ClockKind::beat:
+            command.action = alien::SyncAction::setBeatPhase;
+            command.position = clock.value;
+            break;
+        }
+        engine.externalSync.publish(command);
+    }
+
     void applyOscAction(const alien::osc_control::Action& action) {
         using Kind = alien::osc_control::Kind;
         using namespace alien::command;
+        // When OSC is the sync source, play/stop/tempo already go through applyOscClock → SyncCommand.
+        if (oscClockFollowActive()
+            && (action.kind == Kind::play || action.kind == Kind::stop || action.kind == Kind::tempo))
+            return;
         const bool countIn = engine.recording.phase.load() == alien::RecordControls::countIn;
         CommandEngine commands(controller);
         const auto key = "OSC " + juce::String(static_cast<int>(action.kind)) + " " + juce::String(action.track);
@@ -929,7 +967,7 @@ private:
         topBar.onPlayToggled = [this] { togglePlay(); };
         topBar.onSyncSourceChanged = [this](int source) {
             using alien::SyncSource;
-            const auto selected = static_cast<SyncSource>(juce::jlimit(0, static_cast<int>(SyncSource::mtc), source));
+            const auto selected = static_cast<SyncSource>(juce::jlimit(0, static_cast<int>(SyncSource::osc), source));
             const auto previous = engine.syncSource.load();
             engine.externalSync.advanceGeneration();
             engine.syncSource.store(selected, std::memory_order_release);
@@ -949,7 +987,15 @@ private:
                 statusBar.setProjectStatus("Ableton Link sync enabled. Waiting for a Link peer.", {});
             else if (selected == SyncSource::midiClock)
                 statusBar.setProjectStatus("MIDI Clock sync enabled. Waiting for MIDI clock input.", {});
-            else statusBar.setProjectStatus("External sync is off.", {});
+            else if (selected == SyncSource::osc) {
+                refreshOscSettingsPanelStatus();
+                if (!oscSettings.clockFollowEnabled)
+                    statusBar.setProjectStatus("OSC sync selected, but clock follow is off in OSC settings.", {});
+                else if (!oscRemote.isListening())
+                    statusBar.setProjectStatus("OSC sync enabled. Turn on listen in OSC settings; waiting for clock messages.", {});
+                else
+                    statusBar.setProjectStatus("OSC sync enabled. Waiting for /tempo, /beat, or /transport play|stop.", {});
+            } else statusBar.setProjectStatus("External sync is off.", {});
         };
         controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
         controllerDispatcher.launchClip = [this](int track, int scene) { sessionView.handleControllerClip(track, scene); };
@@ -2730,6 +2776,12 @@ private:
             parts.add("Feedback failed (" + oscSettings.feedbackHost + ":" + juce::String(oscSettings.feedbackPort) + ")");
         else
             parts.add("Feedback off");
+        if (!oscSettings.clockFollowEnabled)
+            parts.add("Clock follow off");
+        else if (engine.syncSource.load(std::memory_order_acquire) == alien::SyncSource::osc)
+            parts.add(oscRemote.isListening() ? "Clock sync: Sync OSC active" : "Clock sync: Sync OSC (listen off)");
+        else
+            parts.add("Clock follow ready (choose Sync: OSC)");
         return parts.joinIntoString(" · ");
     }
 
