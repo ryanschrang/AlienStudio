@@ -47,4 +47,11 @@ struct MacroFollower {
         return std::clamp(envelope + (level - envelope) * step, 0.0f, 1.0f);
     }
 };
+// PARITY-34 part 4: the choices the macro menu offers for the response curve and threshold, from loudest-weighted to
+// quietest-weighted and from off to half the level. Each is a valid MacroFollower value.
+inline constexpr float followerCurves[] = {-1.0f, -0.5f, 0.0f, 0.5f, 1.0f};
+inline constexpr const char* followerCurveNames[] = {"Square (loud parts count more)", "Gentle, loud parts count more", "Straight",
+                                                     "Gentle, quiet parts count more", "Square root (quiet parts count more)"};
+inline constexpr float followerThresholds[] = {0.0f, 0.05f, 0.1f, 0.25f, 0.5f};
+inline constexpr const char* followerThresholdNames[] = {"Off", "5% of full level", "10% of full level", "25% of full level", "50% of full level"};
 } // namespace alien

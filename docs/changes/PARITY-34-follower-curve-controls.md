@@ -1,0 +1,2 @@
+roadmap-id: T2-02
+roadmap: the envelope follower on a rack macro has on-screen Response curve and Threshold choices in the macro's menu (PARITY-34 part 4; five curves from Square to Square root and thresholds Off, 5, 10, 25 and 50 % of full level), each one Undo step through SetMacroFollower, no format change; RackMacroCommandTests check the choices are valid and that the command takes each one; not tried by hand, Windows listening pending
