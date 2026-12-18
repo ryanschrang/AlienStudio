@@ -84,6 +84,7 @@ struct Appearance {
     juce::String customPath;
     float scale{1.0f};
     locale::Language language{locale::Language::english};
+    bool wheelMovesControls{true};   // REQ-14
 };
 
 inline juce::File appearanceFile() {
@@ -204,6 +205,7 @@ inline juce::var toVar(const Appearance& appearance) {
     root->setProperty("customTheme", appearance.customPath);
     root->setProperty("scale", snapUiScale(appearance.scale));
     root->setProperty("language", locale::languageId(appearance.language));
+    root->setProperty("wheelMovesControls", appearance.wheelMovesControls);
     return juce::var(root);
 }
 
@@ -233,6 +235,7 @@ inline Appearance loadAppearance(const juce::File& file, bool* ok = nullptr) {
     }
     if (parsed.hasProperty("language"))
         appearance.language = locale::languageFromId(parsed["language"].toString());
+    if (parsed.hasProperty("wheelMovesControls")) appearance.wheelMovesControls = static_cast<bool>(parsed["wheelMovesControls"]);
     if (ok != nullptr) *ok = true;
     return appearance;
 }

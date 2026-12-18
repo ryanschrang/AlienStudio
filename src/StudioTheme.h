@@ -156,6 +156,9 @@ inline void applyPalette(const Palette& palette) {
     colours::thumb = palette.thumb;
 }
 
+// REQ-14: off, the mouse wheel leaves faders and knobs alone and scrolls whatever is behind them. Message thread.
+inline bool wheelMovesControls = true;
+
 inline juce::Colour trackColour(int index) {
     static const std::array<juce::Colour, 8> palette{
         juce::Colour(0xff4fe0b6), juce::Colour(0xff9d85ff), juce::Colour(0xffffb547), juce::Colour(0xffff6f9f),
@@ -431,6 +434,12 @@ inline void drawGlyph(juce::Graphics& g, Glyph glyph, juce::Rectangle<float> r, 
 class StudioLookAndFeel final : public juce::LookAndFeel_V4 {
 public:
     StudioLookAndFeel() { applyCurrentColours(); }
+
+    // Every slider asks for its layout when it is resized or the look and feel changes, so this reaches them all.
+    juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override {
+        slider.setScrollWheelEnabled(wheelMovesControls);
+        return juce::LookAndFeel_V4::getSliderLayout(slider);
+    }
 
     // Copies the current palette into every stock control colour. Call it after applyPalette.
     void applyCurrentColours() {
