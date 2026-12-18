@@ -19,10 +19,15 @@ public:
     static constexpr int noteCount = 16 * 128;
     enum class Mode { off, drums, clips, synth };
     enum Result { unused = -3, consume = -2, forward = -1 };
-    enum class Layout { apcMiniMk2, mpd218, launchpad, mpkMini };
+    enum class Layout { apcMiniMk2, mpd218, launchpad, mpkMini, flkey2Mini };
     static constexpr std::array<int, size> keys(Layout layout) noexcept {
         switch (layout) {
             case Layout::apcMiniMk2: return {56, 57, 58, 59, 48, 49, 50, 51, -1, -1, -1, -1, -1, -1, -1, -1};
+            case Layout::flkey2Mini: {
+                std::array<int, size> result{};
+                for (int pad = 0; pad < size; ++pad) result[pad] = 9 * 128 + 84 + pad;
+                return result;
+            }
             case Layout::mpkMini:
             case Layout::mpd218: {
                 std::array<int, size> result{};

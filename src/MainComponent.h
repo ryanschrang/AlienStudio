@@ -2507,6 +2507,7 @@ private:
             panel->onSave = [this] { savePadBankSettings(); };
             panel->onConnectMpk = [this] { return devicesView.midi().connectMpkPads(); };
             panel->onConnectMpd = [this] { return devicesView.midi().connectMpd218Pads(); };
+            panel->onConnectFlkey = [this] { return devicesView.midi().connectFlkeyPads(); };
             const auto& project = controller.document();
             using Mode = alien::MidiPadBank::Mode;
             using ClipState = alien::launchpad_x::ClipState;

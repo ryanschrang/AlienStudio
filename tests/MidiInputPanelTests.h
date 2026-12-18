@@ -66,14 +66,21 @@ static void checkMidiInputPanel() {
     backend.devices.push_back({"mpd", "Akai Professional MPD218"});
     require(panel.connectMpd218Pads().contains("connected") && backend.lastOpened == "mpd",
             "Connect MPD218 enables its own MIDI endpoint");
+    backend.devices.push_back({"novDaw", "MIDIIN2 (FLkey Mini MK2 MIDI)"});
+    backend.devices.push_back({"novPerformance", "FLkey Mini MK2 25 MIDI In"});
+    require(panel.connectFlkeyPads().contains("connected") && backend.lastOpened == "novPerformance",
+            "Connect FLkey enables the performance endpoint instead of the HUI port");
     auto* profile = dynamic_cast<juce::ComboBox*>(control("MIDI controller profile"));
     auto* assignments = dynamic_cast<juce::ComboBox*>(control("MIDI pad or knob assignment"));
-    require(profile && assignments && profile->getNumItems() == 6, "profile picker contains MPD218");
+    require(profile && assignments && profile->getNumItems() == 7, "profile picker contains MPD218 and FLkey Mini");
     profile->setSelectedId(6, juce::sendNotificationSync);
     require(assignments->getNumItems() == 66 && assignments->getItemText(47) == "Pad C 16"
         && assignments->getItemText(65) == "Knob C 6", "MPD editor shows all hardware banks");
     profile->setSelectedId(5, juce::sendNotificationSync);
     require(assignments->getNumItems() == 24, "switching to MPK restores its assignment count");
+    profile->setSelectedId(7, juce::sendNotificationSync);
+    require(assignments->getNumItems() == 0 && !assignments->isEnabled(),
+            "FLkey profile directs custom controls to MIDI Learn");
     for (auto* c : panel.getChildren()) if (c->isVisible())
         require(panel.getLocalBounds().contains(c->getBounds()), "MIDI controls fit the smallest app width");
     host.removeFromDesktop();
@@ -119,6 +126,17 @@ static void checkMidiPadBankPanel() {
     padBank.onConnectMpd = [] { return juce::String("MPD218 connected. Hit a pad in Note mode."); };
     connectMpd->onClick();
     require(bank.count() == 16, "MPD quick connection shows all sixteen physical pads");
+    auto* connectFlkey = dynamic_cast<juce::TextButton*>(find("Connect FLkey"));
+    require(connectFlkey && padBank.getLocalBounds().contains(connectFlkey->getBounds()),
+            "FLkey connection button fits the Pad Bank");
+    count->setSelectedId(8, juce::sendNotificationSync);
+    padBank.onConnectFlkey = [] { return juce::String("FLkey 2 Mini connected. Choose a layout or use MIDI Learn."); };
+    connectFlkey->onClick();
+    require(bank.count() == 16 && bank.binding(15) == 9 * 128 + 51,
+            "FLkey quick connection shows all 16 pads while retaining bindings");
+    layout->setSelectedId(5, juce::sendNotificationSync);
+    require(bank.count() == 16 && bank.binding(0) == 9 * 128 + 84 && bank.binding(15) == 9 * 128 + 99,
+            "FLkey chromatic layout maps channel 10");
     count->setSelectedId(16, juce::sendNotificationSync);
     refresh();
     require(last->isVisible() && padBank.getLocalBounds().contains(last->getBounds()), "16 pads display both MPK banks");
