@@ -1789,4 +1789,149 @@ private:
     bool ready{}, snapNext{true};
 };
 
+// Grain Delay: delay-line grains with Hann windows (Ableton Grain Delay–inspired lite).
+// Parameters: grain size, pitch (with per-grain scatter), density, mix. Dry and wet share
+// the sample index (no fixed latency). Storage is prepared up front; process() is RT-safe.
+class GrainDelay {
+public:
+    struct Settings {
+        double sizeMs{40};   // 1..150
+        double pitch{0};     // -12..+12 semitones (base transpose)
+        double density{0.5}; // 0..1 spawn density / overlap
+        double mix{0.5};
+    };
+    static constexpr double maxGrainMs = 150.0;
+    static constexpr double maxHistorySeconds = 0.5;
+    static constexpr int maxVoices = 16;
+    static constexpr double scatterSemitones = 4.0; // ± scatter scaled by density
+    static constexpr double lookbackMs = 20.0;       // grain start offset behind the write head
+
+    void prepare(double sampleRate) {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        capacity = std::max(8, static_cast<int>(std::ceil(maxHistorySeconds * rate)) + 8);
+        historyL.assign(static_cast<std::size_t>(capacity), 0.0f);
+        historyR.assign(static_cast<std::size_t>(capacity), 0.0f);
+        mix.configure(rate, 12);
+        ready = true;
+        reset();
+    }
+    void reset() noexcept {
+        std::fill(historyL.begin(), historyL.end(), 0.0f);
+        std::fill(historyR.begin(), historyR.end(), 0.0f);
+        write = 0; filled = 0; spawnCountdown = 0; rng = 0xC2B2AE35u; snapNext = true;
+        for (auto& g : grains) g = {};
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (!ready || samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) {
+            return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
+        };
+        s.sizeMs = bounded(s.sizeMs, 1, maxGrainMs, 40);
+        s.pitch = bounded(s.pitch, -12, 12, 0);
+        s.density = bounded(s.density, 0, 1, 0.5);
+        s.mix = bounded(s.mix, 0, 1, 0.5);
+        const int grainLen = std::clamp(static_cast<int>(std::lround(s.sizeMs * 0.001 * rate)), 2, capacity - 2);
+        // Density 0 → ~2 grains/s, 1 → near-continuous overlap (~1/grainLen).
+        const double spawnHz = 2.0 + s.density * (std::max(4.0, rate / static_cast<double>(grainLen)) - 2.0);
+        const double spawnInterval = rate / spawnHz;
+        if (snapNext) {
+            mix.reset(s.mix);
+            snapNext = false;
+            spawnCountdown = 0;
+        }
+        mix.setTarget(s.mix);
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            historyL[static_cast<std::size_t>(write)] = static_cast<float>(dryL);
+            historyR[static_cast<std::size_t>(write)] = static_cast<float>(dryR);
+            write = write + 1 == capacity ? 0 : write + 1;
+            if (filled < capacity) ++filled;
+
+            if (spawnCountdown <= 0) {
+                spawnGrain(grainLen, s.pitch, s.density);
+                spawnCountdown += spawnInterval;
+            }
+            spawnCountdown -= 1.0;
+
+            double wetL = 0, wetR = 0;
+            int active = 0;
+            for (auto& g : grains) {
+                if (!g.on) continue;
+                ++active;
+                const double env = hann(g.age / static_cast<double>(std::max(1, g.length - 1)));
+                double sampleL = 0, sampleR = 0;
+                readAt(g.pos, sampleL, sampleR);
+                wetL += sampleL * env;
+                wetR += sampleR * env;
+                g.pos += g.rate;
+                while (g.pos >= capacity) g.pos -= capacity;
+                while (g.pos < 0) g.pos += capacity;
+                ++g.age;
+                if (g.age >= g.length) g.on = false;
+            }
+            // Keep overlapping grains near one-grain level.
+            if (active > 1) {
+                const double scale = 1.0 / std::sqrt(static_cast<double>(active));
+                wetL *= scale; wetR *= scale;
+            }
+
+            const double amount = mix.advance(1);
+            left[i] = static_cast<float>(dryL * (1.0 - amount) + wetL * amount);
+            right[i] = static_cast<float>(dryR * (1.0 - amount) + wetR * amount);
+        }
+    }
+private:
+    struct Grain {
+        bool on{};
+        int age{}, length{};
+        double pos{}, rate{1};
+    };
+    static double hann(double t) noexcept {
+        t = std::clamp(t, 0.0, 1.0);
+        return 0.5 - 0.5 * std::cos(2.0 * pi * t);
+    }
+    void spawnGrain(int length, double pitchSemitones, double density) noexcept {
+        int slot = -1;
+        for (int i = 0; i < maxVoices; ++i) if (!grains[static_cast<std::size_t>(i)].on) { slot = i; break; }
+        if (slot < 0) {
+            // Steal the oldest (highest age fraction).
+            double worst = -1;
+            for (int i = 0; i < maxVoices; ++i) {
+                const auto& g = grains[static_cast<std::size_t>(i)];
+                const double progress = g.length > 0 ? static_cast<double>(g.age) / static_cast<double>(g.length) : 1;
+                if (progress > worst) { worst = progress; slot = i; }
+            }
+        }
+        auto& g = grains[static_cast<std::size_t>(slot)];
+        g.on = true; g.age = 0; g.length = length;
+        // Start a short lookback behind the newest sample so pitch playback has room.
+        const int lookback = std::clamp(static_cast<int>(std::lround(lookbackMs * 0.001 * rate)), 2, std::max(2, filled - 1));
+        g.pos = static_cast<double>(write - 1 - lookback);
+        while (g.pos < 0) g.pos += capacity;
+        rng = rng * 1664525u + 1013904223u;
+        const double unit = static_cast<double>(rng >> 8) / static_cast<double>(1u << 24); // ~0..1
+        const double scatter = (unit * 2.0 - 1.0) * scatterSemitones * density;
+        g.rate = std::pow(2.0, (pitchSemitones + scatter) / 12.0);
+    }
+    void readAt(double index, double& outL, double& outR) const noexcept {
+        if (filled < 2) { outL = outR = 0; return; }
+        while (index < 0) index += capacity;
+        while (index >= capacity) index -= capacity;
+        const int i0 = static_cast<int>(index);
+        const int i1 = i0 + 1 < capacity ? i0 + 1 : 0;
+        const double t = index - i0;
+        const double l0 = historyL[static_cast<std::size_t>(i0)], l1 = historyL[static_cast<std::size_t>(i1)];
+        const double r0 = historyR[static_cast<std::size_t>(i0)], r1 = historyR[static_cast<std::size_t>(i1)];
+        outL = l0 + t * (l1 - l0);
+        outR = r0 + t * (r1 - r0);
+    }
+    double rate{44100}, spawnCountdown{};
+    int capacity{8}, write{}, filled{};
+    std::uint32_t rng{0xC2B2AE35u};
+    Smoother mix;
+    std::array<Grain, maxVoices> grains{};
+    std::vector<float> historyL, historyR;
+    bool ready{}, snapNext{true};
+};
+
 } // namespace alien::dsp

@@ -1078,6 +1078,16 @@ private:
     std::unique_ptr<Attachments::ComboBoxAttachment> intervalAttachment;
 };
 
+class GrainDelayEditor final : public EffectEditor {
+public:
+    explicit GrainDelayEditor(GrainDelayEffect& e) : EffectEditor(e, juce::Colour(0xffc49be8), 640, 220) {
+        addKnob(graindelay::size, "Size"); addKnob(graindelay::pitch, "Pitch");
+        addKnob(graindelay::density, "Density"); addKnob(graindelay::mix, "Mix");
+        finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1245,6 +1255,7 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
     if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
     if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
+    if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }
