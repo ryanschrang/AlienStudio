@@ -4,19 +4,55 @@
 // channel-voice packets (one word) or upgraded to MIDI 2.0 channel-voice packets (two words) with the spec's
 // min-center-max scaling, and defines the output backend contract: a fixture backend for CI, and a Windows backend
 // that probes Windows MIDI Services and refuses cleanly while this build has no App SDK to open an endpoint.
-// Not routed into the MIDI Out panel yet. Out of scope: SysEx over UMP, MIDI-CI, per-note controllers, jitter-reduction timestamps.
+// Wired into the MIDI Out panel for UMP-capable targets (or MIDI 2.0 opt-in); MIDI 1.0 ports keep the JUCE path.
+// Out of scope: SysEx over UMP, MIDI-CI, per-note controllers, App SDK output endpoint open, jitter-reduction timestamps.
 #include "Midi2UmpInput.h"
+#include "MidiOutputEngine.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace alien::midi2 {
 
 enum class UmpMode : std::uint8_t { midi1, midi2 };
+
+inline constexpr std::string_view umpOutputIdPrefix = "ump:";
+
+inline bool isUmpOutputId(std::string_view id) noexcept {
+    return id.size() > umpOutputIdPrefix.size()
+        && id.compare(0, umpOutputIdPrefix.size(), umpOutputIdPrefix) == 0;
+}
+
+inline std::string makeUmpOutputId(std::string_view endpointId) {
+    std::string out;
+    out.reserve(umpOutputIdPrefix.size() + endpointId.size());
+    out.append(umpOutputIdPrefix);
+    out.append(endpointId);
+    return out;
+}
+
+inline std::string_view stripUmpOutputId(std::string_view id) noexcept {
+    return isUmpOutputId(id) ? id.substr(umpOutputIdPrefix.size()) : id;
+}
+
+inline const char* availabilityMessageOut(Availability a) noexcept {
+    switch (a) {
+    case Availability::ready: return "UMP output ready";
+    case Availability::osNotSupported: return "UMP output requires Windows MIDI Services";
+    case Availability::serviceUnavailable: return "Windows MIDI Services not detected";
+    case Availability::sdkRuntimeUnavailable:
+        return "Windows MIDI Services App SDK runtime not linked; UMP output open deferred";
+    case Availability::noEndpoint: return "No UMP-capable MIDI output endpoint";
+    case Availability::openFailed: return "Could not open UMP MIDI output endpoint";
+    case Availability::refused: return "UMP output refused";
+    }
+    return "UMP output unavailable";
+}
 
 struct UmpPacketOut {
     std::array<std::uint32_t, 2> words{};
@@ -84,6 +120,36 @@ public:
     virtual void close() = 0;
 };
 
+// Encode one MIDI 1.0 message (channel-voice or supported realtime) and send it.
+// Stack-only; SysEx / MTC / other multi-byte system messages are refused in this slice.
+inline bool sendMidi1Bytes(UmpOutputConnection& out, const std::uint8_t* bytes, std::size_t size,
+                           UmpMode mode = UmpMode::midi1, std::uint8_t group = 0) noexcept {
+    if (bytes == nullptr || size == 0 || size > 3) return false;
+    const int status = bytes[0];
+    const int data1 = size >= 2 ? bytes[1] : 0;
+    const int data2 = size >= 3 ? bytes[2] : 0;
+    if (size == 1) {
+        if (status < 0xf8) return false;
+    } else if (status < 0x80 || status > 0xef) {
+        return false;
+    }
+    const auto packet = encode(status, data1, data2, group, mode);
+    if (!packet) return false;
+    return out.send(packet.words.data(), packet.count);
+}
+
+// Drain completed MIDI Out pipe events into a UMP connection (message/worker thread).
+// Skips events that cannot be encoded; never allocates.
+inline std::size_t drainPipeToUmp(MidiOutputPipe& pipe, UmpOutputConnection& out,
+                                  UmpMode mode = UmpMode::midi1, std::uint8_t group = 0) noexcept {
+    std::size_t sent = 0;
+    MidiOutputPipe::Event event;
+    while (pipe.popCompleted(event)) {
+        if (sendMidi1Bytes(out, event.bytes.data(), event.size, mode, group)) ++sent;
+    }
+    return sent;
+}
+
 class UmpOutputBackend {
 public:
     virtual ~UmpOutputBackend() = default;
@@ -147,7 +213,7 @@ private:
 };
 
 // Windows MIDI Services output. It shares the input backend's probe (same service, same SDK condition) and, like
-// it, refuses to open an endpoint until the App SDK is linked.
+// it, refuses to open an endpoint until the App SDK output path is linked (separate from input App SDK).
 class WindowsUmpOutputBackend final : public UmpOutputBackend {
 public:
     Availability probe() override { refuse = probing.probe(); return refuse; }
@@ -160,6 +226,7 @@ public:
     Availability lastRefuse() const noexcept override { return refuse; }
     void setProbeOverride(Availability forced) noexcept { probing.setProbeOverride(forced); }
     void clearProbeOverride() noexcept { probing.clearProbeOverride(); }
+    void invalidateProbe() noexcept { probing.invalidateProbe(); }
 
 private:
     WindowsUmpInputBackend probing;

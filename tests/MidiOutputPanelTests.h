@@ -17,8 +17,13 @@ static void checkMidiOutputPanel() {
     alien::MidiOutputPanel panel(pipes, &backend);
     panel.setBounds(0, 0, 800, 32);
     juce::ComboBox* outputs = nullptr;
-    for (auto* c : panel.getChildren()) if (c->getName() == "MIDI output device") outputs = dynamic_cast<juce::ComboBox*>(c);
+    juce::ToggleButton* midi2 = nullptr;
+    for (auto* c : panel.getChildren()) {
+        if (c->getName() == "MIDI output device") outputs = dynamic_cast<juce::ComboBox*>(c);
+        if (c->getName() == "UMP MIDI 2.0 encode") midi2 = dynamic_cast<juce::ToggleButton*>(c);
+    }
     require(outputs != nullptr, "the MIDI output list is there");
+    require(midi2 != nullptr, "the MIDI 2.0 UMP opt-in toggle is there");
     require(outputs->getNumItems() == 3 && outputs->getItemText(2) == "MPK mini IV" && outputs->getSelectedId() == 1,
         "ports present at startup are listed after None");
     for (int i = 0; i < 25; ++i) panel.tick();
@@ -33,5 +38,43 @@ static void checkMidiOutputPanel() {
     };
     outputs->setSelectedId(3, juce::sendNotificationSync);
     require(changes == 1, "choosing a port reports it once");
-    std::cout << "MIDI output list (startup ports, later ports, choosing one) passed\n";
+
+    // UMP-capable fixture endpoints appear alongside MIDI 1.0 ports; open refuses cleanly when not UMP-capable.
+    alien::midi2::FixtureUmpOutputBackend ump;
+    ump.setEndpoints({{"ump-synth", "Fixture UMP", true}, {"no-ump", "Plain", false}});
+    Backend midi1;
+    midi1.devices = {{"gs", "Microsoft GS Wavetable Synth"}};
+    std::array<alien::MidiOutputPipe, alien::midiOutputTracks> umpPipes;
+    alien::MidiOutputPanel umpPanel(umpPipes, &midi1, &ump);
+    umpPanel.setBounds(0, 0, 900, 32);
+    juce::ComboBox* umpOutputs = nullptr;
+    for (auto* c : umpPanel.getChildren())
+        if (c->getName() == "MIDI output device") umpOutputs = dynamic_cast<juce::ComboBox*>(c);
+    require(umpOutputs != nullptr && umpOutputs->getNumItems() == 3, "MIDI 1.0 plus one UMP-capable endpoint are listed");
+    require(umpOutputs->getItemText(2).contains("UMP"), "UMP endpoints are marked in the list");
+    int umpChanges = 0;
+    umpPanel.onTargetChanged = [&](int, const alien::MidiOutputTarget& target) {
+        ++umpChanges;
+        require(alien::midi2::isUmpOutputId(target.deviceIdentifier.toStdString()), "choosing UMP stores a ump: id");
+    };
+    umpOutputs->setSelectedId(3, juce::sendNotificationSync);
+    require(umpChanges == 1, "choosing a UMP endpoint reports it once");
+
+    // Without a ready UMP backend, UMP targets are not listed and open refuses.
+    alien::midi2::WindowsUmpOutputBackend refused;
+    refused.setProbeOverride(alien::midi2::Availability::sdkRuntimeUnavailable);
+    Backend midiOnly;
+    std::array<alien::MidiOutputPipe, alien::midiOutputTracks> refusedPipes;
+    alien::MidiOutputPanel refusedPanel(refusedPipes, &midiOnly, &refused);
+    juce::ComboBox* refusedOutputs = nullptr;
+    for (auto* c : refusedPanel.getChildren())
+        if (c->getName() == "MIDI output device") refusedOutputs = dynamic_cast<juce::ComboBox*>(c);
+    require(refusedOutputs != nullptr && refusedOutputs->getNumItems() == 3, "refused UMP probe lists only MIDI 1.0 ports");
+    juce::Label* refusedStatus = nullptr;
+    for (auto* c : refusedPanel.getChildren())
+        if (c->getName() == "MIDI output status") refusedStatus = dynamic_cast<juce::Label*>(c);
+    require(refusedStatus != nullptr && refusedStatus->getTooltip().contains("UMP"),
+        "status tooltip reports UMP availability when the backend refuses");
+
+    std::cout << "MIDI output list (startup ports, later ports, UMP endpoints, refuse) passed\n";
 }
