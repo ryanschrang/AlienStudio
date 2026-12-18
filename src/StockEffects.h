@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 28> catalog{{
+inline constexpr std::array<Info, 29> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -57,6 +57,8 @@ inline constexpr std::array<Info, 28> catalog{{
     {"cabinet", "Alien Cabinet/Amp", "Amp drive into a speaker-cabinet filter bank with character, cab type, tone, mix and output"},
     // T2-02 residual: Beat Repeat after Cabinet/Amp (append-only).
     {"beatrepeat", "Alien Beat Repeat", "Tempo-synced grid capture and gated looping with variation and mix"},
+    // T2-02 residual: Grain Delay after Beat Repeat (append-only).
+    {"graindelay", "Alien Grain Delay", "Granular delay with grain size, pitch/scatter, density and mix"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -166,6 +168,9 @@ inline const juce::StringArray& intervalNames() {
     static const juce::StringArray n{"1/32", "1/16", "1/8", "1/8 triplet", "1/4", "1/2", "1 bar", "2 bars"};
     return n;
 }
+}
+namespace graindelay {
+inline constexpr const char *size = "size", *pitch = "pitch", *density = "density", *mix = "mix";
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -1392,6 +1397,39 @@ private:
     dsp::BeatRepeat engine;
 };
 
+class GrainDelayEffect final : public Effect {
+public:
+    GrainDelayEffect() : Effect(catalog[28], layout()) {
+        size = source(graindelay::size); pitch = source(graindelay::pitch);
+        density = source(graindelay::density); mix = source(graindelay::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    double getTailLengthSeconds() const override { return dsp::GrainDelay::maxGrainMs * 0.001 + 0.05; }
+    dsp::GrainDelay::Settings settings() const noexcept {
+        dsp::GrainDelay::Settings s;
+        s.sizeMs = value(size); s.pitch = value(pitch); s.density = value(density); s.mix = value(mix);
+        return s;
+    }
+private:
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(graindelay::size, "Size", {1, 150, 40}, 40, millisecondsFormat()));
+        l.add(floatParameter(graindelay::pitch, "Pitch", {-12, 12, 0}, 0, plainFormat(" st", 1)));
+        l.add(floatParameter(graindelay::density, "Density", {0, 1, 0}, .5f, percentFormat()));
+        l.add(floatParameter(graindelay::mix, "Mix", {0, 1, 0}, .5f, percentFormat()));
+        return l;
+    }
+    Source size, pitch, density, mix;
+    dsp::GrainDelay engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1430,6 +1468,7 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[25].id) return std::make_unique<AutoFilterEffect>();
     if (id == catalog[26].id) return std::make_unique<CabinetAmpEffect>();
     if (id == catalog[27].id) return std::make_unique<BeatRepeatEffect>();
+    if (id == catalog[28].id) return std::make_unique<GrainDelayEffect>();
     return {};
 }
 
