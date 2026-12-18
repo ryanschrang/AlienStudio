@@ -694,7 +694,9 @@ static void rackQueueTests() {
             + static_cast<std::size_t>(alien::maxSessionTracks)
                 * (4 + 2) * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float))
             + static_cast<std::size_t>(alien::timeline::rackLanes)
-                * 4 * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float));
+                * 4 * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float))
+            // PARITY-15: each track's user-patch slot (three patches) is made with the engine.
+            + static_cast<std::size_t>(alien::maxSessionTracks) * (sizeof(alien::user_synth::LivePatchSlot) + 64);
         std::cout << "Engine heap after construction: " << std::fixed << std::setprecision(1)
                   << static_cast<double>(made) / (1024.0 * 1024.0) << " MiB (limit "
                   << static_cast<double>(engineLimit) / (1024.0 * 1024.0) << " MiB; rack hit queue "

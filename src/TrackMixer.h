@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <memory>
 #include <cmath>
 #include <optional>
 #include <string_view>
@@ -162,7 +163,9 @@ struct SoundControls {
 };
 
 struct TrackControls {
-    user_synth::LivePatchSlot customPatch;   // PARITY-15: a user patch for the track's synth (message thread publishes)
+    // PARITY-15: a user patch for the track's synth (the message thread publishes). On the heap, made with the engine,
+    // so an engine built on a test's stack does not grow by three patches a track.
+    std::unique_ptr<user_synth::LivePatchSlot> customPatch = std::make_unique<user_synth::LivePatchSlot>();
     std::atomic<CrossfadeSide> crossfadeSide{CrossfadeSide::off};
     std::atomic<int> preset{0}, instrument{0}, input{0}, monitor{0}, freezeScene{-1}, output{-1}, midiInputSource{-1}, midiInputChannel{0}, vca{-1};
     std::atomic<float> gain{1.0f}, pan{0.0f}, peak{0.0f}, stereoWidth{1.0f};
@@ -219,7 +222,7 @@ struct TrackControls {
         armed.store(s.armed); input.store(s.input); stereoInput.store(s.stereoInput); monitor.store(s.monitor);
         for (std::size_t r = 0; r < s.send.size(); ++r) { send[r].store(s.send[r]); sendPre[r].store(s.sendPre[r]); }
         setSound(s.drum, s.strings);
-        if (s.usesCustomPatch) customPatch.publish(s.customPatch); else customPatch.clear();
+        if (s.usesCustomPatch) customPatch->publish(s.customPatch); else customPatch->clear();
     }
     void setSplitPan(const SplitPanSettings& settings) noexcept {
         splitLeft.store(settings.left, std::memory_order_relaxed);

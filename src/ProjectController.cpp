@@ -1020,7 +1020,7 @@ bool ProjectController::setTrackSound(int track, int preset, bool drumKit) {
         settings.preset = preset;
         settings.usesCustomPatch = false;   // a factory sound replaces a user patch (PARITY-15)
         engine.tracks[static_cast<std::size_t>(track)].preset.store(preset);
-        engine.tracks[static_cast<std::size_t>(track)].customPatch.clear();
+        engine.tracks[static_cast<std::size_t>(track)].customPatch->clear();
     }
     return true;
 }
@@ -1034,7 +1034,7 @@ bool ProjectController::setTrackUserPatch(int track, int base, const Patch& patc
     settings.usesCustomPatch = true;
     settings.customPatch = patch;
     auto& controls = engine.tracks[static_cast<std::size_t>(track)];
-    controls.customPatch.publish(patch);   // before the preset, so the block that sees the base also sees the patch
+    controls.customPatch->publish(patch);   // before the preset, so the block that sees the base also sees the patch
     controls.instrument.store(0);
     controls.preset.store(base);
     return true;
@@ -1069,7 +1069,7 @@ void ProjectController::trackSettingsEdited(int track) {
     next.customPatch = previous.customPatch;
     if (next.preset != previous.preset && previous.usesCustomPatch) {   // another factory sound took the track over
         next.usesCustomPatch = false;
-        engine.tracks[static_cast<std::size_t>(track)].customPatch.clear();
+        engine.tracks[static_cast<std::size_t>(track)].customPatch->clear();
     }
     if(previous.frozen()) {
         next.preset=previous.preset;next.instrument=previous.instrument;next.freezeScene=previous.freezeScene;

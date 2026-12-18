@@ -128,22 +128,22 @@ static void projectSettingCommandChecks() {
         const cmd::SetTrackUserPatch set{1, 3, patch};
         alien::Patch heard{};
         const auto preview = commands.preview(cmd::Command{set});
-        require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && !engine->tracks[1].customPatch.consume(heard),
+        require(preview.ok && preview.changed && alien::sameContent(before, c.document()) && !engine->tracks[1].customPatch->consume(heard),
                 "SetTrackUserPatch Preview changes no track");
         const auto result = commands.execute(set);
         const auto& track = d.tracks[1].settings;
         require(result.ok && result.changed && track.usesCustomPatch && track.preset == 3 && track.instrument == 0 && track.customPatch.cutoff == 2345
                 && c.undoLabel() == "Change track sound", "SetTrackUserPatch stores the patch on the track");
-        require(engine->tracks[1].customPatch.consume(heard) && heard.cutoff == 2345 && heard.release == 1.5 && engine->tracks[1].preset.load() == 3
-                && !engine->tracks[0].customPatch.consume(heard), "the engine plays the patch on that track only");
+        require(engine->tracks[1].customPatch->consume(heard) && heard.cutoff == 2345 && heard.release == 1.5 && engine->tracks[1].preset.load() == 3
+                && !engine->tracks[0].customPatch->consume(heard), "the engine plays the patch on that track only");
         require(cmd::describe(c.document(), cmd::Command{set}).contains(alien::presetNames[3]), "SetTrackUserPatch names its base");
         require(commands.execute(set).ok && !commands.execute(set).changed, "the same patch again is no edit");
-        require(c.undo() && alien::sameContent(before, c.document()) && !engine->tracks[1].customPatch.consume(heard),
+        require(c.undo() && alien::sameContent(before, c.document()) && !engine->tracks[1].customPatch->consume(heard),
                 "Undo puts the factory sound back");
-        require(c.redo() && d.tracks[1].settings.usesCustomPatch && engine->tracks[1].customPatch.consume(heard) && heard.cutoff == 2345,
+        require(c.redo() && d.tracks[1].settings.usesCustomPatch && engine->tracks[1].customPatch->consume(heard) && heard.cutoff == 2345,
                 "Redo plays the patch again");
         require(commands.execute(cmd::SetTrackSound{1, 4, false}).changed && !d.tracks[1].settings.usesCustomPatch
-                && !engine->tracks[1].customPatch.consume(heard), "a factory sound on the track clears its patch");
+                && !engine->tracks[1].customPatch->consume(heard), "a factory sound on the track clears its patch");
         require(c.undo() && d.tracks[1].settings.usesCustomPatch, "undo the factory sound");
         require(!commands.execute(cmd::SetTrackUserPatch{1, -1, patch}).ok && !commands.execute(cmd::SetTrackUserPatch{99, 3, patch}).ok,
                 "a bad base or track is refused");
