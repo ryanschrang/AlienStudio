@@ -607,9 +607,12 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     if (e.kind == Kind::envelope) {
         const auto& r = *song.find(e.clips[0]);
         if (r.isPattern()) return refuse("Rack patterns have no envelopes.");
+        if ((e.target == timeline::ClipEnvelopeTarget::velocity || e.target == timeline::ClipEnvelopeTarget::cc)
+            && d.placementContent(r).audio != nullptr)
+            return refuse("Velocity and CC envelopes are for MIDI clips.");
         if (e.loop && (*e.loop < 0 || *e.loop > timeline::maxLength)) return refuse("An envelope loop is 0 (follow the clip) or a length in ticks.");
         if (!timeline::validEnvelope(e.points, e.target))
-            return refuse("An envelope holds up to 64 points in time order; volume is 0 to 2 and pan -1 to 1.");
+            return refuse("An envelope holds up to 64 points in time order; volume and velocity are 0 to 2, pan -1 to 1, and cc 0 to 1.");
     }
     if (e.kind == Kind::crossfade) {
         const auto* left = song.find(e.clips[0]); const auto* right = song.find(e.clips[1]);

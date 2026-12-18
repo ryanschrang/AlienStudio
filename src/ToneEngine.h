@@ -542,6 +542,7 @@ private:
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // belongs to the current Song snapshot
         ClipEnvelope volume, pan;      // at content ticks: offset + (tick - start)
+        ClipEnvelope velocity, cc;     // MIDI only: note velocity scale and CC1 (format 124)
         int liveFadeLeft{};
         double boundary{-1.0};         // sync when the playhead reaches this tick
         std::int64_t nextStep{};       // rack lanes: the next pattern step due, counted from the region's content start
@@ -729,21 +730,25 @@ private:
     void routeLiveChannelVoice(int status, int data1, int data2, std::uint8_t source) noexcept;
     // Where a track's clip sends its notes. MIDI-08 part 2: a note recorded with MPE expression comes with an
     // expression voice and plays on a synth channel of its own (see PianoRollScheduler).
+    // PARITY-18: a MIDI clip's velocity envelope scales note-ons (note-offs keep their velocity).
     struct PatternSend {
         ToneEngine* engine; std::size_t track;
-        void operator()(int n, float v, bool on) const noexcept { engine->sendPattern(track, n, v, on); }
+        float scaled(float velocity, bool on) const noexcept { return engine->clipVelocityScale(track, velocity, on); }
+        void operator()(int n, float v, bool on) const noexcept { engine->sendPattern(track, n, scaled(v, on), on); }
         void operator()(alien::ClipControl control) const noexcept { engine->sendPatternControl(track, control); }
         void group(const alien::PianoRollNote& note, float velocity, bool on) const noexcept {
-            engine->sendGroupedPattern(track, note, velocity, on);
+            engine->sendGroupedPattern(track, note, scaled(velocity, on), on);
         }
         void keySwitch(const alien::PianoRollNote& note, bool on) const noexcept { engine->sendKeySwitch(track, note, on); }
         void slide(const alien::PianoRollNote& note, float velocity, int samples) const noexcept {
-            engine->slidePattern(track, note, velocity, samples);
+            engine->slidePattern(track, note, scaled(velocity, true), samples);
         }
         void operator()(int n, float v, bool on, int voice, alien::NoteExpression::Value x) const noexcept {
-            engine->sendExpressivePattern(track, n, v, on, voice, x);
+            engine->sendExpressivePattern(track, n, scaled(v, on), on, voice, x);
         }
     };
+    float clipVelocityScale(std::size_t track, float velocity, bool on) const noexcept;
+    void applyMidiClipCc(std::size_t track, double contentTick) noexcept;
     // MIDI-08 part 3: a plug-in instrument gets an expressive clip note MPE-style, on a MIDI channel of its own
     // (pluginExpressionChannel + voice, 3..16; the clip's other notes stay on channel 2), with a 48-semitone bend
     // range and its bend, pressure and slide (CC 74) sent before the note and, once a block, whenever they change.
@@ -800,6 +805,9 @@ private:
     // and the start of the region that set it (a new region takes its level at once, without a ramp).
     struct MidiEnvelopeGain { float left{1.0f}, right{1.0f}; std::int64_t from{-1}; };
     std::array<MidiEnvelopeGain, sessionTracks> midiEnvelopeGains{};
+    // PARITY-18: last CC1 value sent from a MIDI clip's cc envelope (-1 = nothing yet this region).
+    std::array<int, sessionTracks> midiClipCcLast{};
+    static constexpr int midiClipCcController = 1;   // one CC: modulation wheel
     // Drum pads with an output of their own add to their track's buffer here, and pads with sends add to the returns' (ROADMAP 6.2).
     // A buffer is zero between blocks: the block that used it clears it after adding it in.
     std::array<juce::AudioBuffer<float>, sessionTracks> padRouteBuffers;

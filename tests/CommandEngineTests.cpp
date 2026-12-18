@@ -897,6 +897,41 @@ static void clipEnvelopeCommandChecks() {
     const auto* back = parsed ? std::get_if<cmd::SetSongClipEnvelope>(&*parsed) : nullptr;
     require(back && back->clip == set.clip && back->target == set.target && back->points == set.points, "SetSongClipEnvelope round-trips through its script form");
     require(!cmd::parse("SetSongClipEnvelope", juce::JSON::parse("{\"clip\": 1, \"target\": \"pitch\", \"points\": []}"), error), "an unknown target is refused");
+    // PARITY-18 residual: velocity and CC1 envelopes on a MIDI clip (format 124).
+    {
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::velocity, {{0, 2.0f}, {1920, 0.5f}}}).changed
+                    && song.regions[0].velocityEnvelope.size() == 2,
+                "a MIDI clip takes a velocity envelope");
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::cc, {{0, 0.0f}, {3840, 1.0f}}, 1920}).changed
+                    && song.regions[0].ccLoop == 1920,
+                "a MIDI clip takes a CC1 envelope with its own loop");
+        require(c.undo() && c.undo() && song.regions[0].velocityEnvelope.empty() && song.regions[0].ccEnvelope.empty(),
+                "undo removes velocity and CC envelopes");
+        const cmd::SetSongClipEnvelope velocity{id, alien::timeline::ClipEnvelopeTarget::velocity, {{0, 0.25f}}};
+        juce::String why;
+        const auto parsedVelocity = cmd::parse(cmd::name(cmd::Command{velocity}),
+                                               juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{velocity}))), why);
+        const auto* again = parsedVelocity ? std::get_if<cmd::SetSongClipEnvelope>(&*parsedVelocity) : nullptr;
+        require(again && again->target == alien::timeline::ClipEnvelopeTarget::velocity && again->points.size() == 1,
+                "velocity round-trips through the script form");
+        require(commands.execute(velocity).changed, "set a soft velocity envelope");
+        const auto soft = midiEnvelopeEnergy(song);
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::velocity, {{0, 1.0f}}}).changed, "full velocity");
+        const auto full = midiEnvelopeEnergy(song);
+        require(soft[0] > 0.1 && soft[0] < full[0] * 0.5, "a lower velocity envelope makes the note quieter");
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::velocity, {}}).changed, "clear velocity");
+        const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        alien::SessionProjectData loaded;
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::cc, {{0, 0.75f}}}).changed, "a CC point to save");
+        const auto withCc = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        require(alien::parseSessionProject(withCc, loaded, why) && loaded.timeline.regions[0].ccEnvelope.size() == 1
+                    && static_cast<int>(juce::JSON::parse(withCc).getProperty("version", 0)) >= 124,
+                "CC envelopes save in format 124");
+        auto old = juce::JSON::parse(withCc);
+        old.getDynamicObject()->setProperty("version", 123);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, why), "format 123 cannot hold velocity/CC envelopes");
+        (void)json;
+    }
 }
 
 // P0-04: SetExportSettings is one Undo step, is refused out of range and has a script form.

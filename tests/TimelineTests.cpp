@@ -944,6 +944,14 @@ static void envelopeChecks() {
     check(cut.split({id}, ticksPerBar) && cut.regions.size() == 2 && cut.regions[1].volumeEnvelope == ramp && cut.regions[1].offset == ticksPerBar, "both halves read the same envelope at their own place");
     Timeline longer = t;
     check(longer.stretch(id, 4 * ticksPerBar) && longer.regions[0].volumeEnvelope[1].tick == 2 * ticksPerBar, "stretching a clip stretches its envelopes");
+    // PARITY-18 residual: velocity and CC1 envelopes scale and stretch with the clip.
+    check(t.setEnvelope(id, ClipEnvelopeTarget::velocity, {{0, 2.0f}, {ticksPerBar, 0.5f}}, ticksPerBar)
+        && t.setEnvelope(id, ClipEnvelopeTarget::cc, {{0, 0.0f}, {ticksPerBar / 2, 1.0f}}), "velocity and CC envelopes are stored");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::cc, {{0, 1.5f}}), "CC values above 1 are refused");
+    Timeline midiStretch = t;
+    check(midiStretch.stretch(id, 4 * ticksPerBar) && midiStretch.regions[0].velocityEnvelope[1].tick == 2 * ticksPerBar
+              && midiStretch.regions[0].velocityLoop == 2 * ticksPerBar && midiStretch.regions[0].ccEnvelope[1].tick == ticksPerBar,
+          "stretching scales velocity/CC envelopes and their loops");
 }
 
 int main() {

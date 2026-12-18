@@ -220,7 +220,7 @@ juce::var arguments(const Command& command) {
     }
     if (const auto* c = std::get_if<SetSongClipEnvelope>(&command)) {
         object->setProperty("clip", static_cast<juce::int64>(c->clip));
-        object->setProperty("target", c->target == timeline::ClipEnvelopeTarget::volume ? "volume" : "pan");
+        object->setProperty("target", timeline::envelopeTargetName(c->target));
         juce::Array<juce::var> points;
         for (const auto& p : c->points) points.add(juce::Array<juce::var>{static_cast<juce::int64>(p.tick), static_cast<double>(p.value)});
         object->setProperty("points", points);
@@ -1138,12 +1138,14 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 201: { const int channel = integer("channel"); const int control = integer("controller"); command = ClearControllerMapping{channel, control, controllerSource()}; break; }
         case 203: { command = SetTrackMidiInput{integer("track"), integer("source"), integer("channel")}; break; }
         case 221: { const auto id = marker("clip"); command = StretchSongClip{id, wide("tick")}; break; }
-        case 223: {   // SetSongClipEnvelope: "points" is a list of [tick, value]
+        case 223: {   // SetSongClipEnvelope: "points" is a list of [tick, value]; target volume|pan|velocity|cc
             SetSongClipEnvelope edit;
             edit.clip = marker("clip");
             const auto target = text("target");
-            if (ok && target != "volume" && target != "pan") { error = commandName + " takes the target \"volume\" or \"pan\"."; ok = false; }
-            edit.target = target == "pan" ? timeline::ClipEnvelopeTarget::pan : timeline::ClipEnvelopeTarget::volume;
+            if (ok && !timeline::envelopeTargetFromName(target.toStdString(), edit.target)) {
+                error = commandName + " takes the target \"volume\", \"pan\", \"velocity\" or \"cc\".";
+                ok = false;
+            }
             const auto value = object != nullptr ? object->getProperty("points") : juce::var{};
             const auto* points = value.getArray();
             bool listed = points != nullptr;
