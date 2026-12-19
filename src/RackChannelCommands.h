@@ -29,6 +29,7 @@ struct Edit {
     std::int64_t frameStart{-1}, frameEnd{-1};   // zone: its new source frames (end exclusive; {0, 0} the whole file), or -1 to keep them
     rack::Granular granular;            // granular (T2-01): the channel's new granular settings
     rack::Resynthesis resynthesis;      // resynthesis (T2-01): the channel's new resynthesis
+    std::optional<Patch> patch;         // custom settings for the selected factory synth
     rack::Drum drum;                    // drum (INST-06): the channel's new drum settings
     rack::Strings strings;              // strings (INST-05 part 6): the channel's new string settings
     rack::SampleShape shape;            // shape (PARITY-28): the sample channel's new start, reverse, fine tune, envelope and filter
@@ -206,8 +207,13 @@ inline bool editRack(rack::Project& p, const Edit& e) {
     }
     case Kind::silence: return p.setSample(e.channel, "");
     case Kind::synth: {
-        const bool changed = p.setInstrumentPreset(e.channel, e.value);
-        if (changed) p.renameChannel(e.channel, alien::presetNames[static_cast<std::size_t>(e.value)]);
+        const bool changed = e.patch ? p.setInstrumentPatch(e.channel, e.value, *e.patch)
+            : p.setInstrumentPreset(e.channel, e.value);
+        if (changed) {
+            auto name = std::string(alien::presetNames[static_cast<std::size_t>(e.value)]);
+            if (e.patch) name += " (User)";
+            p.renameChannel(e.channel, std::move(name));
+        }
         return changed;
     }
     case Kind::plugin: {
@@ -348,6 +354,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
         break;
     case Kind::synth:
         if (e.value < 0 || e.value >= alien::presetCount) return "Synth presets are numbered 0 to " + juce::String(alien::presetCount - 1) + ".";
+        if (e.patch && !user_synth::validLive(e.value, *e.patch)) return "Invalid user synth patch.";
         break;
     case Kind::plugin:
         if (e.description.isEmpty() || e.description.toStdString().size() > rack::Project::maxPluginDescriptionBytes) return "A plugin instrument needs a description from the plugin list.";
