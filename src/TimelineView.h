@@ -2603,7 +2603,7 @@ private:
             menu.addItem(addChordFromClips, "Create chord from selected clips", selectedRange.first < selectedRange.second);
             if (found) {
                 for (int r = 0; r < 12; ++r) roots.addItem(rootBase + r, timeline::chordRootName(r), true, expected.root == r);
-                for (int q = 0; q < 9; ++q) qualities.addItem(qualityBase + q, timeline::chordQualityName(static_cast<ChordType>(q)), true, static_cast<int>(expected.quality) == q);
+                for (int q = 0; q < timeline::chordQualityCount; ++q) qualities.addItem(qualityBase + q, timeline::chordQualityName(static_cast<ChordType>(q)), true, static_cast<int>(expected.quality) == q);
                 menu.addSubMenu("Root", roots); menu.addSubMenu("Quality", qualities);
                 for (int row = 0; row < controller.document().trackCount(); ++row) {
                     tracks.push_back(controller.document().trackId(TrackRole::session, row));
@@ -2731,7 +2731,7 @@ private:
                 else if (id == remove) removeChord(expected, scope);
                 else if (id == resize && committed().loopStart == start && committed().loopEnd == end) { next.start = start; next.end = end; updateChord(expected, next, scope); }
                 else if (id >= rootBase && id < rootBase + 12) { next.root = id - rootBase; updateChord(expected, next, scope); }
-                else if (id >= qualityBase && id < qualityBase + 9) { next.quality = static_cast<ChordType>(id - qualityBase); updateChord(expected, next, scope); }
+                else if (id >= qualityBase && id < qualityBase + timeline::chordQualityCount) { next.quality = static_cast<ChordType>(id - qualityBase); updateChord(expected, next, scope); }
                 else if (id >= trackBase && id - trackBase < static_cast<int>(tracks.size())) {
                     createHarmonicMidi({scope, tracks[id - trackBase], expected});
                 }

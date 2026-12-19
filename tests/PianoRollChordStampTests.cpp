@@ -51,7 +51,9 @@ int main() {
 
     for (const auto type : { ChordType::major, ChordType::minor, ChordType::diminished,
                             ChordType::augmented, ChordType::suspended2, ChordType::suspended4,
-                            ChordType::dominant7, ChordType::major7, ChordType::minor7 }) {
+                            ChordType::dominant7, ChordType::major7, ChordType::minor7,
+                            ChordType::major6, ChordType::minor6, ChordType::diminished7,
+                            ChordType::halfDiminished7, ChordType::minorMajor7, ChordType::dominant7sus4 }) {
         settings.type = type;
         settings.inversion = 0;
         require(chordPitches(settings).count >= 3, "every exposed chord type generates pitches");
