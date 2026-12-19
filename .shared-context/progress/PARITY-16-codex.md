@@ -2,11 +2,11 @@ id: PARITY-16
 title: Real-time pitch-preserving Song warp
 agent: codex
 branch: codex/realtime-pitch-preserving-warp
-status: done
+status: review
 pr: https://github.com/ryanschrang/AlienStudio/pull/918
 files: docs only
 format-bump: none
-depends-on: merged #728 and #834
+depends-on: merged WARP-04 PR 921
 blocked-by: none
-next: none; the real-time pitch-preserving warp shipped as WARP-04 Live Stretch in #921, so the separate livePitchPreserving mode was dropped
-notes: TimelineTests pass including 0.5x to 2x pitch and stereo; MSVC syntax checks passed for engine, persistence, commands and Main.cpp before streamed fallback. 32-voice synthetic DSP timing at 64 frames: 0.514 ms p99, 0.583 ms maximum against 1.333 ms budget, excluding full app overhead. Actual device and listening checks pending.
+next: merge the reconciled status note
+notes: Live Stretch shipped in #921 (format 128), whose full Windows Debug CI passed. #925 reconciles the duplicate implementation and #923 fixed the script key. The source, tests and CMake configuration are identical to current main. The earlier WSOLA timing measurements do not apply to the merged Signalsmith mode. Streamed source and full-Song device/listening checks remain open.

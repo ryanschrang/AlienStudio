@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: #921 Live Stretch (WARP-04) plays decoded Song audio pitch-preserving in real time, following tempo and marker edits (format 128); #918 folded into it. Still open: long streamed sources, other live algorithms, Windows listening and CPU checks on a full Song.
+status-evidence: #921 Live Stretch (WARP-04, format 128) plays decoded Song audio pitch-preserving in real time, following tempo and marker edits. LiveStretchTests, TimelinePlaybackTests, SessionProjectTests, TimelineTests and CommandEngineTests are covered by passing Windows Debug CI. #918 reconciles its duplicate mode with #921. Still open: long streamed sources and other live algorithms. Windows listening and full-Song device timing pending.
