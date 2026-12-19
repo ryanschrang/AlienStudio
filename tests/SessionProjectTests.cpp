@@ -1413,7 +1413,32 @@ static void trackFolderProjectTests() {
             "a project without folders loads with none");
 }
 
+static void midiEnvelopeFormatChecks() {
+    alien::SessionProjectData source, loaded;
+    alien::PianoRollPattern pattern;
+    pattern.velocityEnvelope.points = {{0, .5f}, {960, 1.2f}};
+    pattern.ccEnvelope.points = {{0, 0.0f}, {480, 1.0f}};
+    pattern.ccEnvelope.repeat = 960;
+    source.clips[0][0].pattern = pattern;
+    source.clips[0][0].link = 23;
+    source.clips[0][1].pattern = pattern;
+    source.clips[0][1].link = 23;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error)
+        && loaded.clips[0][0].pattern->velocityEnvelope == pattern.velocityEnvelope
+        && loaded.clips[0][1].pattern->ccEnvelope == pattern.ccEnvelope, "MIDI envelopes round-trip in linked cells");
+    auto old = juce::JSON::parse(json);
+    old.getDynamicObject()->setProperty("version", 128);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "older formats refuse source MIDI modulation envelopes");
+    auto invalid = source;
+    pattern.ccEnvelope.points[0].value = .5f;
+    invalid.clips[0][1].pattern = pattern;
+    require(!invalid.valid(), "linked clips with divergent MIDI envelopes are refused");
+}
+
 int main() {
+    midiEnvelopeFormatChecks();
     macroFollowerFormatChecks();
     macroLfoFormatChecks();
     manyEffectsFormatChecks();

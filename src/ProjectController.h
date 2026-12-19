@@ -1036,7 +1036,11 @@ private:
     // The clip as the take records over it: its notes, with the loop recording length when it sets one.
     PianoRollPattern takeBase() const {
         auto base = doc.clip(take.track, take.scene).notes();
-        if (take.fixedSteps > 0) base.loopSteps = take.fixedSteps;
+        if (take.fixedSteps > 0) {
+            base.loopSteps = take.fixedSteps;
+            const auto length = static_cast<std::int64_t>(base.loopSteps) * PianoRollPattern::ticksPerStep;
+            base.velocityEnvelope.trim(length); base.ccEnvelope.trim(length);
+        }
         return base;
     }
     Take take;
