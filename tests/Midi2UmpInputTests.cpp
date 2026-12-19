@@ -59,7 +59,7 @@ static void feedPipeProgramBankOrderTests() {
     const auto token = pipe.beginSession();
     const std::array<std::uint32_t, 2> pc{
         midi2Word0(0, 0xc, 2, 0, 0x01),
-        (std::uint32_t{0} << 24) | (std::uint32_t{5} << 16) | (std::uint32_t{1} << 8) | 4
+        (std::uint32_t{5} << 24) | (std::uint32_t{1} << 8) | 4
     };
     require(feedPipe(pipe, token, pc.data(), pc.size()) == 2, "program-change UMP feeds");
     std::vector<std::array<int, 4>> controls;
