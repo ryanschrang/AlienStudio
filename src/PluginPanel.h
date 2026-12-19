@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include "PluginBrowser.h"
+#include "PluginLibraryView.h"
 #include "DeviceCommands.h"
 #include "PluginState.h"
 #include "SessionCapacity.h"
@@ -117,6 +118,12 @@ public:
         };
         target.onChange=[this]{updateAddButtons();resized();if(onTarget)onTarget(target.getSelectedId()-1);};
         scan.onClick=[this]{showScanMenu();}; cancelScan.onClick=[this]{if(onCancelScan)onCancelScan();};
+        // PLUGMAN-01: the Plugin Library covers the rest of the panel while it is open.
+        addAndMakeVisible(libraryButton); libraryButton.setButtonText("Library"); libraryButton.setName("Plugin library");
+        libraryButton.setClickingTogglesState(false);
+        libraryButton.setTooltip("One list of every plugin file with its state, the folders that are searched for plugins, and what to do about each one.");
+        libraryButton.onClick=[this]{showLibrary(!libraryMode);};
+        addChildComponent(library);
         addInstrument.onClick=[this]{if(onAdd)onAdd(true,browser.selectedChoice());};
         // With a layer or one of its FX selected, Add FX adds to that layer's own chain (part 3).
         addEffect.onClick=[this]{
@@ -175,6 +182,7 @@ public:
     }
     std::function<void(ScanCommand)> onScanCommand;
     std::function<void()> onCancelScan;
+    std::function<void()> onLibraryOpened;   // the Plugin Library was opened: fill it
     // The text to show beside a slot that has a problem (for example "FAILED - switched off"); empty when it is fine.
     // Arguments: destination (a track index, maxSessionTracks for Master FX, or a return's rack index after it) and slot (-1 instrument, 0.. FX).
     std::function<juce::String(int,int)> health;
@@ -378,6 +386,28 @@ public:
     // Whether a scanned plugin is blocked after crashing while hosted (T1-09); the browser marks it and it cannot be added.
     std::function<bool(const juce::PluginDescription&)> isBlocked;
     PluginBrowser& pluginBrowser() noexcept { return browser; }
+    PluginLibraryView& libraryView() noexcept { return library; }
+    bool libraryShown() const noexcept { return libraryMode; }
+    // Opens or closes the Plugin Library. The controls it covers are hidden (so Tab never reaches them) and
+    // come back exactly as they were.
+    void showLibrary(bool on){
+        if(libraryMode==on)return;
+        libraryMode=on;
+        if(on){
+            hiddenByLibrary.clear();
+            for(auto* c:getChildren())
+                if(c!=&target&&c!=&scan&&c!=&cancelScan&&c!=&libraryButton&&c!=&library&&c!=&status&&c->isVisible()){hiddenByLibrary.push_back(c);c->setVisible(false);}
+        }else{
+            for(auto* c:hiddenByLibrary)c->setVisible(true);
+            hiddenByLibrary.clear();
+        }
+        library.setVisible(on);
+        libraryButton.setButtonText(on?"Back to plugins":"Library");
+        libraryButton.setToggleState(on,juce::dontSendNotification);
+        if(!on)updateAddButtons();
+        resized();
+        if(on){if(onLibraryOpened)onLibraryOpened();library.focusSearch();}
+    }
     std::function<void(int,int)> onAction;
     std::function<void(int)> onPresets;   // the slot whose plugin presets to browse (-1 instrument, 0.. FX)
     juce::Component& presetsButton() noexcept { return presets; }
@@ -599,6 +629,13 @@ public:
         if(beside){auto right=r.removeFromRight(r.getWidth()-controlsWidth-20);browser.setBounds(right);r.removeFromRight(20);}
         auto row=r.removeFromTop(32);
         target.setBounds(row.removeFromLeft(190)); row.removeFromLeft(12); scan.setBounds(row.removeFromLeft(140)); row.removeFromLeft(8); cancelScan.setBounds(row.removeFromLeft(130));
+        libraryButton.setBounds(cancelScan.getRight()+8,cancelScan.getY(),juce::jmin(140,juce::jmax(0,getWidth()-20-cancelScan.getRight()-8)),cancelScan.getHeight());
+        if(libraryMode){
+            auto area=getLocalBounds().reduced(20).withTop(row.getBottom()+12);
+            status.setBounds(area.removeFromBottom(46));area.removeFromBottom(8);
+            library.setBounds(area);
+            return;
+        }
         r.removeFromTop(12);liveInput.setBounds(r.removeFromTop(30));
         if(!beside){r.removeFromTop(12);browser.setBounds(r.removeFromTop(juce::jmax(120,r.getHeight()-belowStackedBrowser)));}
         r.removeFromTop(12);row=r.removeFromTop(32);
@@ -850,6 +887,10 @@ private:
     ParallelRack parallelRack;             // the shown rack's parallel chains
     std::vector<int> effectChains;         // the chain of each of the shown rack's FX
     PluginBrowser browser;
+    PluginLibraryView library;
+    juce::TextButton libraryButton;
+    bool libraryMode{false};
+    std::vector<juce::Component*> hiddenByLibrary;
     juce::TextButton scan,cancelScan,addInstrument,addEffect,rename,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset,macroVariations,parallel;
     std::vector<std::uint64_t> convolutionSlots;
     std::array<juce::Slider,rackMacroCount> macroKnobs;
