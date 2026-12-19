@@ -1844,6 +1844,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                 static_cast<bool>(mute), static_cast<bool>(solo)};
             if (object->hasProperty("userPatch")) {   // PARITY-15: a saved user patch on the track's synth
                 if (formatVersion < 125) { error = "A track's user synth patch requires format 125."; return false; }
+                if (formatVersion < 130 && object->getProperty("userPatch").hasProperty(user_synth::tableKey)) { error = "A user wavetable requires format 130."; return false; }
                 const auto loaded = user_synth::fromVar(object->getProperty("userPatch"));
                 if (!loaded || loaded->base != track.preset) { error = "Invalid track user synth patch."; return false; }
                 track.usesCustomPatch = true;

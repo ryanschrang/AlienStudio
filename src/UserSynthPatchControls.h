@@ -66,7 +66,7 @@ inline bool validLevels(const Patch& patch) noexcept {
 inline bool sameEditable(const Patch& a, const Patch& b) noexcept {
     for (const auto& control : controls)
         if (a.*control.field != b.*control.field) return false;
-    return a.addLevels == b.addLevels;
+    return a.addLevels == b.addLevels && a.wtUser == b.wtUser;
 }
 
 inline bool validLive(int base, const Patch& patch) noexcept {

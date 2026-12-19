@@ -699,6 +699,10 @@ static void rackQueueTests() {
                 * (4 + 2) * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float))
             + static_cast<std::size_t>(alien::timeline::rackLanes)
                 * 4 * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float))
+            // INST-03 part 2: every synth voice holds the wavetable it reads (a pointer and a frame count) and every
+            // SynthEngine's Patch gains the user table's slot number.
+            + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
+                * (alien::SynthEngine::maxVoices * (sizeof(const float*) + sizeof(int) + 4) + 8 * sizeof(double))
             // PARITY-15: each track's user-patch slot (three patches) is made with the engine.
             + static_cast<std::size_t>(alien::maxSessionTracks) * (sizeof(alien::user_synth::LivePatchSlot) + 64);
         std::cout << "Engine heap after construction: " << std::fixed << std::setprecision(1)

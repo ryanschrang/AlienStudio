@@ -161,6 +161,96 @@ static void presetBrowserChecks() {
         require(slider(sawEditor, "Harmonic 1 level") == nullptr, "a saw has no harmonic sliders");
         require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
     }
+    {   // INST-03 part 2: a user wavetable is saved with its patch, imported from a WAV file, drawn and played.
+        namespace wt = alien::wavetable;
+        wt::Harmonics shape{}; shape[0] = 1.0f; shape[2] = 0.5f; shape[wt::userHarmonics + 1] = 0.25f;
+        const int slot = wt::userTables().add(shape, 2);
+        alien::user_synth::Preset sweep{"User table", 15, alien::presets[15]};
+        sweep.patch.wtUser = slot;
+        require(slot != 0 && alien::user_synth::valid(sweep) && alien::user_synth::usesTable(sweep.patch), "a patch can use a user table");
+        require(alien::user_synth::save(patchFile, {sweep}), "writes a user wavetable patch");
+        auto fixture = juce::JSON::parse(patchFile);
+        require(fixture.getArray()->getReference(0).hasProperty(alien::user_synth::tableKey), "the table is saved inside the patch");
+        const auto loaded = alien::user_synth::load(patchFile);
+        require(loaded && loaded->size() == 1 && loaded->front().patch.wtUser == slot, "the same table comes back on the same slot");
+        require(!alien::user_synth::sameEditable(sweep.patch, alien::presets[15]), "a user table counts as an edit");
+        const auto var = alien::user_synth::toVar(15, sweep.patch);
+        const auto back = alien::user_synth::fromVar(var);
+        require(back && back->patch.wtUser == slot, "project JSON carries the table");
+        alien::user_synth::Preset plain{"Plain", 15, alien::presets[15]};
+        require(!alien::user_synth::toVar(15, plain.patch).hasProperty(alien::user_synth::tableKey), "a built-in table writes nothing");
+        auto* fields = fixture.getArray()->getReference(0).getDynamicObject();
+        fields->removeProperty(alien::user_synth::tableKey);
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)), "writes a file without a table");
+        const auto without = alien::user_synth::load(patchFile);
+        require(without && without->front().patch.wtUser == 0, "a patch without a table plays the built-in one");
+        const auto badVar = [&](auto change) {
+            auto copy = alien::user_synth::toVar(15, sweep.patch);
+            change(*copy.getProperty(alien::user_synth::tableKey, {}).getArray());
+            return alien::user_synth::fromVar(copy).has_value();
+        };
+        require(!badVar([](juce::Array<juce::var>& frames) { frames.getReference(0).getArray()->removeLast(); }), "63 harmonics are refused");
+        require(!badVar([](juce::Array<juce::var>& frames) { frames.getReference(0).getArray()->set(4, 1.5); }), "a level over 1 is refused");
+        require(!badVar([](juce::Array<juce::var>& frames) { frames.clear(); }), "no frames are refused");
+        require(!badVar([](juce::Array<juce::var>& frames) { while (frames.size() < 9) frames.add(frames[0]); }), "nine frames are refused");
+
+        // Importing: a single cycle with a 1/n spectrum, then four 2048-sample cycles that add the third harmonic.
+        const auto wavFile = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-wavetable-test.wav");
+        auto writeWav = [&](const std::vector<float>& samples) {
+            wavFile.deleteFile();
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::AudioFormatWriter> writer(format.createWriterFor(wavFile.createOutputStream().release(), 44100.0, 1, 16, {}, 0));
+            juce::AudioBuffer<float> buffer(1, static_cast<int>(samples.size()));
+            for (std::size_t i = 0; i < samples.size(); ++i) buffer.setSample(0, static_cast<int>(i), samples[i]);
+            require(writer && writer->writeFromAudioSampleBuffer(buffer, 0, buffer.getNumSamples()), "writes a test WAV");
+        };
+        std::vector<float> saw(600);
+        for (std::size_t i = 0; i < saw.size(); ++i) saw[i] = static_cast<float>(1.0 - 2.0 * static_cast<double>(i) / static_cast<double>(saw.size())) * 0.5f;
+        const auto analysed = alien::wavetable_import::analyse(saw);
+        require(analysed.ok() && analysed.frames == 1 && analysed.harmonics[0] == 1.0f
+                && std::abs(analysed.harmonics[1] - 0.5f) < 0.02f && std::abs(analysed.harmonics[3] - 0.25f) < 0.02f,
+                "a single saw cycle reads as harmonics at 1/n");
+        require(!alien::wavetable_import::analyse(std::vector<float>(10, 0.5f)).ok() && !alien::wavetable_import::analyse(std::vector<float>(5000, 0.0f)).ok(),
+                "a file that is too short or silent is refused");
+        std::vector<float> frames4(4 * wt::size);
+        for (int k = 0; k < 4; ++k)
+            for (int i = 0; i < wt::size; ++i)
+                frames4[static_cast<std::size_t>(k * wt::size + i)] = static_cast<float>(0.4 * std::sin(6.283185307179586 * i / wt::size) + 0.4 * k / 3.0 * std::sin(6.283185307179586 * 3 * i / wt::size));
+        const auto four = alien::wavetable_import::analyse(frames4);
+        require(four.ok() && four.frames == 4 && four.harmonics[2] < 0.01f && std::abs(four.harmonics[3 * wt::userHarmonics + 2] - 1.0f) < 0.01f
+                && std::abs(four.harmonics[1 * wt::userHarmonics + 2] - 1.0f / 3.0f) < 0.01f, "whole 2048-sample cycles become frames");
+
+        alien::Patch heard{}; bool retriggered = false; alien::user_synth::Preset saved;
+        const auto button = [](alien::SynthPatchEditor& editor, const juce::String& name) -> juce::Button* {
+            for (auto* child : editor.getChildren()) if (auto* b = dynamic_cast<juce::Button*>(child); b && b->getName() == name) return b;
+            return nullptr;
+        };
+        alien::SynthPatchEditor editor(plain, [&](alien::Patch patch, bool retrigger) { heard = patch; retriggered = retrigger; },
+                                       [&](alien::user_synth::Preset preset) { saved = std::move(preset); return true; }, {});
+        require(button(editor, "Import wavetable") != nullptr && button(editor, "Built-in wavetable") != nullptr, "a wavetable patch has the import controls");
+        writeWav(frames4);
+        require(editor.importWavetable(wavFile).isEmpty() && heard.wtUser != 0 && retriggered && editor.wavetableFrames() == 4, "importing a WAV auditions the new table");
+        const auto* imported = wt::userTables().get(heard.wtUser);
+        require(imported != nullptr && imported->frames == 4 && std::abs(imported->harmonics[3 * wt::userHarmonics + 2] - 1.0f) < 0.01f, "the imported table is on the patch");
+        const int importedSlot = heard.wtUser;
+        require(editor.importWavetable(juce::File{}).isNotEmpty() && heard.wtUser == importedSlot, "a missing file is refused and changes nothing");
+        editor.harmonicBars().set(7, 0.75f);
+        editor.harmonicBars().onEdited();
+        require(heard.wtUser != importedSlot && wt::userTables().get(heard.wtUser)->harmonics[7] == 0.75f, "drawing a harmonic makes a new table and auditions it");
+        clickButton(*button(editor, "Add wavetable frame"));
+        require(editor.wavetableFrames() == 5 && wt::userTables().get(heard.wtUser)->frames == 5, "Add frame copies the frame shown");
+        clickButton(*button(editor, "Remove wavetable frame"));
+        require(editor.wavetableFrames() == 4, "Remove frame takes it out again");
+        for (auto* child : editor.getChildren())
+            if (auto* b = dynamic_cast<juce::Button*>(child); b && b->getButtonText() == "Save preset") clickButton(*b);
+        require(saved.patch.wtUser == heard.wtUser, "Save keeps the table");
+        clickButton(*button(editor, "Built-in wavetable"));
+        require(heard.wtUser == 0, "Built-in goes back to the built-in table");
+        alien::SynthPatchEditor fmEditor(custom, {}, {}, {});
+        require(button(fmEditor, "Import wavetable") == nullptr, "only a wavetable patch can import");
+        wavFile.deleteFile();
+        require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
+    }
     browser.setUserPatchFile(patchFile);
     query("saved test");
     require(browser.resultCount() == 1, "user patches appear in search and can be auditioned");

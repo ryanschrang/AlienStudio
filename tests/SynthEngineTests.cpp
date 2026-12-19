@@ -148,6 +148,74 @@ static void wavetableTests() {
     std::cout << "PASS: wavetable synth" << std::endl;
 }
 
+// INST-03 part 2: user wavetables are added once (identical lists share a slot), play their own frames, morph between them,
+// keep their harmonics under Nyquist and never allocate when played.
+static void userWavetableTests() {
+    using namespace alien;
+    auto& registry = wavetable::userTables();
+    auto frame = [](std::initializer_list<std::pair<int, float>> levels) {
+        wavetable::Harmonics h{};
+        for (const auto& [harmonic, level] : levels) h[static_cast<std::size_t>(harmonic - 1)] = level;
+        return h;
+    };
+    wavetable::Harmonics two = frame({{1, 1.0f}});   // frame 0: a sine
+    for (int h = 0; h < wavetable::userHarmonics; ++h) two[static_cast<std::size_t>(wavetable::userHarmonics + h)] = h == 2 ? 1.0f : 0.0f;   // frame 1: 3rd harmonic only
+    const int slot = registry.add(two, 2);
+    require(slot >= 1 && slot <= wavetable::userSlots && registry.get(slot) != nullptr && registry.get(slot)->frames == 2, "a user table is added");
+    require(registry.add(two, 2) == slot, "an identical list shares the slot");
+    require(registry.add(two, 3) != slot, "a different frame count is a different table");
+    wavetable::Harmonics bad = two; bad[5] = 1.5f;
+    require(registry.add(bad, 2) == 0 && registry.add(two, 0) == 0 && registry.add(two, wavetable::userMaxFrames + 1) == 0, "bad lists are refused");
+    require(registry.get(0) == nullptr && registry.get(-1) == nullptr && registry.get(wavetable::userSlots + 1) == nullptr, "slot 0 and out of range have no table");
+    const double rate = 48000.0, a = 440.0;
+    auto played = [&](int tableSlot, double position, int note) {
+        Patch p{Waveform::wavetable, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.wtPosition = position; p.wtUser = tableSlot;
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p); synth.noteOn(note, 1.0f);
+        render(synth, 960);
+        return render(synth, 9600);
+    };
+    {
+        const auto first = played(slot, 0.0, 69), last = played(slot, 1.0, 69), middle = played(slot, 0.5, 69);
+        require(levelAt(first, a, rate) > 0.01 && levelAt(first, 3 * a, rate) < 0.01 * levelAt(first, a, rate), "position 0 is the table's first frame");
+        require(levelAt(last, 3 * a, rate) > 0.01 && levelAt(last, a, rate) < 0.01 * levelAt(last, 3 * a, rate), "position 1 is the table's last frame");
+        require(levelAt(middle, a, rate) > 0.2 * levelAt(first, a, rate) && levelAt(middle, 3 * a, rate) > 0.2 * levelAt(last, 3 * a, rate), "between two frames the voice blends them");
+    }
+    {   // a one-frame table sounds the same everywhere along the position
+        const int one = registry.add(frame({{2, 1.0f}}), 1);
+        require(one != 0, "a single-frame table is added");
+        const auto early = played(one, 0.0, 69), late = played(one, 1.0, 69);
+        require(levelAt(early, 2 * a, rate) > 0.01 && levelAt(late, 2 * a, rate) > 0.01 && levelAt(early, a, rate) < 0.01 * levelAt(early, 2 * a, rate)
+                && std::abs(levelAt(early, 2 * a, rate) - levelAt(late, 2 * a, rate)) < 0.01 * levelAt(early, 2 * a, rate), "a one-frame table does not move");
+    }
+    {   // harmonics past Nyquist are left out: 64 harmonics of a note 108 (4.2 kHz) fold back unless the table is band-limited
+        wavetable::Harmonics bright{};
+        for (int h = 0; h < wavetable::userHarmonics; ++h) bright[static_cast<std::size_t>(h)] = 1.0f / static_cast<float>(h + 1);
+        const int slotBright = registry.add(bright, 1);
+        const double f = 440.0 * std::exp2((108 - 69) / 12.0);
+        const auto x = played(slotBright, 0.0, 108);
+        require(levelAt(x, rate - 7 * f, rate) < 0.001 * levelAt(x, f, rate) && levelAt(x, 3 * f, rate) > 0.1 * levelAt(x, f, rate),
+                "a high note of a user table keeps the harmonics under Nyquist and folds none back");
+    }
+    {   // an all-zero table is silent, an unknown slot falls back to the built-in table
+        const int silent = registry.add(wavetable::Harmonics{}, 1);
+        const auto x = played(silent, 0.0, 69);
+        double peak = 0; for (const auto v : x) peak = std::max(peak, static_cast<double>(std::abs(v)));
+        require(peak == 0.0, "a table with no harmonics is silent");
+        const auto unknown = played(wavetable::userSlots, 0.0, 69);   // never added: the built-in table, whose first frame is a sine
+        require(registry.get(wavetable::userSlots) == nullptr && levelAt(unknown, a, rate) > 0.01 && levelAt(unknown, 2 * a, rate) < 0.01 * levelAt(unknown, a, rate),
+                "a slot that was never added plays the built-in table");
+    }
+    {
+        Patch p{Waveform::wavetable, 0.001, 0.01, 1.0, 0.05, 20000.0}; p.wtUser = slot;
+        SynthEngine synth; synth.prepare(rate); synth.setPatch(p);
+        const auto before = allocations;
+        synth.noteOn(36, 0.8f); synth.noteOn(55, 0.8f); synth.noteOn(127, 0.8f);
+        synth.setPitchWheel(0, 16383);
+        require(energy(synth, 24000) > 0.1 && allocations == before, "a user table plays, bent up, without allocating");
+    }
+    std::cout << "PASS: user wavetables" << std::endl;
+}
+
 // INST-05: struck modal models ring at their bodies' mode ratios, decay by themselves, and brighten with a harder strike.
 static void modalTests() {
     using namespace alien;
@@ -927,6 +995,7 @@ int main() {
     additiveTests();
     fmTests();
     wavetableTests();
+    userWavetableTests();
     modalTests();
     drumTests();
     pwmUnisonTests();
