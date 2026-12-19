@@ -2,7 +2,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <atomic>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include "Tuning.h"
 
 namespace alien {
@@ -129,18 +132,101 @@ inline int levelFor(double increment) noexcept {
     return level;
 }
 // One sample at `phase` (0-1) and `position` (0-1 across the frames), linearly interpolated in time and between frames.
-inline double read(const Tables& t, double phase, double position, int level) noexcept {
+// `data` is laid out like Tables::data with `frameCount` frames (the factory table, or a user table below).
+inline double readFrames(const float* data, int frameCount, double phase, double position, int level) noexcept {
     const double x = phase * size;
     const int i = std::clamp(static_cast<int>(x), 0, size - 1);
     const double fraction = x - i;
-    const double where = std::clamp(position, 0.0, 1.0) * (frames - 1);
-    const int frame = std::min(static_cast<int>(where), frames - 2);
-    const double blend = where - frame;
-    const float* a = t.table(frame, level);
-    const float* b = t.table(frame + 1, level);
+    const double where = std::clamp(position, 0.0, 1.0) * (frameCount - 1);
+    const int frame = std::max(0, std::min(static_cast<int>(where), frameCount - 2));
+    const double blend = frameCount > 1 ? where - frame : 0.0;
+    const float* a = data + static_cast<std::size_t>((frame * levels + level) * (size + 1));
+    const float* b = frameCount > 1 ? a + static_cast<std::size_t>(levels * (size + 1)) : a;
     const double first = a[i] + fraction * (a[i + 1] - a[i]), second = b[i] + fraction * (b[i + 1] - b[i]);
     return first + blend * (second - first);
 }
+inline double read(const Tables& t, double phase, double position, int level) noexcept {
+    return readFrames(t.data.data(), frames, phase, position, level);
+}
+
+// INST-03 part 2: user wavetables. A user table is one to eight frames, each the levels (0 to 1) of its first 64
+// harmonics (sine phase), so a table imported from a WAV file, drawn in the editor or saved in a patch or project is
+// the same small list of numbers. The copies that cannot alias at each octave are built here, off the audio thread, from
+// that list. A table is added once and kept for the rest of the process (identical lists share a slot), so a patch holds
+// only a slot number and a playing voice can never lose the table it reads.
+inline constexpr int userSlots = 64, userMaxFrames = 8, userHarmonics = 64;
+using Harmonics = std::array<float, static_cast<std::size_t>(userMaxFrames * userHarmonics)>;
+struct UserTable {
+    int frames{0};
+    Harmonics harmonics{};   // frame f, harmonic h (1 to 64) at f * userHarmonics + h - 1; unused frames are 0
+    std::unique_ptr<float[]> data;   // frames * levels * (size + 1) samples, laid out like Tables::data
+    bool silent{false};
+};
+inline std::unique_ptr<UserTable> buildUser(const Harmonics& harmonics, int frameCount) {
+    constexpr double pi = 3.141592653589793;
+    auto built = std::make_unique<UserTable>();
+    built->frames = frameCount;
+    built->harmonics = harmonics;
+    built->data = std::make_unique<float[]>(static_cast<std::size_t>(frameCount * levels * (size + 1)));
+    std::array<double, size> sine{};
+    for (int i = 0; i < size; ++i) sine[static_cast<std::size_t>(i)] = std::sin(2.0 * pi * i / size);
+    std::array<double, size> cycle{};
+    bool any = false;
+    for (int frame = 0; frame < frameCount; ++frame) {
+        cycle.fill(0.0);
+        int added = 0;
+        auto at = [&](int level) { return built->data.get() + static_cast<std::size_t>((frame * levels + level) * (size + 1)); };
+        for (int level = levels - 1; level >= 0; --level) {   // the fewest harmonics first, as the factory table does
+            const int top = std::min(userHarmonics, 1024 >> level);
+            for (int h = added + 1; h <= top; ++h) {
+                const double a = harmonics[static_cast<std::size_t>(frame * userHarmonics + h - 1)];
+                if (a == 0.0) continue;
+                for (int i = 0, j = 0; i < size; ++i, j = (j + h) & (size - 1)) cycle[static_cast<std::size_t>(i)] += a * sine[static_cast<std::size_t>(j)];
+            }
+            added = std::max(added, top);
+            float* out = at(level);
+            for (int i = 0; i < size; ++i) out[i] = static_cast<float>(cycle[static_cast<std::size_t>(i)]);
+            out[size] = out[0];
+        }
+        double peak = 0.0;
+        for (int i = 0; i < size; ++i) peak = std::max(peak, std::abs(static_cast<double>(at(0)[i])));
+        if (peak <= 0.0) continue;   // an empty frame stays silent
+        any = true;
+        for (int level = 0; level < levels; ++level)
+            for (int i = 0; i <= size; ++i) at(level)[i] = static_cast<float>(at(level)[i] / peak);
+    }
+    built->silent = !any;
+    return built;
+}
+class UserRegistry {
+public:
+    // Message thread only. Returns the table's slot (1 to userSlots), the existing one for an identical list, or 0 when
+    // the list is not usable (not 1-8 frames, a level outside 0..1) or all slots are taken.
+    int add(Harmonics harmonics, int frameCount) {
+        if (frameCount < 1 || frameCount > userMaxFrames) return 0;
+        for (std::size_t i = 0; i < harmonics.size(); ++i) {
+            if (!std::isfinite(harmonics[i]) || harmonics[i] < 0.0f || harmonics[i] > 1.0f) return 0;
+            if (i >= static_cast<std::size_t>(frameCount * userHarmonics)) harmonics[i] = 0.0f;
+        }
+        std::lock_guard<std::mutex> lock(mutex);
+        for (int i = 0; i < used; ++i)
+            if (owned[static_cast<std::size_t>(i)]->frames == frameCount && owned[static_cast<std::size_t>(i)]->harmonics == harmonics) return i + 1;
+        if (used == userSlots) return 0;
+        owned[static_cast<std::size_t>(used)] = buildUser(harmonics, frameCount);
+        published[static_cast<std::size_t>(used)].store(owned[static_cast<std::size_t>(used)].get(), std::memory_order_release);
+        return ++used;
+    }
+    // Any thread, lock-free. Null for slot 0 or a slot never added.
+    const UserTable* get(int slot) const noexcept {
+        return slot < 1 || slot > userSlots ? nullptr : published[static_cast<std::size_t>(slot - 1)].load(std::memory_order_acquire);
+    }
+private:
+    std::mutex mutex;
+    int used{0};
+    std::array<std::unique_ptr<UserTable>, userSlots> owned;
+    std::array<std::atomic<const UserTable*>, userSlots> published{};
+};
+inline UserRegistry& userTables() { static UserRegistry registry; return registry; }
 }
 
 struct Patch {
@@ -206,6 +292,9 @@ struct Patch {
     // INST-11 / FX-03: unison supersaw (Waveform::unison). Seven detuned saws; `unisonDetune` is the outer voices'
     // offset in cents (0..50). Unused elsewhere.
     double unisonDetune{12.0};
+    // INST-03 part 2: a user wavetable (wavetable::userTables slot, 1 up) in place of the five built-in frames, whose
+    // position then runs across the table's own frames. 0, the default, is the built-in table. Wavetable only.
+    int wtUser{0};
 };
 namespace unison {
 inline constexpr int voices = 7;
@@ -413,6 +502,7 @@ public:
         p.pwmDepth = within(p.pwmDepth, 0.0, 1.0, 0.0);
         p.pwmRate = within(p.pwmRate, 0.05, 20.0, 4.0);
         p.unisonDetune = within(p.unisonDetune, 0.0, 50.0, 12.0);
+        if (wavetable::userTables().get(p.wtUser) == nullptr) p.wtUser = 0;
         patch = p;
     }
     // Only the audition engine calls this, on its audio thread. Existing
@@ -465,6 +555,9 @@ public:
             chosen->wtPosition = patch.wtPosition;
             chosen->wtTarget = std::clamp(patch.wtPosition + patch.wtSweep, 0.0, 1.0);
             chosen->wtGlide = 1.0 - std::exp(-1.0 / (patch.wtTime * sampleRate));
+            const auto* user = wavetable::userTables().get(patch.wtUser);   // INST-03 part 2
+            chosen->wtData = user != nullptr ? user->data.get() : wavetable::tables().data.data();
+            chosen->wtFrames = user != nullptr ? user->frames : wavetable::frames;
         }
         if (patch.waveform == Waveform::modal) {   // INST-05: decays are fixed in seconds; tuning follows the pitch
             chosen->material = patch.material;
@@ -689,7 +782,7 @@ public:
                 v.fmDepth *= v.fmFade;
             }
             if (v.waveform == Waveform::wavetable) {   // INST-03: the copy that cannot alias at the bent pitch
-                value = wavetable::read(wavetable::tables(), v.phase, std::clamp(v.wtPosition + timbre, 0.0, 1.0), wavetable::levelFor(increment));
+                value = wavetable::readFrames(v.wtData, v.wtFrames, v.phase, std::clamp(v.wtPosition + timbre, 0.0, 1.0), wavetable::levelFor(increment));
                 v.wtPosition += v.wtGlide * (v.wtTarget - v.wtPosition);
             }
             if (v.waveform == Waveform::modal) value = modalSample(v, increment);   // INST-05
@@ -930,6 +1023,7 @@ private:
         float portamentoVelocity{}, portamentoVelocityStep{};
         double modulatorPhase{}, fmRatio{1.0}, fmDepth{}, fmFade{1.0};   // INST-04
         double wtPosition{}, wtTarget{}, wtGlide{};                        // INST-03
+        const float* wtData{nullptr}; int wtFrames{wavetable::frames};     // INST-03 part 2: the table this note reads
         // INST-05: one damped resonator per mode (floats keep the voice small), the strike's push, and the pitch the
         // resonators are tuned to.
         std::array<float, modal::modes> modeY1{}, modeY2{}, modeR{}, modeC1{}, modeC2{}, modeGain{};

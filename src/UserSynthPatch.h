@@ -25,6 +25,47 @@ inline bool readLevels(const juce::var& value, Patch& patch) {
     return validLevels(patch);
 }
 
+// INST-03 part 2: a wavetable patch's user table is saved as "wtFrames", one to eight frames of 64 harmonic levels (0..1),
+// only when the patch uses one. A file without it plays the built-in table.
+inline constexpr const char* tableKey = "wtFrames";
+inline bool usesTable(const Patch& patch) noexcept {
+    return patch.waveform == Waveform::wavetable && wavetable::userTables().get(patch.wtUser) != nullptr;
+}
+inline void writeTable(juce::DynamicObject& object, const Patch& patch) {
+    if (!usesTable(patch)) return;
+    const auto* table = wavetable::userTables().get(patch.wtUser);
+    juce::Array<juce::var> frames;
+    for (int f = 0; f < table->frames; ++f) {
+        juce::Array<juce::var> levels;
+        for (int h = 0; h < wavetable::userHarmonics; ++h)
+            levels.add(static_cast<double>(table->harmonics[static_cast<std::size_t>(f * wavetable::userHarmonics + h)]));
+        frames.add(levels);
+    }
+    object.setProperty(tableKey, frames);
+}
+// False when "wtFrames" is present but is not one to eight arrays of 64 numbers from 0 to 1 (an absent one is fine). If the
+// process has no room for one more table the patch keeps the built-in one.
+inline bool readTable(const juce::var& value, Patch& patch) {
+    if (!value.hasProperty(tableKey)) return true;
+    const auto* frames = value.getProperty(tableKey, {}).getArray();
+    if (!frames || frames->isEmpty() || frames->size() > wavetable::userMaxFrames) return false;
+    wavetable::Harmonics harmonics{};
+    for (int f = 0; f < frames->size(); ++f) {
+        const auto* levels = (*frames)[f].getArray();
+        if (!levels || levels->size() != wavetable::userHarmonics) return false;
+        for (int h = 0; h < wavetable::userHarmonics; ++h) {
+            const auto& entry = (*levels)[h];
+            if (!entry.isDouble() && !entry.isInt()) return false;
+            const auto level = static_cast<double>(entry);
+            if (!std::isfinite(level) || level < 0.0 || level > 1.0) return false;
+            harmonics[static_cast<std::size_t>(f * wavetable::userHarmonics + h)] = static_cast<float>(level);
+        }
+    }
+    if (patch.waveform != Waveform::wavetable) return true;   // another waveform has no use for a table
+    patch.wtUser = wavetable::userTables().add(harmonics, frames->size());
+    return true;
+}
+
 struct Preset {
     juce::String name;
     int base{};
@@ -33,6 +74,7 @@ struct Preset {
 
 inline bool valid(const Preset& preset) noexcept {
     if (preset.name.isEmpty() || preset.name.length() > 64 || preset.base < 0 || preset.base >= presetCount || !validLevels(preset.patch)) return false;
+    if (preset.patch.wtUser != 0 && wavetable::userTables().get(preset.patch.wtUser) == nullptr) return false;
     for (const auto& control : controls) {
         const auto value = preset.patch.*control.field;
         if (!std::isfinite(value) || value < control.min || value > control.max) return false;
@@ -43,7 +85,7 @@ inline bool valid(const Preset& preset) noexcept {
 inline constexpr int maxPresets = 256;
 inline std::optional<std::vector<Preset>> load(const juce::File& file) {
     if (!file.existsAsFile()) return std::vector<Preset>{};
-    if (file.getSize() > 1024 * 1024) return std::nullopt;
+    if (file.getSize() > 8 * 1024 * 1024) return std::nullopt;
     const auto data = juce::JSON::parse(file);
     const auto* entries = data.getArray();
     if (!entries || entries->size() > maxPresets) return std::nullopt;
@@ -63,7 +105,7 @@ inline std::optional<std::vector<Preset>> load(const juce::File& file) {
             if (!value.isDouble() && !value.isInt()) return std::nullopt;
             preset.patch.*control.field = static_cast<double>(value);
         }
-        if (!readLevels(entry, preset.patch) || !valid(preset)) return std::nullopt;
+        if (!readLevels(entry, preset.patch) || !readTable(entry, preset.patch) || !valid(preset)) return std::nullopt;
         result.push_back(std::move(preset));
     }
     return result;
@@ -80,6 +122,7 @@ inline bool save(const juce::File& file, const std::vector<Preset>& entries) {
         object->setProperty("base", preset.base);
         for (const auto& control : controls) object->setProperty(control.key, preset.patch.*control.field);
         writeLevels(*object, preset.patch);
+        writeTable(*object, preset.patch);
         data.add(value);
     }
     juce::TemporaryFile temp(file);
@@ -94,6 +137,7 @@ inline juce::var toVar(int base, const Patch& patch) {
     object->setProperty("base", base);
     for (const auto& control : controls) object->setProperty(control.key, patch.*control.field);
     writeLevels(*object, patch);
+    writeTable(*object, patch);
     return value;
 }
 
@@ -112,7 +156,7 @@ inline std::optional<Preset> fromVar(const juce::var& value) {
         if (!field.isDouble() && !field.isInt()) return std::nullopt;
         preset.patch.*control.field = static_cast<double>(field);
     }
-    if (!readLevels(value, preset.patch) || !validLive(preset.base, preset.patch)) return std::nullopt;
+    if (!readLevels(value, preset.patch) || !readTable(value, preset.patch) || !validLive(preset.base, preset.patch)) return std::nullopt;
     return preset;
 }
 
