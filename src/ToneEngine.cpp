@@ -751,7 +751,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             auto& lane = trackLanes[track];
             if (playNow && (modeNow == 1 || modeNow == 2)
                 && (audioPlayers[track].isPlaying() || lane.liveWarp != nullptr || tails[track].active)) {
-                auto sample = lane.liveWarp != nullptr ? alien::liveRepitchSample(*lane.audio, *lane.liveWarp, timelineTick)
+                auto sample = lane.liveWarp != nullptr ? alien::liveWarpSample(*lane.audio, *lane.liveWarp, timelineTick, sampleRate, lane.liveStretch)
                                                        : audioPlayers[track].nextSample();
                 if (lane.liveFadeLeft > 0) {
                     const float fade = static_cast<float>(timelineFadeSamples - --lane.liveFadeLeft) / timelineFadeSamples;
@@ -767,8 +767,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 const float level = static_cast<float>(editGain) * audioClipLevel;
                 const float pan = static_cast<float>(lane.pan.at(content, 0.0));
                 float clipLeft = sample[0] * level * (1.0f - std::max(0.0f, pan)), clipRight = sample[1] * level * (1.0f + std::min(0.0f, pan));
-                if (const auto& tail = tails[track]; tail.active) {
-                    const auto out = tail.liveWarp != nullptr ? alien::liveRepitchSample(*tail.audio, *tail.liveWarp, timelineTick)
+                if (auto& tail = tails[track]; tail.active) {
+                    const auto out = tail.liveWarp != nullptr ? alien::liveWarpSample(*tail.audio, *tail.liveWarp, timelineTick, sampleRate, tail.liveStretch)
                                                              : tailPlayers[track].nextSample();
                     const double tailContent = static_cast<double>(tail.offset) + (timelineTick - static_cast<double>(tail.origin));
                     const float tailPan = static_cast<float>(tail.pan.at(tailContent, 0.0));
@@ -1762,7 +1762,10 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
     const bool crossing = replacesAudio && region->crossfade > 0 && lane.active && lane.audio != nullptr && !lane.audioWaiting
         && lane.end == region->start && lane.fadeOut == 0 && timelineTick < static_cast<double>(region->start + region->crossfade);
     endTail(track, false);
-    if (crossing && audioPlayers[track].handOffActive(tailPlayers[track])) {
+    if (crossing && lane.liveWarp != nullptr) {
+        startTail(track, *region);
+        if (tails[track].liveWarp != nullptr) tails[track].liveStretch = lane.liveStretch;
+    } else if (crossing && audioPlayers[track].handOffActive(tailPlayers[track])) {
         auto& tail = tails[track];
         tail.active = true; tail.start = static_cast<double>(region->start);
         tail.end = static_cast<double>(region->start + region->crossfade); tail.gain = lane.gain; tail.curve = region->crossfadeCurve;

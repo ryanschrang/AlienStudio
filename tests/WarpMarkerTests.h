@@ -194,6 +194,15 @@ static void liveRepitchEditorChecks() {
         && controller.timeline().find(id)->liveWarp() && stillPlaying(), "a marker edit retains live mode and the running transport");
     require(controller.undo() && controller.timeline().find(id)->liveWarp() && stillPlaying(),
         "undo republishes the live mode without cache preparation");
+    rig->rightClick(rig->at(bar, 2));
+    rig->menu.done(TimelineCanvas::cmdLivePitchPreserving);
+    require(controller.timeline().find(id)->warpMode == timeline::WarpMode::livePitchPreserving && stillPlaying(),
+        "the menu switches to live pitch-preserving without stopping playback");
+    const auto refused = alien::command::CommandEngine(controller).execute(alien::command::SetSongClipPitch{{id}, 1, 0});
+    require(!refused.ok && controller.timeline().find(id)->warpMode == timeline::WarpMode::livePitchPreserving,
+        "live pitch-preserving warp refuses separate transposition without changing its mode");
+    require(controller.undo() && controller.timeline().find(id)->warpMode == timeline::WarpMode::repitch && stillPlaying(),
+        "undo switches back to Re-Pitch without a worker cache");
 }
 
 static void warpEditorChecks() {

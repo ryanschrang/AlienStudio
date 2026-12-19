@@ -74,7 +74,13 @@ public:
     };
     static bool validSnapshot(const ArrangementPlayback& value) {
         if (!value.timeline.valid()) return false;
-        for (const auto& r : value.timeline.regions) if (r.needsWarpCache()) return false; // pitch-preserving warps and transposed clips need their worker caches
+        for (const auto& r : value.timeline.regions) {
+            if (r.needsWarpCache()) return false; // cached modes need their worker caches
+            if (r.warpMode == timeline::WarpMode::livePitchPreserving) {
+                const auto* source = value.clipFor(r, static_cast<std::size_t>(r.row)).audio;
+                if (source != nullptr && source->streamed()) return false;
+            }
+        }
         for (std::size_t i=0;i<value.warped.size();++i) {
             const auto& w=value.warped[i];
             if (!w.owner || w.content.audio!=w.owner.get() || !w.owner->valid() || w.id==0

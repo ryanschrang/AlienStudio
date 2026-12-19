@@ -1,5 +1,6 @@
 // Arrangement timeline data model. No JUCE: runs in a moment.
 #include "Timeline.h"
+#include "LiveRepitch.h"
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -959,7 +960,51 @@ static void envelopeChecks() {
           "stretching scales velocity/CC envelopes and their loops");
 }
 
+static void livePitchPreservingChecks() {
+    alien::SessionAudioClip clip;
+    clip.sampleRate = 48000; clip.channels = 2; clip.frames = 144000;
+    clip.left.resize(clip.frames); clip.right.resize(clip.frames);
+    for (std::size_t i = 0; i < clip.frames; ++i) {
+        clip.left[i] = std::sin(6.283185307179586 * 400 * i / clip.sampleRate);
+        clip.right[i] = -clip.left[i];
+    }
+    Region region; region.length = 4 * ticksPerBeat; region.warp = {{0, 0}, {4 * ticksPerBeat, 2}};
+    region.warpMode = WarpMode::livePitchPreserving;
+    check(region.liveWarp() && !region.needsWarpCache(), "live pitch-preserving mode uses the raw audio");
+    for (double speed : {0.5, 1.0, 1.5, 2.0}) {
+        alien::LivePitchPreservingWarp warp;
+        int crossings = 0; float prev = 0; double energy = 0; bool linkedStereo = true;
+        for (int i = 0; i < 48000; ++i) {
+            const auto s = warp.next(clip, region, i * speed * 2 * ticksPerBeat / 48000.0, 48000);
+            if (i > 4800 && prev <= 0 && s[0] > 0) ++crossings;
+            if (i > 4800) energy += s[0] * s[0];
+            linkedStereo = linkedStereo && s[0] == -s[1];
+            prev = s[0];
+        }
+        check(std::abs(crossings - 360) <= 4, "live warp preserves 400 Hz while changing speed");
+        check(energy > 10000, "live warp retains audible energy");
+        check(linkedStereo, "live warp uses the same alignment for both channels");
+    }
+    region.loopSource = true; region.reversed = true;
+    alien::LivePitchPreservingWarp a, b;
+    bool deterministic = true;
+    double loopEnergy = 0;
+    for (int i = 0; i < 2400; ++i) {
+        const auto sample = a.next(clip, region, 7 * ticksPerBeat + i * .05, 48000);
+        deterministic = deterministic && sample == b.next(clip, region, 7 * ticksPerBeat + i * .05, 48000);
+        loopEnergy += sample[0] * sample[0];
+    }
+    check(deterministic && loopEnergy > 100, "seeking beyond the source end plays a deterministic reversed loop");
+    Timeline timeline; std::uint32_t id{};
+    region.reversed = false; region.loopSource = false;
+    check(timeline.place(region, &id), "place live stretch region");
+    check(!timeline.setPitch({id}, 1, 0), "live stretch refuses nonzero offline pitch edits");
+    check(timeline.setWarp(id, region.warp, WarpMode::pitchPreserving) && timeline.setPitch({id}, 1, 0),
+        "cached mode still accepts pitch edits");
+}
+
 int main() {
+    livePitchPreservingChecks();
     chordModelTests();
     sectionModelTests();
     warpMarkerChecks();
