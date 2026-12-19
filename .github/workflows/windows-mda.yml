@@ -1,0 +1,35 @@
+name: Windows MDA plugins
+on:
+  pull_request:
+    paths:
+      - 'tools/mda-plugins/**'
+      - '.github/workflows/windows-mda.yml'
+  workflow_dispatch:
+    inputs:
+      plugins:
+        description: 'ALL or semicolon-separated plugin names'
+        default: 'ALL'
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: JUCE source
+        id: juce
+        uses: ./.github/actions/juce-source
+      - name: Configure
+        env:
+          MDA_SELECTION: ${{ inputs.plugins || 'Delay;DX10' }}
+        run: cmake -S tools/mda-plugins -B build/mda-plugins -G "Visual Studio 17 2022" -A x64 "-DFETCHCONTENT_SOURCE_DIR_JUCE=${{ steps.juce.outputs.dir }}" "-DALIEN_MDA_PLUGINS=$env:MDA_SELECTION"
+      - name: Build VST3 bundles
+        run: cmake --build build/mda-plugins --config Release --target AlienMdaPlugins --parallel 1
+      - name: Upload MDA VST3 bundles
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: MDA-Plugins-Windows
+          path: build/mda-plugins/VST3/Release/
+          if-no-files-found: error

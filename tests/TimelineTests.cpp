@@ -856,12 +856,116 @@ static void warpMarkerChecks() {
     const auto same=t;check(t.move({rightId},ticksPerBeat) && t.find(rightId)->warp==anchors && !t.playbackEquals(same),"move retains markers but changes playback");
 }
 
+static void stretchChecks() {
+    using namespace alien::timeline;
+    Timeline t; Region r; r.length=4*ticksPerBeat; r.audioOffset=1.0;   // 2 s of source from 1 s at 120 BPM
+    std::uint32_t id{}; check(t.place(r,&id),"place an audio region");
+    check(t.stretch(id,8*ticksPerBeat),"stretch to twice the length");
+    const auto* a=t.find(id);
+    check(a->length==8*ticksPerBeat && a->warp.size()==2 && std::abs(a->audioOffset-1.0)<1e-10
+          && std::abs(warpSeconds(a->warp,a->offset)-1.0)<1e-10 && std::abs(warpSeconds(a->warp,a->offset+a->length)-3.0)<1e-10,
+          "the same source now fills twice the time");
+    check(t.stretch(id,2*ticksPerBeat),"stretch a warped region shorter");
+    a=t.find(id);
+    check(std::abs(warpSeconds(a->warp,a->offset)-1.0)<1e-10 && std::abs(warpSeconds(a->warp,a->offset+a->length)-3.0)<1e-10,"source span is kept again");
+    const auto same=t;
+    check(!t.stretch(id,2*ticksPerBeat) && !t.stretch(999,ticksPerBar) && !t.stretch(id,100*ticksPerBar) && t==same,"no change, unknown clip and more than 8x are refused");
+    Timeline m=t; m.find(id)->loopSource=true; check(!m.stretch(id,ticksPerBar),"a looped region is refused");
+    m=t; m.find(id)->reversed=true; check(!m.stretch(id,ticksPerBar),"a reversed region is refused");
+    Region next; next.length=ticksPerBeat; next.start=3*ticksPerBeat; std::uint32_t other{}; check(t.place(next,&other),"place a neighbour");
+    check(t.stretch(id,ticksPerBar) && t.find(id)->end()==3*ticksPerBeat,"a stretch stops at the next region");
+    Timeline tempo; Region v; v.length=4*ticksPerBeat; std::uint32_t vid{}; check(tempo.place(v,&vid),"place across a tempo change");
+    tempo.tempoChanges={{2*ticksPerBeat,60.0}};
+    check(tempo.stretch(vid,8*ticksPerBeat),"stretch across a tempo change");
+    const auto& w=tempo.find(vid)->warp;
+    check(w.size()==3 && w[1].tick==4*ticksPerBeat && std::abs(w[1].seconds-1.0)<1e-10 && std::abs(w[2].seconds-3.0)<1e-10,"the tempo change keeps its place in the source");
+}
+
 #include "SongSectionModelTests.h"
 #include "SongChordModelTests.h"
+// PARITY-32 part 3b / playlists: a track holds named playlists of its arrangement; only the active one is in `regions`.
+static void versionChecks() {
+    Timeline t;
+    check(t.placeBars(0, 0, 0, 2) && t.placeBars(1, 0, 0, 2), "playlists: two tracks with a clip each");
+    check(!t.newVersion(rackRowBase), "a rack lane takes no playlists");
+    check(t.newVersion(0), "a new playlist of track 1");
+    auto v = t.versionsOf(0);
+    check(v.size() == 2 && !v[0]->active && v[1]->active && v[0]->name == "Playlist 1" && v[1]->name == "Playlist 2", "the old content is Playlist 1, the copy Playlist 2 and active");
+    check(t.regions.size() == 2 && t.parked.size() == 1 && t.valid(), "the copy plays, the original is parked");
+    check(t.move({t.regionAt(0, 0)->id}, 4 * ticksPerBar), "edit Playlist 2");
+    check(t.switchVersion(0, 1) && t.regionAt(0, 0) != nullptr && t.regionAt(0, 4 * ticksPerBar) == nullptr, "Playlist 1 kept its own arrangement");
+    check(t.regionAt(1, 0) != nullptr && t.valid(), "the other track is untouched");
+    check(!t.switchVersion(0, 1), "switching to the playlist already playing changes nothing");
+    check(!t.switchVersion(0, 3) && !t.switchVersion(1, 1), "a playlist that does not exist is refused");
+    check(t.switchVersion(0, 2) && t.regionAt(0, 4 * ticksPerBar) != nullptr, "Playlist 2 comes back with its edit");
+    check(t.contentEnd() == 6 * ticksPerBar && t.switchVersion(0, 1) && t.contentEnd() == 6 * ticksPerBar, "a parked clip still counts towards the song's length");
+    check(t.renameVersion(0, 2, "Chorus idea") && t.versionsOf(0)[1]->name == "Chorus idea", "rename");
+    check(!t.renameVersion(0, 2, "") && !t.renameVersion(0, 2, "Chorus idea"), "a blank or unchanged name is refused");
+    // Comp the moved clip from inactive Playlist 2 into the active Playlist 1 for that bar only.
+    check(t.compPlaylist(0, 2, 4 * ticksPerBar, 6 * ticksPerBar) && t.regionAt(0, 4 * ticksPerBar) != nullptr
+              && t.regionAt(0, 0) != nullptr && t.parked.size() == 1 && t.valid(), "comp pulls the parked clip into the active playlist");
+    check(!t.compPlaylist(0, 1, 0, ticksPerBar), "comping the active playlist is refused");
+    check(!t.compPlaylist(0, 2, 10 * ticksPerBar, 11 * ticksPerBar), "a range with no parked clips is refused");
+
+    Timeline moved = t;
+    moved.tracksSwapped(0, 1);
+    check(moved.versionsOf(1).size() == 2 && moved.versionsOf(0).empty() && moved.switchVersion(1, 2) && moved.regionAt(1, 4 * ticksPerBar) != nullptr && moved.valid(), "playlists follow a moved track");
+    Timeline scenes = t;
+    scenes.sceneInserted(0);
+    check(scenes.parked.front().source == 1 && scenes.valid(), "parked clips follow a scene inserted above");
+    Timeline gone = t;
+    gone.trackDeleted(0);
+    check(gone.versions.empty() && gone.parked.empty() && gone.valid(), "deleting a track drops its playlists");
+
+    check(t.deleteVersion(0, 1) && t.versions.empty() && t.parked.empty() && t.regionAt(0, 4 * ticksPerBar) != nullptr, "deleting the active playlist plays the other, and one playlist is no list at all");
+    check(!t.deleteVersion(0, 1), "nothing left to delete");
+    for (std::size_t i = 1; i < maxVersionsPerTrack; ++i) check(t.newVersion(0), "playlists up to the limit");
+    check(!t.newVersion(0) && t.valid(), "no more than the limit");
+
+    Timeline bad = t;
+    bad.versions.front().active = true;
+    check(!bad.valid(), "two active playlists are damage");
+    bad = t; bad.parked.front().version = 0;
+    check(!bad.valid(), "a parked clip must name an inactive playlist");
+}
+
+// PARITY-18 part 2: a clip's volume and pan envelopes, in ticks of its content so trims and splits keep them in place.
+static void envelopeChecks() {
+    Timeline t;
+    check(t.placeBars(0, 0, 0, 2), "envelopes: a clip");
+    const auto id = t.regions.front().id;
+    const std::vector<EnvelopePoint> ramp{{0, 1.0f}, {ticksPerBar, 0.0f}};
+    check(t.setEnvelope(id, ClipEnvelopeTarget::volume, ramp) && t.valid(), "a volume envelope is stored");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::volume, ramp), "the same envelope again changes nothing");
+    check(envelopeValue(t.regions[0].volumeEnvelope, ticksPerBar / 2.0, 1.0) == 0.5, "it is linear between points");
+    check(envelopeValue(t.regions[0].volumeEnvelope, 2.0 * ticksPerBar, 1.0) == 0.0 && envelopeValue({}, 7.0, 1.0) == 1.0, "it holds past its ends, and no points mean the plain value");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::volume, {{960, 1.0f}, {960, 0.5f}}), "two points on one tick are refused");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::volume, {{0, 2.5f}}) && !t.setEnvelope(id, ClipEnvelopeTarget::pan, {{0, -1.5f}}), "values out of range are refused");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::volume, std::vector<EnvelopePoint>(maxEnvelopePoints + 1)), "too many points are refused");
+    check(t.setEnvelope(id, ClipEnvelopeTarget::pan, {{0, -1.0f}}), "a pan envelope is its own list");
+    Timeline changed = t;
+    check(changed.setEnvelope(id, ClipEnvelopeTarget::pan, {{0, 1.0f}}) && !t.playbackEquals(changed), "an envelope changes the sound");
+    Timeline cut = t;
+    check(cut.split({id}, ticksPerBar) && cut.regions.size() == 2 && cut.regions[1].volumeEnvelope == ramp && cut.regions[1].offset == ticksPerBar, "both halves read the same envelope at their own place");
+    Timeline longer = t;
+    check(longer.stretch(id, 4 * ticksPerBar) && longer.regions[0].volumeEnvelope[1].tick == 2 * ticksPerBar, "stretching a clip stretches its envelopes");
+    // PARITY-18 residual: velocity and CC1 envelopes scale and stretch with the clip.
+    check(t.setEnvelope(id, ClipEnvelopeTarget::velocity, {{0, 2.0f}, {ticksPerBar, 0.5f}}, ticksPerBar)
+        && t.setEnvelope(id, ClipEnvelopeTarget::cc, {{0, 0.0f}, {ticksPerBar / 2, 1.0f}}), "velocity and CC envelopes are stored");
+    check(!t.setEnvelope(id, ClipEnvelopeTarget::cc, {{0, 1.5f}}), "CC values above 1 are refused");
+    Timeline midiStretch = t;
+    check(midiStretch.stretch(id, 4 * ticksPerBar) && midiStretch.regions[0].velocityEnvelope[1].tick == 2 * ticksPerBar
+              && midiStretch.regions[0].velocityLoop == 2 * ticksPerBar && midiStretch.regions[0].ccEnvelope[1].tick == ticksPerBar,
+          "stretching scales velocity/CC envelopes and their loops");
+}
+
 int main() {
     chordModelTests();
     sectionModelTests();
     warpMarkerChecks();
+    stretchChecks();
+    versionChecks();
+    envelopeChecks();
     freezeModelChecks();
     constantsAndDefaults();
     placementTests();

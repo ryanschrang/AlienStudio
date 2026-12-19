@@ -18,7 +18,7 @@ inline juce::String refusal(const ProjectDocument& d, const Edit& e) {
     if (d.tracks[static_cast<std::size_t>(e.track)].settings.frozen()) return "Unfreeze the destination track before assigning a rack clip.";
     if (!e.clip || d.rackPatternForClip(e.clip) < 0) return "The rack source no longer exists.";
     if (d.cellClip(e.track, e.scene).value == e.clip) return {};
-    for (const auto* list : {&d.timeline.regions, &d.timeline.takes, &d.timeline.frozenOriginals})
+    for (const auto* list : {&d.timeline.regions, &d.timeline.takes, &d.timeline.frozenOriginals, &d.timeline.parked})
         for (const auto& r : *list) if (r.playsCell() && r.row == e.track && r.source == e.scene)
             return "Choose a rack destination without cell-based Song placements.";
     return {};

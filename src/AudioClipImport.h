@@ -3,6 +3,7 @@
 #include "AudioImportFormats.h"
 #include "ClipTempo.h"
 #include "DiskAudioFile.h"
+#include "RexImport.h"
 #include "SessionAudioClip.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <limits>
@@ -33,6 +34,12 @@ inline AudioClipImportResult inspectStreamedSessionAudio(const juce::File& file)
 // Called only from an import worker. With allowStreaming, files beyond the
 // decoded-memory threshold become metadata-backed Session clips.
 inline AudioClipImportResult decodeSessionAudioClip(const juce::File& file, bool allowStreaming = false) {
+    if (rex::isRexLikeFile(file)) {
+        auto imported = rex::importFile(file);
+        if (!imported.clip) return {{}, imported.error};
+        imported.clip->importSliceBounds = std::move(imported.sliceStarts);
+        return {std::move(imported.clip), {}};
+    }
     if (!audio_import::isSupportedFile(file))
         return {{}, audio_import::chooseAudioFileMessage()};
     if (!file.existsAsFile()) return {{}, "The selected audio file no longer exists."};

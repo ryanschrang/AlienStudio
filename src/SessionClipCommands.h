@@ -49,7 +49,7 @@ inline juce::String duplicateRefusal(const ProjectDocument& d, const Duplicate& 
     if (d.cellClip(e.toTrack, e.toScene)) return "The destination cell already contains a clip.";
     if (d.clip(e.track, e.scene).rackClip) {
         if (!e.linked && d.channelRack.patternCount >= rack::maxPatterns) return "The Channel Rack has no room for another independent pattern.";
-        for (const auto* list : {&d.timeline.regions, &d.timeline.takes, &d.timeline.frozenOriginals})
+        for (const auto* list : {&d.timeline.regions, &d.timeline.takes, &d.timeline.frozenOriginals, &d.timeline.parked})
             for (const auto& r : *list) if (r.playsCell() && r.row == e.toTrack && r.source == e.toScene)
                 return "Choose a rack destination without cell-based Song placements.";
     }
@@ -77,7 +77,7 @@ inline juce::String moveRefusal(const ProjectDocument& d, const Move& e) {
     if (!d.cellClip(e.track, e.scene)) return "Choose an existing Session clip to move.";
     if (e.track == e.toTrack && e.scene == e.toScene) return {};
     if (d.cellClip(e.toTrack, e.toScene)) return "Choose an empty destination cell; moving never overwrites clips.";
-    for (const auto* list : {&d.timeline.regions, &d.timeline.takes, &d.timeline.frozenOriginals})
+    for (const auto* list : {&d.timeline.regions, &d.timeline.takes, &d.timeline.frozenOriginals, &d.timeline.parked})
         for (const auto& r : *list) if (r.playsCell()
             && ((r.row == e.track && r.source == e.scene) || (r.row == e.toTrack && r.source == e.toScene)))
             return "Make the Song cell placements independent before moving this Session clip.";

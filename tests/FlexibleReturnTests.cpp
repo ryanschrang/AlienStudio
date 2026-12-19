@@ -655,6 +655,28 @@ static void sendRoutingViewChecks(const juce::File& preview) {
     require(!graph.isVisible() && panel.addBusControl().isVisible() && panel.addReturnControl().isVisible(), "Strips restores the existing mixer controls");
 }
 
+// REQ-17: the strip shows CPU and delay once the track has a plugin, and nothing before.
+static void trackLoadReadout() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine); c.pushDocumentToEngine();
+    alien::TrackMixerPanel panel(c, engine->tracks, engine->returns, engine->masterControls, engine->buses);
+    panel.setSize(960,650);
+    panel.trackLatencyMs = [](int t) { return t == 0 ? 12.4 : 0.0; };
+    panel.rebuild();
+    auto* strip = panel.trackStrip(0);
+    require(strip != nullptr && !strip->loadReadout().isVisible(), "a track with no plugins shows no CPU readout");
+    const auto effect = alien::PluginState("<PLUGIN name=\"Load FX\"/>", {});
+    require(alien::command::CommandEngine(c).execute(alien::command::InsertDevice{alien::RackStage::track, 0, 0, effect}).changed, "fixture: an effect goes on track 1");
+    panel.rebuild(); strip = panel.trackStrip(0);
+    engine->tracks[0].load.store(0.034f);
+    strip->tick();
+    require(strip->loadReadout().isVisible() && strip->loadReadout().getText() == "CPU 3%  12 ms", "a track with a plugin shows its CPU share and delay");
+    require(!panel.trackStrip(1)->loadReadout().isVisible(), "and the next track, without one, stays clear");
+    engine->tracks[0].load.store(std::nanf(""));
+    strip->tick();
+    require(strip->loadReadout().getText() == "CPU 0%  12 ms", "a bad figure reads as zero");
+}
+
 static void exactSendDialogChecks() {
     auto engine = std::make_unique<ToneEngine>();
     alien::ProjectController c(*engine); c.pushDocumentToEngine();
@@ -748,6 +770,7 @@ int main(int argc, char** argv) {
     panels();
     sendRoutingViewChecks(argc > 1 ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]) : juce::File{});
     exactSendDialogChecks();
+    trackLoadReadout();
     stems();
     freezeIgnoresReturns();
     measureCost();

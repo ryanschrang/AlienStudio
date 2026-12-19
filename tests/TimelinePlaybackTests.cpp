@@ -1378,6 +1378,26 @@ static void fadeTests() {
         require(worst < 1.0e-4, "edge fades and region gain shape the clip exactly");
         require(rig.energy(0, 200) < 1.0e-3 && rig.energy(barFrames - 200, barFrames) < 1.0e-3, "a faded clip starts and ends in silence");
     }
+    // A volume envelope multiplies the clip's level at its own content ticks; a pan envelope turns one side down.
+    {
+        const auto reference = plain(first, 0, ticksPerBar, barFrames);
+        Rig rig; auto song = newSong(2); song->clips[0][0].audio = &first;
+        auto r = regionOf(0, 0, 0, ticksPerBar); r.gain = 0.5;
+        r.volumeEnvelope = {{0, 1.0f}, {ticksPerBar, 0.0f}};
+        place(*song, r);
+        rig.publish(song); rig.seek(0); rig.play(); rig.render(barFrames);
+        double worst = 0;
+        for (long i = 0; i < barFrames; ++i) {
+            const double gain = 0.5 * (1.0 - static_cast<double>(i) / barFrames);
+            worst = std::max(worst, std::abs(rig.out[static_cast<std::size_t>(i)] - reference[static_cast<std::size_t>(i)] * gain));
+        }
+        require(worst < 1.0e-4, "a volume envelope shapes the clip");
+        Rig panned; auto side = newSong(2); side->clips[0][0].audio = &first;
+        auto p = regionOf(0, 0, 0, ticksPerBar); p.panEnvelope = {{0, 1.0f}};
+        place(*side, p);
+        panned.publish(side); panned.seek(0); panned.play(); panned.render(barFrames);
+        require(panned.energy(200, barFrames - 200) < 1.0e-3, "panned hard right, the left side is silent");
+    }
     // A crossfade: the first clip plays on past its end and falls on an equal-power curve while the second rises.
     const auto outgoing = plain(first, ticksPerBar, 2 * ticksPerBar, 3 * barFrames);   // the first clip as if it had not ended
     const auto incoming = plain(second, 2 * ticksPerBar, ticksPerBar, 3 * barFrames);
@@ -1504,6 +1524,28 @@ static void fadeShapeTests() {
         worst = std::max(worst, std::abs(rig.out[static_cast<std::size_t>(i)] - expected));
     }
     require(worst < 1.0e-4, "an S-curve crossfade follows the S on both sides");
+}
+
+// PARITY-32 playlists: only the active playlist's clips sound; switching changes playback without losing the other.
+static void playlistPlaybackTests() {
+    Rig a, b;
+    auto songA = newSong(4), songB = newSong(4);
+    songA->clips[0][0].pattern = oneNote(60, 0, 4);
+    songB->clips[0][0].pattern = oneNote(60, 0, 4);
+    place(*songA, regionOf(0, 0, 0, 2 * ticksPerBar));
+    place(*songB, regionOf(0, 0, 0, 2 * ticksPerBar));
+    require(songA->timeline.newVersion(0), "playlist fixture: alternate take");
+    require(songA->timeline.move({songA->timeline.regions.front().id}, 2 * ticksPerBar), "move the active playlist later");
+    require(songA->timeline.switchVersion(0, 1), "play the earlier playlist");
+    // songA now plays at bar 0 (playlist 1); songB still has its clip at bar 0 but we compare against playlist 2's later placement.
+    auto later = std::make_shared<alien::ArrangementPlayback>(*songA);
+    require(later->timeline.switchVersion(0, 2), "playlist 2 for the second render");
+    a.publish(songA); b.publish(later);
+    a.seek(0); a.play(); a.render(barFrames);
+    b.seek(0); b.play(); b.render(barFrames);
+    require(a.energy(0, barFrames / 2) > 0.001, "the active playlist sounds at its clip");
+    require(b.energy(0, barFrames / 2) == 0, "the inactive playlist's later clip does not sound yet");
+    require(a.energy(0, barFrames) > b.energy(0, barFrames), "switching playlists changes what plays");
 }
 
 static void takeCompPlaybackTests() {
@@ -1636,6 +1678,48 @@ static void liveRepitchChecks() {
     require(allocationCount == allocations, "live Re-Pitch does not allocate on the callback");
 }
 
+static void liveStretchChecks() {   // WARP-04
+    const auto input = makeSine(4, 400);
+    auto song = newSong(2);
+    song->clips[0][0].audio = &input;
+    auto region = regionOf(0, 0, 0, 4 * ticksPerBeat);
+    region.warp = {{0, 0}, {4 * ticksPerBeat, 2}};   // 4 beats play the first 2 seconds: the source runs at 1x at 120 BPM
+    region.warpMode = WarpMode::stretch;
+    const auto id = place(*song, region);
+    require(alien::ArrangementMailbox::validSnapshot(*song) && song->timeline.find(id)->liveStretch() && !song->timeline.find(id)->needsWarpCache(),
+            "a Live Stretch region publishes without a cache");
+    auto reversed = *song; reversed.timeline.regions[0].reversed = true;
+    require(reversed.timeline.valid() && reversed.timeline.regions[0].needsWarpCache() && !reversed.timeline.regions[0].liveWarp(),
+            "a reversed Live Stretch region falls back to the cached warp");
+
+    const auto play = [&](int block) {
+        Rig rig; rig.block = block; rig.publish(song); rig.seek(0); rig.play(); rig.render(9600);
+        return rig.out;
+    };
+    require(play(64) == play(311), "Live Stretch is sample-identical across callback sizes");
+
+    Rig rig;
+    rig.publish(song); rig.seek(0); rig.play(); rig.render(9600);
+    const auto crossings = [&](int start) {
+        int count = 0; double energy = 0.0;
+        for (int i = start + 1; i < start + 4800; ++i) { if (rig.out[i - 1] <= 0 && rig.out[i] > 0) ++count; energy += rig.out[i] * rig.out[i]; }
+        return std::pair{count, std::sqrt(energy / 4800.0)};
+    };
+    const auto before = crossings(4800);
+    require(before.second > 0.1, "Live Stretch plays the clip");
+    const auto beforeTempo = rig.position();
+    rig.engine.bpm.store(240);   // twice as fast: the source now runs at 2x, and a stretch must keep its pitch
+    rig.render(9600);
+    const auto after = crossings(9600 + 4800);
+    require(rig.engine.playing.load() && rig.position() > beforeTempo && std::abs(after.first - before.first) <= 3 && after.second > 0.1,
+            "changing tempo keeps the pitch and the level, without restarting the playhead");
+
+    std::array<float, 64> left{}, right{}; float* outputs[]{left.data(), right.data()};
+    const auto allocations = allocationCount;
+    rig.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    require(allocationCount == allocations, "Live Stretch does not allocate on the callback");
+}
+
 static void warpedPlaybackChecks() {
     auto input=makeSine(2);
     auto song=newSong(2);song->clips[0][0].audio=&input;
@@ -1705,8 +1789,10 @@ static void denseSongPlaybackTests() {
 int main() {
     timed("dense Song", denseSongPlaybackTests);
     timed("live Re-Pitch", liveRepitchChecks);
+    timed("live Stretch", liveStretchChecks);
     timed("warped audio", warpedPlaybackChecks);
     timed("streamed Session rack scene", streamedSessionRackScene);
+    timed("track playlists", playlistPlaybackTests);
     timed("take comp", takeCompPlaybackTests);
     timed("fades", fadeTests);
     timed("fade shapes", fadeShapeTests);

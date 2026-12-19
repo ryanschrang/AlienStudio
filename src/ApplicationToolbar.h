@@ -24,10 +24,14 @@ public:
         separateAudioStems,
         addStemsFromFolder,
         newEmptyProject, saveTemplate, saveDefaultTemplate, clearDefaultTemplate, clearRecentProjects,
+        importTracks,                            // File > Import tracks from project..., REQ-08
         commandPalette,                          // Help > Command palette... (Ctrl+K), PARITY-23
         scriptConsole, publishSnapshot, openSharedSnapshot,
+        oscSettings = 1070,                      // Options > OSC remote control..., PARITY-19
+        userManual = 1080, whatsNew,             // Help > User manual / What's New (PDFs beside the app)
         presetBrowser = 1100, sampleBrowser, pluginBrowser,
         exportMidi = 1050,
+        openPluginsOff = 1060, loadOffPlugins,
         viewBase = 2000, viewCount = 9,
         versionBase = 2100, versionCount = 20,   // File > Open previous version, newest first (CLOUD-01)
         recentBase = 2200, recentCount = 10,     // File > Open recent, most recent first
@@ -39,6 +43,7 @@ public:
         bool viewDetached{}, hasDetachedViews{};
         int view{};
         juce::String undoLabel, redoLabel;
+        bool pluginsOff{};
     };
     std::function<State()> queryState;
     // CLOUD-01: whether saves keep versions, and the open project's kept versions (newest first). Asked only
@@ -108,17 +113,19 @@ public:
         switch (id) {
             case newProject: case openProject: case save: case saveAs: case savePortable:
             case newEmptyProject: case saveTemplate: case saveDefaultTemplate: case clearDefaultTemplate: case clearRecentProjects:
-            case saveWindowLayout: case resetWindowLayout: return idle;
+            case saveWindowLayout: case resetWindowLayout: case openPluginsOff: case importTracks: return idle;
+            case loadOffPlugins: return idle && s.pluginsOff;
             case separateAudioStems: case addStemsFromFolder: case scriptConsole: case publishSnapshot: case openSharedSnapshot: return idle;
             case exportSong: return idle && s.hasSong;
             case exportLoop: return idle && s.hasSong && s.hasLoop;
             case exportMidi: return idle && s.hasSong;
             case undo: return idle && s.undoLabel.isNotEmpty();
             case redo: return idle && s.redoLabel.isNotEmpty();
-            case audioSettings: case recordingOptions: case recoverTakes: case songMode: return idle;
+            case audioSettings: case recordingOptions: case recoverTakes: case songMode: case oscSettings: return idle;
             case record: return !s.busy || s.recording;
             case devices: case keyboard: case playStop: case metronome: case midiSettings:
             case plugins: case sampleBrowser: case presetBrowser: case pluginBrowser: case shortcuts: case about: case quit: case commandPalette:
+            case userManual: case whatsNew:
             case keepVersionHistory: return true;
             case detachView: return !s.deviceView && s.view >= 0 && s.view < viewCount;
             case dockView: return !s.deviceView && s.viewDetached;
@@ -175,6 +182,9 @@ public:
                     menu.addSubMenu(locale::tr(locale::Id::newFromTemplate), fromTemplate, enabled(newEmptyProject, s));
                 }
                 item(openProject, locale::tr(locale::Id::openProject), keymap.shortcutFor(keys::Action::openProject));
+                item(openPluginsOff, locale::tr(locale::Id::openPluginsOff));
+                item(importTracks, locale::tr(locale::Id::importTracks));
+                if (s.pluginsOff) item(loadOffPlugins, locale::tr(locale::Id::loadOffPlugins));
                 {
                     const auto recent = queryRecentProjects ? queryRecentProjects() : RecentProjects{};
                     juce::PopupMenu recentMenu;
@@ -263,11 +273,15 @@ public:
                 item(audioSettings, locale::tr(locale::Id::audioSettings),
                      keymap.shortcutFor(keys::Action::audioSettings));
                 item(midiSettings, locale::tr(locale::Id::midiInputControllerSettings));
+                item(oscSettings, locale::tr(locale::Id::oscRemoteSettings));
                 item(recordingOptions, locale::tr(locale::Id::recordingOptions));
                 item(plugins, locale::tr(locale::Id::pluginInstrumentsFx));
                 menu.addSeparator(); item(recoverTakes, locale::tr(locale::Id::recoverRecordedTakes));
                 menu.addSeparator(); item(shortcuts, locale::tr(locale::Id::themeShortcutsScaling)); break;
             case 5:
+                item(userManual, locale::tr(locale::Id::userManual));
+                item(whatsNew, locale::tr(locale::Id::whatsNew));
+                menu.addSeparator();
                 item(shortcuts, locale::tr(locale::Id::themeShortcutsScaling));
                 item(commandPalette, locale::tr(locale::Id::commandPalette),
                      keymap.shortcutFor(keys::Action::commandPalette));

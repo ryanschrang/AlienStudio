@@ -1,3 +1,0 @@
-# PARITY-19 part: OSC remote control (slice 1), opt-in, no format change
-checklist-id: SYNC-01
-checklist: OSC remote control (PARITY-19 part, control in only): when OscRemote.xml in the application-data folder sets enabled="1", Alien Studio listens on a UDP port (default 9000) for /transport/play, /transport/stop, /tempo, /track/N/volume, /pan, /mute and /master/volume, applied through the Command Engine. Off by default; no password, so anyone on the network can send these controls. Validation and loopback delivery are tested (OscControlTests); a real OSC app, a firewall and a Settings screen are not.

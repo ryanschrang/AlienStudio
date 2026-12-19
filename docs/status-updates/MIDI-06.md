@@ -1,0 +1,2 @@
+status-state: done
+status-evidence: The saved project key and scale is used by Piano Roll highlight, fold and snap, Channel Rack pitch drawing, and the pitch-choosing generators (Euclidean, chord progression, randomize, double, connect, pitch mirror, scale-step transpose, seed melody and shape melody). SessionProjectTests, ProjectControllerTests and PianoRollProcessingTests cover it. Strum, quantize, legato and arpeggiate do not invent pitches. Windows listening and DPI checks do not keep this at part.

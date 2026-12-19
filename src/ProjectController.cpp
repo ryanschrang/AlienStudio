@@ -574,6 +574,8 @@ void ProjectController::pushDocumentToEngine() {
     engine.bpm.store(doc.bpm);
     engine.launchQuantizationSteps.store(doc.launchQuantizationSteps);
     engine.preset.store(doc.livePreset);
+    if (doc.liveUsesCustom) engine.liveCustomPatch.publish(doc.liveCustomPatch);
+    else engine.liveCustomPatch.clear();
     engine.liveSound.set(doc.liveDrum, doc.liveStrings);
     engine.tuning.set(doc.tuning);   // MIDI-09
     for (std::size_t i = 0; i < doc.steps.on.size(); ++i) {
@@ -605,8 +607,12 @@ void ProjectController::pushDocumentToEngine() {
     for (std::size_t t = 0; t < engine.tracks.size(); ++t)
         for (int pad = 0; pad < drumPadCount; ++pad)
         {
-            engine.drumKits[t].samples[pad].store(t < doc.tracks.size() ? doc.tracks[t].drumAssets[pad].get() : nullptr);
-            engine.drumKits[t].pads[pad].store(t < doc.tracks.size() ? doc.tracks[t].drumPads[pad] : DrumPadSettings::initial(pad));
+            const SessionAudioClip* sample = t < doc.tracks.size() ? doc.tracks[t].drumAssets[pad].get() : nullptr;
+            auto sound = t < doc.tracks.size() ? doc.tracks[t].drumPads[pad] : DrumPadSettings::initial(pad);
+            if (sample != nullptr && drum_stretch::processed(sound))
+                if (const auto copy = stretchedPad(doc.tracks[t].drumAssets[pad], sound)) { sample = copy.get(); sound = drum_stretch::playback(sound); }
+            engine.drumKits[t].samples[pad].store(sample);
+            engine.drumKits[t].pads[pad].store(sound);
         }
     pushRackToEngine();
     publishArrangement();
@@ -874,6 +880,18 @@ bool ProjectController::setTrackMidiFx(int track, const midifx::ChainSettings& c
     return true;
 }
 
+bool ProjectController::setTrackArticulations(int track, const std::vector<Articulation>& list) {
+    if (busy || track < 0 || track >= doc.trackCount() || !articulations::valid(list)) return false;
+    doc.tracks[static_cast<std::size_t>(track)].articulations = list;
+    return true;
+}
+
+bool ProjectController::setTrackNotes(int track, const juce::String& text) {
+    if (busy || track < 0 || track >= doc.trackCount() || text.length() > timeline::maxNoteCharacters) return false;
+    doc.tracks[static_cast<std::size_t>(track)].notes = text;
+    return true;
+}
+
 bool ProjectController::setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs) {
     if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size())
         || !std::isfinite(offsetMs) || offsetMs < -5000.0 || offsetMs > 5000.0) return false;
@@ -998,7 +1016,27 @@ bool ProjectController::setTrackSound(int track, int preset, bool drumKit) {
     auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
     settings.instrument = drumKit ? 1 : 0;
     engine.tracks[static_cast<std::size_t>(track)].instrument.store(settings.instrument);
-    if (!drumKit) { settings.preset = preset; engine.tracks[static_cast<std::size_t>(track)].preset.store(preset); }
+    if (!drumKit) {
+        settings.preset = preset;
+        settings.usesCustomPatch = false;   // a factory sound replaces a user patch (PARITY-15)
+        engine.tracks[static_cast<std::size_t>(track)].preset.store(preset);
+        engine.tracks[static_cast<std::size_t>(track)].customPatch->clear();
+    }
+    return true;
+}
+
+bool ProjectController::setTrackUserPatch(int track, int base, const Patch& patch) {
+    if (busy || track < 0 || track >= doc.trackCount() || track >= static_cast<int>(engine.tracks.size()) || isTrackFrozen(track)
+        || !user_synth::validLive(base, patch)) return false;
+    auto& settings = doc.tracks[static_cast<std::size_t>(track)].settings;
+    settings.instrument = 0;
+    settings.preset = base;
+    settings.usesCustomPatch = true;
+    settings.customPatch = patch;
+    auto& controls = engine.tracks[static_cast<std::size_t>(track)];
+    controls.customPatch->publish(patch);   // before the preset, so the block that sees the base also sees the patch
+    controls.instrument.store(0);
+    controls.preset.store(base);
     return true;
 }
 
@@ -1027,6 +1065,12 @@ void ProjectController::trackSettingsEdited(int track) {
     // back to the document.
     next.midiOut = previous.midiOut;
     next.midiFx = previous.midiFx;   // PARITY-09: the engine's snapshot carries no MIDI FX chain
+    next.usesCustomPatch = previous.usesCustomPatch;   // PARITY-15: nor the track's user patch
+    next.customPatch = previous.customPatch;
+    if (next.preset != previous.preset && previous.usesCustomPatch) {   // another factory sound took the track over
+        next.usesCustomPatch = false;
+        engine.tracks[static_cast<std::size_t>(track)].customPatch->clear();
+    }
     if(previous.frozen()) {
         next.preset=previous.preset;next.instrument=previous.instrument;next.freezeScene=previous.freezeScene;
         engine.tracks[static_cast<std::size_t>(track)].preset.store(previous.preset);
@@ -1443,7 +1487,7 @@ ProjectController::RecordStart ProjectController::startAudioLoop(int track, int 
     if (!inputUsable(settings.input, settings.stereoInput, deviceInputs))
         return {false, "This track's audio input is not enabled. Turn it on in Audio settings, or choose another input for the track."};
     if (!folder.createDirectory().wasOk()) return {false, "Cannot create the folder for recordings: " + folder.getFullPathName()};
-    const double seconds = bars * 4.0 * 60.0 / std::max(1, doc.bpm);
+    const double seconds = bars * 4.0 * 60.0 / std::max(1.0, doc.bpm);
     const auto frames = static_cast<std::size_t>(std::llround(seconds * sampleRate));
     auto capture = std::make_unique<SessionLoopCapture>();
     auto clip = std::make_shared<SessionAudioClip>();
@@ -1591,7 +1635,8 @@ void ProjectController::pollRecording() {
     bool changed = false, ended = false;
     for (RecordEvent event; engine.recording.events.pop(event);) {
         if (event.take != take.id) continue;
-        take.assembler.consume(event);
+        if (take.song) take.songNotes.consume(event);
+        else take.assembler.consume(event);
         changed = true;
         if (event.kind == RecordEventKind::refused) take.refused = true;
         if (event.kind == RecordEventKind::end || event.kind == RecordEventKind::refused) { ended = true; break; }
@@ -1606,6 +1651,20 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     if (!recordAudioTakes) return {false, "Audio recording commands are not connected."};
     if (engine.recording.active()) return {false, "The previous take is still finishing. Try again in a moment."};
     if (engine.patternMode.load() != 2) return {false, "Open the Song view (or turn on Song mode) to record onto the timeline."};
+    // REQ-01: an armed track with a plugin instrument records notes instead of audio, one track at a time.
+    {
+        int instrumentTrack = -1, armedCount = 0;
+        for (int t = 0; t < doc.trackCount() && t < maxSessionTracks; ++t) {
+            const auto& track = doc.tracks[static_cast<std::size_t>(t)];
+            if (!track.settings.armed || track.settings.frozen()) continue;
+            ++armedCount;
+            if (!track.plugins.instrument.descriptionXml.isEmpty()) instrumentTrack = t;
+        }
+        if (instrumentTrack >= 0) {
+            if (armedCount > 1) return {false, "MIDI is recorded onto one instrument track at a time. Disarm the other tracks."};
+            return startSongMidiTake(instrumentTrack);
+        }
+    }
     std::vector<int> armed;
     bool anyArmed = false, frozenArmed=false;
     for (int t = 0; t < doc.trackCount() && t < maxSessionTracks; ++t) {
@@ -1676,6 +1735,87 @@ ProjectController::RecordStart ProjectController::startSongTake(const juce::File
     engine.recording.stopRequested.store(false);
     engine.recording.startRequested.store(true);
     return {true, {}};
+}
+
+ProjectController::RecordStart ProjectController::startSongMidiTake(int track) {
+    if (doc.timeline.takes.size() >= timeline::maxTakes)
+        return {false, "The recording take list is full. Forget unused takes in the Takes panel before recording."};
+    take = {};
+    take.active = take.song = true;
+    take.track = track;
+    take.id = ++lastTakeId;
+    take.target = recorded_take::capture(doc);
+    take.songNotes.reset(doc.timeline.loopEnd);
+    take.droppedAtStart = engine.recording.events.droppedCount();
+    for (RecordEvent stale; engine.recording.events.pop(stale);) {}
+    engine.recording.apply(doc.recording);
+    engine.recording.audioTake.store(false);
+    engine.recording.songMidi.store(true);
+    engine.recording.targetTrack.store(track);
+    engine.recording.targetScene.store(0);
+    engine.recording.take.store(take.id);
+    engine.recording.passes.store(0);
+    engine.recording.stopRequested.store(false);
+    engine.recording.startRequested.store(true);
+    return {true, {}};
+}
+
+// Each pass becomes a take; the last one with notes plays. A take longer than one clip holds (16 bars) is split.
+void ProjectController::finishSongMidiTake() {
+    RecordingOutcome outcome;
+    outcome.track = take.track;
+    outcome.song = true;
+    outcome.droppedEvents = engine.recording.events.droppedCount() - take.droppedAtStart;
+    outcome.noteLimitReached = take.songNotes.noteLimitReached();
+    outcome.refused = take.refused && !take.cancelled;
+    const auto notes = take.songNotes;
+    const auto target = take.target;
+    const int track = take.track;
+    take.active = false;
+    auto announce = [&] { if (onRecordingFinished) onRecordingFinished(outcome); };
+    if (notes.noteCount() == 0) { announce(); return; }
+
+    constexpr std::int64_t bar = timeline::ticksPerBar;
+    constexpr std::int64_t chunk = static_cast<std::int64_t>(PianoRollPattern::maxLoopSteps) * PianoRollPattern::ticksPerStep;
+    std::int64_t first = std::numeric_limits<std::int64_t>::max(), last = 0;
+    for (const auto& [cycle, pass] : notes.passes())
+        for (const auto& note : pass) { first = std::min(first, note.start); last = std::max(last, note.start + note.length); }
+    // Passes of a loop all cover the loop, so they can be comped against each other.
+    const bool looped = first >= doc.timeline.loopStart && last <= doc.timeline.loopEnd && doc.timeline.loopEnd > doc.timeline.loopStart;
+    const auto start = looped ? doc.timeline.loopStart : first / bar * bar;
+    const auto end = looped ? doc.timeline.loopEnd : (last + bar - 1) / bar * bar;
+
+    recorded_take::Prepared prepared{target, {}};
+    for (auto from = start; from < end; from += chunk) {
+        recorded_take::Take piece;
+        for (std::size_t i = 0; i < target.tracks.size(); ++i)
+            if (recorded_take::resolve(doc, target, static_cast<int>(i)) == track) piece.track = static_cast<int>(i);
+        const auto length = std::min(chunk, end - from);
+        for (const auto& [cycle, pass] : notes.passes()) {
+            PianoRollPattern pattern;
+            pattern.loopSteps = static_cast<int>((length + PianoRollPattern::ticksPerStep - 1) / PianoRollPattern::ticksPerStep);
+            for (const auto& note : pass) {
+                if (note.start < from || note.start >= from + length) continue;
+                const auto at = static_cast<int>(note.start - from);
+                const auto held = static_cast<int>(std::min(note.length, from + length - note.start));
+                if (pattern.add(note.pitch, PianoRollPattern::fromTicks(at), PianoRollPattern::fromTicks(held), note.velocity) == 0)
+                    outcome.noteLimitReached = true;
+                else ++outcome.notesAdded;
+            }
+            if (pattern.notes.size() == 0) continue;
+            TakePlacement placement;
+            placement.start = from; placement.length = length; placement.valid = true;
+            piece.passes.push_back(placement);
+            piece.patterns.push_back(std::make_shared<const PianoRollPattern>(std::move(pattern)));
+        }
+        if (piece.patterns.empty()) continue;
+        piece.activePass = piece.patterns.size() - 1;
+        // One Take per track in a command: the passes of a later 16-bar piece go in their own.
+        prepared.takes = {std::move(piece)};
+        outcome.error = recordAudioTakes ? recordAudioTakes(prepared) : juce::String("Recording commands are not connected.");
+        if (outcome.error.isNotEmpty()) { outcome.discarded = true; outcome.notesAdded = 0; break; }
+    }
+    announce();
 }
 
 std::vector<int> ProjectController::songTakeTracks() const {
@@ -1855,6 +1995,7 @@ juce::String ProjectController::songEditRefusal(const song_edit::Edit& e) const 
 juce::String ProjectController::songClipRefusal(const song_clip::Edit& e) const {
     if(!isRecording() && engine.recording.phase.load()==RecordControls::idle)return {};
     if(song_clip::takeEdit(e.kind))return e.kind==song_clip::Kind::comp?"Stop recording before comping a take.":"Stop recording before forgetting a take.";
+    if(song_clip::versionEdit(e.kind))return "Stop recording before changing track versions.";
     if(e.kind==song_clip::Kind::moveSection)return "Stop recording before moving a section and its clips and chords.";
     timeline::id_stream::Scope asking;   // a split or copy's new ids are the live edit's to take
     const auto o=song_clip::outcome(doc,e);
@@ -1899,9 +2040,9 @@ bool ProjectController::applyTempoCommand(const tempo_edit::Edit& e) {
     return true;
 }
 
-void ProjectController::auditionTempo(int bpm) {
+void ProjectController::auditionTempo(double bpm) {
     if(busy || tempoLocked())return;
-    const int value=juce::jlimit(tempo_edit::minProjectBpm,tempo_edit::maxProjectBpm,bpm);
+    const double value=tempo_edit::rounded(juce::jlimit<double>(tempo_edit::minProjectBpm,tempo_edit::maxProjectBpm,bpm));
     if(value!=doc.bpm && hasCachedWarpAudio()){engine.arrangementPreparing.store(true);engine.playing.store(false);}
     engine.bpm.store(value);
 }
@@ -1914,7 +2055,20 @@ void ProjectController::endTempoAudition() {
 bool ProjectController::setLivePreset(int preset) {
     if (busy || preset < 0 || preset >= presetCount) return false;
     doc.livePreset = preset;
+    doc.liveUsesCustom = false;
+    doc.liveCustomPatch = presets[static_cast<std::size_t>(preset)];
     engine.preset.store(preset);
+    engine.liveCustomPatch.clear();
+    return true;
+}
+
+bool ProjectController::setLiveUserPatch(int base, const Patch& patch) {
+    if (busy || !user_synth::validLive(base, patch)) return false;
+    doc.livePreset = base;
+    doc.liveUsesCustom = true;
+    doc.liveCustomPatch = patch;
+    engine.preset.store(base);
+    engine.liveCustomPatch.publish(patch);
     return true;
 }
 
@@ -2199,6 +2353,86 @@ void ProjectController::beginProjectOpen(const juce::File& file, bool recovered,
     pool.addJob(std::move(job));
 }
 
+void ProjectController::chooseProjectToImportFrom(ImportSourceReady done) {
+    if (!canEditMidiClips()) return;
+    projectFileChooser = std::make_unique<juce::FileChooser>("Import tracks from an Alien Studio project",
+        projectFile.getParentDirectory(), "*.alienstudio");
+    std::weak_ptr<int> token = alive;
+    projectFileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [this, token, done](const juce::FileChooser& chooser) {
+            if (token.lock() != nullptr && chooser.getResult().existsAsFile()) loadImportSource(chooser.getResult(), done);
+        });
+}
+
+void ProjectController::loadImportSource(const juce::File& file, ImportSourceReady done) {
+    if (busy) return;
+    setBusy(true);
+    status(ui8("Reading project\xe2\x80\xa6"), {});
+    std::weak_ptr<int> token = alive;
+    std::function<juce::ThreadPoolJob::JobStatus()> job = [this, token, file, done = std::move(done)] {
+        auto result = std::make_shared<LoadResult>(loadProjectFile(file, false));
+        juce::MessageManager::callAsync([this, token, file, result, done] {
+            if (token.lock() == nullptr) return;
+            setBusy(false);
+            if (result->error.isNotEmpty()) { done(nullptr, result->error); return; }
+            auto loaded = std::make_shared<ProjectDocument>(fromProjectData(result->project));
+            auto request = std::make_shared<project_import::Request>();
+            for (int s = 0; s < loaded->sceneCount(); ++s)
+                for (int t = 0; t < loaded->trackCount(); ++t) {
+                    auto clip = loaded->clip(t, s);
+                    if (clip.audioFilePath.isEmpty()) continue;
+                    const auto resolved = resolveProjectAudio(file, clip.audioFilePath);
+                    if (resolved != juce::File{}) {
+                        clip.audioFilePath = resolved.getFullPathName();
+                        clip.audioFileName = resolved.getFileName();
+                    } else clip.audioFileName = MissingMedia::fileNameOf(clip.audioFilePath);
+                    const auto cell = static_cast<std::size_t>(s * loaded->trackCount() + t);
+                    clip.audio = result->audio[cell];
+                    if (const auto pitched = result->pitchRenders.find(cell); pitched != result->pitchRenders.end())
+                        clip.audioPitchRender = pitched->second;
+                    loaded->setClip(t, s, clip, true);
+                    if (result->audio[cell] != nullptr) request->streams.push_back(result->audio[cell]);
+                }
+            for (int t = 0; t < loaded->trackCount(); ++t) for (int p = 0; p < drumPadCount; ++p) {
+                auto& track = loaded->tracks[static_cast<std::size_t>(t)];
+                if (result->drums[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)])
+                    track.drumAssets.edit(static_cast<std::size_t>(p)) = result->drums[static_cast<std::size_t>(t)][static_cast<std::size_t>(p)];
+                if (track.drumPaths[static_cast<std::size_t>(p)].isNotEmpty()) {
+                    const auto resolved = resolveProjectAudio(file, track.drumPaths[static_cast<std::size_t>(p)]);
+                    if (resolved != juce::File{}) track.drumPaths.edit(static_cast<std::size_t>(p)) = resolved.getFullPathName();
+                }
+            }
+            request->source = loaded;
+            done(request, {});
+        });
+        return juce::ThreadPoolJob::jobHasFinished;
+    };
+    pool.addJob(std::move(job));
+}
+
+bool ProjectController::applyImportTracksCommand(const project_import::Request& request) {
+    if (!canEditMidiClips()) return false;
+    {
+        object_ids::PreviewScope identities;
+        auto candidate = doc;
+        if (project_import::apply(candidate, request).isNotEmpty()) return false;
+    }
+    if (!prepareEngineTracks(doc.trackCount() + static_cast<int>(request.tracks.size()), "Could not import the tracks")) return false;
+    if (beforeStructureEdit) beforeStructureEdit();
+    auto next = doc;   // with any freshly captured plugin state
+    if (project_import::apply(next, request).isNotEmpty()) return false;
+    const auto savedBytes = retainedBytes, savedSize = retained.size();
+    for (const auto& clip : project_import::audio(request))
+        if (!retain(clip)) { retained.resize(savedSize); retainedBytes = savedBytes; return false; }
+    for (const auto& stream : request.streams) registerStream(stream);
+    const int first = doc.trackCount();
+    doc = std::move(next);
+    for (int t = first; t < doc.trackCount(); ++t) publishStop(static_cast<std::size_t>(t));
+    pushDocumentToEngine();
+    if (onDocumentRestored) onDocumentRestored();   // the host loads the imported plugins
+    return true;
+}
+
 std::optional<session_audio_import::Plan> ProjectController::prepareAudioImport(const juce::File& file,int track,int scene,bool emptyOnly) const {
     if(!canEditMidiClips())return {};
     return session_audio_import::prepare(doc,file,track,scene,emptyOnly);
@@ -2257,6 +2491,55 @@ void ProjectController::decodeSongSample(const juce::File& file, int track, std:
             done(result->clip);
         });
     });
+}
+
+void ProjectController::splitStereoClip(std::uint32_t id, const juce::File& folder, std::function<void(const juce::String&)> done) {
+    if (busy || isRecording() || engine.recording.phase.load() != RecordControls::idle) { done("Stop recording before splitting a clip."); return; }
+    if (const auto why = stereo_split::refusal(doc, id); why.isNotEmpty()) { done(why); return; }
+    const auto& region = *doc.timeline.find(id);
+    auto source = doc.placementContent(region).audio;
+    const auto base = juce::File::createLegalFileName(doc.tracks[static_cast<std::size_t>(region.row)].name);
+    const auto tag = juce::Uuid().toString().substring(0, 8);
+    stereo_split::Request request{id, {folder.getChildFile(base + " L-" + tag + ".wav"), folder.getChildFile(base + " R-" + tag + ".wav")}, {}};
+    setBusy(true);
+    std::weak_ptr<int> token = alive;
+    pool.addJob([this, token, source, request, done = std::move(done)] {
+        auto result = std::make_shared<stereo_split::Request>(request);
+        juce::String error;
+        if (const auto made = request.files[0].getParentDirectory().createDirectory(); made.failed()) error = made.getErrorMessage();
+        for (std::size_t side = 0; side < 2 && error.isEmpty(); ++side)
+            if (stereo_split::writeChannel(result->files[side], *source, static_cast<int>(side), error)) {
+                auto loaded = importSessionAudioClip(result->files[side]);
+                result->clips[side] = loaded.clip;
+                if (!loaded.clip) error = loaded.error;
+            }
+        juce::MessageManager::callAsync([this, token, done, result, error] {
+            if (!token.lock()) return;
+            setBusy(false);
+            done(error.isNotEmpty() ? error : commitStereoSplit(*result));
+        });
+    });
+}
+
+juce::String ProjectController::commitStereoSplit(const stereo_split::Request& request) {
+    {
+        object_ids::PreviewScope identities;
+        auto trial = doc;
+        if (const auto why = stereo_split::apply(trial, request); why.isNotEmpty()) return why;
+    }
+    if (request.clips[0]->decodedBytes() + request.clips[1]->decodedBytes() > availableAudioBytes()) return "Session audio storage is full (512 MiB limit)";
+    if (!prepareEngineTracks(doc.trackCount() + 2, "Could not add the split tracks")) return "Could not add the split tracks.";
+    if (beforeStructureEdit) beforeStructureEdit();
+    auto next = doc;
+    if (const auto why = stereo_split::apply(next, request); why.isNotEmpty()) return why;
+    if (!retain(request.clips[0]) || !retain(request.clips[1])) return "Session audio storage is full (512 MiB limit)";
+    doc = std::move(next);
+    publishStop(static_cast<std::size_t>(doc.trackCount() - 2));
+    publishStop(static_cast<std::size_t>(doc.trackCount() - 1));
+    pushDocumentToEngine();
+    commit("Split stereo into two mono tracks");
+    if (onDocumentRestored) onDocumentRestored();
+    return {};
 }
 
 bool ProjectController::applySongAudioImport(const song_audio_import::Request& request) {
@@ -2435,7 +2718,7 @@ bool ProjectController::applyRecordedTakesCommand(const recorded_take::Prepared&
     const auto savedBytes=retainedBytes, savedSize=retained.size();
     std::set<const SessionAudioClip*> seen;
     retained.reserve(retained.size()+prepared.takes.size());
-    for (const auto& take : prepared.takes) if (seen.insert(take.clip.get()).second && !retain(take.clip)) {
+    for (const auto& take : prepared.takes) if (take.clip && seen.insert(take.clip.get()).second && !retain(take.clip)) {   // a MIDI take has no audio
         retained.resize(savedSize); retainedBytes=savedBytes;
         return false;
     }
@@ -2495,6 +2778,12 @@ bool ProjectController::applyDrumPadCommand(const drum_pad::Edit& e) {
     auto candidate = doc;
     if (drum_pad::apply(candidate, e).isNotEmpty()) return false;
     if (e.kind == drum_pad::Kind::load && !retain(e.clip)) return false;
+    if (e.kind == drum_pad::Kind::sound) {   // REQ-11: refused, not silently played plain, when the copy cannot be made
+        const auto t = static_cast<std::size_t>(e.track), p = static_cast<std::size_t>(e.pad);
+        const auto sample = std::as_const(candidate).tracks[t].drumAssets[p];
+        const auto& sound = std::as_const(candidate).tracks[t].drumPads[p];
+        if (sample != nullptr && drum_stretch::processed(sound) && stretchedPad(sample, sound) == nullptr) return false;
+    }
     // Slice views own no PCM. Keep them alive past any in-flight callback, as with loaded samples;
     // their source was counted and retained when it was loaded.
     const auto& was = doc.tracks[static_cast<std::size_t>(e.track)].drumAssets;
@@ -3031,6 +3320,17 @@ void ProjectController::pushRackToEngine() {
                + " may not play. Close other programs, save, and reopen the project.");
     engine.rackMailbox.publish(doc.channelRack.snapshot());
     rackPublished.known = true; rackPublished.clips = clips; rackPublished.project = doc.channelRack;
+}
+
+// REQ-11: the pad's copy, rendered here on the message thread the first time and kept like a loaded sample. Null when
+// it cannot be made or would pass the audio memory limit.
+std::shared_ptr<const SessionAudioClip> ProjectController::stretchedPad(const std::shared_ptr<const SessionAudioClip>& input, const DrumPadSettings& sound) {
+    if (auto made = stretchedPads.find(input, sound)) return made;
+    if (input->decodedBytes() > maxSessionAudioBytes - retainedBytes) return {};
+    auto copy = drum_stretch::render(*input, sound);
+    if (copy == nullptr || !retain(copy)) return {};
+    stretchedPads.add(input, sound, copy);
+    return copy;
 }
 
 bool ProjectController::retain(const std::shared_ptr<const SessionAudioClip>& clip) {
@@ -3640,6 +3940,7 @@ void ProjectController::previewTake() {
 }
 
 void ProjectController::finishTake() {
+    if (take.song) { finishSongMidiTake(); return; }
     RecordingOutcome outcome;
     outcome.track = take.track; outcome.scene = take.scene; outcome.replaced = take.replace;
     outcome.droppedEvents = engine.recording.events.droppedCount() - take.droppedAtStart;

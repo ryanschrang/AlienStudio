@@ -92,6 +92,7 @@ jobs:
           path: |
             build/AlienStudio_artefacts/Release/*.exe
             build/AlienStudio_artefacts/Release/Starter Pack/
+            build/AlienStudio_artefacts/Release/Documentation/
           if-no-files-found: error
   # T1-04 C3: run the complete Release suite against the 32-track, 64-scene
   # candidate on main, manual runs, and PRs labeled "capacity".

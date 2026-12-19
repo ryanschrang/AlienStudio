@@ -64,9 +64,13 @@ project keys use chromatic randomization.
 Note-based rack rows can use the Piano Roll's existing follow option. Song sections
 and the editable chord-track context are documented in SONG_SECTIONS.md and
 SONG_CHORD_TRACK.md. Chord creation seeds its root from the saved key, but its
-explicit quality and subsequent edits remain independent of that key. Other
-generator adoption, automatic accompaniment and section-driven clip rearrangement
-remain future increments. This does not complete MIDI-06 or CHORD-01.
+explicit quality and subsequent edits stay independent of that key. Pitch-choosing
+Piano Roll generators use this scale: Euclidean, chord progression, randomize,
+double, connect, pitch mirror, scale-step transpose, seed melody and shape melody.
+Strum, quantize, legato and arpeggiate do not invent pitches. Section move, copy
+and swap rearrange clips with the arrangement. Automatic accompaniment is Tier 3
+(INTEL-01), documented in SONG_CHORD_TRACK.md. MIDI-06 and CHORD-01 are finished
+in code. Windows listening, physical keyboard and DPI checks are recorded separately.
 
 Verification: SessionProjectTests covers strict format validation and migration;
 ProjectControllerTests drives the actual Scale controls and history/scoped guards;

@@ -1,5 +1,8 @@
 #pragma once
 #include <span>
+#include "DrumStretch.h"
+#include "ProjectImport.h"
+#include "SongMidiTake.h"
 #include "ProjectDocument.h"
 #include "PerformanceRecording.h"
 #include "Resynthesis.h"
@@ -29,6 +32,7 @@
 #include "AudioClipImport.h"
 #include "SessionAudioImportPlan.h"
 #include "SongAudioImport.h"
+#include "StereoSplit.h"
 #include "SongPlacementEdit.h"
 #include "DrumPadEdit.h"
 #include "ArrangementWarp.h"
@@ -318,6 +322,8 @@ public:
     bool setTrackMidiOutput(int track, MidiOutputTarget target);
     // PARITY-09: replaces a track's MIDI FX chain and hands it to the engine. False when busy, out of range, invalid or unchanged.
     bool setTrackMidiFx(int track, const midifx::ChainSettings& chain);
+    bool setTrackArticulations(int track, const std::vector<Articulation>& list);
+    bool setTrackNotes(int track, const juce::String& text);
     bool setTrackMidiOutputOptions(int track, bool clock, bool programChange, double offsetMs);
     bool setTrackMidiInput(int track, int source, int channel);
 
@@ -361,6 +367,8 @@ public:
     bool setTrackMute(int track, bool muted);
     // Live side of SetTrackSound. CommandEngine owns the history entry.
     bool setTrackSound(int track, int preset, bool drumKit);
+    // PARITY-15: the track's synth plays a saved user patch on factory base `base` (a factory sound clears it).
+    bool setTrackUserPatch(int track, int base, const Patch& patch);
     // Live side of SetTrackDrum and SetTrackStrings: the track's drum and string settings, heard from the next block.
     bool setTrackSoundSettings(int track, const DrumSettings& drum, const StringSettings& strings);
     bool setTrackSolo(int track, bool soloed);
@@ -449,6 +457,7 @@ public:
         bool refused{};                   // the engine could not start the take
         bool discarded{};                 // the clip changed underneath the take, so nothing was kept
         bool noteLimitReached{};          // the clip is at its note limit
+        bool song{};                      // REQ-01: a MIDI take on the Song timeline
         std::uint64_t droppedEvents{};    // played notes the engine had no room to report
         juce::String error;               // a finished take could not be committed
     };
@@ -609,13 +618,15 @@ public:
     bool applyTempoCommand(const tempo_edit::Edit& e);
     // While the tempo control is dragged the engine follows it and the project does not change.
     // The drag ends in SetTempo, so frozen tracks are unfrozen and the Undo step made only then.
-    void auditionTempo(int bpm);
+    void auditionTempo(double bpm);
     // Back to the project's tempo, and transport released if a drag returned to its start.
     void endTempoAudition();
     // The song's tempo map: its tempo changes after the project tempo.
     timeline::TempoMap songTempo() const noexcept { return {doc.timeline.tempoChanges, static_cast<double>(doc.bpm)}; }
     // Live side of SetLivePreset and SetLaunchQuantization. CommandEngine owns the history entry.
     bool setLivePreset(int preset);
+    // Live side of SetLiveUserPatch: a saved user patch for the live keyboard and step synth (PARITY-15).
+    bool setLiveUserPatch(int base, const Patch& patch);
     // Live side of SetLiveDrum and SetLiveStrings: the live synth's drum and string settings, heard from the next block.
     bool setLiveSoundSettings(const DrumSettings& drum, const StringSettings& strings);
     bool setLaunchQuantization(int steps);
@@ -669,6 +680,8 @@ public:
     bool canImportBrowserSample(int track, int scene, bool song) const;
     // A sample bound for the Song (command::importSampleToSong): decodes the file off the message thread and hands
     // the audio to `done`, which runs ImportSongAudio. A sample for a Session cell takes command::importSampleToCell.
+    // REQ-03: writes the clip's channels to two mono WAVs in `folder` on a worker, then adds two tracks in one Undo step.
+    void splitStereoClip(std::uint32_t region, const juce::File& folder, std::function<void(const juce::String&)> done);
     void decodeSongSample(const juce::File& file, int track, std::function<void(std::shared_ptr<SessionAudioClip>)> done);
     // Live side of ImportSongAudio. CommandEngine owns the history entry.
     bool applySongAudioImport(const song_audio_import::Request& request);
@@ -682,7 +695,7 @@ public:
     // reused by a different clip while it is being compared.
     struct PublishedSong {
         bool known{};
-        int bpm{};
+        double bpm{};
         alien::timeline::Timeline timeline;
         int tracks{}, scenes{};
         std::vector<std::shared_ptr<const PianoRollPattern>> patterns;
@@ -861,6 +874,9 @@ private:
     // Hands the engine the rack and sound for each channel only when they changed.
     void pushRackToEngine();
     bool retain(const std::shared_ptr<const SessionAudioClip>& clip);
+    std::shared_ptr<const SessionAudioClip> stretchedPad(const std::shared_ptr<const SessionAudioClip>& input, const DrumPadSettings& sound);
+    drum_stretch::Cache stretchedPads;
+    juce::String commitStereoSplit(const stereo_split::Request& request);
     // T1-04 D5. Opening a project used to keep the audio of the one it replaced for the controller's
     // lifetime, so every open over an open project grew memory until maxSessionAudioBytes refused the next.
     // Called once the new project, its history and its published Song are in place: a clip that only
@@ -953,6 +969,14 @@ private:
 
     // Worker thread.
     static LoadResult loadProjectFile(const juce::File& file, bool shared);
+public:
+    // REQ-08: another project, loaded off the message thread with its audio, to import tracks from. `done` gets
+    // nullptr and the reason when it cannot be read. `notes` of the import are those project_import::apply gives.
+    using ImportSourceReady = std::function<void(std::shared_ptr<const project_import::Request>, const juce::String& error)>;
+    void chooseProjectToImportFrom(ImportSourceReady done);
+    void loadImportSource(const juce::File& file, ImportSourceReady done);
+    bool applyImportTracksCommand(const project_import::Request& request);
+private:
 
     void beginProjectOpen(const juce::File& file, bool recovered, bool shared);
     void finishLoad(const juce::File& file, const LoadResult& result, bool recovered, bool shared);
@@ -1002,12 +1026,21 @@ private:
         std::size_t previewedNotes{};
         int fixedSteps{};   // loop recording into an empty clip: its loop for the take, in steps (0: the clip's own)
         RecordingAssembler assembler;
+        bool song{};                        // REQ-01: a MIDI take on the Song timeline
+        SongMidiAssembler songNotes;
+        recorded_take::Target target;
     };
     int loopRecordBars{};
+    RecordStart startSongMidiTake(int track);
+    void finishSongMidiTake();
     // The clip as the take records over it: its notes, with the loop recording length when it sets one.
     PianoRollPattern takeBase() const {
         auto base = doc.clip(take.track, take.scene).notes();
-        if (take.fixedSteps > 0) base.loopSteps = take.fixedSteps;
+        if (take.fixedSteps > 0) {
+            base.loopSteps = take.fixedSteps;
+            const auto length = static_cast<std::int64_t>(base.loopSteps) * PianoRollPattern::ticksPerStep;
+            base.velocityEnvelope.trim(length); base.ccEnvelope.trim(length);
+        }
         return base;
     }
     Take take;
@@ -1017,7 +1050,7 @@ private:
         recorded_take::Target target;
         std::vector<std::pair<int, std::shared_ptr<DiskRecording>>> recordings; // track, its take
         double sampleRate{44100.0};
-        int bpm{120}, offsetMs{};
+        double bpm{120.0}; int offsetMs{};
         std::array<double, maxSessionTracks> internalLatency = [] { std::array<double, maxSessionTracks> a{}; a.fill(-1.0); return a; }();   // samples an internal source is late by; -1: a hardware input
         std::vector<timeline::TempoChange> tempoChanges;   // the song's tempo map when the take began
         bool punch{};

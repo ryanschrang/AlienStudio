@@ -7,6 +7,7 @@
 #include "ParameterAutomation.h"
 #include "SandboxPlugin.h"
 #include "StockEffectEditors.h"
+#include "PluginEditorTabs.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <functional>
 #include <map>
@@ -33,6 +34,33 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateStock(
 }
 // Creates the plugin object. A function, so tests can stand in for the real hosted-format loader.
 using PluginFactory = std::function<std::unique_ptr<juce::AudioProcessor>(const juce::PluginDescription&, double rate, int blockSize, juce::String& error)>;
+// REQ-02: loads a plugin for a track's MIDI effect slot. It must say it is a MIDI effect or makes MIDI; its buses are
+// left as they are. A crash or exception leaves it unloaded (the instance is then abandoned, as instantiatePlugin does).
+inline std::unique_ptr<juce::AudioProcessor> instantiateMidiEffect(const PluginState& state, double rate, juce::String& error,
+                                                                   const PluginFactory& factory, fault::Fault* faultOut) {
+    juce::PluginDescription description;
+    const auto xml = juce::parseXML(state.descriptionXml);
+    if (!xml || !description.loadFromXml(*xml) || description.isInstrument) { error = "Invalid MIDI effect description"; return {}; }
+    struct Attempt { juce::AudioProcessor* plugin{}; juce::String error; bool accepted{}; } attempt;
+    fault::Fault fault;
+    const bool completed = fault::guarded([&] {
+        auto created = factory(description, rate, PluginRuntime::blockSize, attempt.error);
+        attempt.plugin = created.release();
+        if (attempt.plugin == nullptr) return;
+        if (!attempt.plugin->isMidiEffect() && !attempt.plugin->producesMidi()) { attempt.error = "This plugin makes no MIDI, so it cannot be a MIDI effect"; return; }
+        juce::MemoryBlock bytes;
+        if (state.stateBase64.isNotEmpty()) {
+            if (!bytes.fromBase64Encoding(state.stateBase64)) { attempt.error = "Invalid plugin state data"; return; }
+            attempt.plugin->setStateInformation(bytes.getData(), static_cast<int>(bytes.getSize()));
+        }
+        attempt.accepted = true;
+    }, fault);
+    if (faultOut != nullptr) *faultOut = fault;
+    if (!completed) { error = "The plugin crashed while loading"; return {}; }
+    std::unique_ptr<juce::AudioProcessor> plugin(attempt.plugin);
+    if (!attempt.accepted) { error = attempt.error.isNotEmpty() ? attempt.error : juce::String("The plugin could not be loaded"); return {}; }
+    return plugin;
+}
 inline std::unique_ptr<juce::AudioProcessor> createHostedInstance(const juce::PluginDescription& description, double rate, int blockSize, juce::String& error) {
     juce::AudioPluginFormatManager formats; addHostingFormats(formats);
     return formats.createPluginInstance(description,rate,blockSize,error);
@@ -195,12 +223,17 @@ public:
     // Message thread: called with a readable description whenever a plugin is found to have failed.
     std::function<void(const juce::String&)> onProblem;
     std::function<void(const automation::ParameterTarget&)> onParameterTouched;
+    // REQ-07: the other track racks a hand-turned parameter on `rack` is also set on.
+    std::function<std::vector<int>(int rack)> linkedRacks;
     // Message thread: called from poll() with what latencyProblems() found (T1-04 D13). Unset, poll() leaves
     // them for whoever calls latencyProblems() (an export does, after its render).
     std::function<void(const juce::String&)> onLatencyProblem;
     // Message thread: asked before a VST3 plugin is loaded into the session. An empty answer means go ahead;
     // anything else is the reason it must not be (the slot stays in the project with its saved settings).
     std::function<juce::String(const juce::PluginDescription&)> preflight;
+    // Message thread: the next restore leaves every plugin that is not a stock one unloaded, for a project opened
+    // with plugins off. Its slot keeps the saved state, as a missing plugin's does.
+    bool externalPluginsOff{};
     // Message thread: a plugin crashed while being hosted (while loading, preparing, processing, saving its
     // state, answering a query or with its editor). Given its saved description and what happened; answers
     // true if the plugin is now blocked from loading again, which the report then says.
@@ -257,7 +290,8 @@ public:
             setSize(editor->getWidth(), editor->getHeight() + barHeight);
             refresh();
         }
-        ~EditorFrame() override { editor->removeComponentListener(this); }
+        // The frame owns the editor: destroying the frame closes the plug-in's editor with it.
+        ~EditorFrame() override { editor->removeComponentListener(this); delete editor; }
         void resized() override {
             auto area = getLocalBounds();
             auto bar = area.removeFromTop(barHeight).reduced(4, 2);
@@ -290,7 +324,7 @@ public:
             const auto text = hooks.status ? hooks.status(id) : juce::String();
             if (status.getText() != text) status.setText(text, juce::dontSendNotification);
         }
-        juce::AudioProcessorEditor* editor;   // owned by the window's content (this frame's child)
+        juce::AudioProcessorEditor* editor;   // this frame's child, deleted with it
         LearnHooks& hooks;
         std::function<std::uint64_t()> instanceOf;
         juce::TextButton learn, clear;
@@ -305,29 +339,53 @@ public:
     juce::String restore(const std::vector<PluginRackState>& tracks, const PluginRackState& master, const ReturnRacks& returns, double rate) {
         return restore(tracks, master, returns, BusRacks{}, rate);
     }
+    // `keepUnchanged` (REQ-09): a rack already running exactly what is asked for, its plugins' live settings
+    // included, is left loaded, so editing one rack does not rebuild every plugin in the project.
     juce::String restore(const std::vector<PluginRackState>& tracks, const PluginRackState& master, const ReturnRacks& returns,
-                         const BusRacks& buses, double rate) {
+                         const BusRacks& buses, double rate, bool keepUnchanged = false) {
         // Attribute queued processing faults to the processors that are still
         // installed, before any address can name a replacement.
         juce::String previous;
         drain(previous);
         if (previous.isNotEmpty() && onProblem) onProblem(previous);
-        closeEditors(); clearListeners();
-        runtime.clearPadChains();
+        closeEditors();
+        const PluginRackState empty;
+        const auto wanted=[&](int t) -> const PluginRackState& {
+            return PluginRuntime::isBus(t)?buses[static_cast<std::size_t>(t-PluginRuntime::busBase)]
+                  :PluginRuntime::isReturn(t)?returns[static_cast<std::size_t>(t-PluginRuntime::returnBase)]
+                  :t==maxSessionTracks?master:t<static_cast<int>(tracks.size())?tracks[static_cast<std::size_t>(t)]:empty;
+        };
+        std::array<bool,PluginRuntime::rackCount> keep{};
+        if (keepUnchanged && rate==installedRate)
+            for (int t=0;t<PluginRuntime::rackCount;++t) keep[static_cast<std::size_t>(t)]=running(t,wanted(t));
+        if (std::none_of(keep.begin(),keep.end(),[](bool k){return k;})) { clearListeners(); runtime.clearPadChains(); }
+        for (auto& edit:edits) edit.second.held=false;
+        installedRate=rate;
+        for (int t=0;t<PluginRuntime::rackCount;++t) if (keep[static_cast<std::size_t>(t)]) refreshNames(t,wanted(t).devicesForReload());
 
         juce::String errors;
-        loadProblems.clear();
+        std::erase_if(loadProblems,[&](const auto& problem){
+            const int rack=problem.first.first;
+            return rack<0 || rack>=PluginRuntime::rackCount || !keep[static_cast<std::size_t>(rack)];
+        });
         for (int t=0;t<PluginRuntime::rackCount;++t) {
+            if (keep[static_cast<std::size_t>(t)]) continue;
             auto& rack=runtime.racks[static_cast<std::size_t>(t)];
+            unlisten(rack);
+            if (t < maxSessionTracks) {
+                for (auto& pad : runtime.padChains)
+                    if ((pad->address-PluginRuntime::padBase)/drumPadCount==t)
+                        for (auto& slot : pad->slots) if (slot.processor) slot.processor->removeListener(this);
+                runtime.clearPadChains(t);
+            }
+            installed[static_cast<std::size_t>(t)]=wanted(t).devicesForReload();
             runtime.destroy(rack.instrument,t,-1);
+            runtime.destroy(rack.midiEffect,t,PluginRuntime::midiEffectSlot);
             for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,PluginRuntime::fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) runtime.destroy(rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l);
             destroyLayerEffects(rack,t);
             rack={};
-            const PluginRackState empty;
-            const auto& state=PluginRuntime::isBus(t)?buses[static_cast<std::size_t>(t-PluginRuntime::busBase)]
-                             :PluginRuntime::isReturn(t)?returns[static_cast<std::size_t>(t-PluginRuntime::returnBase)]
-                             :t==maxSessionTracks?master:t<static_cast<int>(tracks.size())?tracks[static_cast<std::size_t>(t)]:empty;
+            const auto& state=wanted(t);
             if (t < maxSessionTracks) for (const auto& entry : state.padInserts) {
                 if (!entry.valid()) continue;
                 const int address = PluginRuntime::padAddress(t, entry.pad);
@@ -337,6 +395,8 @@ public:
             // Only Session tracks have an instrument; the master, the returns and the buses are effects only.
 
             rack.instrumentAssigned = t < maxSessionTracks && !state.instrument.descriptionXml.isEmpty();
+            if (t < maxSessionTracks && !state.midiEffect.empty())
+                loadSlot(rack.midiEffect,state.midiEffect.front(),false,rate,errors,t,PluginRuntime::midiEffectSlot);
             if (t < maxSessionTracks) loadSlot(rack.instrument,state.instrument,true,rate,errors,t,-1);
             // A track's instrument layers (instrument racks part 2): each a slot of its own, with its keys and level.
             rack.layerCount = t < maxSessionTracks ? juce::jmin(static_cast<int>(state.layers.size()),maxInstrumentLayers) : 0;
@@ -371,10 +431,12 @@ public:
             if (latency > PluginRuntime::maxDelay) {
                 errors += "Rack latency exceeds 96,000 samples; processors left unloaded\n";
                 if (rack.instrument.processor) rack.instrument.processor->removeListener(this);
+                if (rack.midiEffect.processor) rack.midiEffect.processor->removeListener(this);
                 for (auto& slot:rack.effects) if(slot.processor) slot.processor->removeListener(this);
                 for (auto& slot:rack.layers) if(slot.processor) slot.processor->removeListener(this);
                 for (auto& chain:rack.layerEffects) for (auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
                 runtime.destroy(rack.instrument,t,-1);
+                runtime.destroy(rack.midiEffect,t,PluginRuntime::midiEffectSlot);
                 for (int i=0;i<static_cast<int>(rack.effects.size());++i) runtime.destroy(rack.effects[static_cast<std::size_t>(i)],t,PluginRuntime::fxSlot(i));
                 for (int l=0;l<maxInstrumentLayers;++l) runtime.destroy(rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l);
                 destroyLayerEffects(rack,t);
@@ -394,11 +456,12 @@ public:
     // channel's plugin instrument (T1-09), one submenu per channel.
     struct ParameterChoice { automation::ParameterTarget target; juce::String plugin, parameter; };
     static constexpr int channelRackChoices = PluginRuntime::channelBase + PluginRuntime::maxRackChannels;
-    std::vector<ParameterChoice> parameterChoices(int rack) {
+    std::vector<ParameterChoice> parameterChoices(int rack, std::uint64_t onlyInstance = 0, std::size_t limit = 0) {
         std::vector<ParameterChoice> choices;
         if ((rack < 0 || rack >= PluginRuntime::rackCount) && rack != channelRackChoices) return choices;
         auto collect = [&](PluginRuntime::Slot& slot, int index, int at = -1) {
-            if (!slot.processor || slot.faulted.get() || slot.instanceId == 0) return;
+            if (!slot.processor || slot.faulted.get() || slot.instanceId == 0
+                || (onlyInstance != 0 && slot.instanceId != onlyInstance)) return;
             const auto plugin = (at >= 0 ? "Channel " + juce::String(at + 1) + ": "
                                  : index < 0 ? juce::String("Instrument: ")
                                  : PluginRuntime::isLayerSlot(index) ? "Layer " + juce::String(index - PluginRuntime::layerSlotBase + 1) + ": "
@@ -413,6 +476,7 @@ public:
                     if (hosted == nullptr || !hosted->isAutomatable()) continue;
                     automation::ParameterTarget target{slot.instanceId, hosted->getParameterID().toStdString()};
                     if (target.valid()) found.push_back({std::move(target), plugin, hosted->getName(64)});
+                    if (limit != 0 && found.size() >= limit) break;
                 }
             }, fault)) { runtime.markFaulted(slot, at >= 0 ? PluginRuntime::channelBase + at : rack, index, PluginPhase::query, fault); return; }
             choices.insert(choices.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
@@ -485,6 +549,25 @@ public:
         }
         for (int i = 0; i < r.effectCount; ++i) read(r.effects[static_cast<std::size_t>(i)], PluginRuntime::fxSlot(i));
         return value;
+    }
+    // A compact editor control reads the current normalized value and the processor's
+    // own display string. Both calls use the same guarded lifetime/identity path.
+    struct ParameterReading { float value{}; juce::String text; };
+    std::optional<ParameterReading> parameterReading(const automation::ParameterTarget& target) {
+        const auto found = findInstance(target.instance);
+        if (!found || found->slot->faulted.get()) return std::nullopt;
+        const auto id = juce::String::fromUTF8(target.parameterId.c_str());
+        std::optional<ParameterReading> reading;
+        fault::Fault fault;
+        if (!fault::guarded([&] {
+            for (auto* p : found->slot->processor->getParameters())
+                if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p); hosted && hosted->getParameterID() == id) {
+                    const auto value = p->getValue();
+                    if (std::isfinite(value)) reading = ParameterReading{value, p->getText(value, 20)};
+                    break;
+                }
+        }, fault)) { runtime.markFaulted(*found->slot, found->rack, found->index, PluginPhase::query, fault); return std::nullopt; }
+        return reading;
     }
     // P0 WS-5: what the person is doing to a loaded plugin's parameter, found by identity anywhere (a mixer rack's slot
     // or a Channel Rack channel's instrument), for recording its lane; nothing when the plugin or parameter is not
@@ -646,6 +729,7 @@ public:
                 if (auto* live = slotAt(address, entry.slot)) capture(*live, entry.plugin, address, entry.slot);
             }
             capture(rack.instrument,state.instrument,t,-1);
+            if (!state.midiEffect.empty()) capture(rack.midiEffect,state.midiEffect.front(),t,PluginRuntime::midiEffectSlot);
             for (std::size_t l=0;l<state.layers.size() && l<static_cast<std::size_t>(rack.layerCount);++l) {
                 capture(rack.layers[l],state.layers[l].instrument,t,PluginRuntime::layerSlotBase+static_cast<int>(l));
                 auto& fx=state.layers[l].effects;
@@ -659,7 +743,7 @@ public:
     // VST3 effect with a sidechain input). An effect without one, or one that refuses, stays unkeyed.
     static void applySidechain(PluginRuntime::Slot& slot,const PluginState& state,int index) {
         slot.keyIndex=-1; slot.keyFrom=KeySource::track;
-        if (index<0 || PluginRuntime::isLayerSlot(index) || PluginRuntime::isLayerEffectSlot(index) || !slot.processor || slot.processor->getBusCount(true)<2) return;
+        if (index<0 || index==PluginRuntime::midiEffectSlot || PluginRuntime::isLayerSlot(index) || PluginRuntime::isLayerEffectSlot(index) || !slot.processor || slot.processor->getBusCount(true)<2) return;
         auto layout=slot.processor->getBusesLayout();
         layout.inputBuses.getReference(1)=state.sidechain>=0?juce::AudioChannelSet::stereo():juce::AudioChannelSet::disabled();
         if (slot.processor->setBusesLayout(layout) && state.sidechain>=0) { slot.keyIndex=state.sidechain; slot.keyFrom=state.sidechainFrom; }
@@ -685,7 +769,9 @@ public:
         // One editor per processor. Closing hides it; rack restore destroys it
         // before the processor, avoiding editor/instance lifetime races.
         for (auto& e:editors) if (e.first==processor) { e.second->setVisible(true); e.second->toFront(true); return {}; }
-        auto window=std::make_unique<EditorWindow>(processor->getName());
+        if (auto* tabs=editorTabs(); tabs!=nullptr && tabs->select(processor)) { tabWindow->setVisible(true); tabWindow->toFront(true); return {}; }
+        const bool tabbed=tabbedEditors;
+        auto window=tabbed?nullptr:std::make_unique<EditorWindow>(processor->getName());
         juce::AudioProcessorEditor* editor=nullptr; fault::Fault fault;
         const bool created=fault::guarded([&]{
             editor=processor->createEditorIfNeeded();
@@ -694,23 +780,28 @@ public:
         if (!created) { brokenEditors.insert(processor); return report("error",label+" failed while opening its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable."); }
         if (editor==nullptr) return report("error",label+" did not provide an editor.");
         const bool shown=fault::guarded([&]{
-            if (PluginRuntime::isPad(track)) window->setContentOwned(editor, true);
-            else {
-                auto* frame = new EditorFrame(editor, learnHooks, [this, processor]() -> std::uint64_t {
-                    const auto found = findSlot(processor);
-                    return found && found->slot ? found->slot->instanceId : 0;
-                });
-                window->setContentOwned(frame, true);
+            std::unique_ptr<juce::Component> content;
+            if (PluginRuntime::isPad(track)) content.reset(editor);
+            else content=std::make_unique<EditorFrame>(editor, learnHooks, [this, processor]() -> std::uint64_t {
+                const auto found = findSlot(processor);
+                return found && found->slot ? found->slot->instanceId : 0;
+            });
+            if (tabbed) {
+                showInTab(processor,label,std::move(content));
+            } else {
+                window->setContentOwned(content.release(), true);
+                window->setResizable(editor->isResizable(), false);
+                window->centreWithSize(window->getWidth(),window->getHeight()); window->setVisible(true);
             }
-            window->setResizable(editor->isResizable(), false);
-            window->centreWithSize(window->getWidth(),window->getHeight()); window->setVisible(true);
         },fault);
         if (!shown) {
             brokenEditors.insert(processor);
-            window.release();   // half-built and attached to the plugin: leaving it alone is the only safe option
+            // Half-built and attached to the plugin: leaving it alone is the only safe option.
+            if (window) window.release();
+            else if (auto* tabs=editorTabs(); tabs!=nullptr) tabs->take(tabs->indexOf(processor)).release();
             return report("error",label+" failed while showing its editor ("+juce::String(fault::describe(fault))+"). Its audio is still running, but save your work: the plugin may be unstable.");
         }
-        editors.emplace_back(processor,std::move(window));
+        if (window) editors.emplace_back(processor,std::move(window));
         return {};
     }
     // Message thread, from the UI timer: reports any plugin the audio thread has switched off.
@@ -902,10 +993,54 @@ public:
     }
     // Message thread, with the device callback detached, before an offline snapshot.
     void closeEditorWindows() { closeEditors(); }
+    // REQ-15: editors opened while this is set share one tabbed window.
+    bool tabbedEditors{false};
+    PluginEditorTabs* editorTabs() const { return tabWindow ? dynamic_cast<PluginEditorTabs*>(tabWindow->getContentComponent()) : nullptr; }
     const DiagnosticLog& diagnosticLog() const noexcept { return log; }
     std::atomic<bool> changed{};
 private:
+    void showInTab(const juce::AudioProcessor* processor,const juce::String& title,std::unique_ptr<juce::Component> content) {
+        if (!tabWindow) {
+            tabWindow=std::make_unique<EditorWindow>("Plug-in editors");
+            auto tabs=std::make_unique<PluginEditorTabs>();
+            tabs->onCloseTab=[this](const void* key) {
+                // Later, not inside the click: closing the last tab destroys the window the button is in.
+                juce::MessageManager::callAsync([this, alive=std::weak_ptr<bool>(lifetime), key] { if (!alive.expired()) closeEditorTab(key); });
+            };
+            tabWindow->setContentOwned(tabs.release(), true);
+        }
+        editorTabs()->add(processor,title,std::move(content));
+        if (!tabWindow->isVisible()) tabWindow->centreWithSize(tabWindow->getWidth(),tabWindow->getHeight());
+        tabWindow->setVisible(true); tabWindow->toFront(true);
+    }
+    void destroyEditor(const juce::AudioProcessor* processor,std::unique_ptr<juce::Component>& content) {
+        fault::Fault fault;
+        if (!fault::guarded([&]{ content.reset(); },fault)) {
+            if (const auto found=findSlot(processor)) runtime.markFaulted(*found->slot,found->rack,found->index,PluginPhase::editor,fault);
+            brokenEditors.insert(processor);
+        }
+    }
+public:
+    // Closes one tab of the tabbed window, and the window with its last tab.
+    void closeEditorTab(const void* key) {
+        auto* tabs=editorTabs();
+        if (tabs==nullptr) return;
+        const int index=tabs->indexOf(key);
+        if (index<0) return;
+        auto content=tabs->take(index);
+        destroyEditor(static_cast<const juce::AudioProcessor*>(key),content);
+        if (tabs->size()==0) tabWindow.reset();
+    }
+private:
     void closeEditors() {
+        if (auto* tabs=editorTabs(); tabs!=nullptr) {
+            while (tabs->size()>0) {
+                const auto* processor=static_cast<const juce::AudioProcessor*>(tabs->keyAt(tabs->size()-1));
+                auto content=tabs->take(tabs->size()-1);
+                destroyEditor(processor,content);
+            }
+        }
+        tabWindow.reset();
         for (auto& e:editors) {
             fault::Fault fault;
             if (!fault::guarded([&]{ e.second.reset(); },fault)) {
@@ -924,6 +1059,7 @@ private:
         if (PluginRuntime::isRackChannel(rack)) return slot==-1 ? &runtime.rackChannels[static_cast<std::size_t>(rack-PluginRuntime::channelBase)] : nullptr;
         if (rack<0 || rack>=PluginRuntime::rackCount) return nullptr;
         auto& r=runtime.racks[static_cast<std::size_t>(rack)];
+        if (slot == PluginRuntime::midiEffectSlot) return &r.midiEffect;
         if (PluginRuntime::isLayerSlot(slot) || PluginRuntime::isLayerEffectSlot(slot) || PluginRuntime::isExtraEffectSlot(slot)) return &r.slotAt(slot);
         if (slot<-1 || slot>=PluginRuntime::baseEffectSlots) return nullptr;
         return slot<0 ? &r.instrument : &r.effects[static_cast<std::size_t>(slot)];
@@ -938,6 +1074,7 @@ private:
         for (int t=0;t<PluginRuntime::rackCount;++t) {
             auto& rack=runtime.racks[static_cast<std::size_t>(t)];
             if (rack.instrument.processor.get()==processor) return Found{&rack.instrument,t,-1};
+            if (rack.midiEffect.processor.get()==processor) return Found{&rack.midiEffect,t,PluginRuntime::midiEffectSlot};
             for (int l=0;l<maxInstrumentLayers;++l)
                 if (rack.layers[static_cast<std::size_t>(l)].processor.get()==processor) return Found{&rack.layers[static_cast<std::size_t>(l)],t,PluginRuntime::layerSlotBase+l};
             for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
@@ -954,6 +1091,7 @@ private:
                 + " FX " + juce::String(index + 1);
         }
         if (PluginRuntime::isRackChannel(rack)) return place(rack);
+        if (index==PluginRuntime::midiEffectSlot) return place(rack)+" MIDI effect";
         if (PluginRuntime::isLayerSlot(index)) return place(rack)+" layer "+juce::String(index-PluginRuntime::layerSlotBase+1);
         if (PluginRuntime::isLayerEffectSlot(index)) return place(rack)+" layer "+juce::String((index-PluginRuntime::layerEffectSlotBase)/maxLayerEffects+1)
             +" FX "+juce::String((index-PluginRuntime::layerEffectSlotBase)%maxLayerEffects+1);
@@ -998,9 +1136,68 @@ private:
         const auto dropped=runtime.faults.droppedCount();
         if (dropped!=reportedDrops) { log.write("warn",juce::String(static_cast<int>(dropped-reportedDrops))+" further plugin fault report(s) were dropped because too many arrived at once."); reportedDrops=dropped; }
     }
+    void unlisten(PluginRuntime::Rack& rack) {
+        if(rack.instrument.processor) rack.instrument.processor->removeListener(this);
+        if(rack.midiEffect.processor) rack.midiEffect.processor->removeListener(this);
+        for(auto& slot:rack.effects) if(slot.processor) slot.processor->removeListener(this);
+        for(auto& slot:rack.layers) if(slot.processor) slot.processor->removeListener(this);
+        for(auto& chain:rack.layerEffects) for(auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
+    }
+    // REQ-09: whether rack `t` is already running `state`. The plugins' live settings are read and compared, so a
+    // change the project has since dropped (an Undo) still loads again. A rack with a load problem or a fault is
+    // never kept, and a plugin that does not save the same bytes twice is simply loaded again.
+    bool running(int t, const PluginRackState& state) {
+        const auto wanted=state.devicesForReload();
+        if (withoutSettings(installed[static_cast<std::size_t>(t)])!=withoutSettings(wanted)) return false;
+        for (const auto& problem : loadProblems) if (problem.first.first==t) return false;
+        auto live=wanted;
+        auto& rack=runtime.racks[static_cast<std::size_t>(t)];
+        bool whole=true;
+        const auto read=[&](PluginRuntime::Slot* slot, PluginState& device, int address, int index) {
+            if (device.descriptionXml.isEmpty()) return;
+            if (slot==nullptr || !slot->processor || slot->faulted.get()) { whole=false; return; }
+            capture(*slot,device,address,index);
+        };
+        if (t < maxSessionTracks) for (auto& entry : live.padInserts) {
+            const int address=PluginRuntime::padAddress(t,entry.pad);
+            read(slotAt(address,entry.slot),entry.plugin,address,entry.slot);
+        }
+        read(&rack.instrument,live.instrument,t,-1);
+        if (!live.midiEffect.empty()) read(&rack.midiEffect,live.midiEffect.front(),t,PluginRuntime::midiEffectSlot);
+        for (std::size_t l=0;l<live.layers.size() && l<static_cast<std::size_t>(maxInstrumentLayers);++l) {
+            read(&rack.layers[l],live.layers[l].instrument,t,PluginRuntime::layerSlotBase+static_cast<int>(l));
+            auto& fx=live.layers[l].effects;
+            for (std::size_t e=0;e<fx.size() && e<static_cast<std::size_t>(maxLayerEffects);++e)
+                read(&rack.layerEffects[l][e],fx[e],t,PluginRuntime::layerEffectSlot(static_cast<int>(l),static_cast<int>(e)));
+        }
+        for (std::size_t i=0;i<live.effects.size() && i<rack.effects.size();++i) read(&rack.effects[i],live.effects[i],t,PluginRuntime::fxSlot(static_cast<int>(i)));
+        return whole && live==wanted;
+    }
+    // A rack that stays loaded takes the names the project now gives its plugins (REQ-16).
+    void refreshNames(int t,const PluginRackState& state) {
+        auto& rack=runtime.racks[static_cast<std::size_t>(t)];
+        const auto name=[](PluginRuntime::Slot& slot,const PluginState& device) { if (slot.processor && device.descriptionXml.isNotEmpty()) slot.name=pluginDisplayName(device); };
+        name(rack.instrument,state.instrument);
+        if (!state.midiEffect.empty()) name(rack.midiEffect,state.midiEffect.front());
+        for (std::size_t l=0;l<state.layers.size() && l<static_cast<std::size_t>(maxInstrumentLayers);++l) {
+            name(rack.layers[l],state.layers[l].instrument);
+            for (std::size_t e=0;e<state.layers[l].effects.size() && e<static_cast<std::size_t>(maxLayerEffects);++e) name(rack.layerEffects[l][e],state.layers[l].effects[e]);
+        }
+        for (std::size_t i=0;i<state.effects.size() && i<rack.effects.size();++i) name(rack.effects[i],state.effects[i]);
+    }
+    static PluginRackState withoutSettings(PluginRackState rack) {
+        const auto clear=[](PluginState& device) { device.stateBase64={}; device.label={}; };   // a name change does not reload a plugin (REQ-16)
+        clear(rack.instrument);
+        for (auto& e : rack.effects) clear(e);
+        for (auto& layer : rack.layers) { clear(layer.instrument); for (auto& e : layer.effects) clear(e); }
+        for (auto& pad : rack.padInserts) clear(pad.plugin);
+        for (auto& midi : rack.midiEffect) clear(midi);
+        return rack;
+    }
     void clearListeners() {
         for (auto& rack:runtime.racks) {
             if(rack.instrument.processor) rack.instrument.processor->removeListener(this);
+            if(rack.midiEffect.processor) rack.midiEffect.processor->removeListener(this);
             for(auto& slot:rack.effects) if(slot.processor) slot.processor->removeListener(this);
             for(auto& slot:rack.layers) if(slot.processor) slot.processor->removeListener(this);
             for(auto& chain:rack.layerEffects) for(auto& slot:chain) if(slot.processor) slot.processor->removeListener(this);
@@ -1022,6 +1219,15 @@ private:
         slot.instanceId=state.instanceId;
         slot.wet.set(state.wet);
         juce::String error; fault::Fault fault;
+        if (externalPluginsOff)
+            if (auto xml=juce::parseXML(state.descriptionXml); xml) {
+                juce::PluginDescription description;
+                if (description.loadFromXml(*xml) && !stock::isStock(description)) {
+                    slot.bypass=state.bypass;
+                    errors+=slot.name+" is switched off\n"; loadProblems[{rack,index}]="switched off";
+                    return;
+                }
+            }
         if (PluginRuntime::isLayerSlot(index) || rack>=maxSessionTracks)
             if (auto xml=juce::parseXML(state.descriptionXml); xml) {
                 juce::PluginDescription description;
@@ -1046,8 +1252,12 @@ private:
         }
         const bool keepAux = instrument && index == -1 && rack >= 0 && rack < maxSessionTracks;
         const auto worker = sandboxWorker.existsAsFile() ? sandboxWorker : defaultSandboxWorkerExecutable();
-        bool usedSandbox = false;
-        if ((instrument ? sandboxInstruments : sandboxEnabled)) {
+        if (index==PluginRuntime::midiEffectSlot) {   // REQ-02: in this process only; it need have no audio at all
+            slot.processor=instantiateMidiEffect(state,rate,error,factory,&fault);
+            slot.bypass=state.bypass;
+        }
+        bool usedSandbox = index==PluginRuntime::midiEffectSlot;
+        if (index!=PluginRuntime::midiEffectSlot && (instrument ? sandboxInstruments : sandboxEnabled)) {
             juce::PluginDescription description;
             if (auto xml = juce::parseXML(state.descriptionXml); xml && description.loadFromXml(*xml)
                 && description.pluginFormatName == "VST3" && !stock::isStock(description)) {
@@ -1094,7 +1304,7 @@ private:
     void noteEdit(juce::AudioProcessor* processor,int index,const float* value,int gesture) {
         if (!juce::MessageManager::existsAndIsCurrentThread()) return;
         const auto found=findSlot(processor);
-        if (!found || PluginRuntime::isPad(found->rack) || found->slot->instanceId==0) return;
+        if (!found || PluginRuntime::isPad(found->rack) || found->slot->instanceId==0 || found->index==PluginRuntime::midiEffectSlot) return;
         const auto& parameters=processor->getParameters();
         if (index<0 || index>=parameters.size()) return;
         auto* hosted=dynamic_cast<juce::HostedAudioProcessorParameter*>(parameters.getUnchecked(index));
@@ -1111,7 +1321,25 @@ private:
         }
         if (at==edits.end()) return;
         if (gesture<0) at->second.held=false;
-        if (value!=nullptr && at->second.held) { at->second.edited=*value; ++at->second.moves; }
+        if (value!=nullptr && at->second.held) {
+            at->second.edited=*value; ++at->second.moves;
+            if (!controlling) mirrorToLinked(*found, key.second, *value);
+        }
+    }
+    // REQ-07: the same plugin in the same place on each linked track takes the value. The peer reports the change
+    // without a gesture, so it is not passed on again.
+    void mirrorToLinked(const Found& source, const std::string& parameterId, float value) {
+        if (!linkedRacks || source.rack < 0 || source.rack >= maxSessionTracks) return;
+        for (const int rack : linkedRacks(source.rack)) {
+            if (rack == source.rack || rack < 0 || rack >= maxSessionTracks) continue;
+            auto& slot = runtime.racks[static_cast<std::size_t>(rack)].slotAt(source.index);
+            if (!slot.processor || slot.faulted.get() || slot.description != source.slot->description) continue;
+            for (auto* p : slot.processor->getParameters())
+                if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p); hosted && hosted->getParameterID().toStdString() == parameterId) {
+                    hosted->setValueNotifyingHost(value);
+                    break;
+                }
+        }
     }
     // A loaded slot by its instance identity: a Channel Rack channel's instrument or any mixer rack's slot.
     std::optional<Found> findInstance(std::uint64_t instance) {
@@ -1144,6 +1372,10 @@ private:
     PluginFactory factory;
     std::vector<std::pair<juce::AudioProcessor*,std::unique_ptr<EditorWindow>>> editors;
     std::set<const juce::AudioProcessor*> brokenEditors;   // editors that crashed: never reopened this session
+    std::unique_ptr<EditorWindow> tabWindow;               // REQ-15: null until a tabbed editor opens
+    std::shared_ptr<bool> lifetime=std::make_shared<bool>(true);
+    std::array<PluginRackState,PluginRuntime::rackCount> installed{};   // what each rack was last loaded from
+    double installedRate{};
     std::map<std::pair<int,int>,juce::String> loadProblems;   // (rack, slot) -> why nothing is loaded there
     // P0 WS-5: the person's edits from plugins' windows, by (instance, parameter ID). Kept across reloads, so a lane
     // being recorded never sees its count of moves go back.

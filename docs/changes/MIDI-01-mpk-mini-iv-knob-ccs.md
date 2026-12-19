@@ -1,2 +1,0 @@
-checklist-id: MIDI-01
-checklist: MPK mini IV profile knobs default to CC 24-31 (DAW program / LIVE-confirmed on Ryan's unit); older MPK mini and Plus stay on CC 70-77. Pads remain notes 36-51. UI copy uses the official name MPK mini IV (Pad Bank layout, Connect Mini IV, connect status strings); informal "VI" port names still recognize as Mini IV. MidiControllerProfileTests cover family knob defaults. No format bump. Physical listening after pull still pending.

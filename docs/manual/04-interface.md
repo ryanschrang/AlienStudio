@@ -1,0 +1,89 @@
+# The Alien Studio interface
+
+This chapter introduces the main window, the workspaces, the transport and the general ways to work in Alien Studio. All workspaces edit the same project and share one transport.
+
+## The main window
+
+![The main window, showing the toolbar, transport and the Song workspace.](screenshots/song.png)
+
+The main window has four areas:
+
+- The **toolbar** at the top selects workspaces and opens settings.
+- The **transport** controls playback, recording and tempo.
+- The **editor area** in the centre shows the selected workspace.
+- The **status bar** at the bottom shows the audio device and a hint for the control under the pointer.
+
+## Workspaces
+
+Click a workspace button on the toolbar to show it in the editor area.
+
+| Workspace | Use it to |
+| --- | --- |
+| **Steps** | Program a single-instrument step sequence |
+| **Rack** | Program multichannel drum and instrument patterns (Chapter 5) |
+| **Piano Roll** | Edit notes, velocities and controller data (Chapter 6) |
+| **Session** | Launch clips and scenes in a live performance grid (Chapter 8) |
+| **Song** | Arrange patterns, clips and audio on a timeline (Chapter 9) |
+| **Mixer** | Set levels, routing, sends and effects (Chapter 12) |
+
+The **More** selector opens additional workspaces:
+
+| Workspace | Use it to |
+| --- | --- |
+| **Drums** | Load and edit samples on the Drum Sampler pads (Chapter 7) |
+| **Audio lab** | Record takes and match the tempo of audio files (Chapter 10) |
+| **Plugins** | Scan, manage and test VST3 plugins (Chapter 13) |
+
+## Transport and tempo
+
+- **Play** starts and stops playback. When **Song mode** is off, Play uses the pattern or clip of the current workspace. When **Song mode** is on, Play always plays the full arrangement.
+- **Record** starts recording in the current workspace. **Recording options** sets the count-in, overdub or replace behaviour and latency compensation.
+- **BPM** sets the project tempo. Drag or scroll the value, click minus or plus, or click **Tap** repeatedly in time with the music.
+- The position display shows the current bar, beat and time signature.
+- **Undo** and **Redo** show the name of the edit that they will reverse or repeat. Press `Ctrl+Z` to undo and `Ctrl+Shift+Z` or `Ctrl+Y` to redo.
+
+## The Devices panel
+
+Press `Shift+Tab`, or click the devices button, to switch between the editor and the **Devices** panel. The Devices panel contains:
+
+- The live and step **synth browser**, for factory instrument sounds.
+- The **sample browser**, with the **Local** file browser, the **Starter Pack** and the offline **Discover** catalogue.
+- The **MIDI** input settings and the **Pad Bank**.
+
+Press `Shift+Tab` again to return to the editor.
+
+## The on-screen and computer keyboard
+
+Click the piano button on the toolbar to show the on-screen keyboard. You can also play notes with the computer keyboard:
+
+| Keys | Function |
+| --- | --- |
+| `A` `W` `S` `E` `D` `F` `T` `G` `Y` `H` `U` `J` | Play the notes of one octave, from C to B |
+| `Z` / `X` | Move the keyboard down or up one octave |
+
+The computer keyboard plays notes only when the focus is not in a text field. Hiding the on-screen keyboard does not turn off hardware MIDI input.
+
+## Detached editors and window layouts
+
+You can move any editor into a separate window, for example to place the Mixer on a second monitor.
+
+1. Select the workspace that you want to move.
+2. Click the detach button on the toolbar, or choose **View › Detach current view**.
+
+All windows share the same project and transport. To return an editor to the main window, click **Dock into main window** in that window, or choose **View › Dock all views** to return every editor. **Save window layout** stores the current arrangement of windows on this computer. **Reset window layout** restores the default.
+
+## Navigating with the keyboard
+
+- Press `F10` to move the focus to the menu bar. Use the arrow keys to move through menus and `Esc` to close them.
+- Press `Ctrl+K` to open the **command palette**. Type part of a command name and press `Enter` to run it.
+- Press `Tab` to move the focus between controls.
+
+## Appearance and preferences
+
+The **Appearance** settings change how Alien Studio looks and responds. The settings apply to this computer and are not saved in the project.
+
+- **Shortcuts** lists the keyboard shortcuts for the main commands. Select a command and press a new key combination to change it. `Esc` and `Enter` are reserved for dialogs.
+- **Mouse wheel moves faders and knobs** controls whether faders and knobs respond to the mouse wheel. Turn it off to scroll lists, the Piano Roll, the Song timeline and waveforms without accidentally changing a value.
+- **Open plugin editors in one tabbed window** groups plugin editors as tabs in one window (see Section 13.5).
+- **Language** sets the language of the user interface, English or Español.
+- An option to colour tracks automatically when you rename them (see Section 8.6).

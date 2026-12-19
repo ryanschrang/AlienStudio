@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -34,6 +35,8 @@ struct Plan {
     Fail inProcess{Fail::none};
     int afterBlocks{0};                     // behave for this many blocks first
     bool crashPrepare{}, crashRelease{}, crashGetState{}, crashSetState{}, crashTail{}, crashEditor{}, crashLatencyChange{};
+    bool realEditor{};
+    int editorsAlive{};
     float gain{1};
     int latency{0};
     std::string state{"live"};              // what getStateInformation saves
@@ -43,7 +46,11 @@ class Probe final : public juce::AudioProcessor {
 public:
     Probe(std::shared_ptr<Plan> p, std::shared_ptr<Counters> c, bool isInstrument)
         : juce::AudioProcessor(BusesProperties().withInput("In", juce::AudioChannelSet::stereo(), !isInstrument).withOutput("Out", juce::AudioChannelSet::stereo(), true)),
-          plan(std::move(p)), counters(std::move(c)), instrument(isInstrument) { setLatencySamples(plan->latency); }
+          plan(std::move(p)), counters(std::move(c)), instrument(isInstrument) {
+        setLatencySamples(plan->latency);
+        addParameter(knob = new juce::AudioParameterFloat(juce::ParameterID{"knob", 1}, "Knob", 0.0f, 1.0f, 0.5f));
+    }
+    juce::AudioParameterFloat* knob{};
     ~Probe() override { ++counters->destroyed; }
     void prepareToPlay(double, int) override { ++counters->prepared; if (plan->crashPrepare) crash(); }
     void releaseResources() override { if (plan->crashRelease) crash(); }
@@ -68,7 +75,16 @@ public:
     int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; } void changeProgramName(int, const juce::String&) override {}
     bool hasEditor() const override { return true; }
-    juce::AudioProcessorEditor* createEditor() override { if (plan->crashEditor) crash(); return nullptr; }
+    juce::AudioProcessorEditor* createEditor() override {
+        if (plan->crashEditor) crash();
+        if (!plan->realEditor) return nullptr;
+        struct Editor final : juce::AudioProcessorEditor {
+            Editor(juce::AudioProcessor& p, int& count) : juce::AudioProcessorEditor(p), alive(count) { ++alive; setSize(420, 240); }
+            ~Editor() override { --alive; }
+            int& alive;
+        };
+        return new Editor(*this, plan->editorsAlive);
+    }
     void getStateInformation(juce::MemoryBlock& d) override { if (plan->crashGetState) crash(); d.append(plan->state.data(), plan->state.size()); }
     void setStateInformation(const void*, int) override { if (plan->crashSetState) crash(); }
     std::shared_ptr<Plan> plan; std::shared_ptr<Counters> counters; bool instrument; int blocks{0};
@@ -285,6 +301,80 @@ static void hostTests() {
         check(racks[0].effects[4].stateBase64 == encoded("live"), "while the healthy plugin's state is captured as usual");
         check(host.diagnosticLog().read().contains("crashed while loading"), "the failure is written to the log");
     }
+    // REQ-05: with plugins off nothing third-party is created, and every saved state survives a snapshot.
+    {
+        add("off", plan());
+        auto runtime = std::make_unique<PluginRuntime>(); PluginHost host(*runtime, {}, factory);
+        std::vector<PluginRackState> racks(1); PluginRackState master;
+        racks[0].effects = {stateFor("off", false, encoded("abc"))};
+        const auto saved = racks;
+        host.externalPluginsOff = true;
+        const auto errors = host.restore(racks, master, 48000);
+        check(errors.contains("switched off") && !runtime->racks[0].effects[0].processor, "a plugin is left unloaded");
+        host.snapshot(racks, master);
+        check(racks[0].effects[0] == saved[0].effects[0], "and keeps its saved state");
+        host.externalPluginsOff = false;
+        host.restore(racks, master, 48000);
+        check(runtime->racks[0].effects[0].processor != nullptr, "it loads once plugins are on again");
+    }
+    // REQ-07: turning a parameter by hand sets it on the same plugin of the linked tracks, and only there.
+    {
+        add("link", plan()); add("other", plan());
+        auto runtime = std::make_unique<PluginRuntime>(); PluginHost host(*runtime, {}, factory);
+        std::vector<PluginRackState> racks(4); PluginRackState master;
+        racks[0].effects = {stateFor("link", false)}; racks[1].effects = {stateFor("link", false)};
+        racks[2].effects = {stateFor("other", false)}; racks[3].effects = {stateFor("link", false)};
+        host.restore(racks, master, 48000);
+        host.linkedRacks = [](int rack) { return rack == 0 ? std::vector<int>{1, 2} : std::vector<int>{}; };
+        auto knob = [&](int rack) { return static_cast<Probe*>(runtime->racks[static_cast<std::size_t>(rack)].effects[0].processor.get())->knob; };
+        knob(0)->beginChangeGesture(); knob(0)->setValueNotifyingHost(0.8f); knob(0)->endChangeGesture();
+        check(std::abs(knob(1)->get() - 0.8f) < 1.0e-4f, "the linked track's plugin follows");
+        check(std::abs(knob(2)->get() - 0.5f) < 1.0e-4f && std::abs(knob(3)->get() - 0.5f) < 1.0e-4f, "a different plugin and an unlinked track do not");
+        knob(0)->setValueNotifyingHost(0.2f);
+        check(std::abs(knob(1)->get() - 0.8f) < 1.0e-4f, "a change made without a gesture is not passed on");
+    }
+    // REQ-02: a MIDI effect rewrites the notes the instrument hears; all notes off still arrives, and a crash in it
+    // leaves every channel told to stop.
+    {
+        struct Transposer final : juce::AudioProcessor {
+            bool fail{};
+            Transposer() : juce::AudioProcessor(BusesProperties()) {}
+            void prepareToPlay(double, int) override {} void releaseResources() override {}
+            void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer& midi) override {
+                if (fail) throw std::runtime_error("plugin bug");
+                juce::MidiBuffer out;
+                for (const auto m : midi) {
+                    const auto message = m.getMessage();
+                    if (message.isNoteOnOrOff()) { auto shifted = message; shifted.setNoteNumber(message.getNoteNumber() + 12); out.addEvent(shifted, m.samplePosition); }
+                }
+                midi.swapWith(out);   // and everything else is swallowed
+            }
+            const juce::String getName() const override { return "Transposer"; }
+            bool acceptsMidi() const override { return true; } bool producesMidi() const override { return true; }
+            bool isMidiEffect() const override { return true; }
+            double getTailLengthSeconds() const override { return 0; }
+            int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram(int) override {}
+            const juce::String getProgramName(int) override { return {}; } void changeProgramName(int, const juce::String&) override {}
+            bool hasEditor() const override { return false; } juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+            void getStateInformation(juce::MemoryBlock&) override {} void setStateInformation(const void*, int) override {}
+        };
+        auto runtime = std::make_unique<PluginRuntime>(); runtime->prepare(48000);
+        auto& slot = runtime->racks[0].midiEffect;
+        slot.processor = std::make_unique<Transposer>(); runtime->prepareSlot(slot, 0, PluginRuntime::midiEffectSlot);
+        juce::MidiBuffer midi; midi.ensureSize(4096);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 3);
+        midi.addEvent(juce::MidiMessage::allNotesOff(2), 0);
+        runtime->processMidiEffect(slot, 0, midi, 64);
+        int notes = 0, offs = 0;
+        for (const auto m : midi) { const auto x = m.getMessage(); if (x.isNoteOn()) notes += x.getNoteNumber() == 72 ? 1 : 100; if (x.isAllNotesOff() && x.getChannel() == 2) ++offs; }
+        check(notes == 1 && offs == 1, "the note is transposed and all notes off still arrives");
+        static_cast<Transposer*>(slot.processor.get())->fail = true;
+        midi.clear(); midi.addEvent(juce::MidiMessage::noteOn(1, 60, 1.0f), 0);
+        runtime->processMidiEffect(slot, 0, midi, 64);
+        notes = 0; offs = 0;
+        for (const auto m : midi) { if (m.getMessage().isNoteOn()) ++notes; if (m.getMessage().isAllNotesOff()) ++offs; }
+        check(slot.faulted.get() && notes == 0 && offs == 16, "a failing MIDI effect is switched off and everything stops");
+    }
     // T1-09: a crash is passed to onCrash, which may block the plugin, and the report then says so. A host
     // that refuses blocked plugins through its preflight leaves them unloaded next time. Invalid audio is not a crash.
     {
@@ -451,6 +541,69 @@ static void hostTests() {
         PluginFault f; check(!runtime->faults.pop(f), "no audio fault is recorded for an editor failure");
         runtime->racks[0].effects[1].faulted.set(true);
         check(host.openEditor(0, 1).contains("has failed and is switched off"), "a failed plugin's editor is not opened");
+    }
+    // REQ-15: editors in one tabbed window; closing a tab, or reloading, destroys them.
+    {
+        add("tab-a", plan()); add("tab-b", plan());
+        plans["tab-a"]->realEditor = plans["tab-b"]->realEditor = true;
+        auto runtime = std::make_unique<PluginRuntime>(); PluginHost host(*runtime, {}, factory);
+        std::vector<PluginRackState> racks(1); PluginRackState master; racks[0].effects = {stateFor("tab-a", false), stateFor("tab-b", false)};
+        host.restore(racks, master, 48000);
+        host.tabbedEditors = true;
+        check(host.openEditor(0, 0).isEmpty() && host.openEditor(0, 1).isEmpty(), "two editors open");
+        auto* tabs = host.editorTabs();
+        check(tabs != nullptr && tabs->size() == 2 && tabs->current() == 1, "as two tabs of one window");
+        if (tabs != nullptr && tabs->size() == 2) {
+            check(tabs->getWidth() == 420 && tabs->getHeight() == 240 + 28 + PluginEditorTabs::barHeight, "sized to the editor in front");
+            check(tabs->titleAt(0) != tabs->titleAt(1), "each tab is named for its plugin");
+            check(host.openEditor(0, 0).isEmpty() && tabs->size() == 2 && tabs->current() == 0, "opening one again brings its tab forward");
+            host.closeEditorTab(tabs->keyAt(0));
+            check(tabs->size() == 1 && plans["tab-a"]->editorsAlive == 0 && plans["tab-b"]->editorsAlive == 1, "closing a tab closes that editor");
+            check(host.openEditor(0, 0).isEmpty() && tabs->size() == 2 && plans["tab-a"]->editorsAlive == 1, "and it opens afresh");
+        }
+        host.closeEditorWindows();
+        check(host.editorTabs() == nullptr && plans["tab-a"]->editorsAlive == 0 && plans["tab-b"]->editorsAlive == 0, "closing the editors empties the window");
+        host.tabbedEditors = false;
+        check(host.openEditor(0, 0).isEmpty() && host.editorTabs() == nullptr && plans["tab-a"]->editorsAlive == 1, "with the option off each editor has its own window");
+        host.closeEditorWindows();
+        check(plans["tab-a"]->editorsAlive == 0, "and closing it closes the editor under the MIDI Learn bar");
+    }
+    // REQ-17: CPU share and delay per track.
+    {
+        using namespace alien::track_load;
+        check(share(0, 10000000, 512, 48000) == 0.0f && share(-5, 10000000, 512, 48000) == 0.0f && share(100, 0, 512, 48000) == 0.0f
+              && share(100, 10000000, 0, 48000) == 0.0f && share(100, 10000000, 512, 0.0) == 0.0f, "no time, no clock, no samples or no rate is zero");
+        const auto half = share(static_cast<std::int64_t>(0.5 * 10000000.0 * 512.0 / 48000.0), 10000000, 512, 48000);
+        check(std::abs(half - 0.5f) < 0.001f, "half the block's time reads as half");
+        check(share(std::numeric_limits<std::int64_t>::max(), 10000000, 512, 48000) == maxShare, "a huge reading is capped");
+        check(percent(0.034f) == 3 && percent(std::nanf("")) == 0 && percent(-1.0f) == 0 && percent(99.0f) == 400, "percent rounds, clamps and never reads NaN");
+        float v = 0.0f; for (int i = 0; i < 400; ++i) v = smoothed(v, 0.5f);
+        check(v > 0.49f && v <= 0.5f && smoothed(std::nanf(""), 0.25f) == 0.25f && smoothed(0.5f, std::nanf("")) < 0.5f, "smoothing settles and recovers from a bad value");
+        check(latencyMs(480, 48000) == 10.0 && latencyMs(-3, 48000) == 0.0 && latencyMs(480, 0.0) == 0.0, "latency in milliseconds");
+        check(text(0.034f, 12.4) == "CPU 3%  12 ms" && text(std::nanf(""), std::nanf("")) == "CPU 0%  0 ms", "the readout text");
+        auto rt = std::make_unique<PluginRuntime>(); auto a = std::make_shared<Counters>(); auto slow = plan(); slow->latency = 240;
+        place(*rt, 0, 0, slow, a);
+        check(rt->reportedLatency(0) == 240 && latencyMs(rt->reportedLatency(0), 48000) == 5.0, "a plugin that reports 240 samples is 5 ms at 48 kHz");
+        for (int b = 0; b < 8; ++b) { rt->begin(64, 120, true, 0); fill(*rt, 0, 0.25f, 64); rt->effectsAndAlign(64); }
+        const float load = rt->trackLoad[0].load();
+        check(std::isfinite(load) && load >= 0.0f && load <= maxShare && rt->trackLoad[1].load() == 0.0f, "the runtime publishes a sane load and leaves an empty track at zero");
+    }
+    // REQ-16: a name given to a plugin is what reports use, and giving one does not reload the plugin.
+    {
+        add("named", plan());
+        auto runtime = std::make_unique<PluginRuntime>(); PluginHost host(*runtime, {}, factory);
+        std::vector<PluginRackState> racks(1); PluginRackState master; racks[0].effects = {stateFor("named", false)};
+        host.restore(racks, master, 48000);
+        ReturnRacks returns; BusRacks buses; host.snapshot(racks, master, returns, buses);   // the project holds what is running
+        const int loaded = counters["named"]->prepared.load();
+        check(loaded > 0 && runtime->racks[0].effects[0].name == "named", "a plugin is reported by its own name");
+        racks[0].effects[0].label = "Lead verb";
+        host.restore(racks, master, returns, buses, 48000, true);
+        check(counters["named"]->prepared.load() == loaded, "renaming does not load the plugin again");
+        check(runtime->racks[0].effects[0].name == "Lead verb", "but reports now use the new name");
+        racks[0].effects[0].label.clear();
+        host.restore(racks, master, returns, buses, 48000, true);
+        check(counters["named"]->prepared.load() == loaded && runtime->racks[0].effects[0].name == "named", "and clearing it brings the plugin's own name back");
     }
     // T1-04 D21: undo history and autosave copy the whole document, plugin states included. A state that did not
     // change keeps its string, so all those copies share one buffer; only a state that changed takes a new one.

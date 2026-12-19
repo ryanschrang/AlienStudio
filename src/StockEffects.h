@@ -24,7 +24,7 @@ struct Info { const char* id; const char* name; const char* summary; };
 inline constexpr std::array<Info, 1> instrumentCatalog{{
     {"externalinstrument", "External Instrument", "Plays a hardware synth through the track's MIDI output and brings its audio back"},
 }};
-inline constexpr std::array<Info, 26> catalog{{
+inline constexpr std::array<Info, 29> catalog{{
     {"eq", "Alien EQ", "Four-band equaliser with low and high shelves and two bells"},
     {"compressor", "Alien Compressor", "Stereo-linked compressor with soft knee and parallel mix"},
     {"reverb", "Alien Reverb", "Stereo room reverb with pre-delay"},
@@ -53,6 +53,12 @@ inline constexpr std::array<Info, 26> catalog{{
     {"softclip", "Alien Soft Clipper", "Mastering soft clip with drive, ceiling, mix and output trim (no oversampling)"},
     {"vinyl", "Alien Vinyl", "Wow, flutter and crackle noise for vinyl-style character"},
     {"autofilter", "Alien Auto Filter", "Resonant multimode filter with free-running LFO on cutoff, depth, shape, mix and output"},
+    // T2-02 residual: Cabinet/Amp after guitar overdrive chains (append-only).
+    {"cabinet", "Alien Cabinet/Amp", "Amp drive into a speaker-cabinet filter bank with character, cab type, tone, mix and output"},
+    // T2-02 residual: Beat Repeat after Cabinet/Amp (append-only).
+    {"beatrepeat", "Alien Beat Repeat", "Tempo-synced grid capture and gated looping with variation and mix"},
+    // T2-02 residual: Grain Delay after Beat Repeat (append-only).
+    {"graindelay", "Alien Grain Delay", "Granular delay with grain size, pitch/scatter, density and mix"},
 }};
 
 // Parameter identifiers, shared by the processors and their editors.
@@ -146,6 +152,25 @@ namespace autofilter {
 inline constexpr const char *mode = "mode", *slope = "slope", *cutoff = "cutoff", *resonance = "resonance",
     *rate = "rate", *depth = "depth", *shape = "shape", *mix = "mix", *output = "output";
 inline const juce::StringArray& shapeNames() { static const juce::StringArray n{"Sine", "Triangle"}; return n; }
+}
+namespace cabinet {
+inline constexpr const char *drive = "drive", *character = "character", *cab = "cab", *tone = "tone",
+    *mix = "mix", *output = "output";
+inline const juce::StringArray& characterNames() { static const juce::StringArray n{"Clean", "Crunch", "Hot"}; return n; }
+inline const juce::StringArray& cabNames() {
+    static const juce::StringArray n{"1x12 Closed", "2x12 Closed", "4x12 Closed", "Open back"};
+    return n;
+}
+}
+namespace beatrepeat {
+inline constexpr const char *interval = "interval", *gate = "gate", *variation = "variation", *mix = "mix";
+inline const juce::StringArray& intervalNames() {
+    static const juce::StringArray n{"1/32", "1/16", "1/8", "1/8 triplet", "1/4", "1/2", "1 bar", "2 bars"};
+    return n;
+}
+}
+namespace graindelay {
+inline constexpr const char *size = "size", *pitch = "pitch", *density = "density", *mix = "mix";
 }
 
 using Layout = juce::AudioProcessorValueTreeState::ParameterLayout;
@@ -1291,6 +1316,120 @@ private:
     dsp::AutoFilter engine;
 };
 
+class CabinetAmpEffect final : public Effect {
+public:
+    CabinetAmpEffect() : Effect(catalog[26], layout()) {
+        drive = source(cabinet::drive); character = source(cabinet::character); cab = source(cabinet::cab);
+        tone = source(cabinet::tone); mix = source(cabinet::mix); output = source(cabinet::output);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    double getTailLengthSeconds() const override { return 0; }
+    dsp::CabinetAmp::Settings settings() const noexcept {
+        dsp::CabinetAmp::Settings s;
+        s.driveDb = value(drive);
+        s.character = static_cast<dsp::CabinetAmp::Character>(std::clamp(static_cast<int>(value(character) + 0.5), 0, 2));
+        s.cab = static_cast<dsp::CabinetAmp::Cab>(std::clamp(static_cast<int>(value(cab) + 0.5), 0, 3));
+        s.tone = value(tone); s.mix = value(mix); s.outputDb = value(output);
+        return s;
+    }
+private:
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(cabinet::drive, "Drive", {0, 40, 12}, 18, dbFormat()));
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{cabinet::character, 1}, "Character",
+                                                           cabinet::characterNames(), 1));
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{cabinet::cab, 1}, "Cabinet",
+                                                           cabinet::cabNames(), 1));
+        l.add(floatParameter(cabinet::tone, "Tone", {0, 1, 0}, .55f, percentFormat()));
+        l.add(floatParameter(cabinet::mix, "Mix", {0, 1, 0}, 1, percentFormat()));
+        l.add(floatParameter(cabinet::output, "Output", {-24, 12, 0}, 0, dbFormat()));
+        return l;
+    }
+    Source drive, character, cab, tone, mix, output;
+    dsp::CabinetAmp engine;
+};
+
+class BeatRepeatEffect final : public Effect {
+public:
+    BeatRepeatEffect() : Effect(catalog[27], layout()) {
+        interval = source(beatrepeat::interval); gate = source(beatrepeat::gate);
+        variation = source(beatrepeat::variation); mix = source(beatrepeat::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings(hostTempo()));
+    }
+    double getTailLengthSeconds() const override { return 0; }
+    dsp::BeatRepeat::Settings settings(double bpm) const noexcept {
+        dsp::BeatRepeat::Settings s;
+        s.interval = std::clamp(static_cast<int>(value(interval) + 0.5), 0, static_cast<int>(dsp::beatRepeatBeats.size()) - 1);
+        s.gate = value(gate); s.variation = value(variation); s.mix = value(mix); s.bpm = bpm;
+        return s;
+    }
+private:
+    double hostTempo() const noexcept {
+        if (auto* head = getPlayHead())
+            if (auto position = head->getPosition())
+                if (auto bpm = position->getBpm()) return *bpm;
+        return 120.0;
+    }
+    static Layout layout() {
+        Layout l;
+        l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{beatrepeat::interval, 1}, "Interval",
+                                                           beatrepeat::intervalNames(), 1));
+        l.add(floatParameter(beatrepeat::gate, "Gate", {0, 1, 0}, .5f, percentFormat()));
+        l.add(floatParameter(beatrepeat::variation, "Variation", {0, 1, 0}, 0, percentFormat()));
+        l.add(floatParameter(beatrepeat::mix, "Mix", {0, 1, 0}, .5f, percentFormat()));
+        return l;
+    }
+    Source interval, gate, variation, mix;
+    dsp::BeatRepeat engine;
+};
+
+class GrainDelayEffect final : public Effect {
+public:
+    GrainDelayEffect() : Effect(catalog[28], layout()) {
+        size = source(graindelay::size); pitch = source(graindelay::pitch);
+        density = source(graindelay::density); mix = source(graindelay::mix);
+    }
+    void prepareToPlay(double sampleRate, int) override { engine.prepare(sampleRate); prepared = true; }
+    void reset() override { engine.reset(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override {
+        juce::ScopedNoDenormals noDenormals;
+        if (!prepared || buffer.getNumChannels() < 2) return;
+        sanitise(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        engine.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples(), settings());
+    }
+    double getTailLengthSeconds() const override { return dsp::GrainDelay::maxGrainMs * 0.001 + 0.05; }
+    dsp::GrainDelay::Settings settings() const noexcept {
+        dsp::GrainDelay::Settings s;
+        s.sizeMs = value(size); s.pitch = value(pitch); s.density = value(density); s.mix = value(mix);
+        return s;
+    }
+private:
+    static Layout layout() {
+        Layout l;
+        l.add(floatParameter(graindelay::size, "Size", {1, 150, 40}, 40, millisecondsFormat()));
+        l.add(floatParameter(graindelay::pitch, "Pitch", {-12, 12, 0}, 0, plainFormat(" st", 1)));
+        l.add(floatParameter(graindelay::density, "Density", {0, 1, 0}, .5f, percentFormat()));
+        l.add(floatParameter(graindelay::mix, "Mix", {0, 1, 0}, .5f, percentFormat()));
+        return l;
+    }
+    Source size, pitch, density, mix;
+    dsp::GrainDelay engine;
+};
+
 }  // namespace alien::stock
 
 #include "ExternalEffect.h"
@@ -1327,6 +1466,9 @@ inline std::unique_ptr<Effect> create(const juce::String& id) {
     if (id == catalog[23].id) return std::make_unique<SoftClipEffect>();
     if (id == catalog[24].id) return std::make_unique<VinylEffect>();
     if (id == catalog[25].id) return std::make_unique<AutoFilterEffect>();
+    if (id == catalog[26].id) return std::make_unique<CabinetAmpEffect>();
+    if (id == catalog[27].id) return std::make_unique<BeatRepeatEffect>();
+    if (id == catalog[28].id) return std::make_unique<GrainDelayEffect>();
     return {};
 }
 

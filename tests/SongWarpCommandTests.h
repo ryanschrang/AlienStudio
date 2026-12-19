@@ -43,6 +43,14 @@ static void songWarpCommandChecks() {
         require(c.redo() && happened(), what);
         settle();
     };
+    step(cmd::StretchSongClip{id, 4 * bar}, "Stretch clip", [&] { return song.find(id)->length == 4 * bar && warp().size() == 2 && warp()[1] == tl::WarpMarker{4 * bar, 4.0}; }, "StretchSongClip slows the audio to fill the new length");
+    require(!commands.preview(cmd::StretchSongClip{midi, 2 * bar}).ok && !commands.preview(cmd::StretchSongClip{id, 200 * bar}).ok, "a MIDI clip and more than 8x are refused");
+    {
+        juce::String error;
+        const auto parsed = cmd::parse("StretchSongClip", juce::JSON::parse("{\"clip\": 3, \"tick\": 7680}"), error);
+        require(parsed && std::get<cmd::StretchSongClip>(*parsed).clip == 3 && std::get<cmd::StretchSongClip>(*parsed).tick == 7680, "StretchSongClip has a script form");
+    }
+    require(c.undo(), "undo the stretch"); settle();
     step(cmd::SetSongClipWarp{id, *fitted}, "Set warp markers", [&] { return warp() == *fitted; }, "SetSongClipWarp turns warp on");
     step(cmd::AddSongWarpMarker{id, bar}, "Add warp marker", [&] { return warp().size() == 3 && warp()[1] == tl::WarpMarker{bar, 2.0}; }, "AddSongWarpMarker keeps the source where it was");
     step(cmd::MoveSongWarpMarker{id, 1, bar + bar / 4}, "Move warp marker", [&] { return warp()[1] == tl::WarpMarker{bar + bar / 4, 2.0}; }, "MoveSongWarpMarker retimes the source");
@@ -93,9 +101,27 @@ static void songWarpCommandChecks() {
     step(cmd::SetSongClipWarp{id, {}}, "Set warp markers", [&] { return warp().empty(); }, "SetSongClipWarp with no markers turns warp off");
     require(commands.execute(cmd::SetSongClipWarp{midi, {}}).ok, "turning warp off where it is off changes nothing");
 
+    // REQ-18: quantize detected transients onto the grid; one Undo step.
+    {
+        const std::int64_t grid = bar / 4;
+        const std::vector<tl::WarpMarker> found{{0, 0.0}, {grid + 40, 0.51}, {2 * grid - 30, 1.02}, {2 * grid + 10, 1.1}, {bar, 2.0}};
+        const auto snapped = alien::quantizeWarpMarkers(found, grid, 1.0);
+        require(snapped == std::vector<tl::WarpMarker>{{0, 0.0}, {grid, 0.51}, {2 * grid, 1.02}, {bar, 2.0}} && tl::validWarp(snapped),
+                "transients snap onto the grid, ends stay, and a marker that collides is dropped");
+        const auto half = alien::quantizeWarpMarkers(found, grid, 0.5);
+        require(half.size() == 5 && half[1].tick == grid + 20 && half[1].seconds == 0.51 && half.front() == found.front() && half.back() == found.back() && tl::validWarp(half), "half strength moves halfway");
+        require(alien::quantizeWarpMarkers(found, grid, 0.0) == found, "strength 0 changes nothing");
+        require(alien::quantizeWarpMarkers(found, 0, 1.0) == found && alien::quantizeWarpMarkers(found, grid, std::nan("")) == found
+                && alien::quantizeWarpMarkers({{0, 0.0}, {bar, 2.0}}, grid, 1.0).size() == 2, "a bad grid, strength or a clip with no transients is left alone");
+        const auto before = c.document();
+        require(commands.execute(cmd::SetSongClipWarp{id, snapped}).ok, "quantized markers are accepted as a warp"); settle();
+        require(warp() == snapped, "the clip now has the quantized markers");
+        require(c.undo() && alien::sameContent(before, c.document()), "one Undo restores the markers"); settle();
+    }
+
     // Script form.
     juce::String error;
-    const std::vector<cmd::Command> scripted{cmd::SetSongClipWarp{7, {{0, 0.0}, {960, 1.25}, {1920, 2.5}}}, cmd::SetSongClipWarp{7, {}},
+    const std::vector<cmd::Command> scripted{cmd::SetSongClipWarp{7, {{0, 0.0}, {960, 1.25}, {1920, 2.5}}}, cmd::SetSongClipWarp{7, {}}, cmd::SetSongClipWarp{7, {{0, 0.0}, {960, 0.5}}, tl::WarpMode::stretch}, cmd::SetSongClipWarp{7, {{0, 0.0}, {960, 0.5}}, tl::WarpMode::repitch},
                                              cmd::AddSongWarpMarker{7, 960}, cmd::MoveSongWarpMarker{7, 1, 1200}, cmd::RemoveSongWarpMarker{7, 1}};
     for (const auto& command : scripted) {
         error.clear();

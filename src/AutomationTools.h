@@ -89,6 +89,90 @@ inline std::vector<Point> stampLfo(std::int64_t from, std::int64_t to, int shape
     return stamped;
 }
 
+// PARITY-33 part 3: transforms. Flip mirrors the range's values top to bottom inside [low, high]: every value v becomes
+// low + high - v. Every curve shape is a fraction of the way between its two values, so a flipped segment is exactly
+// the original turned upside down, and the points' curves and handles stay as they are.
+inline std::vector<Point> flip(const std::vector<Point>& points, std::int64_t from, std::int64_t to, float low, float high) {
+    auto held = within(points, from, to);
+    if (!(low <= high)) return held;
+    for (auto& p : held) p.value = std::clamp(low + high - p.value, low, high);
+    return held;
+}
+
+// Reverse plays the range backwards: a point at tick t moves to from + to - t. A segment's shape comes from the point
+// on its left, so after reversing each segment takes the curve of the segment it mirrors. Linear segments stay linear
+// and a bezier gets its handles mirrored (1 - handle2, 1 - handle1), which is exact. A hold segment holds its left
+// value and jumps at its right end; reversed, it jumps at its left end, written as a hold point one tick later. An
+// exponential segment reversed is no longer exponential: it is written as `exponentialPieces` straight pieces that
+// follow it. The range's last point keeps the curve the range's last point had, so what follows the range is unchanged.
+inline constexpr int exponentialPieces = 8;
+inline std::vector<Point> reverse(const std::vector<Point>& points, std::int64_t from, std::int64_t to) {
+    const auto held = within(points, from, to);
+    if (held.size() < 2 || to < from) {
+        auto single = held;
+        for (auto& p : single) p.tick = from + to - p.tick;
+        return single;
+    }
+    const auto mirrored = [&](std::int64_t tick) { return from + to - tick; };
+    const auto plain = [](Point p, Curve c) { p.curve = c; p.handle1 = automation::defaultHandle1; p.handle2 = automation::defaultHandle2; return p; };
+    std::vector<Point> out;
+    // Walk the original from its last point back to its first. Segment k runs from held[k] to held[k + 1] with held[k]'s shape;
+    // reversed it starts at held[k + 1]'s mirrored tick.
+    for (std::size_t k = held.size() - 1; k-- > 0;) {
+        const auto& a = held[k];
+        const auto& b = held[k + 1];
+        const auto start = mirrored(b.tick), end = mirrored(a.tick);
+        Point first = b;
+        first.tick = start;
+        switch (a.curve) {
+        case Curve::linear: out.push_back(plain(first, Curve::linear)); break;
+        case Curve::bezier:
+            first.curve = Curve::bezier;
+            first.handle1 = 1.0f - a.handle2;
+            first.handle2 = 1.0f - a.handle1;
+            out.push_back(first);
+            break;
+        case Curve::hold:
+            // The original showed a's value up to b, then b's. Backwards: b's value at the start, then a's straight away.
+            out.push_back(plain(first, Curve::hold));
+            if (end - start > 1) { Point next = plain(a, Curve::hold); next.tick = start + 1; out.push_back(next); }
+            break;
+        case Curve::exponential:
+            for (int i = 0; i < exponentialPieces; ++i) {
+                const double along = static_cast<double>(i) / exponentialPieces;   // along the reversed segment
+                const auto tick = start + static_cast<std::int64_t>(std::llround(static_cast<double>(end - start) * along));
+                if (!out.empty() && tick <= out.back().tick) continue;
+                Point piece = plain(b, Curve::linear);
+                piece.tick = tick;
+                piece.value = static_cast<float>(automation::interpolate(a.value, b.value, 1.0 - along, Curve::exponential));
+                out.push_back(piece);
+            }
+            break;
+        }
+    }
+    Point last = held.front();
+    last.tick = mirrored(last.tick);
+    last.curve = held.back().curve;
+    last.handle1 = held.back().handle1;
+    last.handle2 = held.back().handle2;
+    out.push_back(last);
+    return out;
+}
+
+// Tilt leans the range: each point moves by an amount that grows in a straight line from -amount/2 at `from` to
+// +amount/2 at `to`, where `amount` is a share of the lane's span (high - low); a negative amount leans it down.
+// Values are kept inside [low, high]. Curves and handles stay as they are; only the points move.
+inline std::vector<Point> tilt(const std::vector<Point>& points, std::int64_t from, std::int64_t to, double amount, float low, float high) {
+    auto held = within(points, from, to);
+    if (held.empty() || to <= from || !std::isfinite(amount) || !(low <= high)) return held;
+    const double span = static_cast<double>(high) - low;
+    for (auto& p : held) {
+        const double along = static_cast<double>(p.tick - from) / static_cast<double>(to - from);
+        p.value = static_cast<float>(std::clamp(p.value + amount * span * (along - 0.5), static_cast<double>(low), static_cast<double>(high)));
+    }
+    return held;
+}
+
 // PARITY-33 part 2: the pencil. A hand-drawn stroke (the samples of a mouse drag, in the order they were made, each
 // a tick and a value) becomes points on a grid of `step` ticks: the stroke is read as a line through its samples
 // (a sample drawn later at the same tick wins; ticks before the first and after the last hold their end value), then

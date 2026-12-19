@@ -471,6 +471,17 @@ static void meterFormatTests() {
         "version 19 projects open in 4/4 throughout");
 }
 
+// PARITY-24 (format 109): the project tempo may have two decimals; an older file holds a whole number.
+static void fractionalTempoFormatTests() {
+    alien::SessionProjectData source, loaded;
+    source.bpm = 174.5;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error) && loaded.bpm == 174.5, "a fractional project tempo round-trips");
+    require(!alien::parseSessionProject(json.replace("\"version\": " + juce::String(alien::sessionProjectFormatVersion), "\"version\": 108"), loaded, error),
+            "a fraction in a pre-109 file is refused");
+}
+
 static void tempoMapFormatTests() {
     alien::SessionProjectData source;
     source.bpm = 100;
@@ -504,6 +515,28 @@ static void tempoMapFormatTests() {
         "version 17 projects open at the project tempo throughout");
 }
 
+static void linkedFolderFormatTests() {
+    using namespace alien;
+    TrackFolders folders;
+    const auto id = folders.create("Drums", {TrackId{1}, TrackId{2}});
+    require(folders.setLinkParameters(id, true), "link a folder");
+    TrackFolders read;
+    require(trackFoldersFromVar(trackFoldersToVar(folders), read) && read == folders, "the link is saved");
+    folders.setLinkParameters(id, false);
+    require(trackFoldersFromVar(trackFoldersToVar(folders), read) && !read.all()[0].linkParameters, "and off by default");
+}
+
+static void midiEffectFormatTests() {
+    using namespace alien;
+    PluginRackState rack;
+    const PluginState midi{"<PLUGIN name=\"Arp\" format=\"VST3\"/>", {}};
+    rack.midiEffect.push_back(midi);
+    PluginRackState read;
+    require(rack.valid() && rackFromVar(rackToVar(rack), read) && read.midiEffect == rack.midiEffect, "the MIDI effect is saved");
+    PluginRackState none, again;
+    require(rackFromVar(rackToVar(none), again) && again.midiEffect.empty(), "and absent when there is none");
+}
+
 static void takeFormatTests() {
     alien::SessionProjectData source;
     alien::timeline::Region take; take.row = 0; take.source = 1; take.length = 3840;
@@ -531,6 +564,80 @@ static void takeFormatTests() {
     old.getDynamicObject()->setProperty("version", 14);
     require(alien::parseSessionProject(juce::JSON::toString(old), loaded, error) && loaded.timeline.takes.empty(),
         "version 14 projects open with no recording archive");
+}
+
+static void trackVersionFormatTests() {
+    alien::SessionProjectData source;
+    require(source.timeline.placeBars(0, 1, 0, 1), "playlists format clip");
+    source.clips[1][0].audioFilePath = "C:/playlists/loop.wav";
+    require(source.timeline.newVersion(0) && source.timeline.renameVersion(0, 2, "Sparse"), "playlists format fixture");
+    require(source.timeline.move({source.timeline.regions[0].id}, 3840), "playlists format edit");
+    alien::SessionProjectData loaded; juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(json.isNotEmpty() && alien::parseSessionProject(json, loaded, error), "playlists round-trip");
+    require(juce::JSON::parse(json).getProperty("timeline", {}).getDynamicObject()->hasProperty("playlists")
+        && !juce::JSON::parse(json).getProperty("timeline", {}).getDynamicObject()->hasProperty("versions"), "format 123 writes playlists");
+    require(loaded.timeline.versions.size() == 2 && loaded.timeline.versions[1].name == "Sparse" && loaded.timeline.versions[1].active
+        && loaded.timeline.parked.size() == 1 && loaded.timeline.regions.size() == 1 && loaded.timeline.regions[0].start == 3840, "names, the playing one and each arrangement survive");
+    require(loaded.timeline.switchVersion(0, 1) && loaded.timeline.regions[0].start == 0, "the loaded playlist 1 plays again");
+    const auto prior = loaded.timeline;
+    const auto damaged = [&](auto edit, const char* why) {
+        auto broken = juce::JSON::parse(json);
+        edit(*broken.getProperty("timeline", {}).getDynamicObject(), *broken.getDynamicObject());
+        require(!alien::parseSessionProject(juce::JSON::toString(broken), loaded, error) && loaded.timeline == prior, why);
+    };
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.getProperty("playlists").getArray()->getReference(0).getDynamicObject()->setProperty("active", true); }, "two playing playlists are refused");
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { auto* r = t.getProperty("regions").getArray(); r->getReference(r->size() - 1).getDynamicObject()->setProperty("version", 9); }, "a clip of a missing playlist is refused");
+    damaged([](juce::DynamicObject& t, juce::DynamicObject&) { t.removeProperty("playlists"); }, "parked clips without their playlists are refused");
+    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 109); }, "legacy versions need format 110");
+    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 122); }, "playlists need format 123");
+    // Format 110–122 projects that still write "versions" keep loading.
+    auto legacy = juce::JSON::parse(json);
+    legacy.getDynamicObject()->setProperty("version", 110);
+    auto* timeline = legacy.getProperty("timeline", {}).getDynamicObject();
+    timeline->setProperty("versions", timeline->getProperty("playlists"));
+    timeline->removeProperty("playlists");
+    require(alien::parseSessionProject(juce::JSON::toString(legacy), loaded, error) && loaded.timeline.versions.size() == 2, "format 110 versions still load");
+}
+
+static void clipEnvelopeFormatTests() {
+    alien::SessionProjectData source;
+    require(source.timeline.placeBars(0, 1, 0, 1), "envelope format clip");
+    source.clips[1][0].audioFilePath = "C:/envelopes/loop.wav";
+    const auto id = source.timeline.regions[0].id;
+    const std::vector<alien::timeline::EnvelopePoint> volume{{0, 0.0f}, {960, 1.5f}}, pan{{480, -0.5f}};
+    require(source.timeline.setEnvelope(id, alien::timeline::ClipEnvelopeTarget::volume, volume)
+        && source.timeline.setEnvelope(id, alien::timeline::ClipEnvelopeTarget::pan, pan), "envelope format fixture");
+    alien::SessionProjectData loaded; juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(json.isNotEmpty() && alien::parseSessionProject(json, loaded, error), "envelopes round-trip");
+    require(loaded.timeline.regions[0].volumeEnvelope == volume && loaded.timeline.regions[0].panEnvelope == pan, "both envelopes survive");
+    const auto prior = loaded.timeline;
+    const auto damaged = [&](auto edit, const char* why) {
+        auto broken = juce::JSON::parse(json);
+        auto* clip = broken.getProperty("timeline", {}).getDynamicObject()->getProperty("regions").getArray()->getReference(0).getDynamicObject();
+        edit(*clip, *broken.getDynamicObject());
+        require(!alien::parseSessionProject(juce::JSON::toString(broken), loaded, error) && loaded.timeline == prior, why);
+    };
+    damaged([](juce::DynamicObject& clip, juce::DynamicObject&) { clip.setProperty("volumeEnvelope", "loud"); }, "an envelope that is not a list is refused");
+    damaged([](juce::DynamicObject& clip, juce::DynamicObject&) { clip.getProperty("panEnvelope").getArray()->getReference(0).getArray()->set(1, 3.0); }, "a value out of range is refused");
+    damaged([](juce::DynamicObject&, juce::DynamicObject& root) { root.setProperty("version", 110); }, "envelopes need format 111");
+    // PARITY-18 residual: velocity and CC1 on a MIDI clip (format 124).
+    alien::SessionProjectData midi;
+    require(midi.timeline.placeBars(0, 0, 0, 1), "MIDI envelope format clip");
+    const auto midiId = midi.timeline.regions[0].id;
+    const std::vector<alien::timeline::EnvelopePoint> velocity{{0, 1.0f}, {1920, 0.25f}}, cc{{0, 0.0f}, {960, 1.0f}};
+    require(midi.timeline.setEnvelope(midiId, alien::timeline::ClipEnvelopeTarget::velocity, velocity, 3840)
+        && midi.timeline.setEnvelope(midiId, alien::timeline::ClipEnvelopeTarget::cc, cc), "MIDI envelope format fixture");
+    const auto midiJson = alien::serializeSessionProject(midi);
+    require(midiJson.isNotEmpty() && alien::parseSessionProject(midiJson, loaded, error), "MIDI envelopes round-trip");
+    require(static_cast<int>(juce::JSON::parse(midiJson).getProperty("version", 0)) >= 124
+                && loaded.timeline.regions[0].velocityEnvelope == velocity
+                && loaded.timeline.regions[0].ccEnvelope == cc && loaded.timeline.regions[0].velocityLoop == 3840,
+            "velocity, CC and their loops survive format 124");
+    auto old = juce::JSON::parse(midiJson);
+    old.getDynamicObject()->setProperty("version", 123);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "velocity/CC envelopes need format 124");
 }
 
 static void freezeFormatTests() {
@@ -681,6 +788,15 @@ static void warpFormatChecks() {
     const auto repitchText = alien::serializeSessionProject(repitch);
     require(alien::parseSessionProject(repitchText, loaded, error) && loaded.timeline.regions[0].liveWarp(),
         "Live Re-Pitch round-trips with its source markers");
+    auto stretch = source;
+    require(stretch.timeline.setWarp(stretch.timeline.regions[0].id, stretch.timeline.regions[0].warp, alien::timeline::WarpMode::stretch)
+        && stretch.timeline.regions[0].liveStretch() && !stretch.timeline.regions[0].needsWarpCache(), "Live Stretch is a live-read mode with no cache");
+    require(alien::parseSessionProject(alien::serializeSessionProject(stretch), loaded, error)
+        && loaded.timeline.regions[0].warpMode == alien::timeline::WarpMode::stretch && loaded.timeline.regions[0].liveStretch(),
+        "Live Stretch round-trips");
+    stretch.timeline.regions[0].reversed = true;
+    require(stretch.timeline.valid(), "a reversed stretch region stays valid and uses the cache");
+    require(stretch.timeline.regions[0].needsWarpCache() && !stretch.timeline.regions[0].liveWarp(), "a reversed stretch region needs the cache");
     auto json=juce::JSON::parse(text);auto* root=json.getDynamicObject();
     auto* regions=root->getProperty("timeline").getDynamicObject()->getProperty("regions").getArray();
     auto* region=regions->getReference(0).getDynamicObject();
@@ -1250,11 +1366,30 @@ static void clipGrooveProjectTests() {
     require(alien::parseSessionProject(json, loaded, error), "a project with a clip groove loads");
     require(loaded.clips[0][0].pattern->groove == pattern->groove, "the clip groove survives save and load");
     require(loaded.clips[0][0].pattern->notes[0].startStep == 1.0, "the notes are as written");
-    auto old = json.replace("\"version\": 108", "\"version\": 105").replace("\"version\":108", "\"version\":105");
+    const juce::String current(alien::sessionProjectFormatVersion);
+    auto old = json.replace("\"version\": " + current, "\"version\": 105").replace("\"version\":" + current, "\"version\":105");
     alien::SessionProjectData refused;
     require(old != json && !alien::parseSessionProject(old, refused, error), "format 105 refuses a clip groove");
     alien::SessionProjectData plain, plainLoaded;
     require(alien::parseSessionProject(alien::serializeSessionProject(plain), plainLoaded, error) && plainLoaded.clips[0][0].pattern->groove == alien::ClipGroove{}, "a clip without a groove loads as before");
+}
+
+// Format 114: channel pressure and program change points survive save and load, and an older format refuses them.
+static void clipPressureProgramProjectTests() {
+    alien::SessionProjectData source, loaded;
+    auto pattern = std::make_shared<alien::PianoRollPattern>();
+    pattern->add(60, 1.0, 1.0);
+    require(pattern->setControllerPoint({0, alien::MidiControllerPoint::programChange, 12})
+            && pattern->setControllerPoint({240, alien::MidiControllerPoint::channelPressure, 90}), "new lane points");
+    source.clips[0][0].pattern = pattern;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error) && loaded.clips[0][0].pattern->controllers == pattern->controllers,
+            "pressure and program points survive save and load");
+    const juce::String current(alien::sessionProjectFormatVersion);
+    auto old = json.replace("\"version\": " + current, "\"version\": 113").replace("\"version\":" + current, "\"version\":113");
+    alien::SessionProjectData refused;
+    require(old != json && !alien::parseSessionProject(old, refused, error), "format 113 refuses the new lane points");
 }
 
 // PARITY-32 part 3 (format 108): track folders survive save and load; damage and older formats are refused.
@@ -1287,7 +1422,32 @@ static void trackFolderProjectTests() {
             "a project without folders loads with none");
 }
 
+static void midiEnvelopeFormatChecks() {
+    alien::SessionProjectData source, loaded;
+    alien::PianoRollPattern pattern;
+    pattern.velocityEnvelope.points = {{0, .5f}, {960, 1.2f}};
+    pattern.ccEnvelope.points = {{0, 0.0f}, {480, 1.0f}};
+    pattern.ccEnvelope.repeat = 960;
+    source.clips[0][0].pattern = pattern;
+    source.clips[0][0].link = 23;
+    source.clips[0][1].pattern = pattern;
+    source.clips[0][1].link = 23;
+    juce::String error;
+    const auto json = alien::serializeSessionProject(source);
+    require(alien::parseSessionProject(json, loaded, error)
+        && loaded.clips[0][0].pattern->velocityEnvelope == pattern.velocityEnvelope
+        && loaded.clips[0][1].pattern->ccEnvelope == pattern.ccEnvelope, "MIDI envelopes round-trip in linked cells");
+    auto old = juce::JSON::parse(json);
+    old.getDynamicObject()->setProperty("version", 128);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, error), "older formats refuse source MIDI modulation envelopes");
+    auto invalid = source;
+    pattern.ccEnvelope.points[0].value = .5f;
+    invalid.clips[0][1].pattern = pattern;
+    require(!invalid.valid(), "linked clips with divergent MIDI envelopes are refused");
+}
+
 int main() {
+    midiEnvelopeFormatChecks();
     macroFollowerFormatChecks();
     macroLfoFormatChecks();
     manyEffectsFormatChecks();
@@ -1324,7 +1484,10 @@ int main() {
     clipPitchFormatChecks();
     warpFormatChecks();
     freezeFormatTests();
-    takeFormatTests();
+    linkedFolderFormatTests();
+    midiEffectFormatTests();
+    takeFormatTests(); trackVersionFormatTests(); clipEnvelopeFormatTests();
+    fractionalTempoFormatTests();
     tempoMapFormatTests();
     meterFormatTests();
     automationFormatTests();
@@ -1335,6 +1498,7 @@ int main() {
     parameterPersistenceTests();
     portableProjectTests();
     clipGrooveProjectTests();
+    clipPressureProgramProjectTests();
     trackFolderProjectTests();
     alien::SessionProjectData source;
     source.launchQuantizationSteps = 4;

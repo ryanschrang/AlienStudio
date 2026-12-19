@@ -239,6 +239,7 @@ public:
             }
     }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
+        if (!ui::wheelMovesControls) { juce::Component::mouseWheelMove(e, wheel); return; }
         for (int b = 0; b < 4; ++b) {
             auto* q = quality[static_cast<std::size_t>(b)];
             if (q && handlePosition(b).getDistanceFrom(e.position) < 18.0f) {
@@ -769,7 +770,8 @@ public:
     void mouseDoubleClick(const juce::MouseEvent&) override {
         for (auto* p : {cutoff, resonance}) { p->beginChangeGesture(); p->setValueNotifyingHost(p->getDefaultValue()); p->endChangeGesture(); }
     }
-    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override {
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
+        if (!ui::wheelMovesControls) { juce::Component::mouseWheelMove(e, wheel); return; }
         resonance->beginChangeGesture();
         resonance->setValueNotifyingHost(std::clamp(resonance->getValue() + wheel.deltaY * 0.15f, 0.0f, 1.0f));
         resonance->endChangeGesture();
@@ -1026,6 +1028,66 @@ private:
     std::unique_ptr<Attachments::ComboBoxAttachment> modeAttachment, slopeAttachment, shapeAttachment;
 };
 
+class CabinetAmpEditor final : public EffectEditor {
+public:
+    explicit CabinetAmpEditor(CabinetAmpEffect& e) : EffectEditor(e, juce::Colour(0xffe08a4f), 640, 280) {
+        addKnob(cabinet::drive, "Drive"); addKnob(cabinet::tone, "Tone");
+        addKnob(cabinet::mix, "Mix"); addKnob(cabinet::output, "Output");
+        character.addItemList(cabinet::characterNames(), 1); cab.addItemList(cabinet::cabNames(), 1);
+        character.setTitle("Amp character"); cab.setTitle("Cabinet");
+        addAndMakeVisible(character); addAndMakeVisible(cab);
+        characterAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, cabinet::character, character);
+        cabAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, cabinet::cab, cab);
+        follow(character, cabinet::character); follow(cab, cabinet::cab);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        auto menus = area.removeFromTop(36);
+        character.setBounds(menus.removeFromLeft(menus.getWidth() / 2).reduced(4, 2));
+        cab.setBounds(menus.reduced(4, 2));
+        area.removeFromTop(8);
+        layoutKnobs(area, 0, 4, area.getWidth() / 4);
+    }
+private:
+    juce::ComboBox character, cab;
+    std::unique_ptr<Attachments::ComboBoxAttachment> characterAttachment, cabAttachment;
+};
+
+class BeatRepeatEditor final : public EffectEditor {
+public:
+    explicit BeatRepeatEditor(BeatRepeatEffect& e) : EffectEditor(e, juce::Colour(0xff6ec1e0), 640, 280) {
+        addKnob(beatrepeat::gate, "Gate"); addKnob(beatrepeat::variation, "Variation");
+        addKnob(beatrepeat::mix, "Mix");
+        interval.addItemList(beatrepeat::intervalNames(), 1);
+        interval.setTitle("Interval");
+        addAndMakeVisible(interval);
+        intervalAttachment = std::make_unique<Attachments::ComboBoxAttachment>(e.parameters, beatrepeat::interval, interval);
+        follow(interval, beatrepeat::interval);
+        finishSetup();
+    }
+    void resized() override {
+        auto area = content();
+        auto menus = area.removeFromTop(36);
+        interval.setBounds(menus.removeFromLeft(menus.getWidth() / 2).reduced(4, 2));
+        area.removeFromTop(8);
+        layoutKnobs(area, 0, 3, area.getWidth() / 3);
+    }
+private:
+    juce::ComboBox interval;
+    std::unique_ptr<Attachments::ComboBoxAttachment> intervalAttachment;
+};
+
+class GrainDelayEditor final : public EffectEditor {
+public:
+    explicit GrainDelayEditor(GrainDelayEffect& e) : EffectEditor(e, juce::Colour(0xffc49be8), 640, 220) {
+        addKnob(graindelay::size, "Size"); addKnob(graindelay::pitch, "Pitch");
+        addKnob(graindelay::density, "Density"); addKnob(graindelay::mix, "Mix");
+        finishSetup();
+    }
+    void resized() override { auto area = content(); layoutKnobs(area, 0, 4, area.getWidth() / 4); }
+};
+
 // ---- External Audio Effect ---------------------------------------------------------
 
 // The channel menus both hardware devices use.
@@ -1191,6 +1253,9 @@ inline juce::AudioProcessorEditor* makeEditor(Effect& effect) {
     if (id == catalog[23].id) return new SoftClipEditor(static_cast<SoftClipEffect&>(effect));
     if (id == catalog[24].id) return new VinylEditor(static_cast<VinylEffect&>(effect));
     if (id == catalog[25].id) return new AutoFilterEditor(static_cast<AutoFilterEffect&>(effect));
+    if (id == catalog[26].id) return new CabinetAmpEditor(static_cast<CabinetAmpEffect&>(effect));
+    if (id == catalog[27].id) return new BeatRepeatEditor(static_cast<BeatRepeatEffect&>(effect));
+    if (id == catalog[28].id) return new GrainDelayEditor(static_cast<GrainDelayEffect&>(effect));
     if (id == instrumentCatalog[0].id) return new ExternalInstrumentEditor(static_cast<ExternalInstrument&>(effect));
     return nullptr;
 }

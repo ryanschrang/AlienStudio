@@ -1,4 +1,0 @@
-roadmap-id: T2-01
-roadmap: Quick multisample: two or more selected Song audio clips become one multisample on a new Channel Rack channel's keys, sharing their decoded audio, in one Undo step (no format change, Windows listening pending)
-checklist-id: INST-07
-checklist: Song clip menu > Multisample the N selected clips to Channel Rack (2 to 16 decoded audio clips) adds a sampler channel with a key zone per clip, each placed by the note in its file name (or one key each from C4), sharing the clips' decoded audio instead of decoding it again, as one Undo step (`quickMultisampleToRack`; LoadRackMultisample gained a `share` flag). Clips that are not decoded, two clips of one file, or a full rack change nothing and say why. SessionViewTests covers the command, shared audio, Undo and the refusals; CommandEngineTests and TimelineViewTests still pass. The Song menu itself is not exercised by a test, and neither is listening in the app.

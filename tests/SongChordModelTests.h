@@ -38,16 +38,16 @@ static void chordModelTests() {
     check(!t.addChord(bar / 2, bar * 2, 2, ChordType::minor) && !t.addChord(-1, bar, 0, ChordType::major)
         && !t.addChord(2 * bar, 2 * bar + 1, 0, ChordType::major) && !t.addChord(0, t.length() + 1, 0, ChordType::major), "invalid chord ranges and overlaps refuse");
     check(t == before, "chord refusal is atomic");
-    for (int root = 0; root < 12; ++root) for (int q = 0; q < 9; ++q) {
+    for (int root = 0; root < 12; ++root) for (int q = 0; q < alien::timeline::chordQualityCount; ++q) {
         Timeline one; const auto id = one.addChord(0, bar, root, static_cast<ChordType>(q));
         check(id && one.valid() && one.chordAt(0)->root == root, "all supported roots and qualities are valid");
         alien::ChordStampSettings stamp; stamp.root = 48 + root; stamp.type = one.chordAt(0)->quality;
-        check(alien::chordPitches(stamp).count == (q < 6 ? 3u : 4u), "shared chord quality matches existing Piano Roll voicing vocabulary");
+        check(alien::chordPitches(stamp).count == (q < 6 ? 3u : q < 9 ? 4u : 4u), "shared chord quality matches existing Piano Roll voicing vocabulary");
     }
     auto edited = *t.findChord(b); edited.root = 6; edited.quality = ChordType::minor7;
     check(t.setChord(edited) && t.findChord(b)->root == 6 && !t.setChord(edited), "chord edit preserves identity and no-op behavior");
     for (int badRoot : {-1, 12}) { auto bad = edited; bad.root = badRoot; check(!t.setChord(bad), "invalid chord root refuses"); }
-    for (int badQuality : {-1, 9}) { auto bad = edited; bad.quality = static_cast<ChordType>(badQuality); check(!t.setChord(bad), "invalid chord quality refuses"); }
+    for (int badQuality : {-1, 15}) { auto bad = edited; bad.quality = static_cast<ChordType>(badQuality); check(!t.setChord(bad), "invalid chord quality refuses"); }
     auto bad = edited; bad.start = 0; check(!t.setChord(bad), "chord resize cannot overlap its neighbour");
     bad = edited; bad.end = std::numeric_limits<std::int64_t>::min(); check(!t.setChord(bad), "extreme chord end refuses without signed overflow");
     check(t.setLengthBars(1) && t.lengthBars == 4, "chord end prevents shortening Song below its content");

@@ -40,12 +40,48 @@ ToneEngine::ToneEngine() {
         requestedPianoRollClip[t].store(-1, std::memory_order_relaxed);
         activePianoRollClip[t].store(-1, std::memory_order_relaxed);
         recordedLoopScene[t] = -1;
+        midiClipCcLast[t] = -1;
     }
     // Like a new project: returns A-D.
     for (int r = 0; r < alien::defaultReturns; ++r) returns[static_cast<std::size_t>(r)].active.store(true, std::memory_order_relaxed);
     synth.setTuning(&tuning);
     for (auto& voice : trackSynths) voice.setTuning(&tuning);
     rackPlayer.setTuning(&tuning);
+    arrangementMailbox.beforePublish = [this](const alien::ArrangementPlayback& snapshot) { reserveLiveStretch(snapshot); };
+}
+
+// Message thread. A stretcher for each track row that has a Live Stretch region in the snapshot, and one for its crossfade tail.
+void ToneEngine::reserveLiveStretch(const alien::ArrangementPlayback& snapshot) {
+    for (const auto& region : snapshot.timeline.regions) {
+        if (!region.liveStretch() || region.row < 0 || static_cast<std::size_t>(region.row) >= sessionTracks) continue;
+        const auto row = static_cast<std::size_t>(region.row);
+        for (auto* slots : {&laneStretch, &tailStretch}) {
+            if ((*slots)[row].load(std::memory_order_acquire) != nullptr) continue;
+            auto made = std::make_unique<alien::LiveStretcher>();
+            made->prepare(sampleRate);
+            if (!made->prepared()) continue;
+            (*slots)[row].store(made.get(), std::memory_order_release);
+            stretchStore.push_back(std::move(made));
+        }
+    }
+}
+
+// Audio thread. What a live-read region plays at `tick`: re-pitched by resampling, or stretched by the track's stretcher.
+std::array<float, 2> ToneEngine::liveSample(std::size_t track, bool tail, const alien::SessionAudioClip& clip,
+                                            const alien::timeline::Region& region, double tick) noexcept {
+    if (!region.liveStretch()) return alien::liveRepitchSample(clip, region, tick);
+    if (clip.streamed() || clip.frames == 0 || track >= sessionTracks) return {};
+    auto* stretcher = (tail ? tailStretch : laneStretch)[track].load(std::memory_order_acquire);
+    if (stretcher == nullptr) return {};
+    const float* left = clip.left.data();
+    const float* right = clip.channels == 2 ? clip.right.data() : left;
+    return stretcher->pull(left, right, static_cast<std::int64_t>(clip.frames), tick,
+                           [&clip, &region](double t) noexcept { return alien::liveSourceFrame(clip, region, t); });
+}
+
+void ToneEngine::resetLiveStretch(std::size_t track, bool tail) noexcept {
+    if (track >= sessionTracks) return;
+    if (auto* stretcher = (tail ? tailStretch : laneStretch)[track].load(std::memory_order_acquire)) stretcher->reset();
 }
 
 void ToneEngine::audioDeviceAboutToStart(juce::AudioIODevice* device) {
@@ -77,6 +113,7 @@ void ToneEngine::prepare(double rate) {
         rolls[track].stop(PatternSend{this, track});
     stopClipPlayers();
     audioClipMode.fill(false);
+    for (auto& stretcher : stretchStore) stretcher->prepare(sampleRate);   // WARP-04: at the device's rate
     synth.prepare(sampleRate);
     factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate); masterLoudness.prepare(sampleRate); masterCompare.prepare(sampleRate); masterStereo.prepare(sampleRate);
     for (auto& voice : trackSynths) voice.prepare(sampleRate);
@@ -97,7 +134,9 @@ void ToneEngine::prepare(double rate) {
 
 void ToneEngine::audioDeviceStopped() {
     cueOutput.activeChannels.store(0);
+    talkback.setEngaged(false, 0);
     if (auto* take = capture.load()) take->done.store(true);
+    if (auto* sink = bounce.load()) sink->done.store(true);   // the export hears the device go: what it holds is not the song
     resetRecordingForDeviceChange();
     plugins->hardware.inputCount.store(0); plugins->hardware.outputCount.store(0);
     for (std::size_t track = 0; track < boundSlots; ++track)   // only adopted slots have note state
@@ -113,6 +152,7 @@ void ToneEngine::resetMidiInput() noexcept {
     midi.resetAudio([this](int n, float v, int ch) { sendMidi(n, v, ch); });
     controllerEvents.push({});
     controllerMappings.releaseHeldNotes();
+    talkback.setEngaged(false, 0);
 }
 
 void ToneEngine::audioDeviceIOCallbackWithContext(const float* const* inputs, int inputChannels, float* const* outputs, int channels, int samples, const juce::AudioIODeviceCallbackContext&) {
@@ -181,7 +221,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     }
     else plugins->begin(samples, bpm.load(), playNow, transportBeat);
     plugins->useTracks(blockTracks);
-    for (auto t = inUse; t < tracksInUse; ++t) releaseTrackSlot(t);
+    for (auto t = inUse; t < tracksInUse; ++t) { releaseTrackSlot(t); tracks[t].load.store(0.0f, std::memory_order_relaxed); plugins->trackLoad[t].store(0.0f, std::memory_order_relaxed); }
     for (auto t = entering; t < inUse; ++t) tracks[t].peak.store(0.0f, std::memory_order_relaxed);
     tracksInUse = inUse;
     for (auto& b : clipBuffers) b.clear();
@@ -205,6 +245,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     continue;
                 }
                 tail.liveWarp = region;
+                tail.offset = region->offset; tail.volume.set(region->volumeEnvelope, region->volumeLoop); tail.pan.set(region->panEnvelope, region->panLoop);
                 tail.audio = song->clipFor(*region, track).audio;
                 if (tail.audio == nullptr || tail.audio->streamed()) endTail(track, true);
             }
@@ -245,7 +286,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         const bool begins = playNow && (!wasPlaying || wasMode != modeNow);
         const auto stopAt = timelineEnd.load(std::memory_order_relaxed);
         timelineStopAt = stopAt >= 0 ? static_cast<double>(stopAt) : std::numeric_limits<double>::max();
-        const auto request = timelineSeek.exchange(-1);
+        // A real-time export's start is applied when the transport begins; a click on the ruler during it does not move the song.
+        const auto asked = timelineSeek.exchange(-1);
+        const auto request = bounce.load(std::memory_order_relaxed) != nullptr && wasPlaying ? std::int64_t{-1} : asked;
         if (request >= 0) timelineStart = static_cast<double>(std::min<std::int64_t>(request, alien::timeline::maxLength));
         if (begins) seekTimeline(timelineStart, true);
         else if (request >= 0 && playNow) seekTimeline(timelineStart, true);
@@ -254,9 +297,17 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const bool transportStarted = playNow && !previouslyPlaying;
     const bool transportStopped = previouslyPlaying && !playNow;
     wasPlaying = playNow; wasMode = modeNow;
-    synth.setPatch(liveSound.applied(alien::presets[static_cast<std::size_t>(juce::jlimit(0, alien::presetCount - 1, preset.load()))]));
+    {
+        alien::Patch live = alien::presets[static_cast<std::size_t>(juce::jlimit(0, alien::presetCount - 1, preset.load()))];
+        liveCustomPatch.consume(live);
+        synth.setPatch(liveSound.applied(live));
+    }
     // Offline renders have no device mask and include direct tracks in the stereo mix.
-    const auto activeOutputs = cueOutput.activeChannels.load(std::memory_order_relaxed);
+    auto* const bounceSink = bounce.load(std::memory_order_acquire);
+    // The export's file begins with the first block of playback and runs on through the tail after the song ends, when
+    // the transport has stopped but the effects and voices still ring: the idle blocks before it are not the song.
+    if (bounceSink == nullptr) bounceStarted = false; else if (playNow) bounceStarted = true;
+    const auto activeOutputs = bounceSink != nullptr ? std::uint64_t{0} : cueOutput.activeChannels.load(std::memory_order_relaxed);
     const int cueTarget = cueOutput.target.load(std::memory_order_relaxed);
     const int cueChannel = alien::hardwareCallbackChannel(activeOutputs, cueTarget);
     const bool cueAvailable = cueChannel >= 0 && cueChannel + 1 < channels
@@ -303,13 +354,19 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const float crossfade = crossfadePosition.load(std::memory_order_relaxed);
     std::array<alien::VcaSettings, alien::maxVcas> blockVcas;
     for (std::size_t v = 0; v < blockVcas.size(); ++v) blockVcas[v] = vcas[v].snapshot();
+    // Dim solo: what a solo leaves out plays at this gain instead of being silenced.
+    const float soloDim = std::clamp(cueOutput.soloDim.load(std::memory_order_relaxed), 0.0f, 1.0f);
+    std::array<float, sessionTracks> trackDim;
+    trackDim.fill(1.0f);
     for (std::size_t t = 0; t < blockTracks; ++t) {
         auto& settings = blockSettings[t];
         settings = tracks[t].snapshot();
         alien::applyVca(blockVcas, settings.vca, settings.gain, settings.mute);
         if (modeNow == 1)
             settings.gain *= alien::crossfadeGain(tracks[t].crossfadeSide.load(std::memory_order_relaxed), crossfade);
-        settings.solo = soloState.trackHeard(trackOutputs[t], settings.solo);
+        const bool heard = soloState.trackHeard(trackOutputs[t], settings.solo);
+        if (!heard && soloDim > 0.0f) { trackDim[t] = soloDim; settings.gain *= soloDim; }
+        settings.solo = heard || soloDim > 0.0f;
         auto& rack=plugins->racks[t];
         if(rack.frozen!=settings.frozen()) {
             trackSynths[t].allSoundOff();drumSamplers[t].stop();
@@ -317,11 +374,13 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             rack.frozen=settings.frozen();
         }
         // A drum or string preset plays with the track's drum or string settings (a copy on the stack, no allocation).
-        trackSynths[t].setPatch(settings.strings.applied(settings.drum.applied(
-            alien::presets[static_cast<std::size_t>(std::clamp(settings.preset, 0, alien::presetCount - 1))])));
+        // PARITY-15: a saved user patch on the track replaces the factory preset (copied from its slot, no allocation).
+        alien::Patch trackPatch = alien::presets[static_cast<std::size_t>(std::clamp(settings.preset, 0, alien::presetCount - 1))];
+        tracks[t].customPatch->consume(trackPatch);
+        trackSynths[t].setPatch(settings.strings.applied(settings.drum.applied(trackPatch)));
         trackMixers[t].setTarget(settings, anySolo);
         // A pre-fader send skips the fader but not mute or solo; a post-fader one hears all three.
-        const float gate = settings.mute || (anySolo && !settings.solo) ? 0.0f : 1.0f;
+        const float gate = settings.mute || (anySolo && !settings.solo) ? 0.0f : trackDim[t];
         for (std::size_t r = 0; r < static_cast<std::size_t>(alien::maxReturns); ++r) {
             sendPre[t][r] = settings.sendPre[r];
             sendRamps[t][r].setTarget(returnActive[r] ? settings.send[r] * (settings.sendPre[r] ? gate : 1.0f) : 0.0f);
@@ -420,7 +479,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     for (std::size_t t = 0; t < sessionTracks; ++t) {
         NoteQueue::Event hit{};
         for (int n = 0; n < 256 && drumAuditions[t].pop(hit); ++n)
-            if (!panic && t < blockTracks && !plugins->racks[t].frozen && instrumentModes[t] == 1) drumSamplers[t].noteOn(hit.note, hit.velocity, 1);
+            if (hit.velocity <= 0.0f) drumSamplers[t].noteOff(hit.note, 1);
+            else if (!panic && t < blockTracks && !plugins->racks[t].frozen && instrumentModes[t] == 1)
+                drumSamplers[t].noteOn(hit.note, hit.velocity, 1);
         if (drumAuditions[t].panic.exchange(false)) drumSamplers[t].stop(1);
     }
     {   // MIDI-08: the built-in synths follow MPE pressure, slide and the wide bend range while it is on.
@@ -433,6 +494,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             if (channel < 0) {
                 controllerEvents.push({});   // a reset: held mapped buttons count as released
                 controllerMappings.releaseHeldNotes();
+                talkback.setEngaged(false, 0);
                 stopMidiDrums(); resetMidiControllers();
                 expressionNow.fill({}); expressionChanged = 0;   // MIDI-08 part 2
                 return;
@@ -464,16 +526,21 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             if (!routed && !hasListeners) sendMidiControl(channel, controller, value);
             noteExpressionChange(channel, controller, value);   // MIDI-08 part 2
             if(controller<128) {
+                talkback.processMidi(channel, controller, value, false, false, deviceInputCount);
                 if (controllerMappings.processCC(channel, controller, value))   // P0 WS-3: a mapped control moved
                     controllerEvents.push({static_cast<std::int16_t>(channel * 128 + controller), static_cast<std::int16_t>(value),
                                            source, token});
             }
         },
         [this](int channel, int note, bool on) noexcept {   // P0 WS-3 part 5: a pad mapped to a target is taken, not played
+            const bool talkbackBound = talkback.midiSource.load(std::memory_order_relaxed) == 1
+                && talkback.midiChannel.load(std::memory_order_relaxed) == channel
+                && talkback.midiControl.load(std::memory_order_relaxed) == note;
+            if (talkbackBound) talkback.processMidi(channel, note, on ? 127 : 0, true, on, deviceInputCount);
             const auto outcome = controllerMappings.processNote(channel, note, on);
             if (outcome.releaseCode >= 0) controllerEvents.push({static_cast<std::int16_t>(outcome.releaseCode), 0});
             if (outcome.code >= 0) controllerEvents.push({static_cast<std::int16_t>(outcome.code), static_cast<std::int16_t>(on ? 127 : 0)});
-            return outcome.consumed;
+            return outcome.consumed || talkbackBound;
         },
         [this](int status, int data1, int data2, std::uint8_t source) noexcept {
             routeLiveChannelVoice(status, data1, data2, source);
@@ -709,7 +776,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     if (extras.anySend && !(blockSettings[track].mute || (anySolo && !blockSettings[track].solo)))
                         for (std::size_t k = 0; k < padSendBuffers.size(); ++k)
                             if (returnActive[k] && (extras.sendL[k] != 0.0f || extras.sendR[k] != 0.0f)) {
-                                padSendBuffers[k].addSample(0, i, extras.sendL[k]); padSendBuffers[k].addSample(1, i, extras.sendR[k]);
+                                padSendBuffers[k].addSample(0, i, extras.sendL[k] * trackDim[track]); padSendBuffers[k].addSample(1, i, extras.sendR[k] * trackDim[track]);
                                 padSendUsed[k] = true;
                             }
                 }
@@ -720,7 +787,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             auto& lane = trackLanes[track];
             if (playNow && (modeNow == 1 || modeNow == 2)
                 && (audioPlayers[track].isPlaying() || lane.liveWarp != nullptr || tails[track].active)) {
-                auto sample = lane.liveWarp != nullptr ? alien::liveRepitchSample(*lane.audio, *lane.liveWarp, timelineTick)
+                auto sample = lane.liveWarp != nullptr ? liveSample(track, false, *lane.audio, *lane.liveWarp, timelineTick)
                                                        : audioPlayers[track].nextSample();
                 if (lane.liveFadeLeft > 0) {
                     const float fade = static_cast<float>(timelineFadeSamples - --lane.liveFadeLeft) / timelineFadeSamples;
@@ -728,18 +795,23 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 }
                 const double into = std::max(0.0, timelineTick - static_cast<double>(lane.start));
                 const double remaining = std::max(0.0, static_cast<double>(lane.end) - timelineTick);
-                double editGain = lane.gain;
+                const double content = static_cast<double>(lane.offset) + into;
+                double editGain = lane.gain * lane.volume.at(content, 1.0);
                 if (lane.fadeIn > 0) editGain *= alien::timeline::fadeGain(lane.fadeInCurve, into / static_cast<double>(lane.fadeIn));
                 if (lane.fadeOut > 0) editGain *= alien::timeline::fadeGain(lane.fadeOutCurve, remaining / static_cast<double>(lane.fadeOut));
                 if (lane.crossfade > 0) editGain *= alien::timeline::fadeGain(lane.crossfadeCurve, into / static_cast<double>(lane.crossfade));
                 const float level = static_cast<float>(editGain) * audioClipLevel;
-                float clipLeft = sample[0] * level, clipRight = sample[1] * level;
+                const float pan = static_cast<float>(lane.pan.at(content, 0.0));
+                float clipLeft = sample[0] * level * (1.0f - std::max(0.0f, pan)), clipRight = sample[1] * level * (1.0f + std::min(0.0f, pan));
                 if (const auto& tail = tails[track]; tail.active) {
-                    const auto out = tail.liveWarp != nullptr ? alien::liveRepitchSample(*tail.audio, *tail.liveWarp, timelineTick)
+                    const auto out = tail.liveWarp != nullptr ? liveSample(track, true, *tail.audio, *tail.liveWarp, timelineTick)
                                                              : tailPlayers[track].nextSample();
-                    const float tailLevel = static_cast<float>(tail.gain
+                    const double tailContent = static_cast<double>(tail.offset) + (timelineTick - static_cast<double>(tail.origin));
+                    const float tailPan = static_cast<float>(tail.pan.at(tailContent, 0.0));
+                    const float tailLevel = static_cast<float>(tail.gain * tail.volume.at(tailContent, 1.0)
                         * fadeOutGain(tail.curve, (timelineTick - tail.start) / (tail.end - tail.start))) * audioClipLevel;
-                    clipLeft += out[0] * tailLevel; clipRight += out[1] * tailLevel;
+                    clipLeft += out[0] * tailLevel * (1.0f - std::max(0.0f, tailPan));
+                    clipRight += out[1] * tailLevel * (1.0f + std::min(0.0f, tailPan));
                 }
                 clipBuffers[track].setSample(0,i,clipLeft);
                 clipBuffers[track].setSample(1,i,clipRight);
@@ -775,6 +847,20 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         lfoSeconds += block;
         lfoBeats += block * clockTempo(modeNow) / 60.0;
     }
+    // PARITY-18: MIDI clip CC1 envelopes, once per block at the block's first song tick, before instruments.
+    // sampleOffset 0 so the CC sits at the front of the block's MIDI (notes already queued during the sample loop).
+    if (playNow && modeNow == 2) {
+        const double at = automationTicks[0] >= 0.0 ? automationTicks[0] : timelineTick;
+        const int restoreOffset = plugins->sampleOffset;
+        plugins->sampleOffset = 0;
+        for (std::size_t t = 0; t < blockTracks; ++t) {
+            const auto& lane = trackLanes[t];
+            if (!lane.active || lane.audio != nullptr) continue;
+            const double content = static_cast<double>(lane.offset) + std::max(0.0, at - static_cast<double>(lane.start));
+            applyMidiClipCc(t, content);
+        }
+        plugins->sampleOffset = restoreOffset;
+    }
     plugins->instruments(samples);
     for (std::size_t t = 0; t < blockTracks; ++t)
         for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c,0,clipBuffers[t],c,0,samples);
@@ -790,7 +876,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         if (blockSettings[track].mute || (anySolo && !blockSettings[track].solo)) continue;
         for (std::size_t k = 0; k < pad.send.size(); ++k) {
             if (!returnActive[k] || pad.send[k] <= 0.0f) continue;
-            for (int c = 0; c < 2; ++c) plugins->returns[k].addFrom(c, 0, chain->buffer, c, 0, samples, pad.send[k]);
+            for (int c = 0; c < 2; ++c) plugins->returns[k].addFrom(c, 0, chain->buffer, c, 0, samples, pad.send[k] * trackDim[track]);
         }
     }
     for (std::size_t t = 0; t < blockTracks; ++t)
@@ -798,6 +884,38 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             for (int c = 0; c < 2; ++c) plugins->tracks[t].addFrom(c, 0, padRouteBuffers[t], c, 0, samples);
             padRouteBuffers[t].clear(); padRouteUsed[t] = false;
         }
+    // T1-07: a MIDI clip's volume and pan envelopes act on what its track's instrument plays, ahead of the effects,
+    // ramped across the block. A gap in the playing Song holds the level (release tails stay where the envelope left
+    // them); once the Song is not playing it returns to unity over half a second.
+    {
+        const bool inSong = playNow && modeNow == 2;
+        const float back = sampleRate > 0.0 ? static_cast<float>(samples / (sampleRate * 0.5)) : 1.0f;
+        for (std::size_t t = 0; t < blockTracks; ++t) {
+            const auto& lane = trackLanes[t];
+            auto& held = midiEnvelopeGains[t];
+            float left = held.left, right = held.right;
+            bool jump = false;
+            if (inSong && lane.active) {
+                left = right = 1.0f;
+                if (lane.audio == nullptr) {
+                    const double content = static_cast<double>(lane.offset) + std::max(0.0, timelineTick - static_cast<double>(lane.start));
+                    const float volume = static_cast<float>(lane.volume.at(content, 1.0)), pan = static_cast<float>(lane.pan.at(content, 0.0));
+                    left = volume * (1.0f - std::max(0.0f, pan)); right = volume * (1.0f + std::min(0.0f, pan));
+                }
+                jump = held.from != lane.start;
+                held.from = lane.start;
+            } else if (!inSong) {
+                left = std::min(1.0f, left + back); right = std::min(1.0f, right + back);
+                held.from = -1;
+                midiClipCcLast[t] = -1;
+            }
+            if (held.left != 1.0f || held.right != 1.0f || left != 1.0f || right != 1.0f) {
+                plugins->tracks[t].applyGainRamp(0, 0, samples, jump ? left : held.left, left);
+                plugins->tracks[t].applyGainRamp(1, 0, samples, jump ? right : held.right, right);
+            }
+            held.left = left; held.right = right;
+        }
+    }
     for (std::size_t k = 0; k < padSendBuffers.size(); ++k)
         if (padSendUsed[k]) {
             for (int c = 0; c < 2; ++c) plugins->returns[k].addFrom(c, 0, padSendBuffers[k], c, 0, samples);
@@ -808,6 +926,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     renderRack(samples, playNow && (modeNow == 3 || modeNow == 1), rackTimelineBlock, modeNow == 3);
     for (std::size_t t = 0; t < blockTracks; ++t) tapStoreBuffer(alien::trackPreTapBase + static_cast<int>(t), plugins->tracks[t], samples);
     plugins->effectsAndAlign(samples);
+    for (std::size_t t = 0; t < blockTracks; ++t) tracks[t].load.store(plugins->trackLoad[t].load(std::memory_order_relaxed), std::memory_order_relaxed);
     for (auto cued = pflTracks; cued != 0; cued &= cued - 1) {
         const auto track = static_cast<std::size_t>(std::countr_zero(cued));
         if (track >= inUse) break;
@@ -871,7 +990,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                         settings.send[static_cast<std::size_t>(send)] = lane.valueAt(automationTick, settings.send[static_cast<std::size_t>(send)]);
                         automatedSends[static_cast<std::size_t>(send)] = true;
                     } else if (lane.parameter == alien::automation::Parameter::volume) {
-                        automated = true; settings.gain = lane.valueAt(automationTick, settings.gain);
+                        automated = true; settings.gain = lane.valueAt(automationTick, settings.gain) * trackDim[t];
                     } else if (lane.parameter == alien::automation::Parameter::pan) {
                         automated = true; settings.pan = lane.valueAt(automationTick, settings.pan);
                     }
@@ -894,7 +1013,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             }
             if (!sending[t]) continue;
             for (std::size_t k = 0; k < static_cast<std::size_t>(alien::maxReturns); ++k) {
-                const float gate = sendPre[t][k] && (settings.mute || (anySolo && !settings.solo)) ? 0.0f : 1.0f;
+                const float gate = !sendPre[t][k] ? 1.0f : settings.mute || (anySolo && !settings.solo) ? 0.0f : trackDim[t];
                 const float level = automatedSends[k] ? sendRamps[t][k].automated(returnActive[k] ? settings.send[k] * gate : 0.0f) : sendRamps[t][k].next();
                 if (level == 0.0f || !returnActive[k]) continue;
                 plugins->returns[k].addSample(0, i, (sendPre[t][k] ? preLeft : l) * level);
@@ -928,6 +1047,23 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
     const bool hearReference = referenceListening.load(std::memory_order_relaxed);
     const bool cueOnMain = cueTarget == alien::cueOnMain;
     const bool sharedCue = cueAvailable && (directChannels & (std::uint64_t{1} << cueChannel)) != 0;
+    // Talkback: while held, dim the monitor mix and inject the device mic into the cue/monitor path.
+    // Exports (bounce) never hear talkback or its dim. Offline/bounce paths leave bounceSink set.
+    const float* talkbackLeft = nullptr;
+    const float* talkbackRight = nullptr;
+    if (bounceSink == nullptr && talkback.engaged.load(std::memory_order_relaxed)) {
+        const int first = talkback.inputFirst.load(std::memory_order_relaxed);
+        talkbackLeft = inputChannel(first, outputOffset);
+        talkbackRight = talkback.stereoInput.load(std::memory_order_relaxed) ? inputChannel(first + 1, outputOffset) : talkbackLeft;
+        if (talkbackLeft == nullptr && talkbackRight == nullptr)
+            talkback.setEngaged(false, 0);
+    }
+    const bool talkbackLive = bounceSink == nullptr && talkback.engaged.load(std::memory_order_relaxed)
+        && (talkbackLeft != nullptr || talkbackRight != nullptr);
+    const float talkbackDim = talkbackLive
+        ? std::clamp(talkback.dimGain.load(std::memory_order_relaxed), 0.0f, 1.0f) : 1.0f;
+    const bool talkbackOnCue = talkbackLive && cueAvailable;
+    const bool talkbackOnMain = talkbackLive && !cueAvailable; // cue Off: hear talkback on Main
     for (int i = 0; i < samples; ++i) {
         masterRamp += masterRampCoefficient * (masterTarget - masterRamp);
         if (std::abs(masterRamp - masterTarget) < 1.0e-6f) masterRamp = masterTarget;
@@ -949,8 +1085,19 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         const float mixLeft = hearReference ? reference[0] : compared[0];
         const float mixRight = hearReference ? reference[1] : compared[1];
         const float extraLeft = preview + sampleAudition[0] * masterRamp, extraRight = preview + sampleAudition[1] * masterRamp;
-        const float left = mixLeft * masterRamp + (cueOnMain ? extraLeft : 0.0f);
-        const float right = mixRight * masterRamp + (cueOnMain ? extraRight : 0.0f);
+        float tbL = 0.0f, tbR = 0.0f;
+        if (talkbackLive) {
+            tbL = talkbackLeft != nullptr ? talkbackLeft[i] : 0.0f;
+            tbR = talkbackRight != nullptr ? talkbackRight[i] : tbL;
+            if (!std::isfinite(tbL)) tbL = 0.0f;
+            if (!std::isfinite(tbR)) tbR = 0.0f;
+        }
+        // Dim the whole monitor mix; talkback mic is added after so it stays audible.
+        const bool talkbackToMain = talkbackOnMain || (talkbackLive && cueOnMain);
+        const float left = (mixLeft * masterRamp + (cueOnMain ? extraLeft : 0.0f)) * talkbackDim
+            + (talkbackToMain ? tbL : 0.0f);
+        const float right = (mixRight * masterRamp + (cueOnMain ? extraRight : 0.0f)) * talkbackDim
+            + (talkbackToMain ? tbR : 0.0f);
         if (std::isfinite(left) && std::isfinite(right)) {
             masterPeak = std::max(masterPeak, std::max(std::abs(left), std::abs(right)));
             // While the reference is heard, the meter pauses, so it keeps measuring the mix alone. It measures the
@@ -959,6 +1106,11 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                                                     afterRight * masterRamp + (cueOnMain ? extraRight : 0.0f));
             masterSpectrum.push(left, right);
             masterStereo.push(left, right);
+        }
+        if (bounceSink != nullptr) {   // the mix alone, limited as the outputs are
+            const float l = compared[0] * masterRamp, r = compared[1] * masterRamp;
+            (*bounceBlock)[0][static_cast<std::size_t>(i)] = std::isfinite(l) ? alien::softLimit(l) : 0.0f;
+            (*bounceBlock)[1][static_cast<std::size_t>(i)] = std::isfinite(r) ? alien::softLimit(r) : 0.0f;
         }
         const float clickSample = clickBuffer[static_cast<std::size_t>(i)];
         // C3 surround monitor: the mix is still stereo. Front L/R of the chosen discrete layout
@@ -990,11 +1142,16 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
         if (cueAvailable) {
             for (int c = 0; c < 2; ++c) {
                 auto& out = outputs[cueChannel + c][i + outputOffset];
-                const float previewAndClick = (c == 0 ? extraLeft : extraRight) + clickSample;
+                const float previewAndClick = (c == 0 ? extraLeft : extraRight) + clickSample
+                    + (talkbackOnCue ? (c == 0 ? tbL : tbR) : 0.0f);
                 if (std::isfinite(previewAndClick)) out += previewAndClick;
                 if (!sharedCue) out = std::isfinite(out) ? alien::softLimit(out) : 0.0f;
             }
         }
+    }
+    if (bounceSink != nullptr && bounceStarted) {
+        const float* const mix[]{(*bounceBlock)[0].data(), (*bounceBlock)[1].data()};
+        bounceSink->append(mix, 2, samples);
     }
     // Limit each direct output once, after all tracks and any shared Cue have been summed.
     while (directChannels != 0) {
@@ -1043,7 +1200,9 @@ void ToneEngine::mixBuses(int samples) noexcept {
             const int vca = buses[index].vca.load(std::memory_order_relaxed);
             if (vca >= 0 && vca < alien::maxVcas) alien::applyVca(vcas[static_cast<std::size_t>(vca)].snapshot(), strip.gain, strip.mute);
         }
-        strip.solo = soloState.busHeard(b, buses[index].active.load() && strip.solo);
+        // Under dim solo every bus stays open: the tracks left out were already turned down.
+        strip.solo = cueOutput.soloDim.load(std::memory_order_relaxed) > 0.0f
+            || soloState.busHeard(b, buses[index].active.load() && strip.solo);
         busMixers[index].setTarget(strip, soloState.any);
         float peak = 0.0f;
         auto& buffer = plugins->buses[index];
@@ -1339,10 +1498,12 @@ void ToneEngine::startTail(std::size_t track, const alien::timeline::Region& reg
     tail = {}; tail.active = true; tail.start = static_cast<double>(region.start);
     tail.end = static_cast<double>(region.start + region.crossfade); tail.gain = left->gain; tail.curve = region.crossfadeCurve;
     tail.audio = audio; tail.origin = left->start; tail.audioOffset = left->audioOffset;
+    tail.offset = left->offset; tail.volume.set(left->volumeEnvelope, left->volumeLoop); tail.pan.set(left->panEnvelope, left->panLoop);
     if (left->liveWarp()) {
         if (audio->streamed()) { tail = {}; return; }
         tailPlayers[track].stop();
         tail.liveWarp = left;
+        resetLiveStretch(track, true);
         return;
     }
     const double frame = tailFrame(tail, left->reversed);
@@ -1504,6 +1665,9 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
     auto& lane = trackLanes[track];
     lane.active = true; lane.source = region.source; lane.clip = region.clip; lane.start = region.start; lane.end = region.end();
     lane.offset = region.offset; lane.audioOffset = region.audioOffset; lane.gain = region.gain;
+    lane.volume.set(region.volumeEnvelope, region.volumeLoop); lane.pan.set(region.panEnvelope, region.panLoop);
+    lane.velocity.set(region.velocityEnvelope, region.velocityLoop); lane.cc.set(region.ccEnvelope, region.ccLoop);
+    midiClipCcLast[track] = -1;
     lane.fadeIn = region.fadeIn; lane.fadeOut = region.fadeOut; lane.loopSource = region.loopSource; lane.reversed = region.reversed; lane.audio = clip.audio;
     lane.fadeInCurve = region.fadeInCurve; lane.fadeOutCurve = region.fadeOutCurve; lane.crossfadeCurve = region.crossfadeCurve;
     lane.crossfade = clip.audio != nullptr ? region.crossfade : 0;
@@ -1514,6 +1678,7 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
         if (clip.audio != nullptr && !clip.audio->streamed()) {
             lane.liveWarp = &region;
             lane.liveFadeLeft = timelineFadeSamples;
+            resetLiveStretch(track, false);
         }
         audioClipMode[track] = true;
         return;
@@ -1540,7 +1705,7 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
         audioClipMode[track] = true;
     } else {
         lane.midi = rolls[track].startAt(*clip.pattern, region.ownsClip() ? -1 : region.source,
-            (static_cast<double>(region.offset) + into) / alien::timeline::ticksPerStep, send);
+            (static_cast<double>(region.offset) + into) / alien::timeline::ticksPerStep, send, lane.cc.count == 0);
     }
 }
 
@@ -1612,6 +1777,8 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
         if (lane.liveWarp != nullptr) lane.liveWarp = region;
         lane.start = region->start; lane.end = region->end(); lane.offset = region->offset; lane.audioOffset = region->audioOffset;
         lane.gain = region->gain; lane.fadeIn = region->fadeIn; lane.fadeOut = region->fadeOut;
+        lane.volume.set(region->volumeEnvelope, region->volumeLoop); lane.pan.set(region->panEnvelope, region->panLoop);
+        lane.velocity.set(region->velocityEnvelope, region->velocityLoop); lane.cc.set(region->ccEnvelope, region->ccLoop);
         lane.fadeInCurve = region->fadeInCurve; lane.fadeOutCurve = region->fadeOutCurve; lane.crossfadeCurve = region->crossfadeCurve;
         if (tails[track].active) tails[track].curve = region->crossfadeCurve;
         lane.loopSource = effectiveLoopSource; lane.reversed = effectiveReversed;
@@ -1623,6 +1790,7 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
         // Edited notes join the clip that is playing; a different loop length changes what the position means, so that restarts.
         if (lane.midi) {
             auto send = PatternSend{this, track};
+            rolls[track].setSourceCcEnabled(lane.cc.count == 0, send);
             if (clip.pattern->loopSteps == rolls[track].loopLengthSteps()) rolls[track].updatePattern(*clip.pattern, send);
             else { clearTrack(track, false); startTrackRegion(track, *region); }
         }
@@ -1638,6 +1806,7 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
         tail.active = true; tail.start = static_cast<double>(region->start);
         tail.end = static_cast<double>(region->start + region->crossfade); tail.gain = lane.gain; tail.curve = region->crossfadeCurve;
         tail.audio = lane.audio; tail.origin = lane.start; tail.audioOffset = lane.audioOffset;
+        tail.offset = lane.offset; tail.volume = lane.volume; tail.pan = lane.pan;
     }
     if (lane.active || audioPlayers[track].isPlaying()) {
         // A new audio region replaces the old one at once; anything else lets it fade.
@@ -1799,7 +1968,7 @@ void ToneEngine::setTimelineTick(double tick) noexcept {
 
 void ToneEngine::stopMidiDrums() noexcept {
     for (std::size_t t=0;t<sessionTracks;++t) if (plugins->hasInstrument(t)) plugins->silence(t,1);
-    for (auto& sampler : drumSamplers) for (int channel = 1; channel <= 16; ++channel) sampler.stop(channel + 8);
+    for (auto& sampler : drumSamplers) sampler.stopSourcesFrom(8);
 }
 
 alien::RecordPosition ToneEngine::recordPositionNow(std::size_t track) const noexcept {
@@ -1823,8 +1992,14 @@ void ToneEngine::pushRecordEvent(alien::RecordEventKind kind, int note, float ve
     const bool validTarget = target >= 0 && target < static_cast<int>(sessionTracks);
     if (!validTarget && kind != alien::RecordEventKind::end && kind != alien::RecordEventKind::refused) return;
     // A refused take still reports its end so the GUI is never left waiting.
-    const auto position = validTarget && static_cast<std::size_t>(target) < boundSlots
+    auto position = validTarget && static_cast<std::size_t>(target) < boundSlots
         ? recordPositionNow(static_cast<std::size_t>(target)) : alien::RecordPosition{};
+    if (recording.songMidi.load(std::memory_order_relaxed)) {   // REQ-01: a place in the Song, not in a clip's loop
+        const double delaySamples = deviceLatencySamples.load(std::memory_order_relaxed)
+            + recording.latencyOffsetMs.load(std::memory_order_relaxed) * sampleRate / 1000.0;
+        position = {songMidiPass, static_cast<std::int32_t>(std::clamp(std::llround(timelineTick - delaySamples * timelineRate),
+                                                                       0ll, static_cast<long long>(std::numeric_limits<std::int32_t>::max())))};
+    }
     alien::RecordEvent event{kind, static_cast<std::uint8_t>(std::clamp(note, 0, 127)), velocity, position.cycle, position.tick,
                              recording.take.load(std::memory_order_relaxed), static_cast<std::uint8_t>(std::clamp(channel, 0, 16))};
     if (expression != nullptr) { event.bendCents = expression->bendCents; event.pressure = expression->pressure; event.slide = expression->slide; }
@@ -1857,6 +2032,10 @@ void ToneEngine::captureNote(int note, float velocity, int channel) noexcept {
     const int target = recording.targetTrack.load(std::memory_order_relaxed);
     const int scene = recording.targetScene.load(std::memory_order_relaxed);
     if (!validRecordingTarget(target, scene)) return;
+    if (recording.songMidi.load(std::memory_order_relaxed)) {
+        pushRecordEvent(velocity > 0 ? alien::RecordEventKind::noteOn : alien::RecordEventKind::noteOff, note, velocity, channel);
+        return;
+    }
     const auto& roll = rolls[static_cast<std::size_t>(target)];
     if (!roll.isRunning() || roll.activeClipIndex() != scene) return;
     // Loop recording: a note struck after the last pass is not kept (its note-off still goes, to close a held note).
@@ -1876,6 +2055,7 @@ void ToneEngine::endRecording() noexcept {
     recording.firstCycle.store(-1, std::memory_order_relaxed);
     recording.targetTrack.store(-1, std::memory_order_relaxed);
     recording.targetScene.store(-1, std::memory_order_relaxed);
+    recording.songMidi.store(false, std::memory_order_relaxed);
 }
 
 void ToneEngine::resetRecordingForDeviceChange() noexcept {
@@ -1907,12 +2087,13 @@ void ToneEngine::beginRecording() noexcept {
         songTake->resetReport();
         songTake->latencySamples.store(deviceInputLatencySamples.load() + deviceLatencySamples.load());
         songTakeLastTick = -1.0;
-    } else if (!validRecordingTarget(track, scene) || patternMode.load() != 1) {
+    } else if (!validRecordingTarget(track, scene) || patternMode.load() != (recording.songMidi.load() ? 2 : 1)) {
         pushRecordEvent(alien::RecordEventKind::refused, 0, 0.0f); // tells the GUI the request was refused
         recording.targetTrack.store(-1, std::memory_order_relaxed);
         recording.targetScene.store(-1, std::memory_order_relaxed);
         return;
     }
+    songMidiPass = 0; songMidiLastTick = 0.0;
     const int bars = std::clamp(recording.countInBars.load(), 0, alien::RecordSettings::maxCountInBars);
     if (playing.load()) {
         recording.phase.store(alien::RecordControls::recording);
@@ -2002,10 +2183,13 @@ void ToneEngine::handleRecording() noexcept {
         recording.phase.store(alien::RecordControls::recording);
         lastClickBeat = -1; // the first beat of playback is an accented click
         playing.store(true);
-    } else if (phase != alien::RecordControls::idle && patternMode.load() != (recording.audioTake.load() ? 2 : 1)) {
+    } else if (phase != alien::RecordControls::idle && patternMode.load() != (recording.audioTake.load() || recording.songMidi.load() ? 2 : 1)) {
         endRecording(); // the view changed to one that does not play what the take records over
     } else if (phase == alien::RecordControls::recording && !playing.load()) {
         endRecording(); // playback was stopped
+    } else if (phase == alien::RecordControls::recording && recording.songMidi.load(std::memory_order_relaxed)) {
+        if (timelineTick < songMidiLastTick) ++songMidiPass;   // the Song looped (or was moved back)
+        songMidiLastTick = timelineTick;
     } else if (phase == alien::RecordControls::recording && !recording.audioTake.load(std::memory_order_relaxed)) {
         loopRecordingPass();
     }
@@ -2054,7 +2238,7 @@ void ToneEngine::releaseMonitor(std::size_t track) noexcept {
     liveDirect[track].fill(false);
     midiOutputs[track].reset();
     if (plugins->hasInstrument(track)) { plugins->silence(track, 1); return; }
-    if (instrumentModes[track] == 1) { for (int c = 8; c <= 24; ++c) drumSamplers[track].stop(c); return; }
+    if (instrumentModes[track] == 1) { drumSamplers[track].stopSourcesFrom(8); return; }
     for (int source = 64; source <= 80; ++source)
         for (int note = 0; note < 128; ++note) trackSynths[track].noteOff(note, source);
 }
@@ -2195,15 +2379,16 @@ void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::u
         const int selectedSource = controls.midiInputSource.load(std::memory_order_relaxed);
         const int selectedChannel = controls.midiInputChannel.load(std::memory_order_relaxed);
         if (!listens || (selectedSource >= 0 && selectedSource != source)
-            || (selectedChannel != 0 && selectedChannel != channel + 1)) continue;
+            || (selectedChannel != 0 && selectedChannel != channel)) continue;
         routed = true;
+        // The MIDI note state supplies one-based channels (1-16).
         const int noteSource = 64 + static_cast<int>(source) * 16 + channel;
         if (note < 0) {
             if (!monitoring) continue;
             flushMidiFx(track);   // PARITY-09: the chain's notes end with the hard silence
             liveDirect[track].fill(false);
             if (plugins->hasInstrument(track)) {
-                plugins->silence(track, channel + 1);
+                plugins->silence(track, channel);
             } else if (instrumentModes[track] == 1) drumSamplers[track].stop(noteSource - 56);
             else trackSynths[track].allSoundOff(noteSource);
             midiOutputs[track].reset();
@@ -2213,8 +2398,8 @@ void ToneEngine::playMidiInputNote(int note, float velocity, int channel, std::u
         if (armed && target == static_cast<int>(track)) captureNote(note, velocity, channel);
         if (monitoring) {
             captureLive(note, velocity, channel);
-            if (velocity > 0.0f) liveTrackNote(track, note, velocity, true, noteSource, channel + 1);
-            else liveTrackNote(track, note, 0.0f, false, noteSource, channel + 1);
+            if (velocity > 0.0f) liveTrackNote(track, note, velocity, true, noteSource, channel);
+            else liveTrackNote(track, note, 0.0f, false, noteSource, channel);
         }
     }
     if (!routed && !hasListeners) {
@@ -2341,11 +2526,12 @@ void ToneEngine::hardwareMidiNote(void* context, int track, int note, float velo
     static_cast<ToneEngine*>(context)->sendExternalTrackNote(static_cast<std::size_t>(track), note, velocity, on, sampleOffset);
 }
 
-void ToneEngine::sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset) noexcept {
+void ToneEngine::sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset,
+                                          int channelOverride) noexcept {
     if (track >= sessionTracks || !tracks[track].midiOutputActive.load(std::memory_order_acquire)) return;
     auto& pipe = midiOutputs[track];
     if (!pipe.enabled()) return;
-    const int channel = tracks[track].midiChannel.load(std::memory_order_relaxed);
+    const int channel = channelOverride != 0 ? channelOverride : tracks[track].midiChannel.load(std::memory_order_relaxed);
     if (channel < 1 || channel > 16) return;
     const auto offset = tracks[track].midiOffsetMs.load(std::memory_order_relaxed);
     if (controller == 128 && value >= 0 && value <= 16383)
@@ -2353,6 +2539,8 @@ void ToneEngine::sendExternalTrackControl(std::size_t track, int controller, int
                   static_cast<std::uint8_t>((value >> 7) & 0x7f), sampleOffset, offset);
     else if (controller == 129 && value >= 0 && value <= 127)
         pipe.push(static_cast<std::uint8_t>(0xd0 | (channel - 1)), static_cast<std::uint8_t>(value), 0, sampleOffset, offset);
+    else if (controller == 130 && value >= 0 && value <= 127)
+        pipe.push(static_cast<std::uint8_t>(0xc0 | (channel - 1)), static_cast<std::uint8_t>(value), 0, sampleOffset, offset);
     else if (controller >= 0 && controller <= 127 && value >= 0 && value <= 127)
         pipe.push(static_cast<std::uint8_t>(0xb0 | (channel - 1)), static_cast<std::uint8_t>(controller),
                   static_cast<std::uint8_t>(value), sampleOffset, offset);
@@ -2416,6 +2604,25 @@ void ToneEngine::updatePatternExpression(std::size_t track) noexcept {
     });
 }
 
+float ToneEngine::clipVelocityScale(std::size_t track, float velocity, bool on) const noexcept {
+    if (!on || track >= sessionTracks) return velocity;
+    const auto& lane = trackLanes[track];
+    if (!lane.active || !lane.midi || lane.velocity.count == 0) return velocity;
+    const double content = static_cast<double>(lane.offset) + std::max(0.0, timelineTick - static_cast<double>(lane.start));
+    const float scale = static_cast<float>(lane.velocity.at(content, 1.0));
+    return std::clamp(velocity * scale, 1.0f / 127.0f, 1.0f);
+}
+
+void ToneEngine::applyMidiClipCc(std::size_t track, double contentTick) noexcept {
+    if (track >= sessionTracks) return;
+    const auto& lane = trackLanes[track];
+    if (!lane.active || lane.audio != nullptr || lane.cc.count == 0) { midiClipCcLast[track] = -1; return; }
+    const int value = juce::jlimit(0, 127, juce::roundToInt(lane.cc.at(contentTick, 0.0) * 127.0));
+    if (value == midiClipCcLast[track]) return;
+    midiClipCcLast[track] = value;
+    sendPatternControl(track, alien::ClipControl{midiClipCcController, value, 1u});
+}
+
 void ToneEngine::sendPattern(std::size_t track, int note, float velocity, bool on) noexcept {
     auto& fx = midiFx[track];
     if (!fx.active()) { sendPatternDirect(track, note, velocity, on); return; }
@@ -2433,6 +2640,13 @@ void ToneEngine::sendGroupedPattern(std::size_t track, const alien::PianoRollNot
     else trackSynths[track].noteOff(note.pitch, -channel);
 }
 
+void ToneEngine::sendKeySwitch(std::size_t track, const alien::PianoRollNote& note, bool on) noexcept {
+    if (plugins->racks[track].frozen && on) return;
+    const int channel = note.performance.channel, key = note.performance.keySwitch;
+    sendExternalTrackNote(track, key, on ? 0.8f : 0.0f, on, plugins->sampleOffset, channel);
+    if (plugins->hasInstrument(track)) plugins->note(track, key, on ? 0.8f : 0.0f, on, channel != 0 ? channel : 2);
+}
+
 void ToneEngine::slidePattern(std::size_t track, const alien::PianoRollNote& note, float velocity, int samples) noexcept {
     if (plugins->racks[track].frozen || plugins->hasInstrument(track) || instrumentModes[track] != 0) return;
     const int source = note.performance.channel == 0 ? static_cast<int>(track) + 2 : -note.performance.channel;
@@ -2443,6 +2657,35 @@ void ToneEngine::sendPatternDirect(std::size_t track, int note, float velocity, 
     if (plugins->racks[track].frozen && on) return;
     const int source = static_cast<int>(track) + 2;
     dispatchTrackNote(track, note, velocity, on, source, 2);
+}
+
+void ToneEngine::sendPatternControl(std::size_t track, alien::ClipControl control) noexcept {
+    if (track >= sessionTracks || plugins->racks[track].frozen) return;
+    const bool instrument = plugins->hasInstrument(track);
+    const int controller = control.controller, value = control.value;
+    // Channel 0 is a note with no channel of its own: the track's output channel, and plug-in channel 2.
+    for (int channel = 0; channel <= 16; ++channel) {
+        if ((control.channels & (1u << channel)) == 0) continue;
+        sendExternalTrackControl(track, controller, value, plugins->sampleOffset, channel);
+        if (instrument) {
+            const int pluginChannel = channel == 0 ? 2 : channel;
+            if (controller == 128) plugins->pitchWheel(track, pluginChannel, value);
+            else if (controller == 129) plugins->channelPressure(track, pluginChannel, value);
+            else if (controller == 130)
+                plugins->shortMidiMessage(track, juce::MidiMessage::programChange(pluginChannel, std::clamp(value, 0, 127)));
+            else plugins->controller(track, pluginChannel, controller, value);
+        }
+    }
+    if (instrument || instrumentModes[track] != 0) return;
+    // The built-in synth: clip notes play on channel track + 2, notes with a channel of their own on channel 0.
+    auto apply = [&](int synthChannel) {
+        if (controller == 128) trackSynths[track].setPitchWheel(synthChannel, value);
+        else if (controller == 1) trackSynths[track].setModulation(synthChannel, value);
+        else if (controller == 74) trackSynths[track].setSlide(synthChannel, value);
+        else if (controller == 129) trackSynths[track].setPressure(synthChannel, value);
+    };
+    if ((control.channels & 1u) != 0) apply(static_cast<int>(track) + 2);
+    if ((control.channels & ~1u) != 0) apply(0);
 }
 
 void ToneEngine::flushMidiFx(std::size_t track) noexcept {

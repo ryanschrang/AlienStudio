@@ -23,6 +23,8 @@ struct TrackFolder {
     bool collapsed{};
     std::vector<TrackId> members;      // in arrangement order; members.front() is the visible row
 
+    // REQ-07: a parameter turned by hand on one member's plugin is set on the same plugin of the others.
+    bool linkParameters{};
     bool operator==(const TrackFolder&) const = default;
 };
 
@@ -70,6 +72,12 @@ public:
         auto* f = mutableFind(id);
         if (!f) return false;
         f->collapsed = collapsed;
+        return true;
+    }
+    bool setLinkParameters(std::uint32_t id, bool link) {
+        auto* f = mutableFind(id);
+        if (!f) return false;
+        f->linkParameters = link;
         return true;
     }
     bool toggle(std::uint32_t id) {

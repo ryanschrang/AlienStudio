@@ -17,7 +17,8 @@
 namespace alien::song_clip {
 enum class Kind { move, trimStart, trimEnd, slip, remove, mute, gain, fades, fadeIn, fadeOut, fadeShape, clearFades,
                   crossfade, group, ungroup, loopSource, reverse, split, duplicate, copy, comp, forget,
-                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections };
+                  pitch, setWarp, addWarp, moveWarp, removeWarp, place, paste, moveSection, copySection, swapSections, stretch, addVersion, playVersion, renameVersion, removeVersion, envelope, compPlaylist };
+inline constexpr bool versionEdit(Kind k) noexcept { return k >= Kind::addVersion && k <= Kind::removeVersion; }
 // What a Song Paste carries: the copied clips, with rows and sources already this project's and starts relative to
 // the earliest, and the placement clips' notes and names as they were copied, so a paste can bring back one that was
 // cut (or edited since) as part of its own edit.
@@ -53,15 +54,20 @@ struct Edit {
     std::shared_ptr<const Pasted> pasted;   // paste: what is pasted; `ticks` is where and `lanes` moves rack patterns
     std::uint32_t section{};        // moveSection, copySection: the section's id; `ticks` is where it goes (`clips` is empty)
     std::uint32_t other{};          // swapSections: the second section's id (`section` is the first)
+    std::vector<timeline::EnvelopePoint> points;   // envelope: the whole new list
+    timeline::ClipEnvelopeTarget target{};         // envelope
+    std::optional<std::int64_t> loop{};            // envelope: its repeat length in ticks, 0 follows the clip; absent keeps it
+    std::string name;               // renameVersion (`row` is the track, `index` the playlist/version number from 1)
     bool followAutomation{};      // move, copy, duplicate and trim: carry or trim track-owned automation
+    // compPlaylist: `row` is the track, `index` the playlist number from 1, `ticks`..`end` the range to pull in
 };
 
 inline bool audioOnly(Kind k) noexcept {
     return k == Kind::gain || k == Kind::fades || k == Kind::fadeIn || k == Kind::fadeOut || k == Kind::fadeShape
-        || k == Kind::clearFades || k == Kind::crossfade || k == Kind::loopSource || k == Kind::reverse;
+        || k == Kind::clearFades || k == Kind::crossfade || k == Kind::loopSource || k == Kind::reverse || k == Kind::stretch || k == Kind::envelope;
 }
 inline bool warpEdit(Kind k) noexcept { return k == Kind::setWarp || k == Kind::addWarp || k == Kind::moveWarp || k == Kind::removeWarp; }
-inline bool oneClip(Kind k) noexcept { return k == Kind::trimStart || k == Kind::trimEnd || k == Kind::fadeIn || k == Kind::fadeOut || warpEdit(k); }
+inline bool oneClip(Kind k) noexcept { return k == Kind::trimStart || k == Kind::trimEnd || k == Kind::fadeIn || k == Kind::fadeOut || k == Kind::stretch || k == Kind::envelope || warpEdit(k); }
 inline bool creates(Kind k) noexcept { return k == Kind::split || k == Kind::duplicate || k == Kind::copy || k == Kind::comp || k == Kind::place || k == Kind::paste; }
 inline bool takeEdit(Kind k) noexcept { return k == Kind::comp || k == Kind::forget; }
 
@@ -512,6 +518,31 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         std::sort(next.chords.begin(), next.chords.end(), [](const timeline::SongChord& p, const timeline::SongChord& q) { return p.start < q.start; });
         return settle(std::move(next), true);
     }
+    if (versionEdit(e.kind) || e.kind == Kind::compPlaylist) {
+        if (e.row < 0 || e.row >= d.trackCount()) return refuse("That track does not exist.");
+        const auto track = "track " + juce::String(e.row + 1);
+        if (d.tracks[static_cast<std::size_t>(e.row)].settings.frozen()) return refuse("Unfreeze " + track + " before changing its playlists.");
+        const auto count = static_cast<int>(song.versionsOf(e.row).size());
+        if (e.kind != Kind::addVersion && (e.index < 1 || e.index > count)) return refuse("There is no playlist " + juce::String(e.index) + " on " + track + ".");
+        Timeline next = song;
+        next.tempo = d.bpm;
+        if (e.kind == Kind::addVersion) {
+            if (!next.newVersion(e.row)) return refuse("A track holds at most " + juce::String(static_cast<int>(timeline::maxVersionsPerTrack)) + " playlists.");
+        } else if (e.kind == Kind::playVersion) {
+            if (song.versionsOf(e.row)[static_cast<std::size_t>(e.index - 1)]->active) return {};
+            if (!next.switchVersion(e.row, e.index)) return refuse("That playlist does not fit in the song.");
+        } else if (e.kind == Kind::renameVersion) {
+            if (juce::String::fromUTF8(e.name.c_str()).trim().isEmpty()) return refuse("A playlist name cannot be blank.");
+            next.renameVersion(e.row, e.index, e.name);   // the same name again changes nothing
+        } else if (e.kind == Kind::compPlaylist) {
+            if (song.versionsOf(e.row)[static_cast<std::size_t>(e.index - 1)]->active)
+                return refuse("Comp from an inactive playlist, not the one that is already playing.");
+            if (e.ticks < 0 || e.end <= e.ticks || e.end > timeline::maxLength) return refuse("Choose a range inside the song.");
+            if (!next.compPlaylist(e.row, e.index, e.ticks, e.end) || !next.valid(d.trackCount(), d.sceneCount(), d.channelRack.patternCount))
+                return refuse("That playlist has no clips in that range.");
+        } else if (!next.deleteVersion(e.row, e.index)) return refuse("That playlist cannot be deleted.");
+        return settle(std::move(next), true);
+    }
     if (e.clips.empty()) return refuse("Choose at least one Song clip.");
     if (oneClip(e.kind) && e.clips.size() != 1) return refuse("Choose one Song clip.");
     if (e.kind == Kind::crossfade && e.clips.size() != 2) return refuse("A crossfade needs a left and a right clip.");
@@ -532,9 +563,10 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (e.kind == Kind::setWarp) {
             if (!e.warp.empty() && (!d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip())) return refuse("Warp markers are for audio clips.");
             if (!validWarp(e.warp)) return refuse("Warp needs 2 to 256 markers, each later in the clip and in the source than the one before.");
-            if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) == WarpMode::repitch) {
+            if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) != WarpMode::pitchPreserving) {
                 const auto& audio = d.clip(r.row, r.source).audio;
-                if (!audio || audio->streamed()) return refuse("Live Re-Pitch needs decoded audio.");
+                const bool stretch = e.warpMode.value_or(r.warpMode) == WarpMode::stretch;
+                if (!audio || audio->streamed()) return refuse(stretch ? "Live Stretch needs decoded audio." : "Live Re-Pitch needs decoded audio.");
             }
         } else if (r.warp.empty()) {
             return refuse("Turn on warp for that clip first.");
@@ -548,6 +580,11 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
             if (e.kind == Kind::moveWarp && (e.ticks <= r.warp[i - 1].tick || e.ticks >= r.warp[i + 1].tick))
                 return refuse("A warp marker stays between the markers on either side of it.");
         }
+    }
+    if (e.kind == Kind::stretch) {
+        const auto& r = *song.find(e.clips[0]);
+        if (r.isPattern() || !d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip()) return refuse("Only audio clips can be stretched.");
+        if (r.loopSource || r.reversed) return refuse("A looped or reversed clip cannot be stretched.");
     }
     switch (e.kind) {
     case Kind::pitch:
@@ -575,6 +612,16 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         break;
     default: break;
     }
+    if (e.kind == Kind::envelope) {
+        const auto& r = *song.find(e.clips[0]);
+        if (r.isPattern()) return refuse("Rack patterns have no envelopes.");
+        if ((e.target == timeline::ClipEnvelopeTarget::velocity || e.target == timeline::ClipEnvelopeTarget::cc)
+            && d.placementContent(r).audio != nullptr)
+            return refuse("Velocity and CC envelopes are for MIDI clips.");
+        if (e.loop && (*e.loop < 0 || *e.loop > timeline::maxLength)) return refuse("An envelope loop is 0 (follow the clip) or a length in ticks.");
+        if (!timeline::validEnvelope(e.points, e.target))
+            return refuse("An envelope holds up to 64 points in time order; volume and velocity are 0 to 2, pan -1 to 1, and cc 0 to 1.");
+    }
     if (e.kind == Kind::crossfade) {
         const auto* left = song.find(e.clips[0]); const auto* right = song.find(e.clips[1]);
         if (left->isPattern() || right->isPattern() || left->row != right->row || left->end() != right->start)
@@ -599,7 +646,13 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::move: done = next.move(ids, e.ticks, e.lanes); break;
     case Kind::trimStart: done = next.trimStart(ids[0], e.ticks); break;
     case Kind::trimEnd: done = next.trimEnd(ids[0], e.ticks); break;
+    case Kind::stretch:
+        done = next.stretch(ids[0], e.ticks);
+        // The range itself was checked above, so a refusal for a real move is the stretch limit.
+        if (!done && e.ticks != song.find(ids[0])->end()) return refuse("Audio can be stretched to between 1/8 and 8 times its own length, up to the next clip.");
+        break;
     case Kind::slip: done = next.slip(ids, e.ticks); break;
+    case Kind::envelope: done = next.setEnvelope(ids[0], e.target, e.points, e.loop); break;
     case Kind::remove: done = next.remove(ids); break;
     case Kind::mute: done = next.setMuted(ids, e.on); break;
     case Kind::pitch: done = next.setPitch(ids, e.semitones, e.cents); break;
@@ -622,7 +675,8 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
     case Kind::addWarp: done = next.addWarpMarker(ids[0], e.ticks); break;
     case Kind::moveWarp: done = next.moveWarpMarker(ids[0], static_cast<std::size_t>(e.index), e.ticks); break;
     case Kind::removeWarp: done = next.removeWarpMarker(ids[0], static_cast<std::size_t>(e.index)); break;
-    case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: case Kind::swapSections: break;   // handled above
+    case Kind::place: case Kind::paste: case Kind::moveSection: case Kind::copySection: case Kind::swapSections:
+    case Kind::addVersion: case Kind::playVersion: case Kind::renameVersion: case Kind::removeVersion: case Kind::compPlaylist: break;   // handled above
     }
     if (done && e.followAutomation && (e.kind == Kind::move || e.kind == Kind::copy || e.kind == Kind::duplicate
                                       || e.kind == Kind::trimStart || e.kind == Kind::trimEnd || e.kind == Kind::remove)) {

@@ -2,7 +2,7 @@
 ;
 ; Build it with tools/build_installer.ps1 (or the "Windows nightly" workflow), which passes:
 ;   /DAppVersion=0.1.0.123         numeric version shown in Apps & Features
-;   /DSourceDir=<folder>           the Release output: "Alien Studio.exe", AlienPluginWorker.exe, "Starter Pack"
+;   /DSourceDir=<folder>           the Release output: "Alien Studio.exe", AlienPluginWorker.exe, "Starter Pack", "Documentation"
 ;   /DOutputDir=<folder>           where AlienStudio-Setup-<version>.exe is written
 ;
 ; Installs per user (no administrator prompt) under %LOCALAPPDATA%\Programs\Alien Studio. Running a newer
@@ -63,14 +63,18 @@ VersionInfoVersion={#AppVersion}
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [Files]
-; Everything the build puts beside the app: the exe, AlienPluginWorker.exe (the app finds it by sibling path)
-; and the Starter Pack folder. Test programs and build leftovers are not in this folder.
+; Everything the build puts beside the app: the exe, AlienPluginWorker.exe (the app finds it by sibling path),
+; the Starter Pack folder and the Documentation folder (the User Manual and What's New PDFs that Help opens).
+; Test programs and build leftovers are not in this folder.
 Source: "{#SourceDir}\*.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Starter Pack\*"; DestDir: "{app}\Starter Pack"; Flags: ignoreversion recursesubdirs createallsubdirs
+; A build from a checkout without the PDFs still packages; Help then opens them on GitHub.
+Source: "{#SourceDir}\Documentation\*.pdf"; DestDir: "{app}\Documentation"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#NoticesFile}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{group}\{#AppName} User Manual"; Filename: "{app}\Documentation\Alien Studio User Manual.pdf"; Check: FileExists(ExpandConstant('{app}\Documentation\Alien Studio User Manual.pdf'))
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 

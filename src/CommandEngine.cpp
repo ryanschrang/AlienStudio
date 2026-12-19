@@ -163,7 +163,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         }
         case Kind::sound: return "Give " + channel + " the built-in sound \"" + edit->text + "\"";
         case Kind::silence: return "Silence " + channel;
-        case Kind::synth: return "Give " + channel + " the synth preset " + juce::String(alien::presetNames[static_cast<std::size_t>(edit->value)]);
+        case Kind::synth: return "Give " + channel + (edit->patch ? " a user patch based on " : " the synth preset ") + juce::String(alien::presetNames[static_cast<std::size_t>(edit->value)]);
         case Kind::plugin: return "Give " + channel + " the plugin instrument \"" + edit->text + "\"";
         case Kind::sample: return "Load \"" + edit->text + "\" into " + channel;
         case Kind::multisample: return "Load a multisample of " + juce::String(static_cast<int>(edit->files.size())) + " files into " + channel;
@@ -216,6 +216,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         if (const auto* c = std::get_if<RenameSongMarker>(&command)) return "Rename " + markerTitle(c->marker) + " to \"" + c->name.trim() + "\"";
         if (const auto* c = std::get_if<ColourSongMarker>(&command)) return "Give " + markerTitle(c->marker) + " colour " + juce::String(c->colour);
         if (const auto* c = std::get_if<RemoveSongMarker>(&command)) return "Delete " + markerTitle(c->marker);
+        if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) return (c->note.isEmpty() ? "Clear the note on " : "Write a note on ") + markerTitle(c->marker);
         const auto range = [](std::int64_t start, std::int64_t end) { return " from tick " + juce::String(start) + " to " + juce::String(end); };
         const auto chordName = [](int root, ChordType quality) { return juce::String(timeline::chordRootName(root)) + " " + timeline::chordQualityName(quality); };
         const auto sectionTitle = [&](std::uint32_t id) {
@@ -245,6 +246,14 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
         case Kind::move: return "Move " + clips + " by " + ticks + " ticks" + (edit->lanes != 0 ? " and " + juce::String(edit->lanes) + " lanes" : juce::String{});
         case Kind::trimStart: return "Trim the start of " + clips + " to tick " + ticks;
         case Kind::trimEnd: return "End " + clips + " at tick " + ticks;
+        case Kind::stretch: return "Stretch " + clips + " to end at tick " + ticks;
+        case Kind::envelope: return juce::String(edit->points.empty() ? "Remove the " : "Set the ")
+            + timeline::envelopeTargetName(edit->target) + " envelope of " + clips;
+        case Kind::addVersion: return "Start a new playlist of track " + juce::String(edit->row + 1);
+        case Kind::playVersion: return "Play playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1);
+        case Kind::renameVersion: return "Rename playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1) + " to \"" + juce::String::fromUTF8(edit->name.c_str()).trim() + "\"";
+        case Kind::removeVersion: return "Delete playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1);
+        case Kind::compPlaylist: return "Comp ticks " + ticks + " to " + juce::String(edit->end) + " from playlist " + juce::String(edit->index) + " of track " + juce::String(edit->row + 1);
         case Kind::slip: return "Slip the source under " + clips + " by " + ticks + " ticks";
         case Kind::remove: return "Delete " + clips;
         case Kind::mute: return (edit->on ? "Mute " : "Unmute ") + clips;
@@ -334,7 +343,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     }
     if (const auto edit = tempoEdit(command)) {
         const juce::String thawing = tempo_edit::changesTempo(*edit) && tempo_edit::anyFrozen(d) && !tempo_edit::changesNothing(d, *edit) ? " (frozen tracks are unfrozen first)" : "";
-        if (const auto* c = std::get_if<SetTempo>(&command)) return "Set the project tempo to " + juce::String(c->bpm) + " BPM" + thawing;
+        if (const auto* c = std::get_if<SetTempo>(&command)) return "Set the project tempo to " + tempo_edit::bpmText(c->bpm) + " BPM" + thawing;
         if (const auto* c = std::get_if<SetTempoChange>(&command)) return "Set the tempo from tick " + juce::String(c->tick) + " to " + juce::String(c->bpm, 2) + " BPM" + thawing;
         if (const auto* c = std::get_if<MoveTempoChange>(&command)) return "Move the tempo change at tick " + juce::String(c->tick) + " to tick " + juce::String(c->to) + thawing;
         if (const auto* c = std::get_if<RemoveTempoChange>(&command)) return "Remove the tempo change at tick " + juce::String(c->tick) + thawing;
@@ -375,7 +384,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     }
     if (const auto* c = std::get_if<InsertDevice>(&command)) {
         const auto rack = detail::rackTitle(d, c->stage, c->rack);
-        return "Insert " + pluginDisplayName(c->device) + (c->slot == device_edit::instrumentSlot ? " as the instrument on " : " in FX slot " + juce::String(c->slot + 1) + " on ") + rack;
+        return "Insert " + pluginDisplayName(c->device) + (c->slot == device_edit::midiEffectSlot ? juce::String(" as the MIDI effect on ") : c->slot == device_edit::instrumentSlot ? juce::String(" as the instrument on ") : " in FX slot " + juce::String(c->slot + 1) + " on ") + rack;
     }
     if (const auto* c = std::get_if<RemoveDevice>(&command)) return "Remove " + detail::deviceTitle(d, c->stage, c->rack, c->slot);
     if (const auto* c = std::get_if<AddInstrumentLayer>(&command))
@@ -397,6 +406,9 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetEffectChain>(&command))
         return "Move FX " + juce::String(c->slot + 1) + " of " + detail::rackTitle(d, c->stage, c->rack) + " to chain " + juce::String(c->chain + 1);
     if (const auto* c = std::get_if<MoveDevice>(&command)) return "Move " + detail::deviceTitle(d, c->stage, c->rack, c->slot) + " to FX slot " + juce::String(c->to + 1);
+    if (const auto* c = std::get_if<SetDeviceLabel>(&command))
+        return c->label.trim().isEmpty() ? "Clear the name of " + detail::deviceTitle(d, c->stage, c->rack, c->slot)
+                                         : "Rename " + detail::deviceTitle(d, c->stage, c->rack, c->slot) + " to \"" + c->label.trim() + "\"";
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) return juce::String(c->bypassed ? "Bypass " : "Enable ") + detail::deviceTitle(d, c->stage, c->rack, c->slot);
     if (const auto edit = macroEdit(command); edit && (edit->kind == macro_edit::Kind::storeVariation || edit->kind == macro_edit::Kind::removeVariation || edit->kind == macro_edit::Kind::renameVariation)) {
         const auto rackName = detail::rackTitle(d, edit->stage, edit->rack);
@@ -461,6 +473,8 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<FlattenTrack>(&command)) return "Flatten " + detail::trackTitle(d, c->track) + " to editable Song audio";
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command))
         return c->chain.empty() ? "Remove MIDI effects from " + detail::trackTitle(d, c->track) : "Edit MIDI effects on " + detail::trackTitle(d, c->track);
+    if (const auto* c = std::get_if<SetTrackNotes>(&command)) return (c->text.isEmpty() ? "Clear the notes on " : "Write notes on ") + detail::trackTitle(d, c->track);
+    if (const auto* c = std::get_if<SetTrackArticulations>(&command)) return "Edit articulations on " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackArmed>(&command)) return (c->armed ? "Arm " : "Disarm ") + detail::trackTitle(d, c->track) + (c->armed ? " for recording" : "");
     if (const auto* c = std::get_if<SetTrackInput>(&command))
         return "Record " + detail::trackTitle(d, c->track) + (c->stereo ? " from inputs " + juce::String(c->input + 1) + " and " + juce::String(c->input + 2) : " from input " + juce::String(c->input + 1));
@@ -492,6 +506,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             + ", ring x" + juce::String(s.ring, 2) + ", stiffness +" + juce::String(s.stiffness, 4) + ", bow pressure "
             + juce::String(s.pressure, 2) + " and bow speed " + juce::String(s.speed, 2);
     }
+    if (const auto* c = std::get_if<SetTrackUserPatch>(&command))
+        return "Play " + detail::trackTitle(d, c->track) + (c->base >= 0 && c->base < alien::presetCount
+            ? " with a custom patch based on " + juce::String(alien::presetNames[static_cast<std::size_t>(c->base)])
+            : juce::String(" with a custom patch"));
     if (const auto* c = std::get_if<SetTrackSound>(&command))
         return "Play " + detail::trackTitle(d, c->track) + (c->drumKit ? juce::String(" with the drum kit")
             : c->preset >= 0 && c->preset < alien::presetCount ? " with the sound " + juce::String(alien::presetNames[static_cast<std::size_t>(c->preset)])
@@ -527,6 +545,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetLivePreset>(&command))
         return c->preset >= 0 && c->preset < alien::presetCount ? "Play the live synth with the sound " + juce::String(alien::presetNames[static_cast<std::size_t>(c->preset)])
                                                                : "Play the live synth with preset " + juce::String(c->preset);
+    if (const auto* c = std::get_if<SetLiveUserPatch>(&command))
+        return c->base >= 0 && c->base < alien::presetCount
+            ? "Play the live synth with a custom patch based on " + juce::String(alien::presetNames[static_cast<std::size_t>(c->base)])
+            : "Play the live synth with a custom patch";
     if (const auto* c = std::get_if<SetLaunchQuantization>(&command))
         return c->steps == 4 ? juce::String("Launch Session clips on the next beat") : c->steps == 16 ? juce::String("Launch Session clips on the next bar")
                                                                                                     : "Launch Session clips every " + juce::String(c->steps) + " steps";
@@ -576,7 +598,7 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             const auto scene = "scene " + juce::String(edit->scene + 1) + " (" + d.scenes[static_cast<std::size_t>(edit->scene)].name + ")";
             if (!edit->trigger.hasTempo() && !edit->trigger.hasMeter()) return "Launch " + scene + " without changing the tempo or time signature";
             juce::String what;
-            if (edit->trigger.hasTempo()) what = juce::String(edit->trigger.tempo) + " BPM";
+            if (edit->trigger.hasTempo()) what = tempo_edit::bpmText(edit->trigger.tempo) + " BPM";
             if (edit->trigger.hasMeter()) what += (what.isEmpty() ? "" : " in ") + juce::String(sceneMeterText(edit->trigger));
             return "Launch " + scene + " at " + what;
         }
@@ -596,6 +618,10 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
     if (const auto* c = std::get_if<SetTrackPan>(&command)) return "Set pan of " + detail::trackTitle(d, c->track) + " to " + juce::String(c->pan, 6);
     if (const auto* c = std::get_if<SetTrackMute>(&command)) return juce::String(c->muted ? "Mute " : "Unmute ") + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackSolo>(&command)) return juce::String(c->soloed ? "Solo " : "Unsolo ") + detail::trackTitle(d, c->track);
+    if (const auto* c = std::get_if<ImportProjectTracks>(&command)) {
+        const auto count = c->request ? static_cast<int>(c->request->tracks.size()) : 0;
+        return "Import " + juce::String(count) + (count == 1 ? " track" : " tracks") + " from another project";
+    }
     const auto& c = std::get<ColorTrack>(command);
     return "Colour " + detail::trackTitle(d, c.track) + " with colour " + juce::String(c.colour);
 }
@@ -612,6 +638,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     }
     if (const auto edit = sidechainEdit(command)) return sidechain_edit::apply(d, *edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return preset_edit::apply(d, *edit);
+    if (const auto* edit = std::get_if<ImportProjectTracks>(&command)) return edit->request ? project_import::apply(d, *edit->request) : juce::String("Choose at least one track to import.");
     if (const auto* edit = std::get_if<RecordAudioTakes>(&command)) return edit->prepared ? recorded_take::apply(d, *edit->prepared) : juce::String("There are no prepared recorded takes.");
     if (const auto* edit = std::get_if<FreezeTrack>(&command)) return freeze_edit::install(d, *edit, ToneEngine::audioClipLevel);
     if (const auto* edit = std::get_if<PlaceHarmonicMidi>(&command)) return song_placement::applyHarmonicMidi(d, *edit);
@@ -640,6 +667,14 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
         target.sendClock = c->clock; target.sendProgramChange = c->programChange; target.offsetMs = c->offsetMs;
         return {};
     }
+    if (const auto* c = std::get_if<SetTrackNotes>(&command)) {
+        d.tracks[static_cast<std::size_t>(c->track)].notes = c->text;
+        return {};
+    }
+    if (const auto* c = std::get_if<SetTrackArticulations>(&command)) {
+        d.tracks[static_cast<std::size_t>(c->track)].articulations = c->list;
+        return {};
+    }
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].settings.midiFx = c->chain;
         automation_edit::pruneMidiFxLanes(d, c->track);
@@ -665,7 +700,19 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetTrackSend>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.send[static_cast<std::size_t>(c->returnSlot)] = static_cast<float>(c->level); return {}; }
     if (const auto* c = std::get_if<SetTrackSendMode>(&command)) { d.tracks[static_cast<std::size_t>(c->track)].settings.sendPre[static_cast<std::size_t>(c->returnSlot)] = c->preFader; return {}; }
     if (const auto* c = std::get_if<SetMasterVolume>(&command)) { d.masterGain=static_cast<float>(c->gain); return {}; }
-    if (const auto* c = std::get_if<SetLivePreset>(&command)) { d.livePreset = c->preset; return {}; }
+    if (const auto* c = std::get_if<SetLivePreset>(&command)) {
+        d.livePreset = c->preset;
+        d.liveUsesCustom = false;
+        if (c->preset >= 0 && c->preset < alien::presetCount)
+            d.liveCustomPatch = alien::presets[static_cast<std::size_t>(c->preset)];
+        return {};
+    }
+    if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) {
+        d.livePreset = c->base;
+        d.liveUsesCustom = true;
+        d.liveCustomPatch = c->patch;
+        return {};
+    }
     if (const auto* c = std::get_if<SetStepOn>(&command)) { d.steps.on[static_cast<std::size_t>(c->step)] = c->on; return {}; }
     if (const auto* c = std::get_if<SetStepPitch>(&command)) { d.steps.pitch[static_cast<std::size_t>(c->step)] = c->pitch; return {}; }
     if (const auto* c = std::get_if<SetStepVelocity>(&command)) { d.steps.velocity[static_cast<std::size_t>(c->step)] = c->velocity; return {}; }
@@ -679,7 +726,15 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto* c = std::get_if<SetTrackSound>(&command)) {
         auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
         settings.instrument = c->drumKit ? 1 : 0;
-        if (!c->drumKit) settings.preset = c->preset;
+        if (!c->drumKit) { settings.preset = c->preset; settings.usesCustomPatch = false; }
+        return {};
+    }
+    if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
+        auto& settings = d.tracks[static_cast<std::size_t>(c->track)].settings;
+        settings.instrument = 0;
+        settings.preset = c->base;
+        settings.usesCustomPatch = true;
+        settings.customPatch = c->patch;
         return {};
     }
     if (const auto edit = drumPadEdit(command)) return drum_pad::apply(d, *edit);
@@ -724,6 +779,15 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
 }
 
 juce::String refusal(const ProjectDocument& d, const Command& command, const clipboard_clip::Clipboard* clipboard) {
+    if (const auto* c = std::get_if<SetTrackNotes>(&command)) {
+        if (c->track < 0 || c->track >= d.trackCount()) return "There is no track " + juce::String(c->track + 1) + ".";
+        return c->text.length() <= timeline::maxNoteCharacters ? juce::String{}
+            : "A note holds at most " + juce::String(timeline::maxNoteCharacters) + " characters.";
+    }
+    if (const auto* c = std::get_if<SetTrackArticulations>(&command)) {
+        if (c->track < 0 || c->track >= d.trackCount()) return "There is no track " + juce::String(c->track + 1) + ".";
+        return articulations::valid(c->list) ? juce::String{} : juce::String("An articulation list holds at most 32 names, each with a key from 0 to 127.");
+    }
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command)) {
         if (c->track < 0 || c->track >= d.trackCount()) return "There is no track " + juce::String(c->track + 1) + ".";
         return c->chain.valid() ? juce::String{} : juce::String("A MIDI effect chain holds at most " + juce::String(midifx::maxDevices) + " known devices with every number in its range.");
@@ -783,6 +847,7 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto edit = busEdit(command)) return bus_edit::refusal(d, *edit);
     if (const auto edit = sidechainEdit(command)) return sidechain_edit::refusal(d, *edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return preset_edit::refusal(d, *edit);
+    if (const auto* edit = std::get_if<ImportProjectTracks>(&command)) return edit->request ? project_import::refusal(d, *edit->request) : juce::String("Choose at least one track to import.");
     if (const auto* edit = std::get_if<RecordAudioTakes>(&command)) return edit->prepared ? juce::String{} : juce::String("There are no prepared recorded takes.");
     if (std::holds_alternative<FreezeTrack>(command)) return {}; // validated by the prepared render reducer
     if (std::holds_alternative<PlaceHarmonicMidi>(command)) return {}; // the reducer validates the entire placement
@@ -907,6 +972,12 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
         if (d.tracks[static_cast<std::size_t>(c->track)].settings.frozen()) return "Unfreeze the track before changing its sound.";
         return c->drumKit || (c->preset >= 0 && c->preset < alien::presetCount) ? juce::String{} : "Synth presets are numbered 0 to " + juce::String(alien::presetCount - 1) + ".";
     }
+    if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) {
+        if (const auto why = track(c->track); why.isNotEmpty()) return why;
+        if (d.tracks[static_cast<std::size_t>(c->track)].settings.frozen()) return "Unfreeze the track before changing its sound.";
+        return user_synth::validLive(c->base, c->patch) ? juce::String{}
+            : "A track user patch needs a factory base from 0 to " + juce::String(alien::presetCount - 1) + " and editable values in range.";
+    }
     if (const auto* c = std::get_if<SetProjectTuning>(&command))
         return detail::projectTuning(*c).valid() ? juce::String{}
             : juce::String("A tuning lists 1 to 128 rising cents values with a name, up to eight octaves; none (and no name) is the standard tuning. ")
@@ -930,6 +1001,10 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
     if (const auto* c = std::get_if<ImportSongAudio>(&command)) { object_ids::PreviewScope trial; auto candidate = d; return song_audio_import::apply(candidate, c->request); }   // a trial run takes no identities
     if (const auto* c = std::get_if<SetLivePreset>(&command))
         return c->preset >= 0 && c->preset < alien::presetCount ? juce::String{} : "Synth presets are numbered 0 to " + juce::String(alien::presetCount - 1) + ".";
+    if (const auto* c = std::get_if<SetLiveUserPatch>(&command))
+        return user_synth::validLive(c->base, c->patch) ? juce::String{}
+            : "A live user patch needs a factory base from 0 to " + juce::String(alien::presetCount - 1)
+              + " and editable values in range.";
     if (const auto* c = std::get_if<SetLaunchQuantization>(&command))
         return c->steps == 4 || c->steps == 16 ? juce::String{} : juce::String("Session clips launch on the next beat (4 steps) or the next bar (16 steps).");
     if (const auto* c = std::get_if<SetTrackVolume>(&command)) {
@@ -1087,6 +1162,9 @@ Result CommandEngine::batch(const std::vector<Command>& commands, const juce::St
             audioBytes += bytes;
         }
         else if (const auto* f = std::get_if<FreezeTrack>(&command)) audioBytes += f->audio->decodedBytes();
+        else if (const auto* i = std::get_if<ImportProjectTracks>(&command)) {
+            if (i->request) for (const auto& clip : project_import::audio(*i->request)) audioBytes += clip->decodedBytes();
+        }
     if (audioBytes > controller.availableAudioBytes()) return refused("Session audio storage is full (512 MiB limit)");
     const ProjectDocument before = controller.document();
     for (std::size_t i = 0; i < commands.size(); ++i)
@@ -1137,6 +1215,10 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
         return (current.sendClock == c->clock && current.sendProgramChange == c->programChange && current.offsetMs == c->offsetMs)
             || controller.setTrackMidiOutputOptions(c->track, c->clock, c->programChange, c->offsetMs);
     }
+    if (const auto* c = std::get_if<SetTrackNotes>(&command))
+        return controller.document().tracks[static_cast<std::size_t>(c->track)].notes == c->text || controller.setTrackNotes(c->track, c->text);
+    if (const auto* c = std::get_if<SetTrackArticulations>(&command))
+        return controller.document().tracks[static_cast<std::size_t>(c->track)].articulations == c->list || controller.setTrackArticulations(c->track, c->list);
     if (const auto* c = std::get_if<SetTrackMidiFx>(&command))
         return controller.document().tracks[static_cast<std::size_t>(c->track)].settings.midiFx == c->chain || controller.setTrackMidiFx(c->track, c->chain);
     if (const auto* c = std::get_if<SetTrackMidiInput>(&command)) {
@@ -1150,6 +1232,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     }
     if (const auto edit = sidechainEdit(command)) return controller.applySidechainCommand(*edit);
     if (const auto* edit = std::get_if<SetPluginPreset>(&command)) return controller.applyPluginPresetCommand(*edit);
+    if (const auto* edit = std::get_if<ImportProjectTracks>(&command)) return controller.applyImportTracksCommand(*edit->request);
     if (const auto* edit = std::get_if<RecordAudioTakes>(&command)) return controller.applyRecordedTakesCommand(*edit->prepared);
     if (const auto* edit = std::get_if<FreezeTrack>(&command)) return controller.applyFreezeTrackCommand(*edit);
     if (const auto* edit = std::get_if<PlaceHarmonicMidi>(&command)) return controller.applyHarmonicMidiCommand(*edit);
@@ -1194,6 +1277,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackSendMode>(&command)) return controller.setTrackSendMode(c->track, c->returnSlot, c->preFader);
     if (const auto* c = std::get_if<SetMasterVolume>(&command)) return controller.setMasterVolume(c->gain);
     if (const auto* c = std::get_if<SetLivePreset>(&command)) return controller.setLivePreset(c->preset);
+    if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) return controller.setLiveUserPatch(c->base, c->patch);
     if (const auto* c = std::get_if<SetStepOn>(&command)) return controller.setStepOn(c->step, c->on);
     if (const auto* c = std::get_if<SetStepPitch>(&command)) return controller.setStepPitch(c->step, c->pitch);
     if (const auto* c = std::get_if<SetStepVelocity>(&command)) return controller.setStepVelocity(c->step, c->velocity);
@@ -1201,6 +1285,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<SetTrackInput>(&command)) return controller.setTrackInput(c->track, c->input, c->stereo);
     if (const auto* c = std::get_if<SetTrackMonitor>(&command)) return controller.setTrackMonitor(c->track, c->mode);
     if (const auto* c = std::get_if<SetTrackSound>(&command)) return controller.setTrackSound(c->track, c->preset, c->drumKit);
+    if (const auto* c = std::get_if<SetTrackUserPatch>(&command)) return controller.setTrackUserPatch(c->track, c->base, c->patch);
     if (const auto* c = std::get_if<SetLiveDrum>(&command)) return controller.setLiveSoundSettings(drumOf(*c), controller.document().liveStrings);
     if (const auto* c = std::get_if<SetLiveStrings>(&command)) return controller.setLiveSoundSettings(controller.document().liveDrum, stringsOf(*c));
     if (const auto* c = std::get_if<SetTrackDrum>(&command)) {
@@ -1305,6 +1390,7 @@ std::optional<device_edit::Edit> deviceEdit(const Command& command) {
     if (const auto* c = std::get_if<RemoveDevice>(&command)) return device_edit::Edit{Kind::remove, c->stage, c->rack, c->slot};
     if (const auto* c = std::get_if<MoveDevice>(&command)) return device_edit::Edit{Kind::move, c->stage, c->rack, c->slot, c->to};
     if (const auto* c = std::get_if<SetDeviceBypass>(&command)) return device_edit::Edit{Kind::bypass, c->stage, c->rack, c->slot, -1, c->bypassed};
+    if (const auto* c = std::get_if<SetDeviceLabel>(&command)) { device_edit::Edit e{Kind::label, c->stage, c->rack, c->slot}; e.label = c->label; return e; }
     if (const auto* c = std::get_if<SetParallelRack>(&command)) {
         device_edit::Edit e{Kind::setChains, c->stage, c->rack}; e.chains = c->chains; e.selectorOn = c->selectorOn; e.selector = static_cast<float>(c->selector); return e;
     }
@@ -1363,7 +1449,7 @@ std::optional<sidechain_edit::Edit> sidechainEdit(const Command& command) {
 std::optional<tempo_edit::Edit> tempoEdit(const Command& command) {
     using Kind = tempo_edit::Kind;
     tempo_edit::Edit e;
-    if (const auto* c = std::get_if<SetTempo>(&command)) { e.kind = Kind::projectTempo; e.bpm = c->bpm; return e; }
+    if (const auto* c = std::get_if<SetTempo>(&command)) { e.kind = Kind::projectTempo; e.bpm = tempo_edit::rounded(c->bpm); return e; }
     if (const auto* c = std::get_if<SetTempoChange>(&command)) { e.kind = Kind::setChange; e.tick = c->tick; e.changeBpm = c->bpm; return e; }
     if (const auto* c = std::get_if<MoveTempoChange>(&command)) { e.kind = Kind::moveChange; e.tick = c->tick; e.to = c->to; return e; }
     if (const auto* c = std::get_if<RemoveTempoChange>(&command)) { e.kind = Kind::removeChange; e.tick = c->tick; return e; }
@@ -1388,6 +1474,7 @@ std::optional<drum_pad::Edit> drumPadEdit(const Command& command) {
         s.attackMs = static_cast<float>(c->attackMs); s.decayMs = static_cast<float>(c->decayMs); s.sustain = static_cast<float>(c->sustain);
         s.releaseMs = static_cast<float>(c->releaseMs); s.filter = c->filter; s.cutoff = static_cast<float>(c->cutoff); s.choke = c->choke;
         s.layerOf = c->layerOf; s.velMin = c->velMin; s.velMax = c->velMax; s.gate = c->gate; s.output = c->output;
+        s.keepLength = c->keepLength; s.stretch = static_cast<float>(c->stretch);
         for (std::size_t k = 0; k < s.send.size(); ++k) s.send[k] = static_cast<float>(c->send[k]);
         e.keepInserts = !c->inserts;
         if (c->inserts) s.inserts = *c->inserts;
@@ -1449,7 +1536,7 @@ std::optional<rack_channel::Edit> rackChannelEdit(const Command& command) {
     }
     if (const auto* c = std::get_if<SetRackChannelSound>(&command)) { e.kind = Kind::sound; e.channel = c->channel; e.text = c->sound; return e; }
     if (const auto* c = std::get_if<SilenceRackChannel>(&command)) { e.kind = Kind::silence; e.channel = c->channel; return e; }
-    if (const auto* c = std::get_if<SetRackChannelSynth>(&command)) { e.kind = Kind::synth; e.channel = c->channel; e.value = c->preset; return e; }
+    if (const auto* c = std::get_if<SetRackChannelSynth>(&command)) { e.kind = Kind::synth; e.channel = c->channel; e.value = c->preset; e.patch = c->patch; return e; }
     if (const auto* c = std::get_if<SetRackChannelPlugin>(&command)) { e.kind = Kind::plugin; e.channel = c->channel; e.description = c->description; e.text = c->name; e.instance = c->instance; return e; }
     if (const auto* c = std::get_if<LoadRackSample>(&command)) { e.kind = Kind::sample; e.channel = c->channel; e.description = c->path; e.text = c->name; return e; }
     if (const auto* c = std::get_if<LoadRackMultisample>(&command)) { e.kind = Kind::multisample; e.channel = c->channel; e.files = c->paths; e.text = c->name; return e; }
@@ -1466,6 +1553,15 @@ std::optional<song_clip::Edit> songClipEdit(const Command& command) {
     if (const auto* c = std::get_if<MoveSongClips>(&command)) { e.kind = Kind::move; e.clips = c->clips; e.ticks = c->ticks; e.lanes = c->lanes; e.followAutomation = c->followAutomation; return e; }
     if (const auto* c = std::get_if<TrimSongClipStart>(&command)) { e.kind = Kind::trimStart; e.clips = {c->clip}; e.ticks = c->tick; e.followAutomation = c->followAutomation; return e; }
     if (const auto* c = std::get_if<TrimSongClipEnd>(&command)) { e.kind = Kind::trimEnd; e.clips = {c->clip}; e.ticks = c->tick; e.followAutomation = c->followAutomation; return e; }
+    if (const auto* c = std::get_if<EditTrackVersion>(&command)) {
+        constexpr Kind kinds[] = {Kind::addVersion, Kind::playVersion, Kind::renameVersion, Kind::removeVersion};
+        e.kind = kinds[static_cast<int>(c->action)]; e.row = c->track; e.index = c->version; e.name = c->name; return e;
+    }
+    if (const auto* c = std::get_if<CompTrackPlaylist>(&command)) {
+        e.kind = Kind::compPlaylist; e.row = c->track; e.index = c->playlist; e.ticks = c->start; e.end = c->end; return e;
+    }
+    if (const auto* c = std::get_if<SetSongClipEnvelope>(&command)) { e.kind = Kind::envelope; e.clips = {c->clip}; e.target = c->target; e.points = c->points; e.loop = c->loop; return e; }
+    if (const auto* c = std::get_if<StretchSongClip>(&command)) { e.kind = Kind::stretch; e.clips = {c->clip}; e.ticks = c->tick; return e; }
     if (const auto* c = std::get_if<SlipSongClips>(&command)) { e.kind = Kind::slip; e.clips = c->clips; e.ticks = c->ticks; return e; }
     if (const auto* c = std::get_if<DeleteSongClips>(&command)) { e.kind = Kind::remove; e.clips = c->clips; e.followAutomation = c->followAutomation; return e; }
     if (const auto* c = std::get_if<SetSongClipsMuted>(&command)) { e.kind = Kind::mute; e.clips = c->clips; e.on = c->muted; return e; }
@@ -1519,6 +1615,7 @@ std::optional<song_edit::Edit> songEdit(const Command& command) {
     if (const auto* c = std::get_if<MoveSongMarker>(&command)) { e.kind = Kind::moveMarker; e.marker = c->marker; e.tick = c->tick; return e; }
     if (const auto* c = std::get_if<RenameSongMarker>(&command)) { e.kind = Kind::renameMarker; e.marker = c->marker; e.name = c->name.toStdString(); return e; }
     if (const auto* c = std::get_if<ColourSongMarker>(&command)) { e.kind = Kind::colourMarker; e.marker = c->marker; e.colour = c->colour; return e; }
+    if (const auto* c = std::get_if<SetSongMarkerNote>(&command)) { e.kind = Kind::noteMarker; e.marker = c->marker; e.name = c->note.toStdString(); return e; }
     if (const auto* c = std::get_if<RemoveSongMarker>(&command)) { e.kind = Kind::removeMarker; e.marker = c->marker; return e; }
     if (const auto* c = std::get_if<SetSongLoop>(&command)) { e.kind = Kind::setLoop; e.tick = c->start; e.end = c->end; e.enabled = c->enabled; return e; }
     if (const auto* c = std::get_if<SetSongLength>(&command)) { e.kind = Kind::setLength; e.bars = c->bars; return e; }
@@ -1581,13 +1678,15 @@ std::optional<scene_edit::Edit> sceneEdit(const Command& command) {
     if (const auto* c = std::get_if<RenameScene>(&command)) return scene_edit::Edit{Kind::rename, c->scene, -1, c->name};
     if (const auto* c = std::get_if<DeleteScene>(&command)) return scene_edit::Edit{Kind::remove, c->scene};
     if (const auto* c = std::get_if<SetSceneFollowAction>(&command)) return scene_edit::Edit{Kind::follow, c->scene, -1, {}, SceneFollow{c->action, c->bars, c->actionB, c->chanceA}};
-    if (const auto* c = std::get_if<SetSceneTrigger>(&command)) return scene_edit::Edit{Kind::trigger, c->scene, -1, {}, {}, SceneTrigger{c->tempo, c->numerator, c->denominator}};
+    if (const auto* c = std::get_if<SetSceneTrigger>(&command)) return scene_edit::Edit{Kind::trigger, c->scene, -1, {}, {}, SceneTrigger{tempo_edit::rounded(c->tempo), c->numerator, c->denominator}};
     return {};
 }
 
 std::optional<Command> pluginPanelCommand(const ProjectDocument& d, RackStage stage, int rack, int op, int slot) {
     if (op == 1) {
         const auto* found = sidechain_edit::rackOf(d, stage, rack);
+        if (slot == device_edit::midiEffectSlot)
+            return SetDeviceBypass{stage, rack, slot, !(found != nullptr && !found->midiEffect.empty() && found->midiEffect.front().bypass)};
         const bool present = found != nullptr && (slot == device_edit::instrumentSlot || (slot >= 0 && slot < static_cast<int>(found->effects.size())));
         const bool bypassed = present && (slot == device_edit::instrumentSlot ? found->instrument : found->effects[static_cast<std::size_t>(slot)]).bypass;
         return SetDeviceBypass{stage, rack, slot, !bypassed};
@@ -1600,7 +1699,7 @@ std::optional<Command> pluginPanelCommand(const ProjectDocument& d, RackStage st
     return MoveDevice{stage, rack, slot, to};
 }
 
-Result setProjectTempo(ProjectController& controller, int bpm) {
+Result setProjectTempo(ProjectController& controller, double bpm) {
     const auto result = CommandEngine(controller).execute(SetTempo{bpm}, "tempo");
     controller.endTempoAudition();
     return result;
@@ -1818,7 +1917,7 @@ AudioToMidiResult chordsToMidi(ProjectController& controller, int track, int sce
     if (out.scene < 0) return refuse("There is no empty cell on this track for the MIDI clip. Add a scene first.");
     // The clip as a region from bar 1 of a song at the project tempo, as long as its audio (at most 16 bars).
     const double seconds = static_cast<double>(clip.audio->frames) / clip.audio->sampleRate;
-    const double barSeconds = 4.0 * 60.0 / std::max(1, d.bpm);
+    const double barSeconds = 4.0 * 60.0 / std::max(1.0, d.bpm);
     const int bars = std::clamp(static_cast<int>(std::ceil(seconds / barSeconds - 1e-6)), 1, PianoRollPattern::maxLoopSteps / 16);
     out.truncated = seconds > bars * barSeconds + 1e-6;
     timeline::Timeline song;
@@ -1889,6 +1988,27 @@ PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track
     return out;
 }
 
+PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::Edit>& edits) {
+    PitchCorrectClipResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Note pitch editing needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > pitch_notes::maxSeconds) return refuse("Note pitch editing reads at most one minute of audio.");
+    if (!pitch_notes::validEdits(edits, clip.audio->frames)) return refuse("Each note can move up to 12 semitones either way, and notes cannot overlap.");
+    out.scene = nextEmptyCell(d, track, scene);
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the edited clip. Add a scene first.");
+    const int target = out.scene;
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " notes",
+                                         pitch_notes::render(*clip.audio, edits), "Edit note pitch");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
+    return out;
+}
+
 TempoMatchResult matchClipToTempo(ProjectController& controller, int track, int scene, const juce::File& folder) {
     TempoMatchResult out;
     const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
@@ -1926,7 +2046,7 @@ TempoMatchResult matchClipToTempo(ProjectController& controller, int track, int 
             warped->buildWaveform();
         }
     }
-    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " at " + juce::String(d.bpm) + " BPM",
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " at " + tempo_edit::bpmText(d.bpm) + " BPM",
                                          std::move(warped), "Match clip to tempo");
     if (!placed.result.ok) return refuse(placed.result.error);
     out.result = placed.result; out.file = placed.file;
@@ -1947,7 +2067,7 @@ ClipTempoResult tempoFromClip(ProjectController& controller, int track, int scen
     if (!out.tempo) return refuse("No steady tempo was found in that clip. The project tempo is unchanged.");
     out.bpm = juce::jlimit(static_cast<int>(timeline::minTempo), static_cast<int>(timeline::maxTempo), juce::roundToInt(out.tempo->bpm));
     if (out.bpm == d.bpm) { out.result.ok = true; return out; }
-    out.result = CommandEngine(controller).batch({SetTempo{out.bpm}}, "Tempo from clip");
+    out.result = CommandEngine(controller).batch({SetTempo{static_cast<double>(out.bpm)}}, "Tempo from clip");
     return out;
 }
 

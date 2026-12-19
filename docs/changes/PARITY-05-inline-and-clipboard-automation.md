@@ -1,2 +1,0 @@
-checklist-id: AUTO-01
-checklist: Song Automation opens an editable lane under the chosen track, aligned with the Song ruler, scroll and zoom. One inline track lane opens at a time. Global racks still use the bottom editor. With Automation follows clips on, Copy, Cut and Paste carry mixer, plug-in, macro and MIDI FX points using track and device identities. Cut and paste undo with their clips. TimelineViewTests and CommandEngineTests cover clipboard behavior, row alignment, edit timing and script compatibility. Native interaction is pending.

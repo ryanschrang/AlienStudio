@@ -4,6 +4,8 @@
 #include <charconv>
 #include <cmath>
 #include "PluginBrowser.h"
+#include "PluginLibraryView.h"
+#include "DeviceCommands.h"
 #include "PluginState.h"
 #include "SessionCapacity.h"
 #include "StockEffects.h"
@@ -23,10 +25,13 @@ public:
     // Choice ids: stock effects are stockBase + catalog index; scanned VST3 plugins are index + 1.
     static constexpr int stockBase = PluginBrowser::stockBase;
     PluginPanel() {
-        for (auto* c:std::array<juce::Component*,16>{&target,&browser,&slot,&liveInput,&scan,&cancelScan,&addInstrument,&addEffect,&open,&bypass,&sidechain,&impulse,&up,&down,&remove,&status}) addAndMakeVisible(c);
+        for (auto* c:std::array<juce::Component*,17>{&target,&browser,&slot,&liveInput,&scan,&cancelScan,&addInstrument,&addEffect,&open,&bypass,&sidechain,&impulse,&up,&down,&remove,&rename,&status}) addAndMakeVisible(c);
         impulse.setVisible(false);
         cancelScan.setVisible(false);
         // Instrument racks part 2 (T2-02): add the chosen instrument as a layer on the track, and set a layer's keys and level.
+        addAndMakeVisible(addMidiEffect); addMidiEffect.setButtonText("Use as MIDI effect"); addMidiEffect.setName("Use as MIDI effect");
+        addMidiEffect.setTooltip("Put the chosen plugin ahead of this track's plugin instrument. It must make MIDI; built-in sounds are not affected.");
+        addMidiEffect.onClick=[this]{if(onAddMidiEffect)onAddMidiEffect(browser.selectedChoice());};
         addAndMakeVisible(addLayer); addLayer.setButtonText("Add as layer"); addLayer.setName("Add instrument layer");
         addLayer.setTooltip("Add the chosen instrument as a layer on this track: it plays the notes in its key range along with the track's instrument, before the FX. A track has up to three layers.");
         addLayer.onClick=[this]{if(onAddLayer)onAddLayer(browser.selectedChoice());};
@@ -102,7 +107,7 @@ public:
         masteringTarget.setSelectedId(1,juce::dontSendNotification);
         masteringTarget.setTooltip("What Analyse and master leans toward: the loudness the limiter's gain aims for and the broad tonal balance the EQ moves toward. These are starting points, not measured genre curves.");
         scan.setButtonText("Scan plugins..."); cancelScan.setButtonText("Cancel scan"); addInstrument.setButtonText("Use instrument"); addEffect.setButtonText("Add FX");
-        open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
+        open.setButtonText("Open editor"); bypass.setButtonText("Bypass / enable"); rename.setButtonText("Rename..."); rename.setName("Rename plug-in"); rename.setTooltip("Give this plugin a name of your own, shown in this rack and in messages about it. Leave it empty to use the plugin's own name."); up.setButtonText("Move FX up"); down.setButtonText("Move FX down"); remove.setButtonText("Remove");
         target.setName("Plugin destination track, return or master"); slot.setName("Instrument or FX slot");
         liveInput.setName("Live MIDI destination");
         liveInput.setTooltip("Hardware MIDI, typing keyboard and on-screen piano. Recording uses its armed track.");
@@ -113,6 +118,12 @@ public:
         };
         target.onChange=[this]{updateAddButtons();resized();if(onTarget)onTarget(target.getSelectedId()-1);};
         scan.onClick=[this]{showScanMenu();}; cancelScan.onClick=[this]{if(onCancelScan)onCancelScan();};
+        // PLUGMAN-01: the Plugin Library covers the rest of the panel while it is open.
+        addAndMakeVisible(libraryButton); libraryButton.setButtonText("Library"); libraryButton.setName("Plugin library");
+        libraryButton.setClickingTogglesState(false);
+        libraryButton.setTooltip("One list of every plugin file with its state, the folders that are searched for plugins, and what to do about each one.");
+        libraryButton.onClick=[this]{showLibrary(!libraryMode);};
+        addChildComponent(library);
         addInstrument.onClick=[this]{if(onAdd)onAdd(true,browser.selectedChoice());};
         // With a layer or one of its FX selected, Add FX adds to that layer's own chain (part 3).
         addEffect.onClick=[this]{
@@ -131,7 +142,7 @@ public:
             if(onAdd)onAdd(instrument,choice);
         };
         browser.onSelectionChanged=[this]{updateAddButtons();};
-        open.onClick=[this]{action(0);}; bypass.onClick=[this]{action(1);}; remove.onClick=[this]{action(2);}; up.onClick=[this]{action(3);}; down.onClick=[this]{action(4);};
+        open.onClick=[this]{action(0);}; bypass.onClick=[this]{action(1);}; remove.onClick=[this]{action(2);}; up.onClick=[this]{action(3);}; down.onClick=[this]{action(4);}; rename.onClick=[this]{action(5);};
         sidechain.setButtonText("Sidechain..."); sidechain.setName("Sidechain source");
         sidechain.setTooltip("Key this effect from another track: a compressor then ducks this sound whenever that track plays (for example a bass ducking to the kick).");
         sidechain.onClick=[this]{showSidechainMenu();};
@@ -171,6 +182,7 @@ public:
     }
     std::function<void(ScanCommand)> onScanCommand;
     std::function<void()> onCancelScan;
+    std::function<void()> onLibraryOpened;   // the Plugin Library was opened: fill it
     // The text to show beside a slot that has a problem (for example "FAILED - switched off"); empty when it is fine.
     // Arguments: destination (a track index, maxSessionTracks for Master FX, or a return's rack index after it) and slot (-1 instrument, 0.. FX).
     std::function<juce::String(int,int)> health;
@@ -196,6 +208,8 @@ public:
     // Instrument layers (T2-02): add the browser's choice as a layer; remove a layer; set a layer's keys and level
     // (layer, lowest key, highest key, level 0 to 4).
     std::function<void(int)> onAddLayer;
+    std::function<void(int)> onAddMidiEffect;
+    static constexpr int midiEffectId = 40;
     std::function<void(int)> onRemoveLayer;
     // A layer's keys, level and velocities as the Layer keys dialog sets them.
     struct LayerEdit { int lowKey{0}, highKey{127}; double gain{1.0}; int lowVelocity{1}, highVelocity{127}, transpose{0}; bool operator==(const LayerEdit&) const = default; };
@@ -372,6 +386,28 @@ public:
     // Whether a scanned plugin is blocked after crashing while hosted (T1-09); the browser marks it and it cannot be added.
     std::function<bool(const juce::PluginDescription&)> isBlocked;
     PluginBrowser& pluginBrowser() noexcept { return browser; }
+    PluginLibraryView& libraryView() noexcept { return library; }
+    bool libraryShown() const noexcept { return libraryMode; }
+    // Opens or closes the Plugin Library. The controls it covers are hidden (so Tab never reaches them) and
+    // come back exactly as they were.
+    void showLibrary(bool on){
+        if(libraryMode==on)return;
+        libraryMode=on;
+        if(on){
+            hiddenByLibrary.clear();
+            for(auto* c:getChildren())
+                if(c!=&target&&c!=&scan&&c!=&cancelScan&&c!=&libraryButton&&c!=&library&&c!=&status&&c->isVisible()){hiddenByLibrary.push_back(c);c->setVisible(false);}
+        }else{
+            for(auto* c:hiddenByLibrary)c->setVisible(true);
+            hiddenByLibrary.clear();
+        }
+        library.setVisible(on);
+        libraryButton.setButtonText(on?"Back to plugins":"Library");
+        libraryButton.setToggleState(on,juce::dontSendNotification);
+        if(!on)updateAddButtons();
+        resized();
+        if(on){if(onLibraryOpened)onLibraryOpened();library.focusSearch();}
+    }
     std::function<void(int,int)> onAction;
     std::function<void(int)> onPresets;   // the slot whose plugin presets to browse (-1 instrument, 0.. FX)
     juce::Component& presetsButton() noexcept { return presets; }
@@ -427,6 +463,8 @@ public:
         const bool bus=where>=maxSessionTracks;
         if(!bus)slot.addItem("Instrument: "+name(rack.instrument)+problem(where,-1),1);
         layers=bus?std::vector<InstrumentLayer>{}:rack.layers;
+        if(!bus && !rack.midiEffect.empty())
+            slot.addItem("MIDI effect: "+name(rack.midiEffect.front())+problem(where,PluginRuntime::midiEffectSlot),midiEffectId);
         for(std::size_t l=0;l<layers.size();++l){
             const auto& layer=layers[l];
             slot.addItem("Layer "+juce::String(static_cast<int>(l+1))+" (keys "+juce::MidiMessage::getMidiNoteName(layer.lowKey,true,true,3)+" to "
@@ -595,11 +633,19 @@ public:
         if(beside){auto right=r.removeFromRight(r.getWidth()-controlsWidth-20);browser.setBounds(right);r.removeFromRight(20);}
         auto row=r.removeFromTop(32);
         target.setBounds(row.removeFromLeft(190)); row.removeFromLeft(12); scan.setBounds(row.removeFromLeft(140)); row.removeFromLeft(8); cancelScan.setBounds(row.removeFromLeft(130));
+        libraryButton.setBounds(cancelScan.getRight()+8,cancelScan.getY(),juce::jmin(140,juce::jmax(0,getWidth()-20-cancelScan.getRight()-8)),cancelScan.getHeight());
+        if(libraryMode){
+            auto area=getLocalBounds().reduced(20).withTop(row.getBottom()+12);
+            status.setBounds(area.removeFromBottom(46));area.removeFromBottom(8);
+            library.setBounds(area);
+            return;
+        }
         r.removeFromTop(12);liveInput.setBounds(r.removeFromTop(30));
         if(!beside){r.removeFromTop(12);browser.setBounds(r.removeFromTop(juce::jmax(120,r.getHeight()-belowStackedBrowser)));}
         r.removeFromTop(12);row=r.removeFromTop(32);
         addInstrument.setBounds(row.removeFromLeft(150));row.removeFromLeft(10);addEffect.setBounds(row.removeFromLeft(120));
         row.removeFromLeft(10);addLayer.setBounds(destination()<maxSessionTracks?row.removeFromLeft(130):juce::Rectangle<int>{});
+        row.removeFromLeft(10);addMidiEffect.setBounds(destination()<maxSessionTracks?row.removeFromLeft(150):juce::Rectangle<int>{});
         row.removeFromLeft(10);mastering.setBounds(row.removeFromLeft(170));row.removeFromLeft(6);assistant.setBounds(row.removeFromLeft(150));
         row.removeFromLeft(6);masteringTarget.setBounds(row.removeFromLeft(juce::jmin(260,juce::jmax(150,row.getWidth()))));
         r.removeFromTop(20);row=r.removeFromTop(30);presets.setBounds(row.removeFromRight(118));row.removeFromRight(8);
@@ -614,7 +660,7 @@ public:
         impulse.setBounds(sidechain.getBounds());
         layerKeys.setBounds(up.getBounds());
         r.removeFromTop(4); row = r.removeFromTop(34);
-        wetLabel.setBounds(row.removeFromLeft(72)); wetMix.setBounds(row.removeFromLeft(104));
+        wetLabel.setBounds(row.removeFromLeft(72)); wetMix.setBounds(row.removeFromLeft(104)); row.removeFromLeft(8); rename.setBounds(row.removeFromLeft(118));
         instrumentOutputs.setBounds(wetLabel.getBounds().withWidth(176));
         r.removeFromTop(10);row=r.removeFromTop(macroRowHeight);
         {
@@ -687,7 +733,7 @@ private:
     juce::String problem(int where,int index) const{if(!health)return {};const auto text=health(where,index);return text.isEmpty()?juce::String():"  ["+text+"]";}
     juce::String name(const PluginState& p) const {
         auto xml=juce::parseXML(p.descriptionXml);
-        auto text=(xml?xml->getStringAttribute("name"):"Empty")+(p.bypass?" [bypassed]":"");
+        auto own=xml?xml->getStringAttribute("name"):juce::String("Empty"); if(p.label.isNotEmpty()) own=p.label+" ("+own+")"; auto text=own+(p.bypass?" [bypassed]":"");   /* REQ-16 */
         if(p.sidechain>=0) text+=" [keyed by "+keyName(p.sidechainFrom,p.sidechain)+"]";
         return text;
     }
@@ -708,7 +754,7 @@ private:
         const bool layerRow=selectedLayer()>=0, layer=selectedLayerGroup()>=0;
         layerKeys.setVisible(layerRow); up.setVisible(!layerRow); down.setVisible(!layerRow);
         up.setEnabled(!layer); down.setEnabled(!layer);
-        bypass.setEnabled(!layer); presets.setEnabled(!layer);
+        bypass.setEnabled(!layer); presets.setEnabled(!layer); rename.setEnabled(!layer && !layerRow && selectedLayerEffect().first<0 && slot.getSelectedId()>0);
         const int group=selectedLayerGroup();
         addEffect.setTooltip(group>=0?"Add the chosen effect to layer "+juce::String(group+1)+"'s own FX, which only that layer plays through."
                                      :"Add the chosen effect at the end of this rack's FX.");
@@ -740,6 +786,10 @@ private:
         });
     }
     void action(int op){
+        if(slot.getSelectedId()==midiEffectId){
+            if(onAction && (op<3 || op==5))onAction(op,op==0?PluginRuntime::midiEffectSlot:device_edit::midiEffectSlot);
+            return;
+        }
         if(const int layer=selectedLayer();layer>=0){
             if(op==0&&onAction)onAction(0,layerSlot+layer);
             else if(op==2&&onRemoveLayer)onRemoveLayer(layer);
@@ -831,7 +881,7 @@ private:
     juce::Label loudness, stereo;
     juce::TextButton resetLoudness;
     spectrum::SpectrumView spectrumDisplay;
-    juce::TextButton addLayer,layerKeys,reference,hearReference,compareMaster;
+    juce::TextButton addLayer,addMidiEffect,layerKeys,reference,hearReference,compareMaster;
     std::vector<InstrumentLayer> layers;   // the shown track's layers
     std::vector<PluginState> mixEffects;
     juce::TextButton instrumentOutputs{"Outputs..."};
@@ -841,7 +891,11 @@ private:
     ParallelRack parallelRack;             // the shown rack's parallel chains
     std::vector<int> effectChains;         // the chain of each of the shown rack's FX
     PluginBrowser browser;
-    juce::TextButton scan,cancelScan,addInstrument,addEffect,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset,macroVariations,parallel;
+    PluginLibraryView library;
+    juce::TextButton libraryButton;
+    bool libraryMode{false};
+    std::vector<juce::Component*> hiddenByLibrary;
+    juce::TextButton scan,cancelScan,addInstrument,addEffect,rename,open,bypass,sidechain,impulse,up,down,remove,presets,mastering,assistant,rackPreset,macroVariations,parallel;
     std::vector<std::uint64_t> convolutionSlots;
     std::array<juce::Slider,rackMacroCount> macroKnobs;
     std::array<juce::TextButton,rackMacroCount> macroNames;

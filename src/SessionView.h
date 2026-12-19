@@ -1,5 +1,6 @@
 #pragma once
 #include <charconv>
+#include <array>
 #include "FlLook.h"
 #include "AudioImportFormats.h"
 #include "ProjectController.h"
@@ -9,8 +10,11 @@
 #include "SampleDrag.h"
 #include "SessionClipButton.h"
 #include "SessionTrackStrip.h"
+#include "TrackColourNames.h"
+#include "NoteBox.h"
 #include "SoundSettingsMenu.h"
 #include "AudioClipWaveform.h"
+#include "AudioGrooveExtract.h"
 #include "StudioWidgets.h"
 #include "SynthEngine.h"
 #include <functional>
@@ -312,6 +316,8 @@ public:
     static constexpr int clipLaunchQuantBase = 4300, clipLaunchModeBase = 4400, clipLaunchLegato = 4410;
     // T2-05: record the track's audio input into an empty cell as a loop of so many bars, or cancel that recording.
     std::function<void(int, int, int)> onRecordAudioLoop;
+    // PARITY-29: add an extracted audio groove to the piano-roll Groove Pool. Returns false when the pool is full.
+    std::function<bool(const juce::String&, const groove::Template&)> onAddGrooveToPool;
     // PITCH-01: where audio made from a clip (a pitch-corrected copy) is saved; the app's takes folder.
     std::function<juce::File()> generatedAudioFolder;
     std::function<void()> onCancelAudioLoop;
@@ -387,7 +393,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21, editNotePitch = 22, editVelocityEnvelope = 3340, editCcEnvelope = 3341;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -397,6 +403,10 @@ public:
         menu.addItem(3, "Paste linked here", canEdit && controller.canPasteLinked());
         menu.addItem(6,"New empty MIDI clip",!ownerClip && canEdit);
         menu.addItem(7,"Duplicate clip to free cell",ownerClip && freeScene>=0 && canEdit);
+        if (ownerClip && !sourceClip.isAudioClip() && sourceClip.rackClip == 0) {
+            menu.addItem(editVelocityEnvelope, "Edit velocity envelope...", canEdit);
+            menu.addItem(editCcEnvelope, "Edit CC1 envelope...", canEdit);
+        }
         menu.addSeparator();
         menu.addItem(4, linked > 1 ? "Make unique (linked with " + juce::String(linked - 1) + (linked == 2 ? " other cell)" : " other cells)") : juce::String("Make unique"), canEdit && (linked > 1 || d.selectedClip().rackClip != 0));
         struct MoveTarget { int track, scene; std::uint32_t trackId, sceneId; };
@@ -485,6 +495,9 @@ public:
                              ? "Set the project tempo from this clip (heard " + juce::String(sourceClip.audio->detectedBpm, 1) + " BPM)"
                              : juce::String("Set the project tempo from this clip (detect)"),
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed());
+        if (sourceClip.isAudioClip())   // PARITY-29: audio → Groove Pool
+            menu.addItem(extractAudioGroove, "Extract groove from audio to Groove Pool",
+                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && onAddGrooveToPool != nullptr);
         if (sourceClip.isAudioClip())
             menu.addItem(matchTempo, "Match to the project tempo (new clip in the next empty cell)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);
@@ -492,6 +505,9 @@ public:
             menu.addItem(pitchCorrect, d.musicalScale.defined ? "Pitch-correct to the project scale (new clip in the next empty cell)"
                                                              : "Pitch-correct to the project scale (set a project scale first)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && d.musicalScale.defined && generatedAudioFolder != nullptr);
+        if (sourceClip.isAudioClip())   // PITCH-01 part 2
+            menu.addItem(editNotePitch, "Edit note pitch... (new clip in the next empty cell)",
+                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);
         if (sourceClip.isAudioClip()) {
             menu.addItem(transposeAudio, "Transpose and detune...",
                          canEdit && sourceClip.audio && !controller.audioLoopActive()
@@ -534,7 +550,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99) || choice == multisampleScene || choice == multisampleTrack;
-            if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == editVelocityEnvelope || choice == editCcEnvelope || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == editNotePitch || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -658,6 +674,19 @@ public:
                 if (found.result.changed) safe->structureChanged(false);
                 return;
             }
+            if (choice == extractAudioGroove) {
+                if (!safe->onAddGrooveToPool) return;
+                const auto clip = c.document().clip(track, scene);
+                if (!clip.isAudioClip() || clip.audio == nullptr) { safe->setImportStatus("That cell has no audio.", {}); return; }
+                const auto extracted = groove::extractFromClip(*clip.audio, c.document().bpm);
+                if (!extracted.value) { safe->setImportStatus(extracted.error, {}); return; }
+                auto name = clip.audioFileName.trim();
+                if (name.isEmpty()) name = juce::File(clip.audioFilePath).getFileNameWithoutExtension();
+                if (name.isEmpty()) name = "Audio groove";
+                if (!safe->onAddGrooveToPool(name, extracted.value->groove)) return;
+                safe->setImportStatus("Heard " + juce::String(extracted.value->bpm, 1) + " BPM; added the groove to the Groove Pool. Commit or play it live from Create.", {});
+                return;
+            }
             if (choice == matchTempo) {
                 if (!safe->generatedAudioFolder) return;
                 const auto made = command::matchClipToTempo(c, track, scene, safe->generatedAudioFolder());
@@ -675,6 +704,12 @@ public:
                 if (made.result.changed) safe->structureChanged(false);
                 return;
             }
+            if (choice == editVelocityEnvelope || choice == editCcEnvelope) {
+                safe->askMidiEnvelope(track, scene, choice == editVelocityEnvelope
+                    ? timeline::ClipEnvelopeTarget::velocity : timeline::ClipEnvelopeTarget::cc);
+                return;
+            }
+            if (choice == editNotePitch) { safe->askNotePitch(track, scene, audio); return; }
             if (choice == transposeAudio) { safe->askAudioPitch(track, scene, audio); return; }
             if (choice == loopAudio) {
                 const auto clip = c.document().clip(track, scene);
@@ -734,6 +769,159 @@ public:
     // while the Song or a count-in is what plays).
     std::function<void(bool started)> onLaunched;
     std::function<void()> onClearClip;                  // refresh after the selected clip was cleared (already committed)
+    void askMidiEnvelope(int track, int scene, timeline::ClipEnvelopeTarget target) {
+        const auto& doc = controller.document();
+        if (!doc.isValidCell(track, scene) || !controller.canEditMidiClips()
+            || doc.tracks[static_cast<std::size_t>(track)].settings.frozen()) return;
+        const auto cell = doc.cellClip(track, scene);
+        const auto source = doc.clip(track, scene);
+        if (!cell || source.isAudioClip() || source.rackClip != 0) return;
+
+        const bool velocity = target == timeline::ClipEnvelopeTarget::velocity;
+        const auto& existing = velocity ? source.pattern->velocityEnvelope : source.pattern->ccEnvelope;
+        const auto length = static_cast<std::int64_t>(source.pattern->loopSteps) * PianoRollPattern::ticksPerStep;
+        juce::String text;
+        for (const auto& point : existing.points) {
+            if (text.isNotEmpty()) text += ", ";
+            // Round-trip a float through the text field without changing it on Apply.
+            std::array<char, 32> number{};
+            const auto encoded = std::to_chars(number.data(), number.data() + number.size(), point.value);
+            text += juce::String(point.tick) + ":" + juce::String::fromUTF8(number.data(), static_cast<int>(encoded.ptr - number.data()));
+        }
+        const auto title = velocity ? "Velocity envelope" : "CC1 envelope";
+        juce::Component::SafePointer<SessionView> safe(this);
+        auto apply = [safe, track, scene, cell, scope = doc.identityScope, original = source.pattern, target, length]
+            (const juce::String& points, const juce::String& repeat) {
+                if (!safe) return;
+                const auto& current = safe->controller.document();
+                if (current.identityScope != scope || !current.isValidCell(track, scene)
+                    || current.cellClip(track, scene) != cell || current.clip(track, scene).pattern != original
+                    || current.clip(track, scene).isAudioClip() || current.clip(track, scene).rackClip != 0
+                    || !safe->controller.canEditMidiClips() || current.tracks[static_cast<std::size_t>(track)].settings.frozen()) {
+                    safe->setImportStatus("That MIDI clip changed. Open the clip menu again.", {}); return;
+                }
+                auto envelope = MidiClipEnvelope::parse(points.toStdString(), repeat.toStdString(), target, length);
+                if (!envelope) {
+                    safe->setImportStatus("Enter up to 64 increasing tick:value pairs within the clip or repeat length. Clear the points and set repeat to zero to remove the envelope.", {});
+                    return;
+                }
+                auto edited = std::make_shared<PianoRollPattern>(*original);
+                const bool velocity = target == timeline::ClipEnvelopeTarget::velocity;
+                (velocity ? edited->velocityEnvelope : edited->ccEnvelope) = std::move(*envelope);
+                const auto result = command::CommandEngine(safe->controller).batch(
+                    {command::SetClipNotes{track, scene, edited}}, velocity ? "Edit velocity envelope" : "Edit CC1 envelope");
+                if (!result.ok) safe->setImportStatus(result.error, {});
+                else if (result.changed) {
+                    safe->setImportStatus("MIDI clip envelope updated.", {});
+                    if (safe->onCellContentChanged) safe->onCellContentChanged();
+                }
+            };
+        if (midiEnvelopePrompt) {
+            midiEnvelopePrompt(title, text, juce::String(existing.repeat), std::move(apply));
+            return;
+        }
+        auto* dialog = new juce::AlertWindow(title,
+            velocity ? "Scale note velocity from 0 to 2. One is the written velocity."
+                     : "Set modulation wheel position from 0 to 1.",
+            juce::MessageBoxIconType::NoIcon, this);
+        dialog->addTextEditor("points", text, "Tick:value pairs, separated by commas (960 ticks/beat)");
+        dialog->addTextEditor("repeat", juce::String(existing.repeat), "Repeat in ticks (0 follows clip)");
+        dialog->getTextEditor("points")->setInputRestrictions(4096, "0123456789.,: +-eE");
+        dialog->getTextEditor("repeat")->setInputRestrictions(8, "0123456789");
+        dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create(
+            [dialog, apply = std::move(apply)](int choice) {
+                if (choice == 1) apply(dialog->getTextEditorContents("points"), dialog->getTextEditorContents("repeat"));
+            }), true);
+    }
+
+    std::function<void(const juce::String&, const juce::String&, const juce::String&,
+        std::function<void(const juce::String&, const juce::String&)>)> midiEnvelopePrompt;
+    // PITCH-01 part 2: the notes found in an audio clip, each with a slider for how far to move it (semitones).
+    struct NotePitchRows : juce::Component {
+        NotePitchRows(const std::vector<pitch_notes::Note>& found, double rate) : notes(found) {
+            for (std::size_t i = 0; i < notes.size(); ++i) {
+                auto label = std::make_unique<juce::Label>();
+                const int midi = static_cast<int>(std::lround(notes[i].midi));
+                const int cents = static_cast<int>(std::lround((notes[i].midi - midi) * 100.0));
+                label->setText(juce::String(i + 1) + ".  " + juce::MidiMessage::getMidiNoteName(midi, true, true, 3) + (cents == 0 ? juce::String{} : (cents > 0 ? " +" : " ") + juce::String(cents) + " c")
+                               + "   " + juce::String(static_cast<double>(notes[i].start) / rate, 2) + " - " + juce::String(static_cast<double>(notes[i].end) / rate, 2) + " s", juce::dontSendNotification);
+                auto slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+                slider->setRange(-pitch_notes::maxSemitones, pitch_notes::maxSemitones, 0.01);
+                slider->setDoubleClickReturnValue(true, 0.0);
+                slider->setValue(0.0, juce::dontSendNotification);
+                slider->setTextValueSuffix(" st");
+                slider->setName("Note " + juce::String(i + 1) + " semitones");
+                addAndMakeVisible(*label); addAndMakeVisible(*slider);
+                labels.push_back(std::move(label)); sliders.push_back(std::move(slider));
+            }
+            setSize(480, static_cast<int>(notes.size()) * rowHeight);
+        }
+        void resized() override {
+            for (std::size_t i = 0; i < sliders.size(); ++i) {
+                auto row = getLocalBounds().withTrimmedTop(static_cast<int>(i) * rowHeight).removeFromTop(rowHeight).reduced(2);
+                labels[i]->setBounds(row.removeFromLeft(190));
+                sliders[i]->setBounds(row);
+            }
+        }
+        std::vector<pitch_notes::Edit> edits() const {
+            std::vector<pitch_notes::Edit> out;
+            for (std::size_t i = 0; i < notes.size(); ++i)
+                if (std::abs(sliders[i]->getValue()) > 1e-9) out.push_back({notes[i].start, notes[i].end, sliders[i]->getValue()});
+            return out;
+        }
+        static constexpr int rowHeight = 28;
+        std::vector<pitch_notes::Note> notes;
+        std::vector<std::unique_ptr<juce::Label>> labels;
+        std::vector<std::unique_ptr<juce::Slider>> sliders;
+    };
+
+    void askNotePitch(int track, int scene, const std::shared_ptr<const SessionAudioClip>& source) {
+        const auto& doc = controller.document();
+        if (!doc.isValidCell(track, scene) || !source || doc.clip(track, scene).audio != source) {
+            setImportStatus("The audio changed. Open the clip menu again.", {});
+            return;
+        }
+        if (source->streamed() || source->keyZones || static_cast<double>(source->frames) / source->sampleRate > pitch_notes::maxSeconds) {
+            setImportStatus("Note pitch editing needs the clip's audio decoded in memory, at most one minute long.", {});
+            return;
+        }
+        const auto notes = pitch_notes::detect(*source);
+        if (notes.empty()) {
+            setImportStatus("No notes were found in that clip. Note editing reads one voice or instrument at a time.", {});
+            return;
+        }
+        const auto cell = doc.cellClip(track, scene);
+        const auto scope = doc.identityScope;
+        auto* dialog = new juce::AlertWindow("Edit note pitch", "Move notes by semitones. Double-click a slider to reset it. The result is a new clip; the original stays.",
+                                             juce::MessageBoxIconType::NoIcon, this);
+        auto* rows = new NotePitchRows(notes, source->sampleRate);
+        auto* view = new juce::Viewport();
+        view->setViewedComponent(rows, true);
+        view->setSize(500, std::min(rows->getHeight() + 2, 8 * NotePitchRows::rowHeight));
+        view->setScrollBarsShown(true, false);
+        dialog->addCustomComponent(view);
+        dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<SessionView> safe(this);
+        juce::Component::SafePointer<NotePitchRows> safeRows(rows);
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, safeRows, track, scene, source, cell, scope](int choice) {
+            if (!safe || !safeRows || choice != 1 || !safe->generatedAudioFolder) return;
+            const auto& current = safe->controller.document();
+            if (current.identityScope != scope || !current.isValidCell(track, scene)
+                || current.cellClip(track, scene) != cell || current.clip(track, scene).audio != source) {
+                safe->setImportStatus("The audio changed. Open the clip menu again.", {});
+                return;
+            }
+            const auto edits = safeRows->edits();
+            if (edits.empty()) { safe->setImportStatus("No note was moved.", {}); return; }
+            const auto made = command::editNotePitch(safe->controller, track, scene, safe->generatedAudioFolder(), edits);
+            safe->setImportStatus(made.result.ok ? "Edited copy in scene " + juce::String(made.scene + 1) + ". One Undo removes it." : made.result.error,
+                                  made.result.ok ? made.file.getFullPathName() : juce::String{});
+            if (made.result.changed) safe->structureChanged(false);
+        }), true);
+    }
     void askAudioPitch(int track, int scene, const std::shared_ptr<const SessionAudioClip>& source) {
         const auto& doc = controller.document();
         if (!doc.isValidCell(track, scene) || !source || doc.clip(track, scene).audio != source) {
@@ -777,6 +965,9 @@ public:
     // Optional presenter for deterministic UI tests and alternative menu hosts.
     // The native asynchronous popup remains the default.
     std::function<void(juce::PopupMenu, std::function<void(int)>)> trackMenuLauncher, sceneMenuLauncher;
+    std::function<void(const juce::String&, const juce::String&, std::function<void(const juce::String&)>)> notePrompt;   // REQ-13; tests
+    juce::File colourOnRenameFile;   // REQ-12: set by the host; the option is on while this file exists
+    bool colourOnRename{false};
     std::function<void(const juce::String&, const juce::String&, std::function<void(const juce::String&)>)> namePrompt;
     std::function<void(int, bool)> onTrackMixEdited;    // legacy host hook; Session controls now use commands
     std::function<void(int)> onTrackMixCommandExecuted; // mixer command already committed; refresh only
@@ -1228,6 +1419,10 @@ private:
         menu.addSeparator();
         menu.addItem(4, "Add track", d.canAddTrack());
         menu.addItem(5, "Delete track", d.trackCount() > 1);
+        menu.addSeparator();
+        menu.addItem(8, "Notes...", controller.canEditMidiClips(), d.tracks[static_cast<std::size_t>(track)].notes.isNotEmpty());
+        menu.addItem(6, "Colour tracks by name", !coloursByName().empty());
+        menu.addItem(7, "Colour a track by name when renaming it", true, colourOnRename);
         // Drum or string settings (INST-06, INST-05) when the track's synth plays a drum or string preset.
         const auto& settings = d.tracks[static_cast<std::size_t>(track)].settings;
         const auto plays = [&settings](Waveform kind) {
@@ -1251,6 +1446,12 @@ private:
             else if (result == 3) safe->executeTrackCommand(command::MoveTrack{track, track + 1});
             else if (result == 4) safe->executeTrackCommand(command::CreateTrack{});
             else if (result == 5) safe->executeTrackCommand(command::DeleteTrack{track});
+            else if (result == 6) safe->colourTracksByName();
+            else if (result == 8) safe->editTrackNotes(track);
+            else if (result == 7) {
+                safe->colourOnRename = !safe->colourOnRename;
+                colour_names::saveColourOnRename(safe->colourOnRenameFile, safe->colourOnRename);
+            }
         };
         if (trackMenuLauncher) { trackMenuLauncher(std::move(menu), std::move(done)); return; }
         menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), std::move(done));
@@ -1258,8 +1459,8 @@ private:
 
     void showSceneMenu(int scene) {
         constexpr int selectScene = 6, disableSceneFollow = 7, copyPreviousFollow = 8;
-        // 7.4 part 3: the tempo (1000 + BPM; 1000 keeps it) and time signature (1400 + an entry of sceneMeters; 1400 keeps it) a scene starts at.
-        constexpr int sceneTempoBase = 1000, sceneMeterBase = 1400;
+        // 7.4 part 3: the tempo (1000 + an entry of sceneTempos, whose first keeps it; 1300 types one) and time signature (1400 + an entry of sceneMeters; 1400 keeps it) a scene starts at.
+        constexpr int sceneTempoBase = 1000, sceneTempoType = 1300, sceneMeterBase = 1400;
         const auto& d = controller.document(); if (scene < 0 || scene >= d.sceneCount()) return;
         const auto& target = d.scenes[static_cast<std::size_t>(scene)];
         const auto id = target.id, scope = d.identityScope;
@@ -1268,6 +1469,7 @@ private:
         const auto previousFollow = previous ? previous->follow : SceneFollow{};
         const auto targetFollow = target.follow;
         const bool idle = controller.canEditMidiClips();
+        std::vector<double> sceneTempos{0.0};   // what each tempo entry of the menu sets
         juce::PopupMenu menu; menu.addSectionHeader(d.scenes[static_cast<std::size_t>(scene)].name);
         menu.addItem(selectScene, "Select scene without launching", idle && scene != d.selectedScene);
         menu.addSeparator();
@@ -1303,10 +1505,16 @@ private:
             const auto& trigger = d.scenes[static_cast<std::size_t>(scene)].trigger;
             juce::PopupMenu tempos, meters;
             tempos.addItem(sceneTempoBase, "Keep the current tempo", true, !trigger.hasTempo());
-            if (d.bpm != trigger.tempo) tempos.addItem(sceneTempoBase + d.bpm, "Project tempo (" + juce::String(d.bpm) + " BPM)", true, false);
-            for (int bpm = 60; bpm <= 200; bpm += 10) tempos.addItem(sceneTempoBase + bpm, juce::String(bpm) + " BPM", true, trigger.tempo == bpm);
-            if (trigger.hasTempo() && (trigger.tempo < 60 || trigger.tempo > 200 || trigger.tempo % 10 != 0))
-                tempos.addItem(sceneTempoBase + trigger.tempo, juce::String(trigger.tempo) + " BPM", true, true);
+            const auto offer = [&](double bpm, const juce::String& title) {
+                tempos.addItem(sceneTempoBase + static_cast<int>(sceneTempos.size()), title, true, trigger.tempo == bpm);
+                sceneTempos.push_back(bpm);
+            };
+            const auto bpmTitle = [](double bpm) { return tempo_edit::bpmText(bpm) + " BPM"; };
+            if (d.bpm != trigger.tempo) offer(d.bpm, "Project tempo (" + bpmTitle(d.bpm) + ")");
+            for (int bpm = 60; bpm <= 200; bpm += 10) offer(bpm, bpmTitle(bpm));
+            if (trigger.hasTempo() && std::find(sceneTempos.begin(), sceneTempos.end(), trigger.tempo) == sceneTempos.end())
+                offer(trigger.tempo, bpmTitle(trigger.tempo));
+            tempos.addItem(sceneTempoType, "Type a tempo...");
             meters.addItem(sceneMeterBase, "Keep the current time signature", true, !trigger.hasMeter());
             for (std::size_t i = 0; i < sceneMeters.size(); ++i)
                 meters.addItem(sceneMeterBase + 1 + static_cast<int>(i), juce::String(sceneMeters[i][0]) + "/" + juce::String(sceneMeters[i][1]), true,
@@ -1315,13 +1523,13 @@ private:
             both.addSubMenu("Tempo", tempos); both.addSubMenu("Time signature", meters);
             juce::String summary = "Scene tempo and time signature";
             if (trigger.hasTempo() || trigger.hasMeter())
-                summary += ": " + juce::String(trigger.hasTempo() ? juce::String(trigger.tempo) + " BPM" : juce::String("tempo kept"))
+                summary += ": " + juce::String(trigger.hasTempo() ? tempo_edit::bpmText(trigger.tempo) + " BPM" : juce::String("tempo kept"))
                     + (trigger.hasMeter() ? ", " + juce::String(sceneMeterText(trigger)) : juce::String());
             menu.addSubMenu(summary, both, idle, nullptr, trigger.hasTempo() || trigger.hasMeter());
         }
         menu.addSeparator(); menu.addItem(5, "Delete scene", idle && scene_edit::refusal(d, {scene_edit::Kind::remove, scene}).isEmpty());
         juce::Component::SafePointer<SessionView> safe(this);
-        std::function<void(int)> done = [safe, scene, id, scope, previousId, previousFollow, targetFollow](int result) {
+        std::function<void(int)> done = [safe, scene, id, scope, previousId, previousFollow, targetFollow, sceneTempos](int result) {
             if (!safe) return;
             const auto& current = safe->controller.document();
             if (current.identityScope != scope || scene >= current.sceneCount() || current.scenes[static_cast<std::size_t>(scene)].id != id) return;
@@ -1335,11 +1543,10 @@ private:
                 safe->controller.selectClip(current.selectedTrack, scene);
                 safe->selectionChanged();
             }
-            else if (result >= sceneTempoBase && result <= sceneTempoBase + SceneTrigger::maxTempo) {
-                const auto trigger = current.scenes[static_cast<std::size_t>(scene)].trigger;
-                const int tempo = result == sceneTempoBase ? 0 : result - sceneTempoBase;
-                if (tempo != trigger.tempo) safe->executeTrackCommand(command::SetSceneTrigger{scene, tempo, trigger.numerator, trigger.denominator});
+            else if (result >= sceneTempoBase && result < sceneTempoBase + static_cast<int>(sceneTempos.size())) {
+                safe->setSceneTempo(scene, sceneTempos[static_cast<std::size_t>(result - sceneTempoBase)]);
             }
+            else if (result == sceneTempoType) safe->typeSceneTempo(scene);
             else if (result >= sceneMeterBase && result <= sceneMeterBase + static_cast<int>(sceneMeters.size())) {
                 const auto trigger = current.scenes[static_cast<std::size_t>(scene)].trigger;
                 const int pick = result - sceneMeterBase;
@@ -1393,8 +1600,73 @@ private:
                 const auto& d = controller.document();
                 if (d.identityScope != scope) return;
                 const int slot = d.trackSlot(id, TrackRole::session);
-                if (slot >= 0) executeTrackCommand(command::RenameTrack{slot, name});
+                if (slot >= 0) renameTrackTo(slot, name);
             });
+    }
+
+    void editTrackNotes(int track) {
+        if (track < 0 || track >= controller.document().trackCount()) return;
+        const auto id = controller.document().trackId(TrackRole::session, track);
+        const auto scope = controller.document().identityScope;
+        const auto& current = controller.document().tracks[static_cast<std::size_t>(track)];
+        juce::Component::SafePointer<SessionView> safe(this);
+        auto apply = [safe, id, scope](const juce::String& text) {
+            if (!safe || safe->controller.document().identityScope != scope) return;
+            const int slot = safe->controller.document().trackSlot(id, TrackRole::session);
+            if (slot >= 0) safe->executeTrackCommand(command::SetTrackNotes{slot, text});
+        };
+        const auto title = "Notes on " + current.name;
+        if (notePrompt) notePrompt(title, current.notes, std::move(apply));
+        else showNoteBox(*this, title, current.notes, timeline::maxNoteCharacters, std::move(apply));
+    }
+
+    // The tracks whose names ask for a colour they do not have.
+    std::vector<command::Command> coloursByName() const {
+        std::vector<command::Command> commands;
+        const auto& tracks = controller.document().tracks;
+        for (int t = 0; t < controller.document().trackCount(); ++t) {
+            const auto& track = tracks[static_cast<std::size_t>(t)];
+            const int colour = colour_names::colourFor(track.name);
+            if (colour >= 0 && colour != track.colour) commands.push_back(command::ColorTrack{t, colour});
+        }
+        return commands;
+    }
+
+    void colourTracksByName() {
+        const auto commands = coloursByName();
+        if (commands.empty()) return;
+        if (command::CommandEngine(controller).batch(commands, "Colour tracks by name").changed) structureChanged(true);
+    }
+
+    // With the option on, a track still wearing the colour its place gave it takes its new name's colour, in the same Undo step.
+    void renameTrackTo(int slot, const juce::String& name) {
+        const int colour = colour_names::colourFor(name);
+        const int now = controller.document().tracks[static_cast<std::size_t>(slot)].colour;
+        if (!colourOnRename || colour < 0 || colour == now || now != slot % track_structure::colourCount) {
+            executeTrackCommand(command::RenameTrack{slot, name});
+            return;
+        }
+        if (command::CommandEngine(controller).batch({command::RenameTrack{slot, name}, command::ColorTrack{slot, colour}}, "Rename track").changed)
+            structureChanged(true);
+    }
+
+    void setSceneTempo(int scene, double tempo) {
+        const auto trigger = controller.document().scenes[static_cast<std::size_t>(scene)].trigger;
+        if (tempo != trigger.tempo) executeTrackCommand(command::SetSceneTrigger{scene, tempo, trigger.numerator, trigger.denominator});
+    }
+
+    void typeSceneTempo(int scene) {
+        const auto& d = controller.document(); if (scene < 0 || scene >= d.sceneCount()) return;
+        const auto id = d.scenes[static_cast<std::size_t>(scene)].id, scope = d.identityScope;
+        const auto tempo = d.scenes[static_cast<std::size_t>(scene)].trigger.tempo;
+        juce::Component::SafePointer<SessionView> safe(this);
+        askForName("Scene tempo (20 to 999 BPM)", tempo_edit::bpmText(tempo != 0 ? tempo : d.bpm), [safe, id, scope](const juce::String& text) {
+            if (!safe || safe->controller.document().identityScope != scope) return;
+            const double typed = text.trim().getDoubleValue();   // text that is not a number reads 0, which is refused
+            if (!timeline::validTempo(typed)) { safe->setImportStatus("A scene tempo is 20 to 999 BPM.", {}); return; }
+            const auto& current = safe->controller.document();
+            for (int s = 0; s < current.sceneCount(); ++s) if (current.scenes[static_cast<std::size_t>(s)].id == id) { safe->setSceneTempo(s, typed); break; }
+        }, "Set");
     }
 
     void renameSceneAt(int scene) {
@@ -1410,11 +1682,11 @@ private:
         });
     }
 
-    void askForName(const juce::String& title, const juce::String& current, std::function<void(const juce::String&)> apply) {
+    void askForName(const juce::String& title, const juce::String& current, std::function<void(const juce::String&)> apply, const juce::String& accept = "Rename") {
         if (namePrompt) { namePrompt(title, current, std::move(apply)); return; }
         auto* window = new juce::AlertWindow(title, {}, juce::MessageBoxIconType::NoIcon, this);
         window->addTextEditor("name", current);
-        window->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton(accept, 1, juce::KeyPress(juce::KeyPress::returnKey));
         window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<SessionView> safe(this);
         window->enterModalState(true, juce::ModalCallbackFunction::create(

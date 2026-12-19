@@ -6,7 +6,11 @@
 
 namespace alien {
 
-struct MidiOutputDevice { std::string identifier, name; bool operator==(const MidiOutputDevice&) const = default; };
+struct MidiOutputDevice {
+    std::string identifier, name;
+    bool umpCapable{};
+    bool operator==(const MidiOutputDevice&) const = default;
+};
 
 class MidiOutputConnection {
 public:

@@ -161,5 +161,17 @@ inline void stemSeparationTests() {
                     && planned[3].trackName == "Vocals" && planned[3].file == folder.getChildFile("Vocals.wav"), "a complete folder plans four tracks in order and ignores other files");
         folder.deleteRecursively();
     }
+    {   // PARITY-35 part 2: the stems go under the earliest aligned Song clip that is still heard, and mute only it.
+        namespace stems = alien::stem_import;
+        requireStem(!stems::underOriginal({}), "no Song clip of the file offers no line-up");
+        requireStem(!stems::underOriginal({{7, 960, false, false}, {8, 0, true, true}}),
+                    "a trimmed, warped or transposed clip, or one already muted, is not lined up with");
+        const auto placed = stems::underOriginal({{5, 3840, false, true}, {9, 1920, false, true}, {3, 1920, false, true}, {4, 0, false, false}});
+        requireStem(placed && placed->tick == 1920 && placed->mute == std::vector<std::uint32_t>{3},
+                    "the earliest aligned clip wins (lowest id on a tie) and only it is muted");
+        const auto cursor = stems::atTick(7680);
+        requireStem(cursor.tick == 7680 && cursor.mute.empty() && stems::atTick(-5).tick == 0,
+                    "at the cursor mutes nothing and never starts before the Song");
+    }
     std::cout << "PASS: stem separation pipeline\n";
 }

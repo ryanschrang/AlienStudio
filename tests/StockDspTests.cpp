@@ -1243,6 +1243,123 @@ static void autoFilterTests() {
     check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "auto filter sanitises invalid inputs and settings");
 }
 
+static void cabinetAmpTests() {
+    const auto input = sine(220, .45, 24000);
+    const auto render = [&](CabinetAmp::Settings settings, int block = 512) {
+        CabinetAmp e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 24000;) {
+            const int n = std::min(block, 24000 - at);
+            e.process(l.data() + at, r.data() + at, n, settings); at += n;
+        }
+        return std::pair{l, r};
+    };
+    CabinetAmp::Settings dry{}; dry.mix = 0; dry.driveDb = 24;
+    check(render(dry) == std::pair{input, input}, "cabinet/amp zero mix is exact dry");
+    CabinetAmp::Settings crunch{}; crunch.driveDb = 24; crunch.character = CabinetAmp::Character::crunch;
+    crunch.cab = CabinetAmp::Cab::closed2x12; crunch.mix = 1;
+    const auto wet = render(crunch);
+    check(wet.first != input && wet.second != input, "cabinet/amp wet path colours both channels");
+    CabinetAmp::Settings clean = crunch; clean.character = CabinetAmp::Character::clean; clean.driveDb = 6;
+    check(render(clean).first != wet.first, "cabinet/amp character changes the saturation curve");
+    CabinetAmp::Settings open = crunch; open.cab = CabinetAmp::Cab::openBack;
+    check(render(open).first != wet.first, "cabinet/amp cab type changes the filter bank");
+    CabinetAmp::Settings dull = crunch; dull.tone = 0.05;
+    CabinetAmp::Settings bright = crunch; bright.tone = 0.95;
+    check(render(dull).first != render(bright).first, "cabinet/amp tone tilts presence");
+    {
+        CabinetAmp e; e.prepare(rate); std::vector<float> l(24000, .95f), r = l;
+        e.process(l.data(), r.data(), 24000, {36, CabinetAmp::Character::hot, CabinetAmp::Cab::closed4x12, .8, 1, 0});
+        bool valid = true; for (float v : l) valid = valid && finite(v) && std::abs(v) <= 1.05f;
+        check(valid, "cabinet/amp stays bounded with heavy hot drive");
+    }
+    const auto reference = render(crunch, 512);
+    for (int block : {1, 37, 1024}) check(render(crunch, block) == reference, "cabinet/amp independent of host block size");
+    CabinetAmp e; e.prepare(rate); auto l = input, r = input; e.process(l.data(), r.data(), 24000, crunch); const auto first = l;
+    e.reset(); l = input; r = input; e.process(l.data(), r.data(), 24000, crunch); check(l == first, "cabinet/amp reset clears filter state and control history");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    CabinetAmp::Settings bad{}; bad.driveDb = 100; bad.tone = -2; bad.mix = 5; bad.outputDb = 99;
+    e.process(l.data(), r.data(), 3, bad);
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "cabinet/amp sanitises invalid inputs and settings");
+}
+
+static void beatRepeatTests() {
+    const auto input = sine(220, .45, 48000);
+    const auto render = [&](BeatRepeat::Settings settings, int block = 512) {
+        BeatRepeat e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 48000;) {
+            const int n = std::min(block, 48000 - at);
+            e.process(l.data() + at, r.data() + at, n, settings); at += n;
+        }
+        return std::pair{l, r};
+    };
+    BeatRepeat::Settings dry{}; dry.mix = 0; dry.gate = 1; dry.interval = 1; dry.bpm = 120;
+    check(render(dry) == std::pair{input, input}, "beat repeat zero mix is exact dry");
+    BeatRepeat::Settings gatedOff = dry; gatedOff.mix = 1; gatedOff.gate = 0;
+    check(render(gatedOff) == std::pair{input, input}, "beat repeat zero gate is exact dry");
+    BeatRepeat::Settings wet{}; wet.mix = 1; wet.gate = 1; wet.interval = 1; wet.variation = 0; wet.bpm = 120;
+    const auto stutter = render(wet);
+    check(stutter.first != input && stutter.second != input, "beat repeat wet path changes both channels");
+    BeatRepeat::Settings shortGrid = wet; shortGrid.interval = 0; // 1/32
+    BeatRepeat::Settings longGrid = wet; longGrid.interval = 4; // 1/4
+    check(render(shortGrid).first != render(longGrid).first, "beat repeat interval changes the capture grid");
+    BeatRepeat::Settings varied = wet; varied.variation = 1;
+    check(render(varied).first != stutter.first, "beat repeat variation changes loop pitch");
+    {
+        BeatRepeat e; e.prepare(rate); std::vector<float> l(48000, .95f), r = l;
+        e.process(l.data(), r.data(), 48000, {7, 1, 1, 1, 60});
+        bool valid = true; for (float v : l) valid = valid && finite(v) && std::abs(v) <= 1.05f;
+        check(valid, "beat repeat stays bounded on long interval with full variation");
+    }
+    const auto reference = render(wet, 512);
+    for (int block : {1, 37, 1024}) check(render(wet, block) == reference, "beat repeat independent of host block size");
+    BeatRepeat e; e.prepare(rate); auto l = input, r = input; e.process(l.data(), r.data(), 48000, wet); const auto first = l;
+    e.reset(); l = input; r = input; e.process(l.data(), r.data(), 48000, wet); check(l == first, "beat repeat reset clears history and control state");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    BeatRepeat::Settings bad{}; bad.interval = 99; bad.gate = 5; bad.variation = -2; bad.mix = 8; bad.bpm = -10;
+    e.process(l.data(), r.data(), 3, bad);
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "beat repeat sanitises invalid inputs and settings");
+}
+
+static void grainDelayTests() {
+    const auto input = sine(220, .45, 48000);
+    const auto render = [&](GrainDelay::Settings settings, int block = 512) {
+        GrainDelay e; e.prepare(rate); auto l = input, r = input;
+        for (int at = 0; at < 48000;) {
+            const int n = std::min(block, 48000 - at);
+            e.process(l.data() + at, r.data() + at, n, settings); at += n;
+        }
+        return std::pair{l, r};
+    };
+    GrainDelay::Settings dry{}; dry.mix = 0; dry.sizeMs = 40; dry.density = 1; dry.pitch = 0;
+    check(render(dry) == std::pair{input, input}, "grain delay zero mix is exact dry");
+    GrainDelay::Settings wet{}; wet.mix = 1; wet.sizeMs = 40; wet.density = 0.8; wet.pitch = 0;
+    const auto cloud = render(wet);
+    check(cloud.first != input && cloud.second != input, "grain delay wet path changes both channels");
+    GrainDelay::Settings shortGrain = wet; shortGrain.sizeMs = 8;
+    GrainDelay::Settings longGrain = wet; longGrain.sizeMs = 120;
+    check(render(shortGrain).first != render(longGrain).first, "grain delay size changes the grain window");
+    GrainDelay::Settings down = wet; down.pitch = -12; down.density = 0; // density 0 → no pitch scatter
+    GrainDelay::Settings up = wet; up.pitch = 12; up.density = 0;
+    check(render(down).first != render(up).first, "grain delay pitch changes grain playback rate");
+    GrainDelay::Settings sparse = wet; sparse.density = 0;
+    GrainDelay::Settings dense = wet; dense.density = 1;
+    check(render(sparse).first != render(dense).first, "grain delay density changes spawn rate");
+    {
+        GrainDelay e; e.prepare(rate); std::vector<float> l(48000, .95f), r = l;
+        e.process(l.data(), r.data(), 48000, {150, 12, 1, 1});
+        bool valid = true; for (float v : l) valid = valid && finite(v) && std::abs(v) <= 1.25f;
+        check(valid, "grain delay stays bounded on dense pitched grains");
+    }
+    const auto reference = render(wet, 512);
+    for (int block : {1, 37, 1024}) check(render(wet, block) == reference, "grain delay independent of host block size");
+    GrainDelay e; e.prepare(rate); auto l = input, r = input; e.process(l.data(), r.data(), 48000, wet); const auto first = l;
+    e.reset(); l = input; r = input; e.process(l.data(), r.data(), 48000, wet); check(l == first, "grain delay reset clears history and grains");
+    e.prepare(rate); l = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), .2f}; r = l;
+    GrainDelay::Settings bad{}; bad.sizeMs = 999; bad.pitch = 99; bad.density = -2; bad.mix = 8;
+    e.process(l.data(), r.data(), 3, bad);
+    check(std::all_of(l.begin(), l.end(), [](float v) { return finite(v); }), "grain delay sanitises invalid inputs and settings");
+}
+
 #include "MultibandDspTests.h"
 #include "ConvolutionDspTests.h"
 int main() {
@@ -1274,7 +1391,10 @@ int main() {
     softClipTests();
     vinylTests();
     autoFilterTests();
+    cabinetAmpTests();
+    beatRepeatTests();
+    grainDelayTests();
     if (failures) { std::fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive, ring mod, soft clip, vinyl, auto filter)");
+    std::puts("PASS: stock DSP (EQ, compressor, delay, limiter, filter, saturator, utility, autopan, overdrive, ring mod, soft clip, vinyl, auto filter, cabinet/amp, beat repeat, grain delay)");
     return 0;
 }

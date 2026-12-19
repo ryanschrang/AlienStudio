@@ -23,7 +23,7 @@ namespace alien::dsp {
 class PitchCorrector {
 public:
     // `classes`, when not 0, is the set of allowed pitch classes (bit 0 is C) in place of root and scale: the project scale.
-    struct Settings { int root{}; ScaleType scale{ScaleType::chromatic}; float speedMs{}; float mix{1.0f}; std::uint16_t classes{}; };
+    struct Settings { int root{}; ScaleType scale{ScaleType::chromatic}; float speedMs{}; float mix{1.0f}; std::uint16_t classes{}; double forcedRatio{}; };
     static constexpr double windowSeconds = 0.04, lowestHz = 70.0, highestHz = 1000.0;
     static constexpr int hop = 64;   // tracking hop in reduced samples
 
@@ -55,6 +55,8 @@ public:
         const std::uint16_t classes = classesOf(s);
         const double glide = s.speedMs <= 0.0f ? 1.0 : 1.0 - std::exp(-1.0 / (static_cast<double>(s.speedMs) * 0.001 * rate));
         const float mix = std::clamp(s.mix, 0.0f, 1.0f);
+        const bool forced = s.forcedRatio > 0.0;   // PITCH-01 note edits: the caller sets the ratio; nothing is tracked
+        if (forced) targetRatio = std::clamp(s.forcedRatio, 0.25, 4.0);
         for (int i = 0; i < samples; ++i) {
             const float inL = std::isfinite(left[i]) ? left[i] : 0.0f, inR = std::isfinite(right[i]) ? right[i] : 0.0f;
             // Tracking, on the reduced mid signal.
@@ -64,7 +66,7 @@ public:
                 history.back() = static_cast<float>(accumulator / factor);
                 accumulator = 0.0; accumulated = 0;
                 if (filled < history.size()) ++filled;
-                if (++sinceTrack >= hop) { sinceTrack = 0; targetRatio = track(classes); }
+                if (++sinceTrack >= hop) { sinceTrack = 0; if (!forced) targetRatio = track(classes); }
             }
             ratio += glide * (targetRatio - ratio);
             // Shifting: two taps half a window apart, cross-faded.
