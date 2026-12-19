@@ -1972,12 +1972,7 @@ bool ProjectController::hasWarpedAudio() const {
 }
 
 bool ProjectController::hasCachedWarpAudio() const {
-    return std::any_of(doc.timeline.regions.begin(), doc.timeline.regions.end(), [this](const auto& r) {
-        if (r.needsWarpCache()) return true;
-        if (r.warpMode != timeline::WarpMode::livePitchPreserving) return false;
-        const auto source = doc.clip(r.row, r.source).playbackAudio();
-        return source != nullptr && source->streamed();
-    });
+    return std::any_of(doc.timeline.regions.begin(), doc.timeline.regions.end(), [](const auto& r) { return r.needsWarpCache(); });
 }
 
 bool ProjectController::tempoLocked() const {
@@ -2575,7 +2570,6 @@ std::shared_ptr<ArrangementPlayback> ProjectController::captureArrangement() con
     for (const auto id : doc.placementClips()) song->placements.push_back({id, {doc.contentOf(alien::library::ClipId{id}).pattern, nullptr}});
     song->macros = automation_edit::macroPlayback(doc);
     song->lfos = automation_edit::macroLfoPlayback(doc);
-    resolveLiveWarpSources(*song);
     return song;
 }
 

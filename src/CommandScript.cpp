@@ -273,7 +273,7 @@ juce::var arguments(const Command& command) {
                 }
                 object->setProperty("markers", markers);
                 if (edit->warpMode)
-                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : *edit->warpMode == timeline::WarpMode::livePitchPreserving ? "livePitchPreserving" : "pitchPreserving");
+                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : *edit->warpMode == timeline::WarpMode::stretch ? "stretch" : "pitchPreserving");
             }
             if (edit->kind == Kind::moveWarp || edit->kind == Kind::removeWarp) object->setProperty("marker", edit->index);
             if (edit->kind == Kind::addWarp || edit->kind == Kind::moveWarp) object->setProperty("tick", static_cast<juce::int64>(edit->ticks));
@@ -372,11 +372,13 @@ juce::var arguments(const Command& command) {
         object->setProperty("track", c->track);
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
+        user_synth::writeLevels(*object, c->patch);
         return result;
     }
     if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) {
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
+        user_synth::writeLevels(*object, c->patch);
         return result;
     }
     if (const auto* c = std::get_if<SetStepOn>(&command)) { object->setProperty("step", c->step); object->setProperty("on", c->on); return result; }
@@ -677,6 +679,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     {
         juce::StringArray livePatchArgs{"base"};
         for (const auto& control : user_synth::controls) livePatchArgs.add(control.key);
+        livePatchArgs.add(user_synth::levelsKey);
         allowed[226] = livePatchArgs;
     }
     allowed[227] = juce::StringArray{"track", "text"};
@@ -686,6 +689,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     {
         juce::StringArray trackPatchArgs{"track", "base"};
         for (const auto& control : user_synth::controls) trackPatchArgs.add(control.key);
+        trackPatchArgs.add(user_synth::levelsKey);
         allowed[231] = trackPatchArgs;
     }
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
@@ -907,8 +911,8 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             std::optional<timeline::WarpMode> mode;
             if (const auto value = object != nullptr ? object->getProperty("mode") : juce::var{}; !value.isVoid()) {
                 if (value.isString() && value.toString() == "repitch") mode = timeline::WarpMode::repitch;
+                else if (value.isString() && value.toString() == "stretch") mode = timeline::WarpMode::stretch;
                 else if (value.isString() && value.toString() == "pitchPreserving") mode = timeline::WarpMode::pitchPreserving;
-                else if (value.isString() && value.toString() == "livePitchPreserving") mode = timeline::WarpMode::livePitchPreserving;
                 else { error = commandName + " has an invalid warp mode."; ok = false; }
             }
             command = SetSongClipWarp{id, std::move(markers), mode};
@@ -1028,6 +1032,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     }
                     patch.*control.field = static_cast<double>(value);
                 }
+                if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
             }
             command = SetLiveUserPatch{base, patch};
             break;
@@ -1053,6 +1058,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     }
                     patch.*control.field = static_cast<double>(value);
                 }
+                if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
             }
             command = SetTrackUserPatch{track, base, patch};
             break;

@@ -55,15 +55,22 @@ inline constexpr std::array controls{
 // Older preset files contain only the first eight controls.
 inline constexpr std::size_t requiredControlCount = 8;
 
+// INST-04: an additive patch's eight harmonic levels (0..1) are editable too. They are saved as "addLevels", an array of
+// eight numbers, only for additive patches; a file without them keeps the factory base's levels.
+inline bool usesLevels(const Patch& patch) noexcept { return patch.waveform == Waveform::additive; }
+inline bool validLevels(const Patch& patch) noexcept {
+    for (const auto level : patch.addLevels) if (!std::isfinite(level) || level < 0.0f || level > 1.0f) return false;
+    return true;
+}
 // Editable continuous fields only: waveform and other factory fields come from `base`.
 inline bool sameEditable(const Patch& a, const Patch& b) noexcept {
     for (const auto& control : controls)
         if (a.*control.field != b.*control.field) return false;
-    return true;
+    return a.addLevels == b.addLevels;
 }
 
 inline bool validLive(int base, const Patch& patch) noexcept {
-    if (base < 0 || base >= presetCount) return false;
+    if (base < 0 || base >= presetCount || !validLevels(patch)) return false;
     for (const auto& control : controls) {
         const auto value = patch.*control.field;
         if (!std::isfinite(value) || value < control.min || value > control.max) return false;

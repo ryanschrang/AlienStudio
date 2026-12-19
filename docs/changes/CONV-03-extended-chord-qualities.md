@@ -1,4 +1,0 @@
-checklist-id: CONV-03
-checklist: Six more chord qualities (project format 126): Major 6, Minor 6, Diminished 7, Half-diminished 7, Minor-major 7 and 7sus4 join the nine Song chord qualities. Chord detection from MIDI and audio can now name them (the bass note breaks ties between chords that share tones, so A minor 7 over A stays A minor 7 and C 6 over C is C 6), the Song chord quality menu and the Piano Roll chord stamp offer them, and they save and load. ChordDetectTests (eight new voicings), PianoRollChordStampTests, SongChordModelTests and SongChordFormatTests (a round trip of all six; quality 15 refuses) pass in Debug; not listened to and the new menu entries not looked at in the app. Projects saved with these qualities need format 126 and are refused by older builds.
-roadmap-id: T2-04
-roadmap: six more Song chord qualities for chord detection and the chord track (format 126, Windows listening pending)

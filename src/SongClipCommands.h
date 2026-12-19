@@ -564,10 +564,9 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
             if (!e.warp.empty() && (!d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip())) return refuse("Warp markers are for audio clips.");
             if (!validWarp(e.warp)) return refuse("Warp needs 2 to 256 markers, each later in the clip and in the source than the one before.");
             if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) != WarpMode::pitchPreserving) {
-                const auto audio = d.clip(r.row, r.source).playbackAudio();
-                if (!audio || audio->streamed() || audio->keyZones) return refuse(e.warpMode.value_or(r.warpMode) == WarpMode::repitch ? "Live Re-Pitch needs decoded audio." : "Live pitch-preserving warp needs decoded audio.");
-                if (e.warpMode.value_or(r.warpMode) == WarpMode::livePitchPreserving && r.pitchShifted())
-                    return refuse("Use cached pitch-preserving warp for clip transposition.");
+                const auto& audio = d.clip(r.row, r.source).audio;
+                const bool stretch = e.warpMode.value_or(r.warpMode) == WarpMode::stretch;
+                if (!audio || audio->streamed()) return refuse(stretch ? "Live Stretch needs decoded audio." : "Live Re-Pitch needs decoded audio.");
             }
         } else if (r.warp.empty()) {
             return refuse("Turn on warp for that clip first.");
@@ -592,8 +591,6 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (!validClipPitch(e.semitones, e.cents)) return refuse("Transpose must be within 24 semitones and detune within 100 cents.");
         for (const auto id : e.clips) {
             const auto& r = *song.find(id);
-            if (r.warpMode == WarpMode::livePitchPreserving && (e.semitones != 0 || e.cents != 0))
-                return refuse("Use cached pitch-preserving warp for clip transposition.");
             if (!r.playsCell() || !d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip())
                 return refuse("Select only Song audio clips to change pitch.");
         }

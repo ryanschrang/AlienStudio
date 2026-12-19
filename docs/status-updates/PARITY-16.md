@@ -1,2 +1,2 @@
 status-state: part
-status-evidence: #728 Live Re-Pitch; #834 edge-drag stretch; #918 Live Pitch-preserving for decoded Song audio (format 128) with stereo overlap-add and bounded callback work (TimelineTests, TimelinePlaybackTests, SessionProjectTests). Still open: further purpose-specific stretch modes and real-device listening/quality verification.
+status-evidence: #921 Live Stretch (WARP-04) plays decoded Song audio pitch-preserving in real time, following tempo and marker edits (format 128); #918 folded into it. Still open: long streamed sources, other live algorithms, Windows listening and CPU checks on a full Song.

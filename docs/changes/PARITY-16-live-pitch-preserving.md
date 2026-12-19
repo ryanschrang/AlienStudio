@@ -1,2 +1,0 @@
-checklist-id: WARP-03
-checklist: PARITY-16 adds Live Pitch-preserving in the Song's Warp mode menu for decoded audio. A bounded stereo overlap-add search follows the warp map at the original source pitch, without a worker cache or callback allocation. Streamed sources fall back to the cached worker if a source is later relinked. Clip transposition needs cached mode. TimelineTests verify 0.5x to 2x pitch and stereo alignment, and TimelinePlaybackTests cover engine tempo, seek and allocation. Windows listening and device timing remain pending.

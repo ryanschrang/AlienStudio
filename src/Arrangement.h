@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -74,13 +75,7 @@ public:
     };
     static bool validSnapshot(const ArrangementPlayback& value) {
         if (!value.timeline.valid()) return false;
-        for (const auto& r : value.timeline.regions) {
-            if (r.needsWarpCache()) return false; // cached modes need their worker caches
-            if (r.warpMode == timeline::WarpMode::livePitchPreserving) {
-                const auto* source = value.clipFor(r, static_cast<std::size_t>(r.row)).audio;
-                if (source != nullptr && source->streamed()) return false;
-            }
-        }
+        for (const auto& r : value.timeline.regions) if (r.needsWarpCache()) return false; // pitch-preserving warps and transposed clips need their worker caches
         for (std::size_t i=0;i<value.warped.size();++i) {
             const auto& w=value.warped[i];
             if (!w.owner || w.content.audio!=w.owner.get() || !w.owner->valid() || w.id==0
@@ -137,6 +132,9 @@ public:
     // Message thread: releases snapshots the audio thread has finished with (T1-04 D6).
     // Returns how many old snapshots are still held.
     std::size_t collect() { return box.collect(); }
+    // Message thread: runs on every snapshot about to be published, before the audio thread can see it (WARP-04: the engine
+    // makes the stretchers its Live Stretch regions need, which are too large to make in the callback).
+    std::function<void(const ArrangementPlayback&)> beforePublish;
     // Number of snapshots accepted so far (diagnostics and tests).
     unsigned publishedCount() const noexcept { return published.load(std::memory_order_relaxed); }
 private:
@@ -154,6 +152,7 @@ private:
     };
 
     bool publishValidated(std::shared_ptr<const ArrangementPlayback> value) {
+        if (beforePublish) beforePublish(*value);
         if (!box.publish(std::make_shared<const Snapshot>(std::move(value)))) return false;
         published.fetch_add(1, std::memory_order_relaxed);
         return true;

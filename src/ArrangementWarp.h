@@ -199,24 +199,12 @@ inline std::vector<timeline::WarpMarker> quantizeWarpMarkers(const std::vector<t
     return timeline::validWarp(result)?result:markers;
 }
 
-// A relinked or newly streamed source cannot be read from the real-time grain
-// search. Fall back to the worker cache in the private playback copy, keeping
-// the user's saved mode so it can become live again when decoded audio returns.
-inline void resolveLiveWarpSources(ArrangementPlayback& song) noexcept {
-    for (auto& region : song.timeline.regions) {
-        if (region.warpMode != timeline::WarpMode::livePitchPreserving) continue;
-        const auto* source = song.clipFor(region, static_cast<std::size_t>(region.row)).audio;
-        if (source != nullptr && source->streamed()) region.warpMode = timeline::WarpMode::pitchPreserving;
-    }
-}
-
 // Render before publication/export. Mutations affect only the private playback
 // snapshot: the saved document retains source markers, offsets and source files.
 inline bool prepareArrangementWarps(ArrangementPlayback& song, const std::atomic<bool>& cancel, juce::String& error, std::int64_t from=0, std::int64_t to=timeline::maxLength) try {
     if(cancel.load()){error="Warp preparation cancelled.";return false;}
-    resolveLiveWarpSources(song);
     for (auto& r : song.timeline.regions) {
-        // Both live modes read decoded source audio in the callback, including during export.
+        // Live Re-Pitch reads its source in the callback, including during export.
         if (!r.needsWarpCache()) continue;
         std::int64_t tail=0;
         for(const auto& next:song.timeline.regions)if(next.row==r.row && next.start==r.end())tail=std::max(tail,next.crossfade);

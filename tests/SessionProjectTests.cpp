@@ -788,15 +788,15 @@ static void warpFormatChecks() {
     const auto repitchText = alien::serializeSessionProject(repitch);
     require(alien::parseSessionProject(repitchText, loaded, error) && loaded.timeline.regions[0].liveWarp(),
         "Live Re-Pitch round-trips with its source markers");
-    auto liveStretch = source;
-    require(liveStretch.timeline.setWarp(liveStretch.timeline.regions[0].id, r.warp,
-        alien::timeline::WarpMode::livePitchPreserving), "live stretch changes warp mode");
-    require(alien::parseSessionProject(alien::serializeSessionProject(liveStretch), loaded, error)
-        && loaded.timeline.regions[0].warpMode == alien::timeline::WarpMode::livePitchPreserving,
-        "live pitch-preserving warp round-trips");
-    auto oldLive = juce::JSON::parse(alien::serializeSessionProject(liveStretch));
-    oldLive.getDynamicObject()->setProperty("version", 127);
-    require(!alien::parseSessionProject(juce::JSON::toString(oldLive), loaded, error), "older formats refuse the new warp mode");
+    auto stretch = source;
+    require(stretch.timeline.setWarp(stretch.timeline.regions[0].id, stretch.timeline.regions[0].warp, alien::timeline::WarpMode::stretch)
+        && stretch.timeline.regions[0].liveStretch() && !stretch.timeline.regions[0].needsWarpCache(), "Live Stretch is a live-read mode with no cache");
+    require(alien::parseSessionProject(alien::serializeSessionProject(stretch), loaded, error)
+        && loaded.timeline.regions[0].warpMode == alien::timeline::WarpMode::stretch && loaded.timeline.regions[0].liveStretch(),
+        "Live Stretch round-trips");
+    stretch.timeline.regions[0].reversed = true;
+    require(stretch.timeline.valid(), "a reversed stretch region stays valid and uses the cache");
+    require(stretch.timeline.regions[0].needsWarpCache() && !stretch.timeline.regions[0].liveWarp(), "a reversed stretch region needs the cache");
     auto json=juce::JSON::parse(text);auto* root=json.getDynamicObject();
     auto* regions=root->getProperty("timeline").getDynamicObject()->getProperty("regions").getArray();
     auto* region=regions->getReference(0).getDynamicObject();

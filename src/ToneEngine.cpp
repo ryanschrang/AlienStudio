@@ -47,6 +47,41 @@ ToneEngine::ToneEngine() {
     synth.setTuning(&tuning);
     for (auto& voice : trackSynths) voice.setTuning(&tuning);
     rackPlayer.setTuning(&tuning);
+    arrangementMailbox.beforePublish = [this](const alien::ArrangementPlayback& snapshot) { reserveLiveStretch(snapshot); };
+}
+
+// Message thread. A stretcher for each track row that has a Live Stretch region in the snapshot, and one for its crossfade tail.
+void ToneEngine::reserveLiveStretch(const alien::ArrangementPlayback& snapshot) {
+    for (const auto& region : snapshot.timeline.regions) {
+        if (!region.liveStretch() || region.row < 0 || static_cast<std::size_t>(region.row) >= sessionTracks) continue;
+        const auto row = static_cast<std::size_t>(region.row);
+        for (auto* slots : {&laneStretch, &tailStretch}) {
+            if ((*slots)[row].load(std::memory_order_acquire) != nullptr) continue;
+            auto made = std::make_unique<alien::LiveStretcher>();
+            made->prepare(sampleRate);
+            if (!made->prepared()) continue;
+            (*slots)[row].store(made.get(), std::memory_order_release);
+            stretchStore.push_back(std::move(made));
+        }
+    }
+}
+
+// Audio thread. What a live-read region plays at `tick`: re-pitched by resampling, or stretched by the track's stretcher.
+std::array<float, 2> ToneEngine::liveSample(std::size_t track, bool tail, const alien::SessionAudioClip& clip,
+                                            const alien::timeline::Region& region, double tick) noexcept {
+    if (!region.liveStretch()) return alien::liveRepitchSample(clip, region, tick);
+    if (clip.streamed() || clip.frames == 0 || track >= sessionTracks) return {};
+    auto* stretcher = (tail ? tailStretch : laneStretch)[track].load(std::memory_order_acquire);
+    if (stretcher == nullptr) return {};
+    const float* left = clip.left.data();
+    const float* right = clip.channels == 2 ? clip.right.data() : left;
+    return stretcher->pull(left, right, static_cast<std::int64_t>(clip.frames), tick,
+                           [&clip, &region](double t) noexcept { return alien::liveSourceFrame(clip, region, t); });
+}
+
+void ToneEngine::resetLiveStretch(std::size_t track, bool tail) noexcept {
+    if (track >= sessionTracks) return;
+    if (auto* stretcher = (tail ? tailStretch : laneStretch)[track].load(std::memory_order_acquire)) stretcher->reset();
 }
 
 void ToneEngine::audioDeviceAboutToStart(juce::AudioIODevice* device) {
@@ -78,6 +113,7 @@ void ToneEngine::prepare(double rate) {
         rolls[track].stop(PatternSend{this, track});
     stopClipPlayers();
     audioClipMode.fill(false);
+    for (auto& stretcher : stretchStore) stretcher->prepare(sampleRate);   // WARP-04: at the device's rate
     synth.prepare(sampleRate);
     factoryPresetPreview.prepare(sampleRate); samplePreview.prepare(sampleRate); masterLoudness.prepare(sampleRate); masterCompare.prepare(sampleRate); masterStereo.prepare(sampleRate);
     for (auto& voice : trackSynths) voice.prepare(sampleRate);
@@ -751,7 +787,7 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
             auto& lane = trackLanes[track];
             if (playNow && (modeNow == 1 || modeNow == 2)
                 && (audioPlayers[track].isPlaying() || lane.liveWarp != nullptr || tails[track].active)) {
-                auto sample = lane.liveWarp != nullptr ? alien::liveWarpSample(*lane.audio, *lane.liveWarp, timelineTick, sampleRate, lane.liveStretch)
+                auto sample = lane.liveWarp != nullptr ? liveSample(track, false, *lane.audio, *lane.liveWarp, timelineTick)
                                                        : audioPlayers[track].nextSample();
                 if (lane.liveFadeLeft > 0) {
                     const float fade = static_cast<float>(timelineFadeSamples - --lane.liveFadeLeft) / timelineFadeSamples;
@@ -767,8 +803,8 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                 const float level = static_cast<float>(editGain) * audioClipLevel;
                 const float pan = static_cast<float>(lane.pan.at(content, 0.0));
                 float clipLeft = sample[0] * level * (1.0f - std::max(0.0f, pan)), clipRight = sample[1] * level * (1.0f + std::min(0.0f, pan));
-                if (auto& tail = tails[track]; tail.active) {
-                    const auto out = tail.liveWarp != nullptr ? alien::liveWarpSample(*tail.audio, *tail.liveWarp, timelineTick, sampleRate, tail.liveStretch)
+                if (const auto& tail = tails[track]; tail.active) {
+                    const auto out = tail.liveWarp != nullptr ? liveSample(track, true, *tail.audio, *tail.liveWarp, timelineTick)
                                                              : tailPlayers[track].nextSample();
                     const double tailContent = static_cast<double>(tail.offset) + (timelineTick - static_cast<double>(tail.origin));
                     const float tailPan = static_cast<float>(tail.pan.at(tailContent, 0.0));
@@ -1467,6 +1503,7 @@ void ToneEngine::startTail(std::size_t track, const alien::timeline::Region& reg
         if (audio->streamed()) { tail = {}; return; }
         tailPlayers[track].stop();
         tail.liveWarp = left;
+        resetLiveStretch(track, true);
         return;
     }
     const double frame = tailFrame(tail, left->reversed);
@@ -1641,6 +1678,7 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
         if (clip.audio != nullptr && !clip.audio->streamed()) {
             lane.liveWarp = &region;
             lane.liveFadeLeft = timelineFadeSamples;
+            resetLiveStretch(track, false);
         }
         audioClipMode[track] = true;
         return;
@@ -1762,10 +1800,7 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
     const bool crossing = replacesAudio && region->crossfade > 0 && lane.active && lane.audio != nullptr && !lane.audioWaiting
         && lane.end == region->start && lane.fadeOut == 0 && timelineTick < static_cast<double>(region->start + region->crossfade);
     endTail(track, false);
-    if (crossing && lane.liveWarp != nullptr) {
-        startTail(track, *region);
-        if (tails[track].liveWarp != nullptr) tails[track].liveStretch = lane.liveStretch;
-    } else if (crossing && audioPlayers[track].handOffActive(tailPlayers[track])) {
+    if (crossing && audioPlayers[track].handOffActive(tailPlayers[track])) {
         auto& tail = tails[track];
         tail.active = true; tail.start = static_cast<double>(region->start);
         tail.end = static_cast<double>(region->start + region->crossfade); tail.gain = lane.gain; tail.curve = region->crossfadeCurve;

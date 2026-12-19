@@ -681,6 +681,7 @@ static void relinkAudioCommandChecks() {
 #include "SceneTriggerTests.h"
 #include "AudioToMidiTests.h"
 #include "PitchCorrectClipTests.h"
+#include "PitchNoteEditTests.h"
 #include "ClipTempoTests.h"
 #include "AudioLoopRecordingTests.h"
 #include "InternalInputTests.h"
@@ -1539,6 +1540,7 @@ int main() {
     sceneTriggerChecks();
     audioToMidiChecks();
     pitchCorrectClipChecks();
+    pitchNoteEditChecks();
     clipTempoChecks();
     clipTempoOnImportChecks();
     audioLoopRecordingChecks();

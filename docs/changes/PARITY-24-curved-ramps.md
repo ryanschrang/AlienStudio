@@ -1,2 +1,0 @@
-roadmap-id: T1-01
-roadmap: a tempo ramp can be curved (PARITY-24 slice 3): "Ramp tempo from the cursor to here" on the Song ruler is a submenu of Straight, Ease in, Ease out and S-curve, still written as sixteenth-note tempo steps as one Undo step, with no format change; TempoRampTests check every shape starts and ends where a straight ramp does, never turns back, keeps to the step limit and takes the time its curve takes; not heard on Windows

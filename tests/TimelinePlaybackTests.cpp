@@ -1678,39 +1678,46 @@ static void liveRepitchChecks() {
     require(allocationCount == allocations, "live Re-Pitch does not allocate on the callback");
 }
 
-static void livePitchPreservingChecks() {
-    const auto input = makeSine(2, 400);
+static void liveStretchChecks() {   // WARP-04
+    const auto input = makeSine(4, 400);
     auto song = newSong(2);
     song->clips[0][0].audio = &input;
     auto region = regionOf(0, 0, 0, 4 * ticksPerBeat);
-    region.warp = {{0, 0}, {4 * ticksPerBeat, 2}};
-    region.warpMode = WarpMode::livePitchPreserving;
-    place(*song, region);
-    std::atomic<bool> cancel{false}; juce::String error;
-    require(alien::prepareArrangementWarps(*song, cancel, error) && song->warped.empty()
-        && alien::ArrangementMailbox::validSnapshot(*song), "live stretch publishes decoded audio without a cache");
-    {
-        auto stream = std::make_shared<GatedFile>(96000, true);
-        alien::SessionAudioClip clip; clip.sampleRate = 48000; clip.channels = 1; clip.frames = 96000; clip.streamSource = stream;
-        auto fallback = newSong(2); fallback->clips[0][0].audio = &clip; place(*fallback, region);
-        require(!alien::ArrangementMailbox::validSnapshot(*fallback), "live grain search cannot read streams in the callback");
-        alien::resolveLiveWarpSources(*fallback);
-        require(fallback->timeline.regions[0].needsWarpCache(), "a streamed source falls back to a worker cache");
-    }
-    auto capture = [&](int block) {
-        Rig rig; rig.block = block; rig.publish(song); rig.seek(120); rig.play();
-        rig.engine.bpm.store(240); rig.render(12000);
-        int crossings = 0;
-        for (int i = 2401; i < 12000; ++i) if (rig.out[i-1] <= 0 && rig.out[i] > 0) ++crossings;
-        require(std::abs(crossings - 80) <= 3, "double tempo preserves pitch through the real playback engine");
+    region.warp = {{0, 0}, {4 * ticksPerBeat, 2}};   // 4 beats play the first 2 seconds: the source runs at 1x at 120 BPM
+    region.warpMode = WarpMode::stretch;
+    const auto id = place(*song, region);
+    require(alien::ArrangementMailbox::validSnapshot(*song) && song->timeline.find(id)->liveStretch() && !song->timeline.find(id)->needsWarpCache(),
+            "a Live Stretch region publishes without a cache");
+    auto reversed = *song; reversed.timeline.regions[0].reversed = true;
+    require(reversed.timeline.valid() && reversed.timeline.regions[0].needsWarpCache() && !reversed.timeline.regions[0].liveWarp(),
+            "a reversed Live Stretch region falls back to the cached warp");
+
+    const auto play = [&](int block) {
+        Rig rig; rig.block = block; rig.publish(song); rig.seek(0); rig.play(); rig.render(9600);
         return rig.out;
     };
-    require(capture(64) == capture(311), "live stretch is deterministic through a seek across block sizes");
-    Rig rig; rig.publish(song); rig.seek(0); rig.play();
-    std::array<float, 128> left{}, right{}; float* outputs[]{left.data(), right.data()};
-    const auto before = allocationCount;
-    for (int i = 0; i < 100; ++i) rig.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 128, {});
-    require(allocationCount == before, "live stretch callbacks allocate no memory, including grain searches");
+    require(play(64) == play(311), "Live Stretch is sample-identical across callback sizes");
+
+    Rig rig;
+    rig.publish(song); rig.seek(0); rig.play(); rig.render(9600);
+    const auto crossings = [&](int start) {
+        int count = 0; double energy = 0.0;
+        for (int i = start + 1; i < start + 4800; ++i) { if (rig.out[i - 1] <= 0 && rig.out[i] > 0) ++count; energy += rig.out[i] * rig.out[i]; }
+        return std::pair{count, std::sqrt(energy / 4800.0)};
+    };
+    const auto before = crossings(4800);
+    require(before.second > 0.1, "Live Stretch plays the clip");
+    const auto beforeTempo = rig.position();
+    rig.engine.bpm.store(240);   // twice as fast: the source now runs at 2x, and a stretch must keep its pitch
+    rig.render(9600);
+    const auto after = crossings(9600 + 4800);
+    require(rig.engine.playing.load() && rig.position() > beforeTempo && std::abs(after.first - before.first) <= 3 && after.second > 0.1,
+            "changing tempo keeps the pitch and the level, without restarting the playhead");
+
+    std::array<float, 64> left{}, right{}; float* outputs[]{left.data(), right.data()};
+    const auto allocations = allocationCount;
+    rig.engine.audioDeviceIOCallbackWithContext(nullptr, 0, outputs, 2, 64, {});
+    require(allocationCount == allocations, "Live Stretch does not allocate on the callback");
 }
 
 static void warpedPlaybackChecks() {
@@ -1782,7 +1789,7 @@ static void denseSongPlaybackTests() {
 int main() {
     timed("dense Song", denseSongPlaybackTests);
     timed("live Re-Pitch", liveRepitchChecks);
-    timed("live pitch-preserving warp", livePitchPreservingChecks);
+    timed("live Stretch", liveStretchChecks);
     timed("warped audio", warpedPlaybackChecks);
     timed("streamed Session rack scene", streamedSessionRackScene);
     timed("track playlists", playlistPlaybackTests);
