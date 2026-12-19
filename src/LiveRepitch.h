@@ -38,7 +38,7 @@ inline double liveWarpSourceFrame(const SessionAudioClip& clip,
 // Render directly from the Song position with variable pitch.
 inline std::array<float, 2> liveRepitchSample(const SessionAudioClip& clip,
     const timeline::Region& region, double tick) noexcept {
-    if (clip.streamed() || clip.frames == 0 || !region.liveWarp()) return {};
+    if (clip.streamed() || clip.keyZones || clip.frames == 0 || !region.liveWarp()) return {};
     return liveWarpSourceSample(clip, region, liveWarpSourceFrame(clip, region, tick),
                                 liveWarpLoopStart(clip, region));
 }
@@ -50,10 +50,10 @@ inline std::array<float, 2> liveRepitchSample(const SessionAudioClip& clip,
 struct LivePitchPreservingWarp {
     std::array<float, 2> next(const SessionAudioClip& clip, const timeline::Region& region,
                               double tick, double outputRate) noexcept {
-        if (clip.streamed() || clip.frames == 0 || !region.liveWarp() || !std::isfinite(outputRate) || outputRate <= 0.0) return {};
+        if (clip.streamed() || clip.keyZones || clip.frames == 0 || !region.liveWarp() || !std::isfinite(outputRate) || outputRate <= 0.0) return {};
         const double step = clip.sampleRate / outputRate;
         if (hop == 0) {
-            hop = std::clamp(static_cast<int>(outputRate * .02), 64, 4096);
+            hop = static_cast<int>(std::clamp(outputRate * .02, 64.0, 4096.0));
             anchor = liveWarpSourceFrame(clip, region, tick);
             previous = anchor - hop * step;
             loopStart = liveWarpLoopStart(clip, region);

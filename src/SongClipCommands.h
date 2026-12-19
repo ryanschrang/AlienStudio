@@ -565,7 +565,7 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
             if (!validWarp(e.warp)) return refuse("Warp needs 2 to 256 markers, each later in the clip and in the source than the one before.");
             if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) != WarpMode::pitchPreserving) {
                 const auto audio = d.clip(r.row, r.source).playbackAudio();
-                if (!audio || audio->streamed()) return refuse(e.warpMode.value_or(r.warpMode) == WarpMode::repitch ? "Live Re-Pitch needs decoded audio." : "Live pitch-preserving warp needs decoded audio.");
+                if (!audio || audio->streamed() || audio->keyZones) return refuse(e.warpMode.value_or(r.warpMode) == WarpMode::repitch ? "Live Re-Pitch needs decoded audio." : "Live pitch-preserving warp needs decoded audio.");
                 if (e.warpMode.value_or(r.warpMode) == WarpMode::livePitchPreserving && r.pitchShifted())
                     return refuse("Use cached pitch-preserving warp for clip transposition.");
             }

@@ -987,9 +987,14 @@ static void livePitchPreservingChecks() {
     }
     region.loopSource = true; region.reversed = true;
     alien::LivePitchPreservingWarp a, b;
-    for (int i = 0; i < 2400; ++i)
-        check(a.next(clip, region, 5 * ticksPerBeat + i * .05, 48000)
-            == b.next(clip, region, 5 * ticksPerBeat + i * .05, 48000), "seek, reverse and loop are deterministic");
+    bool deterministic = true;
+    double loopEnergy = 0;
+    for (int i = 0; i < 2400; ++i) {
+        const auto sample = a.next(clip, region, 7 * ticksPerBeat + i * .05, 48000);
+        deterministic = deterministic && sample == b.next(clip, region, 7 * ticksPerBeat + i * .05, 48000);
+        loopEnergy += sample[0] * sample[0];
+    }
+    check(deterministic && loopEnergy > 100, "seeking beyond the source end plays a deterministic reversed loop");
     Timeline timeline; std::uint32_t id{};
     region.reversed = false; region.loopSource = false;
     check(timeline.place(region, &id), "place live stretch region");
