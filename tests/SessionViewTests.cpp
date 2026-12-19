@@ -880,6 +880,20 @@ static void headerLook() {
     }
 }
 
+// PITCH-01 part 2: the note rows of the Edit note pitch dialog list each note and report only the sliders that moved.
+static void notePitchRows() {
+    const std::vector<alien::pitch_notes::Note> notes{{0, 24000, 69.0}, {30000, 60000, 64.4}, {70000, 90000, 60.0}};
+    SessionView::NotePitchRows rows(notes, 48000.0);
+    require(rows.sliders.size() == 3 && rows.labels.size() == 3 && rows.getHeight() == 3 * SessionView::NotePitchRows::rowHeight, "one row per note");
+    require(rows.labels[0]->getText().contains("A3") || rows.labels[0]->getText().contains("A"), "a row names its note");
+    require(rows.edits().empty(), "nothing moved, nothing to apply");
+    rows.sliders[1]->setValue(-2.5, juce::dontSendNotification);
+    const auto edits = rows.edits();
+    require(edits.size() == 1 && edits[0].start == 30000 && edits[0].end == 60000 && std::abs(edits[0].semitones + 2.5) < 1e-9, "only the moved note is an edit");
+    rows.sliders[0]->setValue(99.0, juce::dontSendNotification);
+    require(std::abs(rows.sliders[0]->getValue()) <= alien::pitch_notes::maxSemitones, "a slider stops at twelve semitones");
+}
+
 static void tileLook() {
     ui::StudioLookAndFeel look;
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
@@ -2002,6 +2016,7 @@ int main() {
     tooltips();
     followsMixer();
     headerLook();
+    notePitchRows();
     tileLook();
     sceneAndTrackLook();
     linkMenu();

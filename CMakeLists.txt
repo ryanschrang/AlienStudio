@@ -556,6 +556,8 @@ if(BUILD_TESTING)
     target_compile_definitions(MixerRoutingTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(MixerRoutingTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
+    # The rack model grew a custom synth patch on every channel (PARITY-15): a Debug build overflowed the default 1 MB stack (CI SegFault).
+    target_link_options(MixerRoutingTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME MixerRoutingTests COMMAND MixerRoutingTests)
 
     add_executable(OscControlTests tests/OscControlTests.cpp)
@@ -605,6 +607,8 @@ if(BUILD_TESTING)
     target_compile_definitions(GroupBusTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(GroupBusTests PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_audio_devices
         juce::juce_audio_formats juce::juce_audio_basics)
+    # The rack model grew a custom synth patch on every channel (PARITY-15): a Debug build overflowed the default 1 MB stack (CI SegFault).
+    target_link_options(GroupBusTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>")
     add_test(NAME GroupBusTests COMMAND GroupBusTests)
 
     # Flexible returns (MIX-05): adding, removing and renaming returns, more than four, format, undo, panels, stems.
@@ -796,6 +800,11 @@ if(BUILD_TESTING)
     target_link_libraries(SignalsmithWarpTests PRIVATE juce::juce_audio_formats Threads::Threads)
     add_test(NAME SignalsmithWarpTests COMMAND SignalsmithWarpTests)
     set_tests_properties(SignalsmithWarpTests PROPERTIES TIMEOUT 300)
+    add_executable(LiveStretchTests tests/LiveStretchTests.cpp)
+    target_include_directories(LiveStretchTests PRIVATE src)
+    target_link_libraries(LiveStretchTests PRIVATE Threads::Threads)
+    add_test(NAME LiveStretchTests COMMAND LiveStretchTests)
+    set_tests_properties(LiveStretchTests PROPERTIES TIMEOUT 300)
     add_executable(LongTempoWarpTests tests/LongTempoWarpTests.cpp)
     target_include_directories(LongTempoWarpTests PRIVATE src)
     target_compile_definitions(LongTempoWarpTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)

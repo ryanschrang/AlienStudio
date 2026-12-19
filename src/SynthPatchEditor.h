@@ -31,6 +31,25 @@ public:
             addAndMakeVisible(labels[i]);
             addAndMakeVisible(slider);
         }
+        if (user_synth::usesLevels(preset.patch)) {   // INST-04: drawbar levels of the first eight harmonics
+            for (std::size_t k = 0; k < levelSliders.size(); ++k) {
+                ++visibleRows;
+                auto& slider = levelSliders[k];
+                levelLabels[k].setText("Harmonic " + juce::String(k + 1) + (k == 0 ? " (fundamental)" : juce::String{}), juce::dontSendNotification);
+                slider.setName("Harmonic " + juce::String(k + 1) + " level");
+                slider.setSliderStyle(juce::Slider::LinearHorizontal);
+                slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 64, 22);
+                slider.setRange(0.0, 1.0, 0.001);
+                slider.setValue(preset.patch.addLevels[k], juce::dontSendNotification);
+                slider.setTooltip("Retriggers the audition note to hear this change.");
+                slider.onValueChange = [this, k] {
+                    preset.patch.addLevels[k] = static_cast<float>(levelSliders[k].getValue());
+                    if (onAudition) onAudition(preset.patch, true);
+                };
+                addAndMakeVisible(levelLabels[k]);
+                addAndMakeVisible(slider);
+            }
+        }
         name.setName("Preset name");
         name.setInputRestrictions(64);
         name.setText(preset.name, false);
@@ -56,6 +75,12 @@ public:
             labels[i].setBounds(row.removeFromLeft(150));
             sliders[i].setBounds(row);
         }
+        for (std::size_t k = 0; k < levelSliders.size(); ++k) {
+            if (!levelSliders[k].isVisible()) continue;
+            auto levelRow = area.removeFromTop(34);
+            levelLabels[k].setBounds(levelRow.removeFromLeft(150));
+            levelSliders[k].setBounds(levelRow);
+        }
         auto row = area.removeFromTop(32);
         preview.setBounds(row.removeFromLeft(104));
         row.removeFromLeft(6);
@@ -74,6 +99,8 @@ private:
     std::function<void()> onStop;
     std::array<juce::Slider, user_synth::controls.size()> sliders;
     std::array<juce::Label, user_synth::controls.size()> labels;
+    std::array<juce::Slider, 8> levelSliders;
+    std::array<juce::Label, 8> levelLabels;
     juce::TextEditor name;
     juce::Label status;
     juce::TextButton preview{"Audition C4"}, saveButton{"Save preset"};

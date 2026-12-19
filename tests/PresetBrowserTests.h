@@ -118,6 +118,49 @@ static void presetBrowserChecks() {
     const auto oldPresets = alien::user_synth::load(patchFile);
     require(oldPresets && oldPresets->size() == 2 && oldPresets->back().patch.wtSweep == alien::presets[15].wtSweep
             && oldPresets->back().patch.wtTime == alien::presets[15].wtTime, "older patches inherit missing controls");
+    {   // INST-04: an additive patch's eight harmonic levels are editable, saved and loaded.
+        alien::user_synth::Preset organ{"User organ", 28, alien::presets[28]};
+        organ.patch.addLevels = {1.0f, 0.0f, 0.625f, 0.0f, 0.25f, 0.0f, 0.0f, 0.125f};
+        require(alien::user_synth::save(patchFile, {custom, organ}), "writes an additive patch");
+        const auto both = alien::user_synth::load(patchFile);
+        require(both && both->size() == 2 && both->back().patch.addLevels == organ.patch.addLevels, "round trips the harmonic levels");
+        auto fixture = juce::JSON::parse(patchFile);
+        require(!fixture.getArray()->getReference(0).hasProperty(alien::user_synth::levelsKey) && fixture.getArray()->getReference(1).hasProperty(alien::user_synth::levelsKey),
+                "only additive patches carry levels");
+        auto* organFields = fixture.getArray()->getReference(1).getDynamicObject();
+        organFields->removeProperty(alien::user_synth::levelsKey);
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)), "writes a file without levels");
+        const auto inherited = alien::user_synth::load(patchFile);
+        require(inherited && inherited->back().patch.addLevels == alien::presets[28].addLevels, "a patch without levels keeps the factory ones");
+        juce::Array<juce::var> seven, tooLoud;
+        for (int i = 0; i < 7; ++i) seven.add(0.5);
+        for (int i = 0; i < 8; ++i) tooLoud.add(i == 3 ? 2.0 : 0.5);
+        organFields->setProperty(alien::user_synth::levelsKey, seven);
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)) && !alien::user_synth::load(patchFile), "seven levels are refused");
+        organFields->setProperty(alien::user_synth::levelsKey, tooLoud);
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)) && !alien::user_synth::load(patchFile), "a level over 1 is refused");
+        const auto var = alien::user_synth::toVar(28, organ.patch);
+        const auto back = alien::user_synth::fromVar(var);
+        require(back && back->patch.addLevels == organ.patch.addLevels && !alien::user_synth::sameEditable(organ.patch, alien::presets[28]), "project JSON carries the levels, and they count as an edit");
+        // The editor shows a drawbar per harmonic for an additive patch and none for a saw.
+        const auto slider = [](alien::SynthPatchEditor& editor, const juce::String& name) -> juce::Slider* {
+            for (auto* child : editor.getChildren()) if (auto* s = dynamic_cast<juce::Slider*>(child); s && s->getName() == name) return s;
+            return nullptr;
+        };
+        alien::Patch heard{}; bool retriggered = false; alien::user_synth::Preset saved;
+        alien::SynthPatchEditor editor(organ, [&](alien::Patch patch, bool retrigger) { heard = patch; retriggered = retrigger; },
+                                       [&](alien::user_synth::Preset preset) { saved = std::move(preset); return true; }, {});
+        auto* second = slider(editor, "Harmonic 2 level");
+        require(second != nullptr && slider(editor, "Harmonic 8 level") != nullptr && std::abs(slider(editor, "Harmonic 3 level")->getValue() - 0.625) < 1e-9, "a slider per harmonic, at the patch's levels");
+        if (second) second->setValue(0.5, juce::sendNotificationSync);
+        require(heard.addLevels[1] == 0.5f && retriggered, "moving a drawbar auditions the new levels");
+        for (auto* child : editor.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button && button->getButtonText() == "Save preset") clickButton(*button);
+        require(saved.name == "User organ" && saved.patch.addLevels[1] == 0.5f, "Save keeps the edited levels");
+        alien::SynthPatchEditor sawEditor(custom, {}, {}, {});
+        require(slider(sawEditor, "Harmonic 1 level") == nullptr, "a saw has no harmonic sliders");
+        require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
+    }
     browser.setUserPatchFile(patchFile);
     query("saved test");
     require(browser.resultCount() == 1, "user patches appear in search and can be auditioned");

@@ -126,7 +126,11 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<DeleteRackPattern>(&command)) { object->setProperty("pattern", c->pattern); return result; }
     if (const auto* c = std::get_if<SetRackChannelSound>(&command)) { object->setProperty("channel", c->channel); object->setProperty("sound", c->sound); return result; }
     if (const auto* c = std::get_if<SilenceRackChannel>(&command)) { object->setProperty("channel", c->channel); return result; }
-    if (const auto* c = std::get_if<SetRackChannelSynth>(&command)) { object->setProperty("channel", c->channel); object->setProperty("preset", c->preset); return result; }
+    if (const auto* c = std::get_if<SetRackChannelSynth>(&command)) {
+        object->setProperty("channel", c->channel); object->setProperty("preset", c->preset);
+        if (c->patch) object->setProperty("patch", user_synth::toVar(c->preset, *c->patch));
+        return result;
+    }
     if (const auto* c = std::get_if<SetRackChannelPlugin>(&command)) { object->setProperty("channel", c->channel); object->setProperty("description", c->description); object->setProperty("name", c->name); return result; }
     if (const auto* c = std::get_if<PasteRackSteps>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<SetRackChannelNotes>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("channel", c->channel); return result; }
@@ -269,7 +273,7 @@ juce::var arguments(const Command& command) {
                 }
                 object->setProperty("markers", markers);
                 if (edit->warpMode)
-                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : "pitchPreserving");
+                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : *edit->warpMode == timeline::WarpMode::stretch ? "stretch" : "pitchPreserving");
             }
             if (edit->kind == Kind::moveWarp || edit->kind == Kind::removeWarp) object->setProperty("marker", edit->index);
             if (edit->kind == Kind::addWarp || edit->kind == Kind::moveWarp) object->setProperty("tick", static_cast<juce::int64>(edit->ticks));
@@ -368,11 +372,13 @@ juce::var arguments(const Command& command) {
         object->setProperty("track", c->track);
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
+        user_synth::writeLevels(*object, c->patch);
         return result;
     }
     if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) {
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
+        user_synth::writeLevels(*object, c->patch);
         return result;
     }
     if (const auto* c = std::get_if<SetStepOn>(&command)) { object->setProperty("step", c->step); object->setProperty("on", c->on); return result; }
@@ -608,12 +614,12 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         {"sound"}, {"preset"}, {"channel"}, {"channel", "to"}, {"channel"}, {"channel", "name"}, {"channel", "volume"}, {"channel", "pan"}, {"channel", "muted"}, {"channel", "soloed"}, {"channel", "output"}, {"channel", "group"},
         {"pattern", "channel", "step", "on"}, {"pattern", "channel", "step", "field", "value"}, {"pattern", "channel", "every"}, {"pattern", "channel", "distance"}, {"pattern", "channel"}, {"pattern", "channel", "period"}, {"pattern", "channel"},
         {"pattern", "length"}, {"amount"}, {"pattern"}, {"pattern"}, {"pattern", "name"}, {"pattern"},
-        {"channel", "sound"}, {"channel"}, {"channel", "preset"}, {"channel", "description", "name"}, {}, {}, {}, {},
+        {"channel", "sound"}, {"channel"}, {"channel", "preset", "patch"}, {"channel", "description", "name"}, {}, {}, {}, {},
         {"tick", "name", "colour"}, {"marker", "tick"}, {"marker", "name"}, {"marker", "colour"}, {"marker"}, {"start", "end", "enabled"},
         {"clips", "ticks", "lanes"}, {"clip", "tick"}, {"clip", "tick"}, {"clips", "ticks"}, {"clips"}, {"clips", "muted"}, {"clips", "gain"}, {"clips", "fadeIn", "fadeOut"}, {"clip", "ticks"}, {"clip", "ticks"}, {"clips", "edge", "curve"}, {"clips"}, {"left", "right", "ticks"}, {"clips"}, {"clips"}, {"clips", "looped"}, {"clips", "reversed"},
         {"clips", "tick"}, {"clips"}, {"clips", "ticks", "lanes"},
         {"start", "end", "name", "colour"}, {"section", "start", "end", "name", "colour"}, {"section"}, {"start", "end", "root", "quality"}, {"chord", "start", "end", "root", "quality"}, {"chord"}, {"bars"}, {"take", "start", "end"}, {"take"},
-        {"clip", "markers"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
+        {"clip", "markers", "mode"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
         {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick", "value", "curve", "handles"},
         {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "from", "tick", "value", "curve", "handles"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick"},
         {"row", "source", "start", "length"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{"channel", "bounds"}, juce::StringArray{"preset"}, juce::StringArray{"steps"}, juce::StringArray{"channel", "bounds", "firstKey"},
@@ -673,6 +679,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     {
         juce::StringArray livePatchArgs{"base"};
         for (const auto& control : user_synth::controls) livePatchArgs.add(control.key);
+        livePatchArgs.add(user_synth::levelsKey);
         allowed[226] = livePatchArgs;
     }
     allowed[227] = juce::StringArray{"track", "text"};
@@ -682,6 +689,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     {
         juce::StringArray trackPatchArgs{"track", "base"};
         for (const auto& control : user_synth::controls) trackPatchArgs.add(control.key);
+        trackPatchArgs.add(user_synth::levelsKey);
         allowed[231] = trackPatchArgs;
     }
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
@@ -903,6 +911,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             std::optional<timeline::WarpMode> mode;
             if (const auto value = object != nullptr ? object->getProperty("mode") : juce::var{}; !value.isVoid()) {
                 if (value.isString() && value.toString() == "repitch") mode = timeline::WarpMode::repitch;
+                else if (value.isString() && value.toString() == "stretch") mode = timeline::WarpMode::stretch;
                 else if (value.isString() && value.toString() == "pitchPreserving") mode = timeline::WarpMode::pitchPreserving;
                 else { error = commandName + " has an invalid warp mode."; ok = false; }
             }
@@ -966,7 +975,18 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 79: command = DeleteRackPattern{integer("pattern")}; break;
         case 80: { const int channel = integer("channel"); command = SetRackChannelSound{channel, text("sound")}; break; }
         case 81: command = SilenceRackChannel{integer("channel")}; break;
-        case 82: { const int channel = integer("channel"); command = SetRackChannelSynth{channel, integer("preset")}; break; }
+        case 82: {
+            const int channel = integer("channel"), preset = integer("preset");
+            std::optional<Patch> patch;
+            if (object != nullptr && object->hasProperty("patch")) {
+                const auto loaded = user_synth::fromVar(object->getProperty("patch"));
+                if (!loaded || loaded->base != preset) {
+                    error = "Invalid Channel Rack user synth patch.";
+                    ok = false;
+                } else patch = loaded->patch;
+            }
+            command = SetRackChannelSynth{channel, preset, patch}; break;
+        }
         case 83: { const int channel = integer("channel"); const auto description = text("description"); command = SetRackChannelPlugin{channel, description, text("name")}; break; }
         case 47: command = SetTempo{number("bpm")}; break;
         case 48: { const auto tick = wide("tick"); command = SetTempoChange{tick, number("bpm")}; break; }
@@ -1012,6 +1032,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     }
                     patch.*control.field = static_cast<double>(value);
                 }
+                if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
             }
             command = SetLiveUserPatch{base, patch};
             break;
@@ -1037,6 +1058,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     }
                     patch.*control.field = static_cast<double>(value);
                 }
+                if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
             }
             command = SetTrackUserPatch{track, base, patch};
             break;

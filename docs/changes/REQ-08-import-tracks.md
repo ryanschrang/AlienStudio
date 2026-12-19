@@ -1,2 +1,0 @@
-roadmap-id: REQ-08
-roadmap: Built: File > Import tracks from project... adds chosen tracks of another project in one Undo step: name, colour, mixer strip, Session clips, Song clips at the same positions, drum pads, instrument and effect racks, and their group buses while a bus is free. Not included: Channel Rack patterns, returns (sends are set to zero), VCAs, automation, track folders and sidechain inputs; frozen tracks must be unfrozen first. Tested on saved projects without third-party plugins.

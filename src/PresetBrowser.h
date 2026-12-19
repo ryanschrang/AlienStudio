@@ -21,7 +21,7 @@ public:
         list.setColour(juce::ListBox::backgroundColourId, ui::colours::inset);
         addAndMakeVisible(empty); empty.setText("No matching presets", juce::dontSendNotification); empty.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(current); current.setFont(ui::font(11));
-        for (auto* button : {&preview, &stopButton, &use, &soundButton, &editPatch, &useOnTrack}) addAndMakeVisible(*button);
+        for (auto* button : {&preview, &stopButton, &use, &soundButton, &editPatch, &useOnTrack, &useOnRack}) addAndMakeVisible(*button);
         useOnTrack.setButtonText("Use on track"); useOnTrack.setName("Use user patch on the selected track");
         useOnTrack.setTooltip("Play this saved patch on the selected Session track's synth (one Undo step)");
         useOnTrack.onClick = [this] {   // PARITY-15: a saved user patch on a Session track
@@ -29,6 +29,15 @@ public:
             if (!applyEnabled || selected < presetCount || !onApplyUserToTrack) return;
             stop();
             onApplyUserToTrack(userPresets[static_cast<std::size_t>(selected - presetCount)]);
+        };
+        useOnRack.setButtonText("Use on rack");
+        useOnRack.setName("Use user patch on the selected Channel Rack channel");
+        useOnRack.setTooltip("Play this saved patch on the selected Channel Rack channel (one Undo step)");
+        useOnRack.onClick = [this] {
+            const int selected = selectedPreset();
+            if (!applyEnabled || selected < presetCount || !onApplyUserToRack) return;
+            stop();
+            onApplyUserToRack(userPresets[static_cast<std::size_t>(selected - presetCount)]);
         };
         editPatch.setButtonText("Edit synth...");
         editPatch.onClick = [this] { showPatchEditor(); };
@@ -54,6 +63,7 @@ public:
     ~PresetBrowser() override { stop(); list.setModel(nullptr); }
     std::function<void(int)> onAudition, onApply;
     std::function<void(user_synth::Preset)> onApplyUser; // PARITY-15: Use preset for a saved user patch
+    std::function<void(user_synth::Preset)> onApplyUserToRack;
     std::function<void(user_synth::Preset)> onApplyUserToTrack; // PARITY-15: the same patch on the selected Session track
     SynthPatchEditor::Audition onPatchAudition;
     void setUserPatchFile(const juce::File& file) {
@@ -95,6 +105,7 @@ public:
         auto r = getLocalBounds(); current.setBounds(r.removeFromBottom(18)); r.removeFromBottom(4);
         auto editRow = r.removeFromBottom(28);
         editPatch.setBounds(editRow.removeFromLeft(96)); editRow.removeFromLeft(6); useOnTrack.setBounds(editRow.removeFromLeft(96));
+        editRow.removeFromLeft(6); useOnRack.setBounds(editRow.removeFromLeft(96));
         r.removeFromBottom(4);
         auto buttons = r.removeFromBottom(28); preview.setBounds(buttons.removeFromLeft(96)); buttons.removeFromLeft(6);
         stopButton.setBounds(buttons.removeFromLeft(60)); buttons.removeFromLeft(6); use.setBounds(buttons.removeFromLeft(96));
@@ -147,7 +158,8 @@ private:
     void updateButtons() {
         editPatch.setEnabled(selectedPreset() >= 0);
         preview.setEnabled(selectedPreset() >= 0); use.setEnabled(canUse());
-        useOnTrack.setEnabled(applyEnabled && selectedPreset() >= presetCount); empty.setVisible(matches.empty());
+        useOnTrack.setEnabled(applyEnabled && selectedPreset() >= presetCount);
+        useOnRack.setEnabled(applyEnabled && selectedPreset() >= presetCount); empty.setVisible(matches.empty());
         soundButton.setEnabled(applyEnabled && (currentKind() == Waveform::drum || currentKind() == Waveform::string));
     }
     Waveform currentKind() const { return presets[static_cast<std::size_t>(currentPreset)].waveform; }
@@ -206,7 +218,7 @@ private:
     juce::TextEditor search;
     juce::ListBox list;
     juce::Label empty, current;
-    juce::TextButton preview, stopButton, use, soundButton, editPatch, useOnTrack;
+    juce::TextButton preview, stopButton, use, soundButton, editPatch, useOnTrack, useOnRack;
     juce::File patchFile;
     std::vector<user_synth::Preset> userPresets;
     bool patchFileReadable{};

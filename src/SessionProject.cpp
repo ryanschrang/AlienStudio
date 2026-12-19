@@ -882,7 +882,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 juce::Array<juce::var> markers;
                 for (const auto& m : r.warp) { auto v = juce::var(new juce::DynamicObject()); v.getDynamicObject()->setProperty("tick", static_cast<int>(m.tick)); v.getDynamicObject()->setProperty("seconds", m.seconds); markers.add(v); }
                 object->setProperty("warp", markers);
-                if (r.liveWarp()) object->setProperty("warpMode", "repitch");
+                if (r.warpMode == timeline::WarpMode::repitch) object->setProperty("warpMode", "repitch");
+                else if (r.warpMode == timeline::WarpMode::stretch) object->setProperty("warpMode", "stretch");   // format 128
             }
             if (r.transpose != 0) object->setProperty("transpose", r.transpose);
             if (r.detune != 0) object->setProperty("detune", r.detune);
@@ -1303,11 +1304,11 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (!timeline::validWarp(region.warp)) { error = "Warp markers must increase in source time and musical time."; return false; }
         }
         if (const auto mode = r->getProperty("warpMode"); !mode.isVoid()) {
-            if (!mode.isString() || mode.toString() != "repitch" || region.warp.empty()) {
+            if (!mode.isString() || (mode.toString() != "repitch" && mode.toString() != "stretch") || region.warp.empty()) {
                 error = "Invalid warp mode.";
                 return false;
             }
-            region.warpMode = timeline::WarpMode::repitch;
+            region.warpMode = mode.toString() == "stretch" ? timeline::WarpMode::stretch : timeline::WarpMode::repitch;
         }
         const auto transpose = r->getProperty("transpose"), detune = r->getProperty("detune");
         if ((!transpose.isVoid() && !transpose.isInt()) || (!detune.isVoid() && !detune.isInt())
@@ -2304,6 +2305,8 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
     }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
+    if (formatVersion < 127) for (const auto& channel : parsed.channelRack.channels)
+        if (channel.customPatch.value) { error = "Channel Rack user synth patches require format 127."; return false; }
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }
     if (formatVersion < 51) for (int i = 0; i < parsed.channelRack.patternCount; ++i)
