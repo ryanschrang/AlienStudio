@@ -875,7 +875,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 117: case 118: {
             const auto id = index == 118 ? marker("chord") : std::uint32_t{};
             const auto start = wide("start"), end = wide("end"); const int root = integer("root"), quality = integer("quality");
-            if (ok && (quality < 0 || quality > 8)) { ok = false; error = commandName + " needs a \"quality\" from 0 to 8."; }
+            if (ok && (quality < 0 || quality >= timeline::chordQualityCount)) { ok = false; error = commandName + " needs a \"quality\" from 0 to 14."; }
             if (!ok) break;
             if (index == 117) command = AddSongChord{start, end, root, static_cast<ChordType>(quality)};
             else command = EditSongChord{id, start, end, root, static_cast<ChordType>(quality)};
