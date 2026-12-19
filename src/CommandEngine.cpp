@@ -1988,6 +1988,27 @@ PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track
     return out;
 }
 
+PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::Edit>& edits) {
+    PitchCorrectClipResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Note pitch editing needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > pitch_notes::maxSeconds) return refuse("Note pitch editing reads at most one minute of audio.");
+    if (!pitch_notes::validEdits(edits, clip.audio->frames)) return refuse("Each note can move up to 12 semitones either way, and notes cannot overlap.");
+    out.scene = nextEmptyCell(d, track, scene);
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the edited clip. Add a scene first.");
+    const int target = out.scene;
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " notes",
+                                         pitch_notes::render(*clip.audio, edits), "Edit note pitch");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
+    return out;
+}
+
 TempoMatchResult matchClipToTempo(ProjectController& controller, int track, int scene, const juce::File& folder) {
     TempoMatchResult out;
     const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };

@@ -3,6 +3,7 @@
 #include "ChordDetectAudio.h"
 #include "AudioFileWrite.h"
 #include "PitchCorrectRender.h"
+#include "PitchNotes.h"
 #include "MusicalContext.h"
 #include "ClipTempo.h"
 #include "TempoWarp.h"
@@ -800,6 +801,9 @@ RenderedClipResult saveAndPlaceClip(ProjectController& controller, int track, in
                                     const juce::String& suffix, std::shared_ptr<SessionAudioClip> clip, const juce::String& label);
 
 struct PitchCorrectClipResult { Result result; int scene{-1}; juce::File file; };
+// Note-level pitch editing (PITCH-01 part 2): the notes found in a Session audio clip (PitchNotes.h) moved by the
+// given semitones, rendered offline into a new clip in the next empty cell (the original stays), as one Undo step.
+PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::Edit>& edits);
 PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track, int scene, const juce::File& folder, float speedMs = 0.0f);
 
 // Match to the project tempo (TEMPO-02): a Session audio clip's tempo is detected (ClipTempo.h), and the clip is
