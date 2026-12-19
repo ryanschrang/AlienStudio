@@ -261,7 +261,7 @@ enum class FadeEdge { in, out, crossfade };
 
 // Source seconds at musical content ticks. Trims/splits retain this map and
 // advance Region::offset, so markers remain attached to the same source audio.
-enum class WarpMode { pitchPreserving, repitch };
+enum class WarpMode { pitchPreserving, repitch, livePitchPreserving };
 
 struct WarpMarker {
     std::int64_t tick{};
@@ -395,11 +395,11 @@ struct Region {
     std::vector<WarpMarker> warp; // empty: ordinary, unstretched audio
     WarpMode warpMode{WarpMode::pitchPreserving};
     int transpose{}, detune{}; // semitones and cents
-    bool liveWarp() const noexcept { return warpMode == WarpMode::repitch && !warp.empty(); }
+    bool liveWarp() const noexcept { return (warpMode == WarpMode::repitch || warpMode == WarpMode::livePitchPreserving) && !warp.empty(); }
     bool pitchShifted() const noexcept { return transpose != 0 || detune != 0; }
     // Live Re-Pitch reads the source in the callback. A pitch-preserving warp or a transpose still needs a worker cache.
     bool needsWarpCache() const noexcept { return pitchShifted() || (!warp.empty() && warpMode == WarpMode::pitchPreserving); }
-    bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || liveWarp(); }
+    bool validWarpMode() const noexcept { return warpMode == WarpMode::pitchPreserving || (liveWarp() && (warpMode != WarpMode::livePitchPreserving || !pitchShifted())); }
     bool muted{};
     // Non-destructive audio edits. The source file is immutable; playback and export
     // interpret these values when reading it.
@@ -1098,7 +1098,7 @@ struct Timeline {
         auto* r = find(id);
         if (!r || r->isPattern() || !validWarp(markers)) return false;
         const auto mode = markers.empty() ? WarpMode::pitchPreserving : requested.value_or(r->warpMode);
-        if ((mode != WarpMode::pitchPreserving && mode != WarpMode::repitch) || (r->warp == markers && r->warpMode == mode)) return false;
+        if ((mode != WarpMode::pitchPreserving && mode != WarpMode::repitch && mode != WarpMode::livePitchPreserving) || (mode == WarpMode::livePitchPreserving && r->pitchShifted()) || (r->warp == markers && r->warpMode == mode)) return false;
         r->warp = std::move(markers);
         r->warpMode = mode;
         return true;
@@ -1128,7 +1128,7 @@ struct Timeline {
         if (!validClipPitch(semitones, cents) || ids.empty()) return false;
         for (const auto id : ids) {
             const auto* region = find(id);
-            if (!region || !region->playsCell()) return false;
+            if (!region || !region->playsCell() || (region->warpMode == WarpMode::livePitchPreserving && (semitones != 0 || cents != 0))) return false;
         }
         bool changed = false;
         for (auto& region : regions) if (contains(ids, region.id)

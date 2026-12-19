@@ -41,6 +41,7 @@
 #include "MidiCapture.h"
 #include "SongRecording.h"
 #include "RackEngine.h"
+#include "LiveRepitch.h"
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -541,6 +542,7 @@ private:
         bool loopSource{}, reversed{};
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // belongs to the current Song snapshot
+        alien::LivePitchPreservingWarp liveStretch;
         ClipEnvelope volume, pan;      // at content ticks: offset + (tick - start)
         ClipEnvelope velocity, cc;     // MIDI only: note velocity scale and CC1 (format 124)
         int liveFadeLeft{};
@@ -561,6 +563,7 @@ private:
         double gain{1.0};
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // rebound on Song publication
+        alien::LivePitchPreservingWarp liveStretch;
         std::int64_t origin{};         // tick at which the clip's audioOffset plays
         std::int64_t offset{};         // the clip's content tick at `origin`, for its envelopes
         ClipEnvelope volume, pan;

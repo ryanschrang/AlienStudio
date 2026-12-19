@@ -871,7 +871,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 juce::Array<juce::var> markers;
                 for (const auto& m : r.warp) { auto v = juce::var(new juce::DynamicObject()); v.getDynamicObject()->setProperty("tick", static_cast<int>(m.tick)); v.getDynamicObject()->setProperty("seconds", m.seconds); markers.add(v); }
                 object->setProperty("warp", markers);
-                if (r.liveWarp()) object->setProperty("warpMode", "repitch");
+                if (r.liveWarp()) object->setProperty("warpMode", r.warpMode == timeline::WarpMode::repitch ? "repitch" : "livePitchPreserving");
             }
             if (r.transpose != 0) object->setProperty("transpose", r.transpose);
             if (r.detune != 0) object->setProperty("detune", r.detune);
@@ -1273,11 +1273,11 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (!timeline::validWarp(region.warp)) { error = "Warp markers must increase in source time and musical time."; return false; }
         }
         if (const auto mode = r->getProperty("warpMode"); !mode.isVoid()) {
-            if (!mode.isString() || mode.toString() != "repitch" || region.warp.empty()) {
+            if (!mode.isString() || (mode.toString() != "repitch" && mode.toString() != "livePitchPreserving") || region.warp.empty()) {
                 error = "Invalid warp mode.";
                 return false;
             }
-            region.warpMode = timeline::WarpMode::repitch;
+            region.warpMode = mode.toString() == "repitch" ? timeline::WarpMode::repitch : timeline::WarpMode::livePitchPreserving;
         }
         const auto transpose = r->getProperty("transpose"), detune = r->getProperty("detune");
         if ((!transpose.isVoid() && !transpose.isInt()) || (!detune.isVoid() && !detune.isInt())
@@ -2128,6 +2128,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
             for (const auto& region : *list)
                 if (region.clip != 0 && (formatVersion < 24 || (formatVersion < 117 && list == &parsed.timeline.takes))) { error = "A timeline region names an invalid clip."; return false; }
+        if (formatVersion < 128)
+            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
+                for (const auto& region : *list)
+                    if (region.warpMode == timeline::WarpMode::livePitchPreserving) { error = "Live pitch-preserving warp requires format 128."; return false; }
         if (formatVersion < 110 && !parsed.timeline.versions.empty()) { error = "Track versions require format 110."; return false; }
         if (formatVersion < 123) {
             if (const auto* timelineObject = rootObject->getProperty("timeline").getDynamicObject();

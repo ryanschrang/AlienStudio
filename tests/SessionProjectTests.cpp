@@ -788,6 +788,15 @@ static void warpFormatChecks() {
     const auto repitchText = alien::serializeSessionProject(repitch);
     require(alien::parseSessionProject(repitchText, loaded, error) && loaded.timeline.regions[0].liveWarp(),
         "Live Re-Pitch round-trips with its source markers");
+    auto liveStretch = source;
+    require(liveStretch.timeline.setWarp(liveStretch.timeline.regions[0].id, r.warp,
+        alien::timeline::WarpMode::livePitchPreserving), "live stretch changes warp mode");
+    require(alien::parseSessionProject(alien::serializeSessionProject(liveStretch), loaded, error)
+        && loaded.timeline.regions[0].warpMode == alien::timeline::WarpMode::livePitchPreserving,
+        "live pitch-preserving warp round-trips");
+    auto oldLive = juce::JSON::parse(alien::serializeSessionProject(liveStretch));
+    oldLive.getDynamicObject()->setProperty("version", 127);
+    require(!alien::parseSessionProject(juce::JSON::toString(oldLive), loaded, error), "older formats refuse the new warp mode");
     auto json=juce::JSON::parse(text);auto* root=json.getDynamicObject();
     auto* regions=root->getProperty("timeline").getDynamicObject()->getProperty("regions").getArray();
     auto* region=regions->getReference(0).getDynamicObject();
