@@ -274,6 +274,12 @@ static void scanTests(const juce::File& tmp) {
 
     // Uninstalled plugins leave the list.
     okOne.deleteRecursively();
+    // PLUGMAN-01: while its folder is listed as unreachable (an unplugged drive), its plugins are kept.
+    options.offlineFolders = {okOne.getParentDirectory()};
+    report = runScan(options, db, known, runner, log, cancel, hooks);
+    bool gammaKept = false; for (const auto& d : known.getTypes()) gammaKept = gammaKept || d.name == "Gamma";
+    check(report.pluginsRemoved == 0 && gammaKept, "plugins under a folder that is listed but unreachable are not removed as uninstalled");
+    options.offlineFolders.clear();
     report = runScan(options, db, known, runner, log, cancel, hooks);
     bool gammaGone = true; for (const auto& d : known.getTypes()) gammaGone = gammaGone && d.name != "Gamma";
     check(report.pluginsRemoved == 1 && gammaGone, "a plugin whose file has been deleted is removed from the list");
