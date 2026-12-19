@@ -6,6 +6,7 @@
 // handled like drum-pad samples (relative paths, collected on a portable save,
 // relinkable when missing).
 #include "RackModel.h"
+#include "UserSynthPatch.h"
 #include "ClipLibrary.h"
 #include "PluginState.h"
 #include <limits>
@@ -140,6 +141,8 @@ inline juce::var rackToVar(const Project& project, bool identities = false) {
         channel->setProperty("output", static_cast<int>(project.channels[i].output));
         channel->setProperty("chokeGroup", static_cast<int>(project.channels[i].chokeGroup));
         channel->setProperty("instrumentPreset", project.channels[i].instrumentPreset);
+        if (const auto& custom = project.channels[i].customPatch.value)
+            channel->setProperty("userPatch", user_synth::toVar(project.channels[i].instrumentPreset, *custom));
         // A layer channel (format 43): its members as rows, so the file reads back the same with or without lanes.
         if (project.info[i].isLayer()) {
             juce::Array<juce::var> rows;
@@ -287,6 +290,11 @@ inline bool rackFromVar(const juce::var& value, Project& out, juce::String& erro
         if (channel->hasProperty("instrumentPreset")
             && !detail::integerIn(channel->getProperty("instrumentPreset"), -1, alien::presetCount - 1, settings.instrumentPreset))
             return fail("Invalid Channel Rack instrument preset.");
+        if (channel->hasProperty("userPatch")) {
+            const auto loaded = user_synth::fromVar(channel->getProperty("userPatch"));
+            if (!loaded || loaded->base != settings.instrumentPreset) return fail("Invalid Channel Rack user synth patch.");
+            settings.customPatch.value = std::make_shared<const Patch>(loaded->patch);
+        }
         if (settings.isSynth() && !sample.toString().isEmpty()) return fail("A synth channel cannot also name a sample.");
         if (channel->hasProperty("granular")) {   // format 42
             const auto* go = channel->getProperty("granular").getDynamicObject();

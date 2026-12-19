@@ -36,6 +36,17 @@ static void rackSoundCommandChecks() {
         require(c.undo() && rack.channels[static_cast<std::size_t>(second)].instrumentPreset == -1 && info(second).sample == "builtin:snare", "is one undo step");
     }
 
+    {   // Custom patch uses the same undoable channel sound command.
+        auto patch = alien::presets[9]; patch.cutoff = 1000.0;
+        const cmd::SetRackChannelSynth edit{first, 9, patch};
+        const auto before = c.document();
+        const auto preview = commands.preview(edit);
+        require(preview.ok && preview.changed && alien::sameContent(before, c.document()), "custom synth preview is isolated");
+        require(commands.execute(edit).changed && alien::sameContent(preview.after, c.document())
+            && rack.channels[static_cast<std::size_t>(first)].synthPatch().cutoff == 1000.0, "custom synth command assigns the patch");
+        require(c.undo() && alien::sameContent(before, c.document()), "custom synth assignment undoes");
+    }
+
     // A plugin: Preview and execute agree on its identity, the host hears of it once, and the sound it replaces comes back on Undo. (Undo and Redo reach the host through the document restore.)
     {
         int told = 0;
@@ -129,7 +140,7 @@ static void rackSoundCommandChecks() {
 
     // The script form.
     juce::String error;
-    for (const cmd::Command edit : std::vector<cmd::Command>{cmd::SetRackChannelSound{0, "hat"}, cmd::SilenceRackChannel{0}, cmd::SetRackChannelSynth{0, 1}, cmd::SetRackChannelPlugin{0, "<PLUGIN/>", "Name"}}) {
+    for (const cmd::Command edit : std::vector<cmd::Command>{cmd::SetRackChannelSound{0, "hat"}, cmd::SilenceRackChannel{0}, cmd::SetRackChannelSynth{0, 1}, cmd::SetRackChannelSynth{0, 9, alien::presets[9]}, cmd::SetRackChannelPlugin{0, "<PLUGIN/>", "Name"}}) {
         const auto parsed = cmd::parse(cmd::name(edit), cmd::arguments(edit), error);
         require(parsed && cmd::name(*parsed) == cmd::name(edit) && juce::JSON::toString(cmd::arguments(*parsed)) == juce::JSON::toString(cmd::arguments(edit)), "sound commands round-trip their script form");
     }

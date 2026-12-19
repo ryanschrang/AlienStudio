@@ -1113,6 +1113,27 @@ static void melodicPlayback() {
     near(left[RackPlayer::masterBus][500], 2 * kCenter, 0.0001, "fractional chord ahead of a trim point still plays");
 }
 
+static void customSynthPatches() {
+    Rig custom;
+    auto patch = alien::presets[9];
+    patch.attack = 0.5;
+    check(custom.project.setInstrumentPatch(0, 9, patch), "a custom synth patch replaces a sample channel");
+    check(custom.project.valid() && custom.project.channels[0].synthPatch().attack == 0.5, "channel keeps the custom attack");
+    check(!custom.project.setInstrumentPatch(0, 9, patch), "unchanged custom patch is a no-op");
+    patch.attack = -1.0;
+    check(!custom.project.setInstrumentPatch(0, 9, patch), "invalid custom patch is refused");
+    custom.on(0, 0);
+    custom.run(1000, true);
+
+    Rig factory;
+    factory.project.setInstrumentPreset(0, 9);
+    factory.on(0, 0);
+    factory.run(1000, true);
+    check(peakOf(custom.master(), 0, 1000) < peakOf(factory.master(), 0, 1000), "custom synth attack reaches the rack playback");
+    check(custom.project.setInstrumentPreset(0, 9), "selecting the same factory preset clears the custom patch");
+    check(!custom.project.channels[0].customPatch.value, "factory patch selection removes custom state");
+}
+
 static void synthChannels() {
     const auto setup = [](Rig& rig) {
         rig.project.setInstrumentPreset(0, 9); // Organ: sustaining, with a 60 ms release.
@@ -1156,6 +1177,8 @@ static void synthChannels() {
     std::array<float*, RackPlayer::busCount> pl{}, pr{};
     for (std::size_t bus = 0; bus < pl.size(); ++bus) { pl[bus] = left[bus].data(); pr[bus] = right[bus].data(); }
     Rig rt; setup(rt);
+    auto patch = alien::presets[9]; patch.cutoff = 1000.0;
+    rt.project.setInstrumentPatch(0, 9, patch); rt.publish();
     const auto before = allocations;
     for (int block = 0; block < 150; ++block) {
         rt.player.process(*rt.snap, rt.clips, block < 130, 120, 4, 512, pl.data(), pr.data());
@@ -1163,7 +1186,7 @@ static void synthChannels() {
         if (block == 20) rt.player.audition(*rt.snap, 0, 0, nullptr, 12, true);
     }
     const auto after = allocations;
-    check(before == after, "synth start, render, note-off and transport stop allocate no memory on the audio thread");
+    check(before == after, "custom synth start, render, note-off and transport stop allocate no memory on the audio thread");
 }
 
 // INST-06 part 3: a drum-synth channel plays its preset with the channel's drum settings. The cowbell's body is two
@@ -1671,6 +1694,7 @@ int main() {
     pluginNoteRoomTests();
     pendingQueueTests();
     synthChannels();
+    customSynthPatches();
     drumSettingsPlayback();
     stringSettingsPlayback();
     expressionPlayback();

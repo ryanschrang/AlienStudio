@@ -2272,6 +2272,8 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
     }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
+    if (formatVersion < 127) for (const auto& channel : parsed.channelRack.channels)
+        if (channel.customPatch.value) { error = "Channel Rack user synth patches require format 127."; return false; }
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }
     if (formatVersion < 51) for (int i = 0; i < parsed.channelRack.patternCount; ++i)

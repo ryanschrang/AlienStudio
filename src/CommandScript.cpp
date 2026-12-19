@@ -126,7 +126,11 @@ juce::var arguments(const Command& command) {
     if (const auto* c = std::get_if<DeleteRackPattern>(&command)) { object->setProperty("pattern", c->pattern); return result; }
     if (const auto* c = std::get_if<SetRackChannelSound>(&command)) { object->setProperty("channel", c->channel); object->setProperty("sound", c->sound); return result; }
     if (const auto* c = std::get_if<SilenceRackChannel>(&command)) { object->setProperty("channel", c->channel); return result; }
-    if (const auto* c = std::get_if<SetRackChannelSynth>(&command)) { object->setProperty("channel", c->channel); object->setProperty("preset", c->preset); return result; }
+    if (const auto* c = std::get_if<SetRackChannelSynth>(&command)) {
+        object->setProperty("channel", c->channel); object->setProperty("preset", c->preset);
+        if (c->patch) object->setProperty("patch", user_synth::toVar(c->preset, *c->patch));
+        return result;
+    }
     if (const auto* c = std::get_if<SetRackChannelPlugin>(&command)) { object->setProperty("channel", c->channel); object->setProperty("description", c->description); object->setProperty("name", c->name); return result; }
     if (const auto* c = std::get_if<PasteRackSteps>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("channel", c->channel); return result; }
     if (const auto* c = std::get_if<SetRackChannelNotes>(&command)) { object->setProperty("pattern", c->pattern); object->setProperty("channel", c->channel); return result; }
@@ -608,7 +612,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         {"sound"}, {"preset"}, {"channel"}, {"channel", "to"}, {"channel"}, {"channel", "name"}, {"channel", "volume"}, {"channel", "pan"}, {"channel", "muted"}, {"channel", "soloed"}, {"channel", "output"}, {"channel", "group"},
         {"pattern", "channel", "step", "on"}, {"pattern", "channel", "step", "field", "value"}, {"pattern", "channel", "every"}, {"pattern", "channel", "distance"}, {"pattern", "channel"}, {"pattern", "channel", "period"}, {"pattern", "channel"},
         {"pattern", "length"}, {"amount"}, {"pattern"}, {"pattern"}, {"pattern", "name"}, {"pattern"},
-        {"channel", "sound"}, {"channel"}, {"channel", "preset"}, {"channel", "description", "name"}, {}, {}, {}, {},
+        {"channel", "sound"}, {"channel"}, {"channel", "preset", "patch"}, {"channel", "description", "name"}, {}, {}, {}, {},
         {"tick", "name", "colour"}, {"marker", "tick"}, {"marker", "name"}, {"marker", "colour"}, {"marker"}, {"start", "end", "enabled"},
         {"clips", "ticks", "lanes"}, {"clip", "tick"}, {"clip", "tick"}, {"clips", "ticks"}, {"clips"}, {"clips", "muted"}, {"clips", "gain"}, {"clips", "fadeIn", "fadeOut"}, {"clip", "ticks"}, {"clip", "ticks"}, {"clips", "edge", "curve"}, {"clips"}, {"left", "right", "ticks"}, {"clips"}, {"clips"}, {"clips", "looped"}, {"clips", "reversed"},
         {"clips", "tick"}, {"clips"}, {"clips", "ticks", "lanes"},
@@ -966,7 +970,18 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         case 79: command = DeleteRackPattern{integer("pattern")}; break;
         case 80: { const int channel = integer("channel"); command = SetRackChannelSound{channel, text("sound")}; break; }
         case 81: command = SilenceRackChannel{integer("channel")}; break;
-        case 82: { const int channel = integer("channel"); command = SetRackChannelSynth{channel, integer("preset")}; break; }
+        case 82: {
+            const int channel = integer("channel"), preset = integer("preset");
+            std::optional<Patch> patch;
+            if (object != nullptr && object->hasProperty("patch")) {
+                const auto loaded = user_synth::fromVar(object->getProperty("patch"));
+                if (!loaded || loaded->base != preset) {
+                    error = "Invalid Channel Rack user synth patch.";
+                    ok = false;
+                } else patch = loaded->patch;
+            }
+            command = SetRackChannelSynth{channel, preset, patch}; break;
+        }
         case 83: { const int channel = integer("channel"); const auto description = text("description"); command = SetRackChannelPlugin{channel, description, text("name")}; break; }
         case 47: command = SetTempo{number("bpm")}; break;
         case 48: { const auto tick = wide("tick"); command = SetTempoChange{tick, number("bpm")}; break; }
