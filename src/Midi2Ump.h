@@ -173,7 +173,7 @@ inline Midi1Message toMidi1(const Packet& packet) noexcept {
         m = {0xb0 | ch, packet.index, scale32To7(packet.value32), true};
         return m;
     case 0xc: // program change (bank handled by routeMidi1)
-        m = {0xc0 | ch, static_cast<int>((packet.value32 >> 16) & 0xff), 0, true};
+        m = {0xc0 | ch, static_cast<int>((packet.value32 >> 24) & 0x7f), 0, true};   // program: bits 31-24 of the second word
         return m;
     case 0xd: // channel pressure
         m = {0xd0 | ch, scale32To7(packet.value32), 0, true};
@@ -200,7 +200,7 @@ void routeMidi1(const Packet& packet, Emit&& emit) noexcept {
             emit(0xb0 | ch, 0, bankMsb & 0x7f);
             emit(0xb0 | ch, 32, bankLsb & 0x7f);
         }
-        emit(0xc0 | ch, static_cast<int>((packet.value32 >> 16) & 0xff) & 0x7f, 0);
+        emit(0xc0 | ch, static_cast<int>((packet.value32 >> 24) & 0x7f), 0);
         return;
     }
     if (packet.kind == Kind::system) {

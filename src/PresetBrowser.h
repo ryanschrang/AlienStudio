@@ -3,7 +3,9 @@
 #include "SoundSettingsMenu.h"
 #include "SynthEngine.h"
 #include "SynthPatchEditor.h"
+#include <algorithm>
 #include <functional>
+#include <set>
 #include <vector>
 
 namespace alien {
@@ -21,7 +23,14 @@ public:
         list.setColour(juce::ListBox::backgroundColourId, ui::colours::inset);
         addAndMakeVisible(empty); empty.setText("No matching presets", juce::dontSendNotification); empty.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(current); current.setFont(ui::font(11));
-        for (auto* button : {&preview, &stopButton, &use, &soundButton, &editPatch, &useOnTrack, &useOnRack}) addAndMakeVisible(*button);
+        for (auto* button : {&preview, &stopButton, &use, &soundButton, &editPatch, &useOnTrack, &useOnRack, &favourite}) addAndMakeVisible(*button);
+        addAndMakeVisible(favouritesOnly);
+        favourite.setButtonText("Favourite"); favourite.setName("Favourite preset");
+        favourite.setTooltip("Star the selected sound so it comes first in the list (it is remembered between sessions)");
+        favourite.onClick = [this] { toggleFavourite(); };
+        favouritesOnly.setButtonText("Favourites"); favouritesOnly.setName("Show favourite presets only");
+        favouritesOnly.setTooltip("Show only starred sounds");
+        favouritesOnly.onClick = [this] { rebuild(); };
         useOnTrack.setButtonText("Use on track"); useOnTrack.setName("Use user patch on the selected track");
         useOnTrack.setTooltip("Play this saved patch on the selected Session track's synth (one Undo step)");
         useOnTrack.onClick = [this] {   // PARITY-15: a saved user patch on a Session track
@@ -73,6 +82,17 @@ public:
         patchFileReadable = stored.has_value();
         rebuild();
     }
+    // INST-08 part 2: starred sounds, kept in `file` (a JSON list of keys). A missing or damaged file means none.
+    void setFavouritesFile(const juce::File& file) {
+        favouritesFile = file;
+        favourites.clear();
+        const auto parsed = juce::JSON::parse(file);   // kept alive while its array is read
+        if (const auto* names = parsed.getArray())
+            for (const auto& name : *names) if (name.isString() && name.toString().isNotEmpty()) favourites.insert(name.toString());
+        rebuild();
+    }
+    bool isFavourite(int preset) const { return favourites.count(keyFor(preset)) != 0; }
+    bool favouritesOnlyShown() const { return favouritesOnly.getToggleState(); }
     std::function<void()> onStop;
     // INST-06 / INST-05: the live synth's drum or string settings, chosen from Settings... when the current sound is a
     // drum or a string. `menuLauncher` replaces the pop-up (tests use it).
@@ -106,6 +126,8 @@ public:
         auto editRow = r.removeFromBottom(28);
         editPatch.setBounds(editRow.removeFromLeft(96)); editRow.removeFromLeft(6); useOnTrack.setBounds(editRow.removeFromLeft(96));
         editRow.removeFromLeft(6); useOnRack.setBounds(editRow.removeFromLeft(96));
+        editRow.removeFromLeft(6); favourite.setBounds(editRow.removeFromLeft(80));
+        editRow.removeFromLeft(6); favouritesOnly.setBounds(editRow.removeFromLeft(90));
         r.removeFromBottom(4);
         auto buttons = r.removeFromBottom(28); preview.setBounds(buttons.removeFromLeft(96)); buttons.removeFromLeft(6);
         stopButton.setBounds(buttons.removeFromLeft(60)); buttons.removeFromLeft(6); use.setBounds(buttons.removeFromLeft(96));
@@ -115,6 +137,27 @@ public:
     void visibilityChanged() override { if (!isShowing()) stop(); }
 private:
     inline static constexpr std::array<const char*, presetCount> tags{"lead saw", "bass square", "pluck sine", "bass sub sine", "bass acid saw", "pad soft saw", "pad strings saw", "brass saw", "lead square", "keys organ square", "keys electric sine", "bell sine", "keys electric piano fm rhodes", "bell fm metallic", "bass fm", "pad wavetable wt sweep", "lead wavetable wt digital", "bass wavetable wt growl", "mallet modal physical wood marimba", "mallet modal physical metal vibes vibraphone", "mallet modal physical glass bell", "drum modal physical membrane percussion", "drum synth kick bass drum 808", "drum synth snare", "drum synth hat hihat closed cymbal", "drum synth hat hihat open cymbal", "drum synth clap", "drum synth tom", "keys organ additive drawbar", "pad additive glass", "keys additive bright electric", "lead additive hollow odd", "pluck string physical guitar nylon acoustic", "pluck string physical harp", "bass pluck string physical upright", "string bowed physical cello violin", "mpe pad wavetable expressive pressure", "mpe fm voice expressive pressure", "mpe string bowed swell expressive pressure", "mpe lead saw expressive pressure", "mpe pad wavetable morph expressive slide", "mpe keys additive slide expressive", "mpe lead saw square layer dual expressive pressure", "lead saw layer detuned wide", "keys piano string physical stiff acoustic hammer", "pluck string physical stiff wire metallic bell", "drum synth rim rimshot sidestick", "drum synth cowbell bell metal percussion", "keys piano concert grand string physical stiff acoustic hammer", "strings violin bow bowed mpe expressive pressure physical", "lead pwm pulse width modulation analog", "bass pwm pulse width modulation analog", "pad pwm pulse width modulation analog", "lead unison supersaw detuned analog", "bass unison supersaw detuned analog", "pad unison supersaw detuned analog"};
+    // A star follows a factory sound by name and a saved patch by its name, so it survives new presets being added.
+    juce::String keyFor(int preset) const {
+        if (preset < 0) return {};
+        return preset < presetCount ? "f:" + juce::String(presetNames[static_cast<std::size_t>(preset)])
+                                    : "u:" + userPresets[static_cast<std::size_t>(preset - presetCount)].name.toLowerCase();
+    }
+    void toggleFavourite() {
+        const auto key = keyFor(selectedPreset());
+        if (key.isEmpty()) return;
+        if (!favourites.erase(key)) favourites.insert(key);
+        saveFavourites();
+        rebuild();
+    }
+    void saveFavourites() {
+        if (favouritesFile == juce::File{}) return;
+        juce::Array<juce::var> names;
+        for (const auto& name : favourites) names.add(name);
+        if (!favouritesFile.getParentDirectory().createDirectory().wasOk()) return;
+        juce::TemporaryFile temp(favouritesFile);
+        if (temp.getFile().replaceWithText(juce::JSON::toString(juce::var(names)))) temp.overwriteTargetFileWithTemporary();
+    }
     bool canUse() const {
         const int selected = selectedPreset();
         if (!applyEnabled || selected < 0) return false;
@@ -157,6 +200,8 @@ private:
     }
     void updateButtons() {
         editPatch.setEnabled(selectedPreset() >= 0);
+        favourite.setEnabled(selectedPreset() >= 0);
+        favourite.setButtonText(isFavourite(selectedPreset()) ? "Unstar" : "Favourite");
         preview.setEnabled(selectedPreset() >= 0); use.setEnabled(canUse());
         useOnTrack.setEnabled(applyEnabled && selectedPreset() >= presetCount);
         useOnRack.setEnabled(applyEnabled && selectedPreset() >= presetCount); empty.setVisible(matches.empty());
@@ -180,15 +225,19 @@ private:
         const int previous = selectedPreset(); stop(); matches.clear();
         const auto terms = juce::StringArray::fromTokens(search.getText().toLowerCase(), false);
         for (int i = 0; i < presetCount; ++i) {
-            const auto text = (juce::String(presetNames[static_cast<std::size_t>(i)]) + " " + tags[static_cast<std::size_t>(i)]).toLowerCase();
+            if (favouritesOnly.getToggleState() && !isFavourite(i)) continue;
+            const auto text = (juce::String(presetNames[static_cast<std::size_t>(i)]) + " " + tags[static_cast<std::size_t>(i)] + (isFavourite(i) ? " favourite fav" : "")).toLowerCase();
             bool match = true; for (const auto& term : terms) if (term.isNotEmpty() && !text.contains(term)) match = false;
             if (match) matches.push_back(i);
         }
         for (std::size_t i = 0; i < userPresets.size(); ++i) {
-            const auto text = (userPresets[i].name + " user " + tags[static_cast<std::size_t>(userPresets[i].base)]).toLowerCase();
+            if (favouritesOnly.getToggleState() && !isFavourite(presetCount + static_cast<int>(i))) continue;
+            const auto text = (userPresets[i].name + " user " + tags[static_cast<std::size_t>(userPresets[i].base)]
+                               + (isFavourite(presetCount + static_cast<int>(i)) ? " favourite fav" : "")).toLowerCase();
             if (std::all_of(terms.begin(), terms.end(), [&](const auto& term) { return term.isEmpty() || text.contains(term); }))
                 matches.push_back(presetCount + static_cast<int>(i));
         }
+        std::stable_partition(matches.begin(), matches.end(), [this](int preset) { return isFavourite(preset); });   // starred first
         list.updateContent();
         const auto found = std::find(matches.begin(), matches.end(), previous);
         if (matches.empty()) list.deselectAllRows();
@@ -207,8 +256,9 @@ private:
         if (selected) g.fillAll(ui::colours::accent.withAlpha(.2f));
         g.setColour(ui::colours::text); g.setFont(ui::font(12));
         const int preset = matches[static_cast<std::size_t>(row)];
-        const auto label = preset < presetCount ? juce::String(presetNames[static_cast<std::size_t>(preset)])
-            : userPresets[static_cast<std::size_t>(preset - presetCount)].name + " (User)";
+        const auto label = juce::String(isFavourite(preset) ? juce::CharPointer_UTF8("\xe2\x98\x85 ") : juce::CharPointer_UTF8(""))
+            + (preset < presetCount ? juce::String(presetNames[static_cast<std::size_t>(preset)])
+                                    : userPresets[static_cast<std::size_t>(preset - presetCount)].name + " (User)");
         g.drawText(label, 8, 0, width - 16, height, juce::Justification::centredLeft);
     }
     void selectedRowsChanged(int) override { stop(); updateButtons(); }
@@ -218,7 +268,10 @@ private:
     juce::TextEditor search;
     juce::ListBox list;
     juce::Label empty, current;
-    juce::TextButton preview, stopButton, use, soundButton, editPatch, useOnTrack, useOnRack;
+    juce::TextButton preview, stopButton, use, soundButton, editPatch, useOnTrack, useOnRack, favourite;
+    juce::ToggleButton favouritesOnly;
+    juce::File favouritesFile;
+    std::set<juce::String> favourites;
     juce::File patchFile;
     std::vector<user_synth::Preset> userPresets;
     bool patchFileReadable{};

@@ -1,8 +1,46 @@
 #pragma once
 #include "StudioWidgets.h"
 #include "UserSynthPatch.h"
+#include "WavetableImport.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 
 namespace alien {
+// INST-03 part 2: the 64 harmonic levels of one wavetable frame, drawn with the mouse. `onEdited` fires when a stroke ends.
+class HarmonicBars final : public juce::Component {
+public:
+    std::function<void()> onEdited;
+    std::array<float, wavetable::userHarmonics> levels{};
+    HarmonicBars() { setName("Wavetable harmonics"); }
+    void paint(juce::Graphics& g) override {
+        g.fillAll(ui::colours::inset);
+        const auto area = getLocalBounds().toFloat().reduced(2.0f);
+        const float width = area.getWidth() / wavetable::userHarmonics;
+        g.setColour(ui::colours::accent);
+        for (int h = 0; h < wavetable::userHarmonics; ++h) {
+            const float height = area.getHeight() * levels[static_cast<std::size_t>(h)];
+            g.fillRect(area.getX() + h * width + 0.5f, area.getBottom() - height, std::max(1.0f, width - 1.0f), height);
+        }
+    }
+    void mouseDown(const juce::MouseEvent& e) override { last = -1; draw(e); }
+    void mouseDrag(const juce::MouseEvent& e) override { draw(e); }
+    void mouseUp(const juce::MouseEvent&) override { if (onEdited) onEdited(); }
+    // Sets harmonic `h` (0-based) to `level`; used by the mouse and by tests.
+    void set(int h, float level) {
+        if (h >= 0 && h < wavetable::userHarmonics) levels[static_cast<std::size_t>(h)] = std::clamp(level, 0.0f, 1.0f);
+        repaint();
+    }
+private:
+    void draw(const juce::MouseEvent& e) {
+        const auto area = getLocalBounds().toFloat().reduced(2.0f);
+        const int h = std::clamp(static_cast<int>((e.position.x - area.getX()) / area.getWidth() * wavetable::userHarmonics), 0, wavetable::userHarmonics - 1);
+        const float level = std::clamp(1.0f - (e.position.y - area.getY()) / area.getHeight(), 0.0f, 1.0f);
+        const int from = last < 0 ? h : last;   // fill any bars a fast drag skipped
+        for (int i = std::min(from, h); i <= std::max(from, h); ++i) set(i, level);
+        last = h;
+    }
+    int last{-1};
+};
+
 class SynthPatchEditor final : public juce::Component {
 public:
     using Audition = std::function<void(Patch, bool)>;
@@ -50,6 +88,30 @@ public:
                 addAndMakeVisible(slider);
             }
         }
+        if (preset.patch.waveform == Waveform::wavetable) {   // INST-03 part 2: user wavetables
+            const auto* current = wavetable::userTables().get(preset.patch.wtUser);
+            if (current != nullptr) { working = current->harmonics; workingFrames = current->frames; }
+            else { working.fill(0.0f); working[0] = 1.0f; workingFrames = 1; }
+            tableLabel.setName("Wavetable source");
+            importButton.setName("Import wavetable"); builtInButton.setName("Built-in wavetable");
+            addFrameButton.setName("Add wavetable frame"); removeFrameButton.setName("Remove wavetable frame");
+            importButton.setTooltip("Read a WAV file as a wavetable: a single cycle, or several 2048-sample cycles one after another.");
+            builtInButton.setTooltip("Go back to the built-in table (sine, triangle, saw, square, pulse).");
+            frameSlider.setName("Wavetable frame");
+            frameSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+            frameSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 22);
+            frameSlider.setRange(1, wavetable::userMaxFrames, 1);
+            frameSlider.onValueChange = [this] { shownFrame = static_cast<int>(frameSlider.getValue()) - 1; showFrame(); };
+            bars.onEdited = [this] { storeShownFrame(); commitTable(); };
+            importButton.onClick = [this] { chooseWavetable(); };
+            builtInButton.onClick = [this] { useBuiltIn(); };
+            addFrameButton.onClick = [this] { addFrame(); };
+            removeFrameButton.onClick = [this] { removeFrame(); };
+            for (auto* c : std::initializer_list<juce::Component*>{&tableLabel, &importButton, &builtInButton, &frameSlider, &addFrameButton, &removeFrameButton, &bars})
+                addAndMakeVisible(*c);
+            showFrame(); updateTableLabel();
+            tableHeight = 34 + 34 + 124;
+        }
         name.setName("Preset name");
         name.setInputRestrictions(64);
         name.setText(preset.name, false);
@@ -63,7 +125,7 @@ public:
             if (!user_synth::valid(preset)) { showStatus("Enter a preset name."); return; }
             showStatus(onSave && onSave(preset) ? "Preset saved." : "Could not save this preset.");
         };
-        setSize(460, visibleRows * 34 + 82);
+        setSize(460, visibleRows * 34 + 82 + tableHeight);
     }
     ~SynthPatchEditor() override { if (onStop) onStop(); }
 
@@ -81,6 +143,21 @@ public:
             levelLabels[k].setBounds(levelRow.removeFromLeft(150));
             levelSliders[k].setBounds(levelRow);
         }
+        if (tableHeight > 0) {
+            auto tableRow = area.removeFromTop(34);
+            builtInButton.setBounds(tableRow.removeFromRight(100));
+            tableRow.removeFromRight(6);
+            importButton.setBounds(tableRow.removeFromRight(130));
+            tableLabel.setBounds(tableRow);
+            auto frameRow = area.removeFromTop(34);
+            removeFrameButton.setBounds(frameRow.removeFromRight(76));
+            frameRow.removeFromRight(6);
+            addFrameButton.setBounds(frameRow.removeFromRight(76));
+            frameRow.removeFromRight(6);
+            frameSlider.setBounds(frameRow);
+            bars.setBounds(area.removeFromTop(120));
+            area.removeFromTop(4);
+        }
         auto row = area.removeFromTop(32);
         preview.setBounds(row.removeFromLeft(104));
         row.removeFromLeft(6);
@@ -90,7 +167,91 @@ public:
         status.setBounds(area);
     }
 
+    // Reads a WAV file as the patch's wavetable. Returns an empty string, or why it could not.
+    juce::String importWavetable(const juce::File& file) {
+        if (preset.patch.waveform != Waveform::wavetable) return "This sound is not a wavetable.";
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        if (!reader) return "This file could not be read as audio.";
+        if (reader->lengthInSamples > wavetable_import::maxSamples) return "This file is too long for a wavetable.";
+        const auto length = static_cast<int>(reader->lengthInSamples);
+        juce::AudioBuffer<float> audio(static_cast<int>(reader->numChannels), length);
+        if (length < 1 || !reader->read(&audio, 0, length, 0, true, true)) return "This file could not be read as audio.";
+        std::vector<float> mono(static_cast<std::size_t>(length), 0.0f);
+        for (int c = 0; c < audio.getNumChannels(); ++c)
+            for (int i = 0; i < length; ++i) mono[static_cast<std::size_t>(i)] += audio.getSample(c, i) / static_cast<float>(audio.getNumChannels());
+        const auto result = wavetable_import::analyse(mono);
+        if (!result.ok()) return result.error;
+        working = result.harmonics; workingFrames = result.frames; shownFrame = 0;
+        showFrame();
+        return commitTable() ? juce::String{} : juce::String("There is no room for another wavetable in this session.");
+    }
+    int wavetableFrames() const noexcept { return workingFrames; }
+    HarmonicBars& harmonicBars() noexcept { return bars; }
+
 private:
+    void chooseWavetable() {
+        chooser = std::make_shared<juce::FileChooser>("Import a wavetable", juce::File{}, "*.wav;*.aif;*.aiff;*.flac");
+        juce::Component::SafePointer<SynthPatchEditor> self(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [self, keep = chooser](const juce::FileChooser& picked) {
+            const auto file = picked.getResult();
+            if (self != nullptr && file != juce::File{}) {
+                const auto problem = self->importWavetable(file);
+                self->showStatus(problem.isEmpty() ? juce::String("Wavetable imported.") : problem);
+            }
+        });
+    }
+    void showFrame() {
+        shownFrame = std::clamp(shownFrame, 0, workingFrames - 1);
+        for (int h = 0; h < wavetable::userHarmonics; ++h)
+            bars.levels[static_cast<std::size_t>(h)] = working[static_cast<std::size_t>(shownFrame * wavetable::userHarmonics + h)];
+        frameSlider.setValue(shownFrame + 1, juce::dontSendNotification);
+        frameSlider.setEnabled(workingFrames > 1);
+        bars.repaint();
+    }
+    void storeShownFrame() {
+        for (int h = 0; h < wavetable::userHarmonics; ++h)
+            working[static_cast<std::size_t>(shownFrame * wavetable::userHarmonics + h)] = bars.levels[static_cast<std::size_t>(h)];
+    }
+    // Adds the working table to the session and puts it on the patch; false when there is no room.
+    bool commitTable() {
+        const int slot = wavetable::userTables().add(working, workingFrames);
+        if (slot == 0) { showStatus("There is no room for another wavetable in this session."); return false; }
+        preset.patch.wtUser = slot;
+        updateTableLabel();
+        if (onAudition) onAudition(preset.patch, true);
+        return true;
+    }
+    void useBuiltIn() {
+        preset.patch.wtUser = 0;
+        working.fill(0.0f); working[0] = 1.0f; workingFrames = 1; shownFrame = 0;
+        showFrame(); updateTableLabel();
+        if (onAudition) onAudition(preset.patch, true);
+    }
+    void addFrame() {
+        if (workingFrames >= wavetable::userMaxFrames) { showStatus("A wavetable has at most 8 frames."); return; }
+        storeShownFrame();
+        for (int h = 0; h < wavetable::userHarmonics; ++h)   // the new frame starts as a copy of the one shown
+            working[static_cast<std::size_t>(workingFrames * wavetable::userHarmonics + h)] = working[static_cast<std::size_t>(shownFrame * wavetable::userHarmonics + h)];
+        shownFrame = workingFrames++;
+        showFrame(); commitTable();
+    }
+    void removeFrame() {
+        if (workingFrames <= 1) { showStatus("A wavetable needs at least one frame."); return; }
+        storeShownFrame();
+        for (int f = shownFrame; f + 1 < workingFrames; ++f)
+            for (int h = 0; h < wavetable::userHarmonics; ++h)
+                working[static_cast<std::size_t>(f * wavetable::userHarmonics + h)] = working[static_cast<std::size_t>((f + 1) * wavetable::userHarmonics + h)];
+        for (int h = 0; h < wavetable::userHarmonics; ++h) working[static_cast<std::size_t>((workingFrames - 1) * wavetable::userHarmonics + h)] = 0.0f;
+        --workingFrames;
+        showFrame(); commitTable();
+    }
+    void updateTableLabel() {
+        tableLabel.setText(preset.patch.wtUser == 0 ? "Wavetable: built-in" : "Wavetable: custom, " + juce::String(workingFrames) + (workingFrames == 1 ? " frame" : " frames"),
+                           juce::dontSendNotification);
+    }
     void showStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
 
     user_synth::Preset preset;
@@ -101,6 +262,13 @@ private:
     std::array<juce::Label, user_synth::controls.size()> labels;
     std::array<juce::Slider, 8> levelSliders;
     std::array<juce::Label, 8> levelLabels;
+    wavetable::Harmonics working{};
+    int workingFrames{1}, shownFrame{0}, tableHeight{0};
+    juce::Label tableLabel;
+    juce::TextButton importButton{"Import WAV..."}, builtInButton{"Built-in"}, addFrameButton{"Add frame"}, removeFrameButton{"Remove"};
+    juce::Slider frameSlider;
+    HarmonicBars bars;
+    std::shared_ptr<juce::FileChooser> chooser;
     juce::TextEditor name;
     juce::Label status;
     juce::TextButton preview{"Audition C4"}, saveButton{"Save preset"};
