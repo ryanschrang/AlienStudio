@@ -18,7 +18,7 @@ Related open work that this plan does not replace: PARITY-39 (note pitch editor 
 
 **Stock processors that can tidy a sound, by hand.** Alien EQ, Filter, Gate, De-Esser, Compressor, Limiter, Transient Shaper and Pitch Correct. None of them is a denoise, declick or de-hum tool. Status text on the AI assistant page already says noise clean-up is not built.
 
-**Saving a chain today.** An FX rack preset saves a rack's effects and macros and loads them onto another rack. An instrument rack preset saves the instrument, layers, effects and macros. That is the closest existing feature to a homemade plugin. There is no named user device in the plugin browser, no Plug Studio editor, and no device that is only a saved stock chain with its own name.
+**Saving a chain today.** An FX rack preset saves a rack's effects and macros and loads them onto another rack. An instrument rack preset saves the instrument, layers, effects and macros. That is the closest existing feature to a homemade plugin. There is no named user device in the plugin browser, and no graphical Plug Studio where a person builds that device by placing stock tools on a canvas.
 
 **Audio lab.** The Audio lab view records a take, recovers unfinished takes, and renders a tempo match. It does not denoise or repair a sample.
 
@@ -68,45 +68,53 @@ Out of slice: stem separation, vocal tuning beyond existing Pitch Correct, destr
 
 ## REQ-21 — Plug Studio
 
-Goal: build a named effect from Alien Studio stock processors, save it, and insert it later like a plugin.
+Goal: open a graphical studio, build a named effect from Alien Studio stock processors, save it, and insert it later like a plugin.
+
+Creating the device happens in that window. Saving whatever is already on a track rack is a shortcut, not the way the feature is used.
 
 This is a studio inside the app. It is not a compiler that emits a VST3, and it does not host the user's chain as a third-party plugin file in the first slices.
 
-### Slice 1 — Save the current stock chain as a user device
+### The Plug Studio window
 
-- On a track, bus, return or master rack whose devices are all stock effects, **Save as user device…** asks for a name.
-- The file stores the ordered stock devices, their parameter values, host dry/wet, and the rack macros that target those devices. Third-party plugins in the rack refuse the save and say why.
-- The plugin browser gets a **User devices** group. Inserting one adds those stock effects (or replaces the rack, matching how FX rack presets load today) in one Undo step.
-- A missing or damaged file is refused. Tests: save, insert, parameter values match, Undo removes the insert, a rack that contains a VST3 cannot be saved as a user device.
+View > Plug Studio, and a button on the Plugins page, opens a resizable window (detachable, same as the other editors).
 
-Reuse the rack-preset writer where the data already matches. The new part is the name, the browser entry, and the refusal when the chain is not stock-only.
+Layout, left to right:
 
-### Slice 2 — Plug Studio editor
+- **Stock tools.** The same catalog the Plugins page uses, searchable. Drag a tool onto the canvas, or double-click to append it.
+- **Canvas.** The custom plugin as a left-to-right chain of blocks. Each block shows the stock name, a bypass switch, and a small level or the most important knob. Drag to reorder. Drop on the trash or press Delete to remove. Click a block to open that stock effect's own editor.
+- **Face.** The plugin the user is making: name, colour, and up to eight macro knobs. Each macro maps to parameters on the blocks, with the same rules as rack macros. The face is what Insert puts on a track.
+- **Library.** Saved user devices. Open one onto the canvas, rename, duplicate, or delete. Delete does not change projects that already inserted the device.
 
-A window, Plug Studio:
+Transport on the window: Audition plays the selected track through the canvas chain without writing the project. Stop restores the track. Save writes the user device. Insert adds it to the selected rack as one Undo step. A chain that is empty, over the rack's FX limit, or contains a third-party plugin cannot be saved, and the window says why.
 
-- Start empty or from a saved user device.
-- Add stock effects from the same catalog the Plugins page uses, reorder, bypass, set defaults.
-- Map up to eight macros, same rules as rack macros.
-- Audition on the selected track without committing, then Save or Insert.
-- Rename and delete from the user-device library. Delete does not change projects that already inserted the devices.
+Keyboard: the window takes focus like the other editors. Undo inside Plug Studio undoes canvas edits until Save. After Save, the project Undo stack is unchanged until Insert.
 
-No new DSP in this slice. The editor only arranges stock processors.
+No new DSP. The window only arranges stock processors and their existing editors.
 
-### Slice 3 — User device as one rack slot (format bump)
+### Slice 1 — Graphical studio, save, and insert
 
-Later, and only when a format number is free: one rack slot holds the whole user device, with its own name (related to REQ-16) and macros, instead of expanding into many slots. Older builds refuse a project that contains that slot. This slice needs the usual format review. Do not start it while another open PR owns the next format number.
+Ship the window above, plus the user-device file and the **User devices** group in the plugin browser.
 
-Out of slice: exporting a user device as VST3/CLAP, parallel chains and a Patcher graph (PARITY-37), putting third-party plugins inside a user device, and a custom painted panel beyond macros and the stock editors.
+- The file stores the name, colour, ordered stock devices, parameter values, host dry/wet, and macros.
+- Insert expands the device into those stock effects on the selected rack (same load path as an FX rack preset) in one Undo step.
+- **Save rack as user device…** on a stock-only rack opens Plug Studio with that chain already on the canvas, so the graphical editor is still where the name and face are finished.
+- Tests: build a two-effect device in the window model (add, reorder, bypass, macro, save), reload it, insert it, parameter values match, Undo removes the insert, an empty canvas and a VST3 block are refused. Window layout checks can follow the other editor tests. A person still has to open the window on Windows.
+
+Reuse the rack-preset writer where the data already matches.
+
+### Slice 2 — User device as one rack slot (format bump)
+
+Later, and only when a format number is free: one rack slot holds the whole user device, with its own name (related to REQ-16) and the face macros, instead of expanding into many slots. The Plug Studio face becomes the slot editor. Older builds refuse a project that contains that slot. This slice needs the usual format review. Do not start it while another open PR owns the next format number.
+
+Out of slice: exporting a user device as VST3/CLAP, parallel chains and a Patcher graph (PARITY-37), putting third-party plugins inside a user device, and a free-form painted panel beyond the blocks, macros, and the stock editors.
 
 ## Suggested order
 
 1. REQ-20 slice 1 (Clean sample from stock tools) — smallest useful cleanup, no new DSP.
-2. REQ-21 slice 1 (save and insert a stock chain) — uses rack presets.
+2. REQ-21 slice 1 (Plug Studio window: build, save, and insert a stock chain).
 3. REQ-20 slice 2 (denoise) — new DSP, license check if a library is vendored.
-4. REQ-21 slice 2 (Plug Studio window).
-5. REQ-20 slice 3 (optional AI cleanup) — after the stock path works, and under the AI-01 key rules.
-6. REQ-21 slice 3 (one-slot user device) — only with a free format number.
+4. REQ-20 slice 3 (optional AI cleanup) — after the stock path works, and under the AI-01 key rules.
+5. REQ-21 slice 2 (one-slot user device) — only with a free format number.
 
 Each slice is its own branch and pull request, with tests, and with verified / not verified split. Do not mark cleanup or a user device done from a compile alone.
 
@@ -114,4 +122,4 @@ Each slice is its own branch and pull request, with tests, and with verified / n
 
 - Original media stays on disk unless the user explicitly replaces it.
 - Every accepted cleanup or insert is one Undo step through the Command Engine.
-- Windows listening of a cleaned MP3, and a Plug Studio audition, stay unverified until someone does them.
+- Windows listening of a cleaned MP3, and opening Plug Studio to build and audition a device, stay unverified until someone does them.

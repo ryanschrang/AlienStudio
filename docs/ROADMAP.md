@@ -220,7 +220,7 @@ Asked for directly while using Alien Studio. Plan: [SAMPLE_CLEANUP_AND_PLUG_STUD
 | ID | Request | Priority | Evidence | Builds on |
 | --- | --- | --- | --- | --- |
 | REQ-20 | Import an MP3 or other sample and clean it up, with an optional AI cleanup filter | Medium | Owner request 2026-12-18 | Audio import; stock EQ, gate, de-esser; PARITY-39 for a later spectral editor |
-| REQ-21 | Plug Studio: build and save a personal effect from stock tools and reuse it like a plugin | Medium | Owner request 2026-12-18 | FX rack presets; rack macros; plugin browser |
+| REQ-21 | Plug Studio: a graphical window to build a personal effect from stock tools and reuse it like a plugin | Medium | Owner request 2026-12-18 | FX rack presets; rack macros; plugin browser; detachable editors |
 
 ## Earlier roadmap notes
 

@@ -306,4 +306,4 @@ Plan: [SAMPLE_CLEANUP_AND_PLUG_STUDIO_PLAN.md](SAMPLE_CLEANUP_AND_PLUG_STUDIO_PL
 | ID | Capability | Status | Notes / acceptance |
 | --- | --- | --- | --- |
 | REQ-20 | Import a sample and clean it up, with an optional AI cleanup filter | Planned | Medium priority. Owner request. MP3 import exists; Clean sample, denoise and AI cleanup do not. Slices in the plan. |
-| REQ-21 | Plug Studio: a personal effect built from stock tools | Planned | Medium priority. Owner request. FX rack presets exist; a named user device and Plug Studio window do not. Slices in the plan. |
+| REQ-21 | Plug Studio: a graphical window to build a personal effect from stock tools | Planned | Medium priority. Owner request. FX rack presets exist. The Plug Studio canvas, face macros, and named user device do not. Slices in the plan. |
