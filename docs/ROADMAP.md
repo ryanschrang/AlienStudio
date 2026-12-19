@@ -213,6 +213,15 @@ request already covered by an open item is ARA 2 (PARITY-38 in the parity audit)
 | REQ-18 | Quantize audio to the grid from detected transients | Low | Weak: Bitwish thread | Warp markers |
 | REQ-19 | Step recording of notes from a keyboard | Low | Weak: Bitwish thread | Piano roll, Channel Rack |
 
+## Owner requests (added 2026-12-18, not scheduled)
+
+Asked for directly while using Alien Studio. Plan: [SAMPLE_CLEANUP_AND_PLUG_STUDIO_PLAN.md](SAMPLE_CLEANUP_AND_PLUG_STUDIO_PLAN.md). Not scheduled ahead of Tier 1. MP3 import already works; cleanup and a homemade plugin studio do not.
+
+| ID | Request | Priority | Evidence | Builds on |
+| --- | --- | --- | --- | --- |
+| REQ-20 | Import an MP3 or other sample and clean it up, with an optional AI cleanup filter | Medium | Owner request 2026-12-18 | Audio import; stock EQ, gate, de-esser; PARITY-39 for a later spectral editor |
+| REQ-21 | Plug Studio: a graphical window to build a personal effect from stock tools and reuse it like a plugin | Medium | Owner request 2026-12-18 | FX rack presets; rack macros; plugin browser; detachable editors |
+
 ## Earlier roadmap notes
 
 The integration branch combines the redesigned project/controller UI with drum kits,

@@ -298,3 +298,12 @@ See [USER_REQUEST_RESEARCH.md](USER_REQUEST_RESEARCH.md) for the evidence behind
 | REQ-17 | CPU load and latency shown per track | Planned | Low priority. Weak: Logic poll 37. Builds on: Latency reporting |
 | REQ-18 | Quantize audio to the grid from detected transients | Planned | Low priority. Weak: Bitwish thread. Builds on: Warp markers |
 | REQ-19 | Step recording of notes from a keyboard | Planned | Low priority. Weak: Bitwish thread. Builds on: Piano roll, Channel Rack |
+
+## Owner requests (2026-12-18)
+
+Plan: [SAMPLE_CLEANUP_AND_PLUG_STUDIO_PLAN.md](SAMPLE_CLEANUP_AND_PLUG_STUDIO_PLAN.md). Not scheduled. Nothing below is implemented.
+
+| ID | Capability | Status | Notes / acceptance |
+| --- | --- | --- | --- |
+| REQ-20 | Import a sample and clean it up, with an optional AI cleanup filter | Planned | Medium priority. Owner request. MP3 import exists; Clean sample, denoise and AI cleanup do not. Slices in the plan. |
+| REQ-21 | Plug Studio: a graphical window to build a personal effect from stock tools | Planned | Medium priority. Owner request. FX rack presets exist. The Plug Studio canvas, face macros, and named user device do not. Slices in the plan. |
