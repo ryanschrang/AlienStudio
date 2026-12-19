@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -131,6 +132,9 @@ public:
     // Message thread: releases snapshots the audio thread has finished with (T1-04 D6).
     // Returns how many old snapshots are still held.
     std::size_t collect() { return box.collect(); }
+    // Message thread: runs on every snapshot about to be published, before the audio thread can see it (WARP-04: the engine
+    // makes the stretchers its Live Stretch regions need, which are too large to make in the callback).
+    std::function<void(const ArrangementPlayback&)> beforePublish;
     // Number of snapshots accepted so far (diagnostics and tests).
     unsigned publishedCount() const noexcept { return published.load(std::memory_order_relaxed); }
 private:
@@ -148,6 +152,7 @@ private:
     };
 
     bool publishValidated(std::shared_ptr<const ArrangementPlayback> value) {
+        if (beforePublish) beforePublish(*value);
         if (!box.publish(std::make_shared<const Snapshot>(std::move(value)))) return false;
         published.fetch_add(1, std::memory_order_relaxed);
         return true;

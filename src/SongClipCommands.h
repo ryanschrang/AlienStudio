@@ -563,9 +563,10 @@ inline Outcome outcome(const ProjectDocument& d, const Edit& e) {
         if (e.kind == Kind::setWarp) {
             if (!e.warp.empty() && (!d.isValidCell(r.row, r.source) || !d.clip(r.row, r.source).isAudioClip())) return refuse("Warp markers are for audio clips.");
             if (!validWarp(e.warp)) return refuse("Warp needs 2 to 256 markers, each later in the clip and in the source than the one before.");
-            if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) == WarpMode::repitch) {
+            if (!e.warp.empty() && e.warpMode.value_or(r.warpMode) != WarpMode::pitchPreserving) {
                 const auto& audio = d.clip(r.row, r.source).audio;
-                if (!audio || audio->streamed()) return refuse("Live Re-Pitch needs decoded audio.");
+                const bool stretch = e.warpMode.value_or(r.warpMode) == WarpMode::stretch;
+                if (!audio || audio->streamed()) return refuse(stretch ? "Live Stretch needs decoded audio." : "Live Re-Pitch needs decoded audio.");
             }
         } else if (r.warp.empty()) {
             return refuse("Turn on warp for that clip first.");
