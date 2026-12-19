@@ -127,8 +127,8 @@ static void roundTripAndValidation() {
             && loaded.channelRack == custom.channelRack && loaded.channelRack.channels[0].synthPatch().attack == 0.5,
             "custom rack patch round-trips by content");
         auto oldPatch = juce::JSON::parse(customJson);
-        oldPatch.getDynamicObject()->setProperty("version", 125);
-        require(!alien::parseSessionProject(juce::JSON::toString(oldPatch), loaded, error), "format 125 refuses a rack custom patch");
+        oldPatch.getDynamicObject()->setProperty("version", 126);
+        require(!alien::parseSessionProject(juce::JSON::toString(oldPatch), loaded, error), "format 126 refuses a rack custom patch");
     }
 
     // The default rack is what a project without one (any older file) opens with.

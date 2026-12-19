@@ -32,7 +32,7 @@ struct TimedNote { std::int64_t start{}, end{}; int pitch{60}; float velocity{0.
 struct Guess { int root{}; ChordType quality{ChordType::major}; double score{}; };
 struct Chord { std::int64_t start{}, end{}; int root{}; ChordType quality{ChordType::major}; };
 
-inline constexpr int qualityCount = 9;
+inline constexpr int qualityCount = 15;
 inline constexpr double minimumScore = 0.45;     // below this a window is left without a chord
 inline constexpr double splitAdvantage = 0.1;    // how much better two half-bar chords must fit than one bar chord
 inline constexpr std::size_t maxNotes = 200000;  // a longer projection is refused rather than analysed slowly
@@ -48,6 +48,12 @@ inline std::array<int, 4> intervalsOf(ChordType quality, int& count) noexcept {
     case ChordType::dominant7: count = 4; return {0, 4, 7, 10};
     case ChordType::major7: count = 4; return {0, 4, 7, 11};
     case ChordType::minor7: count = 4; return {0, 3, 7, 10};
+    case ChordType::major6: count = 4; return {0, 4, 7, 9};
+    case ChordType::minor6: count = 4; return {0, 3, 7, 9};
+    case ChordType::diminished7: count = 4; return {0, 3, 6, 9};
+    case ChordType::halfDiminished7: count = 4; return {0, 3, 6, 10};
+    case ChordType::minorMajor7: count = 4; return {0, 3, 7, 11};
+    case ChordType::dominant7sus4: count = 4; return {0, 5, 7, 10};
     }
     count = 0;
     return {};
