@@ -12,7 +12,7 @@
 #include "RetiringMailbox.h"
 #include "SessionCapacity.h"
 #include "SoundSettings.h"
-#include "SynthEngine.h"
+#include "UserSynthPatchControls.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -303,6 +303,14 @@ struct SampleShape {
     }
 };
 
+// Immutable custom patches are shared by document copies and callback snapshots.
+struct CustomSynthPatch {
+    std::shared_ptr<const Patch> value;
+    bool operator==(const CustomSynthPatch& other) const noexcept {
+        return value == other.value || (value && other.value && user_synth::sameEditable(*value, *other.value));
+    }
+};
+
 struct Channel {
     float volume{defaultChannelVolume};  // 0..1
     float pan{0.0f};                     // -1..1
@@ -310,6 +318,7 @@ struct Channel {
     std::int8_t output{masterOutput};    // masterOutput or a Session track index
     std::uint8_t chokeGroup{0};          // 0: none. Hits in a group cut off every other sound of the group.
     int instrumentPreset{-1}; // -1: sample, otherwise an index in alien::presets
+    CustomSynthPatch customPatch; // immutable user settings for instrumentPreset, when present
     bool plugin{false};       // a VST3 instrument (T1-09) plays this channel; ChannelInfo says which
     Granular granular;        // a sample channel's granular playback (T2-01); off by default
     Resynthesis resynthesis;  // a sample channel's resynthesis (T2-01); off by default, and never with granular
@@ -317,6 +326,10 @@ struct Channel {
     Drum drum;                // a drum-synth channel's settings (INST-06); kept, and ignored, on other presets
     Strings strings;          // a string channel's settings (INST-05 part 6); kept, and ignored, on other presets
     bool isSynth() const noexcept { return instrumentPreset >= 0; }
+    const Patch& synthPatch() const noexcept {
+        return customPatch.value ? *customPatch.value
+            : alien::presets[static_cast<std::size_t>(std::clamp(instrumentPreset, 0, alien::presetCount - 1))];
+    }
     // Plays notes rather than a sample: the built-in synth or a plugin instrument.
     bool isInstrument() const noexcept { return isSynth() || plugin; }
     bool operator==(const Channel&) const = default;
@@ -325,6 +338,7 @@ struct Channel {
             && std::isfinite(pan) && pan >= -1.0f && pan <= 1.0f
             && output >= masterOutput && output <= maxOutputTrack && chokeGroup <= maxChokeGroup
             && instrumentPreset >= -1 && instrumentPreset < alien::presetCount && !(plugin && instrumentPreset >= 0)
+            && (!customPatch.value || (isSynth() && user_synth::validLive(instrumentPreset, *customPatch.value)))
             && granular.valid() && !(granular.on && isInstrument())
             && shape.valid() && resynthesis.valid() && !(resynthesis.on && (isInstrument() || granular.on)) && drum.valid() && strings.valid();
     }
@@ -830,6 +844,7 @@ struct Project {
         const auto c = static_cast<std::size_t>(index);
         if (info[c].sample == sample && !channels[c].isInstrument()) return false;
         channels[c].instrumentPreset = -1;
+        channels[c].customPatch = {};
         clearPlugin(c);
         info[c].sample = std::move(sample);
         info[c].sliceStart = info[c].sliceEnd = 0;   // a new sound is played whole
@@ -882,10 +897,23 @@ struct Project {
     bool setInstrumentPreset(int index, int preset) {
         if (!validChannel(index) || preset < 0 || preset >= alien::presetCount) return false;
         const auto c = static_cast<std::size_t>(index);
-        if (channels[c].instrumentPreset == preset && info[c].sample.empty()) return false;
+        if (channels[c].instrumentPreset == preset && info[c].sample.empty() && !channels[c].customPatch.value) return false;
         clearPlugin(c);
+        channels[c].customPatch = {};
         channels[c].instrumentPreset = preset; channels[c].granular.on = false; channels[c].resynthesis.on = false; info[c].sample.clear();
         info[c].sliceStart = info[c].sliceEnd = 0; info[c].zones.reset();   // an instrument has no sample to cut
+        return true;
+    }
+    bool setInstrumentPatch(int index, int preset, const Patch& patch) {
+        if (!validChannel(index) || !user_synth::validLive(preset, patch)) return false;
+        const auto c = static_cast<std::size_t>(index);
+        if (channels[c].instrumentPreset == preset && channels[c].customPatch.value
+            && user_synth::sameEditable(*channels[c].customPatch.value, patch)) return false;
+        auto canonical = alien::presets[static_cast<std::size_t>(preset)];
+        for (const auto& control : user_synth::controls) canonical.*control.field = patch.*control.field;
+        auto custom = std::make_shared<const Patch>(canonical);
+        setInstrumentPreset(index, preset);
+        channels[c].customPatch.value = std::move(custom);
         return true;
     }
     static constexpr std::size_t maxPluginDescriptionBytes = 65536, maxPluginStateBytes = 64u * 1024u * 1024u;
@@ -894,6 +922,7 @@ struct Project {
     bool setPlugin(int index, std::string description, std::uint64_t instance) {
         if (!validChannel(index) || description.empty() || description.size() > maxPluginDescriptionBytes || instance == 0) return false;
         const auto c = static_cast<std::size_t>(index);
+        channels[c].customPatch = {};
         channels[c].instrumentPreset = -1; channels[c].plugin = true; channels[c].granular.on = false; channels[c].resynthesis.on = false;
         info[c].sample.clear();
         info[c].sliceStart = info[c].sliceEnd = 0; info[c].zones.reset();
