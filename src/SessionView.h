@@ -392,7 +392,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21, editNotePitch = 22;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -500,6 +500,9 @@ public:
             menu.addItem(pitchCorrect, d.musicalScale.defined ? "Pitch-correct to the project scale (new clip in the next empty cell)"
                                                              : "Pitch-correct to the project scale (set a project scale first)",
                          canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && d.musicalScale.defined && generatedAudioFolder != nullptr);
+        if (sourceClip.isAudioClip())   // PITCH-01 part 2
+            menu.addItem(editNotePitch, "Edit note pitch... (new clip in the next empty cell)",
+                         canEdit && sourceClip.audio != nullptr && !sourceClip.audio->streamed() && generatedAudioFolder != nullptr);
         if (sourceClip.isAudioClip()) {
             menu.addItem(transposeAudio, "Transpose and detune...",
                          canEdit && sourceClip.audio && !controller.audioLoopActive()
@@ -542,7 +545,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99) || choice == multisampleScene || choice == multisampleTrack;
-            if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == editNotePitch || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -696,6 +699,7 @@ public:
                 if (made.result.changed) safe->structureChanged(false);
                 return;
             }
+            if (choice == editNotePitch) { safe->askNotePitch(track, scene, audio); return; }
             if (choice == transposeAudio) { safe->askAudioPitch(track, scene, audio); return; }
             if (choice == loopAudio) {
                 const auto clip = c.document().clip(track, scene);
@@ -755,6 +759,91 @@ public:
     // while the Song or a count-in is what plays).
     std::function<void(bool started)> onLaunched;
     std::function<void()> onClearClip;                  // refresh after the selected clip was cleared (already committed)
+    // PITCH-01 part 2: the notes found in an audio clip, each with a slider for how far to move it (semitones).
+    struct NotePitchRows : juce::Component {
+        NotePitchRows(const std::vector<pitch_notes::Note>& found, double rate) : notes(found) {
+            for (std::size_t i = 0; i < notes.size(); ++i) {
+                auto label = std::make_unique<juce::Label>();
+                const int midi = static_cast<int>(std::lround(notes[i].midi));
+                const int cents = static_cast<int>(std::lround((notes[i].midi - midi) * 100.0));
+                label->setText(juce::String(i + 1) + ".  " + juce::MidiMessage::getMidiNoteName(midi, true, true, 3) + (cents == 0 ? juce::String{} : (cents > 0 ? " +" : " ") + juce::String(cents) + " c")
+                               + "   " + juce::String(static_cast<double>(notes[i].start) / rate, 2) + " - " + juce::String(static_cast<double>(notes[i].end) / rate, 2) + " s", juce::dontSendNotification);
+                auto slider = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
+                slider->setRange(-pitch_notes::maxSemitones, pitch_notes::maxSemitones, 0.01);
+                slider->setDoubleClickReturnValue(true, 0.0);
+                slider->setValue(0.0, juce::dontSendNotification);
+                slider->setTextValueSuffix(" st");
+                slider->setName("Note " + juce::String(i + 1) + " semitones");
+                addAndMakeVisible(*label); addAndMakeVisible(*slider);
+                labels.push_back(std::move(label)); sliders.push_back(std::move(slider));
+            }
+            setSize(480, static_cast<int>(notes.size()) * rowHeight);
+        }
+        void resized() override {
+            for (std::size_t i = 0; i < sliders.size(); ++i) {
+                auto row = getLocalBounds().withTrimmedTop(static_cast<int>(i) * rowHeight).removeFromTop(rowHeight).reduced(2);
+                labels[i]->setBounds(row.removeFromLeft(190));
+                sliders[i]->setBounds(row);
+            }
+        }
+        std::vector<pitch_notes::Edit> edits() const {
+            std::vector<pitch_notes::Edit> out;
+            for (std::size_t i = 0; i < notes.size(); ++i)
+                if (std::abs(sliders[i]->getValue()) > 1e-9) out.push_back({notes[i].start, notes[i].end, sliders[i]->getValue()});
+            return out;
+        }
+        static constexpr int rowHeight = 28;
+        std::vector<pitch_notes::Note> notes;
+        std::vector<std::unique_ptr<juce::Label>> labels;
+        std::vector<std::unique_ptr<juce::Slider>> sliders;
+    };
+
+    void askNotePitch(int track, int scene, const std::shared_ptr<const SessionAudioClip>& source) {
+        const auto& doc = controller.document();
+        if (!doc.isValidCell(track, scene) || !source || doc.clip(track, scene).audio != source) {
+            setImportStatus("The audio changed. Open the clip menu again.", {});
+            return;
+        }
+        if (source->streamed() || source->keyZones || static_cast<double>(source->frames) / source->sampleRate > pitch_notes::maxSeconds) {
+            setImportStatus("Note pitch editing needs the clip's audio decoded in memory, at most one minute long.", {});
+            return;
+        }
+        const auto notes = pitch_notes::detect(*source);
+        if (notes.empty()) {
+            setImportStatus("No notes were found in that clip. Note editing reads one voice or instrument at a time.", {});
+            return;
+        }
+        const auto cell = doc.cellClip(track, scene);
+        const auto scope = doc.identityScope;
+        auto* dialog = new juce::AlertWindow("Edit note pitch", "Move notes by semitones. Double-click a slider to reset it. The result is a new clip; the original stays.",
+                                             juce::MessageBoxIconType::NoIcon, this);
+        auto* rows = new NotePitchRows(notes, source->sampleRate);
+        auto* view = new juce::Viewport();
+        view->setViewedComponent(rows, true);
+        view->setSize(500, std::min(rows->getHeight() + 2, 8 * NotePitchRows::rowHeight));
+        view->setScrollBarsShown(true, false);
+        dialog->addCustomComponent(view);
+        dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<SessionView> safe(this);
+        juce::Component::SafePointer<NotePitchRows> safeRows(rows);
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe, safeRows, track, scene, source, cell, scope](int choice) {
+            if (!safe || !safeRows || choice != 1 || !safe->generatedAudioFolder) return;
+            const auto& current = safe->controller.document();
+            if (current.identityScope != scope || !current.isValidCell(track, scene)
+                || current.cellClip(track, scene) != cell || current.clip(track, scene).audio != source) {
+                safe->setImportStatus("The audio changed. Open the clip menu again.", {});
+                return;
+            }
+            const auto edits = safeRows->edits();
+            if (edits.empty()) { safe->setImportStatus("No note was moved.", {}); return; }
+            const auto made = command::editNotePitch(safe->controller, track, scene, safe->generatedAudioFolder(), edits);
+            safe->setImportStatus(made.result.ok ? "Edited copy in scene " + juce::String(made.scene + 1) + ". One Undo removes it." : made.result.error,
+                                  made.result.ok ? made.file.getFullPathName() : juce::String{});
+            if (made.result.changed) safe->structureChanged(false);
+        }), true);
+    }
+
     void askAudioPitch(int track, int scene, const std::shared_ptr<const SessionAudioClip>& source) {
         const auto& doc = controller.document();
         if (!doc.isValidCell(track, scene) || !source || doc.clip(track, scene).audio != source) {
