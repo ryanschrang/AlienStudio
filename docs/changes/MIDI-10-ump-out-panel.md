@@ -1,4 +1,0 @@
-roadmap-id: T1-09
-roadmap: MIDI-10 UMP out panel — MidiOutputPanel lists UMP-capable endpoints (ump: ids) beside MIDI 1.0 ports; HybridMidiOutputBackend drains MidiOutputPipe through Midi2UmpOutput encode (MIDI 1.0 or opt-in MIDI 2.0 packets) into the #886 fixture/Windows backend; clean refuse when UMP probe/open fails; Midi2UmpOutputTests pipe round-trip + no-alloc drain; MIDI 1.0 path unchanged; App SDK output open, MIDI-CI, SysEx-over-UMP and high-res plugin delivery remain; no MIDI 2.0 hardware tested
-checklist-id: MIDI-10
-checklist: MIDI-10 UMP out panel wiring (HybridMidiOutputBackend, drainPipeToUmp, MIDI 2 opt-in toggle, Midi2UmpOutputTests pipe round-trip); App SDK output endpoint open still deferred; real UMP device NOT RUN; MIDI-CI / SysEx-over-UMP librarian / high-res per-note to plugins remain

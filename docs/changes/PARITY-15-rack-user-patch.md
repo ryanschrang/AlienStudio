@@ -1,2 +1,0 @@
-checklist-id: INST-03
-checklist: PARITY-15 Channel Rack user patch assignment: Use on rack applies a selected user preset to the selected Channel Rack channel through SetRackChannelSynth (optional patch, project format 127); the rack snapshot keeps immutable user patch data and starts notes from it, with factory/sample/plugin changes clearing it. RackEngineTests exercises custom playback and allocation; RackProjectTests and CommandEngineTests cover round-trip, legacy refusal, Preview, Undo and script forms. Windows listening and native UI checks pending.

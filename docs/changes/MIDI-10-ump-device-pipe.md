@@ -1,4 +1,0 @@
-roadmap-id: T1-09
-roadmap: MIDI-10 first slice — Midi2UmpInput.h feeds device/fixture UMP words through Midi2Ump into MidiInputPipe (MIDI 1.0 channel-voice + system realtime); WindowsUmpInputBackend probes Windows MIDI Services and refuses cleanly when UMP open is unavailable (no App SDK link / non-Windows); Midi2UmpInputTests cover fixture streams without hardware; SysEx librarian, MIDI-CI, high-res plugin delivery and UMP output remain
-checklist-id: MIDI-10
-checklist: MIDI-10 first slice: UMP→MIDI 1.0 input pipe (Midi2UmpInput.h + Midi2UmpInputTests); Windows MIDI Services probe with clean refuse when UMP transport/SDK unavailable; fixture inject covers CI; App SDK endpoint enumeration/open, SysEx/MIDI-CI, high-res plugin delivery and UMP output not in this slice; Windows hardware listening NOT RUN.
