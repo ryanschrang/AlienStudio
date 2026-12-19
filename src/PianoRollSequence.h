@@ -779,9 +779,10 @@ private:
     void press(std::size_t index, Send&& send) noexcept {
         const auto& n = pattern.notes[index];
         active[index] = true;
-        const auto velocity = std::clamp(n.playbackVelocity(cycle)
-            * static_cast<float>(pattern.velocity.at(samplePosition() * PianoRollPattern::ticksPerStep, 1.0)),
-            1.0f / 127.0f, 1.0f);
+        auto velocity = n.playbackVelocity(cycle);
+        if (pattern.velocity.count != 0)
+            velocity = std::clamp(velocity * static_cast<float>(pattern.velocity.at(samplePosition() * PianoRollPattern::ticksPerStep, 1.0)),
+                                  1.0f / 127.0f, 1.0f);
         // REQ-10: the key switch goes just before the first note that asks for a different one.
         if constexpr (requires { send.keySwitch(n, true); }) {
             if (n.performance.keySwitch >= 0 && n.performance.keySwitch != lastSwitch) {
