@@ -54,7 +54,7 @@ Worker + first host use (B7 slice):
 * Host `SandboxedPlugin` (`AudioProcessor` proxy) owns a `Sandbox`, exchanges audio on the audio
   thread, and is polled from `PluginHost::poll`.
 * Opt-in: Scan menu **Run effect plugins in a separate process (experimental)** sets
-  `PluginHost::sandboxEnabled` (default off). Instruments and stock devices stay in-process.
+  `PluginHost::sandboxEnabled` (default off). Stock devices stay in-process. (Instruments: see part 3 below.)
 * `SandboxPluginTests` load `AlienTestPlugin` through the worker.
 
 Still deferred in this part: MIDI for instruments, editors, parameter/state queries over the event
@@ -73,15 +73,43 @@ ring, auto-restart with state restore, AU/CLAP workers.
   meanwhile. At most 3 restarts in 60 s; after that the slot is faulted as before.
 * Stale queue (was an open question): decided that the host restarts the worker. A stall already ends in
   a kill and a replacement, and a restart resets the rings and the sequence, so no stale block is served.
-* Instruments are not sandboxed yet, so there are no held notes to release; the explicit note-offs to the
-  replacement come with MIDI in part 3.
+* Held notes after a restart: see part 3 below (the replacement starts with all-sound-off and all-notes-off).
 
 Not verified: built and run on Windows (`SandboxPluginTests` has a real crash and restore case).
 
+## Delivered in part 3: instruments and MIDI (`src/SandboxTransport.h`, `src/SandboxProtocol.h`, `src/SandboxPlugin.h`, worker)
+
+* **MIDI rides in the audio frame.** The event ring has one producer (the message thread), so the audio thread
+  cannot push MIDI there. Each host-to-worker audio frame now carries `BlockHeader::midiBytes` bytes of MIDI after
+  its samples (`uint32 sample offset, uint16 length, bytes` per event; `ChannelConfig::midiBytes` sets the room, 16 KB
+  for instruments, 0 for effects). The worker therefore sees exactly this block's events at their sample positions,
+  and nothing needs a lock or an allocation. Protocol version is now 2.
+* **Instruments.** `instantiateSandboxedPlugin(..., instrument = true)` loads a VST3 instrument in the worker. The
+  proxy reports a stereo output only and `acceptsMidi()`. Only the instrument's main stereo output comes back: an
+  instrument with aux or extra outputs loses them in the sandbox (keep those in-process). MIDI output from an
+  instrument is not carried back yet.
+* **Opt-in.** Scan menu **Run instrument plugins in a separate process (experimental, stereo output only)** sets
+  `PluginHost::sandboxInstruments` (default off, separate from the effects switch). Already loaded slots are not moved.
+* **Stuck notes.** The proxy keeps no copy of held notes; it makes sure note-offs are never lost:
+  * A block the worker never received (ring full) hands its note-offs and all-notes-off to the next block.
+  * An event that does not fit the block's MIDI room is dropped and counted (`droppedMidiEvents()`); if it was a
+    note-off it is carried to the next block like the case above. Overflow of the carry list (128) sends
+    all-sound-off and all-notes-off on every channel at the start of the next block.
+  * While the worker is down every block ends in `unavailable`, which arms a panic: the first block that reaches the
+    replacement starts with all-sound-off and all-notes-off on all 16 channels. Notes begun before the crash are not
+    replayed (the replacement never saw their note-on), so their later note-offs are harmless.
+* **Tests.** `SandboxTransportTests` covers the frame format, the room limit and no allocation (run on Linux, passes).
+  `SandboxPluginTests` loads the test plugin as a synth: a note placed 200 samples into a block starts there, holds,
+  and a note-off ends it; and a worker that crashes with a note held is replaced without a stuck note.
+
+Not verified: the JUCE side (`SandboxPlugin.h`, worker, `SandboxPluginTests`) has not been built or run; only the
+transport and protocol were compiled and tested (Linux, g++).
+
 ## Next parts
 
-3. **Fuller host integration**: MIDI on the event ring so instruments can sandbox; proxy
-   presets/automation/state; keep one code path in `PluginHost` for editors and automation.
+3. **Fuller host integration** (instruments and MIDI delivered, see above; still open): proxy
+   presets/automation/state; keep one code path in `PluginHost` for editors and automation; aux outputs and
+   instrument MIDI output.
 4. **Editor windows**: the worker owns the editor window and the host shows it as a child window
    (Windows: parented HWND), or the worker shows its own top-level window first.
 5. **State on crash** (delivered, see above): the host keeps the last saved plugin state (the existing project autosave plus a

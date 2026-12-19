@@ -2,6 +2,7 @@
 // SandboxTransport + AlienPluginWorker. Arguments from CTest: worker executable, VST3 bundle.
 #include "SandboxPlugin.h"
 #include "PluginScan.h"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <thread>
@@ -112,6 +113,113 @@ static void testCrashRestoresState(const juce::File& worker, const juce::File& b
     plugin.reset();
 }
 
+// Part 3: the test plugin as a synth (its bundle is built as an effect, so the description is marked as an
+// instrument here, which is all the host looks at). Its notes must arrive sample-accurately and its note-offs must end them.
+static PluginState instrumentState(const juce::PluginDescription& scanned) {
+    auto description = scanned;
+    description.isInstrument = true;
+    return stateFrom(description);
+}
+
+static float peak(const juce::AudioBuffer<float>& buffer, int from, int to) {
+    float result = 0.0f;
+    for (int c = 0; c < buffer.getNumChannels(); ++c)
+        for (int i = from; i < to; ++i) result = std::max(result, std::fabs(buffer.getSample(c, i)));
+    return result;
+}
+
+static bool waitAvailable(SandboxedPlugin& plugin) {
+    for (int i = 0; i < 600 && !plugin.supervisor()->hostPort()->isAvailable(); ++i) {
+        plugin.service();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return plugin.supervisor()->hostPort()->isAvailable();
+}
+
+static void testInstrumentMidi(const juce::File& worker, const juce::File& bundle) {
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    if (description.name.isEmpty()) return;
+
+    setTestBehaviour("instrument");
+    juce::String error;
+    auto plugin = instantiateSandboxedPlugin(instrumentState(description), true, 44100.0, worker, error);
+    clearTestBehaviour();
+    check(plugin != nullptr, "sandboxed instrument load: " + error);
+    auto* sandboxed = plugin ? dynamic_cast<SandboxedPlugin*>(plugin.get()) : nullptr;
+    if (sandboxed == nullptr) return;
+    check(plugin->acceptsMidi(), "a sandboxed instrument accepts MIDI");
+    check(plugin->getTotalNumOutputChannels() == 2, "and has a stereo output");
+    check(waitAvailable(*sandboxed), "instrument worker serves audio");
+
+    const int n = PluginRuntime::blockSize;
+    juce::AudioBuffer<float> buffer(2, n);
+    juce::MidiBuffer midi;
+    const auto run = [&] { plugin->processBlock(buffer, midi); };
+
+    buffer.clear(); run();
+    check(peak(buffer, 0, n) < 1.0e-6f, "an instrument with no notes is silent");
+
+    // The note starts 200 samples into the block: nothing before it, sound after it.
+    midi.clear(); midi.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8) 100), 200);
+    buffer.clear(); run();
+    check(peak(buffer, 0, 200) < 1.0e-6f, "nothing sounds before the note's sample position");
+    check(peak(buffer, 220, n) > 0.05f, "the note sounds from its position on");
+    check(midi.isEmpty(), "the host's MIDI buffer is left empty (no MIDI is passed back)");
+
+    midi.clear();
+    for (int i = 0; i < 10; ++i) { buffer.clear(); run(); }
+    check(peak(buffer, 0, n) > 0.2f, "the note holds while no note-off arrives");
+
+    midi.addEvent(juce::MidiMessage::noteOff(1, 69), 0);
+    for (int i = 0; i < 12; ++i) { buffer.clear(); run(); midi.clear(); }
+    check(peak(buffer, 0, n) < 0.05f, "the note-off ends it");
+    check(sandboxed->droppedMidiEvents() == 0, "no MIDI event was dropped");
+
+    // Many events in one block (a controller sweep) all arrive; the instrument keeps running.
+    midi.clear();
+    for (int i = 0; i < 300; ++i) midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, i % 128), i);
+    buffer.clear(); run();
+    check(!sandboxed->hasFailed(), "a busy block does not fail the slot");
+    plugin.reset();
+}
+
+// A worker that crashes while a note is held: the replacement never saw the note-on, so it must not be left
+// with a stuck note, and the first block after the restart opens with all-notes-off.
+static void testInstrumentCrashLeavesNoStuckNote(const juce::File& worker, const juce::File& bundle) {
+    clearTestBehaviour();
+    const auto description = scanDescription(worker, bundle);
+    if (description.name.isEmpty()) return;
+
+    setTestBehaviour("instrument,crash-process=30");
+    juce::String error;
+    auto plugin = instantiateSandboxedPlugin(instrumentState(description), true, 44100.0, worker, error);
+    clearTestBehaviour();
+    check(plugin != nullptr, "instrument recovery test load: " + error);
+    auto* sandboxed = plugin ? dynamic_cast<SandboxedPlugin*>(plugin.get()) : nullptr;
+    if (sandboxed == nullptr) return;
+    check(waitAvailable(*sandboxed), "instrument worker serves audio before the crash");
+
+    const int n = PluginRuntime::blockSize;
+    juce::AudioBuffer<float> buffer(2, n);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 0);
+    const auto deadline = juce::Time::getMillisecondCounter() + 30000;
+    while (sandboxed->restartCount() < 1 && !sandboxed->hasFailed() && juce::Time::getMillisecondCounter() < deadline) {
+        buffer.clear();
+        plugin->processBlock(buffer, midi);
+        midi.clear();   // the note stays held: no note-off is ever sent
+        sandboxed->service();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(sandboxed->restartCount() >= 1, "the crashed instrument worker was replaced");
+    check(waitAvailable(*sandboxed), "the replacement instrument serves audio");
+    float loudest = 0.0f;
+    for (int i = 0; i < 4; ++i) { buffer.clear(); plugin->processBlock(buffer, midi); loudest = std::max(loudest, peak(buffer, 0, n)); }
+    check(loudest < 1.0e-6f, "the replacement has no stuck note (peak " + juce::String(loudest) + ")");
+    plugin.reset();
+}
+
 static void testLoadAndProcess(const juce::File& worker, const juce::File& bundle) {
     clearTestBehaviour();
     const auto description = scanDescription(worker, bundle);
@@ -167,13 +275,13 @@ static void testLoadAndProcess(const juce::File& worker, const juce::File& bundl
     plugin.reset();
 }
 
-static void testInstrumentRefused(const juce::File& worker) {
+static void testInstrumentMismatchRefused(const juce::File& worker) {
     PluginState state;
     state.descriptionXml = "<PLUGIN name=\"Fake\" format=\"VST3\" category=\"Synth\"/>";
     juce::String error;
     auto plugin = instantiateSandboxedPlugin(state, true, 44100.0, worker, error);
-    check(plugin == nullptr && error.containsIgnoreCase("effect"),
-          "instruments are refused by the sandbox factory: " + error);
+    check(plugin == nullptr && error.containsIgnoreCase("instrument"),
+          "asking for an instrument with an effect's description is refused: " + error);
 }
 
 static void testMissingWorker() {
@@ -197,9 +305,11 @@ int main(int argc, char* argv[]) {
     if (!worker.existsAsFile() || !bundle.exists()) return 1;
 
     testMissingWorker();
-    testInstrumentRefused(worker);
+    testInstrumentMismatchRefused(worker);
     testLoadAndProcess(worker, bundle);
     testCrashRestoresState(worker, bundle);
+    testInstrumentMidi(worker, bundle);
+    testInstrumentCrashLeavesNoStuckNote(worker, bundle);
 
     if (failures == 0) std::cout << "SandboxPluginTests: all passed\n";
     else std::cerr << "SandboxPluginTests: " << failures << " failure(s)\n";

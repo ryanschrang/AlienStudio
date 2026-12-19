@@ -1,9 +1,10 @@
-// AlienPluginWorker: loads one VST3 effect in a separate process and serves audio over SandboxTransport.
+// AlienPluginWorker: loads one VST3 effect or instrument in a separate process and serves audio over SandboxTransport.
 // Started by the host as: AlienPluginWorker <shared-memory-channel-name>
 //
 // Part of roadmap 8.2 / B7. Control messages (load / prepare) arrive on the event rings; audio blocks
 // on the audio rings. getState answers with the plugin's current state so the host can restore a replacement
-// worker after a crash. MIDI and editors are later parts. Instruments are refused here.
+// worker after a crash. A VST3 instrument is hosted too: its MIDI arrives in the audio frame of each block, and
+// only its main stereo output comes back. Editors are a later part.
 #include "PluginHost.h"
 #include "SandboxProtocol.h"
 #include <cstdlib>
@@ -37,7 +38,7 @@ void replyError(Channel& channel, const juce::String& why) {
 }
 
 bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugin,
-                  double& sampleRate, int& blockSize, bool& prepared, juce::AudioBuffer<float>& work) {
+                  double& sampleRate, int& blockSize, bool& prepared, bool& instrumentLoaded, juce::AudioBuffer<float>& work) {
     std::vector<std::uint8_t> frame(channel.header().eventCapacity);
     std::uint32_t size = 0;
     while (channel.hostToWorkerEvents().tryPop(frame.data(), static_cast<std::uint32_t>(frame.size()), size)) {
@@ -54,21 +55,18 @@ bool handleEvents(Channel& channel, std::unique_ptr<juce::AudioProcessor>& plugi
                 replyError(channel, "Malformed load message");
                 continue;
             }
-            if (instrument) {
-                replyError(channel, "This worker hosts effects only");
-                continue;
-            }
             PluginState state;
             state.descriptionXml = juce::String(xml);
             state.stateBase64 = juce::String(stateB64);
             juce::String error;
             fault::Fault fault;
-            auto created = instantiatePlugin(state, false, sampleRate > 0.0 ? sampleRate : 44100.0, error, &createVst3Instance, &fault, false);
+            auto created = instantiatePlugin(state, instrument, sampleRate > 0.0 ? sampleRate : 44100.0, error, &createVst3Instance, &fault, false);
             if (!created) {
                 replyError(channel, error.isNotEmpty() ? error : juce::String("Could not load the plugin"));
                 continue;
             }
             plugin = std::move(created);
+            instrumentLoaded = instrument;
             prepared = false;
             replyOk(channel);
         } else if (type == Msg::getState) {
@@ -149,6 +147,7 @@ int workerMain(const std::string& channelName) {
     double sampleRate = 44100.0;
     int blockSize = 512;
     bool prepared = false;
+    bool instrumentLoaded = false;   // the host sends MIDI only to an instrument; a hosted VST3 may not report acceptsMidi() faithfully
 
     std::uint64_t lastHostBeat = port.hostBeat();
     std::int64_t lastHostChange = nowMicros();
@@ -159,7 +158,7 @@ int workerMain(const std::string& channelName) {
         if (hb != lastHostBeat) { lastHostBeat = hb; lastHostChange = nowMicros(); }
         else if (nowMicros() - lastHostChange > 10'000'000) return 3;   // 10s: host may block on another plugin load
 
-        handleEvents(*channel, plugin, sampleRate, blockSize, prepared, work);
+        handleEvents(*channel, plugin, sampleRate, blockSize, prepared, instrumentLoaded, work);
         if (plugin != nullptr && prepared)
             port.setState(WorkerState::ready);
         else
@@ -198,7 +197,13 @@ int workerMain(const std::string& channelName) {
                 work.copyFrom(c, 0, block.samples + static_cast<std::size_t>(c) * static_cast<std::size_t>(frames), frames);
         }
 
+        // This block's MIDI arrived in the same frame as its samples (an instrument's notes, controllers, pitch bend).
+        // Positions are clamped into the block; an effect is handed none.
         juce::MidiBuffer midi;
+        if (block.midiBytes > 0 && instrumentLoaded)
+            forEachMidiEvent(block.midi, block.midiBytes, [&](std::uint32_t at, const std::uint8_t* bytes, std::uint32_t length) {
+                midi.addEvent(bytes, static_cast<int>(length), static_cast<int>(std::min<std::uint32_t>(at, std::max<std::uint32_t>(block.frames, 1u) - 1u)));
+            });
         fault::Fault fault;
         const bool ok = fault::guarded([&] { plugin->processBlock(work, midi); }, fault);
         if (!ok) {

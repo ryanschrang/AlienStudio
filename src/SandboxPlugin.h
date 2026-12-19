@@ -2,8 +2,9 @@
 // Host-side out-of-process VST3 effect hosting (roadmap 8.2 part 2 / B7).
 //
 // Owns a Sandbox supervisor, loads one VST3 into AlienPluginWorker over the event rings, and
-// exchanges audio blocks on the audio thread. Stock devices and instruments stay in-process in
-// this part (MIDI / editors / sidechain buses come later). Opt-in via PluginHost::sandboxEnabled.
+// exchanges audio blocks on the audio thread. Stock devices stay in-process. A VST3 instrument can run here
+// too (part 3): its MIDI is sent in the same frame as each block, and only its main stereo output is used
+// (no aux outputs). Editors and sidechain buses come later. Opt-in via PluginHost::sandboxEnabled.
 //
 // Crash recovery (part 5): the host keeps a recent copy of the plugin state (asked from the worker every
 // few seconds and whenever the project saves). When the worker dies or stalls, service() restarts it and
@@ -16,6 +17,7 @@
 #include "StockEffects.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <stdexcept>
@@ -40,16 +42,23 @@ class SandboxedPlugin final : public juce::AudioProcessor {
 public:
     static constexpr std::int64_t exchangeWaitMicros = 8'000;   // one block at 48 kHz / 512 is ~10.7 ms; stay under it
 
+    // Largest MIDI payload one block carries to the worker (see ChannelConfig::midiBytes).
+    static constexpr std::uint32_t midiBytesPerBlock = 16 * 1024;
+
     SandboxedPlugin(std::unique_ptr<sandbox::Sandbox> owned,
                     juce::PluginDescription descriptionToKeep,
                     juce::MemoryBlock initialState,
                     double preparedRate,
                     int preparedBlock,
                     int latencySamples,
-                    float tailSeconds)
-        : juce::AudioProcessor(BusesProperties()
-                                   .withInput("Input", juce::AudioChannelSet::stereo(), true)
-                                   .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+                    float tailSeconds,
+                    bool isInstrumentPlugin = false)
+        : juce::AudioProcessor(isInstrumentPlugin
+                                   ? BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)
+                                   : BusesProperties()
+                                         .withInput("Input", juce::AudioChannelSet::stereo(), true)
+                                         .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+          instrument(isInstrumentPlugin),
           sandbox(std::move(owned)),
           description(std::move(descriptionToKeep)),
           cachedState(std::move(initialState)),
@@ -58,6 +67,7 @@ public:
           latency(latencySamples),
           tail(tailSeconds) {
         scratch.resize(static_cast<std::size_t>(2) * static_cast<std::size_t>(std::max(preparedBlock, 512)));
+        if (instrument) midiOut.resize(midiBytesPerBlock);   // allocated here, never on the audio thread
         setLatencySamples(latency);
         if (sandbox != nullptr) sandbox::proto::registerSandbox(sandbox.get());
     }
@@ -68,7 +78,7 @@ public:
     }
 
     const juce::String getName() const override { return description.name; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return instrument; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return tail; }
@@ -115,8 +125,8 @@ public:
     void releaseResources() override {}
 
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
-        midi.clear();
         if (failed.load(std::memory_order_acquire) || sandbox == nullptr || sandbox->hostPort() == nullptr) {
+            midi.clear();
             buffer.clear();
             throw std::runtime_error("sandboxed plugin worker is unavailable");
         }
@@ -131,8 +141,12 @@ public:
         float* scratchPtrs[2]{scratch.data(), scratch.data() + static_cast<std::size_t>(frames)};
         for (int c = 0; c < channels; ++c)
             std::memcpy(scratchPtrs[c], ins[c], sizeof(float) * static_cast<std::size_t>(frames));
-        const auto result = sandbox->hostPort()->exchange(scratchPtrs, channels, outs, channels, frames, exchangeWaitMicros);
-        juce::ignoreUnused(result);
+        std::uint32_t midiBytes = 0;
+        if (instrument) midiBytes = packMidi(midi, frames, sandbox->hostPort()->midiCapacity());
+        midi.clear();   // nothing is passed back: an instrument's MIDI output is not carried over yet
+        const auto result = sandbox->hostPort()->exchange(scratchPtrs, channels, outs, channels, frames, exchangeWaitMicros,
+                                                          midiBytes > 0 ? midiOut.data() : nullptr, midiBytes);
+        if (instrument) settleMidi(result);
         for (int c = channels; c < buffer.getNumChannels(); ++c)
             buffer.clear(c, 0, frames);
     }
@@ -164,11 +178,81 @@ public:
     // The state the plugin was first loaded with; used if the latest copy no longer fits the event ring.
     void setLoadedState(const juce::String& base64) { loadedStateBase64 = base64; }
     int restartCount() const noexcept { return totalRestarts; }
+    // MIDI events that did not fit a block (dropped; their note-offs are carried to the next block).
+    std::uint32_t droppedMidiEvents() const noexcept { return midiDropped.load(std::memory_order_relaxed); }
 
     bool hasFailed() const noexcept { return failed.load(std::memory_order_acquire); }
     sandbox::Sandbox* supervisor() noexcept { return sandbox.get(); }
 
 private:
+    // A note-off or all-notes-off (three bytes) that must not be lost, or a stuck note follows.
+    struct Release { std::array<std::uint8_t, 3> bytes{}; };
+    struct ReleaseList {
+        static constexpr int capacity = 128;
+        std::array<Release, capacity> items{};
+        int count{0};
+        bool add(const std::uint8_t* b, int n) noexcept {
+            if (n < 1 || n > 3 || count >= capacity) return false;
+            Release r;
+            for (int i = 0; i < n; ++i) r.bytes[static_cast<std::size_t>(i)] = b[i];
+            items[static_cast<std::size_t>(count++)] = r;
+            return true;
+        }
+    };
+    static bool isRelease(const std::uint8_t* b, int n) noexcept {
+        if (n < 1 || n > 3) return false;
+        const auto kind = static_cast<std::uint8_t>(b[0] & 0xf0);
+        if (kind == 0x80) return true;                                          // note off
+        if (kind == 0x90) return n == 3 && b[2] == 0;                           // note on with velocity 0
+        return kind == 0xb0 && n >= 2 && (b[1] == 120 || b[1] == 123);          // all sound off / all notes off
+    }
+
+    // Audio thread. Writes this block's MIDI into midiOut: a panic first if a replacement worker just started,
+    // then note-offs carried over from a block that was not delivered, then the block's own events.
+    std::uint32_t packMidi(const juce::MidiBuffer& midi, int frames, std::uint32_t capacityFromTransport) noexcept {
+        sandbox::proto::MidiWriter writer{midiOut.data(), std::min<std::uint32_t>(static_cast<std::uint32_t>(midiOut.size()), capacityFromTransport), 0};
+        sentReleases.count = 0;
+        unsentReleases.count = 0;
+        if (panicNext.exchange(false, std::memory_order_acq_rel)) {
+            for (std::uint8_t ch = 0; ch < 16; ++ch) {
+                const std::uint8_t soundOff[3]{static_cast<std::uint8_t>(0xb0 | ch), 120, 0};
+                const std::uint8_t notesOff[3]{static_cast<std::uint8_t>(0xb0 | ch), 123, 0};
+                writer.add(0, soundOff, 3);
+                writer.add(0, notesOff, 3);
+            }
+        }
+        for (int i = 0; i < carry.count; ++i)
+            if (!writer.add(0, carry.items[static_cast<std::size_t>(i)].bytes.data(), 3)) panicNext.store(true, std::memory_order_release);
+        carry.count = 0;
+        for (const auto meta : midi) {
+            const int n = meta.numBytes;
+            const bool release = isRelease(meta.data, n);
+            const auto at = static_cast<std::uint32_t>(std::clamp(meta.samplePosition, 0, std::max(frames - 1, 0)));
+            if (n > 0 && writer.add(at, meta.data, static_cast<std::uint32_t>(n))) {
+                if (release && !sentReleases.add(meta.data, n)) panicNext.store(true, std::memory_order_release);
+            } else {
+                midiDropped.fetch_add(1, std::memory_order_relaxed);
+                if (release && !unsentReleases.add(meta.data, n)) panicNext.store(true, std::memory_order_release);
+            }
+        }
+        return writer.used;
+    }
+
+    // Audio thread, after the exchange. A block the worker never received (queue full) takes its note-offs along
+    // to the next block; a block that was sent keeps none, so nothing is released twice.
+    void settleMidi(sandbox::HostPort::Result result) noexcept {
+        using Result = sandbox::HostPort::Result;
+        const bool notDelivered = result == Result::queueFull || result == Result::tooLarge;
+        for (int i = 0; i < unsentReleases.count; ++i)
+            if (!carry.add(unsentReleases.items[static_cast<std::size_t>(i)].bytes.data(), 3)) panicNext.store(true, std::memory_order_release);
+        if (notDelivered)
+            for (int i = 0; i < sentReleases.count; ++i)
+                if (!carry.add(sentReleases.items[static_cast<std::size_t>(i)].bytes.data(), 3)) panicNext.store(true, std::memory_order_release);
+        // While the worker is down every block ends here, so the first block that reaches its replacement opens with
+        // all-sound-off and all-notes-off. (Not set when the replacement comes up: that could cut a note begun since.)
+        if (result == Result::unavailable) panicNext.store(true, std::memory_order_release);
+    }
+
     enum class Recovery { none, starting, loading, preparing, readying };
     static constexpr std::int64_t snapshotIntervalMillis = 5'000;
     static constexpr int maxRestartsPerWindow = 3;
@@ -209,8 +293,8 @@ private:
         case Recovery::starting:
             if (!sandbox->workerAlive()) return false;
             if (!sandbox::proto::pushLoad(*sandbox, descriptionXml.toStdString(),
-                                          cachedState.toBase64Encoding().toStdString(), false)
-                && !sandbox::proto::pushLoad(*sandbox, descriptionXml.toStdString(), loadedStateBase64.toStdString(), false))
+                                          cachedState.toBase64Encoding().toStdString(), instrument)
+                && !sandbox::proto::pushLoad(*sandbox, descriptionXml.toStdString(), loadedStateBase64.toStdString(), instrument))
                 return giveUp();
             recovery = Recovery::loading;
             recoveryDeadline = now + 30'000;
@@ -247,6 +331,7 @@ private:
         return false;
     }
 
+    const bool instrument;
     std::unique_ptr<sandbox::Sandbox> sandbox;
     juce::PluginDescription description;
     juce::String descriptionXml, loadedStateBase64;
@@ -261,15 +346,18 @@ private:
     int latency{0};
     float tail{0.0f};
     std::vector<float> scratch;
+    std::vector<std::uint8_t> midiOut;                    // instruments: this block's MIDI payload
+    ReleaseList carry, sentReleases, unsentReleases;      // audio thread only
+    std::atomic<bool> panicNext{false};                   // send all-sound-off / all-notes-off at the start of the next block
+    std::atomic<std::uint32_t> midiDropped{0};
     std::atomic<bool> failed{false};
 };
 
-// Starts AlienPluginWorker, loads a VST3 effect into it, and returns a SandboxedPlugin already prepared.
-// Instruments and stock devices are refused (they stay on the in-process path).
+// Starts AlienPluginWorker, loads a VST3 effect or instrument into it, and returns a SandboxedPlugin already
+// prepared. Stock devices are refused (they stay on the in-process path). `instrument` must match the plugin.
 inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
     const PluginState& state, bool instrument, double rate, const juce::File& workerExecutable, juce::String& error) {
     error.clear();
-    if (instrument) { error = "Out-of-process hosting in this build is for effects only (instruments stay in-process until MIDI is on the event ring)"; return {}; }
     if (!workerExecutable.existsAsFile()) { error = "Plugin worker not found: " + workerExecutable.getFullPathName(); return {}; }
 
     juce::PluginDescription description;
@@ -279,10 +367,10 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
         return {};
     }
     if (stock::isStock(description)) { error = "Stock devices stay in-process"; return {}; }
-    if (description.isInstrument) { error = "Choose an effect for out-of-process hosting"; return {}; }
+    if (description.isInstrument != instrument) { error = "Choose an instrument for the instrument slot, or an effect for FX"; return {}; }
 
     const auto loadPayload = sandbox::proto::makeLoadPayload(
-        state.descriptionXml.toStdString(), state.stateBase64.toStdString(), false);
+        state.descriptionXml.toStdString(), state.stateBase64.toStdString(), instrument);
     // One event frame must hold the whole load payload (description + state). Size the ring for it.
     const auto needEvents = static_cast<std::uint32_t>(sizeof(sandbox::proto::Envelope) + loadPayload.size() + 64);
     constexpr std::uint32_t minEvents = 256 * 1024;
@@ -293,6 +381,7 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
     settings.channel.maxFrames = static_cast<std::uint32_t>(PluginRuntime::blockSize);
     settings.channel.audioBlocks = 4;
     settings.channel.eventBytes = eventBytes;
+    settings.channel.midiBytes = instrument ? SandboxedPlugin::midiBytesPerBlock : 0;
     settings.watchdog.startMillis = 15000;
     settings.watchdog.stallMillis = 2000;
     settings.executable = workerExecutable.getFullPathName().toStdString();
@@ -379,7 +468,7 @@ inline std::unique_ptr<juce::AudioProcessor> instantiateSandboxedPlugin(
     sandbox::proto::unregisterSandbox(sandbox.get());
     auto plugin = std::make_unique<SandboxedPlugin>(std::move(sandbox), description, std::move(initialState),
                                                     rate, PluginRuntime::blockSize,
-                                                    reply.info.latencySamples, reply.info.tailSeconds);
+                                                    reply.info.latencySamples, reply.info.tailSeconds, instrument);
     plugin->setDescriptionXml(state.descriptionXml);
     plugin->setLoadedState(state.stateBase64);
     return plugin;

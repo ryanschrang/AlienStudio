@@ -4,7 +4,8 @@
 // Audio stays on the audio rings (SandboxTransport.h). These frames ride the event rings:
 // the host loads and prepares a VST3 in the worker; the worker answers Ok or Error.
 // getState / state let the host keep a recent copy of the plugin state so a replacement worker can be
-// restored after a crash (part 5). MIDI, parameter automation and editors are later parts.
+// restored after a crash (part 5). MIDI for instruments travels in the audio frame (part 3); parameter
+// automation and editors are later parts.
 #include "SandboxTransport.h"
 #include <algorithm>
 #include <mutex>
@@ -97,6 +98,41 @@ struct PrepareInfo {
     float tailSeconds{0.0f};
 };
 #pragma pack(pop)
+
+// MIDI rides in the audio frame (SandboxTransport.h), after the samples, so a block's events reach the worker
+// with that block and keep their sample positions. Each event: uint32 sample offset, uint16 length, bytes.
+// No JUCE and no allocation: the audio thread writes into a buffer sized when the plugin was loaded.
+constexpr std::uint32_t midiEventHeaderBytes = 6;
+
+struct MidiWriter {
+    std::uint8_t* data{nullptr};
+    std::uint32_t capacity{0}, used{0};
+    // False when the event does not fit (the caller counts it and decides what to carry over).
+    bool add(std::uint32_t sampleOffset, const std::uint8_t* bytes, std::uint32_t length) noexcept {
+        if (data == nullptr || length == 0 || length > 0xffffu || capacity - used < midiEventHeaderBytes + length || used > capacity) return false;
+        const std::uint16_t len16 = static_cast<std::uint16_t>(length);
+        std::memcpy(data + used, &sampleOffset, 4);
+        std::memcpy(data + used + 4, &len16, 2);
+        std::memcpy(data + used + midiEventHeaderBytes, bytes, length);
+        used += midiEventHeaderBytes + length;
+        return true;
+    }
+};
+
+// Calls fn(sampleOffset, bytes, length) for every well-formed event; stops at the first malformed one.
+template <typename Fn>
+inline void forEachMidiEvent(const std::uint8_t* data, std::uint32_t bytes, Fn&& fn) {
+    std::uint32_t at = 0;
+    while (data != nullptr && bytes - at >= midiEventHeaderBytes && at <= bytes) {
+        std::uint32_t offset = 0;
+        std::uint16_t length = 0;
+        std::memcpy(&offset, data + at, 4);
+        std::memcpy(&length, data + at + 4, 2);
+        if (length == 0 || bytes - at - midiEventHeaderBytes < length) return;
+        fn(offset, data + at + midiEventHeaderBytes, static_cast<std::uint32_t>(length));
+        at += midiEventHeaderBytes + length;
+    }
+}
 
 // Live supervisors: beat them while a load/prepare wait blocks the message thread so sibling
 // workers do not think the host died (their orphan timeout is short).
