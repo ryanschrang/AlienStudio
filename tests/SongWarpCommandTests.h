@@ -122,6 +122,7 @@ static void songWarpCommandChecks() {
     // Script form.
     juce::String error;
     const std::vector<cmd::Command> scripted{cmd::SetSongClipWarp{7, {{0, 0.0}, {960, 1.25}, {1920, 2.5}}}, cmd::SetSongClipWarp{7, {}},
+                                             cmd::SetSongClipWarp{7, {{0, 0.0}, {960, 0.5}}, tl::WarpMode::livePitchPreserving},
                                              cmd::AddSongWarpMarker{7, 960}, cmd::MoveSongWarpMarker{7, 1, 1200}, cmd::RemoveSongWarpMarker{7, 1}};
     for (const auto& command : scripted) {
         error.clear();
