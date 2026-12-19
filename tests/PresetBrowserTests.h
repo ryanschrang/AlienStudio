@@ -265,6 +265,52 @@ static void presetBrowserChecks() {
     clickButton(*apply);
     require(userApplies == 1 && appliedUser.name == custom.name && appliedUser.patch.cutoff == custom.patch.cutoff
             && !apply->isEnabled(), "Use preset applies a user patch once and marks it current");
+   
+    {   // INST-08 part 2: starred sounds come first, can be shown alone, are searched as "fav" and are remembered.
+        const auto favouriteFile = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-favourites-test.json");
+        favouriteFile.deleteFile();
+        const auto named = [&](const char* name) -> juce::Button* {
+            for (auto* child : browser.getChildren()) if (auto* b = dynamic_cast<juce::Button*>(child); b && b->getName() == name) return b;
+            return nullptr;
+        };
+        auto* star = named("Favourite preset"); auto* only = named("Show favourite presets only");
+        require(star != nullptr && only != nullptr, "the browser has Favourite and Favourites controls");
+        browser.setFavouritesFile(favouriteFile);
+        query("");
+        const int total = browser.resultCount();
+        list->selectRow(4);
+        const int fourth = browser.selectedPreset();
+        clickButton(*star);
+        require(browser.isFavourite(fourth) && browser.selectedPreset() == fourth && list->getSelectedRow() == 0 && browser.resultCount() == total,
+                "starring keeps the selection and moves the sound to the top");
+        require(star->getButtonText() == "Unstar" && favouriteFile.existsAsFile(), "the button offers to unstar and the star is saved");
+        list->selectRow(5);
+        const int fifth = browser.selectedPreset();
+        clickButton(*star);
+        require(browser.isFavourite(fifth) && !browser.isFavourite(0), "a second sound can be starred");
+        query("fav");
+        require(browser.resultCount() == 2, "searching fav finds the starred sounds");
+        query("");
+        clickButton(*only);
+        require(browser.favouritesOnlyShown() && browser.resultCount() == 2, "Favourites shows only the starred sounds");
+        clickButton(*only);
+        require(browser.resultCount() == total, "turning Favourites off shows every sound again");
+        {   // a saved patch can be starred too; a second browser reads the file back
+            list->selectRow(browser.resultCount() - 1);
+            const int user = browser.selectedPreset();
+            require(user >= alien::presetCount, "the last row is a saved patch");
+            clickButton(*star);
+            alien::PresetBrowser again; again.setUserPatchFile(patchFile); again.setFavouritesFile(favouriteFile);
+            require(again.isFavourite(fourth) && again.isFavourite(fifth) && again.isFavourite(user) && !again.isFavourite(0), "stars are remembered by the next browser");
+        }
+        clickButton(*star);   // the saved patch is still selected: unstar it
+        require(!browser.isFavourite(browser.selectedPreset()) || browser.selectedPreset() < alien::presetCount, "a saved patch can be unstarred");
+        require(favouriteFile.replaceWithText("not json"), "writes a damaged favourites file");
+        alien::PresetBrowser damaged; damaged.setFavouritesFile(favouriteFile);
+        require(!damaged.isFavourite(fourth), "a damaged favourites file means no stars");
+        favouriteFile.deleteFile();
+        browser.setFavouritesFile(juce::File{});
+    }
     require(patchFile.deleteFile(), "removes preset fixture");
     browser.onPatchAudition = {};
     browser.onApplyUser = {};
