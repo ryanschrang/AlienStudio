@@ -1705,7 +1705,7 @@ void ToneEngine::startTrackRegion(std::size_t track, const alien::timeline::Regi
         audioClipMode[track] = true;
     } else {
         lane.midi = rolls[track].startAt(*clip.pattern, region.ownsClip() ? -1 : region.source,
-            (static_cast<double>(region.offset) + into) / alien::timeline::ticksPerStep, send);
+            (static_cast<double>(region.offset) + into) / alien::timeline::ticksPerStep, send, lane.cc.count == 0);
     }
 }
 
@@ -1790,6 +1790,7 @@ void ToneEngine::syncTrackNow(std::size_t track, const alien::timeline::Region*&
         // Edited notes join the clip that is playing; a different loop length changes what the position means, so that restarts.
         if (lane.midi) {
             auto send = PatternSend{this, track};
+            rolls[track].setSourceCcEnabled(lane.cc.count == 0, send);
             if (clip.pattern->loopSteps == rolls[track].loopLengthSteps()) rolls[track].updatePattern(*clip.pattern, send);
             else { clearTrack(track, false); startTrackRegion(track, *region); }
         }

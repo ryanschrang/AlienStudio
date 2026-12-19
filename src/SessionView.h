@@ -1,5 +1,6 @@
 #pragma once
 #include <charconv>
+#include <array>
 #include "FlLook.h"
 #include "AudioImportFormats.h"
 #include "ProjectController.h"
@@ -392,7 +393,7 @@ public:
         const auto ownerScene=d.scenes[static_cast<std::size_t>(scene)].id;
         const auto ownerClip=d.cellClip(track,scene);
         const auto sourceClip = d.clip(track, scene);
-        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21, editNotePitch = 22;
+        constexpr int sliceToPads = 8, quickSample = 9, quickGranular = 10, quickResynthesis = 11, loopAudio = 12, audioToMidi = 13, drumsToMidi = 14, chordsToMidi = 15, pitchCorrect = 16, tempoFromClip = 17, matchTempo = 18, drumsToRack = 19, transposeAudio = 20, extractAudioGroove = 21, editNotePitch = 22, editVelocityEnvelope = 3340, editCcEnvelope = 3341;
         const bool canEdit=controller.canEditMidiClips() && !d.tracks[static_cast<std::size_t>(track)].settings.frozen();
         int freeScene=-1;
         for(int n=1;n<d.sceneCount();++n) {const int s=(scene+n)%d.sceneCount();if(!d.cellClip(track,s) && command::refusal(d, command::DuplicateClip{track,scene,track,s}).isEmpty()){freeScene=s;break;}}
@@ -402,6 +403,10 @@ public:
         menu.addItem(3, "Paste linked here", canEdit && controller.canPasteLinked());
         menu.addItem(6,"New empty MIDI clip",!ownerClip && canEdit);
         menu.addItem(7,"Duplicate clip to free cell",ownerClip && freeScene>=0 && canEdit);
+        if (ownerClip && !sourceClip.isAudioClip() && sourceClip.rackClip == 0) {
+            menu.addItem(editVelocityEnvelope, "Edit velocity envelope...", canEdit);
+            menu.addItem(editCcEnvelope, "Edit CC1 envelope...", canEdit);
+        }
         menu.addSeparator();
         menu.addItem(4, linked > 1 ? "Make unique (linked with " + juce::String(linked - 1) + (linked == 2 ? " other cell)" : " other cells)") : juce::String("Make unique"), canEdit && (linked > 1 || d.selectedClip().rackClip != 0));
         struct MoveTarget { int track, scene; std::uint32_t trackId, sceneId; };
@@ -545,7 +550,7 @@ public:
             bool changed = false;
             const bool moving = choice >= 2000 && choice < 2000 + static_cast<int>(moveTargets.size());
             const bool sampling = choice == quickSample || choice == quickGranular || choice == quickResynthesis || choice == drumsToRack || (choice > quickSliceBase && choice <= quickSliceBase + 99) || choice == multisampleScene || choice == multisampleTrack;
-            if (moving || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == editNotePitch || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
+            if (moving || choice == editVelocityEnvelope || choice == editCcEnvelope || choice == transposeAudio || choice == loopAudio || choice == overdubAudioLoopId || choice == overdubUntilStoppedId || choice == audioToMidi || choice == drumsToMidi || choice == chordsToMidi || choice == pitchCorrect || choice == editNotePitch || choice == tempoFromClip || choice == matchTempo || choice == extractAudioGroove || choice == 1 || choice == 2 || choice == 3 || choice == 4 || choice == 6 || choice == 7 || choice == sliceToPads || sampling || (choice >= 1000 && choice < 1000 + static_cast<int>(rackIds.size()))) {
                 const auto& now = c.document();
                 if (now.identityScope != scope || !now.isValidCell(track, scene) || now.tracks[static_cast<std::size_t>(track)].id != ownerTrack
                     || now.scenes[static_cast<std::size_t>(scene)].id != ownerScene || now.cellClip(track, scene) != ownerClip) {
@@ -699,6 +704,11 @@ public:
                 if (made.result.changed) safe->structureChanged(false);
                 return;
             }
+            if (choice == editVelocityEnvelope || choice == editCcEnvelope) {
+                safe->askMidiEnvelope(track, scene, choice == editVelocityEnvelope
+                    ? timeline::ClipEnvelopeTarget::velocity : timeline::ClipEnvelopeTarget::cc);
+                return;
+            }
             if (choice == editNotePitch) { safe->askNotePitch(track, scene, audio); return; }
             if (choice == transposeAudio) { safe->askAudioPitch(track, scene, audio); return; }
             if (choice == loopAudio) {
@@ -759,6 +769,75 @@ public:
     // while the Song or a count-in is what plays).
     std::function<void(bool started)> onLaunched;
     std::function<void()> onClearClip;                  // refresh after the selected clip was cleared (already committed)
+    void askMidiEnvelope(int track, int scene, timeline::ClipEnvelopeTarget target) {
+        const auto& doc = controller.document();
+        if (!doc.isValidCell(track, scene) || !controller.canEditMidiClips()
+            || doc.tracks[static_cast<std::size_t>(track)].settings.frozen()) return;
+        const auto cell = doc.cellClip(track, scene);
+        const auto source = doc.clip(track, scene);
+        if (!cell || source.isAudioClip() || source.rackClip != 0) return;
+
+        const bool velocity = target == timeline::ClipEnvelopeTarget::velocity;
+        const auto& existing = velocity ? source.pattern->velocityEnvelope : source.pattern->ccEnvelope;
+        const auto length = static_cast<std::int64_t>(source.pattern->loopSteps) * PianoRollPattern::ticksPerStep;
+        juce::String text;
+        for (const auto& point : existing.points) {
+            if (text.isNotEmpty()) text += ", ";
+            // Round-trip a float through the text field without changing it on Apply.
+            std::array<char, 32> number{};
+            const auto encoded = std::to_chars(number.data(), number.data() + number.size(), point.value);
+            text += juce::String(point.tick) + ":" + juce::String::fromUTF8(number.data(), static_cast<int>(encoded.ptr - number.data()));
+        }
+        const auto title = velocity ? "Velocity envelope" : "CC1 envelope";
+        juce::Component::SafePointer<SessionView> safe(this);
+        auto apply = [safe, track, scene, cell, scope = doc.identityScope, original = source.pattern, target, length]
+            (const juce::String& points, const juce::String& repeat) {
+                if (!safe) return;
+                const auto& current = safe->controller.document();
+                if (current.identityScope != scope || !current.isValidCell(track, scene)
+                    || current.cellClip(track, scene) != cell || current.clip(track, scene).pattern != original
+                    || current.clip(track, scene).isAudioClip() || current.clip(track, scene).rackClip != 0
+                    || !safe->controller.canEditMidiClips() || current.tracks[static_cast<std::size_t>(track)].settings.frozen()) {
+                    safe->setImportStatus("That MIDI clip changed. Open the clip menu again.", {}); return;
+                }
+                auto envelope = MidiClipEnvelope::parse(points.toStdString(), repeat.toStdString(), target, length);
+                if (!envelope) {
+                    safe->setImportStatus("Enter up to 64 increasing tick:value pairs within the clip or repeat length. Clear the points and set repeat to zero to remove the envelope.", {});
+                    return;
+                }
+                auto edited = std::make_shared<PianoRollPattern>(*original);
+                const bool velocity = target == timeline::ClipEnvelopeTarget::velocity;
+                (velocity ? edited->velocityEnvelope : edited->ccEnvelope) = std::move(*envelope);
+                const auto result = command::CommandEngine(safe->controller).batch(
+                    {command::SetClipNotes{track, scene, edited}}, velocity ? "Edit velocity envelope" : "Edit CC1 envelope");
+                if (!result.ok) safe->setImportStatus(result.error, {});
+                else if (result.changed) {
+                    safe->setImportStatus("MIDI clip envelope updated.", {});
+                    if (safe->onCellContentChanged) safe->onCellContentChanged();
+                }
+            };
+        if (midiEnvelopePrompt) {
+            midiEnvelopePrompt(title, text, juce::String(existing.repeat), std::move(apply));
+            return;
+        }
+        auto* dialog = new juce::AlertWindow(title,
+            velocity ? "Scale note velocity from 0 to 2. One is the written velocity."
+                     : "Set modulation wheel position from 0 to 1.",
+            juce::MessageBoxIconType::NoIcon, this);
+        dialog->addTextEditor("points", text, "Tick:value pairs, separated by commas (960 ticks/beat)");
+        dialog->addTextEditor("repeat", juce::String(existing.repeat), "Repeat in ticks (0 follows clip)");
+        dialog->getTextEditor("points")->setInputRestrictions(4096, "0123456789.,: +-eE");
+        dialog->getTextEditor("repeat")->setInputRestrictions(8, "0123456789");
+        dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        dialog->enterModalState(true, juce::ModalCallbackFunction::create(
+            [dialog, apply = std::move(apply)](int choice) {
+                if (choice == 1) apply(dialog->getTextEditorContents("points"), dialog->getTextEditorContents("repeat"));
+            }), true);
+    }
+
+    std::function<void(const juce::String&, const juce::String&, const juce::String&,
+        std::function<void(const juce::String&, const juce::String&)>)> midiEnvelopePrompt;
     // PITCH-01 part 2: the notes found in an audio clip, each with a slider for how far to move it (semitones).
     struct NotePitchRows : juce::Component {
         NotePitchRows(const std::vector<pitch_notes::Note>& found, double rate) : notes(found) {
@@ -843,7 +922,6 @@ public:
             if (made.result.changed) safe->structureChanged(false);
         }), true);
     }
-
     void askAudioPitch(int track, int scene, const std::shared_ptr<const SessionAudioClip>& source) {
         const auto& doc = controller.document();
         if (!doc.isValidCell(track, scene) || !source || doc.clip(track, scene).audio != source) {

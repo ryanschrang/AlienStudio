@@ -60,6 +60,23 @@ static void clipNotesCommandChecks() {
         require(c.undo() && alien::sameContent(before, c.document()), "and is one Undo step");
     }
 
+    // A Session envelope edits the source once, including linked cells.
+    {
+        const auto before = c.document();
+        auto edited = std::make_shared<alien::PianoRollPattern>(d.clip(0, 0).notes());
+        edited->velocityEnvelope.points = {{0, .5f}, {960, 1.5f}};
+        edited->ccEnvelope.points = {{0, 0.0f}, {960, 1.0f}};
+        const cmd::SetClipNotes command{0, 0, edited};
+        require(commands.preview(command).changed && alien::sameContent(before, c.document()), "envelope preview is isolated");
+        require(commands.batch({command}, "Edit MIDI envelope").changed
+            && d.clip(0, 0).notes().velocityEnvelope == d.clip(1, 0).notes().velocityEnvelope
+            && d.clip(1, 0).notes().ccEnvelope == edited->ccEnvelope,
+            "linked cells share MIDI envelopes");
+        require(!commands.execute(command).changed && c.undo() && alien::sameContent(before, c.document()),
+            "identical envelope is a no-op and Undo restores the linked source");
+        require(c.redo() && d.clip(1, 0).notes().ccEnvelope == edited->ccEnvelope && c.undo(), "Redo restores both linked cells");
+    }
+
     // Taking every note out of a clip clears its cell, as the piano roll always has.
     {
         const auto blank = std::make_shared<const alien::PianoRollPattern>();

@@ -808,6 +808,61 @@ struct ControlLog {
     }
 };
 
+static void modulationEnvelopeTests() {
+    auto pattern = std::make_unique<PianoRollPattern>();
+    pattern->loopSteps = 4;
+    pattern->add(60, 0, 1, .8f); pattern->add(62, 2, 1, .8f);
+    const auto velocity = MidiClipEnvelope::parse("0:0.5,480:1.5", "0", timeline::ClipEnvelopeTarget::velocity, 960);
+    const auto cc = MidiClipEnvelope::parse("0:0,240:1,480:0", "480", timeline::ClipEnvelopeTarget::cc, 960);
+    require(velocity && cc, "valid MIDI envelopes parse");
+    require(!MidiClipEnvelope::parse("2:1,1:0", "0", timeline::ClipEnvelopeTarget::cc, 960)
+        && !MidiClipEnvelope::parse("0:nan", "0", timeline::ClipEnvelopeTarget::cc, 960)
+        && !MidiClipEnvelope::parse("1000:0", "0", timeline::ClipEnvelopeTarget::cc, 960)
+        && !MidiClipEnvelope::parse("0:2", "0", timeline::ClipEnvelopeTarget::cc, 960), "bad envelope data refuses");
+    pattern->velocityEnvelope = *velocity; pattern->ccEnvelope = *cc;
+    require(pattern->setControllerPoint({0, 1, 99}) && pattern->valid(), "source CC1 envelope can override the recorded controller lane");
+
+    struct Log {
+        int sample{}, notes{}, controls{}, lastCc{-1};
+        std::array<float, 8> velocity{};
+        std::array<int, 8> noteSamples{};
+        bool reachedMaximum{}, reachedMinimum{}, heardDiscrete{};
+        void operator()(int, float value, bool on) noexcept {
+            if (on && notes < static_cast<int>(velocity.size())) {
+                velocity[notes] = value; noteSamples[notes++] = sample;
+            }
+        }
+        void operator()(ClipControl c) noexcept {
+            if (c.controller == 1) {
+                lastCc = c.value; ++controls; reachedMaximum |= c.value == 127; reachedMinimum |= c.value == 0;
+                if (sample == 0 && c.value == 99) heardDiscrete = true;
+            }
+        }
+    } log;
+    auto scheduler = std::make_unique<PianoRollScheduler>();
+    auto mailbox = std::make_unique<PianoRollMailbox>();
+    require(mailbox->publish(*pattern), "publish MIDI modulation clip");
+    scheduler->beginBlock(*mailbox, true, 48000.0, 120.0, log);
+    const auto before = allocations.load();
+    for (; log.sample < 24001; ++log.sample) scheduler->nextSample(log);
+    require(allocations.load() == before, "MIDI modulation playback is allocation-free");
+    require(log.notes == 3 && std::abs(log.velocity[0] - .4f) < .001f
+        && log.velocity[1] == 1.0f && std::abs(log.velocity[2] - .4f) < .001f,
+        "velocity scales notes at their position and wraps with the clip");
+    require(log.reachedMaximum && log.reachedMinimum && !log.heardDiscrete, "CC1 sweeps and supersedes the discrete lane");
+    for (; log.sample < 27000; ++log.sample) scheduler->nextSample(log);
+    require(log.lastCc > 0, "CC1 is active part-way through a repeat");
+    scheduler->stop(log);
+    require(log.lastCc == 0, "stopping restores CC1");
+    require(scheduler->startAt(*pattern, 0, 1.0, log, false), "a Song region can override source CC1");
+    const int controls = log.controls;
+    scheduler->nextSample(log);
+    require(log.controls > controls && log.lastCc == 99, "disabling source CC1 chases recorded controller points");
+    pattern->setLoopSteps(1);
+    require(pattern->valid() && pattern->ccEnvelope.repeat == 240 && pattern->ccEnvelope.points.back().tick == 240,
+        "shortening a clip trims and bounds modulation points");
+}
+
 static void controllerPlaybackTests() {
     constexpr int bend = MidiControllerPoint::pitchBend;
     auto pattern = std::make_unique<PianoRollPattern>();
@@ -963,6 +1018,7 @@ int main() {
     performanceNoteTests();
     controllerPointTests();
     controllerPlaybackTests();
+    modulationEnvelopeTests();
     modelTests();
     expressionTests();
     fractionalModelTests();

@@ -140,7 +140,7 @@ bool SessionProjectData::valid() const noexcept {
             const auto found = std::find_if(firsts.begin(), firsts.end(), [&](const auto& f) { return f.first == clip.link; });
             if (found == firsts.end()) { firsts.push_back({clip.link, &clip}); continue; }
             const PianoRollPattern& a = clip.pattern; const PianoRollPattern& b = found->second->pattern;
-            if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.controllers != b.controllers || a.notes.size() != b.notes.size()) return false;
+            if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.controllers != b.controllers || a.velocityEnvelope != b.velocityEnvelope || a.ccEnvelope != b.ccEnvelope || a.notes.size() != b.notes.size()) return false;
             for (std::size_t i = 0; i < a.notes.size(); ++i)
                 if (a.notes[i].pitch != b.notes[i].pitch || a.notes[i].startStep != b.notes[i].startStep || a.notes[i].lengthSteps != b.notes[i].lengthSteps
                     || a.notes[i].velocity != b.notes[i].velocity || a.notes[i].probability != b.notes[i].probability || a.notes[i].performance != b.notes[i].performance) return false;
@@ -320,6 +320,17 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         g->setProperty("random", pattern.groove.random); g->setProperty("amount", pattern.groove.amount);
         g->setProperty("seed", static_cast<juce::int64>(pattern.groove.seed));
         clipObject->setProperty("groove", grooveValue);
+    }
+    for (const auto& [name, envelope] : {std::pair{"midiVelocityEnvelope", &pattern.velocityEnvelope},
+                                        std::pair{"midiCcEnvelope", &pattern.ccEnvelope}}) {
+        if (envelope->points.empty()) continue;
+        auto encoded = juce::var(new juce::DynamicObject());
+        juce::Array<juce::var> points;
+        for (const auto& point : envelope->points)
+            points.add(juce::Array<juce::var>{static_cast<int>(point.tick), static_cast<double>(point.value)});
+        encoded.getDynamicObject()->setProperty("points", points);
+        if (envelope->repeat != 0) encoded.getDynamicObject()->setProperty("repeat", static_cast<int>(envelope->repeat));
+        clipObject->setProperty(name, encoded);
     }
     if (!pattern.controllers.empty()) {
         juce::Array<juce::var> points;
@@ -1093,6 +1104,25 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         built->groove.random = integer("random"); built->groove.amount = integer("amount");
         built->groove.seed = static_cast<std::uint32_t>(static_cast<juce::int64>(g->getProperty("seed")));
         if (!built->groove.valid()) { error = "A project clip has an invalid groove."; return false; }
+    }
+    for (auto [name, envelope] : {std::pair{"midiVelocityEnvelope", &built->velocityEnvelope},
+                                 std::pair{"midiCcEnvelope", &built->ccEnvelope}}) {
+        if (!clipObject->hasProperty(name)) continue;
+        const auto* encoded = clipObject->getProperty(name).getDynamicObject();
+        const auto* points = encoded != nullptr ? encoded->getProperty("points").getArray() : nullptr;
+        if (points == nullptr || points->isEmpty() || points->size() > static_cast<int>(timeline::maxEnvelopePoints)) {
+            error = "Invalid MIDI clip envelope."; return false;
+        }
+        const auto repeat = encoded->getProperty("repeat");
+        if (!repeat.isVoid() && !repeat.isInt()) { error = "Invalid MIDI clip envelope repeat."; return false; }
+        envelope->repeat = static_cast<int>(repeat);
+        for (const auto& point : *points) {
+            const auto* p = point.getArray();
+            if (p == nullptr || p->size() != 2 || !(*p)[0].isInt() || !((*p)[1].isInt() || (*p)[1].isDouble())) {
+                error = "Invalid MIDI clip envelope point."; return false;
+            }
+            envelope->points.push_back({static_cast<int>((*p)[0]), static_cast<float>((*p)[1])});
+        }
     }
     if (clipObject->hasProperty("controllers")) {
         const auto value = clipObject->getProperty("controllers");
@@ -2103,6 +2133,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         for (int trackIndex = 0; trackIndex < trackCount; ++trackIndex) {
             auto& clip = parsed.clips[static_cast<std::size_t>(sceneIndex)][static_cast<std::size_t>(trackIndex)];
             if (!parseProjectClip((*tracks)[trackIndex].getDynamicObject(), clip, error)) return false;
+            if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
         }
     }
     if (const auto placementsValue = rootObject->getProperty("placementClips"); !placementsValue.isVoid()) {
@@ -2115,6 +2146,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             SessionProjectClip clip;
             std::uint64_t id{};
             if (!parseProjectClip(object, clip, error)) return false;
+            if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
             if (!parseInstanceId(object->getProperty("id"), id) || id == 0 || parsed.placementClips.count(id) != 0
                 || !object->getProperty("name").isString() || clip.audioFilePath.isNotEmpty() || clip.link != 0) {
                 error = "A Song clip is invalid."; return false;
