@@ -1573,6 +1573,8 @@ private:
         devicesView.presets().onAudition = [this](int preset) { if (workspace.isDeviceView()) { devicesView.samples().stop(); engine.factoryPresetPreview.request(preset); } };
         devicesView.presets().setUserPatchFile(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
             .getChildFile("Alien Studio").getChildFile("SynthPresets.json"));
+        devicesView.presets().setFavouritesFile(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("Alien Studio").getChildFile("SynthPresetFavourites.json"));
         devicesView.presets().onPatchAudition = [this](alien::Patch patch, bool retrigger) {
             if (workspace.isDeviceView()) {
                 devicesView.samples().stop();
