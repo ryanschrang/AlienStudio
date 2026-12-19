@@ -273,7 +273,7 @@ juce::var arguments(const Command& command) {
                 }
                 object->setProperty("markers", markers);
                 if (edit->warpMode)
-                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : "pitchPreserving");
+                    object->setProperty("mode", *edit->warpMode == timeline::WarpMode::repitch ? "repitch" : *edit->warpMode == timeline::WarpMode::stretch ? "stretch" : "pitchPreserving");
             }
             if (edit->kind == Kind::moveWarp || edit->kind == Kind::removeWarp) object->setProperty("marker", edit->index);
             if (edit->kind == Kind::addWarp || edit->kind == Kind::moveWarp) object->setProperty("tick", static_cast<juce::int64>(edit->ticks));
@@ -619,7 +619,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         {"clips", "ticks", "lanes"}, {"clip", "tick"}, {"clip", "tick"}, {"clips", "ticks"}, {"clips"}, {"clips", "muted"}, {"clips", "gain"}, {"clips", "fadeIn", "fadeOut"}, {"clip", "ticks"}, {"clip", "ticks"}, {"clips", "edge", "curve"}, {"clips"}, {"left", "right", "ticks"}, {"clips"}, {"clips"}, {"clips", "looped"}, {"clips", "reversed"},
         {"clips", "tick"}, {"clips"}, {"clips", "ticks", "lanes"},
         {"start", "end", "name", "colour"}, {"section", "start", "end", "name", "colour"}, {"section"}, {"start", "end", "root", "quality"}, {"chord", "start", "end", "root", "quality"}, {"chord"}, {"bars"}, {"take", "start", "end"}, {"take"},
-        {"clip", "markers"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
+        {"clip", "markers", "mode"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
         {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick", "value", "curve", "handles"},
         {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "from", "tick", "value", "curve", "handles"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick"},
         {"row", "source", "start", "length"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{"channel", "bounds"}, juce::StringArray{"preset"}, juce::StringArray{"steps"}, juce::StringArray{"channel", "bounds", "firstKey"},
@@ -911,6 +911,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             std::optional<timeline::WarpMode> mode;
             if (const auto value = object != nullptr ? object->getProperty("mode") : juce::var{}; !value.isVoid()) {
                 if (value.isString() && value.toString() == "repitch") mode = timeline::WarpMode::repitch;
+                else if (value.isString() && value.toString() == "stretch") mode = timeline::WarpMode::stretch;
                 else if (value.isString() && value.toString() == "pitchPreserving") mode = timeline::WarpMode::pitchPreserving;
                 else { error = commandName + " has an invalid warp mode."; ok = false; }
             }

@@ -1,5 +1,6 @@
 #pragma once
 #include "NoteRepeat.h"
+#include "LiveStretch.h"
 #include "Arpeggiator.h"
 #include "MidiFx.h"
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -786,6 +787,15 @@ private:
     std::int64_t timelineSegmentSamples{};
     bool loopArmed{};   // the playhead is before the loop's end, so reaching it wraps (starting past it plays on)
     FixedHeapArray<TimelineLane, sessionTracks> trackLanes;   // on the heap, like the tails: each lane holds its envelopes
+    // WARP-04: the stretchers of Live Stretch regions, a lane and a crossfade-tail one per track row. Each is large, so the
+    // message thread makes it (reserveLiveStretch, when a snapshot that needs one is published) and the audio thread only
+    // uses it; a row without one plays silence for its stretch regions.
+    std::array<std::atomic<alien::LiveStretcher*>, sessionTracks> laneStretch{}, tailStretch{};
+    std::vector<std::unique_ptr<alien::LiveStretcher>> stretchStore;   // message thread; kept until the engine goes
+    void reserveLiveStretch(const alien::ArrangementPlayback& snapshot);
+    std::array<float, 2> liveSample(std::size_t track, bool tail, const alien::SessionAudioClip& clip,
+                                    const alien::timeline::Region& region, double tick) noexcept;
+    void resetLiveStretch(std::size_t track, bool tail) noexcept;
     FixedHeapArray<TimelineLane, alien::timeline::rackLanes> rackLaneState;
     // At most a reset and four catch-up hits per lane per sample (fireRackSteps' guard).
     FixedHeapArray<alien::rack::RackPlayer::TimelineHit, alien::PluginRuntime::blockSize * alien::timeline::rackLanes * 5> rackHits;

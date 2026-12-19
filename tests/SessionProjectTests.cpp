@@ -788,6 +788,15 @@ static void warpFormatChecks() {
     const auto repitchText = alien::serializeSessionProject(repitch);
     require(alien::parseSessionProject(repitchText, loaded, error) && loaded.timeline.regions[0].liveWarp(),
         "Live Re-Pitch round-trips with its source markers");
+    auto stretch = source;
+    require(stretch.timeline.setWarp(stretch.timeline.regions[0].id, stretch.timeline.regions[0].warp, alien::timeline::WarpMode::stretch)
+        && stretch.timeline.regions[0].liveStretch() && !stretch.timeline.regions[0].needsWarpCache(), "Live Stretch is a live-read mode with no cache");
+    require(alien::parseSessionProject(alien::serializeSessionProject(stretch), loaded, error)
+        && loaded.timeline.regions[0].warpMode == alien::timeline::WarpMode::stretch && loaded.timeline.regions[0].liveStretch(),
+        "Live Stretch round-trips");
+    stretch.timeline.regions[0].reversed = true;
+    require(stretch.timeline.valid(), "a reversed stretch region stays valid and uses the cache");
+    require(stretch.timeline.regions[0].needsWarpCache() && !stretch.timeline.regions[0].liveWarp(), "a reversed stretch region needs the cache");
     auto json=juce::JSON::parse(text);auto* root=json.getDynamicObject();
     auto* regions=root->getProperty("timeline").getDynamicObject()->getProperty("regions").getArray();
     auto* region=regions->getReference(0).getDynamicObject();
