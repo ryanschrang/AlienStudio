@@ -668,9 +668,16 @@ static void rackQueueTests() {
         // The startup budget still catches allocating schedulers or hit queues for unused slots.
         constexpr std::size_t extraNotes = alien::PianoRollPattern::maxNotes - 1024;
         const auto noteGrowth = engine->reservedNoteSlots() * 2 * extraNotes * sizeof(alien::PianoRollNote);
+        // T1-06: each prepared scheduler also holds its two clips' controller lanes.
+        const auto controlGrowth = engine->reservedNoteSlots() * 2 * alien::PianoRollPattern::maxControllerPoints
+            * sizeof(alien::PianoRollScheduler::LoadedControl);
         const auto rackGrowth = static_cast<std::size_t>(defaultChannels) * extraNotes
             * (chunk / alien::rack::RackPlayer::pendingPerChannel);
-        const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024 + noteGrowth + rackGrowth
+        // PARITY-18: two compact envelopes in each of a prepared scheduler's active and pending clips.
+        const auto sourceEnvelopeGrowth = engine->reservedNoteSlots() * 4
+            * (alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float))
+                + sizeof(std::size_t) + sizeof(std::int64_t));
+        const auto engineLimit = baseEngineLimit + extraTracks * 64 * 1024 + noteGrowth + rackGrowth + controlGrowth + sourceEnvelopeGrowth
             + static_cast<std::size_t>(alien::maxSessionTracks) * midiOutputQueue
             // Each track's drum kit controls: 128 pads, each with its sample pointer, sound settings and sends (ROADMAP 6.2)
             + static_cast<std::size_t>(alien::maxSessionTracks) * sizeof(alien::DrumKitControls)
@@ -685,7 +692,15 @@ static void rackQueueTests() {
             // and the matching Patch knobs on each SynthEngine reserved at construction.
             + (1 + static_cast<std::size_t>(alien::maxSessionTracks) + static_cast<std::size_t>(alien::rack::RackPlayer::voiceCount))
                 * (alien::SynthEngine::maxVoices * (4 + 1 + alien::unison::voices) * sizeof(double)
-                   + 4 * sizeof(double));
+                   + 4 * sizeof(double))
+            // PARITY-18: clip lanes hold volume, pan, velocity and CC1 envelopes (4 × 64 points); crossfade tails
+            // still hold volume and pan only. Rack lanes share TimelineLane's four envelopes.
+            + static_cast<std::size_t>(alien::maxSessionTracks)
+                * (4 + 2) * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float))
+            + static_cast<std::size_t>(alien::timeline::rackLanes)
+                * 4 * alien::timeline::maxEnvelopePoints * (sizeof(std::int32_t) + sizeof(float))
+            // PARITY-15: each track's user-patch slot (three patches) is made with the engine.
+            + static_cast<std::size_t>(alien::maxSessionTracks) * (sizeof(alien::user_synth::LivePatchSlot) + 64);
         std::cout << "Engine heap after construction: " << std::fixed << std::setprecision(1)
                   << static_cast<double>(made) / (1024.0 * 1024.0) << " MiB (limit "
                   << static_cast<double>(engineLimit) / (1024.0 * 1024.0) << " MiB; rack hit queue "

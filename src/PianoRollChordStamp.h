@@ -9,7 +9,8 @@
 namespace alien {
 
 enum class ChordType { major, minor, diminished, augmented, suspended2, suspended4,
-                       dominant7, major7, minor7 };
+                       dominant7, major7, minor7,
+                       major6, minor6, diminished7, halfDiminished7, minorMajor7, dominant7sus4 };
 
 struct ChordStampSettings {
     int root { 60 };
@@ -45,6 +46,12 @@ inline ChordPitches chordPitches(const ChordStampSettings& settings) noexcept {
         case ChordType::dominant7:  intervals = { 0, 4, 7, 10 }; result.count = 4; break;
         case ChordType::major7:     intervals = { 0, 4, 7, 11 }; result.count = 4; break;
         case ChordType::minor7:     intervals = { 0, 3, 7, 10 }; result.count = 4; break;
+        case ChordType::major6:     intervals = { 0, 4, 7, 9 }; result.count = 4; break;
+        case ChordType::minor6:     intervals = { 0, 3, 7, 9 }; result.count = 4; break;
+        case ChordType::diminished7: intervals = { 0, 3, 6, 9 }; result.count = 4; break;
+        case ChordType::halfDiminished7: intervals = { 0, 3, 6, 10 }; result.count = 4; break;
+        case ChordType::minorMajor7: intervals = { 0, 3, 7, 11 }; result.count = 4; break;
+        case ChordType::dominant7sus4: intervals = { 0, 5, 7, 10 }; result.count = 4; break;
     }
     if (settings.root < 0 || settings.root > 127 || settings.inversion < 0
         || settings.inversion >= static_cast<int>(result.count)) return {};

@@ -40,6 +40,7 @@ public:
         profile.addItem("Mackie Control (MCU)", static_cast<int>(Profile::mackie));
         profile.addItem("Mackie HUI", static_cast<int>(Profile::hui));
         profile.addItem("FLkey 2 (HUI)", static_cast<int>(Profile::flkey));
+        profile.setTooltip("FLkey 2 (HUI) also supports the FLkey 2 Mini 25.");
         profile.setSelectedId(static_cast<int>(Profile::off), juce::dontSendNotification);
         profile.onChange = [this] {
             ports.setEnabled(selectedProfile() != Profile::off);

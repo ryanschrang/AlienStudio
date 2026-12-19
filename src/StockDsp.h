@@ -1538,4 +1538,400 @@ private:
     std::array<std::array<BiquadState, 2>, 2> state{};
 };
 
+// Cabinet / Amp: tube-ish asymmetric drive into a speaker-cabinet filter bank
+// (Ableton Amp+Cabinet lite). No IR load and no fixed latency — dry and wet share
+// the sample index. Cab type sets high-pass / low-pass / presence; tone tilts the
+// presence shelf; character picks the soft-clip hardness.
+class CabinetAmp {
+public:
+    enum class Character { clean, crunch, hot };
+    enum class Cab { closed1x12, closed2x12, closed4x12, openBack };
+    struct Settings {
+        double driveDb{18};
+        Character character{Character::crunch};
+        Cab cab{Cab::closed2x12};
+        double tone{0.55}; // 0 dull … 1 bright presence
+        double mix{1}, outputDb{};
+    };
+    void prepare(double sampleRate) noexcept {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        for (auto* control : {&drive, &tone, &mix, &output}) control->configure(rate, 12);
+        ready = true; reset();
+    }
+    void reset() noexcept {
+        for (auto& c : highPass) c = {};
+        for (auto& c : lowPass) c = {};
+        for (auto& c : presence) c = {};
+        character = Character::crunch; cab = Cab::closed2x12; lastTone = -1;
+        snapNext = true; redesign();
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (!ready || samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) {
+            return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
+        };
+        s.driveDb = bounded(s.driveDb, 0, 40, 18);
+        s.tone = bounded(s.tone, 0, 1, 0.55);
+        s.mix = bounded(s.mix, 0, 1, 1);
+        s.outputDb = bounded(s.outputDb, -24, 12, 0);
+        if (snapNext) {
+            drive.reset(s.driveDb); tone.reset(s.tone); mix.reset(s.mix); output.reset(s.outputDb);
+            character = s.character; cab = s.cab; snapNext = false; redesign();
+        }
+        if (s.character != character || s.cab != cab) {
+            character = s.character; cab = s.cab;
+            for (auto& c : highPass) c = {};
+            for (auto& c : lowPass) c = {};
+            for (auto& c : presence) c = {};
+            redesign();
+        }
+        drive.setTarget(s.driveDb); tone.setTarget(s.tone); mix.setTarget(s.mix); output.setTarget(s.outputDb);
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            const double gain = dbToGain(drive.advance(1));
+            const double amount = mix.advance(1), trim = dbToGain(output.advance(1));
+            const double toneAmt = tone.advance(1);
+            if (toneAmt != lastTone) { lastTone = toneAmt; redesignPresence(toneAmt); }
+            double wetL = shape(dryL * gain), wetR = shape(dryR * gain);
+            wetL = highPass[0].process(hpCoeffs, wetL);
+            wetR = highPass[1].process(hpCoeffs, wetR);
+            wetL = lowPass[0].process(lpCoeffs, wetL);
+            wetR = lowPass[1].process(lpCoeffs, wetR);
+            wetL = presence[0].process(presenceCoeffs, wetL);
+            wetR = presence[1].process(presenceCoeffs, wetR);
+            // Presence can lift peaks above the amp curve; a light tanh keeps the wet path bounded.
+            wetL = std::tanh(wetL); wetR = std::tanh(wetR);
+            left[i] = static_cast<float>((dryL * (1.0 - amount) + wetL * amount) * trim);
+            right[i] = static_cast<float>((dryR * (1.0 - amount) + wetR * amount) * trim);
+        }
+    }
+private:
+    struct CabShape { double highPassHz, lowPassHz, presenceHz, presenceDb; };
+    static CabShape shapeFor(Cab c) noexcept {
+        switch (c) {
+            case Cab::closed1x12: return {95, 6200, 3200, 3.5};
+            case Cab::closed4x12: return {55, 4800, 2200, 2.0};
+            case Cab::openBack: return {110, 8500, 4000, 1.5};
+            default: return {70, 5500, 2800, 2.8}; // 2x12
+        }
+    }
+    double shape(double x) const noexcept {
+        // Clean ≈ gentle tanh; crunch adds even harmonics; hot is harder.
+        switch (character) {
+            case Character::clean: return std::tanh(x);
+            case Character::hot: {
+                const double y = x >= 0 ? std::tanh(1.6 * x) : std::tanh(2.2 * x) / 1.15;
+                return y;
+            }
+            default: { // crunch
+                const double y = x >= 0 ? std::tanh(x) : std::tanh(1.45 * x) / 1.45;
+                return y;
+            }
+        }
+    }
+    void redesign() noexcept {
+        const auto band = shapeFor(cab);
+        hpCoeffs = designFilter(FilterMode::highPass, band.highPassHz, MultimodeFilter::butterworthQ, rate);
+        lpCoeffs = designFilter(FilterMode::lowPass, band.lowPassHz, MultimodeFilter::butterworthQ, rate);
+        redesignPresence(tone.value());
+    }
+    void redesignPresence(double toneAmt) noexcept {
+        const auto band = shapeFor(cab);
+        // Tone 0 → −6 dB dull, 0.55 → cab default presence, 1 → +6 dB bright.
+        const double presenceDb = band.presenceDb + (toneAmt - 0.55) * (12.0 / 0.55);
+        presenceCoeffs = designBiquad(BiquadKind::peak, band.presenceHz, presenceDb, 0.9, rate);
+    }
+    double rate{44100}, lastTone{-1};
+    Smoother drive, tone, mix, output;
+    Character character{Character::crunch};
+    Cab cab{Cab::closed2x12};
+    BiquadCoefficients hpCoeffs{}, lpCoeffs{}, presenceCoeffs{};
+    std::array<BiquadState, 2> highPass{}, lowPass{}, presence{};
+    bool ready{}, snapNext{true};
+};
+
+// Beat Repeat: tempo-synced grid capture and gated looping (Ableton Beat Repeat–inspired).
+// Each interval locks the preceding grid chunk, then loops it for `gate` of the interval
+// with optional pitch variation on successive loops. Dry and wet share the sample index
+// (no fixed latency). Mix is smoothed; gate edges use a short linear fade.
+inline constexpr std::array<double, 8> beatRepeatBeats{0.125, 0.25, 0.5, 1.0 / 3.0, 1.0, 2.0, 4.0, 8.0};
+inline double beatRepeatIntervalSamples(int division, double bpm, double sampleRate) noexcept {
+    const double beats = beatRepeatBeats[static_cast<std::size_t>(std::clamp(division, 0, static_cast<int>(beatRepeatBeats.size()) - 1))];
+    const double seconds = 60.0 / std::clamp(bpm, 20.0, 400.0) * beats;
+    return std::max(2.0, seconds * sampleRate);
+}
+
+class BeatRepeat {
+public:
+    struct Settings {
+        int interval{1}; // index into beatRepeatBeats (default 1/16)
+        double gate{0.5}; // 0..1 fraction of the interval that loops the capture
+        double variation{0}; // 0..1 pitch chaos on successive loops
+        double mix{0.5};
+        double bpm{120};
+    };
+    static constexpr double maxSeconds = 4.0;
+    static constexpr int fadeSamples = 64;
+
+    void prepare(double sampleRate) {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        capacity = std::max(8, static_cast<int>(std::ceil(maxSeconds * rate)) + 8);
+        historyL.assign(static_cast<std::size_t>(capacity), 0.0f);
+        historyR.assign(static_cast<std::size_t>(capacity), 0.0f);
+        sliceL.assign(static_cast<std::size_t>(capacity), 0.0f);
+        sliceR.assign(static_cast<std::size_t>(capacity), 0.0f);
+        mix.configure(rate, 12);
+        ready = true;
+        reset();
+    }
+    void reset() noexcept {
+        std::fill(historyL.begin(), historyL.end(), 0.0f);
+        std::fill(historyR.begin(), historyR.end(), 0.0f);
+        std::fill(sliceL.begin(), sliceL.end(), 0.0f);
+        std::fill(sliceR.begin(), sliceR.end(), 0.0f);
+        write = 0; filled = 0; intervalPos = 0; sliceLen = 0;
+        playPos = 0; playRate = 1; rng = 0xA341316Cu; snapNext = true;
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (!ready || samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) {
+            return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
+        };
+        s.interval = std::clamp(s.interval, 0, static_cast<int>(beatRepeatBeats.size()) - 1);
+        s.gate = bounded(s.gate, 0, 1, 0.5);
+        s.variation = bounded(s.variation, 0, 1, 0);
+        s.mix = bounded(s.mix, 0, 1, 0.5);
+        s.bpm = bounded(s.bpm, 20, 400, 120);
+        const int intervalLen = std::clamp(static_cast<int>(std::lround(beatRepeatIntervalSamples(s.interval, s.bpm, rate))),
+                                           2, capacity);
+        if (snapNext) {
+            mix.reset(s.mix);
+            snapNext = false;
+            capture(intervalLen);
+            playPos = 0;
+            playRate = 1;
+            intervalPos = 0;
+        }
+        mix.setTarget(s.mix);
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            historyL[static_cast<std::size_t>(write)] = static_cast<float>(dryL);
+            historyR[static_cast<std::size_t>(write)] = static_cast<float>(dryR);
+            write = write + 1 == capacity ? 0 : write + 1;
+            if (filled < capacity) ++filled;
+
+            if (intervalPos == 0) {
+                capture(intervalLen);
+                playPos = 0;
+                playRate = variationRate(s.variation);
+            }
+
+            const int gateLen = static_cast<int>(std::lround(s.gate * static_cast<double>(intervalLen)));
+            double wetL = dryL, wetR = dryR;
+            if (gateLen > 0 && sliceLen > 0 && intervalPos < gateLen) {
+                readSlice(playPos, wetL, wetR);
+                double edge = 1.0;
+                const int fade = std::min(fadeSamples, std::max(1, gateLen / 4));
+                if (intervalPos < fade) edge = static_cast<double>(intervalPos) / static_cast<double>(fade);
+                const int fromEnd = gateLen - intervalPos;
+                if (fromEnd < fade) edge = std::min(edge, static_cast<double>(fromEnd) / static_cast<double>(fade));
+                wetL = dryL + edge * (wetL - dryL);
+                wetR = dryR + edge * (wetR - dryR);
+                playPos += playRate;
+                while (playPos >= static_cast<double>(sliceLen) && sliceLen > 0) {
+                    playPos -= static_cast<double>(sliceLen);
+                    playRate = variationRate(s.variation);
+                }
+            }
+
+            const double amount = mix.advance(1);
+            left[i] = static_cast<float>(dryL * (1.0 - amount) + wetL * amount);
+            right[i] = static_cast<float>(dryR * (1.0 - amount) + wetR * amount);
+
+            ++intervalPos;
+            if (intervalPos >= intervalLen) intervalPos = 0;
+        }
+    }
+private:
+    void capture(int len) noexcept {
+        sliceLen = std::clamp(len, 1, std::max(1, filled));
+        for (int i = 0; i < sliceLen; ++i) {
+            int index = write - sliceLen + i;
+            while (index < 0) index += capacity;
+            sliceL[static_cast<std::size_t>(i)] = historyL[static_cast<std::size_t>(index)];
+            sliceR[static_cast<std::size_t>(i)] = historyR[static_cast<std::size_t>(index)];
+        }
+    }
+    void readSlice(double pos, double& outL, double& outR) const noexcept {
+        if (sliceLen <= 0) { outL = outR = 0; return; }
+        pos = std::clamp(pos, 0.0, static_cast<double>(sliceLen - 1));
+        const int i0 = static_cast<int>(pos);
+        const int i1 = i0 + 1 < sliceLen ? i0 + 1 : 0;
+        const double t = pos - i0;
+        const double l0 = sliceL[static_cast<std::size_t>(i0)], l1 = sliceL[static_cast<std::size_t>(i1)];
+        const double r0 = sliceR[static_cast<std::size_t>(i0)], r1 = sliceR[static_cast<std::size_t>(i1)];
+        outL = l0 + t * (l1 - l0);
+        outR = r0 + t * (r1 - r0);
+    }
+    double variationRate(double variation) noexcept {
+        if (variation <= 0) return 1.0;
+        rng = rng * 1664525u + 1013904223u;
+        // Map to one of five discrete ratios centred on 1.0; scale by variation.
+        const int step = static_cast<int>((rng >> 16) % 5) - 2; // -2..+2
+        return 1.0 + variation * 0.12 * static_cast<double>(step);
+    }
+    double rate{44100};
+    int capacity{8}, write{}, filled{}, intervalPos{}, sliceLen{};
+    double playPos{}, playRate{1};
+    std::uint32_t rng{0xA341316Cu};
+    Smoother mix;
+    std::vector<float> historyL, historyR, sliceL, sliceR;
+    bool ready{}, snapNext{true};
+};
+
+// Grain Delay: delay-line grains with Hann windows (Ableton Grain Delay–inspired lite).
+// Parameters: grain size, pitch (with per-grain scatter), density, mix. Dry and wet share
+// the sample index (no fixed latency). Storage is prepared up front; process() is RT-safe.
+class GrainDelay {
+public:
+    struct Settings {
+        double sizeMs{40};   // 1..150
+        double pitch{0};     // -12..+12 semitones (base transpose)
+        double density{0.5}; // 0..1 spawn density / overlap
+        double mix{0.5};
+    };
+    static constexpr double maxGrainMs = 150.0;
+    static constexpr double maxHistorySeconds = 0.5;
+    static constexpr int maxVoices = 16;
+    static constexpr double scatterSemitones = 4.0; // ± scatter scaled by density
+    static constexpr double lookbackMs = 20.0;       // grain start offset behind the write head
+
+    void prepare(double sampleRate) {
+        rate = std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 44100.0;
+        capacity = std::max(8, static_cast<int>(std::ceil(maxHistorySeconds * rate)) + 8);
+        historyL.assign(static_cast<std::size_t>(capacity), 0.0f);
+        historyR.assign(static_cast<std::size_t>(capacity), 0.0f);
+        mix.configure(rate, 12);
+        ready = true;
+        reset();
+    }
+    void reset() noexcept {
+        std::fill(historyL.begin(), historyL.end(), 0.0f);
+        std::fill(historyR.begin(), historyR.end(), 0.0f);
+        write = 0; filled = 0; spawnCountdown = 0; rng = 0xC2B2AE35u; snapNext = true;
+        for (auto& g : grains) g = {};
+    }
+    void process(float* left, float* right, int samples, Settings s) noexcept {
+        if (!ready || samples <= 0) return;
+        const auto bounded = [](double v, double lo, double hi, double def) {
+            return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
+        };
+        s.sizeMs = bounded(s.sizeMs, 1, maxGrainMs, 40);
+        s.pitch = bounded(s.pitch, -12, 12, 0);
+        s.density = bounded(s.density, 0, 1, 0.5);
+        s.mix = bounded(s.mix, 0, 1, 0.5);
+        const int grainLen = std::clamp(static_cast<int>(std::lround(s.sizeMs * 0.001 * rate)), 2, capacity - 2);
+        // Density 0 → ~2 grains/s, 1 → near-continuous overlap (~1/grainLen).
+        const double spawnHz = 2.0 + s.density * (std::max(4.0, rate / static_cast<double>(grainLen)) - 2.0);
+        const double spawnInterval = rate / spawnHz;
+        if (snapNext) {
+            mix.reset(s.mix);
+            snapNext = false;
+            spawnCountdown = 0;
+        }
+        mix.setTarget(s.mix);
+        for (int i = 0; i < samples; ++i) {
+            const double dryL = finite(left[i]) ? left[i] : 0, dryR = finite(right[i]) ? right[i] : 0;
+            historyL[static_cast<std::size_t>(write)] = static_cast<float>(dryL);
+            historyR[static_cast<std::size_t>(write)] = static_cast<float>(dryR);
+            write = write + 1 == capacity ? 0 : write + 1;
+            if (filled < capacity) ++filled;
+
+            if (spawnCountdown <= 0) {
+                spawnGrain(grainLen, s.pitch, s.density);
+                spawnCountdown += spawnInterval;
+            }
+            spawnCountdown -= 1.0;
+
+            double wetL = 0, wetR = 0;
+            int active = 0;
+            for (auto& g : grains) {
+                if (!g.on) continue;
+                ++active;
+                const double env = hann(g.age / static_cast<double>(std::max(1, g.length - 1)));
+                double sampleL = 0, sampleR = 0;
+                readAt(g.pos, sampleL, sampleR);
+                wetL += sampleL * env;
+                wetR += sampleR * env;
+                g.pos += g.rate;
+                while (g.pos >= capacity) g.pos -= capacity;
+                while (g.pos < 0) g.pos += capacity;
+                ++g.age;
+                if (g.age >= g.length) g.on = false;
+            }
+            // Keep overlapping grains near one-grain level.
+            if (active > 1) {
+                const double scale = 1.0 / std::sqrt(static_cast<double>(active));
+                wetL *= scale; wetR *= scale;
+            }
+
+            const double amount = mix.advance(1);
+            left[i] = static_cast<float>(dryL * (1.0 - amount) + wetL * amount);
+            right[i] = static_cast<float>(dryR * (1.0 - amount) + wetR * amount);
+        }
+    }
+private:
+    struct Grain {
+        bool on{};
+        int age{}, length{};
+        double pos{}, rate{1};
+    };
+    static double hann(double t) noexcept {
+        t = std::clamp(t, 0.0, 1.0);
+        return 0.5 - 0.5 * std::cos(2.0 * pi * t);
+    }
+    void spawnGrain(int length, double pitchSemitones, double density) noexcept {
+        int slot = -1;
+        for (int i = 0; i < maxVoices; ++i) if (!grains[static_cast<std::size_t>(i)].on) { slot = i; break; }
+        if (slot < 0) {
+            // Steal the oldest (highest age fraction).
+            double worst = -1;
+            for (int i = 0; i < maxVoices; ++i) {
+                const auto& g = grains[static_cast<std::size_t>(i)];
+                const double progress = g.length > 0 ? static_cast<double>(g.age) / static_cast<double>(g.length) : 1;
+                if (progress > worst) { worst = progress; slot = i; }
+            }
+        }
+        auto& g = grains[static_cast<std::size_t>(slot)];
+        g.on = true; g.age = 0; g.length = length;
+        // Start a short lookback behind the newest sample so pitch playback has room.
+        const int lookback = std::clamp(static_cast<int>(std::lround(lookbackMs * 0.001 * rate)), 2, std::max(2, filled - 1));
+        g.pos = static_cast<double>(write - 1 - lookback);
+        while (g.pos < 0) g.pos += capacity;
+        rng = rng * 1664525u + 1013904223u;
+        const double unit = static_cast<double>(rng >> 8) / static_cast<double>(1u << 24); // ~0..1
+        const double scatter = (unit * 2.0 - 1.0) * scatterSemitones * density;
+        g.rate = std::pow(2.0, (pitchSemitones + scatter) / 12.0);
+    }
+    void readAt(double index, double& outL, double& outR) const noexcept {
+        if (filled < 2) { outL = outR = 0; return; }
+        while (index < 0) index += capacity;
+        while (index >= capacity) index -= capacity;
+        const int i0 = static_cast<int>(index);
+        const int i1 = i0 + 1 < capacity ? i0 + 1 : 0;
+        const double t = index - i0;
+        const double l0 = historyL[static_cast<std::size_t>(i0)], l1 = historyL[static_cast<std::size_t>(i1)];
+        const double r0 = historyR[static_cast<std::size_t>(i0)], r1 = historyR[static_cast<std::size_t>(i1)];
+        outL = l0 + t * (l1 - l0);
+        outR = r0 + t * (r1 - r0);
+    }
+    double rate{44100}, spawnCountdown{};
+    int capacity{8}, write{}, filled{};
+    std::uint32_t rng{0xC2B2AE35u};
+    Smoother mix;
+    std::array<Grain, maxVoices> grains{};
+    std::vector<float> historyL, historyR;
+    bool ready{}, snapNext{true};
+};
+
 } // namespace alien::dsp

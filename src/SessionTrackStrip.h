@@ -150,7 +150,7 @@ public:
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
         const auto point = e.getPosition();
         const int track = trackAt(point.y);
-        if (track >= 0 && (panRect(track).contains(point) || volumeRect(track).contains(point))) {
+        if (ui::wheelMovesControls && track >= 0 && (panRect(track).contains(point) || volumeRect(track).contains(point))) {
             const bool pan = panRect(track).contains(point);
             const auto mix = engine.tracks[static_cast<std::size_t>(track)].snapshot();
             const auto owner = controller.document().tracks[static_cast<std::size_t>(track)].id;

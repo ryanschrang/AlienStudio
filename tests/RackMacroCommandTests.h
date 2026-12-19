@@ -272,6 +272,16 @@ static void macroFollowerChecks() {
         alien::MacroFollower ok; ok.curve = 1.0f; ok.threshold = 0.9f;
         alien::MacroFollower badCurve; badCurve.curve = 1.5f; alien::MacroFollower badThreshold; badThreshold.threshold = 0.95f; alien::MacroFollower nan; nan.curve = std::numeric_limits<float>::quiet_NaN();
         require(ok.valid() && !badCurve.valid() && !badThreshold.valid() && !nan.valid(), "a curve is -1 to 1 and a threshold 0 to 0.9");
+        // PARITY-34 part 4: the menu's choices are valid values, in order, with Straight and Off among them.
+        bool menuValid = true, menuOrdered = true;
+        for (std::size_t i = 0; i < std::size(alien::followerCurves); ++i) {
+            alien::MacroFollower m; m.curve = alien::followerCurves[i]; m.threshold = alien::followerThresholds[i];
+            menuValid = menuValid && m.valid() && alien::followerCurveNames[i] != nullptr && alien::followerThresholdNames[i] != nullptr;
+            if (i > 0) menuOrdered = menuOrdered && alien::followerCurves[i] > alien::followerCurves[i - 1] && alien::followerThresholds[i] > alien::followerThresholds[i - 1];
+        }
+        require(menuValid && menuOrdered && std::size(alien::followerCurves) == std::size(alien::followerCurveNames)
+                && std::size(alien::followerThresholds) == std::size(alien::followerThresholdNames) && alien::followerCurves[2] == 0.0f && alien::followerThresholds[0] == 0.0f,
+                "the follower menu offers valid, ordered curve and threshold choices, including straight and off");
     }
     auto engine = std::make_unique<ToneEngine>(); alien::ProjectController c(*engine); cmd::CommandEngine commands(c);
     c.pushDocumentToEngine();
@@ -328,6 +338,13 @@ static void macroFollowerChecks() {
         require(parsed && std::get<cmd::SetMacroFollower>(*parsed).curve == 0.5 && std::get<cmd::SetMacroFollower>(*parsed).threshold == 0.25, "the curve and threshold round-trip through the script form");
         const auto older = cmd::parse("SetMacroFollower", juce::JSON::parse(R"({"stage": "track", "rack": 0, "macro": 2, "on": true, "track": 1, "attackMs": 5, "releaseMs": 150, "depth": 0.5, "gain": 1})"), error);
         require(older && std::get<cmd::SetMacroFollower>(*older).curve == 0.0 && std::get<cmd::SetMacroFollower>(*older).threshold == 0.0, "a script from before the curve still parses, with a straight response");
+        // PARITY-34 part 4: every curve and threshold the macro menu offers is taken by the command, as one Undo step each.
+        for (std::size_t i = 0; i < std::size(alien::followerCurves); ++i) {
+            const auto chosen = cmd::SetMacroFollower{RackStage::track, 0, 2, true, 1, 5.0, 150.0, -0.5, 2.0, alien::followerCurves[i], alien::followerThresholds[i]};
+            const auto result = commands.execute(chosen);
+            require(result.ok && followerOf().curve == alien::followerCurves[i] && followerOf().threshold == alien::followerThresholds[i], "a menu curve and threshold are set by the command");
+            if (result.changed) require(c.undo(), "each menu choice is one Undo step");
+        }
     }
     require(commands.execute(on).changed, "turn the follower on again to save it");
     {

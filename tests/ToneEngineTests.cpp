@@ -1,5 +1,7 @@
 #include "ToneEngine.h"
 #include "ExternalSyncEngine.h"
+#include "MidiControllerProfile.h"
+#include "MidiPadBank.h"
 #include "PianoRollProcessing.h"
 #include "PianoRollClipboard.h"
 #include <algorithm>
@@ -176,6 +178,44 @@ static void activeEditingTests() {
     require(offline.settledEnergy() == 0, "clearing a playing chord releases every clip voice");
     engine.playing.store(false);
     require(offline.render(256) == 0, "stop after live edits leaves no stuck notes");
+}
+
+// A clip's drawn controller lanes reach the track synth, from a Session clip and from a Song region.
+static void clipControllerPlaybackTests() {
+    const auto render = [](int mode, bool bend, int noteChannel) {
+        auto offline = std::make_unique<OfflineEngine>();
+        auto& engine = offline->engine;
+        auto pattern = heldPattern(60);
+        pattern.notes[0].performance.channel = noteChannel;
+        if (bend) require(pattern.setControllerPoint({0, alien::MidiControllerPoint::pitchBend, 16383}), "draw a bend");
+        if (mode == 1) require(engine.pianoRollNotes[0].publish(pattern), "publish bent clip");
+        else {
+            auto song = std::make_shared<alien::ArrangementPlayback>();
+            song->timeline.setLengthBars(2);
+            require(song->timeline.placeBars(0, 0, 0, 1), "bend test region");
+            song->clips[0][0].pattern = pattern;
+            engine.arrangementMailbox.publish(std::shared_ptr<const alien::ArrangementPlayback>(song));
+        }
+        engine.patternMode.store(mode);
+        engine.playing.store(true);
+        std::vector<float> heard;
+        heard.reserve(20 * 256);
+        offline->render(256);   // the transport and the clip start
+        heard.insert(heard.end(), offline->left.begin(), offline->left.end());
+        const auto before = allocationCount;
+        for (int block = 1; block < 20; ++block) {
+            offline->render(256);
+            heard.insert(heard.end(), offline->left.begin(), offline->left.end());
+        }
+        require(allocationCount == before, "controller playback is allocation-free");
+        return heard;
+    };
+    for (int mode : {1, 2})
+        for (int noteChannel : {0, 3}) {
+            const auto plain = render(mode, false, noteChannel);
+            require(plain == render(mode, false, noteChannel), "the render without a bend repeats exactly");
+            require(render(mode, true, noteChannel) != plain, "a drawn pitch bend is heard");
+        }
 }
 
 static void sessionClipLaunchTests() {
@@ -983,8 +1023,21 @@ static void drumTrackIntegrationTests() {
     require(offline.render(512) == 0, "transport stop cuts sample tails");
     e.drumAuditions[0].push(36, 1);
     require(offline.render(512) > 0, "pad audition works with transport stopped");
+    e.drumAuditions[0].push(36, 0);
+    require(offline.render(512) > 0, "one-shot pad audition plays out after release");
     e.notes.panic.store(true);
     require(offline.render(512) == 0, "panic cuts audition");
+    alien::DrumPadSettings gate;
+    gate.gate = true;
+    e.drumKits[0].pads[0].store(gate);
+    e.drumAuditions[0].push(36, 1);
+    require(offline.render(512) > 0 && offline.render(512) > 0, "gate audition sounds while held");
+    e.drumAuditions[0].push(37, 0);
+    require(offline.render(512) > 0, "unrelated release does not cut a held gate");
+    e.drumAuditions[0].push(36, 0);
+    offline.render(512);
+    require(offline.render(512) == 0, "gate audition release ends its note");
+    e.drumKits[0].pads[0].store(alien::DrumPadSettings{});
     e.liveDrumTrack.store(0); offline.render(256);
     const auto token = e.midi.beginSession(); offline.render(256);
     e.midi.push(token, 0x90, 36, 100);
@@ -1009,6 +1062,89 @@ static void drumTrackIntegrationTests() {
     e.drumAuditions[0].push(36, 1); offline.render(256);
     e.drumKits[0].samples[0].store(nullptr);
     require(offline.render(512) == 0, "clearing a pad stops retained sample playback");
+}
+
+static void hardwareDrumPadGateTests() {
+    auto offline = std::make_unique<OfflineEngine>();
+    auto& e = offline->engine;
+    alien::SessionAudioClip sample;
+    sample.sampleRate = 48000; sample.channels = 1; sample.frames = 48000;
+    sample.left.assign(sample.frames, 0.25f); sample.buildWaveform();
+    auto& track = e.tracks[0];
+    track.instrument.store(1);
+    e.liveDrumTrack.store(0);
+    for (int pad = 0; pad < 8; ++pad) {
+        e.drumKits[0].samples[pad].store(&sample);
+        alien::DrumPadSettings gate;
+        gate.gate = true;
+        e.drumKits[0].pads[pad].store(gate);
+    }
+    offline->render(256);
+    const auto akai = e.midi.beginSession(3);
+    offline->render(256);
+    e.midi.push(akai, 0x99, 36, 100);
+    require(offline->render(512) > 0 && offline->render(512) > 0, "MPK pad holds through the Drum Sampler MIDI input route");
+    e.midi.push(akai, 0x89, 36, 0);
+    offline->render(512);
+    require(offline->render(512) == 0, "MPK note-off releases the Drum Sampler MIDI input route");
+
+    track.monitor.store(static_cast<int>(alien::InputMonitor::always));
+    track.midiInputSource.store(3);
+    track.midiInputChannel.store(10);
+    e.midi.push(akai, 0x98, 36, 100);
+    require(offline->render(512) == 0, "channel 9 must not trigger a track set to MIDI channel 10");
+    e.midi.push(akai, 0x88, 36, 0);
+    offline->render(256);
+    for (int pad = 0; pad < 8; ++pad) {
+        const int note = alien::drumNoteForPad(pad);
+        e.midi.push(akai, 0x99, note, 100);
+        require(offline->render(512) > 0 && offline->render(512) > 0, "MPK channel 10 pad plays while held");
+        e.midi.push(akai, 0x99, note, 0);
+        offline->render(512);
+        require(offline->render(512) == 0, "velocity-zero MIDI release ends held pad");
+    }
+    e.midi.push(akai, 0x99, 36, 100);
+    require(offline->render(512) > 0, "held pad sounds before device reset");
+    e.midi.requestReset();
+    require(offline->render(512) == 0, "MIDI reset immediately stops pads on non-primary device slots");
+}
+
+static void hardwareMpd218GateTests() {
+    auto offline = std::make_unique<OfflineEngine>();
+    auto& e = offline->engine;
+    alien::SessionAudioClip sample;
+    sample.sampleRate = 48000; sample.channels = 1; sample.frames = 48000;
+    sample.left.assign(sample.frames, 0.25f); sample.buildWaveform();
+    auto& track = e.tracks[0];
+    track.instrument.store(1);
+    track.monitor.store(static_cast<int>(alien::InputMonitor::always));
+    track.midiInputChannel.store(10);
+    track.midiInputSource.store(2);
+    alien::DrumPadSettings gate;
+    gate.gate = true;
+    alien::MidiControllerProfile profile;
+    profile.select(alien::MidiControllerFamily::automatic, "Akai MPD218");
+    alien::MidiPadBank bank;
+    bank.setCount(16);
+    bank.setMode(alien::MidiPadBank::Mode::drums);
+    alien::MidiPadBank::HeldNotes held;
+    const auto mpd = e.midi.beginSession(2);
+    for (int pad = 0; pad < alien::MidiControllerProfile::mpdPadCount; ++pad) {
+        e.drumKits[0].samples[pad].store(&sample);
+        e.drumKits[0].pads[pad].store(gate);
+    }
+    offline->render(256);
+    for (int pad = 0; pad < alien::MidiControllerProfile::mpdPadCount; ++pad) {
+        const int note = 36 + pad;
+        const auto press = held.route(bank, 9, note, true, 110, true, profile.translate(0x99, note, 110));
+        require(press.pitch == alien::drumNoteForPad(pad), "MPD bank A, B and C map to distinct kit pads");
+        e.midi.push(mpd, 0x99, press.pitch, 110);
+        require(offline->render(512) > 0 && offline->render(512) > 0, "each MPD218 pad sounds while held");
+        const auto release = held.route(bank, 9, note, false, 0, true, profile.translate(0x89, note, 0));
+        e.midi.push(mpd, 0x89, release.pitch, 0);
+        offline->render(512);
+        require(offline->render(512) == 0, "each of the 48 MPD218 pads releases its gate");
+    }
 }
 
 static void arrangementCaptureRealtimeTests() {
@@ -1281,6 +1417,110 @@ static void directTrackOutputTests() {
     engine->tracks[0].mute.store(true);
     for (int block = 0; block < 8; ++block) render(2);
     require(!audible(0) && !audible(1), "offline fallback still respects track mute");
+}
+
+static void talkbackTests() {
+    // Prefs round-trip (machine-local dim + optional MIDI bind).
+    {
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("alien-talkback-prefs-" + juce::String(juce::Random::getSystemRandom().nextInt()));
+        dir.createDirectory();
+        const auto path = dir.getChildFile("Talkback.json");
+        alien::prefs::Talkback prefs;
+        prefs.dimDb = -24.0f;
+        prefs.midiChannel = 2;
+        prefs.midiControl = 64;
+        prefs.midiSource = 0;
+        require(alien::prefs::saveTalkback(prefs, path), "talkback prefs save");
+        bool ok = false;
+        const auto loaded = alien::prefs::loadTalkback(path, &ok);
+        require(ok && std::abs(loaded.dimDb - (-24.0f)) < 0.01f, "talkback dim round-trips");
+        require(loaded.midiChannel == 2 && loaded.midiControl == 64 && loaded.midiSource == 0, "talkback MIDI bind round-trips");
+        path.deleteFile();
+        dir.deleteRecursively();
+    }
+
+    auto engine = std::make_unique<ToneEngine>();
+    engine->prepare(48000);
+    constexpr int frames = 256;
+    std::array<std::array<float, frames>, 4> audio{};
+    std::array<float, frames> micL{}, micR{}, silence{};
+    for (int i = 0; i < frames; ++i) {
+        micL[static_cast<std::size_t>(i)] = 0.5f;
+        micR[static_cast<std::size_t>(i)] = -0.25f;
+    }
+    float* outputs[]{audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data()};
+    const float* liveIn[]{micL.data(), micR.data()};
+    const float* quietIn[]{silence.data(), silence.data()};
+    const auto clear = [&] {
+        for (auto& channel : audio) channel.fill(0.0f);
+    };
+    const auto energy = [](const std::array<float, frames>& channel) {
+        double sum = 0.0;
+        for (float sample : channel) sum += static_cast<double>(sample) * sample;
+        return sum;
+    };
+    const auto render = [&](const float* const* in, int inCount, int channels = 4) {
+        const auto before = allocationCount;
+        engine->audioDeviceIOCallbackWithContext(in, inCount, outputs, channels, frames, {});
+        require(allocationCount == before, "talkback path never allocates on the callback");
+    };
+
+    require(!engine->talkback.setEngaged(true, 0), "talkback refuses engage with no input device");
+    require(!engine->talkback.engaged.load(), "talkback stays off when refused");
+    require(engine->talkback.refusedNoInput.load(), "talkback records the no-input refusal");
+
+    engine->talkback.setDimDb(-20.0f);
+    require(std::abs(engine->talkback.dimGain.load() - std::pow(10.0f, -20.0f / 20.0f)) < 1.0e-5f,
+            "talkback dim dB converts to linear gain");
+
+    // Cue on Main + factory preview: dim the monitor while held (silent mic so dim is measurable).
+    require(engine->factoryPresetPreview.request(0), "queue preview for talkback dim");
+    engine->cueOutput.activeChannels.store(0b1111);
+    engine->cueOutput.target.store(alien::cueOnMain);
+    clear();
+    render(quietIn, 2);
+    const double mainBefore = energy(audio[0]) + energy(audio[1]);
+    require(mainBefore > 1.0e-6, "preview is audible on Main before talkback");
+
+    require(engine->talkback.setEngaged(true, 2), "talkback engages with stereo input");
+    clear();
+    render(quietIn, 2);
+    const double mainDimmed = energy(audio[0]) + energy(audio[1]);
+    require(mainDimmed < mainBefore * 0.05, "talkback dims Main while held");
+
+    clear();
+    render(liveIn, 2);
+    require(std::abs(audio[0][0]) > 0.4f, "talkback on Main cue injects mic onto Main");
+
+    require(engine->talkback.setEngaged(false, 2), "talkback releases");
+    clear();
+    render(quietIn, 2);
+    const double mainAfter = energy(audio[0]) + energy(audio[1]);
+    require(mainAfter > mainDimmed * 10.0, "releasing talkback restores Main level");
+
+    // Private Cue: mic goes to the cue pair; Main stays free of the mic.
+    engine->factoryPresetPreview.stop();
+    require(engine->factoryPresetPreview.request(0), "queue preview for private cue talkback");
+    engine->cueOutput.target.store(2);
+    require(engine->talkback.setEngaged(true, 2), "talkback engages for private Cue");
+    clear();
+    render(liveIn, 2);
+    require(std::abs(audio[2][0]) > 0.4f && std::abs(audio[3][0]) > 0.2f, "talkback routes mic into Cue pair");
+    require(std::abs(audio[0][0]) < 0.05f && std::abs(audio[1][0]) < 0.05f, "private-cue talkback does not spill mic onto Main");
+    require(engine->talkback.setEngaged(false, 2), "release after private cue talkback");
+
+    // MIDI CC bind (machine-local): press engages, release clears.
+    engine->talkback.midiChannel.store(0);
+    engine->talkback.midiControl.store(16);
+    engine->talkback.midiSource.store(0);
+    engine->talkback.processMidi(0, 16, 127, false, false, 2);
+    require(engine->talkback.engaged.load(), "MIDI CC press engages talkback");
+    engine->talkback.processMidi(0, 16, 0, false, false, 2);
+    require(!engine->talkback.engaged.load(), "MIDI CC release clears talkback");
+    engine->talkback.processMidi(0, 16, 127, false, false, 0);
+    require(!engine->talkback.engaged.load() && engine->talkback.refusedNoInput.load(),
+            "MIDI engage refuses without input");
 }
 
 static void cueOutputTests() {
@@ -1595,6 +1835,7 @@ int main() {
     sessionAudioLoopEngineTests();
     directTrackOutputTests();
     cueOutputTests();
+    talkbackTests();
     surroundMonitorTests();
     samplePreviewTests();
     factoryPresetPreviewTests();
@@ -1603,6 +1844,8 @@ int main() {
     arrangementRepublishTests();
     arrangementCaptureRealtimeTests();
     drumTrackIntegrationTests();
+    hardwareDrumPadGateTests();
+    hardwareMpd218GateTests();
     drumPadRoutingTests();
     drumPadInsertRoutingTests();
     independentTrackMixerTests();
@@ -1611,6 +1854,7 @@ int main() {
     playbackStopAndRestartTests();
     activeEditingTests();
     sessionClipLaunchTests();
+    clipControllerPlaybackTests();
     sessionAudioClipTests();
     launchQuantizationTests();
     panicPresetAndSourceTests();

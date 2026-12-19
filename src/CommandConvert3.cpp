@@ -69,5 +69,16 @@ ALIEN_COMMAND_CONVERSION(SetSceneTrigger)
 ALIEN_COMMAND_CONVERSION(SetMacroLfo)
 ALIEN_COMMAND_CONVERSION(SetMacroFollower)
 ALIEN_COMMAND_CONVERSION(SetTrackFolders)
-static_assert(std::variant_size_v<CommandVariant> == 221, "list a new command type above");
+ALIEN_COMMAND_CONVERSION(StretchSongClip)
+ALIEN_COMMAND_CONVERSION(EditTrackVersion)
+ALIEN_COMMAND_CONVERSION(SetSongClipEnvelope)
+ALIEN_COMMAND_CONVERSION(ImportProjectTracks)
+ALIEN_COMMAND_CONVERSION(SetTrackArticulations)
+ALIEN_COMMAND_CONVERSION(SetLiveUserPatch)
+ALIEN_COMMAND_CONVERSION(SetTrackNotes)
+ALIEN_COMMAND_CONVERSION(SetSongMarkerNote)
+ALIEN_COMMAND_CONVERSION(SetDeviceLabel)
+ALIEN_COMMAND_CONVERSION(CompTrackPlaylist)
+ALIEN_COMMAND_CONVERSION(SetTrackUserPatch)
+static_assert(std::variant_size_v<CommandVariant> == 232, "list a new command type above");
 } // namespace alien::command

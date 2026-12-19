@@ -1,0 +1,53 @@
+# Specifications
+
+This appendix lists the capacities and technical limits of Alien Studio.
+
+## Project capacity
+
+| Item | Limit |
+| --- | --- |
+| Session tracks | 32 |
+| Session scenes | 64 |
+| Return tracks | 8 (a new project starts with 4) |
+| Group buses | 8 |
+| VCAs | 8 |
+| Channel Rack channels | 64 |
+| Steps per Channel Rack pattern | 128 |
+| Drum Sampler pads per track | 128, one per MIDI note |
+| Pad Bank pads | 4, 8, 12 or 16 |
+| Visible controller lanes in the Piano Roll | 4 |
+| Track and marker notes | 2,000 characters |
+| Undo history | 200 steps |
+
+## Audio
+
+| Item | Specification |
+| --- | --- |
+| Plugin format | VST3, 64-bit (x64) |
+| Export formats | WAV, FLAC, AIFF; optional Ogg Vorbis, MP3 (320 kbps) and M4A/AAC (256 kbps stereo, 128 kbps mono) copies |
+| Export bit depths | 16-bit, 24-bit, 32-bit floating point |
+| Export sample rates | 44.1, 48, 88.2 and 96 kHz |
+| Recording | Streams to disk as WAV |
+| Drum pad sample stretch | 50% to 200% |
+| Solo dim levels | Mute, -12, -18, -24 dB |
+
+## MIDI and synchronisation
+
+| Item | Specification |
+| --- | --- |
+| MIDI 1.0 | Notes, controllers, pressure, program change, pitch bend, MPE, SysEx (librarian) |
+| MIDI 2.0 | UMP input and output through Windows MIDI Services, where available |
+| Control surfaces | Mackie Control (MCU), HUI, Launchpad X; dedicated profiles for Akai MPK mini, MPK mini Plus, MPK mini IV and MPD218, and Novation FLkey 2 Mini |
+| Synchronisation | Ableton Link, MIDI clock, OSC |
+| MIDI file exchange | Standard MIDI File (.mid), MusicXML |
+
+## Feature status in this edition
+
+Alien Studio is developed in the open and changes often. Every feature in this manual is included in the edition described in Chapter 1 and is covered by automated tests. Some recently added features have not yet been tested by hand with all hardware:
+
+- The hardware profiles for the Akai MPD218 and the Novation FLkey 2 Mini have been tested with automated MIDI tests, not with every physical unit.
+- MIDI 2.0, Ableton Link, MIDI clock and OSC have been tested with test fixtures. Test them with your own devices and peer applications before a performance.
+- Of the MDA plugin suite, DX10 and Delay have passed the Windows compatibility check. The other plugins in the suite have not yet been checked individually.
+- Stem separation needs a separate model and runtime and is not part of the standard installation.
+
+If you find a problem with any feature, please report it as described in Section B.5.

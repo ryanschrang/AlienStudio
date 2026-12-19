@@ -35,3 +35,10 @@ Header-only time-stretch and pitch-shift library, Copyright (c) 2022 Geraint Luf
 Linear FFT library it uses, Copyright (c) 2025 Signalsmith Audio (<https://github.com/Signalsmith-Audio/linear>,
 commit 7bb1c8f). Both are MIT licensed; the license texts are beside the code. Used only by the optional
 `ALIEN_WARP_ENGINE=signalsmith` warp engine (prototype).
+
+## REX / REX2 (not bundled)
+
+Alien Studio imports REX1 (`.rex`) as AIFF PCM and an open uncompressed REX2 fixture subset. Commercial
+REX2 files that use Propellerhead/Reason Studios' proprietary lossless codec require the separate
+**REX Shared Library**, which is **not** included in this repository or in Alien Studio builds. See
+`docs/AUDIO_REX.md`. REX technology and the REX Shared Library are trademarks/products of Reason Studios.

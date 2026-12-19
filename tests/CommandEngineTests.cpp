@@ -1,4 +1,5 @@
 #include "CommandEngine.h"
+#include "MidiClipExport.h"
 #include "UserScript.h"
 #include "ControllerDispatcher.h"
 #include "PlaceSongClipFixture.h"
@@ -680,6 +681,7 @@ static void relinkAudioCommandChecks() {
 #include "SceneTriggerTests.h"
 #include "AudioToMidiTests.h"
 #include "PitchCorrectClipTests.h"
+#include "PitchNoteEditTests.h"
 #include "ClipTempoTests.h"
 #include "AudioLoopRecordingTests.h"
 #include "InternalInputTests.h"
@@ -789,6 +791,157 @@ static void trackFolderCommandChecks() {
     require(commands.execute(cmd::DeleteTrack{1}).changed && d.trackFolders.find(id) && d.trackFolders.find(id)->members.size() == 2 && !d.trackFolders.folderOf(t1),
             "a deleted track leaves its folder");
     require(c.undo() && d.trackFolders == folders, "undoing the delete brings the track back into the folder");
+}
+
+// PARITY-32 part 3b / playlists: each playlist change is one Undo step with a script form, and a frozen or missing track refuses.
+static void trackVersionCommandChecks() {
+    using Action = cmd::TrackVersionAction;
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& song = c.document().timeline;
+    require(commands.execute(cmd::PlaceSongClip{0, 0, 0, 3840}).changed, "a clip to playlist");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::add, 0, {}}).changed && song.versions.size() == 2 && song.parked.size() == 1
+                && c.undoLabel() == "Change track playlists", "a new playlist");
+    require(c.undo() && song.versions.empty() && song.parked.empty() && c.redo() && song.versions.size() == 2, "one Undo step");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::rename, 2, "Sparse"}).changed && song.versions[1].name == "Sparse", "rename");
+    require(commands.execute(cmd::DeleteSongClips{{song.regions[0].id}, false}).changed, "empty the new playlist");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::play, 1, {}}).changed && song.regions.size() == 1, "the old playlist still has the clip");
+    const auto same = commands.execute(cmd::EditTrackVersion{0, Action::play, 1, {}});
+    require(same.ok && !same.changed, "playing the playing playlist changes nothing");
+    require(!commands.execute(cmd::EditTrackVersion{0, Action::play, 3, {}}).ok && !commands.execute(cmd::EditTrackVersion{99, Action::add, 0, {}}).ok
+                && !commands.execute(cmd::EditTrackVersion{0, Action::rename, 1, "  "}).ok, "a missing playlist, a missing track and a blank name are refused");
+    juce::String error;
+    const cmd::EditTrackVersion rename{0, Action::rename, 2, "Chorus"};
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{rename}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{rename}))), error);
+    if (!parsed) std::cerr << "parse: " << error << " | " << juce::JSON::toString(cmd::arguments(cmd::Command{rename})) << '\n';
+    const auto* back = parsed ? std::get_if<cmd::EditTrackVersion>(&*parsed) : nullptr;
+    require(back && back->track == 0 && back->action == Action::rename && back->version == 2 && back->name == "Chorus", "EditTrackVersion round-trips through its script form");
+    require(!cmd::parse("EditTrackVersion", juce::JSON::parse("{\"track\": 0, \"action\": \"swap\"}"), error), "an unknown action is refused");
+    // Comp the parked playlist's clip range back into the empty active arrangement.
+    require(commands.execute(cmd::EditTrackVersion{0, Action::play, 2, {}}).changed && song.regions.empty(), "switch to the empty playlist");
+    require(commands.execute(cmd::CompTrackPlaylist{0, 1, 0, 3840}).changed && song.regions.size() == 1 && song.parked.size() == 1
+                && c.undoLabel() == "Comp track playlist", "comp from the inactive playlist");
+    const auto compScript = cmd::CompTrackPlaylist{0, 1, 0, 1920};
+    const auto parsedComp = cmd::parse(cmd::name(cmd::Command{compScript}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{compScript}))), error);
+    const auto* backComp = parsedComp ? std::get_if<cmd::CompTrackPlaylist>(&*parsedComp) : nullptr;
+    require(backComp && backComp->track == 0 && backComp->playlist == 1 && backComp->start == 0 && backComp->end == 1920, "CompTrackPlaylist round-trips");
+    require(!commands.execute(cmd::CompTrackPlaylist{0, 2, 0, 3840}).ok, "comping the active playlist is refused");
+    require(commands.execute(cmd::EditTrackVersion{0, Action::remove, 2, {}}).changed && song.versions.empty(), "delete the other playlist");
+}
+
+// T1-07: what a one-track Song of one held note sounds like with these envelopes: the energy of each channel in the first
+// eighth of each of its two bars (120 BPM, 48 kHz).
+static std::array<double, 4> midiEnvelopeEnergy(const alien::timeline::Timeline& timeline) {
+    auto song = std::make_unique<alien::ArrangementPlayback>();
+    song->timeline = timeline;
+    alien::PianoRollPattern held; held.add(69, 0, 32, 0.8f);
+    song->clips[0][0].pattern = held;
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000); engine->patternMode.store(2);
+    engine->arrangementMailbox.publish(*song); engine->playing.store(true);
+    std::array<float, 256> left{}, right{}; std::array<double, 4> energy{};
+    for (int frame = 0; frame < 192000; frame += 256) {
+        float* output[]{left.data(), right.data()};
+        engine->audioDeviceIOCallbackWithContext(nullptr, 0, output, 2, 256, {});
+        for (int i = 0; i < 256; ++i) {
+            const int at = frame + i, bar = at / 96000;
+            if (bar > 1 || at % 96000 < 1024 || at % 96000 >= 12000) continue;
+            energy[static_cast<std::size_t>(bar * 2)] += left[i] * left[i];
+            energy[static_cast<std::size_t>(bar * 2 + 1)] += right[i] * right[i];
+        }
+    }
+    return energy;
+}
+
+// PARITY-18 part 2 and T1-07: a clip envelope edit has a script form, a MIDI clip takes one, and it can repeat.
+static void clipEnvelopeCommandChecks() {
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    c.markAsNewBaseline();
+    const auto& song = c.document().timeline;
+    require(commands.execute(cmd::PlaceSongClip{0, 0, 0, 3840}).changed, "a MIDI clip");
+    const cmd::SetSongClipEnvelope set{song.regions[0].id, alien::timeline::ClipEnvelopeTarget::pan, {{0, -0.5f}, {960, 0.5f}}};
+    require(commands.execute(set).changed && song.regions[0].panEnvelope == set.points && song.regions[0].panLoop == 0, "a MIDI clip takes an envelope");
+    const auto id = song.regions[0].id;
+    const cmd::SetSongClipEnvelope repeat{id, alien::timeline::ClipEnvelopeTarget::volume, {{0, 1.0f}, {1920, 0.0f}}, 3840};
+    require(commands.execute(repeat).changed && song.regions[0].volumeLoop == 3840, "an envelope can repeat at its own length");
+    require(commands.execute(cmd::SetSongClipEnvelope{id, repeat.target, {{0, 1.0f}, {960, 0.0f}}}).changed && song.regions[0].volumeLoop == 3840,
+            "editing the points keeps the loop");
+    require(!commands.execute(cmd::SetSongClipEnvelope{id, repeat.target, repeat.points, -1}).ok, "a negative loop is refused");
+    require(c.undo() && c.undo() && song.regions[0].volumeEnvelope.empty() && song.regions[0].volumeLoop == 0, "undo removes the envelope and its loop");
+    require(c.redo(), "redo");
+    {
+        juce::String why;
+        const auto looped = cmd::parse(cmd::name(cmd::Command{repeat}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{repeat}))), why);
+        const auto* again = looped ? std::get_if<cmd::SetSongClipEnvelope>(&*looped) : nullptr;
+        require(again && again->loop == std::int64_t{3840}, "the loop round-trips through the script form");
+        const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        alien::SessionProjectData loaded;
+        require(alien::parseSessionProject(json, loaded, why) && loaded.timeline.regions[0].volumeLoop == 3840, "the loop is saved");
+        auto old = juce::JSON::parse(json);
+        old.getDynamicObject()->setProperty("version", 112);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, why), "a format 112 file cannot hold a loop");
+    }
+    {
+        alien::timeline::Timeline t; t.setLengthBars(2);
+        require(t.placeBars(0, 0, 0, 2), "a two-bar clip");
+        const auto clip = t.regions[0].id;
+        const auto plain = midiEnvelopeEnergy(t);
+        require(plain[0] > 1.0 && plain[1] > 1.0 && plain[2] > 1.0, "the held note sounds");
+        require(t.setEnvelope(clip, alien::timeline::ClipEnvelopeTarget::volume, {{0, 1.0f}, {1920, 0.0f}}), "fade out by half a bar");
+        const auto once = midiEnvelopeEnergy(t);
+        require(once[0] > plain[0] * 0.3 && once[2] < plain[2] * 0.001, "the envelope silences the second bar");
+        require(t.setEnvelope(clip, alien::timeline::ClipEnvelopeTarget::volume, {{0, 1.0f}, {1920, 0.0f}}, 3840), "repeat every bar");
+        require(midiEnvelopeEnergy(t)[2] > plain[2] * 0.3, "a looped envelope starts again in the second bar");
+        require(t.setEnvelope(clip, alien::timeline::ClipEnvelopeTarget::volume, {}) && t.find(clip)->volumeLoop == 0, "no points, no loop");
+        require(t.setEnvelope(clip, alien::timeline::ClipEnvelopeTarget::pan, {{0, -1.0f}}), "pan hard left");
+        const auto left = midiEnvelopeEnergy(t);
+        require(left[0] > plain[0] * 0.3 && left[1] < plain[1] * 0.001, "a pan envelope turns the other side down");
+    }
+    juce::String error;
+    const auto parsed = cmd::parse(cmd::name(cmd::Command{set}), juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{set}))), error);
+    const auto* back = parsed ? std::get_if<cmd::SetSongClipEnvelope>(&*parsed) : nullptr;
+    require(back && back->clip == set.clip && back->target == set.target && back->points == set.points, "SetSongClipEnvelope round-trips through its script form");
+    require(!cmd::parse("SetSongClipEnvelope", juce::JSON::parse("{\"clip\": 1, \"target\": \"pitch\", \"points\": []}"), error), "an unknown target is refused");
+    // PARITY-18 residual: velocity and CC1 envelopes on a MIDI clip (format 124).
+    {
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::velocity, {{0, 2.0f}, {1920, 0.5f}}}).changed
+                    && song.regions[0].velocityEnvelope.size() == 2,
+                "a MIDI clip takes a velocity envelope");
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::cc, {{0, 0.0f}, {3840, 1.0f}}, 1920}).changed
+                    && song.regions[0].ccLoop == 1920,
+                "a MIDI clip takes a CC1 envelope with its own loop");
+        require(c.undo() && c.undo() && song.regions[0].velocityEnvelope.empty() && song.regions[0].ccEnvelope.empty(),
+                "undo removes velocity and CC envelopes");
+        const cmd::SetSongClipEnvelope velocity{id, alien::timeline::ClipEnvelopeTarget::velocity, {{0, 0.25f}}};
+        juce::String why;
+        const auto parsedVelocity = cmd::parse(cmd::name(cmd::Command{velocity}),
+                                               juce::JSON::parse(juce::JSON::toString(cmd::arguments(cmd::Command{velocity}))), why);
+        const auto* again = parsedVelocity ? std::get_if<cmd::SetSongClipEnvelope>(&*parsedVelocity) : nullptr;
+        require(again && again->target == alien::timeline::ClipEnvelopeTarget::velocity && again->points.size() == 1,
+                "velocity round-trips through the script form");
+        require(commands.execute(velocity).changed, "set a soft velocity envelope");
+        const auto soft = midiEnvelopeEnergy(song);
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::velocity, {{0, 1.0f}}}).changed, "full velocity");
+        const auto full = midiEnvelopeEnergy(song);
+        require(soft[0] > 0.1 && soft[0] < full[0] * 0.5, "a lower velocity envelope makes the note quieter");
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::velocity, {}}).changed, "clear velocity");
+        const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        alien::SessionProjectData loaded;
+        require(commands.execute(cmd::SetSongClipEnvelope{id, alien::timeline::ClipEnvelopeTarget::cc, {{0, 0.75f}}}).changed, "a CC point to save");
+        const auto withCc = alien::serializeSessionProject(alien::toProjectData(c.document()));
+        require(alien::parseSessionProject(withCc, loaded, why) && loaded.timeline.regions[0].ccEnvelope.size() == 1
+                    && static_cast<int>(juce::JSON::parse(withCc).getProperty("version", 0)) >= 124,
+                "CC envelopes save in format 124");
+        auto old = juce::JSON::parse(withCc);
+        old.getDynamicObject()->setProperty("version", 123);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), loaded, why), "format 123 cannot hold velocity/CC envelopes");
+        (void)json;
+    }
 }
 
 // P0-04: SetExportSettings is one Undo step, is refused out of range and has a script form.
@@ -1138,9 +1291,163 @@ static void automationFollowScriptChecks() {
     }
 }
 
+// REQ-08: tracks of another project come in as new tracks, in one Undo step.
+// REQ-10: key switches go out ahead of the notes that ask for them, and the list is saved and undoable.
+struct SwitchRecorder {
+    std::vector<std::pair<int, bool>> events;   // (note, on); a key switch is recorded as 1000 + its key
+    void operator()(int note, float, bool on) { events.emplace_back(note, on); }
+    void keySwitch(const alien::PianoRollNote& note, bool on) { events.emplace_back(1000 + note.performance.keySwitch, on); }
+};
+static void articulationChecks() {
+    using namespace alien;
+    PianoRollPattern pattern;
+    const auto first = pattern.add(60, 0, 1), second = pattern.add(62, 2, 1), third = pattern.add(64, 4, 1);
+    auto performance = [&](std::uint32_t id, int key) { for (auto& note : pattern.notes) if (note.id == id) note.performance.keySwitch = static_cast<std::int8_t>(key); };
+    performance(first, 24); performance(second, 24); performance(third, 25);
+    PianoRollScheduler scheduler;
+    SwitchRecorder sent;
+    require(scheduler.queuePattern(pattern, 0), "fixture: the clip launches");
+    scheduler.beginBlock(true, 800, 120, sent);
+    for (int s = 0; s < pattern.loopSteps * 100 + 100; ++s) scheduler.nextSample(sent);
+    std::vector<int> ons;
+    for (const auto& e : sent.events) if (e.second) ons.push_back(e.first);
+    require(ons == std::vector<int>({1024, 60, 62, 1025, 64, 1024, 60}), "a switch goes out only when the articulation changes, round the loop");
+
+    std::vector<midi_export::ExportNote> exported;
+    midi_export::detail::collectPianoRollNotes(pattern, 0, static_cast<std::int64_t>(pattern.loopSteps) * PianoRollPattern::ticksPerStep, 0, 1, exported);
+    std::vector<int> keys;
+    for (const auto& note : exported) if (note.pitch < 30) keys.push_back(note.pitch);
+    require(exported.size() == 5 && keys == std::vector<int>({24, 25}), "the exported clip carries each switch once");
+
+    std::vector<Articulation> parsed;
+    require(articulations::parse("Staccato=24, Legato = 25", parsed) && parsed.size() == 2 && parsed[1].name == "Legato" && parsed[1].key == 25
+            && !articulations::parse("Bad=200", parsed) && !articulations::parse("NoKey", parsed) && parsed.size() == 2, "the list reads name=key");
+
+    ToneEngine engine;
+    ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    require(commands.execute(cmd::SetTrackArticulations{1, parsed}).ok && controller.document().tracks[1].articulations == parsed, "the list is set");
+    SessionProjectData loaded;
+    juce::String error;
+    require(parseSessionProject(serializeSessionProject(toProjectData(controller.document())), loaded, error)
+            && fromProjectData(loaded).tracks[1].articulations == parsed, "and saved");
+    require(commands.undo() && controller.document().tracks[1].articulations.empty(), "undo takes it back");
+}
+
+// REQ-13: notes on a track and on a Song marker are one Undo step each, saved, and bounded.
+static void noteChecks() {
+    using namespace alien;
+    ToneEngine engine;
+    ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    const juce::String text = juce::String::fromUTF8("Retake the chorus\nSoft \xc3\xa9 vocal");
+    require(commands.execute(cmd::SetTrackNotes{1, text}).ok && controller.document().tracks[1].notes == text, "track notes are set");
+    require(commands.execute(cmd::AddSongMarker{0, "Verse", 1, 77}).ok && commands.execute(cmd::SetSongMarkerNote{77, "Bring the drums in"}).ok
+            && controller.document().timeline.findMarker(77)->note == "Bring the drums in", "a marker takes a note");
+    SessionProjectData loaded;
+    juce::String error;
+    const auto saved = serializeSessionProject(toProjectData(controller.document()));
+    require(parseSessionProject(saved, loaded, error), "the project with notes loads");
+    const auto back = fromProjectData(loaded);
+    require(back.tracks[1].notes == text && back.tracks[0].notes.isEmpty() && back.timeline.markers.size() == 1
+            && back.timeline.markers[0].note == "Bring the drums in", "with both notes");
+    require(commands.undo() && controller.document().timeline.findMarker(77)->note.empty() && controller.document().tracks[1].notes == text, "undo takes the marker note back");
+    require(!commands.execute(cmd::SetTrackNotes{1, juce::String::repeatedString("x", 2001)}).ok && controller.document().tracks[1].notes == text,
+            "an over-long note is refused");
+    require(!commands.execute(cmd::SetSongMarkerNote{77, juce::String::repeatedString("x", 2001)}).ok, "on a marker too");
+    require(!commands.execute(cmd::SetSongMarkerNote{5, "nothing"}).ok, "and a note on a marker that is not there");
+    require(commands.execute(cmd::SetTrackNotes{1, {}}).ok && controller.document().tracks[1].notes.isEmpty(), "notes can be cleared");
+    const auto parsed = juce::JSON::parse(serializeSessionProject(toProjectData(controller.document())));
+    const auto* settings = parsed.getProperty("trackSettings", {}).getArray();
+    require(settings != nullptr && !(*settings)[1].getDynamicObject()->hasProperty("notes"), "and an empty note is not written");
+}
+
+// REQ-11: a tuned pad keeps its length, a stretched one changes length and not pitch.
+static void padStretchChecks() {
+    using namespace alien;
+    auto source = std::make_shared<SessionAudioClip>();
+    source->sampleRate = 48000; source->channels = 1; source->frames = 48000;
+    for (int i = 0; i < 48000; ++i) source->left.push_back(0.5f * std::sin(i * 2.0f * 3.14159265f * 220.0f / 48000.0f));
+    source->buildWaveform();
+    const auto crossings = [](const SessionAudioClip& clip) {
+        int n = 0;
+        for (std::size_t i = 1; i < clip.frames; ++i) if ((clip.left[i - 1] < 0) != (clip.left[i] < 0)) ++n;
+        return n;
+    };
+    DrumPadSettings tuned;
+    tuned.tune = 12.0f; tuned.keepLength = true;
+    const auto up = drum_stretch::render(*source, tuned);
+    require(up && up->frames == source->frames && drum_stretch::playback(tuned).tune == 0.0f
+            && std::abs(crossings(*up) - 2 * crossings(*source)) < crossings(*source) / 5, "tuned an octave: twice the pitch, the same length");
+    DrumPadSettings longer;
+    longer.stretch = 2.0f;
+    const auto copy = drum_stretch::render(*source, longer);
+    // Played an octave down, the copy lasts twice as long and its pitch is back where it was.
+    require(copy && copy->frames == source->frames && std::abs(drum_stretch::playback(longer).tune + 12.0f) < 0.001f
+            && std::abs(crossings(*copy) - 2 * crossings(*source)) < crossings(*source) / 5, "stretched: twice the length at the same pitch");
+    DrumPadSettings tooFar;
+    tooFar.stretch = 2.0f; tooFar.keepLength = true; tooFar.tune = 24.0f;
+    require(tuned.valid() && longer.valid() && !tooFar.valid(), "a pitch beyond the range is refused");
+
+    ToneEngine engine;
+    ProjectController controller(engine);
+    cmd::CommandEngine commands(controller);
+    require(commands.execute(cmd::soundCommand(0, 0, longer)).ok && controller.document().tracks[0].drumPads[0].stretch == 2.0f, "the pad is set");
+    SessionProjectData loaded;
+    juce::String error;
+    require(parseSessionProject(serializeSessionProject(toProjectData(controller.document())), loaded, error)
+            && fromProjectData(loaded).tracks[0].drumPads[0] == controller.document().tracks[0].drumPads[0], "and saved");
+}
+
+static void importTrackChecks() {
+    using namespace alien;
+    auto source = std::make_shared<ProjectDocument>(ProjectDocument::createDefault());
+    source->tracks[1].name = "Borrowed";
+    source->tracks[1].settings.send[0] = 0.5f;
+    source->tracks[1].settings.output = 0;
+    source->buses[0].used = true;
+    source->buses[0].name = "Drum bus";
+    PianoRollPattern notes;
+    notes.add(64, 0.0, 2.0);
+    SessionClip cell;
+    cell.pattern = std::make_shared<const PianoRollPattern>(notes);
+    source->setClip(1, 0, cell, true);
+    timeline::Region region;
+    region.row = 1; region.source = -1; region.start = 7680; region.length = 3840;
+    region.clip = source->addPlacementClip(std::make_shared<const PianoRollPattern>(notes), "Riff").value;
+    require(source->timeline.place(region), "fixture: place a Song clip");
+
+    auto engine = std::make_unique<ToneEngine>();
+    auto owner = std::make_unique<ProjectController>(*engine);
+    auto& c = *owner;
+    const auto before = c.document();
+    auto request = std::make_shared<project_import::Request>();
+    request->source = source;
+    require(!command::CommandEngine(c).execute(command::ImportProjectTracks{request}).ok, "importing no tracks is refused");
+    request = std::make_shared<project_import::Request>(*request);
+    request->tracks = {1};
+    const auto done = command::CommandEngine(c).execute(command::ImportProjectTracks{request});
+    require(done.ok && done.changed, "the track imports");
+    const auto& doc = c.document();
+    const int row = before.trackCount();
+    require(doc.trackCount() == row + 1 && doc.tracks.back().name == "Borrowed", "it is added as a new track");
+    require(doc.clip(row, 0).notes().notes.size() == 1, "with its Session clip");
+    require(doc.timeline.regions.size() == 1 && doc.timeline.regions[0].row == row && doc.timeline.regions[0].start == 7680
+            && doc.timeline.regions[0].ownsClip() && doc.placementContent(doc.timeline.regions[0]).notes().notes.size() == 1,
+            "and its Song clip at the same place");
+    const int bus = doc.tracks.back().settings.output;
+    require(bus >= 0 && doc.buses[static_cast<std::size_t>(bus)].name == "Drum bus", "its group bus comes too");
+    require(doc.tracks.back().settings.send[0] == 0.0f, "sends are cleared");
+    require(c.undo() && sameContent(c.document(), before), "one Undo removes all of it");
+}
+
 int main() {
     stemSeparationTests();
     juce::ScopedJuceInitialiser_GUI juce;
+    importTrackChecks();
+    articulationChecks();
+    noteChecks();
+    padStretchChecks();
     userScriptChecks();
     userExtensionChecks();
     userScriptSessionAllowlistChecks();
@@ -1148,6 +1455,8 @@ int main() {
     projectTuningCommandChecks();
     exportSettingsCommandChecks();
     trackFolderCommandChecks();
+    trackVersionCommandChecks();
+    clipEnvelopeCommandChecks();
     masterVolumeCommandChecks();
     tempoCommandChecks();
     rackChannelCommandChecks();
@@ -1205,6 +1514,7 @@ int main() {
     automationWriterChecks();
     automationClipsChecks();
     clipGrooveChecks();
+    grooveFileChecks();
     tempoRampChecks();
     automationToolsChecks();
     removeClipAudioChecks();
@@ -1230,6 +1540,7 @@ int main() {
     sceneTriggerChecks();
     audioToMidiChecks();
     pitchCorrectClipChecks();
+    pitchNoteEditChecks();
     clipTempoChecks();
     clipTempoOnImportChecks();
     audioLoopRecordingChecks();

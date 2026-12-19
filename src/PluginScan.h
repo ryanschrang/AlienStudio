@@ -561,6 +561,7 @@ private:
 struct ScanOptions {
     std::vector<juce::File> folders;        // searched recursively
     std::vector<juce::File> bundles;        // scanned as given
+    std::vector<juce::File> offlineFolders; // listed folders that cannot be reached now: their plugins stay in the list instead of being removed as uninstalled
     bool retryFailed{false};                // scan again bundles that failed before, even though the file is unchanged
     bool rescanUnchanged{false};            // scan everything, even bundles that scanned fine and have not changed
     int timeoutMs{60000};
@@ -633,6 +634,17 @@ struct ScanHooks {
 };
 
 inline juce::String describePlugin(const juce::PluginDescription& d) { return d.name + (d.isInstrument ? " [instrument]" : " [FX]"); }
+
+// True when `file` is inside one of `folders` (case-insensitive path prefix on a folder boundary).
+inline bool underAny(const juce::File& file, const std::vector<juce::File>& folders) {
+    const auto path = file.getFullPathName().toLowerCase();
+    for (const auto& f : folders) {
+        auto base = f.getFullPathName().toLowerCase();
+        if (!base.endsWithChar(juce::File::getSeparatorChar())) base += juce::File::getSeparatorString();
+        if (path.startsWith(base)) return true;
+    }
+    return false;
+}
 
 inline ScanReport runScan(const ScanOptions& options, ScanDatabase& database, juce::KnownPluginList& known, const ChildRunner& runner,
                           const DiagnosticLog& log, const std::atomic<bool>& cancel, const ScanHooks& hooks = {}) {
@@ -730,7 +742,7 @@ inline ScanReport runScan(const ScanOptions& options, ScanDatabase& database, ju
     // file-backed VST3 entries are pruned this way.
     if (!report.cancelled)
         for (const auto& d : known.getTypes())
-            if (d.pluginFormatName == vst3FormatName && !juce::File(d.fileOrIdentifier).exists()) {
+            if (d.pluginFormatName == vst3FormatName && !juce::File(d.fileOrIdentifier).exists() && !underAny(juce::File(d.fileOrIdentifier), options.offlineFolders)) {
                 known.removeType(d); ++report.pluginsRemoved;
                 log.write("info", "Removed from the list, file no longer exists: " + d.name + " (" + d.fileOrIdentifier + ")");
             }

@@ -3,10 +3,12 @@
 #include "ChordDetectAudio.h"
 #include "AudioFileWrite.h"
 #include "PitchCorrectRender.h"
+#include "PitchNotes.h"
 #include "MusicalContext.h"
 #include "ClipTempo.h"
 #include "TempoWarp.h"
 #include "ProjectController.h"
+#include "ProjectImport.h"
 #include "SceneCommands.h"
 #include "DeviceCommands.h"
 #include "TempoCommands.h"
@@ -48,6 +50,7 @@ struct RenameTrack { int track{-1}; juce::String name; };
 struct ColorTrack { int track{-1}, colour{-1}; };   // index into the track colour palette
 struct SetMasterVolume { double gain{1.0}; }; // linear master gain, 0..maxMasterGain
 struct SetLivePreset { int preset{}; };            // the factory synth sound played live and by the step synth
+struct SetLiveUserPatch { int base{}; Patch patch{}; }; // PARITY-15: a user patch for the live / step synth
 struct SetLaunchQuantization { int steps{16}; };   // Session clips and scenes launch on the next beat (4) or bar (16)
 // The 16-step sequencer's row for the live synth. `step` counts from 0.
 struct SetStepOn { int step{}; bool on{}; };
@@ -55,6 +58,7 @@ struct SetStepPitch { int step{}; int pitch{60}; };          // MIDI note 0..127
 struct SetStepVelocity { int step{}; int velocity{100}; };   // 1..127
 // A track's built-in sound: a factory synth preset, or the drum kit (which leaves the preset as it is).
 struct SetTrackSound { int track{-1}; int preset{}; bool drumKit{}; };
+struct SetTrackUserPatch { int track{-1}; int base{}; Patch patch{}; }; // PARITY-15: a saved user patch on a Session track's synth
 // A Session track's drum settings (INST-06) and string settings (INST-05) for its synth preset, relative to the preset
 // and in the ranges of SetRackChannelDrum and SetRackChannelStrings. The defaults leave the preset as it is.
 struct SetTrackDrum { int track{-1}; double tune{0}, decay{1}, punch{1}, noise{1}, tone{0}; };
@@ -72,11 +76,14 @@ struct UnfreezeTrack { int track{-1}; };
 struct FlattenTrack { int track{-1}; };
 // PARITY-09: replaces a track's MIDI FX chain (the devices, their order, on/off and numbers) as one undoable edit.
 struct SetTrackMidiFx { int track{-1}; midifx::ChainSettings chain; };
+struct SetTrackArticulations { int track{-1}; std::vector<Articulation> list; };   // REQ-10
+struct SetTrackNotes { int track{-1}; juce::String text; };   // REQ-13
 // PARITY-28: a sample channel's shape. `start` 0-0.95 of the sample skipped, fine tune in cents (+-100), an AHDSR volume envelope
 // (stages in ms, sustain 0-1), and a one-pole filter (0 off, 1 low-pass, 2 high-pass) at `cutoff` Hz. The defaults change nothing.
 struct SetRackChannelSampleShape { int channel{-1}; double start{0}; bool reverse{}; double fineCents{0}; bool envelope{}; double attackMs{0}, holdMs{0}, decayMs{200}, sustain{1}, releaseMs{30}; int filter{0}; double cutoff{20000}; bool loop{}, pingPong{}; double loopStart{0}, loopEnd{1}, crossfadeMs{0}; };
 using FreezeTrack = freeze_edit::Install;
 using SetPluginPreset = preset_edit::Prepared;
+struct ImportProjectTracks { std::shared_ptr<const project_import::Request> request; };   // REQ-08
 struct RecordAudioTakes { std::shared_ptr<const recorded_take::Prepared> prepared; };
 using PlaceHarmonicMidi = song_placement::HarmonicMidi;
 using SetConvolutionResponse = device_edit::ConvolutionResponseEdit;
@@ -116,13 +123,14 @@ struct SliceClipToDrumPads { int track{-1}; int scene{-1}; };
 // velocity layer of that pad, played when its key is hit with a velocity from velMin to velMax (1 to 127); layers that match a hit take turns.
 struct SetDrumPadSound { int track{-1}; int pad{-1}; double volume{1}, pan{0}, tune{0}; bool reverse{false}; double attackMs{0}, decayMs{200}, sustain{1}, releaseMs{0}; int filter{0}; double cutoff{20000}; int choke{0}; int layerOf{0}, velMin{1}, velMax{127}; bool gate{false};
                          int output{0}; std::array<double, DrumPadSettings::sendCount> send{};
-                         std::optional<DrumPadInsertChain> inserts{}; };
+                         std::optional<DrumPadInsertChain> inserts{}; bool keepLength{false}; double stretch{1}; };
 // output (0 to 32): 0 plays the pad on its own track, 1 to 32 plays it on that track's input instead (never its own). send (8 numbers, 0 to 1)
 // is how much of the pad goes to returns A to H, ahead of the track's fader.
 inline SetDrumPadSound soundCommand(int track, int pad, const DrumPadSettings& s) {
     SetDrumPadSound c{track, pad, s.volume, s.pan, s.tune, s.reverse, s.attackMs, s.decayMs, s.sustain, s.releaseMs, s.filter, s.cutoff, s.choke, s.layerOf, s.velMin, s.velMax, s.gate};
     c.output = s.output; for (std::size_t k = 0; k < s.send.size(); ++k) c.send[k] = s.send[k];
     c.inserts = s.inserts;
+    c.keepLength = s.keepLength; c.stretch = s.stretch;
     return c;
 }
 // A decoded sample placed on the Song at a tick (see SongAudioImport.h). It has no script form.
@@ -165,6 +173,7 @@ struct InsertDevice { RackStage stage{RackStage::track}; int rack{-1}, slot{-1};
 struct RemoveDevice { RackStage stage{RackStage::track}; int rack{-1}, slot{-1}; };
 struct MoveDevice { RackStage stage{RackStage::track}; int rack{-1}, slot{-1}, to{-1}; };
 struct SetDeviceBypass { RackStage stage{RackStage::track}; int rack{-1}, slot{-1}; bool bypassed{}; };
+struct SetDeviceLabel { RackStage stage{RackStage::track}; int rack{-1}, slot{-1}; juce::String label; };   // REQ-16
 // A plugin rack's eight macros (RACK-01): each moves the parameters mapped to it, value 0 to 1 across each
 // target's own range. A target names a device in the same rack by identity and a parameter by persistent ID.
 struct SetRackMacro { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; double value{}; };
@@ -209,7 +218,7 @@ struct SetClipFollowAction { int track{-1}, scene{-1}; FollowAction action{Follo
 // 7.4: how a Session clip launches. quantization: -1 the project's setting, 0 the next sixteenth, 1/2/4/8 sixteenths, 16..128 bars.
 struct SetClipLaunch { int track{-1}, scene{-1}; int quantization{ClipLaunch::projectDefault}; LaunchMode mode{LaunchMode::trigger}; bool legato{}; };
 // 7.4 part 3: the tempo (0 keeps it) and time signature (numerator 0 keeps it) a scene starts at.
-struct SetSceneTrigger { int scene{-1}; int tempo{}; int numerator{}; int denominator{4}; };
+struct SetSceneTrigger { int scene{-1}; double tempo{}; int numerator{}; int denominator{4}; };
 // PARITY-34 part 1: a rack macro's LFO (shape 0 sine, 1 triangle, 2 saw, 3 square, 4 random; division 0 to 7 from 1/16 to 8 bars).
 // PARITY-34 part 2: a rack macro's envelope follower: it follows the level of Session track `track` (-1 keeps the one it has).
 struct SetMacroFollower { RackStage stage{RackStage::track}; int rack{-1}, macro{-1}; bool on{}; int track{-1}; double attackMs{10}, releaseMs{200}, depth{0.5}, gain{1}, curve{0}, threshold{0}; };
@@ -217,7 +226,7 @@ struct SetMacroLfo { RackStage stage{RackStage::track}; int rack{-1}, macro{-1};
 struct DeleteScene { int scene{-1}; };
 
 // The project tempo, and the Song's tempo and time signature changes. Tempo edits unfreeze frozen tracks.
-struct SetTempo { int bpm{}; };
+struct SetTempo { double bpm{}; };
 struct SetTempoChange { std::int64_t tick{}; double bpm{}; };
 struct MoveTempoChange { std::int64_t tick{}, to{}; };
 struct RemoveTempoChange { std::int64_t tick{}; };
@@ -292,7 +301,7 @@ struct DeleteRackPattern { int pattern{-1}; };
 // What a rack channel plays. A plugin's identity is carried, so Preview and execute agree. Copied steps exist only as data, so PasteRackSteps has no script form.
 struct SetRackChannelSound { int channel{-1}; juce::String sound; };
 struct SilenceRackChannel { int channel{-1}; };
-struct SetRackChannelSynth { int channel{-1}, preset{-1}; };
+struct SetRackChannelSynth { int channel{-1}, preset{-1}; std::optional<Patch> patch; };
 struct SetRackChannelPlugin { int channel{-1}; juce::String description, name; std::uint64_t instance{rack_channel::freshInstance()}; };
 struct PasteRackSteps { int pattern{-1}, channel{-1}; std::shared_ptr<const rack::Project::StepRow> row; };
 // Edits that carry their content as data, so like PasteRackSteps none has a script form.
@@ -309,6 +318,7 @@ struct AddSongMarker { std::int64_t tick{}; juce::String name; int colour{}; std
 struct MoveSongMarker { std::uint32_t marker{}; std::int64_t tick{}; };
 struct RenameSongMarker { std::uint32_t marker{}; juce::String name; };
 struct ColourSongMarker { std::uint32_t marker{}; int colour{}; };
+struct SetSongMarkerNote { std::uint32_t marker{}; juce::String note; };   // REQ-13
 struct RemoveSongMarker { std::uint32_t marker{}; };
 struct SetSongLoop { std::int64_t start{}, end{}; bool enabled{true}; };
 struct SetSongLength { int bars{}; };
@@ -330,6 +340,15 @@ struct RemoveSongChord { std::uint32_t chord{}; };
 struct MoveSongClips { timeline::Ids clips; std::int64_t ticks{}; int lanes{}; bool followAutomation{}; };
 struct TrimSongClipStart { std::uint32_t clip{}; std::int64_t tick{}; bool followAutomation{}; };
 struct TrimSongClipEnd { std::uint32_t clip{}; std::int64_t tick{}; bool followAutomation{}; };
+// Moves an audio clip's right edge and time-stretches its audio to fit (PARITY-16).
+struct StretchSongClip { std::uint32_t clip{}; std::int64_t tick{}; };
+// Track playlists / versions (PARITY-32): alternative arrangements of one track, one of them playing.
+enum class TrackVersionAction { add, play, rename, remove };
+struct EditTrackVersion { int track{}; TrackVersionAction action{}; int version{}; std::string name; };
+// Comp ticks `start`..`end` from an inactive playlist (1-based) into the active arrangement; the playlist is kept.
+struct CompTrackPlaylist { int track{}; int playlist{}; std::int64_t start{}, end{}; };
+// Replaces an audio clip's volume or pan envelope (PARITY-18); no points removes it.
+struct SetSongClipEnvelope { std::uint32_t clip{}; timeline::ClipEnvelopeTarget target{}; std::vector<timeline::EnvelopePoint> points; std::optional<std::int64_t> loop{}; };
 struct SlipSongClips { timeline::Ids clips; std::int64_t ticks{}; };
 struct DeleteSongClips { timeline::Ids clips; bool followAutomation{}; };
 struct SetSongClipsMuted { timeline::Ids clips; bool muted{}; };
@@ -423,7 +442,7 @@ struct SetRackChannelDrum { int channel{-1}; double tune{0}, decay{1}, punch{1},
 struct SetRackChannelStrings { int channel{-1}; double position{1}, brightness{0}, ring{1}, stiffness{0}, pressure{0}, speed{0}; };
 
 
-using CommandVariant = std::variant<CreateTrack, DeleteTrack, MoveTrack, RenameTrack, ColorTrack, SetTrackVolume, SetTrackPan, SetTrackMute, SetTrackSolo, CreateClip, DuplicateClip, MakeClipUnique, CreateScene, DuplicateScene, MoveScene, RenameScene, DeleteScene, DeleteClip, PasteClip, PasteLinkedClip, MoveClip, CreateRackPattern, AssignRackClip, RemoveClipAudio, SetMasterVolume, ImportClipAudio, SetTrackSend, SetTrackSendMode, CreateReturn, RenameReturn, DeleteReturn, SetReturnVolume, SetReturnPan, SetReturnMute, CreateBus, RenameBus, DeleteBus, SetBusVolume, SetBusPan, SetBusMute, SetBusSolo, SetTrackOutput, SetSidechain, InsertDevice, RemoveDevice, MoveDevice, SetDeviceBypass, SetTempo, SetTempoChange, MoveTempoChange, RemoveTempoChange, ClearTempoChanges, SetMeterChange, RemoveMeterChange, ClearMeterChanges, AddRackChannel, AddRackSynthChannel, RemoveRackChannel, MoveRackChannel, DuplicateRackChannel, RenameRackChannel, SetRackChannelVolume, SetRackChannelPan, SetRackChannelMute, SetRackChannelSolo, SetRackChannelOutput, SetRackChannelChoke, SetRackStep, SetRackStepValue, FillRackSteps, RotateRackSteps, ReverseRackSteps, RepeatRackSteps, ClearRackSteps, SetRackPatternLength, SetRackSwing, CloneRackPattern, ClearRackPattern, RenameRackPattern, DeleteRackPattern, SetRackChannelSound, SilenceRackChannel, SetRackChannelSynth, SetRackChannelPlugin, PasteRackSteps, SetRackChannelNotes, ImportRackGroove, LoadRackSample, AddSongMarker, MoveSongMarker, RenameSongMarker, ColourSongMarker, RemoveSongMarker, SetSongLoop, MoveSongClips, TrimSongClipStart, TrimSongClipEnd, SlipSongClips, DeleteSongClips, SetSongClipsMuted, SetSongClipGain, SetSongClipFades, SetSongClipFadeIn, SetSongClipFadeOut, SetSongClipFadeShape, RemoveSongClipFades, CrossfadeSongClips, GroupSongClips, UngroupSongClips, LoopSongClips, ReverseSongClips, SplitSongClips, DuplicateSongClips, CopySongClips, AddSongSection, EditSongSection, RemoveSongSection, AddSongChord, EditSongChord, RemoveSongChord, SetSongLength, CompSongTake, ForgetSongTake, SetSongClipWarp, AddSongWarpMarker, MoveSongWarpMarker, RemoveSongWarpMarker, SetAutomationRead, AddAutomationPoint, MoveAutomationPoint, RemoveAutomationPoint, PlaceSongClip, PasteSongClips, SetClipNotes, SetPlacementClipNotes, SliceRackChannel, SetLivePreset, SetLaunchQuantization, SetRackChannelKeySlices, SetStepOn, SetStepPitch, SetStepVelocity, SetTrackSound, ImportSongAudio, SetTrackArmed, SetTrackInput, SetTrackMonitor, NewSongClip, MakeSongClipUnique, SetProjectScale, SetRecordSettings, ClearDrumPad, SetDrumPadSlice, LoadDrumSample, SliceDrumPad, SliceClipToDrumPads, MoveSongSection, UnfreezeTrack, RelinkAudio, SetConvolutionResponse, PlaceHarmonicMidi, FreezeTrack, LoadRackMultisample, SetRackMacro, RenameRackMacro, MapRackMacro, UnmapRackMacro, SetRackChannelKeyZone, RemoveRackChannelKeyZone, CopySongSection, SetPluginPreset, SwapSongSections, RecordAudioTakes, SetRackChannelGranular, SetRackChannelLayers, AddInstrumentLayer, RemoveInstrumentLayer, SetInstrumentLayer, AddLayerEffect, RemoveLayerEffect, SetRackChannelResynthesis, SetSceneFollowAction, StoreMacroVariation, RemoveMacroVariation, SetClipAudioLoop, SetClipFollowAction, SetRackRowLength, SetRackRowRate, SetProjectTuning, RenameMacroVariation, SetRackChannelDrum, SetRackChannelStrings, SetTrackDrum, SetTrackStrings, SetLiveDrum, SetLiveStrings, SetExportSettings, SetTrackMidiOutput, SetTrackMidiOutputOptions, SetAutomationMode, MapController, ClearControllerMapping, WriteAutomationLane, SetTrackMidiInput, SetSongClipPitch, FlattenTrack, SetTrackMidiFx, SetRackChannelSampleShape, SplitRackPatternByChannel, SetParallelRack, SetParallelChain, SetEffectChain, SetDrumPadSound, SetBusOutput, SetVca, SetMemberVca, SetClipLaunch, SetSceneTrigger, SetMacroLfo, SetMacroFollower, SetTrackFolders>;
+using CommandVariant = std::variant<CreateTrack, DeleteTrack, MoveTrack, RenameTrack, ColorTrack, SetTrackVolume, SetTrackPan, SetTrackMute, SetTrackSolo, CreateClip, DuplicateClip, MakeClipUnique, CreateScene, DuplicateScene, MoveScene, RenameScene, DeleteScene, DeleteClip, PasteClip, PasteLinkedClip, MoveClip, CreateRackPattern, AssignRackClip, RemoveClipAudio, SetMasterVolume, ImportClipAudio, SetTrackSend, SetTrackSendMode, CreateReturn, RenameReturn, DeleteReturn, SetReturnVolume, SetReturnPan, SetReturnMute, CreateBus, RenameBus, DeleteBus, SetBusVolume, SetBusPan, SetBusMute, SetBusSolo, SetTrackOutput, SetSidechain, InsertDevice, RemoveDevice, MoveDevice, SetDeviceBypass, SetTempo, SetTempoChange, MoveTempoChange, RemoveTempoChange, ClearTempoChanges, SetMeterChange, RemoveMeterChange, ClearMeterChanges, AddRackChannel, AddRackSynthChannel, RemoveRackChannel, MoveRackChannel, DuplicateRackChannel, RenameRackChannel, SetRackChannelVolume, SetRackChannelPan, SetRackChannelMute, SetRackChannelSolo, SetRackChannelOutput, SetRackChannelChoke, SetRackStep, SetRackStepValue, FillRackSteps, RotateRackSteps, ReverseRackSteps, RepeatRackSteps, ClearRackSteps, SetRackPatternLength, SetRackSwing, CloneRackPattern, ClearRackPattern, RenameRackPattern, DeleteRackPattern, SetRackChannelSound, SilenceRackChannel, SetRackChannelSynth, SetRackChannelPlugin, PasteRackSteps, SetRackChannelNotes, ImportRackGroove, LoadRackSample, AddSongMarker, MoveSongMarker, RenameSongMarker, ColourSongMarker, RemoveSongMarker, SetSongLoop, MoveSongClips, TrimSongClipStart, TrimSongClipEnd, SlipSongClips, DeleteSongClips, SetSongClipsMuted, SetSongClipGain, SetSongClipFades, SetSongClipFadeIn, SetSongClipFadeOut, SetSongClipFadeShape, RemoveSongClipFades, CrossfadeSongClips, GroupSongClips, UngroupSongClips, LoopSongClips, ReverseSongClips, SplitSongClips, DuplicateSongClips, CopySongClips, AddSongSection, EditSongSection, RemoveSongSection, AddSongChord, EditSongChord, RemoveSongChord, SetSongLength, CompSongTake, ForgetSongTake, SetSongClipWarp, AddSongWarpMarker, MoveSongWarpMarker, RemoveSongWarpMarker, SetAutomationRead, AddAutomationPoint, MoveAutomationPoint, RemoveAutomationPoint, PlaceSongClip, PasteSongClips, SetClipNotes, SetPlacementClipNotes, SliceRackChannel, SetLivePreset, SetLaunchQuantization, SetRackChannelKeySlices, SetStepOn, SetStepPitch, SetStepVelocity, SetTrackSound, ImportSongAudio, SetTrackArmed, SetTrackInput, SetTrackMonitor, NewSongClip, MakeSongClipUnique, SetProjectScale, SetRecordSettings, ClearDrumPad, SetDrumPadSlice, LoadDrumSample, SliceDrumPad, SliceClipToDrumPads, MoveSongSection, UnfreezeTrack, RelinkAudio, SetConvolutionResponse, PlaceHarmonicMidi, FreezeTrack, LoadRackMultisample, SetRackMacro, RenameRackMacro, MapRackMacro, UnmapRackMacro, SetRackChannelKeyZone, RemoveRackChannelKeyZone, CopySongSection, SetPluginPreset, SwapSongSections, RecordAudioTakes, SetRackChannelGranular, SetRackChannelLayers, AddInstrumentLayer, RemoveInstrumentLayer, SetInstrumentLayer, AddLayerEffect, RemoveLayerEffect, SetRackChannelResynthesis, SetSceneFollowAction, StoreMacroVariation, RemoveMacroVariation, SetClipAudioLoop, SetClipFollowAction, SetRackRowLength, SetRackRowRate, SetProjectTuning, RenameMacroVariation, SetRackChannelDrum, SetRackChannelStrings, SetTrackDrum, SetTrackStrings, SetLiveDrum, SetLiveStrings, SetExportSettings, SetTrackMidiOutput, SetTrackMidiOutputOptions, SetAutomationMode, MapController, ClearControllerMapping, WriteAutomationLane, SetTrackMidiInput, SetSongClipPitch, FlattenTrack, SetTrackMidiFx, SetRackChannelSampleShape, SplitRackPatternByChannel, SetParallelRack, SetParallelChain, SetEffectChain, SetDrumPadSound, SetBusOutput, SetVca, SetMemberVca, SetClipLaunch, SetSceneTrigger, SetMacroLfo, SetMacroFollower, SetTrackFolders, StretchSongClip, EditTrackVersion, SetSongClipEnvelope, ImportProjectTracks, SetTrackArticulations, SetLiveUserPatch, SetTrackNotes, SetSongMarkerNote, SetDeviceLabel, CompTrackPlaylist, SetTrackUserPatch>;
 // Command is the variant above. Its copy, move and destructor are compiled once (CommandLifetime.cpp,
 // CommandCopyAssign.cpp, CommandMoveAssign.cpp): with about two hundred alternatives each is a large template
 // instantiation, and every file that copied or stored a Command used to compile its own (a 4-6 GB compile each).
@@ -463,9 +482,9 @@ inline ProjectTuning projectTuning(const SetProjectTuning& c) {
 // Indexed like Command's alternatives.
 inline constexpr std::array<const char*, 197> names{"CreateTrack", "DeleteTrack", "MoveTrack", "RenameTrack", "ColorTrack", "SetTrackVolume", "SetTrackPan", "SetTrackMute", "SetTrackSolo", "CreateClip", "DuplicateClip", "MakeClipUnique", "CreateScene", "DuplicateScene", "MoveScene", "RenameScene", "DeleteScene", "DeleteClip", "PasteClip", "PasteLinkedClip", "MoveClip", "CreateRackPattern", "AssignRackClip", "RemoveClipAudio", "SetMasterVolume", "ImportClipAudio", "SetTrackSend", "SetTrackSendMode", "CreateReturn", "RenameReturn", "DeleteReturn", "SetReturnVolume", "SetReturnPan", "SetReturnMute", "CreateBus", "RenameBus", "DeleteBus", "SetBusVolume", "SetBusPan", "SetBusMute", "SetBusSolo", "SetTrackOutput", "SetSidechain", "InsertDevice", "RemoveDevice", "MoveDevice", "SetDeviceBypass", "SetTempo", "SetTempoChange", "MoveTempoChange", "RemoveTempoChange", "ClearTempoChanges", "SetMeterChange", "RemoveMeterChange", "ClearMeterChanges", "AddRackChannel", "AddRackSynthChannel", "RemoveRackChannel", "MoveRackChannel", "DuplicateRackChannel", "RenameRackChannel", "SetRackChannelVolume", "SetRackChannelPan", "SetRackChannelMute", "SetRackChannelSolo", "SetRackChannelOutput", "SetRackChannelChoke", "SetRackStep", "SetRackStepValue", "FillRackSteps", "RotateRackSteps", "ReverseRackSteps", "RepeatRackSteps", "ClearRackSteps", "SetRackPatternLength", "SetRackSwing", "CloneRackPattern", "ClearRackPattern", "RenameRackPattern", "DeleteRackPattern", "SetRackChannelSound", "SilenceRackChannel", "SetRackChannelSynth", "SetRackChannelPlugin", "PasteRackSteps", "SetRackChannelNotes", "ImportRackGroove", "LoadRackSample", "AddSongMarker", "MoveSongMarker", "RenameSongMarker", "ColourSongMarker", "RemoveSongMarker", "SetSongLoop", "MoveSongClips", "TrimSongClipStart", "TrimSongClipEnd", "SlipSongClips", "DeleteSongClips", "SetSongClipsMuted", "SetSongClipGain", "SetSongClipFades", "SetSongClipFadeIn", "SetSongClipFadeOut", "SetSongClipFadeShape", "RemoveSongClipFades", "CrossfadeSongClips", "GroupSongClips", "UngroupSongClips", "LoopSongClips", "ReverseSongClips", "SplitSongClips", "DuplicateSongClips", "CopySongClips", "AddSongSection", "EditSongSection", "RemoveSongSection", "AddSongChord", "EditSongChord", "RemoveSongChord", "SetSongLength", "CompSongTake", "ForgetSongTake", "SetSongClipWarp", "AddSongWarpMarker", "MoveSongWarpMarker", "RemoveSongWarpMarker", "SetAutomationRead", "AddAutomationPoint", "MoveAutomationPoint", "RemoveAutomationPoint", "PlaceSongClip", "PasteSongClips", "SetClipNotes", "SetPlacementClipNotes", "SliceRackChannel", "SetLivePreset", "SetLaunchQuantization", "SetRackChannelKeySlices", "SetStepOn", "SetStepPitch", "SetStepVelocity", "SetTrackSound", "ImportSongAudio", "SetTrackArmed", "SetTrackInput", "SetTrackMonitor", "NewSongClip", "MakeSongClipUnique", "SetProjectScale", "SetRecordSettings", "ClearDrumPad", "SetDrumPadSlice", "LoadDrumSample", "SliceDrumPad", "SliceClipToDrumPads", "MoveSongSection", "UnfreezeTrack", "RelinkAudio", "SetConvolutionResponse", "PlaceHarmonicMidi", "FreezeTrack", "LoadRackMultisample", "SetRackMacro", "RenameRackMacro", "MapRackMacro", "UnmapRackMacro", "SetRackChannelKeyZone", "RemoveRackChannelKeyZone", "CopySongSection", "SetPluginPreset", "SwapSongSections", "RecordAudioTakes", "SetRackChannelGranular", "SetRackChannelLayers", "AddInstrumentLayer", "RemoveInstrumentLayer", "SetInstrumentLayer", "AddLayerEffect", "RemoveLayerEffect", "SetRackChannelResynthesis", "SetSceneFollowAction", "StoreMacroVariation", "RemoveMacroVariation", "SetClipAudioLoop", "SetClipFollowAction", "SetRackRowLength", "SetRackRowRate", "SetProjectTuning", "RenameMacroVariation", "SetRackChannelDrum", "SetRackChannelStrings", "SetTrackDrum", "SetTrackStrings", "SetLiveDrum", "SetLiveStrings", "SetExportSettings"};
 inline constexpr std::array<const char*, 197> labels{"Add track", "Delete track", "Move track", "Rename track", "Colour track", "Set track volume", "Set track pan", "Set track mute", "Set track solo", "Create MIDI clip", "Duplicate clip", "Make clip independent", "Add scene", "Duplicate scene", "Move scene", "Rename scene", "Delete scene", "Clear clip", "Paste clip", "Paste linked clip", "Move clip", "New pattern", "Assign rack clip", "Remove audio", "Set master volume", "Import audio", "Set send level", "Set send mode", "Add return", "Rename return", "Remove return", "Set return volume", "Set return pan", "Set return mute", "Add bus", "Rename bus", "Delete bus", "Set bus volume", "Set bus pan", "Set bus mute", "Set bus solo", "Set track output", "Set sidechain", "Insert device", "Remove device", "Move device", "Set device bypass", "Change tempo", "Tempo change", "Move tempo change", "Remove tempo change", "Remove tempo changes", "Time signature change", "Remove time signature change", "Remove time signature changes", "Add channel", "Add synth channel", "Delete channel", "Move channel", "Duplicate channel", "Rename channel", "Change channel volume", "Change channel pan", "Mute channel", "Solo channel", "Route channel", "Change choke group", "Edit step", "Edit step", "Edit channel steps", "Edit channel steps", "Edit channel steps", "Edit channel steps", "Clear channel", "Change pattern length", "Change swing", "Clone pattern", "Clear pattern", "Rename pattern", "Delete pattern", "Change channel sound", "Silence channel", "Change channel instrument", "Change channel instrument", "Paste steps", "Edit channel notes", "Import drum groove", "Load channel sample", "Add marker", "Move marker", "Rename marker", "Colour marker", "Delete marker", "Set loop", "Move clips", "Trim clip start", "Resize clip", "Slip clips", "Delete clips", "Mute clips", "Set clip gain", "Fade clips", "Fade in", "Fade out", "Fade shape", "Remove fades", "Crossfade clips", "Group clips", "Ungroup clips", "Loop clip source", "Reverse clips", "Split", "Duplicate", "Copy clips", "Add Song section", "Edit Song section", "Delete Song section", "Add Song chord", "Edit Song chord", "Delete Song chord", "Change song length", "Comp recording take", "Forget recording take", "Set warp markers", "Add warp marker", "Move warp marker", "Remove warp marker", "Set automation read", "Add automation point", "Move automation point", "Remove automation point", "Place Song clip", "Paste", "Edit notes", "Edit notes", "Slice channel", "Change live sound", "Change launch timing", "Slices on keys", "Toggle step", "Change step pitch", "Change step velocity", "Change track sound", "Import sample to Song", "Arm track", "Change track input", "Change input monitoring", "New clip", "Make placement unique", "Set project key and scale", "Change recording settings", "Clear drum pad", "Edit drum slice", "Load drum sample", "Slice sample to pads", "Slice sample to 8 pads", "Move section, clips and chords", "Unfreeze track", "Relink audio", "Change convolution response", "Create harmonic MIDI clip", "Freeze track", "Load multisample", "Move macro", "Rename macro", "Map macro", "Unmap macro", "Edit key zone", "Remove key zone", "Copy section, clips and chords", "Load plugin preset", "Swap sections", "Record take", "Change granular", "Change layer", "Add instrument layer", "Remove instrument layer", "Change instrument layer", "Add layer FX", "Remove layer FX", "Change resynthesis", "Set scene follow action", "Store macro variation", "Remove macro variation", "Loop clip audio", "Set clip follow action", "Set row length", "Set row rate", "Set tuning", "Rename macro variation", "Set drum settings", "Set string settings", "Set track drum settings", "Set track string settings", "Set live drum settings", "Set live string settings", "Change export settings"};
-inline constexpr std::size_t stableCommandCount = names.size() + 24;
-inline constexpr std::array<const char*, 24> appendedNames{"SetTrackMidiOutput", "SetTrackMidiOutputOptions", "SetAutomationMode", "MapController", "ClearControllerMapping", "WriteAutomationLane", "SetTrackMidiInput", "SetSongClipPitch", "FlattenTrack", "SetTrackMidiFx", "SetRackChannelSampleShape", "SplitRackPatternByChannel", "SetParallelRack", "SetParallelChain", "SetEffectChain", "SetDrumPadSound", "SetBusOutput", "SetVca", "SetMemberVca", "SetClipLaunch", "SetSceneTrigger", "SetMacroLfo", "SetMacroFollower", "SetTrackFolders"};
-inline constexpr std::array<const char*, 24> appendedLabels{"Set track MIDI output", "Set track MIDI output options", "Set automation mode", "Map MIDI control", "Unmap MIDI control", "Record automation", "Set track MIDI input", "Change audio clip pitch", "Flatten frozen track", "Edit track MIDI effects", "Change sample shape", "Split pattern by channel", "Set parallel chains", "Set chain mix", "Move effect to chain", "Change pad sound", "Route bus", "Set VCA fader", "Assign to VCA fader", "Set clip launch", "Set scene tempo and meter", "Set macro LFO", "Set macro follower", "Change track folders"};
+inline constexpr std::size_t stableCommandCount = names.size() + 35;
+inline constexpr std::array<const char*, 35> appendedNames{"SetTrackMidiOutput", "SetTrackMidiOutputOptions", "SetAutomationMode", "MapController", "ClearControllerMapping", "WriteAutomationLane", "SetTrackMidiInput", "SetSongClipPitch", "FlattenTrack", "SetTrackMidiFx", "SetRackChannelSampleShape", "SplitRackPatternByChannel", "SetParallelRack", "SetParallelChain", "SetEffectChain", "SetDrumPadSound", "SetBusOutput", "SetVca", "SetMemberVca", "SetClipLaunch", "SetSceneTrigger", "SetMacroLfo", "SetMacroFollower", "SetTrackFolders", "StretchSongClip", "EditTrackVersion", "SetSongClipEnvelope", "ImportProjectTracks", "SetTrackArticulations", "SetLiveUserPatch", "SetTrackNotes", "SetSongMarkerNote", "SetDeviceLabel", "CompTrackPlaylist", "SetTrackUserPatch"};
+inline constexpr std::array<const char*, 35> appendedLabels{"Set track MIDI output", "Set track MIDI output options", "Set automation mode", "Map MIDI control", "Unmap MIDI control", "Record automation", "Set track MIDI input", "Change audio clip pitch", "Flatten frozen track", "Edit track MIDI effects", "Change sample shape", "Split pattern by channel", "Set parallel chains", "Set chain mix", "Move effect to chain", "Change pad sound", "Route bus", "Set VCA fader", "Assign to VCA fader", "Set clip launch", "Set scene tempo and meter", "Set macro LFO", "Set macro follower", "Change track folders", "Stretch clip", "Change track playlists", "Edit clip envelope", "Import tracks", "Edit track articulations", "Change live sound", "Edit track notes", "Edit marker note", "Rename plugin", "Comp track playlist", "Change track sound"};
 inline constexpr const char* stableName(std::size_t index) noexcept {
     return index < names.size() ? names[index] : index < stableCommandCount ? appendedNames[index - names.size()] : "";
 }
@@ -512,6 +531,8 @@ inline juce::String rackTitle(const ProjectDocument& d, RackStage stage, int rac
 inline juce::String rackTitle(const ProjectDocument& d, const SetSidechain& c) { return rackTitle(d, c.stage, c.rack); }
 inline juce::String deviceTitle(const ProjectDocument& d, RackStage stage, int rack, int slot) {
     const auto* found = sidechain_edit::rackOf(d, stage, rack);
+    if (slot == device_edit::midiEffectSlot)
+        return (found->midiEffect.empty() ? juce::String("The MIDI effect") : pluginDisplayName(found->midiEffect.front()) + " (MIDI effect)") + " on " + rackTitle(d, stage, rack);
     const auto& device = slot == device_edit::instrumentSlot ? found->instrument : found->effects[static_cast<std::size_t>(slot)];
     return pluginDisplayName(device) + (slot == device_edit::instrumentSlot ? " (instrument)" : " (FX " + juce::String(slot + 1) + ")") + " on " + rackTitle(d, stage, rack);
 }
@@ -660,7 +681,7 @@ private:
 
 // The transport's tempo control. Wheel steps within a moment are one Undo step; a drag calls
 // this once, at release. Either way the engine ends on the project's tempo, even if refused.
-Result setProjectTempo(ProjectController& controller, int bpm);
+Result setProjectTempo(ProjectController& controller, double bpm);
 
 // A deferred scale request belongs to the project the editor was showing. Refuse a stale
 // scope before executing anything; the named command owns validation, notification and history.
@@ -780,6 +801,9 @@ RenderedClipResult saveAndPlaceClip(ProjectController& controller, int track, in
                                     const juce::String& suffix, std::shared_ptr<SessionAudioClip> clip, const juce::String& label);
 
 struct PitchCorrectClipResult { Result result; int scene{-1}; juce::File file; };
+// Note-level pitch editing (PITCH-01 part 2): the notes found in a Session audio clip (PitchNotes.h) moved by the
+// given semitones, rendered offline into a new clip in the next empty cell (the original stays), as one Undo step.
+PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::Edit>& edits);
 PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track, int scene, const juce::File& folder, float speedMs = 0.0f);
 
 // Match to the project tempo (TEMPO-02): a Session audio clip's tempo is detected (ClipTempo.h), and the clip is

@@ -8,11 +8,16 @@ name: Windows nightly installer
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - 'roadmap-status.html'
-      - '.shared-context/**'
+    # Docs-only pushes are skipped, except the two PDFs the installer ships (Help > User manual / What's New),
+    # so a new manual reaches the nightly. Later patterns override earlier ones.
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - '!roadmap-status.html'
+      - '!.shared-context/**'
+      - 'docs/Alien_Studio_User_Manual.pdf'
+      - 'docs/Alien_Studio_README.pdf'
   pull_request:
     paths:
       - 'packaging/**'

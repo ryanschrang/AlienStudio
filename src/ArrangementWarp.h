@@ -180,6 +180,25 @@ inline std::vector<timeline::WarpMarker> detectWarpTransients(const SessionAudio
     result.push_back(map.back());return result;
 }
 
+// REQ-18: moves each detected transient's marker toward the nearest grid line, `strength` 0 (not at all) to 1 (onto it).
+// The first and last markers (the clip's ends) stay. A marker that would land on or before the one before it is dropped,
+// so the result is always a valid warp; a bad grid or strength returns the markers as they were.
+inline std::vector<timeline::WarpMarker> quantizeWarpMarkers(const std::vector<timeline::WarpMarker>& markers,
+    std::int64_t gridTicks, double strength) {
+    if(markers.size()<3 || gridTicks<=0 || !std::isfinite(strength))return markers;
+    strength=std::clamp(strength,0.0,1.0);
+    std::vector<timeline::WarpMarker> result{markers.front()};
+    for(std::size_t i=1;i+1<markers.size();++i) {
+        const auto& m=markers[i];
+        const auto nearest=static_cast<std::int64_t>(std::llround(static_cast<double>(m.tick)/static_cast<double>(gridTicks)))*gridTicks;
+        const auto tick=m.tick+static_cast<std::int64_t>(std::llround(static_cast<double>(nearest-m.tick)*strength));
+        if(tick<=result.back().tick || tick>=markers.back().tick)continue;
+        result.push_back({tick,m.seconds});
+    }
+    result.push_back(markers.back());
+    return timeline::validWarp(result)?result:markers;
+}
+
 // Render before publication/export. Mutations affect only the private playback
 // snapshot: the saved document retains source markers, offsets and source files.
 inline bool prepareArrangementWarps(ArrangementPlayback& song, const std::atomic<bool>& cancel, juce::String& error, std::int64_t from=0, std::int64_t to=timeline::maxLength) try {

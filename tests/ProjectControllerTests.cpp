@@ -162,7 +162,7 @@ static void undoTests() {
     require(restored == 5, "every undo/redo notifies the views");
 
     // Rapid continuous edits merge into one step.
-    for (int bpm = 131; bpm < 140; ++bpm) { alien::command::CommandEngine(c).execute(alien::command::SetTempo{bpm}, "tempo"); }
+    for (int bpm = 131; bpm < 140; ++bpm) { alien::command::CommandEngine(c).execute(alien::command::SetTempo{static_cast<double>(bpm)}, "tempo"); }
     require(c.undo() && d.bpm == 130, "coalesced tempo changes undo in one step");
 
     // Undo of a reorder keeps playing slots consistent.
@@ -841,6 +841,73 @@ static void missingAudioTests() {
 
 // The timeline inside the controller: refused while busy, checked against the real project, lengths
 // that follow the tempo, and clips that stay attached to the right track, scene and pattern.
+static void stereoSplitTests() {
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioSplit", "", false);
+    require(root.createDirectory().wasOk(), "temp directory");
+    alien::ProjectController::recoveryDirectoryOverride() = root.getChildFile("Recovery");
+    std::atomic<bool> cancel{false}; juce::String error;
+    auto source = std::make_shared<alien::SessionAudioClip>();
+    source->sampleRate = 48000; source->channels = 2; source->frames = 9600;
+    for (std::size_t i = 0; i < source->frames; ++i) {
+        source->left.push_back(0.4f * std::sin(0.02f * static_cast<float>(i)));
+        source->right.push_back(0.25f * std::sin(0.07f * static_cast<float>(i)));
+    }
+    source->buildWaveform();
+    const auto wav = root.getChildFile("stereo.wav");
+    require(alien::writeClipWav(wav, *source, cancel, error), "write a stereo sample");
+
+    auto engine = std::make_unique<ToneEngine>(); engine->prepare(48000);
+    alien::ProjectController c(*engine); c.pushDocumentToEngine();
+    auto waitIdle = [&] { for (int i = 0; i < 400 && c.isBusy(); ++i) pump(10); require(!c.isBusy(), "controller finishes"); };
+    alien::command::importSampleToSong(c, wav, 0, 0); waitIdle();
+    require(c.timeline().regions.size() == 1, "the sample is on the Song");
+    const auto original = c.timeline().regions[0];
+
+    auto render = [&] {
+        std::vector<float> out;
+        engine->patternMode.store(2); engine->timelineSeek.store(0); engine->playing.store(true);
+        std::array<float, 256> l{}, r{};
+        for (int block = 0; block < 40; ++block) {
+            float* channels[]{l.data(), r.data()};
+            engine->audioDeviceIOCallbackWithContext(nullptr, 0, channels, 2, 256, {});
+            out.insert(out.end(), l.begin(), l.end()); out.insert(out.end(), r.begin(), r.end());
+        }
+        engine->playing.store(false);
+        float* channels[]{l.data(), r.data()};
+        for (int block = 0; block < 40; ++block) engine->audioDeviceIOCallbackWithContext(nullptr, 0, channels, 2, 256, {});
+        return out;
+    };
+    const auto before = render();
+    float loudest = 0;
+    for (const float v : before) loudest = std::max(loudest, std::abs(v));
+    require(loudest > 0.05f, "the stereo clip is heard");
+
+    juce::String result = "pending";
+    c.splitStereoClip(original.id, root.getChildFile("takes"), [&](const juce::String& e) { result = e; });
+    waitIdle();
+    require(result.isEmpty(), "the split succeeds");
+    const auto& d = c.document();
+    require(d.trackCount() == 6 && d.tracks[4].name.endsWith(" L") && d.tracks[5].name.endsWith(" R"), "two named tracks");
+    require(d.tracks[4].settings.pan == -1.0f && d.tracks[5].settings.pan == 1.0f, "panned hard left and right");
+    require(c.timeline().regions.size() == 3 && c.timeline().find(original.id)->muted, "the original is muted");
+    for (const auto& region : c.timeline().regions) if (region.row >= 4) {
+        require(!region.muted && region.start == original.start && region.length == original.length && region.offset == original.offset, "same place and trim");
+        const auto audio = d.placementContent(region).audio;
+        require(audio && audio->channels == 1 && audio->frames == source->frames, "mono audio of the same length");
+        const auto& wanted = region.row == 4 ? source->left : source->right;
+        for (std::size_t i = 0; i < source->frames; i += 97) require(std::abs(audio->left[i] - wanted[i]) < 1.0e-4f, "the channel's own samples");
+    }
+    const auto after = render();
+    require(after.size() == before.size(), "same length");
+    // The first blocks are the strips' levels ramping in, so the comparison starts after them.
+    for (std::size_t i = 8 * 512; i < after.size(); ++i) require(std::abs(after[i] - before[i]) < 1.0e-3f, "the two tracks sound like the original");
+    result = "pending";
+    c.splitStereoClip(c.timeline().regions.back().id, root.getChildFile("takes"), [&](const juce::String& e) { result = e; });
+    require(result.isNotEmpty(), "a mono clip is refused");
+    require(c.undo() && c.document().trackCount() == 4 && c.timeline().regions.size() == 1 && !c.timeline().regions[0].muted, "one Undo step");
+    root.deleteRecursively();
+}
+
 static void timelineIntegrationTests() {
     using namespace alien::timeline;
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStudioTimelineCtl", "", false);
@@ -1731,6 +1798,7 @@ static void transientHistoryTests() {
 #include "DrumTransientControllerTests.h"
 #include "EuclideanEditorTests.h"
 #include "SeedMelodyEditorTests.h"
+#include "BassLineEditorTests.h"
 #include "LegatoEditorTests.h"
 #include "FlamEditorTests.h"
 #include "RecombineEditorTests.h"
@@ -1748,6 +1816,7 @@ int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     euclideanEditorTests();
     seedMelodyEditorTests();
+    bassLineEditorTests();
     legatoEditorTests();
     flamEditorTests();
     recombineEditorTests();
@@ -1783,6 +1852,7 @@ int main() {
     versionHistoryTests();
     sharedSnapshotTests();
     recentProjectsAndTemplatesTests();
+    stereoSplitTests();
     timelineIntegrationTests();
     arrangementPublishTests();
     tempoMapControllerTests();

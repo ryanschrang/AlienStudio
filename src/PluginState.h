@@ -51,6 +51,8 @@ inline const char* keySourceName(KeySource from) noexcept {
 // rack's input and are mixed back together. Each FX slot belongs to one chain (PluginState::chain); inside a chain the
 // slots run in slot order. A chain with no FX is the dry path. The chains wait for the slowest one, so they sum in time.
 inline constexpr int maxParallelChains = 4;
+// REQ-16: a name the user gave one plugin in a rack; empty means the plugin's own name.
+inline constexpr int maxPluginLabelChars = 64;
 struct PluginState {
     juce::String descriptionXml, stateBase64;
     bool bypass{};
@@ -60,6 +62,7 @@ struct PluginState {
     int sidechain{-1};
     KeySource sidechainFrom{KeySource::track};   // a track before its FX unless saved otherwise (format 25)
     float wet{1.0f}; // host mix, separate from the processor state
+    juce::String label;   // REQ-16
     int chain{0};   // an FX slot's parallel chain (format 81): 0 on everything but an effect of a rack with parallel chains
     PluginState() = default;
     PluginState(juce::String description, juce::String state, bool bypassed = false)
@@ -72,11 +75,13 @@ struct PluginState {
         return (descriptionXml.isEmpty() ? instanceId == 0 && sidechain == -1 : instanceId != 0) && sidechain >= -1 && sidechain < keySlots(sidechainFrom)
             && (sidechain >= 0 || sidechainFrom == KeySource::track) && chain >= 0 && chain < maxParallelChains
             && std::isfinite(wet) && wet >= 0.0f && wet <= 1.0f
+            && label.length() <= maxPluginLabelChars && !label.containsAnyOf("\r\n\t") && (label.isEmpty() || descriptionXml.isNotEmpty())
             && descriptionXml.length() <= 65536 && stateBase64.length() <= maxPluginStateChars
             && (descriptionXml.isEmpty() ? stateBase64.isEmpty() : juce::parseXML(descriptionXml) != nullptr);
     }
 };
 inline juce::String pluginDisplayName(const PluginState& p) {
+    if (p.label.isNotEmpty()) return p.label;
     if (auto xml = juce::parseXML(p.descriptionXml)) {
         const auto name = xml->getStringAttribute("name");
         if (name.isNotEmpty()) return name;
@@ -266,6 +271,8 @@ struct PluginRackState {
     std::vector<MacroVariation> macroVariations;   // stored macro values (format 48), oldest first
     ParallelRack parallel;   // the FX slots' parallel chains (format 81); chains == 0 is the ordinary serial rack
     std::vector<PadPluginSlot> padInserts; // Session tracks only
+    // REQ-02: at most one third-party MIDI effect ahead of the track's plugin instrument (empty or one; tracks only).
+    std::vector<PluginState> midiEffect;
     bool operator==(const PluginRackState&) const = default;
     bool hasDevice(std::uint64_t instance) const {
         if (instance == 0) return false;
@@ -295,6 +302,9 @@ struct PluginRackState {
     bool valid() const {
         if (!instrument.valid() || effects.size() > static_cast<std::size_t>(maxEffectSlots) || layers.size() > static_cast<std::size_t>(maxInstrumentLayers)) return false;
         if (!parallel.valid() || instrument.chain != 0) return false;
+        if (midiEffect.size() > 1) return false;
+        for (const auto& midi : midiEffect)
+            if (midi.descriptionXml.isEmpty() || !midi.valid() || midi.sidechain != -1 || midi.chain != 0) return false;
         std::array<std::array<bool, drumPadInsertCount>, drumPadCount> seenPads{};
         if (padInserts.size() > drumPadCount * drumPadInsertCount) return false;
         for (const auto& pad : padInserts) {
@@ -322,6 +332,8 @@ struct PluginRackState {
 // an empty string when every state fits. Lets save errors point at the culprit.
 inline juce::String oversizedPluginName(const PluginRackState& rack) {
     if (rack.instrument.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(rack.instrument);
+    for (const auto& midi : rack.midiEffect)
+        if (midi.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(midi);
     for (const auto& effect : rack.effects)
         if (effect.stateBase64.length() > maxPluginStateChars) return pluginDisplayName(effect);
     for (const auto& pad : rack.padInserts)
@@ -351,6 +363,7 @@ inline juce::var pluginToVar(const PluginState& p) {
     if (p.sidechain >= 0 && p.sidechainFrom != KeySource::track) o->setProperty("sidechainFrom", keySourceName(p.sidechainFrom));
     if (p.wet != 1.0f) o->setProperty("hostWet", p.wet);
     if (p.chain != 0) o->setProperty("chain", p.chain);   // format 81
+    if (p.label.isNotEmpty()) o->setProperty("label", p.label);   // format 122
     return value;
 }
 inline juce::var rackToVar(const PluginRackState& rack) {
@@ -369,6 +382,7 @@ inline juce::var rackToVar(const PluginRackState& rack) {
     }
     juce::Array<juce::var> fx; for (const auto& p : rack.effects) fx.add(pluginToVar(p));
     o->setProperty("effects", juce::var(fx));
+    if (!rack.midiEffect.empty()) o->setProperty("midiEffect", pluginToVar(rack.midiEffect.front()));   // format 116
     // Format 44: written only when the track has layers.
     if (!rack.layers.empty()) {
         juce::Array<juce::var> layers;
@@ -483,6 +497,10 @@ inline bool pluginFromVar(const juce::var& value, PluginState& p) {
         if (!o->getProperty("chain").isInt()) return false;
         parsed.chain = static_cast<int>(o->getProperty("chain"));
     }
+    if (o->hasProperty("label")) {   // format 122: absent on a plugin with its own name
+        if (!o->getProperty("label").isString()) return false;
+        parsed.label = o->getProperty("label").toString();
+    }
     if (!parsed.valid()) return false;
     p = std::move(parsed); return true;
 }
@@ -502,6 +520,12 @@ inline bool rackFromVar(const juce::var& value, PluginRackState& rack) {
             if (!entry.valid()) return false;
             rack.padInserts.push_back(std::move(entry));
         }
+    }
+    rack.midiEffect.clear();
+    if (o->hasProperty("midiEffect")) {
+        PluginState midi;
+        if (!pluginFromVar(o->getProperty("midiEffect"), midi) || midi.descriptionXml.isEmpty()) return false;
+        rack.midiEffect.push_back(std::move(midi));
     }
     const auto effects = o->getProperty("effects"); const auto* list = effects.getArray();
     if (!list || list->size() > static_cast<std::size_t>(maxEffectSlots)) return false;

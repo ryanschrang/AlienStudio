@@ -1,2 +1,0 @@
-checklist-id: ARR-01
-checklist: Song and loop export can include MP3 at 320 kbps and M4A AAC copies alongside the lossless master and optional Ogg. An optional FFmpeg executable encodes the same floating-point mix, applies the same normalization gain, and embeds Title/Artist. ExportFormatTests check failure cleanup and can decode both codecs when ALIEN_TEST_FFMPEG is configured. See docs/AUDIO_EXPORT.md.

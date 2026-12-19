@@ -1,8 +1,12 @@
 #pragma once
+#include "ClipEnvelope.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <charconv>
+#include <optional>
+#include <string_view>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -75,9 +79,11 @@ struct NotePerformance {
     int channel{}; // 0: existing track route; 1..16: explicit MIDI channel / colour
     int velocityDeviation{}; // +/- MIDI velocity units
     bool portamento{};
+    std::int8_t keySwitch{-1}; // REQ-10: articulation; -1 sends none. One byte, in the padding: the engine holds many notes
 
     bool valid() const noexcept {
-        return channel >= 0 && channel <= 16 && velocityDeviation >= 0 && velocityDeviation <= 127;
+        return channel >= 0 && channel <= 16 && velocityDeviation >= 0 && velocityDeviation <= 127
+            && keySwitch >= -1 && keySwitch <= 127;
     }
     bool operator==(const NotePerformance&) const = default;
 };
@@ -155,6 +161,14 @@ struct ClipGroove {
     }
 };
 
+// A clip controller lane's value, sent to a scheduler's send overload as it plays. `channels` is the set of MIDI
+// channels the clip's notes name: bit 0 for notes with none, bits 1-16 for that channel.
+struct ClipControl {
+    int controller{}; // as MidiControllerPoint::controller
+    int value{};
+    std::uint32_t channels{1};
+};
+
 // Message-thread model. One time unit is a sixteenth note, divided into 240
 // integer ticks (960 PPQ). Notes end at the clip boundary, never across it.
 // Public times remain doubles for editor geometry and processing operations.
@@ -164,13 +178,65 @@ struct ClipGroove {
 // snapshot through a pointer (PianoRollMailbox, SharedPianoRoll) and the
 // scheduler copies the notes into storage of its own.
 struct MidiControllerPoint {
-    static constexpr int pitchBend = 128;
+    static constexpr int pitchBend = 128, channelPressure = 129, programChange = 130;   // beyond the CC numbers
     int tick{};
-    int controller{}; // CC 0..127 or channel pitch bend
+    int controller{}; // CC 0..127, channel pitch bend, channel pressure or program change
     int value{};
     static constexpr int maxValue(int controller) noexcept { return controller == pitchBend ? 16383 : 127; }
     auto key() const noexcept { return std::pair{tick, controller}; }
     bool operator==(const MidiControllerPoint&) const = default;
+};
+
+// A source MIDI clip owns its modulation, so linked Session cells and
+// placements share the same edit. The clip's own loop is the default period.
+struct MidiClipEnvelope {
+    std::vector<timeline::EnvelopePoint> points;
+    std::int64_t repeat{};
+    bool operator==(const MidiClipEnvelope&) const = default;
+    bool valid(timeline::ClipEnvelopeTarget target, std::int64_t length) const noexcept {
+        return repeat >= 0 && repeat <= length && (!points.empty() || repeat == 0)
+            && timeline::validEnvelopePoints(points, target, repeat > 0 ? repeat : length);
+    }
+    // The native Session editor accepts tick:value pairs separated by commas.
+    // Strict parsing keeps malformed and out-of-range input out of the document.
+    static std::optional<MidiClipEnvelope> parse(std::string_view text, std::string_view repeatText,
+        timeline::ClipEnvelopeTarget target, std::int64_t length) {
+        const auto trim = [](std::string_view value) {
+            const auto first = value.find_first_not_of(" \t\r\n");
+            if (first == std::string_view::npos) return std::string_view{};
+            return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
+        };
+        const auto number = [&trim](std::string_view value, auto& result) {
+            value = trim(value);
+            if (value.empty()) return false;
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
+            return error == std::errc{} && end == value.data() + value.size();
+        };
+        MidiClipEnvelope out;
+        repeatText = trim(repeatText);
+        if (!repeatText.empty() && !number(repeatText, out.repeat)) return std::nullopt;
+        text = trim(text);
+        while (!text.empty()) {
+            if (out.points.size() >= timeline::maxEnvelopePoints) return std::nullopt;
+            const auto comma = text.find(',');
+            const auto pair = text.substr(0, comma);
+            const auto colon = pair.find(':');
+            timeline::EnvelopePoint point;
+            if (colon == std::string_view::npos || !number(pair.substr(0, colon), point.tick)
+                || !number(pair.substr(colon + 1), point.value)) return std::nullopt;
+            out.points.push_back(point);
+            if (comma == std::string_view::npos) break;
+            text = trim(text.substr(comma + 1));
+            if (text.empty()) return std::nullopt;
+        }
+        if (!out.valid(target, length)) return std::nullopt;
+        return out;
+    }
+    void trim(std::int64_t length) noexcept {
+        repeat = std::min(repeat, length);
+        std::erase_if(points, [length](const auto& point) { return point.tick > length; });
+        if (points.empty()) repeat = 0;
+    }
 };
 
 struct PianoRollPattern {
@@ -186,10 +252,13 @@ struct PianoRollPattern {
     static constexpr std::size_t maxControllerPoints = 8192;
     std::vector<PianoRollNote> notes;
     std::vector<MidiControllerPoint> controllers;
-    bool empty() const noexcept { return notes.empty() && controllers.empty() && groove == ClipGroove{}; }
+    MidiClipEnvelope velocityEnvelope, ccEnvelope;
+    bool empty() const noexcept { return notes.empty() && controllers.empty() && groove == ClipGroove{}
+        && velocityEnvelope.points.empty() && ccEnvelope.points.empty(); }
+    bool hasModulation() const noexcept { return !velocityEnvelope.points.empty() || !ccEnvelope.points.empty(); }
     bool validControllerPoint(MidiControllerPoint point) const noexcept {
         return point.tick >= 0 && point.tick < loopSteps * ticksPerStep
-            && point.controller >= 0 && point.controller <= MidiControllerPoint::pitchBend
+            && point.controller >= 0 && point.controller <= MidiControllerPoint::programChange
             && point.value >= 0 && point.value <= MidiControllerPoint::maxValue(point.controller);
     }
     bool setControllerPoint(MidiControllerPoint point) {
@@ -221,6 +290,9 @@ struct PianoRollPattern {
     bool valid() const noexcept {
         const std::size_t count = notes.size();
         if (count > maxNotes || !loopValid() || !groove.valid() || controllers.size() > maxControllerPoints) return false;
+        const auto length = static_cast<std::int64_t>(loopSteps) * ticksPerStep;
+        if (!velocityEnvelope.valid(timeline::ClipEnvelopeTarget::velocity, length)
+            || !ccEnvelope.valid(timeline::ClipEnvelopeTarget::cc, length)) return false;
         for (std::size_t i = 0; i < controllers.size(); ++i) {
             if (!validControllerPoint(controllers[i]) || (i > 0 && controllers[i - 1].key() >= controllers[i].key()))
                 return false;
@@ -318,6 +390,8 @@ struct PianoRollPattern {
     void clear() noexcept { notes.clear(); controllers.clear(); }
     void setLoopSteps(int length) noexcept {
         loopSteps = std::clamp(length, 1, maxLoopSteps);
+        velocityEnvelope.trim(static_cast<std::int64_t>(loopSteps) * ticksPerStep);
+        ccEnvelope.trim(static_cast<std::int64_t>(loopSteps) * ticksPerStep);
         std::erase_if(controllers, [this](auto point) { return point.tick >= loopSteps * ticksPerStep; });
         for (auto& n : notes) {
             const int start = std::min(toTicks(n.startStep), loopSteps * ticksPerStep - 1);
@@ -420,6 +494,8 @@ private:
 class PianoRollScheduler {
 public:
     static constexpr int expressionVoices = 16;
+    // A controller point as a loaded clip holds it: every scheduler keeps two clips' worth, so it is kept small.
+    struct LoadedControl { std::int32_t tick{}; std::uint16_t controller{}, value{}; };
     // Calls f(voice, value) for each note sounding with its expression, at the playhead. Allocation-free.
     template<class F>
     void expression(F&& f) const noexcept {
@@ -438,9 +514,10 @@ public:
         sampleRate = std::isfinite(rate) && rate > 0 ? rate : 44100.0;
         bpm = std::isfinite(tempo) && tempo > 0 ? std::clamp(tempo, 1.0, 1000.0) : 120.0;
         if (!play) stop(send);
+        sourceCcEnabled = true;
         if (const auto* fresh = mailbox.consume()) replace(*fresh, send);
         if (play && !running) {
-            running = true; untilStep = 0; step = -1; nextStep = 0; nextEvent = 0; cycle = 0;
+            running = true; untilStep = 0; step = -1; nextStep = 0; nextEvent = 0; nextControl = 0; cycle = 0;
             activeClip = loadedClip;
         }
     }
@@ -450,7 +527,7 @@ public:
         bpm = std::isfinite(tempo) && tempo > 0 ? std::clamp(tempo, 1.0, 1000.0) : 120.0;
         if (!play) stop(send);
         if (play && !running) {
-            running = true; untilStep = 0; step = -1; nextStep = 0; nextEvent = 0; cycle = 0;
+            running = true; untilStep = 0; step = -1; nextStep = 0; nextEvent = 0; nextControl = 0; cycle = 0;
             activeClip = loadedClip;
         }
     }
@@ -472,9 +549,10 @@ public:
     // come out the same however the timeline was entered). Notes that cover that
     // point sound immediately; what was playing is released first.
     template<class Send>
-    bool startAt(const PianoRollPattern& replacement, int clipIndex, double startStep, Send&& send) noexcept {
+    bool startAt(const PianoRollPattern& replacement, int clipIndex, double startStep, Send&& send, bool enableSourceCc = true) noexcept {
         if (!replacement.valid() || clipIndex < -1 || !std::isfinite(startStep) || startStep < 0.0) return false;
         stop(send);
+        sourceCcEnabled = enableSourceCc;
         pattern.assign(replacement);
         active.fill(false);
         held.fill(0); clearVoices();
@@ -485,7 +563,7 @@ public:
         cycle = static_cast<std::uint32_t>(startStep / loop);
         const int whole = std::min(static_cast<int>(wrapped), pattern.loopSteps - 1);
         intervalSamples = sampleRate * 60.0 / (bpm * 4.0);
-        running = true; step = -1; nextStep = whole;
+        running = true; step = -1; nextStep = whole; nextControl = 0;
         untilStep = -(wrapped - whole) * intervalSamples;   // the first sample lands part-way into the sixteenth
         quantizationPhase = whole % std::max(1, barSteps);
         rebuildEvents();
@@ -529,7 +607,7 @@ public:
         return quantizationPhase % quantizationSteps == 0;
     }
     // A clip with notes is sounding, so a legato launch has a position in its loop to carry on from.
-    bool playingClip() const noexcept { return running && step >= 0 && activeClip >= 0 && pattern.count > 0; }
+    bool playingClip() const noexcept { return running && step >= 0 && activeClip >= 0 && (pattern.count > 0 || pattern.cc.count > 0); }
     template<class Send>
     void launchPendingNow(Send&& send) noexcept {
         if (pending) activatePending(send);
@@ -543,6 +621,7 @@ public:
                 // End the previous cycle before dispatching any new-cycle starts.
                 dispatch(PianoRollPattern::fromTicks(pattern.loopSteps * PianoRollPattern::ticksPerStep), send);
                 nextEvent = 0;
+                nextControl = 0;
                 ++cycle;
             }
             if (pending && !synchronizedPending && launchBoundaryDue(pendingQuantizationSteps))
@@ -565,9 +644,11 @@ public:
     template<class Send>
     void stop(Send&& send) noexcept {
         for (std::size_t i = 0; i < pattern.count; ++i) if (active[i]) release(i, send);
-        running = false; reconcile = false; step = -1; nextStep = 0; nextEvent = 0; untilStep = 0;
+        restoreControls(send);
+        running = false; reconcile = false; step = -1; nextStep = 0; nextEvent = 0; nextControl = 0; untilStep = 0;
         quantizationPhase = 0; quantizationBar = 0;
         activeClip = -1;
+        lastSwitch = -1;   // the next play says which articulation again
     }
     // Ends every note and forgets the loaded clip and any queued one, so playing again starts nothing
     // (a track slot that leaves use, T1-04 C).
@@ -585,26 +666,63 @@ public:
     bool isRunning() const noexcept { return running; }
     std::uint32_t cycleCount() const noexcept { return cycle; }
     int loopLengthSteps() const noexcept { return pattern.loopSteps; }
+    template<class Send>
+    void setSourceCcEnabled(bool enabled, Send&& send) noexcept {
+        if (sourceCcEnabled == enabled) return;
+        if (sourceCcEnabled && pattern.cc.count != 0) restoreControl(1, send);
+        sourceCcEnabled = enabled;
+        reconcile = true;
+    }
 private:
     // The notes the scheduler plays, in fixed storage it owns: loading a pattern
     // copies its notes in, so the audio thread never allocates or frees memory.
+    struct LoadedEnvelope {
+        struct Point { std::int32_t tick{}; float value{}; };
+        std::array<Point, timeline::maxEnvelopePoints> points{};
+        std::size_t count{};
+        std::int64_t repeat{};
+        void assign(const MidiClipEnvelope& source) noexcept {
+            count = std::min(source.points.size(), points.size());
+            repeat = source.repeat;
+            for (std::size_t i = 0; i < count; ++i)
+                points[i] = {static_cast<std::int32_t>(source.points[i].tick), source.points[i].value};
+        }
+        double at(double tick, double fallback) const noexcept {
+            return timeline::envelopeValue(points.data(), count, timeline::envelopeTick(tick, repeat), fallback);
+        }
+    };
     struct Loaded {
         std::array<PianoRollNote, PianoRollPattern::maxNotes> notes{};
         std::size_t count{};
+        std::array<LoadedControl, PianoRollPattern::maxControllerPoints> controllers{};
+        std::size_t controls{};
+        LoadedEnvelope velocity, cc;
+        std::uint32_t channels{1};
         int loopSteps{PianoRollPattern::defaultLoopSteps};
         void assign(const PianoRollPattern& source) noexcept {
             count = std::min(source.notes.size(), PianoRollPattern::maxNotes);
             std::copy_n(source.notes.begin(), static_cast<std::ptrdiff_t>(count), notes.begin());
             loopSteps = source.loopSteps;
+            velocity.assign(source.velocityEnvelope); cc.assign(source.ccEnvelope);
             // A clip's live groove is applied here, once, so the scheduler plays the notes as the groove shapes them.
             if (source.groove.on()) for (std::size_t i = 0; i < count; ++i) notes[i] = source.groove.shape(notes[i], loopSteps);
+            controls = std::min(source.controllers.size(), PianoRollPattern::maxControllerPoints);
+            for (std::size_t i = 0; i < controls; ++i) {
+                const auto& point = source.controllers[i];
+                controllers[i] = {point.tick, static_cast<std::uint16_t>(point.controller), static_cast<std::uint16_t>(point.value)};
+            }
+            channels = 0;
+            for (std::size_t i = 0; i < count; ++i) channels |= 1u << std::clamp(notes[i].performance.channel, 0, 16);
+            if (channels == 0) channels = 1;
         }
         void assign(const Loaded& source) noexcept {
             count = source.count;
             std::copy_n(source.notes.begin(), count, notes.begin());
+            controls = source.controls; channels = source.channels; velocity = source.velocity; cc = source.cc;
+            std::copy_n(source.controllers.begin(), controls, controllers.begin());
             loopSteps = source.loopSteps;
         }
-        void clear() noexcept { count = 0; }
+        void clear() noexcept { count = 0; controls = 0; channels = 1; velocity = {}; cc = {}; }
     };
     static_assert(PianoRollPattern::maxNotes <= 65536);
     struct Event { int ticks{}; std::uint16_t note{}; bool on{}; };
@@ -631,6 +749,7 @@ private:
         const bool carry = pendingLegato && pendingClip >= 0 && playingClip() && pendingPattern.loopSteps > 0;
         const int resume = carry ? nextStep % pendingPattern.loopSteps : 0;
         for (std::size_t i = 0; i < pattern.count; ++i) if (active[i]) release(i, send);
+        restoreControls(send);
         pattern.assign(pendingPattern);
         active.fill(false);
         held.fill(0); clearVoices();
@@ -645,6 +764,7 @@ private:
         nextStep = resume;
         untilStep = 0;
         nextEvent = 0;
+        nextControl = 0;
         rebuildEvents();
         if (resume > 0) {
             const double ticks = resume * PianoRollPattern::ticksPerStep;
@@ -659,7 +779,18 @@ private:
     void press(std::size_t index, Send&& send) noexcept {
         const auto& n = pattern.notes[index];
         active[index] = true;
-        const auto velocity = n.playbackVelocity(cycle);
+        auto velocity = n.playbackVelocity(cycle);
+        if (pattern.velocity.count != 0)
+            velocity = std::clamp(velocity * static_cast<float>(pattern.velocity.at(samplePosition() * PianoRollPattern::ticksPerStep, 1.0)),
+                                  1.0f / 127.0f, 1.0f);
+        // REQ-10: the key switch goes just before the first note that asks for a different one.
+        if constexpr (requires { send.keySwitch(n, true); }) {
+            if (n.performance.keySwitch >= 0 && n.performance.keySwitch != lastSwitch) {
+                lastSwitch = n.performance.keySwitch;
+                send.keySwitch(n, true);
+                send.keySwitch(n, false);
+            }
+        }
         if (n.performance.portamento) {
             if constexpr (requires { send.slide(n, velocity, 1); }) {
                 const double remaining = n.startStep + n.lengthSteps - std::max(n.startStep, samplePosition());
@@ -711,6 +842,62 @@ private:
         send(note.pitch, velocity, on);
     }
     void clearVoices() noexcept { voiceNote.fill(-1); voicesInUse = 0; }
+    static constexpr std::size_t controllerCount = MidiControllerPoint::programChange + 1;
+    template<class Send>
+    static constexpr bool sendsControls = std::is_invocable_v<Send&, ClipControl>;
+    template<class Send>
+    void sendControl(int controller, int value, Send&& send) noexcept {
+        if constexpr (sendsControls<Send>) {
+            sent[static_cast<std::size_t>(controller)] = static_cast<std::int16_t>(value);
+            send(ClipControl{controller, value, pattern.channels});
+        }
+    }
+    // Where a controller rests when no clip is moving it, or -1 for one that keeps its last value.
+    static constexpr int restValue(int controller) noexcept {
+        if (controller == MidiControllerPoint::pitchBend) return 8192;
+        return controller == 1 || controller == 64 || controller == MidiControllerPoint::channelPressure ? 0 : -1;
+    }
+    template<class Send>
+    void restoreControl(int controller, Send&& send) noexcept {
+        const auto index = static_cast<std::size_t>(controller);
+        const int rest = restValue(controller);
+        if (sent[index] >= 0 && rest >= 0 && sent[index] != rest) sendControl(controller, rest, send);
+        sent[index] = -1;
+    }
+    template<class Send>
+    void restoreControls(Send&& send) noexcept {
+        if constexpr (sendsControls<Send>)
+            for (int controller : {1, 64, MidiControllerPoint::pitchBend, MidiControllerPoint::channelPressure})
+                restoreControl(controller, send);
+        sent.fill(-1);
+    }
+    // The playhead was moved or the clip edited: each controller takes the value it would have had by playing here.
+    template<class Send>
+    void chaseControls(double ticks, Send&& send) noexcept {
+        std::array<std::int16_t, controllerCount> latest;
+        latest.fill(-1);
+        std::array<bool, controllerCount> present{};
+        nextControl = 0;
+        for (std::size_t i = 0; i < pattern.controls; ++i) {
+            const auto& point = pattern.controllers[i];
+            const auto index = static_cast<std::size_t>(point.controller);
+            if (point.tick <= ticks + tickTolerance) nextControl = i + 1;
+            if (index >= controllerCount || (index == 1 && sourceCcEnabled && pattern.cc.count != 0)) continue;
+            present[index] = true;
+            if (point.tick > ticks + tickTolerance && cycle == 0) continue;   // a later point counts only once the loop has come round
+            latest[index] = static_cast<std::int16_t>(point.value);
+        }
+        // Points from the pass before come first in time, so this pass's earlier points win.
+        for (std::size_t i = 0; i < nextControl; ++i) {
+            const auto index = static_cast<std::size_t>(pattern.controllers[i].controller);
+            if (index < controllerCount && !(index == 1 && sourceCcEnabled && pattern.cc.count != 0)) latest[index] = static_cast<std::int16_t>(pattern.controllers[i].value);
+        }
+        for (std::size_t i = 0; i < controllerCount; ++i) {
+            if (i == 1 && sourceCcEnabled && pattern.cc.count != 0) continue;
+            if (!present[i]) restoreControl(static_cast<int>(i), send);   // its lane was deleted
+            else if (latest[i] >= 0 && latest[i] != sent[i]) sendControl(static_cast<int>(i), latest[i], send);
+        }
+    }
     template<class Send>
     void dispatch(double position, Send&& send) noexcept {
         const double ticks = position * PianoRollPattern::ticksPerStep;
@@ -725,6 +912,23 @@ private:
             if (note.performance.portamento == slide && !active[index] && covers(note, position) && shouldPlay(note))
                 press(index, send);
         };
+        // Controllers apply after the releases and before the notes that start with them.
+        if (reconcile) {
+            if constexpr (sendsControls<Send>) chaseControls(ticks, send);
+        } else {
+            for (; nextControl < pattern.controls && pattern.controllers[nextControl].tick <= ticks + tickTolerance;
+                 ++nextControl) {
+                const auto& control = pattern.controllers[nextControl];
+                if (control.controller != 1 || !sourceCcEnabled || pattern.cc.count == 0)
+                    sendControl(control.controller, control.value, send);
+            }
+        }
+        if constexpr (sendsControls<Send>) {
+            if (sourceCcEnabled && pattern.cc.count != 0) {
+                const int value = std::clamp(static_cast<int>(std::lround(pattern.cc.at(ticks, 0.0) * 127.0)), 0, 127);
+                if (sent[1] != value) sendControl(1, value, send);
+            }
+        }
         // Note-ons precede slide targets within the same rendered sample.
         if (reconcile) {
             for (bool slide : {false, true})
@@ -755,10 +959,12 @@ private:
         // this fixed storage (no allocation on the audio thread).
         std::sort(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(eventCount), less);
         nextEvent = 0;
+        nextControl = 0;
         if (step >= 0) {
             const double ticks = samplePosition() * PianoRollPattern::ticksPerStep;
             // Events exactly at the next sample position must still dispatch.
             while (nextEvent < eventCount && events[nextEvent].ticks < ticks - tickTolerance) ++nextEvent;
+            while (nextControl < pattern.controls && pattern.controllers[nextControl].tick < ticks - tickTolerance) ++nextControl;
         }
     }
     template<class Send>
@@ -808,8 +1014,11 @@ private:
     std::array<std::uint16_t, 17 * 128> held{};
     std::array<int, expressionVoices> voiceNote{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // MIDI-08 part 2
     int voicesInUse{};
+    int lastSwitch{-1};
     std::array<Event, PianoRollPattern::maxNotes * 2> events{};
-    std::size_t eventCount{}, nextEvent{};
+    std::size_t eventCount{}, nextEvent{}, nextControl{};
+    // What this clip last sent for each controller, or -1 for one it has not touched.
+    std::array<std::int16_t, controllerCount> sent = [] { std::array<std::int16_t, controllerCount> a{}; a.fill(-1); return a; }();
     double sampleRate{44100.0}, bpm{120.0}, untilStep{}, intervalSamples{1.0};
     int step{-1}, nextStep{};
     std::uint32_t cycle{};
@@ -819,5 +1028,6 @@ public:
 private:
     std::uint32_t quantizationBar{};   // whole bars of the transport since it started (counted at each sixteenth step)
     bool running{}, reconcile{}, pending{}, synchronizedPending{}, pendingLegato{};
+    bool sourceCcEnabled{true};
 };
 }

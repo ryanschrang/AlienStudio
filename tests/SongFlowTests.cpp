@@ -87,6 +87,16 @@ static juce::Button* namedButton(TopBar& bar, const char* name) {
         if (auto* b = dynamic_cast<juce::Button*>(child); b != nullptr && b->getName() == name) return b;
     return nullptr;
 }
+// PARITY-24: a typed tempo may have two decimals; anything that is not a number changes nothing.
+static void typedTempo() {
+    TopBar bar;
+    double changed = 0;
+    bar.onTempoChanged = [&](double bpm) { changed = bpm; };
+    require(bar.typeTempo(" 174.5 ") && bar.tempoValue() == 174.5 && changed == 174.5, "a typed fraction sets the tempo");
+    require(!bar.typeTempo("fast") && !bar.typeTempo("") && !bar.typeTempo("12x") && bar.tempoValue() == 174.5, "text that is not a number is refused");
+    require(!bar.typeTempo("1000") && !bar.typeTempo("19") && bar.tempoValue() == 174.5, "a tempo outside 20 to 999 is refused");
+    std::cout << "PASS: typed tempo\n";
+}
 static void tempoControls() {
     TopBar bar;
     bar.setSize(1400, TopBar::height);
@@ -250,6 +260,7 @@ int main(int argc,char** argv) {
     viewSwitch();
     moreListContents();
     songModeSwitch();
+    typedTempo();
     tempoControls();
     ::layout();
     progressionEditorChecks(argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]) : juce::File{});

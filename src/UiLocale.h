@@ -62,6 +62,9 @@ enum class Id {
     openProject,
     openRecent,
     clearRecentProjects,
+    openPluginsOff,
+    importTracks,
+    loadOffPlugins,
     save,
     saveAs,
     savePortable,
@@ -116,12 +119,36 @@ enum class Id {
     // Options / Help / Tools
     audioSettings,
     midiInputControllerSettings,
+    oscRemoteSettings,
     pluginInstrumentsFx,
     recoverRecordedTakes,
     themeShortcutsScaling,
     commandPalette,
+    userManual,
+    whatsNew,
     aboutAlienStudio,
     scriptConsole,
+
+    // OSC settings panel (PARITY-19)
+    oscSettingsTitle,
+    oscEnableListen,
+    oscListenPort,
+    oscEnableFeedback,
+    oscFeedbackHost,
+    oscFeedbackPort,
+    oscApply,
+    oscEnableClockFollow,
+    oscClockHint,
+    oscAddressMap,
+    oscAddressMapHint,
+    oscBadMapping,
+    oscSecurityHint,
+    oscBadListenPort,
+    oscBadFeedbackPort,
+    oscBadHost,
+    oscSamePortWarning,
+    oscSaveFailed,
+    oscSaved,
 
     // Toolbar chrome
     toolbarAudioSettings,
@@ -148,6 +175,8 @@ enum class Id {
     appearanceShortcutsHeading,
     appearanceSetShortcut,
     appearanceClear,
+    appearanceWheel,
+    appearanceEditorTabs,
     appearanceResetShortcuts,
     appearanceStatusSaved,
     appearanceStatusFallback,
@@ -207,6 +236,9 @@ inline const char* english(Id id) {
         case Id::openProject: return "Open project...";
         case Id::openRecent: return "Open recent";
         case Id::clearRecentProjects: return "Clear recent projects";
+        case Id::openPluginsOff: return "Open project with plugins off...";
+        case Id::importTracks: return "Import tracks from project...";
+        case Id::loadOffPlugins: return "Load switched-off plugins";
         case Id::save: return "Save";
         case Id::saveAs: return "Save as...";
         case Id::savePortable: return "Save portable copy...";
@@ -253,12 +285,34 @@ inline const char* english(Id id) {
         case Id::recordingOptions: return "Recording options...";
         case Id::audioSettings: return "Audio settings...";
         case Id::midiInputControllerSettings: return "MIDI input / controller settings...";
+        case Id::oscRemoteSettings: return "OSC remote control...";
         case Id::pluginInstrumentsFx: return "Plugin instruments & FX...";
         case Id::recoverRecordedTakes: return "Recover recorded takes...";
         case Id::themeShortcutsScaling: return "Theme, shortcuts and scaling...";
         case Id::commandPalette: return "Command palette...";
+        case Id::userManual: return "User manual";
+        case Id::whatsNew: return "What's New";
         case Id::aboutAlienStudio: return "About Alien Studio...";
         case Id::scriptConsole: return "Script Console...";
+        case Id::oscSettingsTitle: return "OSC remote control";
+        case Id::oscEnableListen: return "Listen for OSC (UDP, no password)";
+        case Id::oscListenPort: return "Listen port";
+        case Id::oscEnableFeedback: return "Send feedback (transport, tempo, mute, solo)";
+        case Id::oscFeedbackHost: return "Feedback host";
+        case Id::oscFeedbackPort: return "Feedback port";
+        case Id::oscApply: return "Apply";
+        case Id::oscEnableClockFollow: return "Follow OSC clock when Sync: OSC is selected";
+        case Id::oscClockHint: return "Clock whitelist: /tempo, /beat, /transport/play|stop (and /alien/transport/…). Choose Sync: OSC in the top bar.";
+        case Id::oscAddressMap: return "Custom addresses";
+        case Id::oscAddressMapHint: return "One per line: your address, a space, then the built-in address it stands for, e.g. /fader1 /track/1/volume";
+        case Id::oscBadMapping: return "Custom address line %1 is not valid: use a new plain address, then a built-in one.";
+        case Id::oscSecurityHint: return "OSC has no authentication. Anyone on the network can send the whitelisted controls while listen is on. Prefer a trusted LAN or leave it off.";
+        case Id::oscBadListenPort: return "Listen port must be 1024–65535.";
+        case Id::oscBadFeedbackPort: return "Feedback port must be 1024–65535.";
+        case Id::oscBadHost: return "Feedback host must be a non-empty hostname or address without spaces.";
+        case Id::oscSamePortWarning: return "Listen and feedback cannot share the same localhost port (echo loop).";
+        case Id::oscSaveFailed: return "Could not save OscRemote.xml.";
+        case Id::oscSaved: return "Saved on this computer. Song files are unchanged.";
         case Id::toolbarAudioSettings: return "Audio settings";
         case Id::toolbarMidi: return "MIDI";
         case Id::tooltipAudioSettings: return "Audio input/output device, sample rate and buffer size (Ctrl+,)";
@@ -281,6 +335,8 @@ inline const char* english(Id id) {
         case Id::appearanceShortcutsHeading: return "Shortcuts";
         case Id::appearanceSetShortcut: return "Set shortcut";
         case Id::appearanceClear: return "Clear";
+        case Id::appearanceWheel: return "Mouse wheel moves faders and knobs";
+        case Id::appearanceEditorTabs: return "Open plugin editors in one tabbed window";
         case Id::appearanceResetShortcuts: return "Reset shortcuts";
         case Id::appearanceStatusSaved: return "Saved on this computer. Song files are unchanged. Editors keep their own keys.";
         case Id::appearanceStatusFallback: return "Custom skin could not be read. Showing Graphite.";
@@ -331,6 +387,9 @@ inline const char* spanish(Id id) {
         case Id::openProject: return "Abrir proyecto...";
         case Id::openRecent: return "Abrir recientes";
         case Id::clearRecentProjects: return "Borrar proyectos recientes";
+        case Id::openPluginsOff: return "Abrir proyecto con plugins desactivados...";
+        case Id::importTracks: return "Importar pistas de un proyecto...";
+        case Id::loadOffPlugins: return "Cargar los plugins desactivados";
         case Id::save: return "Guardar";
         case Id::saveAs: return "Guardar como...";
         case Id::savePortable: return "Guardar copia portable...";
@@ -377,12 +436,34 @@ inline const char* spanish(Id id) {
         case Id::recordingOptions: return "Opciones de grabación...";
         case Id::audioSettings: return "Ajustes de audio...";
         case Id::midiInputControllerSettings: return "Entrada MIDI / ajustes de controlador...";
+        case Id::oscRemoteSettings: return "Control remoto OSC...";
         case Id::pluginInstrumentsFx: return "Instrumentos y efectos plugin...";
         case Id::recoverRecordedTakes: return "Recuperar tomas grabadas...";
         case Id::themeShortcutsScaling: return "Tema, atajos y escala...";
         case Id::commandPalette: return "Paleta de comandos...";
+        case Id::userManual: return "Manual de usuario";
+        case Id::whatsNew: return "Novedades";
         case Id::aboutAlienStudio: return "Acerca de Alien Studio...";
         case Id::scriptConsole: return "Consola de scripts...";
+        case Id::oscSettingsTitle: return "Control remoto OSC";
+        case Id::oscEnableListen: return "Escuchar OSC (UDP, sin contraseña)";
+        case Id::oscListenPort: return "Puerto de escucha";
+        case Id::oscEnableFeedback: return "Enviar feedback (transporte, tempo, mute, solo)";
+        case Id::oscFeedbackHost: return "Host de feedback";
+        case Id::oscFeedbackPort: return "Puerto de feedback";
+        case Id::oscApply: return "Aplicar";
+        case Id::oscEnableClockFollow: return "Seguir reloj OSC cuando Sync: OSC está seleccionado";
+        case Id::oscClockHint: return "Reloj: /tempo, /beat, /transport/play|stop (y /alien/transport/…). Elija Sync: OSC en la barra superior.";
+        case Id::oscAddressMap: return "Direcciones propias";
+        case Id::oscAddressMapHint: return "Una por línea: su dirección, un espacio y la dirección integrada que sustituye, p. ej. /fader1 /track/1/volume";
+        case Id::oscBadMapping: return "La línea %1 de direcciones propias no es válida: use una dirección nueva y simple, y luego una integrada.";
+        case Id::oscSecurityHint: return "OSC no tiene autenticación. Cualquiera en la red puede enviar los controles permitidos mientras la escucha esté activa. Prefiera una red de confianza o déjelo apagado.";
+        case Id::oscBadListenPort: return "El puerto de escucha debe ser 1024–65535.";
+        case Id::oscBadFeedbackPort: return "El puerto de feedback debe ser 1024–65535.";
+        case Id::oscBadHost: return "El host de feedback debe ser un nombre o dirección no vacío sin espacios.";
+        case Id::oscSamePortWarning: return "Escucha y feedback no pueden compartir el mismo puerto en localhost (bucle).";
+        case Id::oscSaveFailed: return "No se pudo guardar OscRemote.xml.";
+        case Id::oscSaved: return "Guardado en este equipo. Los archivos de canción no cambian.";
         case Id::toolbarAudioSettings: return "Ajustes de audio";
         case Id::toolbarMidi: return "MIDI";
         case Id::tooltipAudioSettings: return "Dispositivo de entrada/salida, frecuencia de muestreo y tamaño de búfer (Ctrl+,)";
@@ -405,6 +486,8 @@ inline const char* spanish(Id id) {
         case Id::appearanceShortcutsHeading: return "Atajos";
         case Id::appearanceSetShortcut: return "Asignar atajo";
         case Id::appearanceClear: return "Quitar";
+        case Id::appearanceWheel: return "La rueda del ratón mueve faders y potenciómetros";
+        case Id::appearanceEditorTabs: return "Abrir los editores de plugins en una sola ventana con pestañas";
         case Id::appearanceResetShortcuts: return "Restablecer atajos";
         case Id::appearanceStatusSaved: return "Guardado en este equipo. Los archivos de canción no cambian. Los editores conservan sus propias teclas.";
         case Id::appearanceStatusFallback: return "No se pudo leer la piel personalizada. Mostrando Graphite.";

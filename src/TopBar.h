@@ -7,6 +7,7 @@
 #include "ViewModes.h"
 #include "Tuning.h"
 #include "TapTempo.h"
+#include "TempoCommands.h"
 #include <algorithm>
 #include <array>
 #include <functional>
@@ -15,6 +16,19 @@ namespace alien {
 
 // Application top bar: brand, view switch, transport (play + LCD with tempo)
 // and project file actions. It only reports intent through callbacks.
+// The tempo field. Dragging and the wheel move in whole BPM (hold Ctrl for hundredths); right-click types a value.
+struct TempoSlider final : juce::Slider {
+    using juce::Slider::Slider;
+    std::function<void()> onType;
+    double snapValue(double value, DragMode) override {
+        return juce::ModifierKeys::currentModifiers.isCommandDown() ? value : std::round(value);
+    }
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (e.mods.isPopupMenu()) { if (onType) onType(); return; }
+        juce::Slider::mouseDown(e);
+    }
+};
+
 class TopBar final : public juce::Component {
 public:
     static constexpr int height = 92;
@@ -90,6 +104,7 @@ public:
         syncSource.addItem("Sync: MIDI Clock", 2);
         syncSource.addItem("Sync: Ableton Link", 3);
         syncSource.addItem("Sync: MTC / SMPTE", 4);
+        syncSource.addItem("Sync: OSC", 5);
         syncSource.setSelectedId(1, juce::dontSendNotification);
         syncSource.setTooltip("Choose the external transport clock source");
         syncSource.onChange = [this] { if (onSyncSourceChanged) onSyncSourceChanged(syncSource.getSelectedId() - 1); };
@@ -141,14 +156,16 @@ public:
         addAndMakeVisible(transportDisplay);
         tempo.setSliderStyle(juce::Slider::LinearBarVertical);
         tempo.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        tempo.setRange(alien::tap_tempo::minBpm, alien::tap_tempo::maxBpm, 1);
+        tempo.setRange(alien::tap_tempo::minBpm, alien::tap_tempo::maxBpm, 0.01);
+        tempo.textFromValueFunction = [](double value) { return alien::tempo_edit::bpmText(value); };
         tempo.setValue(120, juce::dontSendNotification);
+        tempo.onType = [this] { askForTempo(); };
         tempo.setName("Tempo");
-        tempo.setTooltip("Tempo in beats per minute. Drag up/down or use the mouse wheel; double-click resets to 120. Range 20 to 999.");
+        tempo.setTooltip("Tempo in beats per minute. Drag up/down or use the mouse wheel (Ctrl for hundredths); right-click to type it; double-click resets to 120. Range 20 to 999.");
         tempo.setDoubleClickReturnValue(true, 120.0);
         tempo.setMouseDragSensitivity(900);   // about one BPM per pixel across 20 to 999
         tempo.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        tempo.onValueChange = [this] { if (onTempoChanged) onTempoChanged(static_cast<int>(tempo.getValue())); };
+        tempo.onValueChange = [this] { if (onTempoChanged) onTempoChanged(tempo.getValue()); };
         tempo.onDragEnd = [this] { if (onTempoCommitted) onTempoCommitted(); };
 
         for (auto* b : {&newButton, &openButton, &saveButton, &portableButton, &undoButton, &redoButton}) {
@@ -222,7 +239,7 @@ public:
     int loopRecordLength() const noexcept { return loopRecordBars; }
     std::function<void()> onPlayToggled, onTempoCommitted, onNew, onOpen, onSave, onSavePortable, onUndo, onRedo;
     std::function<void(bool)> onSongModeToggled;   // the "Song mode" switch was clicked (true: on)
-    std::function<void(int)> onTempoChanged;
+    std::function<void(double)> onTempoChanged;
     std::function<void(int)> onSyncSourceChanged; // 0 internal, 1 MIDI Clock, 2 Ableton Link, 3 MIDI Time Code
 
     void setActiveView(int index) {
@@ -271,12 +288,21 @@ public:
     // One nudge step is 1 BPM, or 5 with Shift held; the change goes through the same path as a drag.
     void nudgeTempo(int direction) {
         const int step = juce::ModifierKeys::currentModifiers.isShiftDown() ? 5 : 1;
-        tempo.setValue(alien::tap_tempo::nudged(static_cast<int>(tempo.getValue()), direction * step), juce::sendNotificationSync);
+        tempo.setValue(alien::tap_tempo::nudged(tempo.getValue(), direction * step), juce::sendNotificationSync);
     }
     void tapTempo() { tapTempoButton.onClick(); }
-    void setTempo(int bpm) { tempo.setValue(bpm, juce::dontSendNotification); }
+    // What the typing box does with its text: false (and no change) unless it is a number from 20 to 999.
+    bool typeTempo(const juce::String& typed) {
+        const auto text = typed.trim();
+        if (text.isEmpty() || !text.containsOnly("0123456789.") || text.indexOfChar('.') != text.lastIndexOfChar('.')) return false;
+        const double bpm = text.getDoubleValue();
+        if (bpm < alien::tap_tempo::minBpm || bpm > alien::tap_tempo::maxBpm) return false;
+        tempo.setValue(alien::tempo_edit::rounded(bpm), juce::sendNotificationSync);
+        return true;
+    }
+    void setTempo(double bpm) { tempo.setValue(bpm, juce::dontSendNotification); }
     bool isTempoDragging() const { return tempo.isMouseButtonDown(); }
-    int tempoValue() const { return static_cast<int>(tempo.getValue()); }
+    double tempoValue() const { return tempo.getValue(); }
     void openRecordingOptions() { showRecordOptions(); }
 
     void setBusy(bool busy) {
@@ -369,6 +395,17 @@ public:
     }
 
 private:
+    void askForTempo() {
+        auto* window = new juce::AlertWindow("Tempo", "Beats per minute, 20 to 999.", juce::MessageBoxIconType::NoIcon, this);
+        window->addTextEditor("bpm", alien::tempo_edit::bpmText(tempo.getValue()));
+        window->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<TopBar> safe(this);
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result) {
+            if (safe != nullptr && result == 1) safe->typeTempo(window->getTextEditorContents("bpm"));
+        }), true);
+    }
+
     void showRecordOptions() {
         namespace rm = recordmenu;
         const auto& current = recordSettings;
@@ -549,7 +586,7 @@ private:
     ProjectTuning tuning;   // MIDI-09: the project's, as last shown
     int loopRecordBars{};
     int recordPhase{RecordControls::idle};
-    juce::Slider tempo{juce::Slider::LinearBarVertical, juce::Slider::NoTextBox};
+    TempoSlider tempo{juce::Slider::LinearBarVertical, juce::Slider::NoTextBox};
     ui::TransportDisplay transportDisplay{tempo};
     juce::Rectangle<int> viewSwitchBounds;
 };

@@ -4,6 +4,7 @@
 #include "SessionProject.h"
 #include "DrumPadFxJson.h"
 #include "ControllerMappingJson.h"
+#include "UserSynthPatch.h"
 
 namespace alien {
 
@@ -54,6 +55,8 @@ void SessionProjectData::resize(int tracks, int scenes) {
     drumPads.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), initialDrumPads());
     trackSettings.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), TrackSettings{});
     trackNames.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), juce::String{});
+    articulations.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), {});
+    trackNotes.assign(static_cast<std::size_t>(juce::jmax(0, tracks)), {});
     trackColours.clear();
     for (int t = 0; t < tracks; ++t) trackColours.push_back(t);
     sceneNames.assign(static_cast<std::size_t>(juce::jmax(0, scenes)), juce::String{});
@@ -107,13 +110,14 @@ bool SessionProjectData::valid() const noexcept {
         || bpm < timeline::minTempo || bpm > timeline::maxTempo || synthPreset < 0 || synthPreset >= presetCount || !validMasterGain(masterGain)
         || !validCrossfadePosition(crossfadePosition) || !musicalScale.valid()
         || !recording.valid() || !tuning.valid() || !exportSettings.valid()
-        || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns))
+        || !controller_map::validTable(controllerMappings, maxSessionScenes, maxReturns)
+        || (synthUsesCustom && !user_synth::validLive(synthPreset, synthPatch)))
         return false;
-    if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty() || !masterPlugins.padInserts.empty()) return false;
+    if (plugins.size() != trackSettings.size() || !masterPlugins.valid() || !masterPlugins.instrument.descriptionXml.isEmpty() || !masterPlugins.layers.empty() || !masterPlugins.midiEffect.empty() || !masterPlugins.padInserts.empty()) return false;
     for (const auto& pluginRack : plugins) if (!pluginRack.valid()) return false;
     for (std::size_t r = 0; r < returns.size(); ++r) {
         const auto& pluginRack = returnPlugins[r];
-        if (!returns[r].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.padInserts.empty()
+        if (!returns[r].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.midiEffect.empty() || !pluginRack.padInserts.empty()
             || (!returns[r].used && !pluginRack.effects.empty())) return false;
     }
     // Nothing points at a return that does not exist: no send level or pre-fader switch, no send automation.
@@ -125,7 +129,7 @@ bool SessionProjectData::valid() const noexcept {
     for (const auto& vca : vcas) if (!vca.valid()) return false;
     for (std::size_t b = 0; b < buses.size(); ++b) {
         const auto& pluginRack = busPlugins[b];
-        if (!buses[b].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.padInserts.empty()
+        if (!buses[b].valid() || !pluginRack.valid() || !pluginRack.instrument.descriptionXml.isEmpty() || !pluginRack.layers.empty() || !pluginRack.midiEffect.empty() || !pluginRack.padInserts.empty()
             || (!buses[b].used && !pluginRack.effects.empty())) return false;
     }
     // Cells that share a link hold the same content (the file repeats it in each).
@@ -136,7 +140,7 @@ bool SessionProjectData::valid() const noexcept {
             const auto found = std::find_if(firsts.begin(), firsts.end(), [&](const auto& f) { return f.first == clip.link; });
             if (found == firsts.end()) { firsts.push_back({clip.link, &clip}); continue; }
             const PianoRollPattern& a = clip.pattern; const PianoRollPattern& b = found->second->pattern;
-            if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.controllers != b.controllers || a.notes.size() != b.notes.size()) return false;
+            if (clip.audioFilePath != found->second->audioFilePath || a.loopSteps != b.loopSteps || a.controllers != b.controllers || a.velocityEnvelope != b.velocityEnvelope || a.ccEnvelope != b.ccEnvelope || a.notes.size() != b.notes.size()) return false;
             for (std::size_t i = 0; i < a.notes.size(); ++i)
                 if (a.notes[i].pitch != b.notes[i].pitch || a.notes[i].startStep != b.notes[i].startStep || a.notes[i].lengthSteps != b.notes[i].lengthSteps
                     || a.notes[i].velocity != b.notes[i].velocity || a.notes[i].probability != b.notes[i].probability || a.notes[i].performance != b.notes[i].performance) return false;
@@ -236,14 +240,14 @@ bool SessionProjectData::valid() const noexcept {
     }
     for (const auto& r : timeline.regions)
         if (r.rackClip != 0 && (!r.isPattern() || rackIndex(r.rackClip) != r.source)) return false;
-    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes})
+    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes, &timeline.parked})
         for (const auto& r : *list)
             if (r.playsCell() && clips[static_cast<std::size_t>(r.source)][static_cast<std::size_t>(r.row)].rackClip != 0) return false;
-    for (const auto* list : {&timeline.frozenOriginals, &timeline.takes})
+    for (const auto* list : {&timeline.frozenOriginals, &timeline.takes, &timeline.parked})
         for (const auto& r : *list) if (r.rackClip != 0) return false;
     for (const auto& [id, clip] : placementClips)
         if (id == 0 || clip.audioFilePath.isNotEmpty() || clip.link != 0 || clip.rackClip != 0 || !clip.pattern->valid()) return false;
-    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals})
+    for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes, &timeline.parked})
         for (const auto& region : *list) if (region.clip != 0 && placementClips.count(region.clip) == 0) return false;
     for (std::size_t i = 0; i < stepPitches.size(); ++i)
         if (stepPitches[i] < 0 || stepPitches[i] > 127
@@ -317,6 +321,17 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         g->setProperty("seed", static_cast<juce::int64>(pattern.groove.seed));
         clipObject->setProperty("groove", grooveValue);
     }
+    for (const auto& [name, envelope] : {std::pair{"midiVelocityEnvelope", &pattern.velocityEnvelope},
+                                        std::pair{"midiCcEnvelope", &pattern.ccEnvelope}}) {
+        if (envelope->points.empty()) continue;
+        auto encoded = juce::var(new juce::DynamicObject());
+        juce::Array<juce::var> points;
+        for (const auto& point : envelope->points)
+            points.add(juce::Array<juce::var>{static_cast<int>(point.tick), static_cast<double>(point.value)});
+        encoded.getDynamicObject()->setProperty("points", points);
+        if (envelope->repeat != 0) encoded.getDynamicObject()->setProperty("repeat", static_cast<int>(envelope->repeat));
+        clipObject->setProperty(name, encoded);
+    }
     if (!pattern.controllers.empty()) {
         juce::Array<juce::var> points;
         for (auto point : pattern.controllers) {
@@ -363,6 +378,7 @@ juce::var projectClipToVar(const SessionProjectClip& clip) {
         if (note.performance.channel != 0) noteObject->setProperty("colourChannel", note.performance.channel);
         if (note.performance.velocityDeviation != 0) noteObject->setProperty("velocityDeviation", note.performance.velocityDeviation);
         if (note.performance.portamento) noteObject->setProperty("portamento", true);
+        if (note.performance.keySwitch >= 0) noteObject->setProperty("keySwitch", note.performance.keySwitch);
         if (note.expression.present) {   // format 56 (MIDI-08 part 2)
             auto expression = juce::var(new juce::DynamicObject());
             juce::Array<juce::var> bend, pressure, slide;
@@ -437,6 +453,7 @@ juce::var trackFoldersToVar(const TrackFolders& folders) {
         o->setProperty("id", static_cast<int>(folder.id));
         o->setProperty("name", juce::String(folder.name));
         o->setProperty("collapsed", folder.collapsed);
+        if (folder.linkParameters) o->setProperty("linkParameters", true);
         juce::Array<juce::var> members;
         for (const auto id : folder.members) members.add(trackIdText(id));
         o->setProperty("members", juce::var(members));
@@ -467,6 +484,9 @@ bool trackFoldersFromVar(const juce::var& value, TrackFolders& folders) {
             if (!parsed) return false;
             folder.members.push_back(TrackId{parsed->value});
         }
+        const auto link = o->getProperty("linkParameters");
+        if (!link.isVoid() && !link.isBool()) return false;
+        folder.linkParameters = static_cast<bool>(link);
         saved.push_back(std::move(folder));
     }
     return folders.restore(std::move(saved), static_cast<std::uint32_t>(static_cast<int>(next)));
@@ -549,7 +569,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
     rootObject->setProperty("legacyRackSceneLaunch", project.legacyRackSceneLaunch);
     rootObject->setProperty("selectedTrack", project.selectedTrack);
     rootObject->setProperty("selectedScene", project.selectedScene);
-    rootObject->setProperty("bpm", project.bpm);
+    // A whole tempo stays a whole number in the file, as before format 109.
+    rootObject->setProperty("bpm", project.bpm == std::floor(project.bpm) ? juce::var(static_cast<int>(project.bpm)) : juce::var(project.bpm));
     auto* musicalScale = new juce::DynamicObject();
     musicalScale->setProperty("defined", project.musicalScale.defined);
     musicalScale->setProperty("root", project.musicalScale.rootPitchClass);
@@ -599,6 +620,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         rootObject->setProperty("controllerMappings", juce::var(mappings));
     }
     rootObject->setProperty("synthPreset", project.synthPreset);
+    if (project.synthUsesCustom) rootObject->setProperty("synthPatch", user_synth::toVar(project.synthPreset, project.synthPatch)); // format 119
     if (!project.synthDrum.isDefault()) rootObject->setProperty("synthDrum", rack::detail::drumToVar(project.synthDrum));   // format 60
     if (!project.synthStrings.isDefault()) rootObject->setProperty("synthStrings", rack::detail::stringsToVar(project.synthStrings));
     rootObject->setProperty("masterGain", project.masterGain);
@@ -669,6 +691,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         auto value = juce::var(new juce::DynamicObject());
         auto* object = value.getDynamicObject();
         object->setProperty("preset", track.preset);
+        if (track.usesCustomPatch) object->setProperty("userPatch", user_synth::toVar(track.preset, track.customPatch));   // format 125
         object->setProperty("instrument", track.instrument);
         object->setProperty("gain", track.gain);
         object->setProperty("pan", track.pan);
@@ -720,6 +743,16 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         object->setProperty("sends", juce::var(sends));
         object->setProperty("name", project.trackNames[t]);
         object->setProperty("colour", project.trackColours[t]);
+        if (t < project.trackNotes.size() && project.trackNotes[t].isNotEmpty()) object->setProperty("notes", project.trackNotes[t]);   // format 121
+        if (t < project.articulations.size() && !project.articulations[t].empty()) {
+            juce::Array<juce::var> list;
+            for (const auto& a : project.articulations[t]) {
+                auto* entry = new juce::DynamicObject();
+                entry->setProperty("name", a.name); entry->setProperty("key", a.key);
+                list.add(juce::var(entry));
+            }
+            object->setProperty("articulations", juce::var(list));
+        }
         settings.add(value);
     }
     rootObject->setProperty("trackSettings", juce::var(settings));
@@ -746,7 +779,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         juce::Array<juce::var> triggers;
         for (const auto& t : project.sceneTriggers) {
             auto entry = juce::var(new juce::DynamicObject());
-            entry.getDynamicObject()->setProperty("tempo", t.tempo);
+            const bool whole = t.tempo == std::floor(t.tempo);   // a whole tempo stays an integer
+            entry.getDynamicObject()->setProperty("tempo", whole ? juce::var(static_cast<int>(t.tempo)) : juce::var(t.tempo));
             entry.getDynamicObject()->setProperty("numerator", t.numerator);
             entry.getDynamicObject()->setProperty("denominator", t.denominator);
             triggers.add(entry);
@@ -790,6 +824,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                     o->setProperty("filter", s.filter); o->setProperty("cutoff", static_cast<double>(s.cutoff)); o->setProperty("choke", s.choke);
                     if (s.layered()) { o->setProperty("layerOf", s.layerOf); o->setProperty("velMin", s.velMin); o->setProperty("velMax", s.velMax); }   // format 84
                     if (s.gate) o->setProperty("gate", true);   // format 90
+                    if (s.keepLength) o->setProperty("keepLength", true);   // format 120
+                    if (s.stretch != 1.0f) o->setProperty("stretch", s.stretch);
                     if (s.output != 0) o->setProperty("output", s.output);   // format 97
                     if (s.sends()) { juce::Array<juce::var> sends; for (const float level : s.send) sends.add(static_cast<double>(level)); o->setProperty("send", juce::var(sends)); }
                     if (s.hasInserts()) o->setProperty("inserts", drumPadInsertsToVar(s.inserts));
@@ -826,6 +862,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
         auto savedRegions = project.timeline.regions;
         savedRegions.insert(savedRegions.end(), project.timeline.takes.begin(), project.timeline.takes.end());
         savedRegions.insert(savedRegions.end(),project.timeline.frozenOriginals.begin(),project.timeline.frozenOriginals.end());
+        const auto parkedFrom = savedRegions.size();
+        savedRegions.insert(savedRegions.end(), project.timeline.parked.begin(), project.timeline.parked.end());
         for (std::size_t savedIndex = 0; savedIndex < savedRegions.size(); ++savedIndex) {
             const auto& r = savedRegions[savedIndex];
             auto value = juce::var(new juce::DynamicObject());
@@ -844,7 +882,8 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
                 juce::Array<juce::var> markers;
                 for (const auto& m : r.warp) { auto v = juce::var(new juce::DynamicObject()); v.getDynamicObject()->setProperty("tick", static_cast<int>(m.tick)); v.getDynamicObject()->setProperty("seconds", m.seconds); markers.add(v); }
                 object->setProperty("warp", markers);
-                if (r.liveWarp()) object->setProperty("warpMode", "repitch");
+                if (r.warpMode == timeline::WarpMode::repitch) object->setProperty("warpMode", "repitch");
+                else if (r.warpMode == timeline::WarpMode::stretch) object->setProperty("warpMode", "stretch");   // format 128
             }
             if (r.transpose != 0) object->setProperty("transpose", r.transpose);
             if (r.detune != 0) object->setProperty("detune", r.detune);
@@ -857,12 +896,38 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             if (r.fadeInCurve != timeline::FadeCurve::linear) object->setProperty("fadeInCurve", timeline::fadeCurveKey(r.fadeInCurve));
             if (r.fadeOutCurve != timeline::FadeCurve::linear) object->setProperty("fadeOutCurve", timeline::fadeCurveKey(r.fadeOutCurve));
             if (r.crossfadeCurve != timeline::FadeCurve::equalPower) object->setProperty("crossfadeCurve", timeline::fadeCurveKey(r.crossfadeCurve));
+            for (const auto& [key, envelope] : {std::pair{"volumeEnvelope", &r.volumeEnvelope}, std::pair{"panEnvelope", &r.panEnvelope},
+                                                 std::pair{"velocityEnvelope", &r.velocityEnvelope}, std::pair{"ccEnvelope", &r.ccEnvelope}}) {   // 111 / 124
+                if (envelope->empty()) continue;
+                juce::Array<juce::var> points;
+                for (const auto& p : *envelope) points.add(juce::Array<juce::var>{static_cast<int>(p.tick), static_cast<double>(p.value)});
+                object->setProperty(key, points);
+            }
+            if (r.volumeLoop > 0) object->setProperty("volumeLoop", static_cast<int>(r.volumeLoop));   // format 113
+            if (r.panLoop > 0) object->setProperty("panLoop", static_cast<int>(r.panLoop));
+            if (r.velocityLoop > 0) object->setProperty("velocityLoop", static_cast<int>(r.velocityLoop));   // format 124
+            if (r.ccLoop > 0) object->setProperty("ccLoop", static_cast<int>(r.ccLoop));
             if (r.isPattern()) object->setProperty("rackClip", instanceIdString(r.rackClip != 0 ? r.rackClip : rack::savedClipId(project.channelRack, r.source)));
-            if (savedIndex >= project.timeline.regions.size()+project.timeline.takes.size()) object->setProperty("frozenOriginal",true);
+            if (savedIndex >= parkedFrom) {   // format 110: which saved track version, counted from 1
+                const auto& all = project.timeline.versions;
+                const auto owner = std::find_if(all.begin(), all.end(), [&](const timeline::TrackVersion& v) { return v.id == r.version; });
+                object->setProperty("version", static_cast<int>(owner - all.begin()) + 1);
+            }
+            else if (savedIndex >= project.timeline.regions.size()+project.timeline.takes.size()) object->setProperty("frozenOriginal",true);
             else if (savedIndex >= project.timeline.regions.size()) object->setProperty("take", true);
             regions.add(value);
         }
         timelineObject->setProperty("regions", juce::var(regions));
+        if (!project.timeline.versions.empty()) {   // format 123: track playlists (format 110 wrote "versions")
+            juce::Array<juce::var> playlists;
+            for (const auto& v : project.timeline.versions) {
+                auto value = juce::var(new juce::DynamicObject()); auto* object = value.getDynamicObject();
+                object->setProperty("row", v.row); object->setProperty("name", juce::String::fromUTF8(v.name.c_str()));
+                object->setProperty("active", v.active);
+                playlists.add(value);
+            }
+            timelineObject->setProperty("playlists", juce::var(playlists));
+        }
         juce::Array<juce::var> automationValues;
         for (const auto& lane : project.timeline.automationLanes) {
             auto value = juce::var(new juce::DynamicObject()); auto* object = value.getDynamicObject();
@@ -937,6 +1002,7 @@ juce::String serializeSessionProject(const SessionProjectData& source) {
             object->setProperty("tick", static_cast<int>(m.tick));
             object->setProperty("name", juce::String(juce::CharPointer_UTF8(m.name.c_str())));
             object->setProperty("colour", static_cast<int>(m.colour));
+            if (!m.note.empty()) object->setProperty("note", juce::String::fromUTF8(m.note.c_str()));   // format 121
             markers.add(value);
         }
         timelineObject->setProperty("markers", juce::var(markers));
@@ -1039,6 +1105,25 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         built->groove.seed = static_cast<std::uint32_t>(static_cast<juce::int64>(g->getProperty("seed")));
         if (!built->groove.valid()) { error = "A project clip has an invalid groove."; return false; }
     }
+    for (auto [name, envelope] : {std::pair{"midiVelocityEnvelope", &built->velocityEnvelope},
+                                 std::pair{"midiCcEnvelope", &built->ccEnvelope}}) {
+        if (!clipObject->hasProperty(name)) continue;
+        const auto* encoded = clipObject->getProperty(name).getDynamicObject();
+        const auto* points = encoded != nullptr ? encoded->getProperty("points").getArray() : nullptr;
+        if (points == nullptr || points->isEmpty() || points->size() > static_cast<int>(timeline::maxEnvelopePoints)) {
+            error = "Invalid MIDI clip envelope."; return false;
+        }
+        const auto repeat = encoded->getProperty("repeat");
+        if (!repeat.isVoid() && !repeat.isInt()) { error = "Invalid MIDI clip envelope repeat."; return false; }
+        envelope->repeat = static_cast<int>(repeat);
+        for (const auto& point : *points) {
+            const auto* p = point.getArray();
+            if (p == nullptr || p->size() != 2 || !(*p)[0].isInt() || !((*p)[1].isInt() || (*p)[1].isDouble())) {
+                error = "Invalid MIDI clip envelope point."; return false;
+            }
+            envelope->points.push_back({static_cast<int>((*p)[0]), static_cast<float>((*p)[1])});
+        }
+    }
     if (clipObject->hasProperty("controllers")) {
         const auto value = clipObject->getProperty("controllers");
         const auto* points = value.getArray();
@@ -1128,7 +1213,8 @@ bool parseProjectClip(const juce::DynamicObject* clipObject, SessionProjectClip&
         const auto channel = note->hasProperty("colourChannel") ? note->getProperty("colourChannel") : juce::var(0);
         const auto deviation = note->hasProperty("velocityDeviation") ? note->getProperty("velocityDeviation") : juce::var(0);
         const auto slide = note->hasProperty("portamento") ? note->getProperty("portamento") : juce::var(false);
-        const NotePerformance performance{static_cast<int>(channel), static_cast<int>(deviation), static_cast<bool>(slide)};
+        const int keySwitch = note->hasProperty("keySwitch") ? juce::jlimit(-1, 127, static_cast<int>(note->getProperty("keySwitch"))) : -1;
+        const NotePerformance performance{static_cast<int>(channel), static_cast<int>(deviation), static_cast<bool>(slide), static_cast<std::int8_t>(keySwitch)};
         if (!channel.isInt() || !deviation.isInt() || !slide.isBool() || !performance.valid()) {
             error = "A MIDI note has invalid performance settings."; return false;
         }
@@ -1165,9 +1251,28 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
     const auto regionsValue = object->getProperty("regions"), markersValue = object->getProperty("markers");
     const auto* regions = regionsValue.getArray();
     const auto* markers = markersValue.getArray();
-    if (regions == nullptr || markers == nullptr || regions->size() > static_cast<int>(2 * timeline::maxRegions + timeline::maxTakes)
+    if (regions == nullptr || markers == nullptr || regions->size() > static_cast<int>(3 * timeline::maxRegions + timeline::maxTakes)
         || markers->size() > static_cast<int>(timeline::maxMarkers)) {
         error = "The project's timeline has too many regions or markers."; return false;
+    }
+    const auto readPlaylists = [&](const juce::var& value, const char* badList, const char* badFields) {
+        const auto* list = value.getArray();
+        if (list == nullptr || list->size() > static_cast<int>(timeline::maxVersionsPerTrack * maxSessionTracks)) { error = badList; return false; }
+        for (const auto& item : *list) {
+            const auto* v = item.getDynamicObject();
+            if (!v || !v->getProperty("row").isInt() || !v->getProperty("name").isString() || !v->getProperty("active").isBool()) {
+                error = badFields; return false;
+            }
+            parsed.versions.push_back({timeline::newId(), static_cast<int>(v->getProperty("row")),
+                v->getProperty("name").toString().toStdString(), static_cast<bool>(v->getProperty("active"))});
+        }
+        return true;
+    };
+    // Format 123 writes "playlists"; format 110–122 wrote "versions". Prefer playlists when both are present.
+    if (object->hasProperty("playlists")) {
+        if (!readPlaylists(object->getProperty("playlists"), "Invalid track playlists.", "Invalid track playlist fields.")) return false;
+    } else if (object->hasProperty("versions")) {
+        if (!readPlaylists(object->getProperty("versions"), "Invalid track versions.", "Invalid track version fields.")) return false;
     }
     std::vector<std::pair<int, std::uint32_t>> groups;
     for (const auto& item : *regions) {
@@ -1199,11 +1304,11 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             if (!timeline::validWarp(region.warp)) { error = "Warp markers must increase in source time and musical time."; return false; }
         }
         if (const auto mode = r->getProperty("warpMode"); !mode.isVoid()) {
-            if (!mode.isString() || mode.toString() != "repitch" || region.warp.empty()) {
+            if (!mode.isString() || (mode.toString() != "repitch" && mode.toString() != "stretch") || region.warp.empty()) {
                 error = "Invalid warp mode.";
                 return false;
             }
-            region.warpMode = timeline::WarpMode::repitch;
+            region.warpMode = mode.toString() == "stretch" ? timeline::WarpMode::stretch : timeline::WarpMode::repitch;
         }
         const auto transpose = r->getProperty("transpose"), detune = r->getProperty("detune");
         if ((!transpose.isVoid() && !transpose.isInt()) || (!detune.isVoid() && !detune.isInt())
@@ -1228,6 +1333,24 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
             region.crossfade = static_cast<int>(crossfade);
         }
         region.muted = static_cast<bool>(muted);
+        for (const auto& [key, envelope] : {std::pair{"volumeEnvelope", &region.volumeEnvelope}, std::pair{"panEnvelope", &region.panEnvelope},
+                                             std::pair{"velocityEnvelope", &region.velocityEnvelope}, std::pair{"ccEnvelope", &region.ccEnvelope}}) {
+            if (!r->hasProperty(key)) continue;
+            const auto value = r->getProperty(key); const auto* points = value.getArray();
+            if (points == nullptr || points->isEmpty() || points->size() > static_cast<int>(timeline::maxEnvelopePoints)) { error = "A clip has an invalid envelope."; return false; }
+            for (const auto& item : *points) {
+                const auto* pair = item.getArray();
+                if (pair == nullptr || pair->size() != 2 || !(*pair)[0].isInt() || !((*pair)[1].isDouble() || (*pair)[1].isInt())) { error = "A clip has an invalid envelope."; return false; }
+                envelope->push_back({static_cast<int>((*pair)[0]), static_cast<float>(static_cast<double>((*pair)[1]))});
+            }
+        }
+        for (const auto& [key, repeat] : {std::pair{"volumeLoop", &region.volumeLoop}, std::pair{"panLoop", &region.panLoop},
+                                           std::pair{"velocityLoop", &region.velocityLoop}, std::pair{"ccLoop", &region.ccLoop}}) {
+            if (!r->hasProperty(key)) continue;
+            const auto value = r->getProperty(key);
+            if (!value.isInt() || static_cast<int>(value) <= 0) { error = "A clip has an invalid envelope."; return false; }
+            *repeat = static_cast<int>(value);
+        }
         // Absent before version 27: straight fades and an equal-power crossfade.
         const auto curve = [&](const char* key, timeline::FadeCurve& out) {
             const auto value = r->getProperty(key);
@@ -1256,7 +1379,14 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
         if (!take.isVoid() && !take.isBool()) { error = "Invalid recording take flag."; return false; }
         const auto frozen=r->getProperty("frozenOriginal");
         if((!frozen.isVoid() && !frozen.isBool()) || (static_cast<bool>(take) && static_cast<bool>(frozen))) {error="Invalid frozen clip.";return false;}
-        if(static_cast<bool>(frozen))parsed.frozenOriginals.push_back(region);
+        if (r->hasProperty("version")) {
+            const auto number = r->getProperty("version");
+            if (!number.isInt() || static_cast<int>(number) < 1 || static_cast<int>(number) > static_cast<int>(parsed.versions.size())
+                || static_cast<bool>(take) || static_cast<bool>(frozen)) { error = "A clip names an invalid track version."; return false; }
+            region.version = parsed.versions[static_cast<std::size_t>(static_cast<int>(number) - 1)].id;
+            parsed.parked.push_back(region);
+        }
+        else if(static_cast<bool>(frozen))parsed.frozenOriginals.push_back(region);
         else if (static_cast<bool>(take)) parsed.takes.push_back(region);
         else parsed.regions.push_back(region);
     }
@@ -1270,6 +1400,11 @@ bool parseTimeline(const juce::var& value, timeline::Timeline& out, juce::String
         marker.tick = static_cast<int>(m->getProperty("tick"));
         marker.name = m->getProperty("name").toString().toStdString();
         marker.colour = static_cast<std::uint8_t>(juce::jlimit(0, 255, static_cast<int>(m->getProperty("colour"))));
+        if (m->hasProperty("note")) {
+            const auto note = m->getProperty("note");
+            if (!note.isString() || note.toString().length() > timeline::maxNoteCharacters) { error = "A timeline marker's note is invalid."; return false; }
+            marker.note = note.toString().toStdString();
+        }
         parsed.markers.push_back(marker);
     }
     if (requireSections) {
@@ -1495,7 +1630,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
     const auto stepsValue = rootObject->getProperty("stepPattern");
     const auto* steps = stepsValue.getArray();
     if (!quantization.isInt() || !selectedTrack.isInt() || !selectedScene.isInt()
-        || !bpm.isInt() || !synthPreset.isInt() || steps == nullptr || steps->size() != 16) {
+        || !(bpm.isInt() || (formatVersion >= 109 && bpm.isDouble())) || !synthPreset.isInt() || steps == nullptr || steps->size() != 16) {
         error = "Project launch settings are missing or invalid."; return false;
     }
     parsed.launchQuantizationSteps = static_cast<int>(quantization);
@@ -1504,7 +1639,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
     parsed.legacyRackSceneLaunch = formatVersion < 28 || (!legacyRackScene.isVoid() && static_cast<bool>(legacyRackScene));
     parsed.selectedTrack = static_cast<int>(selectedTrack);
     parsed.selectedScene = static_cast<int>(selectedScene);
-    parsed.bpm = static_cast<int>(bpm);
+    parsed.bpm = static_cast<double>(bpm);
     if (static_cast<int>(version) >= 34) {
         const auto value = rootObject->getProperty("musicalScale");
         const auto* scale = value.getDynamicObject();
@@ -1628,6 +1763,16 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         parsed.tuning = std::move(tuning);
     }
     parsed.synthPreset = static_cast<int>(synthPreset);
+    parsed.synthPatch = presets[static_cast<std::size_t>(parsed.synthPreset)];
+    if (rootObject->hasProperty("synthPatch")) {
+        if (formatVersion < 119) { error = "A live synth custom patch requires format 119."; return false; }
+        const auto loaded = user_synth::fromVar(rootObject->getProperty("synthPatch"));
+        if (!loaded || loaded->base != parsed.synthPreset) {
+            error = "Invalid live synth custom patch."; return false;
+        }
+        parsed.synthUsesCustom = true;
+        parsed.synthPatch = loaded->patch;
+    }
     if ((rootObject->hasProperty("synthDrum") && !rack::detail::drumFromVar(rootObject->getProperty("synthDrum"), parsed.synthDrum))
         || (rootObject->hasProperty("synthStrings") && !rack::detail::stringsFromVar(rootObject->getProperty("synthStrings"), parsed.synthStrings))) {
         error = "Invalid live synth drum or string settings."; return false;   // format 60
@@ -1697,6 +1842,13 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             auto& track = parsed.trackSettings[static_cast<std::size_t>(i)];
             track = {static_cast<int>(p), static_cast<float>(g), static_cast<float>(pan),
                 static_cast<bool>(mute), static_cast<bool>(solo)};
+            if (object->hasProperty("userPatch")) {   // PARITY-15: a saved user patch on the track's synth
+                if (formatVersion < 125) { error = "A track's user synth patch requires format 125."; return false; }
+                const auto loaded = user_synth::fromVar(object->getProperty("userPatch"));
+                if (!loaded || loaded->base != track.preset) { error = "Invalid track user synth patch."; return false; }
+                track.usesCustomPatch = true;
+                track.customPatch = loaded->patch;
+            }
             if (object->hasProperty("stereoWidth")) {
                 const auto value = object->getProperty("stereoWidth");
                 const auto width = static_cast<double>(value);
@@ -1821,6 +1973,17 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             const auto name = object->getProperty("name"), colour = object->getProperty("colour");
             if (name.isString()) parsed.trackNames[static_cast<std::size_t>(i)] = name.toString().substring(0, 64);
             if (colour.isInt()) parsed.trackColours[static_cast<std::size_t>(i)] = juce::jlimit(0, 255, static_cast<int>(colour));
+            if (object->hasProperty("notes")) {
+                const auto notes = object->getProperty("notes");
+                if (!notes.isString() || notes.toString().length() > timeline::maxNoteCharacters) { error = "Invalid track notes."; return false; }
+                if (static_cast<std::size_t>(i) < parsed.trackNotes.size()) parsed.trackNotes[static_cast<std::size_t>(i)] = notes.toString();
+            }
+            if (const auto* list = object->getProperty("articulations").getArray()) {
+                std::vector<Articulation> read;
+                for (const auto& entry : *list) read.push_back({entry.getProperty("name", {}).toString(), static_cast<int>(entry.getProperty("key", -1))});
+                if (!articulations::valid(read)) { error = "Invalid articulation list."; return false; }
+                if (static_cast<std::size_t>(i) < parsed.articulations.size()) parsed.articulations[static_cast<std::size_t>(i)] = std::move(read);
+            }
         }
     }
     if (const auto* names = rootObject->getProperty("sceneNames").getArray())
@@ -1857,9 +2020,10 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             const auto tempo = entry != nullptr ? entry->getProperty("tempo") : juce::var{};
             const auto numerator = entry != nullptr ? entry->getProperty("numerator") : juce::var{};
             const auto denominator = entry != nullptr ? entry->getProperty("denominator") : juce::var{};
-            if (!tempo.isInt() || !numerator.isInt() || !denominator.isInt()) { error = "Scene tempo triggers are invalid."; return false; }
-            SceneTrigger t{static_cast<int>(tempo), static_cast<int>(numerator), static_cast<int>(denominator)};
+            if (!(tempo.isInt() || tempo.isDouble()) || !numerator.isInt() || !denominator.isInt()) { error = "Scene tempo triggers are invalid."; return false; }
+            SceneTrigger t{static_cast<double>(tempo), static_cast<int>(numerator), static_cast<int>(denominator)};
             if (!t.valid()) { error = "Scene tempo triggers are invalid."; return false; }
+            if (formatVersion < 112 && (tempo.isDouble() || !t.fitsFormat96())) { error = "This scene tempo requires format 112."; return false; }
             parsed.sceneTriggers[static_cast<std::size_t>(i)] = t;
         }
     }
@@ -1944,6 +2108,8 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
                     if (levels == nullptr || levels->size() != DrumPadSettings::sendCount || !number((*levels)[0], s.send[0])) { error = "Invalid drum pad settings."; return false; }
                     for (int k = 1; k < levels->size(); ++k) if (!number((*levels)[k], s.send[static_cast<std::size_t>(k)])) { error = "Invalid drum pad settings."; return false; }
                 }
+                if (o->hasProperty("keepLength")) s.keepLength = static_cast<bool>(o->getProperty("keepLength"));   // format 120
+                if (o->hasProperty("stretch")) s.stretch = static_cast<float>(static_cast<double>(o->getProperty("stretch")));
                 if (o->hasProperty("gate")) {   // format 90
                     if (!o->getProperty("gate").isBool()) { error = "Invalid drum pad settings."; return false; }
                     s.gate = static_cast<bool>(o->getProperty("gate"));
@@ -1967,6 +2133,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         for (int trackIndex = 0; trackIndex < trackCount; ++trackIndex) {
             auto& clip = parsed.clips[static_cast<std::size_t>(sceneIndex)][static_cast<std::size_t>(trackIndex)];
             if (!parseProjectClip((*tracks)[trackIndex].getDynamicObject(), clip, error)) return false;
+            if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
         }
     }
     if (const auto placementsValue = rootObject->getProperty("placementClips"); !placementsValue.isVoid()) {
@@ -1979,6 +2146,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             SessionProjectClip clip;
             std::uint64_t id{};
             if (!parseProjectClip(object, clip, error)) return false;
+            if (formatVersion < 129 && clip.pattern->hasModulation()) { error = "MIDI clip envelopes require format 129."; return false; }
             if (!parseInstanceId(object->getProperty("id"), id) || id == 0 || parsed.placementClips.count(id) != 0
                 || !object->getProperty("name").isString() || clip.audioFilePath.isNotEmpty() || clip.link != 0) {
                 error = "A Song clip is invalid."; return false;
@@ -1990,11 +2158,32 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
 
     if (formatVersion >= 8) {
         if (!parseTimeline(rootObject->getProperty("timeline"), parsed.timeline, error, formatVersion >= 9, formatVersion >= 10, formatVersion < 32, formatVersion >= 35, formatVersion >= 36)) return false;
-        for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes})
+        for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
             for (const auto& region : *list)
-                if (region.clip != 0 && (formatVersion < 24 || list == &parsed.timeline.takes)) { error = "A timeline region names an invalid clip."; return false; }
+                if (region.clip != 0 && (formatVersion < 24 || (formatVersion < 117 && list == &parsed.timeline.takes))) { error = "A timeline region names an invalid clip."; return false; }
+        if (formatVersion < 110 && !parsed.timeline.versions.empty()) { error = "Track versions require format 110."; return false; }
+        if (formatVersion < 123) {
+            if (const auto* timelineObject = rootObject->getProperty("timeline").getDynamicObject();
+                timelineObject != nullptr && timelineObject->hasProperty("playlists")) {
+                error = "Track playlists require format 123."; return false;
+            }
+        }
+        if (formatVersion < 111)
+            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
+                for (const auto& region : *list)
+                    if (!region.volumeEnvelope.empty() || !region.panEnvelope.empty()) { error = "Clip envelopes require format 111."; return false; }
+        if (formatVersion < 113)
+            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
+                for (const auto& region : *list)
+                    if (region.volumeLoop != 0 || region.panLoop != 0) { error = "Envelope loops require format 113."; return false; }
+        if (formatVersion < 124)
+            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
+                for (const auto& region : *list)
+                    if (!region.velocityEnvelope.empty() || !region.ccEnvelope.empty() || region.velocityLoop != 0 || region.ccLoop != 0) {
+                        error = "MIDI velocity and CC clip envelopes require format 124."; return false;
+                    }
         if (formatVersion < 27)
-            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes})
+            for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
                 for (const auto& region : *list)
                     if (region.fadeInCurve != timeline::FadeCurve::linear || region.fadeOutCurve != timeline::FadeCurve::linear
                         || region.crossfadeCurve != timeline::FadeCurve::equalPower) { error = "A timeline region has a fade shape this project's format does not allow."; return false; }
@@ -2088,6 +2277,18 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             return false;
         }
     }
+    if (formatVersion < 114) {   // before 114 a controller lane held CC and pitch bend only
+        const auto newer = [](const auto& clip) {
+            for (const auto& point : static_cast<const PianoRollPattern&>(clip.pattern).controllers)
+                if (point.controller > MidiControllerPoint::pitchBend) return true;
+            return false;
+        };
+        bool found = false;
+        for (const auto& row : parsed.clips)
+            for (const auto& clip : row) found = found || newer(clip);
+        for (const auto& [id, clip] : parsed.placementClips) found = found || newer(clip);
+        if (found) { error = "Channel pressure and program change points require format 114."; return false; }
+    }
     if (formatVersion < 106) {   // before 106 a MIDI clip had no live groove
         for (const auto& row : parsed.clips)
             for (const auto& clip : row)
@@ -2104,6 +2305,8 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
         }
     }
     if (formatVersion >= 7 && !rack::rackFromVar(rootObject->getProperty("channelRack"), parsed.channelRack, error, formatVersion >= 26)) return false;
+    if (formatVersion < 127) for (const auto& channel : parsed.channelRack.channels)
+        if (channel.customPatch.value) { error = "Channel Rack user synth patches require format 127."; return false; }
     if (formatVersion < 46) for (const auto& channel : parsed.channelRack.channels)
         if (!channel.resynthesis.isDefault()) { error = "Channel Rack resynthesis requires format 46."; return false; }
     if (formatVersion < 51) for (int i = 0; i < parsed.channelRack.patternCount; ++i)
@@ -2125,7 +2328,7 @@ bool parseSessionProject(const juce::String& json, SessionProjectData& destinati
             source = clip.rackClip;
         }
     }
-    for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes})
+    for (const auto* list : {&parsed.timeline.regions, &parsed.timeline.frozenOriginals, &parsed.timeline.takes, &parsed.timeline.parked})
         for (const auto& r : *list)
             if ((r.rackClip != 0 && (formatVersion < 26 || !r.isPattern() || list != &parsed.timeline.regions))
                 || (formatVersion >= 26 && r.isPattern() && r.rackClip == 0)) { error = "Invalid Song rack binding."; return false; }

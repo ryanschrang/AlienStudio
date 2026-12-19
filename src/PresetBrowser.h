@@ -21,7 +21,24 @@ public:
         list.setColour(juce::ListBox::backgroundColourId, ui::colours::inset);
         addAndMakeVisible(empty); empty.setText("No matching presets", juce::dontSendNotification); empty.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(current); current.setFont(ui::font(11));
-        for (auto* button : {&preview, &stopButton, &use, &soundButton, &editPatch}) addAndMakeVisible(*button);
+        for (auto* button : {&preview, &stopButton, &use, &soundButton, &editPatch, &useOnTrack, &useOnRack}) addAndMakeVisible(*button);
+        useOnTrack.setButtonText("Use on track"); useOnTrack.setName("Use user patch on the selected track");
+        useOnTrack.setTooltip("Play this saved patch on the selected Session track's synth (one Undo step)");
+        useOnTrack.onClick = [this] {   // PARITY-15: a saved user patch on a Session track
+            const int selected = selectedPreset();
+            if (!applyEnabled || selected < presetCount || !onApplyUserToTrack) return;
+            stop();
+            onApplyUserToTrack(userPresets[static_cast<std::size_t>(selected - presetCount)]);
+        };
+        useOnRack.setButtonText("Use on rack");
+        useOnRack.setName("Use user patch on the selected Channel Rack channel");
+        useOnRack.setTooltip("Play this saved patch on the selected Channel Rack channel (one Undo step)");
+        useOnRack.onClick = [this] {
+            const int selected = selectedPreset();
+            if (!applyEnabled || selected < presetCount || !onApplyUserToRack) return;
+            stop();
+            onApplyUserToRack(userPresets[static_cast<std::size_t>(selected - presetCount)]);
+        };
         editPatch.setButtonText("Edit synth...");
         editPatch.onClick = [this] { showPatchEditor(); };
         soundButton.setButtonText("Settings..."); soundButton.setName("Live synth sound settings");
@@ -31,11 +48,23 @@ public:
         stopButton.setButtonText("Stop"); stopButton.setName("Stop preset audition");
         use.setButtonText("Use preset"); use.setName("Use factory preset"); use.setTooltip("Use this sound for the live keyboard and step sequencer");
         preview.onClick = [this] { audition(); }; stopButton.onClick = [this] { stop(); };
-        use.onClick = [this] { if (canUse() && onApply) { stop(); onApply(selectedPreset()); } };
+        use.onClick = [this] {
+            if (!canUse()) return;
+            stop();
+            const int selected = selectedPreset();
+            if (selected >= presetCount) {
+                if (onApplyUser) onApplyUser(userPresets[static_cast<std::size_t>(selected - presetCount)]);
+            } else if (onApply) {
+                onApply(selected);
+            }
+        };
         rebuild(); setCurrentPreset(0);
     }
     ~PresetBrowser() override { stop(); list.setModel(nullptr); }
     std::function<void(int)> onAudition, onApply;
+    std::function<void(user_synth::Preset)> onApplyUser; // PARITY-15: Use preset for a saved user patch
+    std::function<void(user_synth::Preset)> onApplyUserToRack;
+    std::function<void(user_synth::Preset)> onApplyUserToTrack; // PARITY-15: the same patch on the selected Session track
     SynthPatchEditor::Audition onPatchAudition;
     void setUserPatchFile(const juce::File& file) {
         patchFile = file;
@@ -53,7 +82,19 @@ public:
     void setSoundSettings(const DrumSettings& drum, const StringSettings& strings) { liveDrum = drum; liveStrings = strings; updateButtons(); }
     void setCurrentPreset(int index) {
         if (index < 0 || index >= presetCount) return;
-        currentPreset = index; current.setText("Current: " + juce::String(presetNames[static_cast<std::size_t>(index)]), juce::dontSendNotification); updateButtons();
+        currentPreset = index;
+        currentCustom = false;
+        current.setText("Current: " + juce::String(presetNames[static_cast<std::size_t>(index)]), juce::dontSendNotification);
+        updateButtons();
+    }
+    // PARITY-15: the live synth is playing a saved user patch based on a factory sound.
+    void setCurrentUserPatch(const user_synth::Preset& preset) {
+        if (preset.base < 0 || preset.base >= presetCount) return;
+        currentPreset = preset.base;
+        currentCustom = true;
+        currentCustomPatch = preset.patch;
+        current.setText("Current: " + preset.name + " (User)", juce::dontSendNotification);
+        updateButtons();
     }
     void setApplyEnabled(bool enabled) { applyEnabled = enabled; updateButtons(); }
     void focusSearch() { search.grabKeyboardFocus(); }
@@ -63,7 +104,8 @@ public:
     void resized() override {
         auto r = getLocalBounds(); current.setBounds(r.removeFromBottom(18)); r.removeFromBottom(4);
         auto editRow = r.removeFromBottom(28);
-        editPatch.setBounds(editRow.removeFromLeft(96));
+        editPatch.setBounds(editRow.removeFromLeft(96)); editRow.removeFromLeft(6); useOnTrack.setBounds(editRow.removeFromLeft(96));
+        editRow.removeFromLeft(6); useOnRack.setBounds(editRow.removeFromLeft(96));
         r.removeFromBottom(4);
         auto buttons = r.removeFromBottom(28); preview.setBounds(buttons.removeFromLeft(96)); buttons.removeFromLeft(6);
         stopButton.setBounds(buttons.removeFromLeft(60)); buttons.removeFromLeft(6); use.setBounds(buttons.removeFromLeft(96));
@@ -75,7 +117,12 @@ private:
     inline static constexpr std::array<const char*, presetCount> tags{"lead saw", "bass square", "pluck sine", "bass sub sine", "bass acid saw", "pad soft saw", "pad strings saw", "brass saw", "lead square", "keys organ square", "keys electric sine", "bell sine", "keys electric piano fm rhodes", "bell fm metallic", "bass fm", "pad wavetable wt sweep", "lead wavetable wt digital", "bass wavetable wt growl", "mallet modal physical wood marimba", "mallet modal physical metal vibes vibraphone", "mallet modal physical glass bell", "drum modal physical membrane percussion", "drum synth kick bass drum 808", "drum synth snare", "drum synth hat hihat closed cymbal", "drum synth hat hihat open cymbal", "drum synth clap", "drum synth tom", "keys organ additive drawbar", "pad additive glass", "keys additive bright electric", "lead additive hollow odd", "pluck string physical guitar nylon acoustic", "pluck string physical harp", "bass pluck string physical upright", "string bowed physical cello violin", "mpe pad wavetable expressive pressure", "mpe fm voice expressive pressure", "mpe string bowed swell expressive pressure", "mpe lead saw expressive pressure", "mpe pad wavetable morph expressive slide", "mpe keys additive slide expressive", "mpe lead saw square layer dual expressive pressure", "lead saw layer detuned wide", "keys piano string physical stiff acoustic hammer", "pluck string physical stiff wire metallic bell", "drum synth rim rimshot sidestick", "drum synth cowbell bell metal percussion", "keys piano concert grand string physical stiff acoustic hammer", "strings violin bow bowed mpe expressive pressure physical", "lead pwm pulse width modulation analog", "bass pwm pulse width modulation analog", "pad pwm pulse width modulation analog", "lead unison supersaw detuned analog", "bass unison supersaw detuned analog", "pad unison supersaw detuned analog"};
     bool canUse() const {
         const int selected = selectedPreset();
-        return applyEnabled && selected >= 0 && selected < presetCount && selected != currentPreset;
+        if (!applyEnabled || selected < 0) return false;
+        if (selected >= presetCount) {
+            const auto& preset = userPresets[static_cast<std::size_t>(selected - presetCount)];
+            return !currentCustom || preset.base != currentPreset || !user_synth::sameEditable(preset.patch, currentCustomPatch);
+        }
+        return !currentCustom && selected != currentPreset;
     }
     void showPatchEditor() {
         const int selected = selectedPreset();
@@ -110,7 +157,9 @@ private:
     }
     void updateButtons() {
         editPatch.setEnabled(selectedPreset() >= 0);
-        preview.setEnabled(selectedPreset() >= 0); use.setEnabled(canUse()); empty.setVisible(matches.empty());
+        preview.setEnabled(selectedPreset() >= 0); use.setEnabled(canUse());
+        useOnTrack.setEnabled(applyEnabled && selectedPreset() >= presetCount);
+        useOnRack.setEnabled(applyEnabled && selectedPreset() >= presetCount); empty.setVisible(matches.empty());
         soundButton.setEnabled(applyEnabled && (currentKind() == Waveform::drum || currentKind() == Waveform::string));
     }
     Waveform currentKind() const { return presets[static_cast<std::size_t>(currentPreset)].waveform; }
@@ -169,7 +218,7 @@ private:
     juce::TextEditor search;
     juce::ListBox list;
     juce::Label empty, current;
-    juce::TextButton preview, stopButton, use, soundButton, editPatch;
+    juce::TextButton preview, stopButton, use, soundButton, editPatch, useOnTrack, useOnRack;
     juce::File patchFile;
     std::vector<user_synth::Preset> userPresets;
     bool patchFileReadable{};
@@ -177,6 +226,8 @@ private:
     StringSettings liveStrings;
     std::vector<int> matches;
     int currentPreset{};
+    bool currentCustom{};
+    Patch currentCustomPatch{};
     bool applyEnabled{true};
 };
 } // namespace alien

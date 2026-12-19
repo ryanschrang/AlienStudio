@@ -880,6 +880,20 @@ static void headerLook() {
     }
 }
 
+// PITCH-01 part 2: the note rows of the Edit note pitch dialog list each note and report only the sliders that moved.
+static void notePitchRows() {
+    const std::vector<alien::pitch_notes::Note> notes{{0, 24000, 69.0}, {30000, 60000, 64.4}, {70000, 90000, 60.0}};
+    SessionView::NotePitchRows rows(notes, 48000.0);
+    require(rows.sliders.size() == 3 && rows.labels.size() == 3 && rows.getHeight() == 3 * SessionView::NotePitchRows::rowHeight, "one row per note");
+    require(rows.labels[0]->getText().contains("A3") || rows.labels[0]->getText().contains("A"), "a row names its note");
+    require(rows.edits().empty(), "nothing moved, nothing to apply");
+    rows.sliders[1]->setValue(-2.5, juce::dontSendNotification);
+    const auto edits = rows.edits();
+    require(edits.size() == 1 && edits[0].start == 30000 && edits[0].end == 60000 && std::abs(edits[0].semitones + 2.5) < 1e-9, "only the moved note is an edit");
+    rows.sliders[0]->setValue(99.0, juce::dontSendNotification);
+    require(std::abs(rows.sliders[0]->getValue()) <= alien::pitch_notes::maxSemitones, "a slider stops at twelve semitones");
+}
+
 static void tileLook() {
     ui::StudioLookAndFeel look;
     juce::LookAndFeel::setDefaultLookAndFeel(&look);
@@ -1845,8 +1859,135 @@ static void controllerMappingChecks() {
     require(std::pair{rig.controller.document().selectedTrack, rig.controller.document().selectedScene} == selected, "a clip that is not there is ignored");
 }
 
+// REQ-12: colours chosen from track names, from the menu in one Undo step and optionally on rename.
+static void trackColourByNameChecks() {
+    using colour_names::colourFor;
+    require(colourFor("Kick 2") == 6 && colourFor("SNARE_top") == 2 && colourFor("Hi-hat") == 2 && colourFor("Sub bass") == 4
+        && colourFor("Lead Vox") == 3 && colourFor("gtr") == 5 && colourFor("Piano") == 0 && colourFor("Warm pad") == 1
+        && colourFor("FX riser") == 7, "each family of names has its colour");
+    require(colourFor("Bass drum") == 6, "the first row of the table wins: a bass drum is a drum");
+    require(colourFor("Bassoon") == -1 && colourFor("Track 3") == -1 && colourFor({}) == -1, "only whole known words match");
+
+    Rig rig;
+    std::function<void(int)> menuResult;
+    rig.view.trackMenuLauncher = [&](juce::PopupMenu, std::function<void(int)> done) { menuResult = std::move(done); };
+    std::function<void(const juce::String&)> rename;
+    rig.view.namePrompt = [&](const juce::String&, const juce::String&, std::function<void(const juce::String&)> done) { rename = std::move(done); };
+    const auto& d = rig.controller.document();
+    require(rig.controller.renameTrack(0, "Bass") && rig.controller.renameTrack(1, "Vocals"), "two tracks named");
+    rig.controller.commit("Baseline");
+    const auto baseline = d;
+    rig.view.rebuildGrid();
+    auto& strip = rig.strip();
+    rig.click(centre(strip.nameRect(0)), rightButton);
+    menuResult(6);
+    require(d.tracks[0].colour == 4 && d.tracks[1].colour == 3 && d.tracks[2].colour == baseline.tracks[2].colour
+        && rig.controller.undoLabel() == "Colour tracks by name", "the menu colours every track with a known name");
+    require(rig.controller.undo() && sameContent(d, baseline), "one Undo takes all the colours back");
+
+    rig.view.rebuildGrid();
+    rig.click(centre(strip.nameRect(2)), leftButton, 2);
+    rename("Snare");
+    require(d.tracks[2].name == "Snare" && d.tracks[2].colour == 2, "with the option off a rename keeps the colour");
+    require(rig.controller.undo(), "restore the name");
+    rig.view.rebuildGrid();
+    rig.click(centre(strip.nameRect(2)), rightButton);
+    menuResult(7);
+    require(rig.view.colourOnRename, "the menu turns the option on");
+    rig.click(centre(strip.nameRect(2)), leftButton, 2);
+    rename("Kick");
+    require(d.tracks[2].name == "Kick" && d.tracks[2].colour == 6 && rig.controller.undoLabel() == "Rename track",
+        "with the option on a rename also colours the track");
+    require(rig.controller.undo() && sameContent(d, baseline), "one Undo takes the name and colour back");
+    require(rig.controller.setTrackColour(2, 7), "a colour chosen by hand");
+    rig.view.rebuildGrid();
+    rig.click(centre(strip.nameRect(2)), leftButton, 2);
+    rename("Kick");
+    require(d.tracks[2].name == "Kick" && d.tracks[2].colour == 7, "which a rename leaves alone");
+}
+
+// REQ-14: with the option off the wheel moves neither a Session knob nor a slider.
+static void wheelLockChecks() {
+    Rig rig;
+    juce::MouseWheelDetails wheel; wheel.deltaX = 0.0f; wheel.deltaY = 0.25f; wheel.isReversed = false; wheel.isSmooth = false; wheel.isInertial = false;
+    auto& strip = rig.strip();
+    const auto at = centre(strip.volumeRect(1));
+    const auto turn = [&] { strip.mouseWheelMove(mouse(strip, at, juce::ModifierKeys()), wheel); };
+    ui::StudioLookAndFeel look;
+    juce::Slider slider;
+    slider.setLookAndFeel(&look);
+    slider.setRange(0.0, 1.0);
+    slider.setBounds(0, 0, 100, 24);
+    const auto turnSlider = [&] { slider.setValue(0.5, juce::dontSendNotification); slider.mouseWheelMove(mouse(slider, {50, 12}, juce::ModifierKeys()), wheel); };
+
+    ui::wheelMovesControls = false;
+    slider.sendLookAndFeelChange();
+    const float before = rig.engine.tracks[1].snapshot().gain;
+    turn(); turnSlider();
+    require(rig.engine.tracks[1].snapshot().gain == before && slider.getValue() == 0.5, "locked, the wheel changes nothing");
+    ui::wheelMovesControls = true;
+    slider.sendLookAndFeelChange();
+    turn(); turnSlider();
+    require(rig.engine.tracks[1].snapshot().gain > before && slider.getValue() > 0.5, "unlocked, it turns both");
+    slider.setLookAndFeel(nullptr);
+}
+
+// REQ-13: the track menu opens the track's notes.
+static void trackNotesChecks() {
+    Rig rig;
+    std::function<void(int)> menuResult;
+    rig.view.trackMenuLauncher = [&](juce::PopupMenu, std::function<void(int)> done) { menuResult = std::move(done); };
+    juce::String shown;
+    std::function<void(const juce::String&)> write;
+    rig.view.notePrompt = [&](const juce::String&, const juce::String& current, std::function<void(const juce::String&)> done) { shown = current; write = std::move(done); };
+    rig.controller.commit("Baseline");
+    rig.click(centre(rig.strip().nameRect(1)), rightButton);
+    menuResult(8);
+    write("Double this part");
+    require(rig.controller.document().tracks[1].notes == "Double this part" && rig.controller.undoLabel() == "Edit track notes", "the menu writes notes in one Undo step");
+    rig.view.rebuildGrid();
+    rig.click(centre(rig.strip().nameRect(1)), rightButton);
+    menuResult(8);
+    require(shown == "Double this part", "and shows them again");
+}
+
+static void midiEnvelopeMenuChecks() {
+    auto owned = std::make_unique<Rig>(); auto& rig = *owned;
+    rig.fillClip(0, 0);
+    rig.controller.selectClip(0, 0);
+    std::function<void(int)> choose;
+    std::function<void(const juce::String&, const juce::String&)> apply;
+    rig.view.linkMenuLauncher = [&](juce::PopupMenu menu, std::function<void(int)> done) {
+        bool velocity = false, cc = false;
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
+            if (it.getItem().itemID == 3340) velocity = it.getItem().isEnabled;
+            if (it.getItem().itemID == 3341) cc = it.getItem().isEnabled;
+        }
+        require(velocity && cc, "MIDI clip menu offers both envelopes");
+        choose = std::move(done);
+    };
+    rig.view.midiEnvelopePrompt = [&](const juce::String&, const juce::String&, const juce::String&,
+        std::function<void(const juce::String&, const juce::String&)> done) { apply = std::move(done); };
+    rig.view.showLinkMenu(); choose(3340);
+    require(static_cast<bool>(apply), "velocity menu opens envelope editor");
+    apply("0:0.5, 960:1.5", "0");
+    require(rig.controller.document().clip(0, 0).notes().velocityEnvelope.points.size() == 2
+        && rig.controller.undoLabel() == "Edit velocity envelope", "menu applies one undoable envelope edit");
+    require(rig.controller.undo() && rig.controller.document().clip(0, 0).notes().velocityEnvelope.points.empty(),
+        "one Undo removes the envelope");
+    rig.view.showLinkMenu(); choose(3341);
+    auto changed = oneNote(); changed.notes[0].pitch = 62;
+    alien::test::setNotes(rig.controller, 0, 0, changed); // edit the captured pattern while the editor is open
+    apply("0:1", "0");
+    require(rig.controller.document().clip(0, 0).notes().ccEnvelope.points.empty(), "a stale MIDI envelope editor refuses");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
+    midiEnvelopeMenuChecks();
+    trackColourByNameChecks();
+    wheelLockChecks();
+    trackNotesChecks();
     controllerMappingChecks();
     captureSceneChecks();
     masterFaderCommandHistory();
@@ -1875,6 +2016,7 @@ int main() {
     tooltips();
     followsMixer();
     headerLook();
+    notePitchRows();
     tileLook();
     sceneAndTrackLook();
     linkMenu();

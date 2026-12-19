@@ -4,7 +4,16 @@
 
 Alien Studio is an **independent, original application**, not affiliated with or endorsed by any of those products. We aim to learn from broadly useful workflows without copying proprietary code, artwork, branding, or protected assets.
 
-> **Project status:** Integrated early DAW prototype with up to 16 tracks/32 scenes, 12 built-in sounds, drum sample kits/browser, an arrangement timeline (Session clips and Channel Rack patterns with snap, zoom, selection, loop ranges and markers) with WAV export, disk-streamed audio recording and offline tempo matching, seven built-in stock effects (EQ, compressor, saturator, reverb, delay, limiter, filter), an FL Studio-style Channel Rack with a pattern bank, plus initial stereo VST3 instrument/FX hosting. Project v8 unifies these features with saving, portable media collection, undo/redo and recovery. Native Windows device, plugin and listening checks remain required; see [the checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
+> **Project status:** Integrated, evolving Windows DAW with the supported 32-track / 64-scene Session profile, pattern and piano-roll editing, extended Drum Sampler, disk-streamed audio recording, timeline arrangement, mixer routing, stock processing and VST3 instrument/FX hosting. Native Windows audio, device, plugin and listening acceptance varies by feature; see the user manual and [Windows audio checklist](docs/WINDOWS_AUDIO_CHECKLIST.md).
+
+## User documentation — December 18, 2026
+
+- [Alien Studio User Manual (PDF)](docs/Alien_Studio_User_Manual.pdf) — installation, a quick-start tutorial, every workspace, recording, MIDI controllers, mixing and effects, plugins, keyboard shortcuts, troubleshooting, specifications, glossary and index.
+- [What's New / PDF README](docs/Alien_Studio_README.pdf) — illustrated release highlights and current verification status.
+- [Editable manual sources and regeneration](docs/manual/README.md) • [Release highlights source](docs/RELEASE_HIGHLIGHTS.md).
+- [Historical feature summary (October 2026)](docs/Alien_Studio_Feature_Summary.pdf).
+
+The documentation covers main commit 5ffeb3fe and the supported 32-track / 64-scene Session profile. See the current manual for newer controls and hardware verification status.
 
 ## Product vision: three connected workspaces
 

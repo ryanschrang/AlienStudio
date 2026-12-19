@@ -1,5 +1,6 @@
 #pragma once
 #include "NoteRepeat.h"
+#include "LiveStretch.h"
 #include "Arpeggiator.h"
 #include "MidiFx.h"
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -7,6 +8,7 @@
 #include "SynthEngine.h"
 #include "NoteQueue.h"
 #include "FactoryPresetPreview.h"
+#include "UserSynthPatch.h"
 #include "SamplePreview.h"
 #include "LiveLoudness.h"
 #include "MasterCompare.h"
@@ -21,6 +23,7 @@
 #include "MidiInputEngine.h"
 #include "MidiOutputEngine.h"
 #include "CueOutput.h"
+#include "Talkback.h"
 #include "SurroundMonitor.h"
 #include "ExternalSyncEngine.h"
 #include "MidiClockSync.h"
@@ -140,6 +143,7 @@ public:
     std::atomic<bool> arrangementPreparing{false}; // background warp cache is not ready
     std::atomic<double> bpm{120.0};
     std::atomic<int> currentStep{-1}, preset{0};
+    alien::user_synth::LivePatchSlot liveCustomPatch; // PARITY-15: user patch for the live / step synth
     alien::SoundControls liveSound;   // the live synth's drum and string settings (INST-06, INST-05)
     // MIDI-09: the project tuning every built-in synth (live keyboard, Session tracks, rack channels) plays.
     alien::TuningTable tuning;
@@ -150,6 +154,7 @@ public:
     std::unique_ptr<alien::StemCapture> stemCapture; // Idle offline engine only; never set on live engine.
     alien::MasterControls masterControls;
     alien::CueOutputControls cueOutput;
+    alien::TalkbackControls talkback;
     // Discrete monitor layout (C3): stereo master feeds front L/R; other speakers stay silent for now.
     alien::SurroundMonitorControls surroundMonitor;
     // Live crossfader position: -1 is A, 0 is centre, +1 is B.
@@ -420,6 +425,12 @@ public:
     void prepare(double rate);
     void audioDeviceStopped() override;
     std::atomic<alien::AudioCaptureSink*> capture{};
+    // Real-time export (hardware bounce): while a sink is here, every block's stereo mix is copied to it as the finished
+    // file would hold it (after Master FX, master gain and the output limiter; no click, preview or reference listening),
+    // and tracks routed to direct hardware outputs join that mix as they do in an offline render. The exporter sets and
+    // clears it; the device stopping seals it.
+    std::atomic<alien::AudioCaptureSink*> bounce{};
+    double deviceRate() const noexcept { return sampleRate; }   // the rate the engine was prepared at
     std::unique_ptr<alien::PluginRuntime> plugins = std::make_unique<alien::PluginRuntime>();
 
     void audioDeviceIOCallbackWithContext(const float* const* inputs, int inputChannels,
@@ -427,6 +438,9 @@ public:
         const juce::AudioIODeviceCallbackContext&) override;
 private:
     void renderBlock(float* const* outputs, int channels, int samples, int outputOffset);
+    std::unique_ptr<std::array<std::array<float, alien::PluginRuntime::blockSize>, 2>> bounceBlock =
+        std::make_unique<std::array<std::array<float, alien::PluginRuntime::blockSize>, 2>>();
+    bool bounceStarted{};   // audio thread: playback has begun since the sink was set, so every block from here on is the file's   // audio thread: this block's mix for the bounce
 private:
     // The group buses: their FX and alignment (PluginRuntime::processBus), then each bus's strip,
     // into the master or the bus it goes to. A bus that does not exist has no input and stays silent.
@@ -503,6 +517,19 @@ private:
     // (the region ends, or the next one begins), so the per-sample cost is one
     // comparison per lane; looking regions up costs only at those moments.
     static constexpr int timelineFadeSamples = 64;     // about 1.5 ms: joining or leaving the middle of a waveform
+    // A clip's envelope copied onto the audio thread: fixed size, so starting or editing a clip allocates nothing.
+    struct ClipEnvelope {
+        struct Point { std::int32_t tick; float value; };   // half a saved point: every track holds four envelopes
+        std::array<Point, alien::timeline::maxEnvelopePoints> points{};
+        std::size_t count{};
+        std::int64_t loop{};
+        void set(const std::vector<alien::timeline::EnvelopePoint>& source, std::int64_t repeat) noexcept {
+            loop = repeat;
+            count = std::min(source.size(), points.size());
+            for (std::size_t i = 0; i < count; ++i) points[i] = {static_cast<std::int32_t>(source[i].tick), source[i].value};
+        }
+        double at(double tick, double fallback) const noexcept { return alien::timeline::envelopeValue(points.data(), count, alien::timeline::envelopeTick(tick, loop), fallback); }
+    };
     struct TimelineLane {
         bool active{}, midi{};
         int source{-1};
@@ -515,6 +542,8 @@ private:
         bool loopSource{}, reversed{};
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // belongs to the current Song snapshot
+        ClipEnvelope volume, pan;      // at content ticks: offset + (tick - start)
+        ClipEnvelope velocity, cc;     // MIDI only: note velocity scale and CC1 (format 124)
         int liveFadeLeft{};
         double boundary{-1.0};         // sync when the playhead reaches this tick
         std::int64_t nextStep{};       // rack lanes: the next pattern step due, counted from the region's content start
@@ -534,6 +563,8 @@ private:
         const alien::SessionAudioClip* audio{};
         const alien::timeline::Region* liveWarp{}; // rebound on Song publication
         std::int64_t origin{};         // tick at which the clip's audioOffset plays
+        std::int64_t offset{};         // the clip's content tick at `origin`, for its envelopes
+        ClipEnvelope volume, pan;
         double audioOffset{};
         alien::timeline::FadeCurve curve{alien::timeline::FadeCurve::equalPower};   // the crossfade's shape (the incoming region's)
     };
@@ -695,23 +726,30 @@ private:
     // What an External Instrument sees of a track's MIDI output (HardwareIO::midi).
     static alien::HardwareIO::MidiPort::State hardwareMidiState(void* context, int track) noexcept;
     static void hardwareMidiNote(void* context, int track, int note, float velocity, bool on, int sampleOffset) noexcept;
-    void sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset) noexcept;
+    void sendExternalTrackControl(std::size_t track, int controller, int value, int sampleOffset,
+                                  int channelOverride = 0) noexcept;
     void routeLiveChannelVoice(int status, int data1, int data2, std::uint8_t source) noexcept;
     // Where a track's clip sends its notes. MIDI-08 part 2: a note recorded with MPE expression comes with an
     // expression voice and plays on a synth channel of its own (see PianoRollScheduler).
+    // PARITY-18: a MIDI clip's velocity envelope scales note-ons (note-offs keep their velocity).
     struct PatternSend {
         ToneEngine* engine; std::size_t track;
-        void operator()(int n, float v, bool on) const noexcept { engine->sendPattern(track, n, v, on); }
+        float scaled(float velocity, bool on) const noexcept { return engine->clipVelocityScale(track, velocity, on); }
+        void operator()(int n, float v, bool on) const noexcept { engine->sendPattern(track, n, scaled(v, on), on); }
+        void operator()(alien::ClipControl control) const noexcept { engine->sendPatternControl(track, control); }
         void group(const alien::PianoRollNote& note, float velocity, bool on) const noexcept {
-            engine->sendGroupedPattern(track, note, velocity, on);
+            engine->sendGroupedPattern(track, note, scaled(velocity, on), on);
         }
+        void keySwitch(const alien::PianoRollNote& note, bool on) const noexcept { engine->sendKeySwitch(track, note, on); }
         void slide(const alien::PianoRollNote& note, float velocity, int samples) const noexcept {
-            engine->slidePattern(track, note, velocity, samples);
+            engine->slidePattern(track, note, scaled(velocity, true), samples);
         }
         void operator()(int n, float v, bool on, int voice, alien::NoteExpression::Value x) const noexcept {
-            engine->sendExpressivePattern(track, n, v, on, voice, x);
+            engine->sendExpressivePattern(track, n, scaled(v, on), on, voice, x);
         }
     };
+    float clipVelocityScale(std::size_t track, float velocity, bool on) const noexcept;
+    void applyMidiClipCc(std::size_t track, double contentTick) noexcept;
     // MIDI-08 part 3: a plug-in instrument gets an expressive clip note MPE-style, on a MIDI channel of its own
     // (pluginExpressionChannel + voice, 3..16; the clip's other notes stay on channel 2), with a 48-semitone bend
     // range and its bend, pressure and slide (CC 74) sent before the note and, once a block, whenever they change.
@@ -721,7 +759,11 @@ private:
     // Once a block: each note playing with its expression takes its value at the playhead.
     void updatePatternExpression(std::size_t track) noexcept;
     void sendPattern(std::size_t track, int note, float velocity, bool on) noexcept;
+    // A clip's controller lane: to the track's instrument and its hardware MIDI output, on the clip's channels.
+    void sendPatternControl(std::size_t track, alien::ClipControl control) noexcept;
     void sendGroupedPattern(std::size_t track, const alien::PianoRollNote& note, float velocity, bool on) noexcept;
+    // REQ-10: to a plug-in instrument and the MIDI output only; the built-in instruments would play it as a note.
+    void sendKeySwitch(std::size_t track, const alien::PianoRollNote& note, bool on) noexcept;
     void slidePattern(std::size_t track, const alien::PianoRollNote& note, float velocity, int samples) noexcept;
     // PARITY-09: a clip note after the track's MIDI FX chain (sendPattern is what the clip plays into the chain).
     void sendPatternDirect(std::size_t track, int note, float velocity, bool on) noexcept;
@@ -744,8 +786,17 @@ private:
     double timelineNextTempo{std::numeric_limits<double>::infinity()};   // the next tempo change after the playhead              // playhead = base + samples * rate since the last jump or tempo change
     std::int64_t timelineSegmentSamples{};
     bool loopArmed{};   // the playhead is before the loop's end, so reaching it wraps (starting past it plays on)
-    std::array<TimelineLane, sessionTracks> trackLanes{};
-    std::array<TimelineLane, alien::timeline::rackLanes> rackLaneState{};
+    FixedHeapArray<TimelineLane, sessionTracks> trackLanes;   // on the heap, like the tails: each lane holds its envelopes
+    // WARP-04: the stretchers of Live Stretch regions, a lane and a crossfade-tail one per track row. Each is large, so the
+    // message thread makes it (reserveLiveStretch, when a snapshot that needs one is published) and the audio thread only
+    // uses it; a row without one plays silence for its stretch regions.
+    std::array<std::atomic<alien::LiveStretcher*>, sessionTracks> laneStretch{}, tailStretch{};
+    std::vector<std::unique_ptr<alien::LiveStretcher>> stretchStore;   // message thread; kept until the engine goes
+    void reserveLiveStretch(const alien::ArrangementPlayback& snapshot);
+    std::array<float, 2> liveSample(std::size_t track, bool tail, const alien::SessionAudioClip& clip,
+                                    const alien::timeline::Region& region, double tick) noexcept;
+    void resetLiveStretch(std::size_t track, bool tail) noexcept;
+    FixedHeapArray<TimelineLane, alien::timeline::rackLanes> rackLaneState;
     // At most a reset and four catch-up hits per lane per sample (fireRackSteps' guard).
     FixedHeapArray<alien::rack::RackPlayer::TimelineHit, alien::PluginRuntime::blockSize * alien::timeline::rackLanes * 5> rackHits;
     std::array<std::uint64_t, alien::timeline::rackLanes> rackInstanceRegion{}, rackInstanceSource{};
@@ -760,6 +811,13 @@ private:
     std::uint64_t synchronizedRackSource{alien::rack::RackPlayer::noLaunchRequest};
     std::uint64_t rackSceneDue{alien::rack::RackPlayer::noLaunchRequest}, rackRequestInBlock{alien::rack::RackPlayer::noLaunchRequest};
     std::array<juce::AudioBuffer<float>, sessionTracks> clipBuffers;
+    // T1-07, audio thread only: the left and right gain a MIDI clip's envelopes last left each track's instrument at,
+    // and the start of the region that set it (a new region takes its level at once, without a ramp).
+    struct MidiEnvelopeGain { float left{1.0f}, right{1.0f}; std::int64_t from{-1}; };
+    std::array<MidiEnvelopeGain, sessionTracks> midiEnvelopeGains{};
+    // PARITY-18: last CC1 value sent from a MIDI clip's cc envelope (-1 = nothing yet this region).
+    std::array<int, sessionTracks> midiClipCcLast{};
+    static constexpr int midiClipCcController = 1;   // one CC: modulation wheel
     // Drum pads with an output of their own add to their track's buffer here, and pads with sends add to the returns' (ROADMAP 6.2).
     // A buffer is zero between blocks: the block that used it clears it after adding it in.
     std::array<juce::AudioBuffer<float>, sessionTracks> padRouteBuffers;
@@ -802,6 +860,8 @@ private:
     double countInBeatQuarters{1.0}; int countInNumerator{4};    // the count-in's beat and bar
     alien::timeline::MeterMap::Bar clickBar{}; bool clickBarKnown{};   // the bar the song's click is in
     double songTakeLastTick{-1.0};   // song position of the last sample a Song-view take looked at
+    int songMidiPass{};          // REQ-01, audio thread: loop passes of a Song MIDI take
+    double songMidiLastTick{};
     int monitorTrack{-1}; // track whose instrument plays live input during a take, or -1
     alien::StepClock clock;
     struct RackBuses {

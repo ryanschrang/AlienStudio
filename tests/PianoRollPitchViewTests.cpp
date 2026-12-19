@@ -174,11 +174,98 @@ static void arrows() {
     std::puts("PASS: arrow keys step through the shown rows");
 }
 
+// The Piano Roll relabels itself in Spanish and back, menus included.
+static void spanishLabels() {
+    const auto holds = [](const juce::Component& parent, const juce::String& text) {
+        for (auto* child : parent.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button != nullptr && button->getButtonText() == text) return true;
+        return false;
+    };
+    const auto lists = [](const juce::PopupMenu& menu, const juce::String& text) {
+        for (juce::PopupMenu::MenuItemIterator it(menu, true); it.next();)
+            if (it.getItem().text == text) return true;
+        return false;
+    };
+    PianoRollEditor roll;
+    require(holds(roll, "Load example") && lists(roll.buildEditMenu(), "Copy"), "English to start with");
+    alien::locale::setLanguage(alien::locale::Language::spanish);
+    roll.applyLanguage();
+    require(holds(roll, "Cargar ejemplo"), "a button in Spanish");
+    require(lists(roll.buildEditMenu(), "Copiar") && lists(roll.buildEditMenu(), juce::String::fromUTF8("Rueda de tono")),
+            "menu items and lane names in Spanish");
+    alien::locale::setLanguage(alien::locale::Language::english);
+    roll.applyLanguage();
+    require(holds(roll, "Load example") && lists(roll.buildEditMenu(), "Pitch Bend"), "and back to English");
+    for (const auto& a : alien::locale::phrases)
+        for (const auto& b : alien::locale::phrases)
+            require((&a == &b) == (std::string_view(a.en) == b.en) && (&a == &b) == (std::string_view(a.es) == b.es),
+                    "each wording is listed once, so it translates both ways");
+    std::puts("PASS: the piano roll in Spanish");
+}
+
+// Step recording writes each chord at the cursor, moves on, and undoes a step at a time.
+static void noteLanes() {
+    using Lane = PianoRollEditor::NoteLane;
+    constexpr int modulation = PianoRollEditor::controllerLaneFirst + 1, volume = PianoRollEditor::controllerLaneFirst + 11;
+    PianoRollEditor editor;
+    editor.setSize(900, 520);
+    editor.setNoteLane(static_cast<Lane>(modulation));
+    require(editor.addNoteLane() && editor.shownNoteLanes().size() == 2, "a second lane");
+    editor.setNoteLane(static_cast<Lane>(volume));
+    require(editor.shownNoteLanes()[0] == static_cast<Lane>(modulation) && editor.shownNoteLanes()[1] == static_cast<Lane>(volume), "each lane keeps its own choice");
+    auto click = [&](float y) {
+        const juce::Point<float> at{200.0f, y};
+        editor.mouseDown(mouse(editor, at));
+        editor.mouseUp(mouse(editor, at));
+    };
+    click(350.0f); // the upper lane
+    require(editor.getNoteLane() == static_cast<Lane>(modulation), "the clicked lane becomes current");
+    click(440.0f); // the lower lane
+    require(editor.getNoteLane() == static_cast<Lane>(volume), "and the other");
+    int one = 0, eleven = 0;
+    for (const auto& point : editor.getPattern().controllers) { one += point.controller == 1; eleven += point.controller == 11; }
+    require(one > 0 && eleven > 0, "each lane draws into its own controller");
+    const auto kept = editor.getPattern().controllers.size();
+    require(editor.removeNoteLane() && editor.shownNoteLanes().size() == 1 && editor.getNoteLane() == static_cast<Lane>(modulation), "removing the lane");
+    require(editor.getPattern().controllers.size() == kept, "keeps its data");
+    require(!editor.removeNoteLane(), "one lane always stays");
+}
+
+static void stepRecording() {
+    PianoRollEditor roll;
+    PianoRollPattern p; p.loopSteps = 4;
+    roll.setPattern(p);
+    roll.stepNote(60, 0.5f); roll.stepNote(60, 0.0f);
+    require(roll.getPattern().notes.size() == 0, "nothing is written while step recording is off");
+    bool armed = false;
+    roll.onStepRecordingChanged = [&armed](bool on) { armed = on; };
+    roll.setStepRecording(true);
+    require(armed, "turning it on says so");
+    roll.stepNote(60, 0.5f); roll.stepNote(64, 0.5f); roll.stepNote(60, 0.0f);
+    require(roll.getPattern().notes.size() == 0 && roll.getInsertionStep() == 0.0, "the chord waits for the last key");
+    roll.stepNote(64, 0.0f);
+    const double length = roll.getInsertionStep();
+    require(roll.getPattern().notes.size() == 2 && length > 0.0, "both notes are written and the cursor moves on");
+    roll.advanceStep(1);
+    require(roll.getInsertionStep() == length * 2 || roll.getInsertionStep() == 0.0, "a rest moves on again");
+    roll.advanceStep(-1);
+    roll.stepNote(67, 1.0f); roll.stepNote(67, 0.0f);
+    require(roll.getPattern().notes.size() == 3, "the next note goes at the cursor");
+    roll.undo();
+    require(roll.getPattern().notes.size() == 2, "one undo takes one step back");
+    roll.undo();
+    require(roll.getPattern().notes.size() == 0, "and a chord undoes whole");
+    std::puts("PASS: step recording");
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI juce;
     rowLists();
     views();
     gestures();
     arrows();
+    spanishLabels();
+    noteLanes();
+    stepRecording();
     return 0;
 }

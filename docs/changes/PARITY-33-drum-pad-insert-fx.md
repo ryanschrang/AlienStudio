@@ -1,2 +1,0 @@
-checklist-id: PROD-04
-checklist: Drum Rack insert FX (ROADMAP 6.2 part 6, format 99): Pad sound > Insert FX gives each of the 128 pads three serial stock slots for Saturation, Bit Crusher, and Mono Blend. The slots process the summed sound of the pad ahead of its sends and track output. Presets are undoable through SetDrumPadSound and saved with the project. Earlier projects load with empty slots. Third-party plug-ins and native listening checks remain open.

@@ -197,6 +197,15 @@ static void applicationToolbarChecks() {
         const auto* about=find(entries,Menu::about);
         require(about&&about->group=="Help"&&about->label=="About Alien Studio..."&&about->shortcut.isEmpty(),"About: Help group, no shortcut");
         require(find(entries,Menu::playStop)&&find(entries,Menu::playStop)->group=="Transport","Transport items are grouped Transport");
+        // Help > User manual / What's New open the shipped PDFs, so they work while busy or recording too.
+        for(int id:{int(Menu::userManual),int(Menu::whatsNew)}){
+            const auto* doc=find(entries,id);
+            require(doc&&doc->group=="Help"&&doc->shortcut.isEmpty(),"help documents are in the Help menu");
+            Menu::State busy;busy.busy=true;busy.recording=true;
+            require(Menu::enabled(id,busy),"help documents open while busy or recording");
+        }
+        require(find(entries,Menu::userManual)->label=="User manual"&&find(entries,Menu::whatsNew)->label=="What's New",
+                "help document labels");
         const auto* r0=find(entries,Menu::recentBase);
         require(r0&&r0->group=="File > Open recent"&&r0->label=="Song (FolderA)"&&r0->enabled,"recent project carries its submenu in the group");
         const auto* t0=find(entries,Menu::templateBase);
@@ -240,7 +249,7 @@ static void applicationToolbarChecks() {
             require(commands.size()==before+1&&commands.back()==item.itemID,"every listed action reaches callback with its own ID");
         }}
     }
-    require(ids.size()==47,"all application commands and nine views are reachable");
+    require(ids.size()==52,"all application commands and nine views are reachable");
     for(int index:{-1,toolbar.getMenuBarNames().size(),99})require(toolbar.getMenuForIndex(index,{}).getNumItems()==0,"invalid menu index is empty");
     for(int width:{960,1180,1280,1920}) {
         toolbar.setSize(width,Menu::height);

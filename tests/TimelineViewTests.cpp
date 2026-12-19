@@ -313,6 +313,24 @@ static void trackHeightChecks() {
 
 // PARITY-32 part 3: a collapsed folder takes its other members out of the Song view; the rows below close up, a click lands
 // on the right row, focus steps over the hidden rows, and expanding brings everything back.
+// PARITY-32 part 3b / playlists: the header menu makes, switches and deletes a track's playlists, and the header names the playing one.
+static void trackVersionViewChecks() {
+    Rig rig;
+    auto& c = rig.c;
+    const auto& d = rig.controller.document();
+    const auto plain = d.tracks[0].name;
+    require(c.headerName(0) == plain, "a track without playlists shows its name alone");
+    c.versionMenuChosen(0, TimelineCanvas::cmdVersionNew);
+    require(d.timeline.versions.size() == 2 && c.headerName(0) == plain + " [Playlist 2]", "a new playlist plays and is named on the header");
+    c.versionMenuChosen(0, TimelineCanvas::cmdVersionBase);
+    require(c.headerName(0) == plain + " [Playlist 1]", "a playlist in the list plays it");
+    require(c.setPlaylistLanesShown(0, true) && c.playlistLaneCount(0) == 1, "inactive playlist lanes open under the track");
+    const int contentWith = c.contentHeight();
+    require(c.setPlaylistLanesShown(0, false) && c.playlistLaneCount(0) == 0 && c.contentHeight() < contentWith, "hiding playlist lanes shrinks the view");
+    c.versionMenuChosen(0, TimelineCanvas::cmdVersionDelete);
+    require(d.timeline.versions.empty() && c.headerName(0) == plain, "deleting down to one leaves no playlists");
+}
+
 static void trackFolderViewChecks() {
     Rig rig;
     auto& c = rig.c;
@@ -428,6 +446,53 @@ static void placingChecks() {
     rig.doubleClick(rig.at(0, 2));
     const auto* audio = rig.t().regionAt(2, 0);
     require(audio != nullptr && audio->source == 0 && audio->length == 2 * bar && audio->audioOffset == 0.0, "an audio clip lasts as long as the file at this tempo");
+    // Shift-drag on its right edge stretches the audio instead of trimming it (PARITY-16).
+    {
+        const auto unstretched = rig.t();
+        const auto id = audio->id;
+        const auto edge = rig.at(2 * bar, 2) - juce::Point<int>(2, 0);
+        rig.drag(edge, {edge.withX(rig.at(4 * bar, 2).x - 2)}, shiftLeft);
+        const auto* stretched = rig.t().find(id);
+        require(stretched != nullptr && stretched->length == 4 * bar && stretched->warp.size() == 2 && stretched->warp.back().seconds == 4.0,
+                "Shift-drag stretches the audio over the new length");
+        require(rig.oneUndoRestores(unstretched), "a stretch is one undo step");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        // The clip's menu stretches too. Its items are picked after a real right-click, which moves the play position.
+        for (const auto& [label, length] : {std::pair<const char*, std::int64_t>{"Stretch to double length", 4 * bar}, {"Stretch to half length", bar}}) {
+            rig.menu.reset();
+            rig.rightClick(rig.at(bar, 2));
+            int choice = 0;
+            for (const auto& item : rig.menu.items()) if (item.text == label && item.enabled) choice = item.id;
+            require(choice != 0, "the clip menu offers both stretches");
+            rig.menu.done(choice);
+            require(rig.t().find(id)->length == length && !rig.t().find(id)->warp.empty(), "a menu stretch changes the clip's length through warp");
+            require(rig.oneUndoRestores(unstretched), "a menu stretch is one undo step");
+            while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        }
+        // PARITY-18: the clip's volume envelope is drawn on the clip itself.
+        using Target = alien::timeline::ClipEnvelopeTarget;
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        c.editEnvelope(id, Target::volume);
+        const auto middle = rig.at(bar, 2);
+        rig.press(middle);
+        require(rig.t().find(id)->volumeEnvelope.size() == 1, "a click on the clip adds a point");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        const auto point = c.envelopePointPosition(*rig.t().find(id), rig.t().find(id)->volumeEnvelope[0]).roundToInt();
+        rig.drag(point, {point.withX(rig.at(2 * bar, 2).x)});
+        require(rig.t().find(id)->volumeEnvelope.size() == 1 && rig.t().find(id)->volumeEnvelope[0].tick == 2 * bar, "a point is dragged along the clip");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        rig.rightClick(c.envelopePointPosition(*rig.t().find(id), rig.t().find(id)->volumeEnvelope[0]).roundToInt());
+        require(rig.t().find(id)->volumeEnvelope.empty(), "a right-click removes the point");
+        c.editEnvelope(id, Target::volume);
+        require(c.envelopeEditClip() == 0, "choosing it again puts the envelope away");
+        require(!rig.messages.empty() && rig.messages.back().isEmpty(), "putting the envelope away clears its hint");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        c.editEnvelope(id, Target::pan);
+        c.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        require(c.envelopeEditClip() == 0 && rig.messages.back().isEmpty(), "Escape leaves the envelope and clears its hint");
+        while (rig.controller.isBusy()) juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        audio = rig.t().regionAt(2, 0);
+    }
     // A track with nothing in it starts a new, empty clip instead (the longer checks are in newClipChecks).
     rig.messages.clear();
     const auto count = rig.t().regions.size();
@@ -3128,6 +3193,7 @@ int main() {
     trackHeightChecks();
     perTrackHeightChecks();
     trackFolderViewChecks();
+    trackVersionViewChecks();
     chordDetectViewChecks();
     chordFitViewChecks();
     sectionViewChecks();

@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <algorithm>
 #include <functional>
 
 namespace alien {
@@ -10,8 +11,8 @@ class CompactWorkspace final : public juce::Component,
                                private juce::KeyListener,
                                private juce::ComponentListener {
 public:
-    CompactWorkspace(juce::Component& editorContent, juce::Component& deviceContent)
-        : editor(editorContent), devices(deviceContent) {
+    CompactWorkspace(juce::Component& editorContent, juce::Component& deviceContent, juce::Component* fxContent = nullptr)
+        : editor(editorContent), devices(deviceContent), fxDock(fxContent) {
         setFocusContainerType(juce::Component::FocusContainerType::keyboardFocusContainer);
         addAndMakeVisible(editor);
         addChildComponent(devices);
@@ -20,6 +21,15 @@ public:
         toggle.setTooltip("Switch between the editor and devices (Shift+Tab)");
         toggle.getProperties().set("style", "ghost");
         toggle.onClick = [this] { showDevices(editor.isVisible()); };
+        if (fxDock != nullptr) {
+            addChildComponent(*fxDock);
+            addAndMakeVisible(fxToggle);
+            fxToggle.setName("FX dock switch");
+            fxToggle.setButtonText("Show FX");
+            fxToggle.setTooltip("Show the selected track's effects below the editor");
+            fxToggle.getProperties().set("style", "ghost");
+            fxToggle.onClick = [this] { showFxDock(!isFxDockVisible()); };
+        }
         addComponentListener(this);
         updateToggle();
     }
@@ -30,6 +40,17 @@ public:
     }
 
     bool isDeviceView() const noexcept { return devices.isVisible(); }
+    bool isFxDockVisible() const noexcept { return fxDock != nullptr && fxDock->isVisible(); }
+    void showFxDock(bool shouldShow) {
+        if (fxDock == nullptr || shouldShow == isFxDockVisible()) return;
+        if (!shouldShow && fxDock->hasKeyboardFocus(true)) fxToggle.grabKeyboardFocus();
+        fxDock->setVisible(shouldShow);
+        fxToggle.setButtonText(shouldShow ? "Hide FX" : "Show FX");
+        fxToggle.setToggleState(shouldShow, juce::dontSendNotification);
+        resized();
+        repaint();
+        if (onFxDockChanged) onFxDockChanged(shouldShow);
+    }
 
     // Title and subtitle drawn in the header while the editor is showing.
     void setEditorTitle(const juce::String& newTitle, const juce::String& newSubtitle = {}) {
@@ -56,6 +77,11 @@ public:
         auto area = getLocalBounds();
         auto header = area.removeFromTop(headerHeight);
         toggle.setBounds(header.removeFromRight(132).reduced(4, 5));
+        if (fxDock != nullptr) {
+            fxToggle.setBounds(header.removeFromRight(94).reduced(3, 5));
+            if (isFxDockVisible())
+                fxDock->setBounds(area.removeFromBottom(std::clamp(area.getHeight() - 140, 0, 208)));
+        }
         editor.setBounds(area);
         devices.setBounds(area);
     }
@@ -75,11 +101,11 @@ public:
         g.drawText(title, 14, 0, titleWidth, headerHeight, juce::Justification::centredLeft);
         g.setFont(juce::FontOptions(12.5f));
         g.setColour(juce::Colour(0xff686d75));
-        g.drawText(subtitle, 14 + titleWidth + 12, 0, juce::jmax(0, getWidth() - titleWidth - 180), headerHeight,
+        g.drawText(subtitle, 14 + titleWidth + 12, 0, juce::jmax(0, getWidth() - titleWidth - (fxDock != nullptr ? 274 : 180)), headerHeight,
                    juce::Justification::centredLeft, true);
     }
 
-    std::function<void(bool)> onViewChanged;
+    std::function<void(bool)> onViewChanged, onFxDockChanged;
 
 private:
     void componentParentHierarchyChanged(juce::Component&) override { attachToWindow(); }
@@ -112,7 +138,8 @@ private:
     juce::String editorTitle{"Pattern editor"}, editorSubtitle;
     juce::Component& editor;
     juce::Component& devices;
-    juce::TextButton toggle;
+    juce::Component* fxDock{};
+    juce::TextButton toggle, fxToggle;
     juce::Component::SafePointer<juce::Component> eventSource;
 };
 

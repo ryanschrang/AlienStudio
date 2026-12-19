@@ -34,6 +34,7 @@ inline juce::String apply(ProjectDocument& d, const Request& r) {
     const juce::String unplaced = "Sample could not be placed in the Song.";
     auto next = d;
     const auto usedBySong = [&](int scene) {
+        for (const auto& region : next.timeline.parked) if (region.row == r.track && region.source == scene) return true;
         for (const auto& region : next.timeline.takes) if (region.row == r.track && region.source == scene) return true;
         for (const auto& region : next.timeline.regions) if (region.row == r.track && region.source == scene) return true;
         return false;

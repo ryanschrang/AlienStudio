@@ -403,7 +403,7 @@ public:
             sound.addItem(builtinBase + static_cast<int>(i), rack::builtinSounds[i].name, true, info.sample == std::string("builtin:") + rack::builtinSounds[i].id);
         juce::PopupMenu synths;
         for (int preset = 0; preset < alien::presetCount; ++preset)
-            synths.addItem(synthBase + preset, alien::presetNames[static_cast<std::size_t>(preset)], true, channel.instrumentPreset == preset);
+            synths.addItem(synthBase + preset, alien::presetNames[static_cast<std::size_t>(preset)], true, channel.instrumentPreset == preset && !channel.customPatch.value);
         sound.addSubMenu("Built-in synth", synths);
         juce::PopupMenu instruments;
         const auto names = pluginInstruments ? pluginInstruments() : juce::StringArray();
@@ -1347,7 +1347,7 @@ public:
     void mouseExit(const juce::MouseEvent&) override { hover = {-1, -1}; }
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override {
         const int row = rowAt(e.getPosition().y);
-        if (row >= 0 && e.getPosition().x < headerWidth() && (panRect(row).contains(e.getPosition()) || volumeRect(row).contains(e.getPosition()))) {
+        if (ui::wheelMovesControls && row >= 0 && e.getPosition().x < headerWidth() && (panRect(row).contains(e.getPosition()) || volumeRect(row).contains(e.getPosition()))) {
             const bool pan = panRect(row).contains(e.getPosition());
             nudgeKnob(row, pan, wheel.deltaY * (pan ? 0.4f : 0.25f));
             return;

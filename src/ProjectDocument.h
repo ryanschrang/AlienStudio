@@ -7,6 +7,7 @@
 #include "SessionAudioClip.h"
 #include "SessionProject.h"
 #include "TrackMixer.h"
+#include "UserSynthPatch.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <array>
@@ -105,6 +106,8 @@ struct SessionTrack {
     DrumPadList<juce::String> drumPaths;   // 128 pads in eight banks of 16; only the part used is stored (format 91)
     DrumPadList<DrumSlice> drumSlices;
     DrumPadList<std::shared_ptr<const SessionAudioClip>> drumAssets;
+    std::vector<Articulation> articulations;   // REQ-10
+    juce::String notes;   // REQ-13
     DrumPadList<DrumPadSettings> drumPads;   // each pad's own sound and choke group (format 83)
     std::uint32_t id = newObjectId();
 };
@@ -165,13 +168,15 @@ struct ProjectDocument {
     ExportFileSettings exportSettings;   // P0-04: what Export song offers first
     TrackFolders trackFolders;           // PARITY-32: collapsible track folders (Session tracks, by stable id)
     std::vector<controller_map::Mapping> controllerMappings;   // P0-03 (WS-3): MIDI controls bound to targets
-    int bpm{120};
+    double bpm{120.0};
     bool legacyRackSceneLaunch{};
     int launchQuantizationSteps{16};
     float masterGain{1.0f}; // whole-mix level, 0..maxMasterGain
     float crossfadePosition{}; // Session mixer crossfader (-1 A .. +1 B); format 101
     RecordSettings recording; // metronome, count-in and recording options
     int livePreset{};
+    bool liveUsesCustom{};       // format 119: live keyboard / step synth plays liveCustomPatch
+    Patch liveCustomPatch{};     // when liveUsesCustom; factory fields outside the editor come from livePreset
     DrumSettings liveDrum;       // how the live synth plays a drum preset (format 60)
     StringSettings liveStrings;  // and a string preset
     int selectedTrack{};
@@ -256,7 +261,7 @@ struct ProjectDocument {
     }
     bool bindRackClip(int track, int scene, std::uint64_t id) {
         if (!isValidCell(track, scene) || rackPatternForClip(id) < 0) return false;
-        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes})
+        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes, &timeline.parked})
             for (const auto& r : *list)
                 if (r.playsCell() && r.row == track && r.source == scene) return false;
         if (cellClip(track, scene).value == id) return false;
@@ -330,7 +335,7 @@ struct ProjectDocument {
     // Every placement clip the song uses (its regions and frozen originals), each once, ascending.
     std::vector<std::uint64_t> placementClips() const {
         std::vector<std::uint64_t> ids;
-        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals})
+        for (const auto* list : {&timeline.regions, &timeline.frozenOriginals, &timeline.takes, &timeline.parked})
             for (const auto& r : *list) if (r.ownsClip()) ids.push_back(r.clip);
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -605,7 +610,8 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             && x.armed == y.armed && x.input == y.input && x.stereoInput == y.stereoInput && x.monitor == y.monitor
             && x.midiInputSource == y.midiInputSource && x.midiInputChannel == y.midiInputChannel
             && x.send == y.send && x.sendPre == y.sendPre && x.freezeScene == y.freezeScene && x.output == y.output
-            && x.auxInput == y.auxInput && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.vca == y.vca;
+            && x.auxInput == y.auxInput && x.midiOut == y.midiOut && x.drum == y.drum && x.strings == y.strings && x.midiFx == y.midiFx && x.vca == y.vca
+            && x.usesCustomPatch == y.usesCustomPatch && (!x.usesCustomPatch || user_synth::sameEditable(x.customPatch, y.customPatch));
     };
     if (!a.trackRegistry.sameOwners(b.trackRegistry)) return false;
     if (a.masterPlugins != b.masterPlugins || a.masterGain != b.masterGain || a.crossfadePosition != b.crossfadePosition
@@ -614,13 +620,15 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
 
     if (!a.channelRack.sameContent(b.channelRack)) return false; // which pattern is selected is not an edit
     if (!(a.timeline == b.timeline)) return false;
-    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
+    if (a.musicalScale != b.musicalScale || !(a.tuning == b.tuning) || !(a.exportSettings == b.exportSettings) || !(a.trackFolders == b.trackFolders) || a.controllerMappings != b.controllerMappings || a.legacyRackSceneLaunch != b.legacyRackSceneLaunch || a.bpm != b.bpm || a.launchQuantizationSteps != b.launchQuantizationSteps || a.livePreset != b.livePreset || a.liveUsesCustom != b.liveUsesCustom
+        || (a.liveUsesCustom && !user_synth::sameEditable(a.liveCustomPatch, b.liveCustomPatch))
+        || !(a.liveDrum == b.liveDrum) || !(a.liveStrings == b.liveStrings)
         || a.steps.on != b.steps.on || a.steps.pitch != b.steps.pitch || a.steps.velocity != b.steps.velocity
         || a.tracks.size() != b.tracks.size() || a.scenes.size() != b.scenes.size())
         return false;
     for (std::size_t t = 0; t < a.tracks.size(); ++t)
         if (a.tracks[t].id != b.tracks[t].id || a.tracks[t].name != b.tracks[t].name
-            || a.tracks[t].plugins != b.tracks[t].plugins || a.tracks[t].drumAssets != b.tracks[t].drumAssets || a.tracks[t].drumSlices != b.tracks[t].drumSlices || a.tracks[t].drumPaths != b.tracks[t].drumPaths || a.tracks[t].drumPads != b.tracks[t].drumPads || a.tracks[t].colour != b.tracks[t].colour || !sameSettings(a.tracks[t].settings, b.tracks[t].settings))
+            || a.tracks[t].plugins != b.tracks[t].plugins || a.tracks[t].drumAssets != b.tracks[t].drumAssets || a.tracks[t].drumSlices != b.tracks[t].drumSlices || a.tracks[t].articulations != b.tracks[t].articulations || a.tracks[t].notes != b.tracks[t].notes || a.tracks[t].drumPaths != b.tracks[t].drumPaths || a.tracks[t].drumPads != b.tracks[t].drumPads || a.tracks[t].colour != b.tracks[t].colour || !sameSettings(a.tracks[t].settings, b.tracks[t].settings))
             return false;
     for (std::size_t s = 0; s < a.scenes.size(); ++s)
         if (a.scenes[s].id != b.scenes[s].id || a.scenes[s].name != b.scenes[s].name || a.scenes[s].follow != b.scenes[s].follow || a.scenes[s].trigger != b.scenes[s].trigger) return false;
@@ -682,7 +690,10 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
     data.exportSettings = doc.exportSettings;
     data.trackFolders = doc.trackFolders;
     data.controllerMappings = doc.controllerMappings;
-    data.synthPreset = doc.livePreset; data.synthDrum = doc.liveDrum; data.synthStrings = doc.liveStrings;
+    data.synthPreset = doc.livePreset;
+    data.synthUsesCustom = doc.liveUsesCustom;
+    data.synthPatch = doc.liveUsesCustom ? doc.liveCustomPatch : presets[static_cast<std::size_t>(juce::jlimit(0, presetCount - 1, doc.livePreset))];
+    data.synthDrum = doc.liveDrum; data.synthStrings = doc.liveStrings;
     for (int t = 0; t < doc.trackCount(); ++t) {
         const auto& track = doc.tracks[static_cast<std::size_t>(t)];
         data.plugins[t] = track.plugins;
@@ -692,6 +703,10 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
         data.trackSettings[static_cast<std::size_t>(t)] = track.settings;
         data.trackNames[static_cast<std::size_t>(t)] = track.name;
         data.trackColours[static_cast<std::size_t>(t)] = track.colour;
+        if (data.articulations.size() < static_cast<std::size_t>(t) + 1) data.articulations.resize(static_cast<std::size_t>(t) + 1);
+        data.articulations[static_cast<std::size_t>(t)] = track.articulations;
+        if (data.trackNotes.size() < static_cast<std::size_t>(t) + 1) data.trackNotes.resize(static_cast<std::size_t>(t) + 1);
+        data.trackNotes[static_cast<std::size_t>(t)] = track.notes;
     }
     for (int s = 0; s < doc.sceneCount(); ++s) {
         data.sceneNames[static_cast<std::size_t>(s)] = doc.scenes[static_cast<std::size_t>(s)].name;
@@ -762,7 +777,11 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     doc.exportSettings = data.exportSettings;
     doc.trackFolders = data.trackFolders;
     doc.controllerMappings = data.controllerMappings;
-    doc.livePreset = data.synthPreset; doc.liveDrum = data.synthDrum; doc.liveStrings = data.synthStrings;
+    doc.livePreset = data.synthPreset;
+    doc.liveUsesCustom = data.synthUsesCustom;
+    doc.liveCustomPatch = data.synthUsesCustom ? data.synthPatch
+        : presets[static_cast<std::size_t>(juce::jlimit(0, presetCount - 1, data.synthPreset))];
+    doc.liveDrum = data.synthDrum; doc.liveStrings = data.synthStrings;
     for (int t = 0; t < data.trackCount(); ++t) {
         auto& track = doc.tracks[static_cast<std::size_t>(t)];
         track.plugins = data.plugins[t];
@@ -772,6 +791,8 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
         track.settings = data.trackSettings[static_cast<std::size_t>(t)];
         if (data.trackNames[static_cast<std::size_t>(t)].isNotEmpty()) track.name = data.trackNames[static_cast<std::size_t>(t)];
         track.colour = data.trackColours[static_cast<std::size_t>(t)];
+        if (static_cast<std::size_t>(t) < data.articulations.size()) track.articulations = data.articulations[static_cast<std::size_t>(t)];
+        if (static_cast<std::size_t>(t) < data.trackNotes.size()) track.notes = data.trackNotes[static_cast<std::size_t>(t)];
     }
     for (int s = 0; s < data.sceneCount(); ++s) {
         if (data.sceneNames[static_cast<std::size_t>(s)].isNotEmpty())
@@ -813,7 +834,7 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
     std::map<std::uint64_t, std::uint64_t> placed;
     for (const auto& [saved, source] : data.placementClips)
         placed[saved] = doc.addPlacementClip(source.pattern.shared() != nullptr ? source.pattern.shared() : emptyPattern(), source.name).value;
-    for (auto* list : {&doc.timeline.regions, &doc.timeline.frozenOriginals})
+    for (auto* list : {&doc.timeline.regions, &doc.timeline.frozenOriginals, &doc.timeline.takes, &doc.timeline.parked})
         for (auto& r : *list) if (r.ownsClip()) { const auto found = placed.find(r.clip); r.clip = found != placed.end() ? found->second : 0; }
     {
         std::vector<TrackEntry> entries;

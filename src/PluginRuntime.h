@@ -8,6 +8,7 @@
 #include "PluginFault.h"
 #include "PluginState.h"
 #include "SessionCapacity.h"
+#include "TrackLoad.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
 #include <array>
@@ -111,12 +112,15 @@ public:
         return index >= 0 && index < baseEffectSlots ? index : isExtraEffectSlot(index) ? index - extraEffectSlotBase + baseEffectSlots : -1;
     }
     static_assert(extraEffectSlotBase + maxEffectSlots - baseEffectSlots == automation::maxBoundSlot, "automation binds every slot");
+    // REQ-02: past every slot automation can bind, so a MIDI effect's parameters are never bound.
+    static constexpr int midiEffectSlot = automation::maxBoundSlot;
     struct LayerSettings { int lowKey{0}, highKey{127}; float gain{1.0f}; int lowVelocity{1}, highVelocity{127}, transpose{0}; };
     struct Rack {
         Slot instrument;
         bool instrumentAssigned{}, frozen{};
         std::array<Slot,maxEffectSlots> effects;
         int effectCount{};
+        Slot midiEffect;   // REQ-02: runs over the track's MIDI before the instrument and layers hear it
         std::array<Slot,maxInstrumentLayers> layers;   // a track's extra instruments, set by the host while detached
         std::array<LayerSettings,maxInstrumentLayers> layerSettings;
         int layerCount{};
@@ -131,6 +135,7 @@ public:
         bool chainLevelKnown{};
         Slot& slotAt(int index) noexcept {   // the instrument, an FX slot, a layer or a layer's effect
             if (index < 0) return instrument;
+            if (index == midiEffectSlot) return midiEffect;
             if (isLayerSlot(index)) return layers[static_cast<std::size_t>(index - layerSlotBase)];
             if (isLayerEffectSlot(index)) {
                 const int at = index - layerEffectSlotBase;
@@ -159,6 +164,16 @@ public:
             existing = padChains.back().get();
         }
         return *existing;
+    }
+    // REQ-09: one track's pad chains, when only that rack is loaded again.
+    void clearPadChains(int track) {
+        std::erase_if(padChains, [&](const std::unique_ptr<PadChain>& pad) {
+            const int index = pad->address - padBase;
+            if (index / drumPadCount != track) return false;
+            for (std::size_t slot = 0; slot < pad->slots.size(); ++slot) destroy(pad->slots[slot], pad->address, static_cast<int>(slot));
+            padLookup[static_cast<std::size_t>(index)] = nullptr;
+            return true;
+        });
     }
     void clearPadChains() {
         for (auto& pad : padChains)
@@ -190,6 +205,9 @@ public:
     std::array<Rack, rackCount> racks;
     std::array<Slot, maxRackChannels> rackChannels;   // the rack's plugin instruments, by channel
     std::array<juce::AudioBuffer<float>, maxSessionTracks> tracks;
+    // REQ-17: per track, the smoothed share of a block's time its instrument and FX take (track_load::share). The audio
+    // thread is the only writer.
+    std::array<std::atomic<float>, maxSessionTracks> trackLoad{};
     juce::AudioBuffer<float> live, master;
     std::array<juce::AudioBuffer<float>, maxReturns> returns;   // what the tracks send to each return, then its FX
     std::array<juce::AudioBuffer<float>, maxBuses> buses;       // the tracks routed to each group bus, then its FX
@@ -221,6 +239,7 @@ public:
         for (auto& stage : channelStages) { delete stage.pending.exchange(nullptr); delete stage.retired.exchange(nullptr); }
         for (int r=0;r<rackCount;++r) {
             destroy(racks[static_cast<std::size_t>(r)].instrument,r,-1);
+            destroy(racks[static_cast<std::size_t>(r)].midiEffect,r,midiEffectSlot);
             for (int i=0;i<static_cast<int>(racks[static_cast<std::size_t>(r)].effects.size());++i) destroy(racks[static_cast<std::size_t>(r)].effects[static_cast<std::size_t>(i)],r,fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) destroy(racks[static_cast<std::size_t>(r)].layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
             for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
@@ -285,6 +304,7 @@ public:
         for (int r=0;r<rackCount;++r) {
             auto& rack=racks[static_cast<std::size_t>(r)];
             prepareSlot(rack.instrument,r,-1);
+            prepareSlot(rack.midiEffect,r,midiEffectSlot);
             for (int i=0;i<static_cast<int>(rack.effects.size());++i) prepareSlot(rack.effects[static_cast<std::size_t>(i)],r,fxSlot(i));
             for (int l=0;l<maxInstrumentLayers;++l) prepareSlot(rack.layers[static_cast<std::size_t>(l)],r,layerSlotBase+l);
             for (int l=0;l<maxInstrumentLayers;++l) for (int e=0;e<maxLayerEffects;++e)
@@ -782,7 +802,9 @@ public:
             auto& rack = racks[t];
             auto& slot = rack.instrument;
             if (rack.frozen || (!rack.instrumentAssigned && rack.layerCount == 0)) continue;
+            LoadTimer timer{loadTicks[t]};
             tracks[t].clear();   // the instrument and layers replace the built-in sound
+            processMidiEffect(rack.midiEffect, static_cast<int>(t), midi[t], samples);
             if (rack.instrumentAssigned && slot.processor && !slot.bypass) process(slot, static_cast<int>(t), -1, tracks[t], midi[t], samples);
             if (rack.layerCount == 0) continue;
             const int slowest = instrumentLatency(rack);
@@ -848,8 +870,13 @@ public:
         int maximum = 0;
         for (std::size_t t = 0; t < inUse; ++t) {
             auto& rack = racks[t];
-            runEffects(rack, static_cast<int>(t), tracks[t], samples);
+            if (rack.effectCount > 0) { LoadTimer timer{loadTicks[t]}; runEffects(rack, static_cast<int>(t), tracks[t], samples); }
+            else runEffects(rack, static_cast<int>(t), tracks[t], samples);
             maximum = std::max(maximum, trackLatency(t));
+            // REQ-17: what this block took (instrument and FX), smoothed, for the Mixer to read. One store, no lock.
+            trackLoad[t].store(track_load::smoothed(trackLoad[t].load(std::memory_order_relaxed),
+                track_load::share(loadTicks[t], juce::Time::getHighResolutionTicksPerSecond(), samples, rate)), std::memory_order_relaxed);
+            loadTicks[t] = 0;
         }
         for (std::size_t t = 0; t < inUse; ++t) align(delays[t],tracks[t],samples,maximum-trackLatency(t));
         align(delays[maxSessionTracks],live,samples,maximum);
@@ -966,7 +993,7 @@ public:
         },fault);
         if (!ready) { markFaulted(slot,rack,index,PluginPhase::prepare,fault); return; }
         slot.prepared=true;
-        if (index >= 0 && !isLayerSlot(index)) {
+        if (index >= 0 && !isLayerSlot(index) && index != midiEffectSlot) {
             const int capacity = std::clamp(slot.processor->getLatencySamples(), blockSize, maxDelay);
             slot.mix.prepare(capacity, rate, slot.wet.get());
         }
@@ -1173,6 +1200,39 @@ private:
     static int slotLatency(const Slot& slot) noexcept { return slot.processor && !slot.bypass && !slot.faulted.get() ? std::clamp(slot.processor->getLatencySamples(),0,maxDelay) : 0; }
     // index -1 is the instrument. An effect that fails hands back the signal it was given; an
     // instrument that fails goes silent. Either way this block is clean and the slot is off.
+public:
+    // Audio thread (REQ-02): the MIDI effect rewrites the track's MIDI in place. Its audio, if any, is thrown away.
+    // All notes off and all sound off reach the instrument even when the plugin swallows them; a plugin that fails
+    // is switched off and every channel is told all notes off, so nothing it started stays sounding.
+    void processMidiEffect(Slot& slot, int rack, juce::MidiBuffer& messages, int samples) noexcept {
+        if (!slot.processor || slot.bypass || slot.faulted.get()) return;
+        const int wide = std::max(slot.processor->getTotalNumInputChannels(), slot.processor->getTotalNumOutputChannels());
+        if (wide > maxPluginChannels - 2) return;
+        unsigned notesOff = 0, soundOff = 0;   // a bit per MIDI channel
+        for (const auto metadata : messages)
+            if (metadata.numBytes == 3 && (metadata.data[0] & 0xf0) == 0xb0) {
+                if (metadata.data[1] == 123) notesOff |= 1u << (metadata.data[0] & 0x0f);
+                if (metadata.data[1] == 120) soundOff |= 1u << (metadata.data[0] & 0x0f);
+            }
+        std::array<float*,maxPluginChannels> pointers{};
+        for (int c = 0; c < wide; ++c) {
+            pointers[static_cast<std::size_t>(c)] = wideScratch[static_cast<std::size_t>(c)].data();
+            std::memset(pointers[static_cast<std::size_t>(c)], 0, sizeof(float) * static_cast<std::size_t>(samples));
+        }
+        juce::AudioBuffer<float> view(pointers.data(), wide, samples);
+        fault::Fault fault;
+        const bool completed = fault::guarded([&] { slot.processor->processBlock(view, messages); }, fault);
+        if (!completed) {
+            markFaulted(slot, rack, midiEffectSlot, PluginPhase::process, fault, false);
+            messages.clear();
+            notesOff = soundOff = 0xffffu;
+        }
+        for (int channel = 1; channel <= 16; ++channel) {
+            if (soundOff & (1u << (channel - 1))) messages.addEvent(juce::MidiMessage::allSoundOff(channel), 0);
+            if (notesOff & (1u << (channel - 1))) messages.addEvent(juce::MidiMessage::allNotesOff(channel), 0);
+        }
+    }
+private:
     void process(Slot& slot,int rack,int index,juce::AudioBuffer<float>& buffer,juce::MidiBuffer& messages,int samples) {
         if (!slot.processor || slot.bypass || slot.faulted.get()) return;
         // A keyed effect takes its sidechain as channels 2 and 3 (a copy, so it cannot spoil the key for another).
@@ -1297,6 +1357,12 @@ private:
     std::array<LiveEvent, rackLiveEvents> liveEvents{};   // this block's live MIDI for the rack's instruments (liveRack)
     int liveCount{};
     double rate{44100};
+    // Adds the time it lives to a counter: the instrument and FX of one track, for trackLoad.
+    struct LoadTimer {
+        std::int64_t& sink; const std::int64_t start{juce::Time::getHighResolutionTicks()};
+        ~LoadTimer() { sink += juce::Time::getHighResolutionTicks() - start; }
+    };
+    std::array<std::int64_t, maxSessionTracks> loadTicks{};   // audio thread: this block's time so far, per track
     juce::int64 renderedSamples{};
     int currentSamples{};
 };

@@ -1,2 +1,0 @@
-checklist-id: AUTO-01
-checklist: The Song toolbar offers Automation follows clips for track volume, pan and sends. A clip move or nudge carries points from its start through its last included tick. Duplicate and drag-copy preserve the source points. A point at a split follows the right-hand clip. An incoming point takes precedence at a matching destination tick. The clip and its automation share one Undo step. TimelineViewTests exercises the toolbar, move, duplicate, split and undo. Inline editing and other automation targets remain open.
