@@ -58,6 +58,33 @@ inline constexpr std::array controls{
 // Older preset files contain only the first eight controls.
 inline constexpr std::size_t requiredControlCount = 8;
 
+// INST-04: an additive patch's eight harmonic levels (0..1) are editable too. They are saved as "addLevels", an array of
+// eight numbers, only for additive patches; a file without them keeps the factory base's levels.
+inline constexpr const char* levelsKey = "addLevels";
+inline bool usesLevels(const Patch& patch) noexcept { return patch.waveform == Waveform::additive; }
+inline bool validLevels(const Patch& patch) noexcept {
+    for (const auto level : patch.addLevels) if (!std::isfinite(level) || level < 0.0f || level > 1.0f) return false;
+    return true;
+}
+inline void writeLevels(juce::DynamicObject& object, const Patch& patch) {
+    if (!usesLevels(patch)) return;
+    juce::Array<juce::var> levels;
+    for (const auto level : patch.addLevels) levels.add(static_cast<double>(level));
+    object.setProperty(levelsKey, levels);
+}
+// False when "addLevels" is present but is not eight numbers from 0 to 1 (an absent one is fine).
+inline bool readLevels(const juce::var& value, Patch& patch) {
+    if (!value.hasProperty(levelsKey)) return true;
+    const auto* levels = value.getProperty(levelsKey, {}).getArray();
+    if (!levels || levels->size() != static_cast<int>(patch.addLevels.size())) return false;
+    for (std::size_t i = 0; i < patch.addLevels.size(); ++i) {
+        const auto& entry = (*levels)[static_cast<int>(i)];
+        if (!entry.isDouble() && !entry.isInt()) return false;
+        patch.addLevels[i] = static_cast<float>(static_cast<double>(entry));
+    }
+    return validLevels(patch);
+}
+
 struct Preset {
     juce::String name;
     int base{};
@@ -65,7 +92,7 @@ struct Preset {
 };
 
 inline bool valid(const Preset& preset) noexcept {
-    if (preset.name.isEmpty() || preset.name.length() > 64 || preset.base < 0 || preset.base >= presetCount) return false;
+    if (preset.name.isEmpty() || preset.name.length() > 64 || preset.base < 0 || preset.base >= presetCount || !validLevels(preset.patch)) return false;
     for (const auto& control : controls) {
         const auto value = preset.patch.*control.field;
         if (!std::isfinite(value) || value < control.min || value > control.max) return false;
@@ -96,7 +123,7 @@ inline std::optional<std::vector<Preset>> load(const juce::File& file) {
             if (!value.isDouble() && !value.isInt()) return std::nullopt;
             preset.patch.*control.field = static_cast<double>(value);
         }
-        if (!valid(preset)) return std::nullopt;
+        if (!readLevels(entry, preset.patch) || !valid(preset)) return std::nullopt;
         result.push_back(std::move(preset));
     }
     return result;
@@ -112,6 +139,7 @@ inline bool save(const juce::File& file, const std::vector<Preset>& entries) {
         object->setProperty("name", preset.name);
         object->setProperty("base", preset.base);
         for (const auto& control : controls) object->setProperty(control.key, preset.patch.*control.field);
+        writeLevels(*object, preset.patch);
         data.add(value);
     }
     juce::TemporaryFile temp(file);
@@ -123,11 +151,11 @@ inline bool save(const juce::File& file, const std::vector<Preset>& entries) {
 inline bool sameEditable(const Patch& a, const Patch& b) noexcept {
     for (const auto& control : controls)
         if (a.*control.field != b.*control.field) return false;
-    return true;
+    return a.addLevels == b.addLevels;
 }
 
 inline bool validLive(int base, const Patch& patch) noexcept {
-    if (base < 0 || base >= presetCount) return false;
+    if (base < 0 || base >= presetCount || !validLevels(patch)) return false;
     for (const auto& control : controls) {
         const auto value = patch.*control.field;
         if (!std::isfinite(value) || value < control.min || value > control.max) return false;
@@ -141,6 +169,7 @@ inline juce::var toVar(int base, const Patch& patch) {
     auto* object = value.getDynamicObject();
     object->setProperty("base", base);
     for (const auto& control : controls) object->setProperty(control.key, patch.*control.field);
+    writeLevels(*object, patch);
     return value;
 }
 
@@ -159,7 +188,7 @@ inline std::optional<Preset> fromVar(const juce::var& value) {
         if (!field.isDouble() && !field.isInt()) return std::nullopt;
         preset.patch.*control.field = static_cast<double>(field);
     }
-        if (!validLive(preset.base, preset.patch)) return std::nullopt;
+    if (!readLevels(value, preset.patch) || !validLive(preset.base, preset.patch)) return std::nullopt;
     return preset;
 }
 

@@ -96,6 +96,17 @@ static void projectSettingCommandChecks() {
         require(parsed && parsed->index() == cmd::Command{set}.index(), "SetLiveUserPatch round-trips through JSON");
         const auto bad = commands.execute(cmd::SetLiveUserPatch{-1, patch});
         require(!bad.ok && bad.error.contains("factory base"), "a bad base is refused");
+        {   // INST-04: an additive patch's harmonic levels travel in the script form and are refused when malformed.
+            auto organ = alien::presets[28]; organ.addLevels = {1.0f, 0.5f, 0.0f, 0.25f, 0.0f, 0.0f, 0.0f, 0.125f};
+            const cmd::Command withLevels{cmd::SetLiveUserPatch{28, organ}};
+            const auto text = juce::JSON::toString(cmd::arguments(withLevels));
+            const auto again = cmd::parse(cmd::name(withLevels), juce::JSON::parse(text), error);
+            require(again && juce::JSON::toString(cmd::arguments(*again)) == text && std::get<cmd::SetLiveUserPatch>(*again).patch.addLevels == organ.addLevels,
+                    "SetLiveUserPatch keeps the harmonic levels through JSON");
+            auto broken = juce::JSON::parse(text);
+            broken.getDynamicObject()->setProperty("addLevels", juce::Array<juce::var>{0.5, 0.5});
+            require(!cmd::parse(cmd::name(withLevels), broken, error) && error.contains("addLevels"), "two levels are refused");
+        }
 
         // Project JSON keeps the custom patch (format 119).
         require(commands.execute(set).changed, "apply custom again for save");
