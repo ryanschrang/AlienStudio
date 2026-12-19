@@ -617,7 +617,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         {"clips", "ticks", "lanes"}, {"clip", "tick"}, {"clip", "tick"}, {"clips", "ticks"}, {"clips"}, {"clips", "muted"}, {"clips", "gain"}, {"clips", "fadeIn", "fadeOut"}, {"clip", "ticks"}, {"clip", "ticks"}, {"clips", "edge", "curve"}, {"clips"}, {"left", "right", "ticks"}, {"clips"}, {"clips"}, {"clips", "looped"}, {"clips", "reversed"},
         {"clips", "tick"}, {"clips"}, {"clips", "ticks", "lanes"},
         {"start", "end", "name", "colour"}, {"section", "start", "end", "name", "colour"}, {"section"}, {"start", "end", "root", "quality"}, {"chord", "start", "end", "root", "quality"}, {"chord"}, {"bars"}, {"take", "start", "end"}, {"take"},
-        {"clip", "markers"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
+        {"clip", "markers", "mode"}, {"clip", "tick"}, {"clip", "marker", "tick"}, {"clip", "marker"},
         {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "enabled"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick", "value", "curve", "handles"},
         {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "from", "tick", "value", "curve", "handles"}, {"track", "parameter", "instance", "parameterId", "device", "param", "stage", "rack", "macro", "tick"},
         {"row", "source", "start", "length"}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{}, juce::StringArray{"channel", "bounds"}, juce::StringArray{"preset"}, juce::StringArray{"steps"}, juce::StringArray{"channel", "bounds", "firstKey"},
