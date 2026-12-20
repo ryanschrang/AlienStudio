@@ -3,6 +3,7 @@
 #include "ChordDetectAudio.h"
 #include "AudioFileWrite.h"
 #include "PitchCorrectRender.h"
+#include "SampleCleanRender.h"
 #include "PitchNotes.h"
 #include "MusicalContext.h"
 #include "ClipTempo.h"
@@ -806,6 +807,10 @@ struct PitchCorrectClipResult { Result result; int scene{-1}; juce::File file; }
 // given semitones, rendered offline into a new clip in the next empty cell (the original stays), as one Undo step.
 PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::Edit>& edits);
 PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track, int scene, const juce::File& folder, float speedMs = 0.0f);
+// Clean sample (REQ-20 slice 1): a Session audio clip rendered offline through a fixed chain of stock processors chosen by
+// `preset` (SampleCleanRender.h), saved as a WAV in `folder` and placed in the next empty cell of its track (the original
+// stays), as one Undo step. At most two minutes of decoded audio; no model, no network.
+PitchCorrectClipResult cleanSampleClip(ProjectController& controller, int track, int scene, const juce::File& folder, sample_clean::Preset preset);
 
 // Match to the project tempo (TEMPO-02): a Session audio clip's tempo is detected (ClipTempo.h), and the clip is
 // time-stretched with its pitch kept (TempoWarp.h) to the project tempo, saved as a WAV in `folder` and placed in the
