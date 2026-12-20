@@ -3,6 +3,7 @@
 // The module's functions belong to one non-audio thread (the message thread, see DjModuleAbi.h), so the final
 // hand-over happens there, never on the decoding thread.
 #include "AudioImportFormats.h"
+#include "DjAnalysis.h"
 #include "DjModuleLoader.h"
 #include <atomic>
 #include <functional>
@@ -22,6 +23,7 @@ public:
 
     ~DjTrackDecoder() {
         *alive = false;
+        cancel->store(true);
         pool.removeAllJobs(true, 10000);
     }
 
@@ -32,22 +34,32 @@ public:
         const auto api = module.api();
         void* instance = module.instance();
         auto token = alive;
+        auto stop = cancel;
         pool.addJob([=] {
             auto result = std::make_shared<Decoded>();
             result->message = decode(file, deviceRate, *result);
+            if (result->message.isEmpty())
+                result->analysis = analyseTrack(result->left.data(), result->right.data(), result->left.size(), deviceRate, *stop);
             juce::MessageManager::callAsync([=] {
                 if (!*token) return;
                 if (result->message.isNotEmpty()) { done(false, result->message); return; }
                 const auto title = file.getFileNameWithoutExtension().toStdString();
                 const bool ok = api.loadTrack(instance, deck, result->left.data(), result->right.data(),
                                               static_cast<std::int64_t>(result->left.size()), deviceRate, title.c_str()) == 1;
+                if (ok) {
+                    // The module plays to the grid and key it is given; a track without them just has no sync.
+                    const auto& a = result->analysis;
+                    const auto send = [&](int type, double value) { const AlienDjCommand c{type, deck, value}; api.command(instance, &c); };
+                    if (a.hasGrid) { send(ALIEN_DJ_CMD_GRID_BPM, a.bpm); send(ALIEN_DJ_CMD_GRID_FIRST_BEAT, a.firstBeatFrames); }
+                    if (a.key >= 0) send(ALIEN_DJ_CMD_KEY, a.key);
+                }
                 done(ok, ok ? juce::String() : juce::String("The DJ module could not load this track."));
             });
         });
     }
 
 private:
-    struct Decoded { std::vector<float> left, right; juce::String message; };
+    struct Decoded { std::vector<float> left, right; juce::String message; TrackAnalysis analysis; };
 
     static juce::String decode(const juce::File& file, double deviceRate, Decoded& out) {
         juce::AudioFormatManager formats;
@@ -82,6 +94,7 @@ private:
     }
 
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
     juce::ThreadPool pool{1};
 };
 
