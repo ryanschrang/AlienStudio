@@ -29,8 +29,13 @@
  #include <windows.h>
 #endif
 
+#if ALIEN_PLUGINHOST_CLAP
+ #include "ClapHost.h"
+#endif
+
 namespace alien {
 inline constexpr const char* vst3FormatName = "VST3";
+inline constexpr const char* clapFormatName = "CLAP";
 inline constexpr const char* audioUnitFormatName = "AudioUnit";
 
 inline bool audioUnitHostingEnabled() noexcept {
@@ -44,6 +49,9 @@ inline bool audioUnitHostingEnabled() noexcept {
 // Third-party formats this build can instantiate (stock devices use AlienStock separately).
 inline bool isHostedPluginFormat(const juce::String& formatName) noexcept {
     if (formatName == vst3FormatName) return true;
+   #if ALIEN_PLUGINHOST_CLAP
+    if (formatName == clapFormatName) return true;
+   #endif
    #if JUCE_PLUGINHOST_AU
     if (formatName == audioUnitFormatName) return true;
    #endif
@@ -54,6 +62,9 @@ inline void addHostingFormats(juce::AudioPluginFormatManager& manager) {
    #if JUCE_PLUGINHOST_VST3
     manager.addFormat(new juce::VST3PluginFormat());
    #endif
+   #if ALIEN_PLUGINHOST_CLAP
+    manager.addFormat(new alien::clap::PluginFormat());
+   #endif
    #if JUCE_PLUGINHOST_AU
     manager.addFormat(new juce::AudioUnitPluginFormat());
    #endif
@@ -63,6 +74,9 @@ inline void addHostingFormats(juce::AudioPluginFormatManager& manager) {
 inline int hostedFormatCount() noexcept {
     int n = 0;
    #if JUCE_PLUGINHOST_VST3
+    ++n;
+   #endif
+   #if ALIEN_PLUGINHOST_CLAP
     ++n;
    #endif
    #if JUCE_PLUGINHOST_AU
@@ -106,9 +120,19 @@ inline std::vector<juce::File> standardAuFolders() {
     return folders;
 }
 
+inline std::vector<juce::File> standardClapFolders() {
+    std::vector<juce::File> folders;
+   #if ALIEN_PLUGINHOST_CLAP
+    const auto paths = alien::clap::PluginFormat().getDefaultLocationsToSearch();
+    for (int i = 0; i < paths.getNumPaths(); ++i) folders.push_back(paths[i]);
+   #endif
+    return folders;
+}
+
 // Standard folders for every format this build can host.
 inline std::vector<juce::File> standardPluginFolders() {
     auto folders = standardVst3Folders();
+    for (auto& folder : standardClapFolders()) folders.push_back(std::move(folder));
    #if JUCE_PLUGINHOST_AU
     for (auto& folder : standardAuFolders()) folders.push_back(std::move(folder));
    #endif
@@ -129,6 +153,9 @@ inline bool isAuBundleName(const juce::File& f) {
 }
 inline bool isHostedBundleName(const juce::File& f) {
     if (isVst3BundleName(f)) return true;
+   #if ALIEN_PLUGINHOST_CLAP
+    if (f.hasFileExtension("clap")) return true;
+   #endif
    #if JUCE_PLUGINHOST_AU
     if (isAuBundleName(f)) return true;
    #endif

@@ -289,7 +289,7 @@ public:
         };
         pluginPanel.onAllowBlocked = [this](int index) { allowBlockedPlugin(index); };
         pluginPanel.isBlocked = [this](const juce::PluginDescription& d) {
-            return d.pluginFormatName == alien::vst3FormatName && blocklist.isBlocked(juce::File(d.fileOrIdentifier));
+            return alien::isHostedPluginFormat(d.pluginFormatName) && d.pluginFormatName != "AudioUnit" && blocklist.isBlocked(juce::File(d.fileOrIdentifier));
         };
         scanDatabase.load(alien::scan::ScanDatabase::defaultFile());
         pluginPanel.onLiveInput = [this](int track) {

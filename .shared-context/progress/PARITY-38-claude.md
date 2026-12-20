@@ -2,7 +2,7 @@ id: PARITY-38
 title: CLAP plugin hosting (effects first)
 agent: claude
 branch: parity-38/clap-host
-status: in-progress
+status: released
 pr:
 cloud-agent:
 files: src/ClapHost.h, src/PluginScan.h, src/PluginHost.h, CMakeLists.txt, tests/ClapHostTests.cpp, tests/TestPlugin
