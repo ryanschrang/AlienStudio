@@ -46,6 +46,35 @@ int main(int argc, char** argv) {
         loader.unload();
         check(logged.size() == before + 1, "unloading twice does nothing");
     }
+    {   // Through the real library: prepare, hand over a track, play it by command, render it, read the state.
+        ModuleLoader loader;
+        check(loader.load(good, host).status == LoadStatus::loaded, "load for the end-to-end check");
+        const auto& api = loader.api();
+        void* module = loader.instance();
+        check(api.prepare && api.loadTrack && api.command && api.state && api.overview && api.render && module, "all functions resolved");
+        check(api.prepare(module, 48000.0, 256) == 1, "prepare through the library");
+        std::vector<float> left(4800), right(4800);
+        for (std::size_t i = 0; i < left.size(); ++i) { left[i] = static_cast<float>(i) * 1e-5f; right[i] = -left[i]; }
+        check(api.loadTrack(module, 0, left.data(), right.data(), 4800, 48000.0, "End to end") == 1, "load a track through the library");
+        check(api.loadTrack(module, 0, left.data(), right.data(), 4800, 44100.0, "wrong rate") == 0, "wrong rate refused through the library");
+        AlienDjCommand play{ALIEN_DJ_CMD_PLAY, 0, 1.0};
+        check(api.command(module, &play) == 1, "play command accepted");
+        std::vector<float> mL(512), mR(512), cL(512), cR(512);
+        api.render(module, 512, mL.data(), mR.data(), cL.data(), cR.data());
+        bool same = true;
+        for (std::size_t i = 0; i < 512; ++i) same = same && mL[i] == left[i] && mR[i] == right[i];
+        check(same, "the rendered main bus is the track, bit for bit");
+        AlienDjState state{};
+        state.structSize = sizeof(AlienDjState);
+        check(api.state(module, &state) == 1 && state.deck[0].loaded == 1 && state.deck[0].playing == 1
+              && state.deck[0].positionFrames == 512.0 && std::string(state.deck[0].title) == "End to end", "state through the library");
+        std::vector<float> peaks(ALIEN_DJ_OVERVIEW_BINS);
+        check(api.overview(module, 0, peaks.data(), ALIEN_DJ_OVERVIEW_BINS) == ALIEN_DJ_OVERVIEW_BINS, "overview through the library");
+        AlienDjCommand nonsense{12345, 0, 0.0};
+        check(api.command(module, &nonsense) == 0 && api.command(module, nullptr) == 0, "bad commands refused through the library");
+        loader.unload();
+        check(!loader.loaded() && loader.instance() == nullptr, "nothing left after unload");
+    }
     {   // Loading again after an unload works, and loading over a loaded module replaces it.
         ModuleLoader loader;
         check(loader.load(good, host).status == LoadStatus::loaded, "first load");
