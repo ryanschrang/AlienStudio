@@ -1177,6 +1177,9 @@ private:
                 timelineView.setStatus(error.isNotEmpty() ? error : juce::String("Split into two mono tracks. The original clip is muted."));
             });
         };
+#if defined(ALIEN_ENABLE_ONNX_STEM_SEPARATION)
+        canvas.onSeparateRange = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) { separateTimeRange(clips, from, to); };
+#endif
         canvas.onConsolidate = [this](const alien::timeline::Ids& clips, std::int64_t from, std::int64_t to) {
             if (exportCancellation || projectBusy || controller.isBusy()) return;
             if (!controller.canEditMidiClips()) {
@@ -3450,6 +3453,7 @@ private:
     void chooseAudioForSeparation(const juce::File& source = {}, const juce::File& manifest = {}) {
         if (projectBusy || controller.isBusy() || exportCancellation || stemFileChooser) return;
         const bool chooseSource = source == juce::File{};
+        if (chooseSource) stemRange.reset();   // a whole-file separation, not a selected range
         const bool chooseManifest = !chooseSource && manifest == juce::File{};
         const bool chooseFolder = !chooseSource && !chooseManifest;
         const auto* title = chooseSource ? "Choose audio to separate"
@@ -3464,15 +3468,16 @@ private:
                 juce::MessageManager::callAsync([safe, source, manifest, selected, chooseSource, chooseManifest] {
                     if (!safe) return;
                     safe->stemFileChooser.reset();
-                    if (selected == juce::File{}) return;
+                    if (selected == juce::File{}) { safe->stemRange.reset(); return; }
                     if (chooseSource) safe->chooseAudioForSeparation(selected);
                     else if (chooseManifest) safe->chooseAudioForSeparation(source, selected);
-                    else safe->separateAudioFile(source, manifest, selected);
+                    else safe->separateAudioFile(source, manifest, selected, std::exchange(safe->stemRange, std::nullopt));
                 });
             });
     }
 
-    void separateAudioFile(const juce::File& source, const juce::File& manifest, const juce::File& output) {
+    void separateAudioFile(const juce::File& source, const juce::File& manifest, const juce::File& output,
+                           std::optional<alien::stem_import::RangePlan> range = {}) {
         if (projectBusy || controller.isBusy() || exportCancellation) return;
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         exportCancellation = cancel;
@@ -3481,21 +3486,56 @@ private:
         timelineView.setExporting(true);
         timelineView.setStatus("Separating audio into stems. Click Cancel export to stop.");
         juce::Component::SafePointer<MainComponent> safe(this);
-        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, manifest, output, cancel] {
-            const auto done = alien::stem_separation::exportWithOnnxFolder(source, manifest, output, *cancel);
-            juce::MessageManager::callAsync([safe, source, status = done.status, directory = done.directory] {
+        std::function<juce::ThreadPoolJob::JobStatus()> job = [safe, source, manifest, output, cancel, range] {
+            const auto done = alien::stem_separation::exportWithOnnxFolder(source, manifest, output, *cancel,
+                                                                           range ? std::optional(range->frames) : std::nullopt);
+            juce::MessageManager::callAsync([safe, source, range, status = done.status, directory = done.directory] {
                 if (!safe) return;
                 safe->exportCancellation.reset();
                 safe->setProjectBusy(false);
                 safe->timelineView.setExporting(false);
                 safe->timelineView.setStatus(status);
-                if (directory != juce::File{}) safe->offerStemsOnSong(directory, source);   // PARITY-35
+                if (directory != juce::File{}) safe->offerStemsOnSong(directory, source, range);   // PARITY-35
             });
             return juce::ThreadPoolJob::jobHasFinished;
         };
         audioWorkPool.addJob(std::move(job));
     }
     std::unique_ptr<juce::FileChooser> stemFileChooser;
+    std::optional<alien::stem_import::RangePlan> stemRange;   // the part of the file a pending separation covers
+
+    // PARITY-35 part 4: the ruler's "Separate time selection into stems...". The clip is the selected Song audio clip
+    // (or the one under the range) that plays its whole file unstretched; only the selected part is separated, and the
+    // four stems are offered at the range's start, which is where that part sits on the Song.
+    void separateTimeRange(const alien::timeline::Ids& selection, std::int64_t from, std::int64_t to) {
+        if (projectBusy || controller.isBusy() || exportCancellation || stemFileChooser) return;
+        const auto& d = controller.document();
+        const auto ids = selection.empty() ? timelineView.timelineCanvas().clipsOverlapping(from, to) : selection;
+        std::vector<std::pair<alien::stem_import::SourceClip, juce::File>> candidates;
+        for (const auto& r : d.timeline.regions) {
+            if (!alien::timeline::contains(ids, r.id) || r.row < 0 || r.row >= d.trackCount() || r.start >= to || r.end() <= from) continue;
+            const auto content = d.placementContent(r);
+            if (!content.hasAudio() || content.audioFilePath.isEmpty()) continue;
+            const bool aligned = r.offset == 0 && r.audioOffset == 0.0 && r.warp.empty() && !r.pitchShifted() && !content.audioPitch.active();
+            if (aligned) candidates.push_back({{r.id, r.start, r.muted, true}, juce::File(content.audioFilePath)});
+        }
+        if (candidates.empty()) { timelineView.setStatus("Select a Song audio clip that plays its whole file unstretched, then choose the time range."); return; }
+        for (const auto& candidate : candidates)
+            if (candidate.second != candidates.front().second) { timelineView.setStatus("Select one audio clip: the time range covers clips of different files."); return; }
+        const auto& source = candidates.front().second;
+        juce::AudioFormatManager formats;
+        alien::audio_import::registerFormats(formats);
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(source));
+        if (!reader) { timelineView.setStatus("The clip's audio file could not be read."); return; }
+        const auto map = d.timeline.tempoMap();
+        std::optional<alien::stem_import::RangePlan> plan;
+        for (const auto& candidate : candidates)
+            if (const auto found = alien::stem_import::rangeOf(candidate.first, from, to, map, reader->sampleRate, reader->lengthInSamples);
+                found && (!plan || found->tick < plan->tick)) plan = found;
+        if (!plan) { timelineView.setStatus("The time range is under half a second of the clip, or outside it."); return; }
+        stemRange = plan;
+        chooseAudioForSeparation(source);
+    }
 #endif
 
     // PARITY-35: after a separation (or a stem folder is chosen), offers to put the four stems on four new Song tracks,
@@ -3516,9 +3556,20 @@ private:
         }
         return clips;
     }
-    void offerStemsOnSong(const juce::File& directory, const juce::File& source = {}) {
+    void offerStemsOnSong(const juce::File& directory, const juce::File& source = {}, std::optional<alien::stem_import::RangePlan> range = {}) {
         const auto stems = alien::stem_import::plan(directory);
         if (stems.empty()) return;
+        if (range) {   // the stems cover only the selected range, so they go where that range starts
+            auto ask = juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
+                .withTitle("Add the stems to the Song?")
+                .withMessage("Create four tracks (Drums, Bass, Other, Vocals) with the stems of the selected range, starting where the range does?")
+                .withAssociatedComponent(this).withButton("At the selected range").withButton("Not now");
+            juce::Component::SafePointer<MainComponent> safeRange(this);
+            juce::AlertWindow::showAsync(ask, [safeRange, stems, tick = range->tick](int result) {
+                if (safeRange && result == 1) safeRange->addStemsToSong(stems, alien::stem_import::atTick(tick));
+            });
+            return;
+        }
         const auto playing = songClipsPlaying(source);
         const auto original = alien::stem_import::underOriginal(playing);
         const auto replacing = alien::stem_import::replaceOriginal(playing);

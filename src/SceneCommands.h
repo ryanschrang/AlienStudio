@@ -35,6 +35,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
             for (auto& track : d.tracks) { auto& frozen = track.settings.freezeScene; if (frozen == s) frozen = to; else if (frozen == to) frozen = s; }
             std::swap(d.scenes[static_cast<std::size_t>(s)], d.scenes[static_cast<std::size_t>(to)]);
             std::swap(d.cells[static_cast<std::size_t>(s)], d.cells[static_cast<std::size_t>(to)]);
+            d.playlistsScenesSwapped(s, to);
             if (d.selectedScene == s) d.selectedScene = to; else if (d.selectedScene == to) d.selectedScene = s;
         }
         return {};
@@ -42,7 +43,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     if (e.kind == Kind::remove) {
         d.timeline.sceneDeleted(e.scene);
         for (auto& track : d.tracks) if (track.settings.freezeScene > e.scene) --track.settings.freezeScene;
-        d.scenes.erase(d.scenes.begin() + e.scene); d.cells.erase(d.cells.begin() + e.scene); d.prune();
+        d.scenes.erase(d.scenes.begin() + e.scene); d.cells.erase(d.cells.begin() + e.scene); d.playlistsSceneDeleted(e.scene); d.prune();
         if (d.selectedScene > e.scene) --d.selectedScene; d.clampSelection(); return {};
     }
     const bool copy = e.kind == Kind::duplicate; const int index = copy ? e.scene + 1 : d.sceneCount();
@@ -73,7 +74,7 @@ inline juce::String apply(ProjectDocument& d, const Edit& e) {
     for (auto& track : d.tracks) if (track.settings.freezeScene >= index) ++track.settings.freezeScene;
     SessionScene made{name};
     if (copy) { made.follow = d.scenes[static_cast<std::size_t>(e.scene)].follow; made.trigger = d.scenes[static_cast<std::size_t>(e.scene)].trigger; }   // a copy follows on and starts the same way
-    d.scenes.insert(d.scenes.begin() + index, std::move(made)); d.cells.insert(d.cells.begin() + index, std::move(row));
+    d.scenes.insert(d.scenes.begin() + index, std::move(made)); d.cells.insert(d.cells.begin() + index, std::move(row)); d.playlistsSceneInserted(index);
     if (d.selectedScene >= index && index < d.sceneCount() - 1) ++d.selectedScene;
     return {};
 }

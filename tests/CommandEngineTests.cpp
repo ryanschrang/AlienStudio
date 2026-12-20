@@ -713,6 +713,7 @@ static void relinkAudioCommandChecks() {
 #include "PitchCorrectClipTests.h"
 #include "DenoiseTests.h"
 #include "PlugStudioTests.h"
+#include "SessionPlaylistTests.h"
 #include "SampleCleanTests.h"
 #include "PitchNoteEditTests.h"
 #include "ClipTempoTests.h"
@@ -1557,6 +1558,7 @@ int main() {
     performanceRecordingChecks();
     rackLayerCommandChecks();
     projectSettingCommandChecks();
+    sessionPlaylistChecks();
     stepCommandChecks();
     trackSoundCommandChecks();
     trackSoundSettingsChecks();

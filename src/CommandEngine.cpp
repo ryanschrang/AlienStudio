@@ -510,6 +510,12 @@ juce::String describe(const ProjectDocument& d, const Command& command) {
             + juce::String(s.pressure, 2) + " and bow speed " + juce::String(s.speed, 2);
     }
     if (const auto* c = std::get_if<SetSyncSource>(&command)) return juce::String("Follow ") + c->settings.sourceName() + " for the project clock";
+    if (const auto* c = std::get_if<EditSessionPlaylist>(&command)) {
+        using K = session_playlist::Kind;
+        const auto title = detail::trackTitle(d, c->track);
+        return c->kind == K::create ? "Add a playlist to " + title : c->kind == K::switchTo ? "Switch " + title + " to playlist " + juce::String(c->playlist + 1)
+             : c->kind == K::rename ? "Rename a playlist on " + title : "Delete a playlist from " + title;
+    }
     if (const auto* c = std::get_if<SetTrackGroove>(&command))
         return c->groove.on() ? "Play every MIDI clip on " + detail::trackTitle(d, c->track) + " with a groove" : "Remove the groove from " + detail::trackTitle(d, c->track);
     if (const auto* c = std::get_if<SetTrackUserPatch>(&command))
@@ -776,6 +782,7 @@ juce::String applyTo(ProjectDocument& d, const Command& command, const clipboard
     if (const auto edit = sceneEdit(command)) return scene_edit::apply(d, *edit);
     if(const auto edit=midiEdit(command)) return midi_clip::apply(d,*edit)?juce::String{}:"The MIDI clip edit could not be applied.";
     if (const auto edit = trackStructureEdit(command)) return track_structure::apply(d,*edit);
+    if (const auto edit = sessionPlaylistEdit(command)) return session_playlist::apply(d,*edit);
     if (const auto* c = std::get_if<SetTrackVolume>(&command)) {
         d.tracks[static_cast<std::size_t>(c->track)].settings.gain = static_cast<float>(c->gain);
     } else if (const auto* c = std::get_if<SetTrackPan>(&command)) {
@@ -845,6 +852,7 @@ juce::String refusal(const ProjectDocument& d, const Command& command, const cli
             : "There is no track " + juce::String(t + 1) + " (the project has " + juce::String(d.trackCount()) + ").";
     };
     if (const auto edit = trackStructureEdit(command)) return track_structure::refusal(d,*edit);
+    if (const auto edit = sessionPlaylistEdit(command)) return session_playlist::refusal(d,*edit);
     if (const auto edit = returnEdit(command)) return return_edit::refusal(d, *edit);
     auto send = [&](int t, int slot) -> juce::String {
         if (const auto why = track(t); why.isNotEmpty()) return why;
@@ -1340,6 +1348,7 @@ bool CommandEngine::run(const Command& command, const clipboard_clip::Clipboard&
     if (const auto* c = std::get_if<DeleteClip>(&command)) return controller.applyDeleteClipCommand(c->track, c->scene);
     if(const auto edit=midiEdit(command)) return controller.applyMidiClipCommand(*edit);
     if (const auto edit = trackStructureEdit(command)) return controller.applyTrackStructureCommand(*edit);
+    if (const auto edit = sessionPlaylistEdit(command)) return controller.applySessionPlaylistCommand(*edit);
     if (const auto* c = std::get_if<SetTrackVolume>(&command)) return controller.setTrackVolume(c->track, c->gain);
     if (const auto* c = std::get_if<SetTrackPan>(&command)) return controller.setTrackPan(c->track, c->pan);
     if (const auto* c = std::get_if<SetTrackMute>(&command)) return controller.setTrackMute(c->track, c->muted);
@@ -1676,6 +1685,11 @@ std::optional<rack_pattern::Edit> rackPatternEdit(const Command& command) {
     if (const auto* c = std::get_if<PasteRackSteps>(&command)) { e.kind = Kind::paste; e.pattern = c->pattern; e.channel = c->channel; e.row = c->row; return e; }
     if (const auto* c = std::get_if<SetRackChannelNotes>(&command)) { e.kind = Kind::notes; e.pattern = c->pattern; e.channel = c->channel; e.notes = c->notes; return e; }
     if (const auto* c = std::get_if<ImportRackGroove>(&command)) { e.kind = Kind::groove; e.groove = c->groove; e.text = c->name; return e; }
+    return std::nullopt;
+}
+
+std::optional<session_playlist::Edit> sessionPlaylistEdit(const Command& command) {
+    if (const auto* c = std::get_if<EditSessionPlaylist>(&command)) return session_playlist::Edit{c->kind, c->track, c->playlist, c->name};
     return std::nullopt;
 }
 

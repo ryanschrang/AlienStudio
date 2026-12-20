@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 // The supported Session profile is 32 tracks and 64 scenes. Alternate profiles
 // can be compiled with the CMake ALIEN_SESSION_TRACKS and ALIEN_SESSION_SCENES settings.
 #ifndef ALIEN_MAX_SESSION_TRACKS
@@ -29,5 +30,6 @@ inline constexpr int defaultReturns = 4;
 // Group buses: a track's output can go to one of them instead of the master, and each has its own
 // strip and FX rack. Every bus feeds only the master, so routing can never loop.
 inline constexpr int maxBuses = 8;
+inline constexpr std::size_t maxSessionPlaylistsPerTrack = 16, maxSessionPlaylistNameChars = 64;   // PARITY-32 Session playlists (format 134)
 inline constexpr int maxVcas = 8;   // VCA faders (ROADMAP 7.2): each scales the faders of the tracks and buses assigned to it
 }
