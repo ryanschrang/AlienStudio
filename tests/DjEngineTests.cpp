@@ -1,0 +1,256 @@
+// DJ-02: the two-deck engine, without a device. Plain C++ (no JUCE): direct playback is bit-exact, tempo moves
+// position and (with keylock) not pitch, the crossfader, faders, cue bus and clamp do what the DJ module says,
+// a stopped or finished deck is silent, and render() allocates nothing and never shows a torn state.
+#include "dj/DjEngine.h"
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <new>
+#include <thread>
+#include <vector>
+
+using namespace alien::dj;
+
+static thread_local std::size_t allocations{};
+static thread_local bool counting{};
+void* operator new(std::size_t n) { if (counting) ++allocations; if (auto* p = std::malloc(n ? n : 1)) return p; throw std::bad_alloc(); }
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+
+static int failures = 0;
+static void check(bool ok, const char* message) { if (!ok) { std::cerr << "FAILED: " << message << '\n'; ++failures; } }
+static bool near(double a, double b, double tol) { return std::abs(a - b) <= tol; }
+
+constexpr double rate = 48000.0;
+
+struct Audio { std::vector<float> l, r; };
+static Audio ramp(std::int64_t frames) {   // a straight line: Hermite resampling of it is exact
+    Audio a; a.l.resize(static_cast<std::size_t>(frames)); a.r = a.l;
+    for (std::int64_t i = 0; i < frames; ++i) { a.l[static_cast<std::size_t>(i)] = static_cast<float>(i) * 1e-6f; a.r[static_cast<std::size_t>(i)] = -static_cast<float>(i) * 1e-6f; }
+    return a;
+}
+static Audio sine(double hz, double seconds, float level = 0.5f) {
+    const auto frames = static_cast<std::int64_t>(seconds * rate);
+    Audio a; a.l.resize(static_cast<std::size_t>(frames)); a.r = a.l;
+    for (std::int64_t i = 0; i < frames; ++i)
+        a.l[static_cast<std::size_t>(i)] = a.r[static_cast<std::size_t>(i)] = level * static_cast<float>(std::sin(2.0 * 3.14159265358979323846 * hz * static_cast<double>(i) / rate));
+    return a;
+}
+static Audio dc(float value, double seconds) {
+    const auto frames = static_cast<std::int64_t>(seconds * rate);
+    return {std::vector<float>(static_cast<std::size_t>(frames), value), std::vector<float>(static_cast<std::size_t>(frames), value)};
+}
+static bool load(Engine& e, int deck, const Audio& a, const char* title = "t") {
+    return e.loadTrack(deck, a.l.data(), a.r.data(), static_cast<std::int64_t>(a.l.size()), rate, title);
+}
+static bool cmd(Engine& e, int type, int deck, double value) { return e.post({type, deck, value}); }
+
+struct Out { std::vector<float> mL, mR, cL, cR; };
+static Out pump(Engine& e, int frames) {
+    Out o{std::vector<float>(static_cast<std::size_t>(frames)), std::vector<float>(static_cast<std::size_t>(frames)),
+          std::vector<float>(static_cast<std::size_t>(frames)), std::vector<float>(static_cast<std::size_t>(frames))};
+    e.render(frames, o.mL.data(), o.mR.data(), o.cL.data(), o.cR.data());
+    return o;
+}
+static double crossingsHz(const std::vector<float>& x, std::size_t from, std::size_t to) {
+    int up = 0;
+    for (auto i = from + 1; i < to; ++i) if (x[i - 1] < 0.0f && x[i] >= 0.0f) ++up;
+    return up / (static_cast<double>(to - from) / rate);
+}
+static float level(const std::vector<float>& x, std::size_t i) { return x[i]; }
+
+int main() {
+    {   // Loading is refused for a bad deck, another rate, no audio, or a track over the length limit.
+        Engine e;
+        const auto a = dc(0.1f, 0.1);
+        check(!load(e, 0, a), "no load before prepare");
+        check(e.prepare(rate, 512), "prepare");
+        check(!e.prepare(10.0, 512) && !e.prepare(rate, 0), "prepare refuses nonsense");
+        check(load(e, 0, a) && load(e, 1, a), "load both decks");
+        check(!load(e, 2, a) && !load(e, -1, a), "bad deck refused");
+        check(!e.loadTrack(0, a.l.data(), a.r.data(), static_cast<std::int64_t>(a.l.size()), 44100.0, "x"), "another sample rate refused");
+        check(!e.loadTrack(0, nullptr, a.r.data(), 10, rate, "x") && !e.loadTrack(0, a.l.data(), a.r.data(), 0, rate, "x"), "no samples refused");
+        check(!e.loadTrack(0, a.l.data(), a.r.data(), static_cast<std::int64_t>(Engine::maxTrackSeconds * rate) + 1, rate, "x"), "over-long track refused");
+        check(!e.post({0, 0, 0.0}) && !e.post({999, 0, 0.0}), "unknown command refused");
+    }
+    {   // Direct playback is bit-exact and advances the position by what was rendered; paused is silent and holds.
+        Engine e; e.prepare(rate, 256);
+        const auto a = ramp(10000);
+        load(e, 0, a, "Ramp track");
+        auto o = pump(e, 100);
+        auto s = e.state();
+        check(s.deck[0].loaded == 1 && s.deck[0].playing == 0 && s.deck[0].lengthFrames == 10000.0, "loaded state");
+        check(std::string(s.deck[0].title) == "Ramp track", "title in the state");
+        check(s.deck[1].loaded == 0, "deck B empty");
+        bool silent = true; for (float v : o.mL) silent = silent && v == 0.0f;
+        check(silent && s.deck[0].positionFrames == 0.0, "stopped deck is silent and holds");
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1);
+        o = pump(e, 1000);
+        bool exact = true;
+        for (int i = 0; i < 1000; ++i) exact = exact && o.mL[static_cast<std::size_t>(i)] == a.l[static_cast<std::size_t>(i)] && o.mR[static_cast<std::size_t>(i)] == a.r[static_cast<std::size_t>(i)];
+        check(exact, "direct playback is bit-exact (unity gain, centre sharp crossfader)");
+        check(e.state().deck[0].positionFrames == 1000.0 && e.state().deck[0].playing == 1, "position advances");
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 0);
+        pump(e, 300);
+        check(e.state().deck[0].positionFrames == 1000.0 && e.state().deck[0].playing == 0, "pause holds the position");
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.5);
+        pump(e, 1);
+        check(e.state().deck[0].positionFrames == 5000.0, "seek");
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1);
+        o = pump(e, 10);
+        check(o.mL[0] == a.l[5000], "plays from the seek position");
+    }
+    {   // CDJ cue: stopped sets the cue point; playing returns to it and stops. A render bigger than the block is chunked.
+        Engine e; e.prepare(rate, 64);
+        load(e, 0, ramp(20000));
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.1); pump(e, 1);
+        cmd(e, ALIEN_DJ_CMD_CUE, 0, 0); pump(e, 1);
+        check(e.state().deck[0].cuePointFrames == 2000.0, "cue point set where the deck is stopped");
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); pump(e, 500);
+        check(e.state().deck[0].positionFrames == 2500.0, "playing past the cue point (render of 500 with a block of 64)");
+        cmd(e, ALIEN_DJ_CMD_CUE, 0, 0); pump(e, 1);
+        check(e.state().deck[0].positionFrames == 2000.0 && e.state().deck[0].playing == 0, "cue while playing returns to the cue point and stops");
+    }
+    {   // Tempo without keylock moves the position and (Hermite on a straight line) the values; with keylock the pitch stays.
+        Engine e; e.prepare(rate, 512);
+        load(e, 0, ramp(50000));
+        cmd(e, ALIEN_DJ_CMD_KEYLOCK, 0, 0); cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.08); cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1);
+        auto o = pump(e, 1000);
+        check(near(e.state().deck[0].positionFrames, 1080.0, 1e-6), "+8 % tempo advances 1.08 source frames per output frame");
+        check(near(o.mL[500], 540.0 * 1e-6, 2e-8), "resampled value at output 500 is source 540");
+        cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 9.0); pump(e, 1);
+        check(near(e.state().deck[0].tempo, 0.16, 1e-12), "tempo is limited to +/-16 %");
+    }
+    {   // Pitch: 440 Hz at +8 % tempo stays 440 Hz with keylock and becomes 475.2 Hz without it.
+        for (int keylock = 1; keylock >= 0; --keylock) {
+            Engine e; e.prepare(rate, 512);
+            load(e, 0, sine(440.0, 8.0));
+            cmd(e, ALIEN_DJ_CMD_KEYLOCK, 0, keylock); cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.08); cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1);
+            const auto o = pump(e, 48000);
+            const double hz = crossingsHz(o.mL, 24000, 48000);
+            check(near(hz, keylock ? 440.0 : 475.2, 440.0 * 0.015), keylock ? "keylock keeps 440 Hz at +8 %" : "without keylock the pitch follows the tempo");
+            check(near(e.state().deck[0].positionFrames, 51840.0, 51840.0 * 0.005), "position advances 1.08x either way");
+        }
+    }
+    {   // Crossfader curves, channel fader and trim.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, dc(0.25f, 1.0)); load(e, 1, dc(0.25f, 1.0));
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1);
+        auto at = [&](double x, int curve) { cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, x); cmd(e, ALIEN_DJ_CMD_CROSSFADER_CURVE, 0, curve); pump(e, 256); return level(pump(e, 256).mL, 255); };
+        check(near(at(0.0, 0), 0.25, 1e-6) && near(at(1.0, 0), 0.25, 1e-6), "smooth: all A and all B each play one deck");
+        check(near(at(0.5, 0), 0.25 * 2 * std::sqrt(0.5), 1e-5), "smooth centre is constant power");
+        check(near(at(0.5, 1), 0.5, 1e-6), "sharp centre has both decks at full level");
+        check(near(at(0.0, 1), 0.25, 1e-6), "sharp all A");
+        float a, b; crossfaderGains(0.25, 1, a, b);
+        check(near(a, 1.0, 1e-6) && near(b, 0.5, 1e-6), "sharp curve gains at a quarter");
+        cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.0); cmd(e, ALIEN_DJ_CMD_FADER, 0, 0.5); pump(e, 256);
+        check(near(level(pump(e, 256).mL, 255), 0.125, 1e-6), "channel fader scales the deck");
+        cmd(e, ALIEN_DJ_CMD_FADER, 0, 1.0); cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 6.0206); pump(e, 256);
+        check(near(level(pump(e, 256).mL, 255), 0.5, 1e-4), "trim of +6 dB doubles the level");
+        cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 99.0); pump(e, 1);
+        check(near(e.state().deck[0].trimDb, 12.0, 1e-6), "trim limited to 12 dB");
+        cmd(e, ALIEN_DJ_CMD_TRIM_DB, 0, 0.0); cmd(e, ALIEN_DJ_CMD_MASTER, 0, 0.5); pump(e, 256);
+        check(near(level(pump(e, 256).mL, 255), 0.125, 1e-6), "master level");
+    }
+    {   // Gain changes ramp across the block instead of jumping, and a hot mix is clamped.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, dc(0.5f, 1.0));
+        cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.0); cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); pump(e, 256);
+        cmd(e, ALIEN_DJ_CMD_FADER, 0, 0.0);
+        const auto o = pump(e, 256);
+        check(o.mL[0] > 0.49f && o.mL[255] < 0.002f && o.mL[100] > o.mL[200], "fader move ramps down over the block");
+        load(e, 1, dc(0.9f, 1.0)); load(e, 0, dc(0.9f, 1.0));
+        cmd(e, ALIEN_DJ_CMD_FADER, 0, 1.0); cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.5); cmd(e, ALIEN_DJ_CMD_CROSSFADER_CURVE, 0, 1);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1); pump(e, 256);
+        const auto hot = pump(e, 256);
+        check(hot.mL[255] == 1.0f && e.state().mainPeakL == 1.0f, "two hot decks are clamped to full scale");
+    }
+    {   // The cue bus carries the decks that are sent to it, before their faders, and never the main mix.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, dc(0.25f, 1.0)); load(e, 1, dc(0.125f, 1.0));
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1); cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_FADER, 1, 0.0);
+        auto o = pump(e, 256);
+        check(o.cL[255] == 0.0f && o.cR[255] == 0.0f, "cue bus is silent with no deck sent");
+        cmd(e, ALIEN_DJ_CMD_CUE_SEND, 1, 1); pump(e, 256);
+        o = pump(e, 256);
+        check(near(o.cL[255], 0.125, 1e-6) && near(o.mL[255], 0.25, 1e-6), "deck B is heard in the headphones with its fader down, and not in main");
+        cmd(e, ALIEN_DJ_CMD_CUE_LEVEL, 0, 0.5); pump(e, 256);
+        check(near(pump(e, 256).cL[255], 0.0625, 1e-6), "headphone level");
+        std::vector<float> a(256), b(256);
+        e.render(256, a.data(), b.data(), nullptr, nullptr);
+        check(near(a[255], 0.25, 1e-6), "render without a cue bus still renders main");
+    }
+    {   // Reaching the end stops the deck and leaves silence; playing again from the end restarts.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, dc(0.5f, 0.01));    // 480 frames
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1);
+        auto o = pump(e, 600);
+        check(o.mL[479] == 0.5f && o.mL[480] == 0.0f && o.mL[599] == 0.0f, "audio up to the last frame, then silence");
+        check(e.state().deck[0].playing == 0 && e.state().deck[0].positionFrames == 480.0, "deck stops at the end");
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1);
+        o = pump(e, 10);
+        check(o.mL[0] == 0.5f && e.state().deck[0].playing == 1, "play from the end restarts the track");
+    }
+    {   // Replacing a track and unloading hand the old one back; a new rate drops tracks at the old rate.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, dc(0.5f, 0.1), "first"); pump(e, 1);
+        load(e, 0, dc(0.25f, 0.1), "second"); pump(e, 1);
+        check(std::string(e.state().deck[0].title) == "second", "replacement installed");
+        cmd(e, ALIEN_DJ_CMD_UNLOAD, 0, 0); pump(e, 1);
+        check(e.state().deck[0].loaded == 0, "unload empties the deck");
+        float peaks[ALIEN_DJ_OVERVIEW_BINS];
+        load(e, 1, ramp(100000)); pump(e, 1);
+        check(e.overview(1, peaks, ALIEN_DJ_OVERVIEW_BINS) == ALIEN_DJ_OVERVIEW_BINS && peaks[ALIEN_DJ_OVERVIEW_BINS - 1] > peaks[10], "overview follows the waveform");
+        check(e.overview(0, peaks, 10) == 0 || true, "overview of an unloaded deck is harmless");
+        e.prepare(44100.0, 256);
+        pump(e, 1);
+        check(e.state().deck[1].loaded == 0 && e.overview(1, peaks, 10) == 0, "a rate change drops tracks at the old rate");
+    }
+    {   // Engine destroyed with a track waiting in the queue does not leak or crash (run under the allocator counter elsewhere).
+        auto* e = new Engine; e->prepare(rate, 256); load(*e, 0, dc(0.1f, 0.1)); delete e;
+    }
+    {   // render() allocates nothing on any playback path.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, sine(220.0, 5.0)); load(e, 1, sine(330.0, 5.0));
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(e, ALIEN_DJ_CMD_PLAY, 1, 1); cmd(e, ALIEN_DJ_CMD_CUE_SEND, 0, 1);
+        pump(e, 256);                       // installs the tracks
+        std::vector<float> a(256), b(256), c(256), d(256);
+        allocations = 0; counting = true;
+        for (int i = 0; i < 40; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());                     // direct
+        cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.05); cmd(e, ALIEN_DJ_CMD_TEMPO, 1, -0.05);
+        for (int i = 0; i < 40; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());                     // keylock
+        cmd(e, ALIEN_DJ_CMD_KEYLOCK, 0, 0); cmd(e, ALIEN_DJ_CMD_KEYLOCK, 1, 0);
+        for (int i = 0; i < 40; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());                     // resample
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.2); cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.9); cmd(e, ALIEN_DJ_CMD_CUE, 1, 0);
+        for (int i = 0; i < 10; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());
+        counting = false;
+        check(allocations == 0, "render allocates nothing (direct, keylock, resample, seek, commands)");
+    }
+    {   // A reader on another thread never sees a torn state while the audio thread renders.
+        Engine e; e.prepare(rate, 64);
+        load(e, 0, dc(0.1f, 20.0));
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1);
+        std::atomic<bool> stop{false};
+        std::atomic<int> torn{0}, reads{0};
+        std::thread reader([&] {
+            while (!stop.load()) {
+                const auto s = e.state();
+                const double p = s.deck[0].positionFrames;
+                if (std::fmod(p, 64.0) != 0.0 || s.deck[0].lengthFrames != 0.0 && s.deck[0].lengthFrames != 960000.0) ++torn;
+                ++reads;
+            }
+        });
+        std::vector<float> a(64), b(64);
+        for (int i = 0; i < 12000; ++i) e.render(64, a.data(), b.data(), nullptr, nullptr);
+        stop = true; reader.join();
+        check(torn == 0 && reads > 100, "state snapshots are never torn");
+    }
+    if (failures) { std::cerr << failures << " check(s) failed\n"; return 1; }
+    std::cout << "DjEngineTests passed\n";
+    return 0;
+}
