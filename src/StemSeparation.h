@@ -10,6 +10,9 @@
 
 namespace alien::stem_separation {
 
+// PARITY-35: the part of a source file to separate, in the file's own sample frames.
+struct FrameRange { long long start{}, frames{}; };
+
 enum class Stem : std::size_t { drums, bass, other, vocals };
 inline constexpr std::size_t stemCount = 4;
 using StereoBuffer = std::array<std::vector<float>, 2>;

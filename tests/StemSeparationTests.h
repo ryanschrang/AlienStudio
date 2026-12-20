@@ -183,5 +183,62 @@ inline void stemSeparationTests() {
         requireStem(!stems::replaceOriginal({}) && !stems::replaceOriginal({{7, 960, false, false}}), "nothing to replace when no clip is lined up");
         requireStem(!stems::atTick(0).remove, "the other placements never remove a clip");
     }
+    {   // PARITY-35 part 4: only a selected range of the file is separated, and the Song range maps to file frames.
+        const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AlienStemRange", "", false);
+        requireStem(temp.createDirectory().wasOk(), "create the stem range folder");
+        const auto ramp = temp.getChildFile("Ramp.wav");
+        constexpr int total = 40;
+        {
+            std::unique_ptr<juce::OutputStream> stream = ramp.createOutputStream();
+            auto writer = juce::WavAudioFormat().createWriterFor(stream,
+                juce::AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(1).withBitsPerSample(16));
+            std::array<float, total> signal{};
+            for (int i = 0; i < total; ++i) signal[static_cast<std::size_t>(i)] = static_cast<float>(i) * 0.01f;
+            const float* channels[]{signal.data()};
+            requireStem(writer && writer->writeFromFloatArrays(channels, 1, total), "write the ramp source");
+        }
+        const auto identityInfer = [](const StereoBuffer& input, StemBuffer& stems) {
+            for (auto& stem : stems) stem = input;
+            return true;
+        };
+        const auto part = exportFiles(ramp, temp, 48000, window, overlap, identityInfer, {}, FrameRange{10, 20});
+        requireStem(part.error.isEmpty() && part.directory.isDirectory(), "a selected range separates");
+        for (const auto* name : {"Drums.wav", "Bass.wav", "Other.wav", "Vocals.wav"}) {
+            std::unique_ptr<juce::AudioFormatReader> decoded(juce::WavAudioFormat().createReaderFor(part.directory.getChildFile(name).createInputStream().release(), true));
+            requireStem(decoded && decoded->lengthInSamples == 20, "each stem is only as long as the selected range");
+            std::array<float, 20> left{}, right{};
+            float* channels[]{left.data(), right.data()};
+            requireStem(decoded->read(channels, 2, 0, 20) && std::abs(left.front() - 0.10f) < 0.001f && std::abs(left.back() - 0.29f) < 0.001f,
+                        "the stems hold the file's frames 10 to 29");
+        }
+        part.directory.deleteRecursively();
+        for (const auto& bad : {FrameRange{-1, 5}, FrameRange{10, 0}, FrameRange{30, 11}, FrameRange{40, 1}}) {
+            const auto refused = exportFiles(ramp, temp, 48000, window, overlap, identityInfer, {}, bad);
+            requireStem(refused.error.containsIgnoreCase("outside") && refused.directory == juce::File{}, "a range outside the file is refused");
+        }
+        requireStem(temp.getNumberOfChildFiles(juce::File::findDirectories) == 0, "a refused range leaves no folder");
+        temp.deleteRecursively();
+
+        namespace stems = alien::stem_import;
+        const std::vector<alien::timeline::TempoChange> none;
+        const alien::timeline::TempoMap flat{none, 120.0};   // 1920 ticks to the second
+        const stems::SourceClip clip{1, 1920, false, true};
+        const auto inside = stems::rangeOf(clip, 3840, 9600, flat, 48000.0, 480000);
+        requireStem(inside && inside->frames.start == 48000 && inside->frames.frames == 144000 && inside->tick == 3840,
+                    "a range inside the clip is the file's seconds 1 to 4, starting at the range's tick");
+        const auto early = stems::rangeOf(clip, 0, 5760, flat, 48000.0, 480000);
+        requireStem(early && early->frames.start == 0 && early->frames.frames == 96000 && early->tick == 1920,
+                    "a range that starts before the clip starts at the clip");
+        const auto past = stems::rangeOf(clip, 3840, 900000, flat, 48000.0, 480000);
+        requireStem(past && past->frames.start == 48000 && past->frames.start + past->frames.frames == 480000, "a range past the end stops at the file's end");
+        requireStem(!stems::rangeOf(clip, 0, 1920, flat, 48000.0, 480000) && !stems::rangeOf(clip, 3840, 4300, flat, 48000.0, 480000)
+                    && !stems::rangeOf(clip, 5760, 3840, flat, 48000.0, 480000), "a range before the clip, under half a second, or empty plans nothing");
+        requireStem(!stems::rangeOf({1, 1920, false, false}, 3840, 9600, flat, 48000.0, 480000), "a clip that is not lined up with its file plans nothing");
+        const std::vector<alien::timeline::TempoChange> faster{{3840, 240.0}};
+        const alien::timeline::TempoMap changing{faster, 120.0};
+        const auto tempoRange = stems::rangeOf(clip, 3840, 5760, changing, 48000.0, 480000);
+        requireStem(tempoRange && tempoRange->frames.start == 48000 && tempoRange->frames.frames == 24000 && tempoRange->tick == 3840,
+                    "a tempo change shortens the seconds a range covers");
+    }
     std::cout << "PASS: stem separation pipeline\n";
 }
