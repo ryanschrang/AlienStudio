@@ -33,7 +33,7 @@ inline Palette lightPalette() {
     return {
         juce::Colour(0xfff3f0e8), juce::Colour(0xfffbfaf6), juce::Colour(0xffffffff), juce::Colour(0xffe6e1d6),
         juce::Colour(0xffd9d3c6), juce::Colour(0xffece7dc), juce::Colour(0xffd0c9bb), juce::Colour(0xffb7af9f),
-        juce::Colour(0xff1c1b19), juce::Colour(0xff5c574e), juce::Colour(0xff8a8478),
+        juce::Colour(0xff1c1b19), juce::Colour(0xff5c574e), juce::Colour(0xff706b61),
         juce::Colour(0xff0c7a5c), juce::Colour(0xfff3fffb), juce::Colour(0xff8a5a00), juce::Colour(0xffb42318),
         juce::Colour(0xff8a6a00), juce::Colour(0xff1d4f91), juce::Colour(0xff10241c), juce::Colour(0xff9cf0d4),
         juce::Colour(0xff0310a8), juce::Colour(0xffffffff), juce::Colour(0xff2a2824)
@@ -77,7 +77,7 @@ inline Palette deepSpaceOledPalette() {
     return {
         juce::Colour(0xff050608), juce::Colour(0xff0b0d12), juce::Colour(0xff12161e), juce::Colour(0xff1a202c),
         juce::Colour(0xff242c3c), juce::Colour(0xff020304), juce::Colour(0xff1d2432), juce::Colour(0xff364258),
-        juce::Colour(0xffe9eef5), juce::Colour(0xff9ca8ba), juce::Colour(0xff687588),
+        juce::Colour(0xffe9eef5), juce::Colour(0xff9ca8ba), juce::Colour(0xff768396),
         juce::Colour(0xff38d9a9), juce::Colour(0xff041c15), juce::Colour(0xfff7b731), juce::Colour(0xffff5252),
         juce::Colour(0xfff5c542), juce::Colour(0xff4dabf7), juce::Colour(0xff030507), juce::Colour(0xff7ef7d4),
         juce::Colour(0xff080a0e), juce::Colour(0xffe9eef5), juce::Colour(0xffdce4ef)
@@ -88,7 +88,7 @@ inline Palette analog1984Palette() {
     return {
         juce::Colour(0xff171513), juce::Colour(0xff211e1b), juce::Colour(0xff2b2723), juce::Colour(0xff38322d),
         juce::Colour(0xff463f38), juce::Colour(0xff12100e), juce::Colour(0xff3b352f), juce::Colour(0xff5e544a),
-        juce::Colour(0xfff5efe6), juce::Colour(0xffc4b8a8), juce::Colour(0xff8f8375),
+        juce::Colour(0xfff5efe6), juce::Colour(0xffc4b8a8), juce::Colour(0xff9a9083),
         juce::Colour(0xffff9f2e), juce::Colour(0xff241200), juce::Colour(0xffffd166), juce::Colour(0xffef476f),
         juce::Colour(0xfff4c44e), juce::Colour(0xff3bc9db), juce::Colour(0xff130f08), juce::Colour(0xffffd073),
         juce::Colour(0xff1e1b18), juce::Colour(0xfff5efe6), juce::Colour(0xffede3d5)
@@ -99,7 +99,7 @@ inline Palette outrunSynthwavePalette() {
     return {
         juce::Colour(0xff11091c), juce::Colour(0xff190f2a), juce::Colour(0xff23163a), juce::Colour(0xff2f1e4d),
         juce::Colour(0xff3c2762), juce::Colour(0xff0b0513), juce::Colour(0xff352257), juce::Colour(0xff5a3b8c),
-        juce::Colour(0xfff9eefc), juce::Colour(0xffc7b0d9), juce::Colour(0xff8f75a6),
+        juce::Colour(0xfff9eefc), juce::Colour(0xffc7b0d9), juce::Colour(0xff977eac),
         juce::Colour(0xffff2e97), juce::Colour(0xff240011), juce::Colour(0xffff9e3b), juce::Colour(0xffff4757),
         juce::Colour(0xffffc048), juce::Colour(0xff00f0ff), juce::Colour(0xff0c0517), juce::Colour(0xffff7ac6),
         juce::Colour(0xff160c26), juce::Colour(0xfff9eefc), juce::Colour(0xffffe6f4)
@@ -110,7 +110,7 @@ inline Palette frostStudioPalette() {
     return {
         juce::Colour(0xffdfe4ec), juce::Colour(0xffeef1f6), juce::Colour(0xffffffff), juce::Colour(0xffd5dce6),
         juce::Colour(0xffc6d0de), juce::Colour(0xffe6ebf2), juce::Colour(0xffc2cbd8), juce::Colour(0xff9aa7ba),
-        juce::Colour(0xff141923), juce::Colour(0xff4b5565), juce::Colour(0xff758195),
+        juce::Colour(0xff141923), juce::Colour(0xff4b5565), juce::Colour(0xff5a6475),
         juce::Colour(0xff0077b6), juce::Colour(0xfff2fbff), juce::Colour(0xffb35c00), juce::Colour(0xffc92a2a),
         juce::Colour(0xff9c6500), juce::Colour(0xff5c4dff), juce::Colour(0xff121923), juce::Colour(0xff72efdd),
         juce::Colour(0xff1b2838), juce::Colour(0xffffffff), juce::Colour(0xff243042)
@@ -154,6 +154,28 @@ inline void applyPalette(const Palette& palette) {
     colours::lcd = palette.lcd; colours::lcdText = palette.lcdText;
     colours::titleBar = palette.titleBar; colours::titleBarText = palette.titleBarText;
     colours::thumb = palette.thumb;
+}
+
+// WCAG 2.x relative luminance and contrast ratio of two opaque colours (1.0 to 21.0).
+inline double relativeLuminance(juce::Colour c) {
+    const auto lin = [](float v) { return v <= 0.03928f ? static_cast<double>(v) / 12.92
+                                                         : std::pow((static_cast<double>(v) + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(c.getFloatRed()) + 0.7152 * lin(c.getFloatGreen()) + 0.0722 * lin(c.getFloatBlue());
+}
+inline double contrastRatio(juce::Colour a, juce::Colour b) {
+    const double la = relativeLuminance(a), lb = relativeLuminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+// Shared layout tokens. New and changed UI code reads these instead of literals so the whole app can be
+// retuned in one place. Sizes are in logical pixels (the window's UI scale is applied on top).
+namespace space { inline constexpr int xs = 4, sm = 8, md = 12, lg = 16, xl = 24; }
+namespace radius { inline constexpr float sm = 4.0f, md = 6.0f, lg = 10.0f; }
+namespace type {
+inline constexpr float caption = 11.0f;   // small uppercase section labels; never smaller than this
+inline constexpr float label = 12.5f;     // field and secondary labels
+inline constexpr float body = 13.5f;      // buttons, combo boxes, menu items
+inline constexpr float title = 15.0f;
 }
 
 // REQ-14: off, the mouse wheel leaves faders and knobs alone and scrolls whatever is behind them. Message thread.
@@ -204,8 +226,8 @@ inline void drawCaption(juce::Graphics& g, const juce::String& text, juce::Recta
                         juce::Colour colour = colours::textFaint,
                         juce::Justification just = juce::Justification::centredLeft) {
     g.setColour(colour);
-    auto f = font(10.5f, true);
-    f.setExtraKerningFactor(0.08f);
+    auto f = font(type::caption, true);
+    f.setExtraKerningFactor(0.06f);
     g.setFont(f);
     g.drawText(text.toUpperCase(), area, just, true);
 }
@@ -488,7 +510,7 @@ public:
         setColour(juce::PopupMenu::highlightedTextColourId, text);
         setColour(juce::ScrollBar::thumbColourId, hover);
         setColour(juce::ScrollBar::trackColourId, juce::Colours::transparentBlack);
-        setColour(juce::TooltipWindow::backgroundColourId, juce::Colour(0xff26292f));
+        setColour(juce::TooltipWindow::backgroundColourId, control);
         setColour(juce::TooltipWindow::textColourId, text);
         setColour(juce::TooltipWindow::outlineColourId, lineStrong);
         setColour(juce::AlertWindow::backgroundColourId, raised);
@@ -523,7 +545,7 @@ public:
 
     juce::Font getTextButtonFont(juce::TextButton& button, int buttonHeight) override {
         const auto style = styleOf(button);
-        return font(juce::jmin(13.5f, static_cast<float>(buttonHeight) * 0.5f),
+        return font(juce::jmin(type::body, static_cast<float>(buttonHeight) * 0.5f),
             style == "tab" || style == "accent");
     }
 
@@ -533,7 +555,7 @@ public:
         const auto style = styleOf(button);
         const bool on = button.getToggleState();
         auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
-        const float radius = 7.0f;
+        const float radius = ui::radius::md + 1.0f;
         const float alpha = button.isEnabled() ? 1.0f : 0.4f;
 
         if (style == "tab" || style == "ghost") {
@@ -619,7 +641,7 @@ public:
     }
 
     juce::Font getComboBoxFont(juce::ComboBox& box) override {
-        return font(juce::jmin(13.5f, static_cast<float>(box.getHeight()) * 0.52f));
+        return font(juce::jmin(type::body, static_cast<float>(box.getHeight()) * 0.52f));
     }
 
     void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override {
@@ -627,10 +649,26 @@ public:
         label.setFont(getComboBoxFont(box));
     }
 
-    juce::Font getPopupMenuFont() override { return font(14.0f); }
+    void drawMenuBarItem(juce::Graphics& g, int width, int height, int, const juce::String& itemText,
+                         bool isMouseOverItem, bool isMenuOpen, bool, juce::MenuBarComponent&) override {
+        using namespace colours;
+        const auto bounds = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height))
+                                .reduced(2.0f, 3.0f);
+        if (isMenuOpen || isMouseOverItem) {
+            g.setColour(accent.withAlpha(isMenuOpen ? 0.24f : 0.14f));
+            g.fillRoundedRectangle(bounds, radius::sm);
+        }
+        g.setColour(isMenuOpen || isMouseOverItem ? text : textDim.interpolatedWith(text, 0.5f));
+        g.setFont(font(type::body));
+        g.drawFittedText(itemText, 0, 0, width, height, juce::Justification::centred, 1);
+    }
+
+    juce::Font getPopupMenuFont() override { return font(type::body + 0.5f); }
 
     void drawPopupMenuBackground(juce::Graphics& g, int width, int height) override {
         g.fillAll(colours::raised);
+        g.setColour(juce::Colours::white.withAlpha(0.04f));
+        g.fillRect(1, 1, width - 2, 1);   // faint top highlight lifts the menu off the window
         g.setColour(colours::lineStrong);
         g.drawRect(0, 0, width, height, 1);
     }
@@ -669,8 +707,9 @@ public:
                            .withCentre({slot.getCentreX(), sliderPos});
             g.setColour(juce::Colours::black.withAlpha(0.45f));
             g.fillRoundedRectangle(cap.translated(0.0f, 2.0f), 4.0f);
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff4a4e57), 0.0f, cap.getY(),
-                                                   juce::Colour(0xff2a2d33), 0.0f, cap.getBottom(), false));
+            const bool capHover = slider.isMouseOverOrDragging() && slider.isEnabled();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(capHover ? 0xff585d68 : 0xff4a4e57), 0.0f, cap.getY(),
+                                                   juce::Colour(capHover ? 0xff32363d : 0xff2a2d33), 0.0f, cap.getBottom(), false));
             g.fillRoundedRectangle(cap, 4.0f);
             g.setColour(juce::Colours::black.withAlpha(0.6f));
             g.drawRoundedRectangle(cap, 4.0f, 1.0f);
@@ -719,7 +758,8 @@ public:
 
         juce::Path background;
         background.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
-        g.setColour(inset);
+        const bool hovered = slider.isMouseOverOrDragging() && slider.isEnabled();
+        g.setColour(hovered ? inset.interpolatedWith(text, 0.12f) : inset);
         g.strokePath(background, juce::PathStrokeType(3.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         if (std::abs(angle - originAngle) > 0.01f) {
             juce::Path value;
@@ -732,8 +772,8 @@ public:
         const float knobRadius = arcRadius - 6.0f;
         g.setColour(juce::Colours::black.withAlpha(0.45f));
         g.fillEllipse(juce::Rectangle<float>(knobRadius * 2.0f, knobRadius * 2.0f).withCentre(centre.translated(0.0f, 1.5f)));
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff3d4048), centre.x, centre.y - knobRadius,
-                                               juce::Colour(0xff24262b), centre.x, centre.y + knobRadius, false));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(hovered ? 0xff4a4e57 : 0xff3d4048), centre.x, centre.y - knobRadius,
+                                               juce::Colour(hovered ? 0xff2b2e34 : 0xff24262b), centre.x, centre.y + knobRadius, false));
         g.fillEllipse(juce::Rectangle<float>(knobRadius * 2.0f, knobRadius * 2.0f).withCentre(centre));
         juce::Path pointer;
         pointer.addRoundedRectangle(-1.25f, -knobRadius + 2.0f, 2.5f, knobRadius * 0.55f, 1.0f);
@@ -792,7 +832,7 @@ private:
     static juce::AttributedString tooltipText(const juce::String& text) {
         juce::AttributedString s;
         s.setJustification(juce::Justification::centredLeft);
-        s.append(text, font(13.0f), colours::text);
+        s.append(text, font(type::label + 0.5f), colours::text);
         return s;
     }
 };

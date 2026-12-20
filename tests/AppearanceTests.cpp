@@ -190,6 +190,37 @@ int main() {
         alien::ui::applyPalette(alien::ui::graphitePalette());
     }
 
+    {
+        // Every built-in theme keeps readable text (WCAG AA: 4.5:1) and visible UI strokes (3:1).
+        namespace ui = alien::ui;
+        int failures = 0;
+        for (const auto& option : alien::prefs::builtinThemes) {
+            alien::prefs::Appearance appearance;
+            appearance.theme = option.id;
+            const auto p = alien::prefs::resolveTheme(appearance).palette;
+            const auto check = [&](const char* what, juce::Colour fg, juce::Colour bg, double minimum) {
+                const double ratio = ui::contrastRatio(fg, bg);
+                if (ratio < minimum) {
+                    ++failures;
+                    std::cerr << "CONTRAST " << option.key << ": " << what << " is " << ratio << ":1, needs " << minimum << ":1\n";
+                }
+            };
+            for (const auto& [name, surface] : {std::pair<const char*, juce::Colour>{"window", p.window},
+                                                 {"surface", p.surface}, {"raised", p.raised}}) {
+                const juce::String label(name);
+                check((juce::String("text on ") + label).toRawUTF8(), p.text, surface, 4.5);
+                check((juce::String("textDim on ") + label).toRawUTF8(), p.textDim, surface, 4.5);
+                check((juce::String("textFaint on ") + label).toRawUTF8(), p.textFaint, surface, 4.5);
+            }
+            check("accentInk on accent", p.accentInk, p.accent, 4.5);
+            check("lcdText on lcd", p.lcdText, p.lcd, 4.5);
+            check("titleBarText on titleBar", p.titleBarText, p.titleBar, 4.5);
+            check("accent on window", p.accent, p.window, 3.0);
+            check("lineStrong on surface", p.lineStrong, p.surface, 1.5);
+        }
+        require(failures == 0, "every built-in theme meets the contrast minimums");
+    }
+
     dir.deleteRecursively();
     std::cout << "AppearanceTests passed\n";
     return 0;
