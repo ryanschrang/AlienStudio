@@ -3455,16 +3455,19 @@ private:
     void offerStemsOnSong(const juce::File& directory, const juce::File& source = {}) {
         const auto stems = alien::stem_import::plan(directory);
         if (stems.empty()) return;
-        const auto original = alien::stem_import::underOriginal(songClipsPlaying(source));
+        const auto playing = songClipsPlaying(source);
+        const auto original = alien::stem_import::underOriginal(playing);
+        const auto replacing = alien::stem_import::replaceOriginal(playing);
         const auto cursor = timelineView.timelineCanvas().cursorTick();
         std::vector<std::pair<juce::String, alien::stem_import::Placement>> choices;
         if (original) choices.push_back({"Under the original clip", *original});
+        if (replacing) choices.push_back({"Replace the original clip", *replacing});
         if (cursor > 0) choices.push_back({"At the cursor", alien::stem_import::atTick(cursor)});
         choices.push_back({"At the start", alien::stem_import::atTick(0)});
         auto options = juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::QuestionIcon)
             .withTitle("Add the stems to the Song?")
             .withMessage(juce::String("Create four tracks (Drums, Bass, Other, Vocals) with every stem starting at the same place?")
-                + (original ? "\n\n\"Under the original clip\" lines them up with the Song clip of this file and mutes that clip." : ""))
+                + (original ? "\n\n\"Under the original clip\" lines them up with the Song clip of this file and mutes that clip; \"Replace the original clip\" does the same but takes that clip off the Song (Undo puts it back)." : ""))
             .withAssociatedComponent(this);
         for (const auto& choice : choices) options = options.withButton(choice.first);
         options = options.withButton("Not now");
@@ -3502,12 +3505,16 @@ private:
             commands.push_back(CreateTrack{});
             commands.push_back(RenameTrack{first + static_cast<int>(i), stems[i].trackName});
         }
-        if (!placement.mute.empty()) commands.push_back(SetSongClipsMuted{placement.mute, true});
+        if (!placement.mute.empty()) {
+            if (placement.remove) commands.push_back(DeleteSongClips{placement.mute, false});
+            else commands.push_back(SetSongClipsMuted{placement.mute, true});
+        }
         const auto result = CommandEngine(controller).batch(commands, "Add separated stems");
         if (!result.changed) { timelineView.setStatus(result.error.isNotEmpty() ? result.error : "Could not add the stem tracks."); return; }
         refreshExtraViews();
         for (std::size_t i = 0; i < stems.size(); ++i) importSampleToSong(controller, stems[i].file, first + static_cast<int>(i), placement.tick, true);
         timelineView.setStatus(placement.mute.empty() ? "Added four stem tracks; the audio loads onto them now."
+                               : placement.remove ? "Added four stem tracks in place of the original clip; the audio loads onto them now."
                                                       : "Added four stem tracks under the original clip and muted it; the audio loads onto them now.");
     }
 

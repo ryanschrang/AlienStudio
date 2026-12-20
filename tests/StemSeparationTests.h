@@ -173,5 +173,15 @@ inline void stemSeparationTests() {
         requireStem(cursor.tick == 7680 && cursor.mute.empty() && stems::atTick(-5).tick == 0,
                     "at the cursor mutes nothing and never starts before the Song");
     }
+    {   // PARITY-35 part 3: replacing the original picks the same clip and tick, and asks for it to be removed, not muted.
+        namespace stems = alien::stem_import;
+        const std::vector<stems::SourceClip> clips{{5, 3840, false, true}, {3, 1920, false, true}, {4, 0, false, false}};
+        const auto under = stems::underOriginal(clips);
+        const auto replaced = stems::replaceOriginal(clips);
+        requireStem(under && replaced && !under->remove && replaced->remove && replaced->tick == under->tick && replaced->mute == under->mute,
+                    "replacing the original lines up like Under the original clip but removes the clip");
+        requireStem(!stems::replaceOriginal({}) && !stems::replaceOriginal({{7, 960, false, false}}), "nothing to replace when no clip is lined up");
+        requireStem(!stems::atTick(0).remove, "the other placements never remove a clip");
+    }
     std::cout << "PASS: stem separation pipeline\n";
 }
