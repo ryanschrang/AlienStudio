@@ -25,7 +25,7 @@
   },
   "PARITY-06": {
     "state": "part",
-    "evidence": "#736 started the CC and pitch-bend lanes"
+    "evidence": "#736 started the CC and pitch-bend lanes; main also has Channel Pressure and Program Change lanes, CC/pitch bend/pressure playback to plug-ins, import/export and draw tools; this slice makes the built-in synth follow CC 7 volume, CC 11 expression and the CC 64 sustain pedal. Not confirmed: ramp/step editing, linked lane edits; the built-in synth steps (no smoothing) between lane values"
   },
   "PARITY-07": {
     "state": "done",

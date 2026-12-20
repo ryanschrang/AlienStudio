@@ -521,6 +521,9 @@ void ToneEngine::renderBlock(float* const* outputs, int channels, int samples, i
                     else if (controller == 1) trackSynths[t].setModulation(channel + 65, value);
                     else if (controller == 129) trackSynths[t].setPressure(channel + 65, value);
                     else if (controller == 74) trackSynths[t].setSlide(channel + 65, value);
+                    else if (controller == 7) trackSynths[t].setVolume(channel + 65, value);   // PARITY-06
+                    else if (controller == 11) trackSynths[t].setExpressionLevel(channel + 65, value);
+                    else if (controller == 64) trackSynths[t].setSustain(channel + 65, value);
                 }
             }
             if (!routed && !hasListeners) sendMidiControl(channel, controller, value);
@@ -2457,6 +2460,9 @@ void ToneEngine::sendMidiControl(int channel, int controller, int value) noexcep
             else if(controller==1) trackSynths[track].setModulation(channel+65,value);
             else if(controller==129) trackSynths[track].setPressure(channel+65,value);   // MIDI-08
             else if(controller==74) trackSynths[track].setSlide(channel+65,value);
+            else if(controller==7) trackSynths[track].setVolume(channel+65,value);       // PARITY-06
+            else if(controller==11) trackSynths[track].setExpressionLevel(channel+65,value);
+            else if(controller==64) trackSynths[track].setSustain(channel+65,value);
         }
     };
     if(monitorTrack>=0) {apply(static_cast<std::size_t>(monitorTrack));return;}
@@ -2472,16 +2478,22 @@ void ToneEngine::sendMidiControl(int channel, int controller, int value) noexcep
     else if(controller==1) synth.setModulation(channel+9,value);
     else if(controller==129) synth.setPressure(channel+9,value);   // MIDI-08
     else if(controller==74) synth.setSlide(channel+9,value);
+    else if(controller==7) synth.setVolume(channel+9,value);       // PARITY-06
+    else if(controller==11) synth.setExpressionLevel(channel+9,value);
+    else if(controller==64) synth.setSustain(channel+9,value);
 }
 
 void ToneEngine::resetMidiControllers() noexcept {
     for(int channel=0;channel<16;++channel) {
         synth.setPitchWheel(channel+9,8192); synth.setModulation(channel+9,0);
         synth.setPressure(channel+9,0); synth.setSlide(channel+9,64);   // MIDI-08
+        synth.setVolume(channel+9,127); synth.setExpressionLevel(channel+9,127); synth.setSustain(channel+9,0);   // PARITY-06
         for(std::size_t track=0;track<sessionTracks;++track) {
             trackSynths[track].setPitchWheel(channel+65,8192);
             trackSynths[track].setModulation(channel+65,0);
             trackSynths[track].setPressure(channel+65,0); trackSynths[track].setSlide(channel+65,64);
+            trackSynths[track].setVolume(channel+65,127); trackSynths[track].setExpressionLevel(channel+65,127);   // PARITY-06
+            trackSynths[track].setSustain(channel+65,0);
             if(plugins->hasInstrument(track)) {
                 plugins->pitchWheel(track,channel+1,8192);
                 plugins->controller(track,channel+1,1,0);
@@ -2684,6 +2696,9 @@ void ToneEngine::sendPatternControl(std::size_t track, alien::ClipControl contro
         else if (controller == 1) trackSynths[track].setModulation(synthChannel, value);
         else if (controller == 74) trackSynths[track].setSlide(synthChannel, value);
         else if (controller == 129) trackSynths[track].setPressure(synthChannel, value);
+        else if (controller == 7) trackSynths[track].setVolume(synthChannel, value);         // PARITY-06
+        else if (controller == 11) trackSynths[track].setExpressionLevel(synthChannel, value);
+        else if (controller == 64) trackSynths[track].setSustain(synthChannel, value);
     };
     if ((control.channels & 1u) != 0) apply(static_cast<int>(track) + 2);
     if ((control.channels & ~1u) != 0) apply(0);

@@ -881,6 +881,7 @@ private:
     // Where a controller rests when no clip is moving it, or -1 for one that keeps its last value.
     static constexpr int restValue(int controller) noexcept {
         if (controller == MidiControllerPoint::pitchBend) return 8192;
+        if (controller == 7 || controller == 11) return 127;   // PARITY-06: volume and expression come back to full
         return controller == 1 || controller == 64 || controller == MidiControllerPoint::channelPressure ? 0 : -1;
     }
     template<class Send>
@@ -893,7 +894,7 @@ private:
     template<class Send>
     void restoreControls(Send&& send) noexcept {
         if constexpr (sendsControls<Send>)
-            for (int controller : {1, 64, MidiControllerPoint::pitchBend, MidiControllerPoint::channelPressure})
+            for (int controller : {1, 7, 11, 64, MidiControllerPoint::pitchBend, MidiControllerPoint::channelPressure})
                 restoreControl(controller, send);
         sent.fill(-1);
     }
