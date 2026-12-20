@@ -998,34 +998,14 @@ private:
         topBar.onSyncSourceChanged = [this](int source) {
             using alien::SyncSource;
             const auto selected = static_cast<SyncSource>(juce::jlimit(0, static_cast<int>(SyncSource::osc), source));
-            const auto previous = engine.syncSource.load();
-            engine.externalSync.advanceGeneration();
-            engine.syncSource.store(selected, std::memory_order_release);
-            midiClockSync.reset();
-            mtcSync.reset();
-            engine.timecodePosition.store(-1);
-            mtcSelectedAt = juce::Time::getMillisecondCounterHiRes();
-            engine.linkSession->enable(selected == SyncSource::abletonLink);
-            engine.linkSession->enableStartStopSync(selected == SyncSource::abletonLink);
-            if (previous == SyncSource::mtc || selected == SyncSource::mtc)
-                engine.playing.store(false);
-            if (selected == SyncSource::mtc) {
-                engine.bpm.store(controller.document().bpm);
-                setSongMode(true);
-                statusBar.setProjectStatus("MTC / SMPTE sync enabled. Waiting for MIDI Time Code.", {});
-            } else if (selected == SyncSource::abletonLink)
-                statusBar.setProjectStatus("Ableton Link sync enabled. Waiting for a Link peer.", {});
-            else if (selected == SyncSource::midiClock)
-                statusBar.setProjectStatus("MIDI Clock sync enabled. Waiting for MIDI clock input.", {});
-            else if (selected == SyncSource::osc) {
-                refreshOscSettingsPanelStatus();
-                if (!oscSettings.clockFollowEnabled)
-                    statusBar.setProjectStatus("OSC sync selected, but clock follow is off in OSC settings.", {});
-                else if (!oscRemote.isListening())
-                    statusBar.setProjectStatus("OSC sync enabled. Turn on listen in OSC settings; waiting for clock messages.", {});
-                else
-                    statusBar.setProjectStatus("OSC sync enabled. Waiting for /tempo, /beat, or /transport play|stop.", {});
-            } else statusBar.setProjectStatus("External sync is off.", {});
+            alien::SyncSettings settings;
+            settings.source = selected;
+            // P0 WS-2: the choice is a project setting (one Undo step, saved with the project); the live clock follows it.
+            if (!alien::command::CommandEngine(controller).execute(alien::command::SetSyncSource{settings}, "syncSource").ok) {
+                topBar.setSyncSource(static_cast<int>(engine.syncSource.load()));
+                return;
+            }
+            if (engine.syncSource.load() != selected) applySyncSource(selected);
         };
         controllerDispatcher.launchScene = [this](int scene) { sessionView.handleControllerAction(scene); };
         controllerDispatcher.launchClip = [this](int track, int scene) { sessionView.handleControllerClip(track, scene); };
@@ -1668,11 +1648,46 @@ private:
         keyboardDock.onOctaveShift = [this](int delta) { typingInput.typing.shift(delta); updateOctave(); };
     }
 
+    // P0 WS-2: switch the live transport to a sync source (a click on the dropdown, an opened project, an undo).
+    void applySyncSource(alien::SyncSource selected) {
+        using alien::SyncSource;
+        const auto previous = engine.syncSource.load();
+        topBar.setSyncSource(static_cast<int>(selected));
+        engine.externalSync.advanceGeneration();
+        engine.syncSource.store(selected, std::memory_order_release);
+        midiClockSync.reset();
+        mtcSync.reset();
+        engine.timecodePosition.store(-1);
+        mtcSelectedAt = juce::Time::getMillisecondCounterHiRes();
+        engine.linkSession->enable(selected == SyncSource::abletonLink);
+        engine.linkSession->enableStartStopSync(selected == SyncSource::abletonLink);
+        if (previous == SyncSource::mtc || selected == SyncSource::mtc)
+            engine.playing.store(false);
+        if (selected == SyncSource::mtc) {
+            engine.bpm.store(controller.document().bpm);
+            setSongMode(true);
+            statusBar.setProjectStatus("MTC / SMPTE sync enabled. Waiting for MIDI Time Code.", {});
+        } else if (selected == SyncSource::abletonLink)
+            statusBar.setProjectStatus("Ableton Link sync enabled. Waiting for a Link peer.", {});
+        else if (selected == SyncSource::midiClock)
+            statusBar.setProjectStatus("MIDI Clock sync enabled. Waiting for MIDI clock input.", {});
+        else if (selected == SyncSource::osc) {
+            refreshOscSettingsPanelStatus();
+            if (!oscSettings.clockFollowEnabled)
+                statusBar.setProjectStatus("OSC sync selected, but clock follow is off in OSC settings.", {});
+            else if (!oscRemote.isListening())
+                statusBar.setProjectStatus("OSC sync enabled. Turn on listen in OSC settings; waiting for clock messages.", {});
+            else
+                statusBar.setProjectStatus("OSC sync enabled. Waiting for /tempo, /beat, or /transport play|stop.", {});
+        } else statusBar.setProjectStatus("External sync is off.", {});
+    }
+
     // Views -----------------------------------------------------------------
     void refreshAll() {
         const auto& d = controller.document();
         topBar.setTempo(d.bpm);
         topBar.setRecordSettings(d.recording);
+        if (engine.syncSource.load() != d.sync.source) applySyncSource(d.sync.source);   // P0 WS-2: a project reopens on its sync source
         if (d.liveUsesCustom)
             devicesView.setUserPatch(alien::user_synth::Preset{"Custom", d.livePreset, d.liveCustomPatch});
         else

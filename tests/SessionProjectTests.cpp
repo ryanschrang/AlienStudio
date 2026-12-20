@@ -1163,6 +1163,28 @@ static void exportSettingsFormatTests() {
     std::cout << "PASS: export settings are saved" << std::endl;
 }
 
+// P0 WS-2 (format 132): the external sync source a project follows.
+static void syncSourceFormatTests() {
+    alien::SessionProjectData source, parsed; juce::String error;
+    require(source.sync.isDefault() && !alien::serializeSessionProject(source).contains("\"sync\""), "the internal clock writes nothing");
+    require(alien::parseSessionProject(alien::serializeSessionProject(source), parsed, error) && parsed.sync.isDefault(), "a project without a sync source follows the internal clock");
+    for (const auto id : {alien::SyncSource::midiClock, alien::SyncSource::abletonLink, alien::SyncSource::mtc, alien::SyncSource::osc}) {
+        source.sync.source = id;
+        const auto json = alien::serializeSessionProject(source);
+        require(alien::parseSessionProject(json, parsed, error) && parsed.sync == source.sync, "each sync source round-trips");
+        auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 131);
+        require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error), "a format 131 file cannot name a sync source");
+    }
+    source.sync.source = alien::SyncSource::mtc;
+    auto bad = juce::JSON::parse(alien::serializeSessionProject(source)); bad.getDynamicObject()->setProperty("sync", "wordclock");
+    require(!alien::parseSessionProject(juce::JSON::toString(bad), parsed, error), "an unknown sync source is refused");
+    bad.getDynamicObject()->setProperty("sync", 3);
+    require(!alien::parseSessionProject(juce::JSON::toString(bad), parsed, error), "a sync source is a name");
+    source.sync.source = static_cast<alien::SyncSource>(9);
+    require(alien::serializeSessionProject(source).isEmpty(), "an out-of-range sync source cannot be saved");
+    std::cout << "PASS: sync source is saved" << std::endl;
+}
+
 // PARITY-09 (format 78): a track's MIDI FX chain is saved with the track and restored exactly.
 static void midiFxFormatTests() {
     using namespace alien::midifx;
@@ -1456,6 +1478,7 @@ int main() {
     midiFxLaneFormatTests();
     midiFxFormatTests();
     exportSettingsFormatTests();
+    syncSourceFormatTests();
     chordFormatTests();
     sectionFormatTests();
     projectScaleSerializationTests();
