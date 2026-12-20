@@ -210,6 +210,19 @@ static void macroLfoChecks() {
                 "turning the LFO off plays nothing");
         require(c.undo() && alien::automation_edit::macroLfoPlayback(c.document()).size() == 1, "Undo turns it back on");
     }
+    {   // PARITY-34 part 6: the LFO retargeted to one chosen parameter, as one batch and one Undo step
+        const auto baseline = c.document();
+        const auto edits = alien::macro_modulate::lfoOnParameter(RackStage::track, 0, 1, c.document().tracks[0].plugins.macros[1].targets, lfoOf(), filter, "mix", 0.4f);
+        const auto result = commands.batch(edits, "Move a parameter with the LFO");
+        const auto& macro = c.document().tracks[0].plugins.macros[1];
+        require(result.ok && macro.targets == std::vector<alien::MacroTarget>{{filter, "mix", 0.0f, 1.0f}} && macro.lfo.on && macro.value == 0.4f,
+                "the LFO moves only the chosen parameter, across its whole range, around where it was");
+        require(alien::automation_edit::macroLfoPlayback(c.document()).size() == 1 && alien::automation_edit::macroLfoPlayback(c.document())[0].targets.size() == 1,
+                "the audio thread plays it");
+        const auto again = alien::macro_modulate::lfoOnParameter(RackStage::track, 0, 1, macro.targets, macro.lfo, filter, "mix", 0.9f);
+        require(again.size() == 1 && std::holds_alternative<cmd::SetMacroLfo>(again[0]), "choosing the same parameter again only turns the LFO on");
+        require(c.undo() && alien::sameContent(baseline, c.document()), "one Undo puts the old mapping and knob back");
+    }
     // Refusals say why and change nothing; the same settings again change nothing.
     for (const cmd::Command& bad : {cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 1, true, 9, true, 1, 2, 0.5, 0}}, cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 1, true, 0, true, 1, 8, 0.5, 0}},
                                     cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 1, true, 0, false, 50, 2, 0.5, 0}}, cmd::Command{cmd::SetMacroLfo{RackStage::track, 0, 1, true, 0, true, 1, 2, 2, 0}},

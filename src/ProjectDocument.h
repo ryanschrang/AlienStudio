@@ -5,6 +5,7 @@
 #include "PianoRollSequence.h"
 #include "RackLibrary.h"
 #include "SessionAudioClip.h"
+#include "SessionPlaylists.h"
 #include "SessionProject.h"
 #include "TrackMixer.h"
 #include "UserSynthPatch.h"
@@ -168,6 +169,7 @@ struct ProjectDocument {
     ExportFileSettings exportSettings;   // P0-04: what Export song offers first
     SyncSettings sync;                   // P0 WS-2: the external clock the project follows
     TrackFolders trackFolders;           // PARITY-32: collapsible track folders (Session tracks, by stable id)
+    std::vector<SessionPlaylist> sessionPlaylists;   // PARITY-32 (format 134): alternative Session columns, see SessionPlaylists.h
     std::vector<controller_map::Mapping> controllerMappings;   // P0-03 (WS-3): MIDI controls bound to targets
     double bpm{120.0};
     bool legacyRackSceneLaunch{};
@@ -418,6 +420,7 @@ struct ProjectDocument {
         std::vector<library::ClipId> roots;
         for (const auto& scene : cells) for (const auto id : scene) if (id) roots.push_back(id);
         for (const auto id : placementClips()) roots.push_back(library::ClipId{id});
+        for (const auto& playlist : sessionPlaylists) for (const auto id : playlist.column) if (id) roots.push_back(id);   // a parked column is still in use
         for (int p = 0; p < channelRack.patternCount; ++p)
             if (const auto id = channelRack.clips[static_cast<std::size_t>(p)]) roots.push_back(library::ClipId{id});
         library.prune(roots);
@@ -430,6 +433,52 @@ struct ProjectDocument {
             }
             return true;
         });
+    }
+
+    // ---- Session playlists (PARITY-32, format 132): keep every parked column in step with the grid -----------------
+    std::vector<SessionPlaylist*> playlistsOf(std::uint64_t track) {
+        std::vector<SessionPlaylist*> list;
+        for (auto& p : sessionPlaylists) if (p.track == track) list.push_back(&p);
+        return list;
+    }
+    std::vector<const SessionPlaylist*> playlistsOf(std::uint64_t track) const {
+        std::vector<const SessionPlaylist*> list;
+        for (const auto& p : sessionPlaylists) if (p.track == track) list.push_back(&p);
+        return list;
+    }
+    void playlistsSceneInserted(int index) {
+        for (auto& p : sessionPlaylists) if (!p.active) p.column.insert(p.column.begin() + juce::jlimit(0, static_cast<int>(p.column.size()), index), library::ClipId{});
+    }
+    void playlistsSceneDeleted(int index) {
+        for (auto& p : sessionPlaylists) if (!p.active && index >= 0 && index < static_cast<int>(p.column.size())) p.column.erase(p.column.begin() + index);
+    }
+    void playlistsScenesSwapped(int a, int b) {
+        for (auto& p : sessionPlaylists)
+            if (!p.active && a >= 0 && b >= 0 && a < static_cast<int>(p.column.size()) && b < static_cast<int>(p.column.size())) std::swap(p.column[static_cast<std::size_t>(a)], p.column[static_cast<std::size_t>(b)]);
+    }
+    void playlistsTrackDeleted(std::uint64_t track) {
+        std::erase_if(sessionPlaylists, [&](const SessionPlaylist& p) { return p.track == track; });
+    }
+    // The playlists are well formed: a known Session track, at least two per track and exactly one active, parked
+    // columns as long as the grid has scenes and holding only MIDI clips.
+    bool playlistsValid() const {
+        std::map<std::uint64_t, std::pair<int, int>> perTrack;   // total, active
+        for (const auto& p : sessionPlaylists) {
+            const bool known = std::any_of(tracks.begin(), tracks.end(), [&](const SessionTrack& t) { return t.id == p.track; });
+            if (!known || p.name.isEmpty() || p.name.length() > static_cast<int>(maxSessionPlaylistNameChars)) return false;
+            auto& [total, active] = perTrack[p.track];
+            ++total; active += p.active ? 1 : 0;
+            if (p.active) { if (!p.column.empty()) return false; continue; }
+            if (p.column.size() != static_cast<std::size_t>(sceneCount())) return false;
+            for (const auto id : p.column) {
+                if (!id) continue;
+                const auto content = contentOf(id);
+                if (library.clip(id) == nullptr || content.rackClip != 0 || content.isAudioClip()) return false;
+            }
+        }
+        for (const auto& [track, counts] : perTrack)
+            if (counts.first < 2 || counts.first > static_cast<int>(maxSessionPlaylistsPerTrack) || counts.second != 1) return false;
+        return true;
     }
 
     // The only way to change the Channel Rack's patterns: every slot whose content changed becomes a new revision of
@@ -644,6 +693,19 @@ inline bool sameContent(const ProjectDocument& a, const ProjectDocument& b) {
             // Which cells share content is part of the song: linking two equal cells is an edit.
             if (a.linkOf(t, s) != b.linkOf(t, s)) return false;
         }
+    if (a.sessionPlaylists.size() != b.sessionPlaylists.size()) return false;
+    for (std::size_t i = 0; i < a.sessionPlaylists.size(); ++i) {   // a parked column is compared by what its clips hold
+        const auto& x = a.sessionPlaylists[i]; const auto& y = b.sessionPlaylists[i];
+        if (x.track != y.track || x.name != y.name || x.active != y.active || x.column.size() != y.column.size()) return false;
+        for (std::size_t s = 0; s < x.column.size(); ++s) {
+            if (static_cast<bool>(x.column[s]) != static_cast<bool>(y.column[s])) return false;
+            if (!x.column[s]) continue;
+            const auto cx = a.contentOf(x.column[s]), cy = b.contentOf(y.column[s]);
+            const auto* ix = a.library.clip(x.column[s]); const auto* iy = b.library.clip(y.column[s]);
+            if (cx.pattern != cy.pattern || cx.audioLoop != cy.audioLoop || ix == nullptr || iy == nullptr
+                || ix->info.follow != iy->info.follow || ix->info.launch != iy->info.launch) return false;
+        }
+    }
     // The timelines are equal, so both name the same placement clips.
     for (const auto id : a.placementClips())
         if (a.contentOf(library::ClipId{id}).pattern != b.contentOf(library::ClipId{id}).pattern) return false;
@@ -735,6 +797,23 @@ inline SessionProjectData toProjectData(const ProjectDocument& doc) {
                 && (uses[link] > 1 || (doc.cellClip(t,s) && !doc.clip(t,s).isAudioClip() && destination.pattern->notes.size()==0
                     && destination.pattern->loopSteps==emptyPattern()->loopSteps))) destination.link = link;
         }
+    for (const auto& playlist : doc.sessionPlaylists) {   // PARITY-32 (format 134)
+        int slot = -1;
+        for (int t = 0; t < doc.trackCount(); ++t) if (doc.tracks[static_cast<std::size_t>(t)].id == playlist.track) slot = t;
+        if (slot < 0) continue;
+        SessionPlaylistData saved{slot, playlist.name, playlist.active, {}};
+        for (const auto id : playlist.column) {
+            SessionProjectClip clip;
+            if (const auto* held = doc.library.clip(id)) {
+                clip.pattern = doc.contentOf(id).pattern;
+                clip.follow = held->info.follow;
+                clip.launch = held->info.launch;
+                clip.link = held->pattern.value;   // nonzero: the cell holds a clip; equal values share content
+            }
+            saved.column.push_back(std::move(clip));
+        }
+        data.sessionPlaylists.push_back(std::move(saved));
+    }
     for (const auto id : doc.placementClips()) {
         auto& destination = data.placementClips[id];
         destination.pattern = doc.contentOf(library::ClipId{id}).pattern;
@@ -833,6 +912,43 @@ inline ProjectDocument fromProjectData(const SessionProjectData& source) {
             if (!source.launch.isDefault()) doc.setClipLaunch(t, s, source.launch);
             if (source.link != 0 && doc.cellClip(t, s)) links[source.link] = doc.cellClip(t, s);
         }
+    // PARITY-32 (format 134): playlists. A parked column is built in the track's grid column, so it goes through the
+    // same setClip path as every cell. The grid's own column waits in a placeholder entry (so prune() keeps it) and the
+    // column being built is kept in the entry that will hold it; both are in sessionPlaylists while building.
+    for (const auto& saved : data.sessionPlaylists) {
+        if (saved.track < 0 || saved.track >= doc.trackCount()) continue;
+        const auto trackId = doc.tracks[static_cast<std::size_t>(saved.track)].id;
+        const auto column = static_cast<std::size_t>(saved.track);
+        if (saved.active) { doc.sessionPlaylists.push_back({trackId, saved.name, true, {}}); continue; }
+        std::vector<library::ClipId> gridColumn;
+        for (int s = 0; s < doc.sceneCount(); ++s) gridColumn.push_back(doc.cells[static_cast<std::size_t>(s)][column]);
+        doc.sessionPlaylists.push_back({trackId, {}, false, gridColumn});   // the placeholder
+        const auto held = doc.sessionPlaylists.size() - 1;
+        doc.sessionPlaylists.push_back({trackId, saved.name, false, std::vector<library::ClipId>(static_cast<std::size_t>(doc.sceneCount()))});
+        const auto built = doc.sessionPlaylists.size() - 1;
+        std::map<std::uint64_t, library::ClipId> columnLinks;
+        for (int s = 0; s < doc.sceneCount() && s < static_cast<int>(saved.column.size()); ++s) {
+            const auto& source = saved.column[static_cast<std::size_t>(s)];
+            auto& cell = doc.cells[static_cast<std::size_t>(s)][column];
+            cell = {};
+            if (source.link != 0) {
+                const auto first = columnLinks.find(source.link);
+                if (first != columnLinks.end() && doc.library.clip(first->second) != nullptr) cell = doc.library.linkClip(first->second);
+                else {
+                    SessionClip clip;
+                    clip.pattern = source.pattern.shared() != nullptr ? source.pattern.shared() : emptyPattern();
+                    doc.setClip(saved.track, s, clip, true);
+                    if (!source.follow.isDefault()) doc.setClipFollow(saved.track, s, source.follow);
+                    if (!source.launch.isDefault()) doc.setClipLaunch(saved.track, s, source.launch);
+                    if (doc.cells[static_cast<std::size_t>(s)][column]) columnLinks[source.link] = doc.cells[static_cast<std::size_t>(s)][column];
+                }
+            }
+            doc.sessionPlaylists[built].column[static_cast<std::size_t>(s)] = doc.cells[static_cast<std::size_t>(s)][column];
+            doc.cells[static_cast<std::size_t>(s)][column] = {};
+        }
+        for (int s = 0; s < doc.sceneCount(); ++s) doc.cells[static_cast<std::size_t>(s)][column] = doc.sessionPlaylists[held].column[static_cast<std::size_t>(s)];
+        doc.sessionPlaylists.erase(doc.sessionPlaylists.begin() + static_cast<std::ptrdiff_t>(held));   // the placeholder
+    }
     // Placement clips get new ids in this library; the regions follow.
     std::map<std::uint64_t, std::uint64_t> placed;
     for (const auto& [saved, source] : data.placementClips)

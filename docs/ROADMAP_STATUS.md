@@ -2,7 +2,7 @@
 
 *Generated 2026-12-20 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 22 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 29 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -42,13 +42,13 @@
 
 ## Professional-adoption gaps (P0, from the competitive audit)
 
-| Workstream | State | Change notes so far |
+| Workstream | State | Where it lives |
 | --- | --- | --- |
-| WS-1: MIDI output and external instruments | Done (see P0_IMPLEMENTATION_SPEC.md) | 0 |
-| WS-2: Synchronisation | Done; the saved sync source is format 132 (see P0_IMPLEMENTATION_SPEC.md) | 1 |
-| WS-3: Control surfaces | Done (see P0_IMPLEMENTATION_SPEC.md) | 0 |
-| WS-4: Export options | Done (see P0_IMPLEMENTATION_SPEC.md) | 0 |
-| WS-5: Automation write, latch and touch | Done (see P0_IMPLEMENTATION_SPEC.md) | 0 |
+| WS-1: MIDI output and external instruments | Finished in code | MidiOutputTarget.h, MidiOutputEngine.h (pipe), MidiOutputDeviceManager.h, MidiOutputPanel.h; SetTrackMidiOutput, SetTrackMidiOutputOptions |
+| WS-2: Synchronisation | Finished in code | ExternalSyncEngine.h, MidiClockSync.h (in and out), MtcSync.h, OscRemote.h, OscControl.h, Ableton Link in MainComponent.h; SyncSettings.h and SetSyncSource (format 132) save the source |
+| WS-3: Control surfaces | Finished in code | ControllerMapping.h, ControllerDispatcher.h, MackieHui.h, ControlSurfacePanel.h; MapController, ClearControllerMapping |
+| WS-4: Export options | Finished in code | ExportSettings.h, WavExport.h; SetExportSettings |
+| WS-5: Automation write, latch and touch | Finished in code | Automation.h (curves, WriteMode), AutomationWriter.h; SetAutomationMode, WriteAutomationLane |
 
 ## FL Studio / Ableton parity backlog
 
@@ -104,7 +104,16 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #961 (2026-12-20) DJ-02: DJ two-deck core (decks, keylock, crossfader, headphone cue)
+- #959 (2026-12-20) P0-WS2: save the sync source in the project (format 132)
+- #958 (2026-12-20) DJ-01: optional DJ module scaffolding (AlienDJ add-on, loader, installer)
+- #957 (2026-12-20) PARITY-32: Session playlists design (docs only)
+- #956 (2026-12-20) PARITY-38: CLAP plugin hosting (effects first)
 - #955 (2026-12-20) AUDIT: mark completed gaps in COMPETITIVE_AUDIT.md
+- #954 (2026-12-20) PARITY-34: envelope follower can follow a return or the master
+- #953 (2026-12-20) REQ-21: per-block editor in Plug Studio
+- #952 (2026-12-20) PARITY-35: replace the original clip with its stems
+- #951 (2026-12-20) PARITY-33: automation time skew
 - #950 (2026-12-20) PARITY-06: built-in synth follows CC 7 volume, CC 11 expression and CC 64 sustain
 - #949 (2026-12-20) PARITY-36: album and copyright tags and an MP3 bit rate in the export dialog
 - #948 (2026-12-20) REQ-22: CPU load per plugin
@@ -135,24 +144,11 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #923 (2026-12-19) PARITY-16: fix the warp command JSON round trip on #918
 - #922 (2026-12-19) Docs: fold change notes into roadmap and checklist
 - #921 (2026-12-19) WARP-04: Live Stretch, real-time pitch-preserving warp
-- #920 (2026-12-19) PARITY-18: Session MIDI clip velocity and CC1 modulation envelopes
-- #919 (2026-12-19) Docs: sample cleanup and Plug Studio plan (REQ-20, REQ-21)
-- #918 (2026-12-19) PARITY-16: Real-time pitch-preserving Song warp
-- #917 (2026-12-19) INST-04: edit and save an additive patch's harmonic levels
-- #916 (2026-12-19) PITCH-01: edit note pitch in a Session audio clip
-- #915 (2026-12-19) PARITY-15: fix the three Debug test failures on #911
-- #914 (2026-12-19) CONV-03: six more chord qualities (project format 126)
-- #911 (2026-12-19) PARITY-15: Use saved synth patches on Channel Rack instruments
-- #910 (2026-12-18) HELP-DOCS: Open the User Manual and What's New from the Help menu and ship both PDFs in Windows builds
 
 ## Open pull requests
 
-- #957 PARITY-32: Session playlists design (docs only)
-- #956 PARITY-38: CLAP plugin hosting (effects first)
-- #954 PARITY-34: envelope follower can follow a return or the master
-- #953 REQ-21: per-block editor in Plug Studio
-- #952 PARITY-35: replace the original clip with its stems
-- #951 PARITY-33: automation time skew
+- #962 PARITY-35: stems for a selected time range
+- #960 PARITY-32: Session playlists, slice 1 (commands and format 132)
 
 ## AI assistant (AI-01, not scheduled)
 
