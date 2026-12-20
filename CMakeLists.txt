@@ -406,7 +406,7 @@ if(BUILD_TESTING)
     # Keeps a whole ToneEngine and controller on the stack: a Debug build needs more than Windows' default 1 MB (16 MB since the track groove, MIDI-05, grew the command and track types).
     target_link_options(CommandEngineTests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/STACK:16777216>")
     add_test(NAME CommandEngineTests COMMAND CommandEngineTests)
-    set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 60)
+    set_tests_properties(CommandEngineTests PROPERTIES TIMEOUT 180)   # a Debug run on CI took 43 s of the old 60 s before PARITY-32 added its checks
     add_executable(RackProjectTests tests/RackProjectTests.cpp)
     target_include_directories(RackProjectTests PRIVATE src)
     target_compile_definitions(RackProjectTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
