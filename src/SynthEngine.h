@@ -682,6 +682,8 @@ public:
     // that never receives them plays at full level, as before. Their product is what a voice reads.
     void setVolume(int channel, int value) noexcept { setLevel(volume, channel, value); }
     void setExpressionLevel(int channel, int value) noexcept { setLevel(expressionCc, channel, value); }
+    // What the per-channel state PARITY-06 adds costs each SynthEngine, in bytes (the memory test counts it).
+    static constexpr std::size_t controllerStateBytes = 2 * 128 * sizeof(float) + 128 * sizeof(bool);
     // CC 64: lifting the pedal releases the notes it was holding.
     void setSustain(int channel, int value) noexcept {
         if (channel < 0 || channel >= static_cast<int>(sustainDown.size())) return;
@@ -732,7 +734,7 @@ public:
     void allSoundOff() noexcept {
         voices = {}; span = 0; age = 0; pitchSemitones.fill(0.0); modulation.fill(0.0); modulationPhase=0.0;
         pressure.fill(0.0); slide.fill(0.0);   // MIDI-08
-        volume.fill(1.0); expressionCc.fill(1.0); channelGain.fill(1.0); sustainDown.fill(false);   // PARITY-06
+        volume.fill(1.0f); expressionCc.fill(1.0f); sustainDown.fill(false);   // PARITY-06
     }
     void allSoundOff(int channel) noexcept {
         for (auto& v : voices) if (v.channel == channel) v = {};
@@ -741,7 +743,7 @@ public:
             modulation[static_cast<std::size_t>(channel)]=0.0;
             pressure[static_cast<std::size_t>(channel)]=0.0; slide[static_cast<std::size_t>(channel)]=0.0;   // MIDI-08
             const auto i = static_cast<std::size_t>(channel);                                                  // PARITY-06
-            volume[i] = 1.0; expressionCc[i] = 1.0; channelGain[i] = 1.0; sustainDown[i] = false;
+            volume[i] = 1.0f; expressionCc[i] = 1.0f; sustainDown[i] = false;
         }
     }
     std::size_t activeVoices() const noexcept {
@@ -863,7 +865,8 @@ public:
             // Avoid denormal tails without changing global floating point state.
             if (std::abs(v.filtered) < 1e-20) v.filtered = 0;
             sum += v.filtered * v.envelope.next() * v.velocity * v.pressureGain * v.slideLevel
-                * (v.channel >= 0 && v.channel < static_cast<int>(channelGain.size()) ? channelGain[static_cast<std::size_t>(v.channel)] : 1.0);
+                * (v.channel >= 0 && v.channel < static_cast<int>(volume.size())
+                       ? static_cast<double>(volume[static_cast<std::size_t>(v.channel)] * expressionCc[static_cast<std::size_t>(v.channel)]) : 1.0);
         }
         while (span > 0 && !voices[span - 1].active()) --span;
         advanceModulation();
@@ -1083,15 +1086,13 @@ private:
     std::size_t span{};
     std::array<double,128> pitchSemitones{},modulation{};
     std::array<double,128> pressure{}, slide{}; bool mpe{};   // MIDI-08
-    // PARITY-06: per-channel CC 7 and CC 11 (each 0..1, full until set), their product, and the sustain pedal.
-    std::array<double,128> volume = filled(1.0), expressionCc = filled(1.0), channelGain = filled(1.0);
+    // PARITY-06: per-channel CC 7 and CC 11 (each 0..1, full until set; a voice reads their product) and the sustain pedal.
+    std::array<float,128> volume = filled(1.0f), expressionCc = filled(1.0f);
     std::array<bool,128> sustainDown{};
-    static constexpr std::array<double,128> filled(double x) noexcept { std::array<double,128> a{}; for (auto& v : a) v = x; return a; }
-    void setLevel(std::array<double,128>& which, int channel, int value) noexcept {
-        if (channel < 0 || channel >= static_cast<int>(which.size())) return;
-        const auto i = static_cast<std::size_t>(channel);
-        which[i] = std::clamp(value, 0, 127) / 127.0;
-        channelGain[i] = volume[i] * expressionCc[i];
+    static constexpr std::array<float,128> filled(float x) noexcept { std::array<float,128> a{}; for (auto& v : a) v = x; return a; }
+    static void setLevel(std::array<float,128>& which, int channel, int value) noexcept {
+        if (channel >= 0 && channel < static_cast<int>(which.size()))
+            which[static_cast<std::size_t>(channel)] = static_cast<float>(std::clamp(value, 0, 127) / 127.0);
     }
     double sampleRate{44100},modulationPhase{}; std::uint64_t age{}; Patch patch{presets[0]};
     const TuningTable* tuning{};   // MIDI-09
