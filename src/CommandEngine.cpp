@@ -2000,6 +2000,32 @@ PitchCorrectClipResult pitchCorrectClip(ProjectController& controller, int track
     return out;
 }
 
+PitchCorrectClipResult denoiseClip(ProjectController& controller, int track, int scene, const juce::File& folder, double noiseFromSec, double noiseToSec, double amount) {
+    PitchCorrectClipResult out;
+    const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
+    const auto& d = controller.document();
+    if (!controller.canEditMidiClips()) return refuse("Finish the current operation first.");
+    if (!d.isValidCell(track, scene)) return refuse("Choose a Session audio clip.");
+    if (d.tracks[static_cast<std::size_t>(track)].settings.frozen()) return refuse("Unfreeze the track first.");
+    const auto clip = d.clip(track, scene);
+    if (!clip.audio || clip.audio->streamed() || clip.audio->keyZones) return refuse("Denoise needs the clip's audio decoded in memory.");
+    if (static_cast<double>(clip.audio->frames) / clip.audio->sampleRate > denoise::maxSeconds) return refuse("Denoise reads at most two minutes of audio.");
+    if (!(amount >= 0.0 && amount <= 1.0)) return refuse("The amount is from 0 to 1.");
+    if (!(noiseFromSec >= 0.0) || !(noiseToSec > noiseFromSec)) return refuse("Name a quiet stretch of the clip that holds only the noise (from, then a later to).");
+    const auto rate = clip.audio->sampleRate;
+    const auto from = static_cast<std::size_t>(noiseFromSec * rate), to = std::min(static_cast<std::size_t>(noiseToSec * rate), clip.audio->frames);
+    if (to <= from || to - from < denoise::frameSize + (denoise::minProfileFrames - 1) * denoise::hopSize)
+        return refuse("The noise stretch is too short. It needs at least " + juce::String(static_cast<double>(denoise::frameSize + (denoise::minProfileFrames - 1) * denoise::hopSize) / rate, 2) + " seconds inside the clip.");
+    out.scene = nextEmptyCell(d, track, scene);
+    if (out.scene < 0) return refuse("There is no empty cell on this track for the denoised clip. Add a scene first.");
+    const int target = out.scene;
+    const auto placed = saveAndPlaceClip(controller, track, target, folder, clip.audioFilePath, " denoised",
+                                         denoise::renderClip(*clip.audio, from, to, amount), "Denoise audio");
+    if (!placed.result.ok) return refuse(placed.result.error);
+    out.result = placed.result; out.file = placed.file;
+    return out;
+}
+
 PitchCorrectClipResult editNotePitch(ProjectController& controller, int track, int scene, const juce::File& folder, const std::vector<pitch_notes::Edit>& edits) {
     PitchCorrectClipResult out;
     const auto refuse = [&](const juce::String& why) { out.result.error = why; out.scene = -1; return out; };
