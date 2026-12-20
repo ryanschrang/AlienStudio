@@ -228,6 +228,9 @@ int main() {
         for (int i = 0; i < 40; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());                     // resample
         cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 120.0); cmd(e, ALIEN_DJ_CMD_GRID_BPM, 1, 115.0); cmd(e, ALIEN_DJ_CMD_SYNC, 1, 1); cmd(e, ALIEN_DJ_CMD_QUANTIZE, 0, 1);
         for (int i = 0; i < 40; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());                     // sync with phase lock
+        e.post({ALIEN_DJ_CMD_LOOP_BEATS, 0, 1.0, 0, 0}); e.post({ALIEN_DJ_CMD_EQ_GAIN, 1, -6.0, 1, 0}); e.post({ALIEN_DJ_CMD_EQ_KILL, 0, 1.0, 0, 0}); e.post({ALIEN_DJ_CMD_FILTER, 1, 0.4, 0, 0});
+        e.post({ALIEN_DJ_CMD_HOT_CUE, 0, 0.0, 1, 0}); e.post({ALIEN_DJ_CMD_BEAT_JUMP, 1, 2.0, 0, 0});
+        for (int i = 0; i < 40; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());                     // loop, EQ, filter, cues, jump
         cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.2); cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.9); cmd(e, ALIEN_DJ_CMD_CUE, 1, 0);
         for (int i = 0; i < 10; ++i) e.render(256, a.data(), b.data(), c.data(), d.data());
         counting = false;
@@ -308,6 +311,122 @@ int main() {
         cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 120.0); cmd(e, ALIEN_DJ_CMD_KEY, 0, 3); pump(e, 1);
         load(e, 0, sine(330.0, 5.0)); pump(e, 1);
         check(e.state().deck[0].hasGrid == 0 && e.state().deck[0].key == -1, "a new track starts without a grid or key");
+    }
+    {   // Hot cues: an empty pad sets, a set pad jumps; set replaces, clear empties; bad pads are ignored.
+        Engine e; e.prepare(rate, 256);
+        const auto a = ramp(100000);
+        load(e, 0, a);
+        auto hot = [&](int type, int index, double value = 0.0) { return e.post({type, 0, value, index, 0}); };
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.05); pump(e, 1);
+        hot(ALIEN_DJ_CMD_HOT_CUE, 2); pump(e, 1);
+        check(e.state().deck[0].hotCueFrames[2] == 5000.0 && e.state().deck[0].hotCueFrames[3] == -1.0, "an empty hot cue is set at the playhead");
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.5); pump(e, 1);
+        hot(ALIEN_DJ_CMD_HOT_CUE, 2); pump(e, 1);
+        check(e.state().deck[0].positionFrames == 5000.0 && e.state().deck[0].playing == 0, "a set hot cue jumps there and keeps the deck stopped");
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.3); pump(e, 1);
+        hot(ALIEN_DJ_CMD_HOT_CUE, 2, 1.0); pump(e, 100);
+        check(e.state().deck[0].playing == 1 && e.state().deck[0].positionFrames == 5100.0, "value 1 jumps and plays");
+        hot(ALIEN_DJ_CMD_HOT_CUE_SET, 2); pump(e, 1);
+        check(e.state().deck[0].hotCueFrames[2] == 5101.0 || e.state().deck[0].hotCueFrames[2] == 5100.0, "set replaces a cue");
+        hot(ALIEN_DJ_CMD_HOT_CUE_CLEAR, 2); hot(ALIEN_DJ_CMD_HOT_CUE, 99); hot(ALIEN_DJ_CMD_HOT_CUE_SET, -1); pump(e, 1);
+        bool allEmpty = true; for (double c : e.state().deck[0].hotCueFrames) allEmpty = allEmpty && c == -1.0;
+        check(allEmpty, "clear empties it; out-of-range pads do nothing");
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 120.0); cmd(e, ALIEN_DJ_CMD_GRID_FIRST_BEAT, 0, 0.0); cmd(e, ALIEN_DJ_CMD_QUANTIZE, 0, 1);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 0); cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.13); pump(e, 1);
+        hot(ALIEN_DJ_CMD_HOT_CUE_SET, 0); pump(e, 1);
+        check(e.state().deck[0].hotCueFrames[0] == 24000.0, "with Quantize a cue snaps to the nearest beat (13000 to 24000)");
+        load(e, 0, a); pump(e, 1);
+        check(e.state().deck[0].hotCueFrames[0] == -1.0, "a new track has no hot cues");
+    }
+    {   // Loops in direct mode repeat the source bit for bit.
+        Engine e; e.prepare(rate, 256);
+        const auto a = ramp(200000);
+        load(e, 0, a);
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 120.0); cmd(e, ALIEN_DJ_CMD_GRID_FIRST_BEAT, 0, 0.0);
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); pump(e, 1000);
+        e.post({ALIEN_DJ_CMD_LOOP_BEATS, 0, 1.0, 0, 0});
+        std::vector<float> got;
+        for (int i = 0; i < 60000 / 250; ++i) { auto o = pump(e, 250); got.insert(got.end(), o.mL.begin(), o.mL.end()); }
+        auto s = e.state();
+        check(s.deck[0].loopActive == 1 && s.deck[0].loopInFrames == 1000.0 && s.deck[0].loopOutFrames == 25000.0, "a one-beat loop at 120 BPM is 24000 frames from the playhead");
+        bool exact = true;
+        for (std::size_t i = 0; i < got.size(); ++i) exact = exact && got[i] == a.l[1000 + i % 24000];
+        check(exact, "the loop repeats the source bit for bit, across wraps");
+        check(s.deck[0].positionFrames >= 1000.0 && s.deck[0].positionFrames < 25000.0, "the playhead stays inside the loop");
+        e.post({ALIEN_DJ_CMD_LOOP_RESIZE, 0, 0.5, 0, 0}); pump(e, 1);
+        check(e.state().deck[0].loopOutFrames - e.state().deck[0].loopInFrames == 12000.0, "halve");
+        e.post({ALIEN_DJ_CMD_LOOP_RESIZE, 0, 2.0, 0, 0}); e.post({ALIEN_DJ_CMD_LOOP_RESIZE, 0, 2.0, 0, 0}); pump(e, 1);
+        check(e.state().deck[0].loopOutFrames - e.state().deck[0].loopInFrames == 48000.0, "double twice");
+        e.post({ALIEN_DJ_CMD_LOOP_BEATS, 0, 2.0, 0, 0}); pump(e, 1);   // same size as the 48000-frame loop: leaves it
+        check(e.state().deck[0].loopActive == 0, "the same loop size again leaves the loop");
+        const double before = e.state().deck[0].positionFrames;
+        pump(e, 30000);
+        check(e.state().deck[0].positionFrames > before + 29999.0 || e.state().deck[0].positionFrames > 49000.0, "after leaving, the deck plays on past the loop");
+        cmd(e, ALIEN_DJ_CMD_LOOP_TOGGLE, 0, 0); pump(e, 1);
+        check(e.state().deck[0].loopActive == 1 && e.state().deck[0].positionFrames >= 1000.0 && e.state().deck[0].positionFrames < 49000.0, "reloop goes back into the last loop");
+        cmd(e, ALIEN_DJ_CMD_LOOP_TOGGLE, 0, 0); pump(e, 1);
+        check(e.state().deck[0].loopActive == 0, "toggle leaves it");
+        // Manual in and out.
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 0); cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.1); pump(e, 1);
+        cmd(e, ALIEN_DJ_CMD_LOOP_IN, 0, 0); cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.1002); pump(e, 1);
+        cmd(e, ALIEN_DJ_CMD_LOOP_OUT, 0, 0); pump(e, 1);
+        check(e.state().deck[0].loopActive == 0, "an out point under 64 frames from the in point is refused");
+        cmd(e, ALIEN_DJ_CMD_SEEK, 0, 0.12); pump(e, 1);
+        cmd(e, ALIEN_DJ_CMD_LOOP_OUT, 0, 0); pump(e, 1);
+        s = e.state();
+        check(s.deck[0].loopActive == 1 && s.deck[0].loopInFrames == 20000.0 && s.deck[0].loopOutFrames == 24000.0, "manual loop in and out");
+        cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); pump(e, 20000);
+        s = e.state();
+        check(s.deck[0].positionFrames >= 20000.0 && s.deck[0].positionFrames <= 24000.0, "the manual loop holds the playhead inside");
+    }
+    {   // A loop with keylock (the stretcher) keeps the playhead inside it and the sound finite.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, sine(220.0, 20.0));
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 120.0); cmd(e, ALIEN_DJ_CMD_TEMPO, 0, 0.05); cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); pump(e, 5000);
+        e.post({ALIEN_DJ_CMD_LOOP_BEATS, 0, 0.5, 0, 0});
+        bool finite = true, inside = true;
+        for (int i = 0; i < 100; ++i) {
+            const auto o = pump(e, 256);
+            for (float v : o.mL) finite = finite && std::isfinite(v) && std::abs(v) <= 1.0f;
+            const auto s = e.state().deck[0];
+            inside = inside && (i < 2 || (s.positionFrames >= s.loopInFrames && s.positionFrames < s.loopOutFrames));
+        }
+        check(finite && inside, "a keylocked loop stays inside its bounds with finite sound");
+    }
+    {   // Beat jump, with and without a grid.
+        Engine e; e.prepare(rate, 256);
+        load(e, 0, sine(220.0, 20.0));
+        cmd(e, ALIEN_DJ_CMD_BEAT_JUMP, 0, 4.0); pump(e, 1);
+        check(e.state().deck[0].positionFrames == 96000.0, "without a grid a beat is half a second");
+        cmd(e, ALIEN_DJ_CMD_GRID_BPM, 0, 150.0); cmd(e, ALIEN_DJ_CMD_BEAT_JUMP, 0, -2.0); pump(e, 1);
+        check(e.state().deck[0].positionFrames == 96000.0 - 2 * 19200.0, "with a grid it is the grid's beat");
+        cmd(e, ALIEN_DJ_CMD_BEAT_JUMP, 0, -200.0); pump(e, 1);
+        check(e.state().deck[0].positionFrames == 0.0, "a jump stops at the start");
+        cmd(e, ALIEN_DJ_CMD_BEAT_JUMP, 0, 9999.0); pump(e, 1);
+        check(e.state().deck[0].positionFrames == 0.0, "a jump of more than 256 beats is refused");
+    }
+    {   // EQ and filter reach the sound through the engine.
+        auto level = [&](double hz, auto&& setup) {
+            Engine e; e.prepare(rate, 256);
+            load(e, 0, sine(hz, 4.0)); cmd(e, ALIEN_DJ_CMD_PLAY, 0, 1); cmd(e, ALIEN_DJ_CMD_CROSSFADER, 0, 0.0);
+            setup(e);
+            for (int i = 0; i < 48000 / 256; ++i) pump(e, 256);
+            double sum = 0; const auto o = pump(e, 4800);
+            for (float v : o.mL) sum += v * v;
+            return std::sqrt(sum / 4800.0) / 0.35355;   // 1.0 is the level of the untouched 0.5 sine
+        };
+        const double plain = level(60.0, [](Engine&) {});
+        check(near(plain, 1.0, 0.02), "reference level");
+        check(level(60.0, [](Engine& e) { cmd(e, ALIEN_DJ_CMD_EQ_KILL, 0, 1); }) < 0.02, "kill low silences a 60 Hz tone");
+        check(near(level(3000.0, [](Engine& e) { cmd(e, ALIEN_DJ_CMD_EQ_KILL, 0, 1); }), 1.0, 0.03), "kill low leaves 3 kHz");
+        check(near(level(1000.0, [](Engine& e) { e.post({ALIEN_DJ_CMD_EQ_GAIN, 0, -12.0, 1, 0}); }), 0.251, 0.03), "mid gain -12 dB");
+        check(level(10000.0, [](Engine& e) { cmd(e, ALIEN_DJ_CMD_FILTER, 0, -0.9); }) < 0.1, "low-pass filter");
+        Engine e; e.prepare(rate, 256); load(e, 0, sine(100.0, 1.0));
+        e.post({ALIEN_DJ_CMD_EQ_GAIN, 0, -6.0, 2, 0}); e.post({ALIEN_DJ_CMD_EQ_KILL, 0, 1.0, 1, 0}); cmd(e, ALIEN_DJ_CMD_FILTER, 0, 0.5); pump(e, 1);
+        const auto st = e.state().deck[0];
+        check(st.eqDb[2] == -6.0f && st.killMask == 2 && st.filter == 0.5f, "EQ, kill and filter settings are in the state");
+        load(e, 0, sine(100.0, 1.0)); pump(e, 1);
+        check(e.state().deck[0].filter == 0.5f, "tone settings stay with the channel when a track is replaced");
     }
     {   // A reader on another thread never sees a torn state while the audio thread renders.
         Engine e; e.prepare(rate, 64);

@@ -69,7 +69,7 @@ public:
         }
         status.setColour(juce::Label::textColourId, ui::colours::warning);
         addAndMakeVisible(curveButton);
-        setSize(980, 560);
+        setSize(1000, 760);
         startTimerHz(30);
     }
     ~DjModulePanel() override { stopTimer(); }
@@ -117,8 +117,8 @@ public:
         row(headphonesLabel, headphones);
     }
 
-    void send(int type, int deck, double value) {
-        const AlienDjCommand command{type, deck, value};
+    void send(int type, int deck, double value, int index = 0) {
+        const AlienDjCommand command{type, deck, value, index, 0};
         svc.module->api().command(svc.module->instance(), &command);
     }
     const AlienDjState& state() const noexcept { return last; }
@@ -126,10 +126,16 @@ public:
     void setStatus(const juce::String& text) { transientStatus = text; transientUntil = juce::Time::getMillisecondCounter() + 6000; }
 
 private:
+    static juce::Colour padColour(int k) { return juce::Colour::fromHSV(static_cast<float>(k) / 8.0f, 0.55f, 0.95f, 1.0f); }
+
     class Overview final : public juce::Component {
     public:
         std::function<void(double)> onSeek;
         void setPeaks(std::vector<float> p) { peaks = std::move(p); repaint(); }
+        // Hot cue positions as fractions (-1 where empty) and the loop's, drawn under the playhead.
+        void setMarks(const std::array<double, ALIEN_DJ_HOT_CUES>& cues, double loopFrom, double loopTo, bool loopOn) {
+            if (cues != hot || loopFrom != in || loopTo != out || loopOn != looping) { hot = cues; in = loopFrom; out = loopTo; looping = loopOn; repaint(); }
+        }
         void setPlayhead(double playFraction, double cueFraction) {
             if (playFraction != play || cueFraction != cue) { play = playFraction; cue = cueFraction; repaint(); }
         }
@@ -142,6 +148,19 @@ private:
                 const float half = p * static_cast<float>(h) * 0.5f;
                 g.drawVerticalLine(x, static_cast<float>(h) * 0.5f - half, static_cast<float>(h) * 0.5f + half);
             }
+            if (in >= 0.0 && out > in) {
+                g.setColour((looping ? ui::colours::accent : ui::colours::textDim).withAlpha(0.28f));
+                g.fillRect(static_cast<int>(in * w), 0, std::max(1, static_cast<int>((out - in) * w)), h);
+            }
+            for (std::size_t k = 0; k < hot.size(); ++k) {
+                if (hot[k] < 0.0) continue;
+                g.setColour(padColour(static_cast<int>(k)));
+                g.drawVerticalLine(static_cast<int>(hot[k] * w), 0.0f, static_cast<float>(h));
+                g.fillRect(static_cast<int>(hot[k] * w), 0, 9, 11);
+                g.setColour(juce::Colours::black);
+                g.setFont(9.0f);
+                g.drawText(juce::String(static_cast<int>(k) + 1), static_cast<int>(hot[k] * w), 0, 9, 11, juce::Justification::centred);
+            }
             if (cue >= 0.0) { g.setColour(ui::colours::warning); g.drawVerticalLine(static_cast<int>(cue * w), 0.0f, static_cast<float>(h)); }
             g.setColour(ui::colours::text);
             g.drawVerticalLine(static_cast<int>(play * w), 0.0f, static_cast<float>(h));
@@ -153,6 +172,9 @@ private:
     private:
         void seekTo(const juce::MouseEvent& e) { if (onSeek && getWidth() > 0) onSeek(std::clamp(static_cast<double>(e.x) / getWidth(), 0.0, 1.0)); }
         std::vector<float> peaks;
+        std::array<double, ALIEN_DJ_HOT_CUES> hot = [] { std::array<double, ALIEN_DJ_HOT_CUES> a{}; a.fill(-1.0); return a; }();
+        double in{-1.0}, out{-1.0};
+        bool looping{};
         double play{}, cue{-1.0};
     };
 
@@ -194,6 +216,46 @@ private:
             fader.onValueChange = [this] { panel.send(ALIEN_DJ_CMD_FADER, deck, fader.getValue()); };
             addAndMakeVisible(tempo);
             addAndMakeVisible(fader);
+            for (int k = 0; k < ALIEN_DJ_HOT_CUES; ++k) {
+                auto& pad = pads[static_cast<std::size_t>(k)];
+                pad.setButtonText(juce::String(k + 1));
+                pad.setTooltip("Set or jump to hot cue " + juce::String(k + 1) + ". Shift-click clears it.");
+                pad.onClick = [this, k] {
+                    const bool clear = juce::ModifierKeys::getCurrentModifiers().isShiftDown();
+                    panel.send(clear ? ALIEN_DJ_CMD_HOT_CUE_CLEAR : ALIEN_DJ_CMD_HOT_CUE, deck, 0.0, k);
+                };
+                addAndMakeVisible(pad);
+            }
+            loopAuto.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_BEATS, deck, 4.0); };
+            loopInButton.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_IN, deck, 0.0); };
+            loopOutButton.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_OUT, deck, 0.0); };
+            reloop.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_TOGGLE, deck, 0.0); };
+            loopHalf.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_RESIZE, deck, 0.5); };
+            loopDouble.onClick = [this] { panel.send(ALIEN_DJ_CMD_LOOP_RESIZE, deck, 2.0); };
+            jumpBack8.onClick = [this] { panel.send(ALIEN_DJ_CMD_BEAT_JUMP, deck, -8.0); };
+            jumpBack4.onClick = [this] { panel.send(ALIEN_DJ_CMD_BEAT_JUMP, deck, -4.0); };
+            jumpFwd4.onClick = [this] { panel.send(ALIEN_DJ_CMD_BEAT_JUMP, deck, 4.0); };
+            jumpFwd8.onClick = [this] { panel.send(ALIEN_DJ_CMD_BEAT_JUMP, deck, 8.0); };
+            for (auto* b : {&loopAuto, &loopInButton, &loopOutButton, &reloop, &loopHalf, &loopDouble, &jumpBack8, &jumpBack4, &jumpFwd4, &jumpFwd8}) addAndMakeVisible(*b);
+            static const char* const bands[3] = {"Low", "Mid", "High"};
+            for (int k = 0; k < 3; ++k) {
+                auto& slider = eq[static_cast<std::size_t>(k)];
+                panel.setupSlider(slider, juce::Slider::LinearVertical, -26.0, 6.0, 0.0);
+                slider.onValueChange = [this, k] { panel.send(ALIEN_DJ_CMD_EQ_GAIN, deck, eq[static_cast<std::size_t>(k)].getValue(), k); };
+                auto& button = kill[static_cast<std::size_t>(k)];
+                button.setButtonText("Kill");
+                button.setClickingTogglesState(true);
+                button.setColour(juce::TextButton::buttonOnColourId, ui::colours::danger);
+                button.onClick = [this, k] { panel.send(ALIEN_DJ_CMD_EQ_KILL, deck, kill[static_cast<std::size_t>(k)].getToggleState() ? 1.0 : 0.0, k); };
+                auto& label = eqLabel[static_cast<std::size_t>(k)];
+                label.setText(bands[k], juce::dontSendNotification);
+                label.setJustificationType(juce::Justification::centred);
+                label.setColour(juce::Label::textColourId, ui::colours::textDim);
+                addAndMakeVisible(button); addAndMakeVisible(label);
+            }
+            panel.setupSlider(filter, juce::Slider::LinearHorizontal, -1.0, 1.0, 0.0);
+            filter.onValueChange = [this] { panel.send(ALIEN_DJ_CMD_FILTER, deck, filter.getValue()); };
+            for (auto* label : {&jumpLabel, &filterLabel}) { label->setColour(juce::Label::textColourId, ui::colours::textDim); addAndMakeVisible(*label); }
         }
         void resized() override {
             auto area = getLocalBounds().reduced(8);
@@ -222,6 +284,33 @@ private:
             keylock.setBounds(row2.removeFromLeft(row2.getWidth() / 3).reduced(2));
             sync.setBounds(row2.removeFromLeft(row2.getWidth() / 2).reduced(2));
             headphone.setBounds(row2.reduced(2));
+            area.removeFromTop(6);
+            auto padRow = area.removeFromTop(30);
+            const int pw = padRow.getWidth() / ALIEN_DJ_HOT_CUES;
+            for (auto& pad : pads) pad.setBounds(padRow.removeFromLeft(pw).reduced(2));
+            area.removeFromTop(4);
+            auto loopRow = area.removeFromTop(30);
+            const int lw = loopRow.getWidth() / 6;
+            for (auto* b : {&loopAuto, &loopInButton, &loopOutButton, &reloop, &loopHalf}) b->setBounds(loopRow.removeFromLeft(lw).reduced(2));
+            loopDouble.setBounds(loopRow.reduced(2));
+            area.removeFromTop(4);
+            auto jumpRow = area.removeFromTop(28);
+            jumpLabel.setBounds(jumpRow.removeFromLeft(jumpRow.getWidth() / 3));
+            const int jw = jumpRow.getWidth() / 4;
+            for (auto* b : {&jumpBack8, &jumpBack4, &jumpFwd4}) b->setBounds(jumpRow.removeFromLeft(jw).reduced(2));
+            jumpFwd8.setBounds(jumpRow.reduced(2));
+            area.removeFromTop(6);
+            // Tone: three EQ columns (label, slider, kill) and the filter along the bottom.
+            auto filterRow = area.removeFromBottom(24);
+            filterLabel.setBounds(filterRow.removeFromLeft(50));
+            filter.setBounds(filterRow);
+            const int ew = area.getWidth() / 3;
+            for (int k = 0; k < 3; ++k) {
+                auto column = area.removeFromLeft(ew).reduced(4, 0);
+                eqLabel[static_cast<std::size_t>(k)].setBounds(column.removeFromTop(16));
+                kill[static_cast<std::size_t>(k)].setBounds(column.removeFromBottom(24).reduced(8, 0));
+                eq[static_cast<std::size_t>(k)].setBounds(column);
+            }
         }
         void paint(juce::Graphics& g) override {
             g.setColour(ui::colours::raised);
@@ -251,6 +340,24 @@ private:
             overview.setPlayhead(d.lengthFrames > 0.0 ? d.positionFrames / d.lengthFrames : 0.0,
                                  loaded && d.lengthFrames > 0.0 && d.cuePointFrames > 0.0 ? d.cuePointFrames / d.lengthFrames : -1.0);
             play.setEnabled(loaded); cue.setEnabled(loaded);
+            if (d.lengthFrames > 0.0) {
+                std::array<double, ALIEN_DJ_HOT_CUES> cues{};
+                for (std::size_t k = 0; k < cues.size(); ++k) cues[k] = d.hotCueFrames[k] >= 0.0 ? d.hotCueFrames[k] / d.lengthFrames : -1.0;
+                overview.setMarks(cues, d.loopInFrames >= 0.0 ? d.loopInFrames / d.lengthFrames : -1.0,
+                                  d.loopOutFrames >= 0.0 ? d.loopOutFrames / d.lengthFrames : -1.0, d.loopActive != 0);
+            } else {
+                std::array<double, ALIEN_DJ_HOT_CUES> none{}; none.fill(-1.0);
+                overview.setMarks(none, -1.0, -1.0, false);
+            }
+            for (std::size_t k = 0; k < pads.size(); ++k) {
+                const bool set = d.hotCueFrames[k] >= 0.0;
+                pads[k].setColour(juce::TextButton::buttonColourId, set ? padColour(static_cast<int>(k)).withAlpha(0.8f) : ui::colours::control);
+                pads[k].setColour(juce::TextButton::textColourOffId, set ? juce::Colours::black : ui::colours::textDim);
+                pads[k].setEnabled(loaded);
+            }
+            reloop.setButtonText(d.loopActive ? "Exit" : "Reloop");
+            reloop.setColour(juce::TextButton::buttonColourId, d.loopActive ? ui::colours::accent : ui::colours::control);
+            for (auto* b : {&loopAuto, &loopInButton, &loopOutButton, &reloop, &loopHalf, &loopDouble, &jumpBack8, &jumpBack4, &jumpFwd4, &jumpFwd8}) b->setEnabled(loaded);
             sync.setEnabled(d.hasGrid != 0);
             if (sync.getToggleState() != (d.synced != 0)) sync.setToggleState(d.synced != 0, juce::dontSendNotification);
             if (d.synced) {   // the slider shows the tempo sync chose
@@ -319,6 +426,15 @@ private:
         Overview overview;
         juce::TextButton load{"Load..."}, play{"Play"}, cue{"Cue"};
         juce::TextButton keylock{"Keylock"}, headphone{"Headphones"}, sync{"Sync"};
+        std::array<juce::TextButton, ALIEN_DJ_HOT_CUES> pads;
+        juce::TextButton loopAuto{"Loop 4"}, loopInButton{"In"}, loopOutButton{"Out"}, reloop{"Reloop"}, loopHalf{"1/2"}, loopDouble{"x2"};
+        juce::TextButton jumpBack8{"-8"}, jumpBack4{"-4"}, jumpFwd4{"+4"}, jumpFwd8{"+8"};
+        juce::Label jumpLabel{{}, "Beat jump"}, filterLabel{{}, "Filter"};
+        std::array<juce::Slider, 3> eq;
+        std::array<juce::TextButton, 3> kill;
+        std::array<juce::Label, 3> eqLabel;
+        juce::Slider filter;
+        juce::Rectangle<int> eqArea;
         double phase{-1.0}, phaseError{};
         bool phaseLocked{};
         juce::Rectangle<int> phaseBar;
