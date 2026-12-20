@@ -1,0 +1,102 @@
+#pragma once
+#include "PlugStudioModel.h"
+// REQ-21 slice 1: user devices and the Plug Studio model. A device is a named, coloured chain of stock effects with
+// macros, saved to a file and inserted into a rack as one Undo step. Needs deviceEffect() from DeviceCommandTests.h.
+static void plugStudioChecks() {
+    using alien::RackStage;
+    namespace ud = alien::user_device;
+    namespace ps = alien::plug_studio;
+    const auto isNamed = [](const alien::PluginState& e, const char* name) { return e.descriptionXml.contains(name); };
+
+    ps::Model m;
+    require(m.saveProblem().contains("name") && !m.dirty(), "a new canvas needs a name");
+    m.setName("Warm bus");
+    require(m.saveProblem().contains("canvas is empty"), "and a tool");
+    require(m.addTool(0) && m.addTool(1) && m.blockCount() == 2, "double-click adds the EQ and the compressor");
+    require(!m.addTool(-1) && !m.addTool(9999), "an index that is not a tool is refused");
+    for (int i = 0; i < static_cast<int>(alien::stock::catalog.size()); ++i)
+        if (std::string_view(alien::stock::catalog[static_cast<std::size_t>(i)].id) == "external") require(!m.addTool(i), "outboard hardware is not a tool for a device");
+    require(m.blockCount() == 2, "nothing was added by the refused ones");
+    require(m.move(1, 0) && isNamed(m.device().rack.effects[0], "Compressor") && isNamed(m.device().rack.effects[1], "EQ"), "a block moves earlier");
+    require(!m.move(0, 0) && !m.move(0, 5), "a move that goes nowhere is refused");
+    require(m.setBypass(1, true) && m.device().rack.effects[1].bypass && m.setWet(0, 0.5f) && m.device().rack.effects[0].wet == 0.5f, "bypass and mix");
+    require(!m.setWet(0, 2.0f), "a mix outside 0 to 1 is refused");
+    m.setColour(0xffd9695f);
+    require(m.device().colour == 0xffd9695f && m.saveProblem().isEmpty() && m.dirty(), "the device can be saved");
+
+    const auto parameters = m.parameters(0);
+    require(!parameters.empty(), "a stock tool lists its parameters");
+    const auto firstParameter = parameters.front().id;
+    require(m.mapMacro(2, 0, firstParameter) && m.isMapped(2, 0, firstParameter) && !m.mapMacro(2, 0, firstParameter), "a macro takes a parameter once");
+    require(!m.mapMacro(2, 0, "no-such-parameter") && !m.mapMacro(8, 0, firstParameter) && !m.mapMacro(2, 9, firstParameter), "and only a real one on a real block");
+    require(m.setMacroName(2, "Squeeze") && m.setMacroValue(2, 0.4f), "the macro is named and set");
+    const auto secondParameter = m.parameters(1).front().id;
+    require(m.mapMacro(3, 1, secondParameter), "another macro on the second block");
+
+    // Undo in the studio, and removing a block takes its macro targets with it.
+    const auto beforeRemove = m.device();
+    require(m.remove(1) && m.blockCount() == 1 && std::as_const(m.device().rack.macros)[3].targets.empty(), "removing a block drops its macro target");
+    require(m.undo() && m.device() == beforeRemove, "Undo brings the block back");
+    const auto beforeName = m.device();
+    m.setName("Other");
+    require(m.canUndo() && m.undo() && m.device() == beforeName, "a rename is undone");
+
+    // Save and open.
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("alien-plug-studio-test");
+    folder.deleteRecursively();
+    juce::File written; juce::String error;
+    require(m.save(folder, written, error) && written.existsAsFile() && written.getFileName() == "Warm bus" + juce::String(ud::extension) && !m.dirty(), "Save writes the device to the library folder");
+    require(ps::Model::library(folder).size() == 1, "and the library lists it");
+    ps::Model opened;
+    require(opened.load(written, error) && opened.device().name == "Warm bus" && opened.device().colour == 0xffd9695f && opened.blockCount() == 2, "a saved device opens");
+    const auto& o = opened.device().rack;
+    require(isNamed(o.effects[0], "Compressor") && o.effects[0].wet == 0.5f && o.effects[1].bypass && !o.effects[0].bypass, "with its order, mix and bypass");
+    require(o.effects[0].instanceId != m.device().rack.effects[0].instanceId, "the effects come back as new devices");
+    require(std::as_const(o.macros)[2].name == "Squeeze" && std::as_const(o.macros)[2].value == 0.4f && std::as_const(o.macros)[2].targets.size() == 1
+            && std::as_const(o.macros)[2].targets[0].instance == o.effects[0].instanceId && std::as_const(o.macros)[2].targets[0].parameterId == firstParameter, "and its macro on the same parameter");
+    juce::String refusal;
+    require(!ud::fromJson("not json", refusal) && refusal.contains("not an Alien Studio user device"), "a file that is not a device is refused");
+    require(!ud::fromJson(ud::toJson(m.device()).replace("\"version\": 1", "\"version\": 99"), refusal) && refusal.contains("newer"), "a newer file is refused");
+    require(!ud::fromJson(ud::toJson(m.device()).replace("\"effects\"", "\"fx\""), refusal) && refusal.contains("damaged"), "a damaged one too");
+    ps::Model unnamed;
+    unnamed.addTool(0);
+    require(unnamed.saveProblem().contains("name") && !unnamed.save(folder, written, error), "a device with no name is not saved");
+
+    // A third-party plugin cannot be in a device.
+    {
+        juce::PluginDescription outside;
+        outside.name = "Outside"; outside.pluginFormatName = "VST3"; outside.fileOrIdentifier = "C:/x/Outside.vst3"; outside.isInstrument = false;
+        ud::Device device;
+        device.name = "Mixed";
+        device.rack.effects.push_back(alien::PluginState{outside.createXml()->toString(), {}});
+        require(ud::problem(device).contains("not one of Alien Studio's own effects"), "a VST3 block is refused");
+    }
+
+    // Inserting: the device's effects go on the end of the rack as new devices, its macro on the first free knob.
+    auto engine = std::make_unique<ToneEngine>();
+    alien::ProjectController c(*engine);
+    cmd::CommandEngine commands(c);
+    c.pushDocumentToEngine();
+    require(commands.execute(cmd::InsertDevice{RackStage::track, 0, 0, deviceEffect("Existing")}).changed, "fixture: an effect on track 0");
+    require(commands.execute(cmd::RenameRackMacro{RackStage::track, 0, 0, "Taken"}).changed, "fixture: macro 1 is in use");
+    c.markAsNewBaseline();
+    const auto before = c.document();
+    int captures = 0, rebuilds = 0;
+    const auto result = ud::insert(c, RackStage::track, 0, opened.device(), [&] { ++captures; }, [&] { ++rebuilds; });
+    const auto& rack = c.document().tracks[0].plugins;
+    require(result.ok && result.changed && captures == 1 && rebuilds == 1 && c.undoLabel() == ud::undoLabel, "a device inserts as one named step");
+    require(rack.effects.size() == 3 && isNamed(rack.effects[0], "Existing") && isNamed(rack.effects[1], "Compressor") && isNamed(rack.effects[2], "EQ"), "its effects go after what the rack has");
+    require(rack.effects[1].wet == 0.5f && rack.effects[2].bypass && rack.effects[1].instanceId != o.effects[0].instanceId, "with their mix and bypass, as new devices");
+    require(std::as_const(rack.macros)[0].name == "Taken" && std::as_const(rack.macros)[1].name == "Squeeze" && std::as_const(rack.macros)[1].value == 0.4f
+            && std::as_const(rack.macros)[1].targets.size() == 1 && std::as_const(rack.macros)[1].targets[0].instance == rack.effects[1].instanceId, "the macro lands on the first free knob, aimed at the new effect");
+    require(c.undo() && alien::sameContent(before, c.document()), "one Undo takes the whole device out");
+    require(c.redo() && c.document().tracks[0].plugins.effects.size() == 3, "and Redo puts it back");
+    const auto twice = ud::insert(c, RackStage::track, 0, opened.device(), [] {}, [] {});
+    require(twice.ok && c.document().tracks[0].plugins.effects.size() == 5
+            && std::as_const(c.document().tracks[0].plugins.macros)[3].name == "Squeeze"
+            && std::as_const(c.document().tracks[0].plugins.macros)[4].targets.size() == 1, "the same device inserts twice, on the next free knobs (it uses two)");
+    require(!ud::insert(c, RackStage::track, 0, ud::Device{}, [] {}, [] {}).ok, "an empty device is refused");
+    require(!ud::insert(c, RackStage::bus, 99, opened.device(), [] {}, [] {}).ok, "a rack that is not there is refused");
+    folder.deleteRecursively();
+    std::cout << "PASS: Plug Studio builds, saves and inserts a user device" << std::endl;
+}
