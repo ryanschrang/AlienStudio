@@ -68,12 +68,12 @@ Alien Studio can synchronise its tempo and transport with other applications and
 
 - **Ableton Link** synchronises tempo and phase with other Link-enabled applications on the same network.
 - **MIDI clock** sends or follows tempo and transport over MIDI.
-- **OSC** (Open Sound Control) accepts remote-control messages over the network. You can define custom OSC address maps.
+- **OSC** (Open Sound Control) accepts remote-control messages over the network. To drive Alien Studio from an app that sends its own addresses, open **OSC remote control...** in the options and type one mapping per line in **Custom addresses**: your address, a space, then the built-in address, such as `/fader1 /track/1/volume` or `/go /transport/play`. A mapped message is checked exactly like the built-in one.
 
 Choose the sync source in the sync settings and configure the matching settings in the other application.
 
 ## MIDI 2.0 and SysEx
 
-Alien Studio can send and receive MIDI 2.0 Universal MIDI Packets (UMP) through Windows MIDI Services. This requires a compatible Windows MIDI Services installation and a MIDI 2.0 device. If Windows MIDI Services is not available, Alien Studio uses MIDI 1.0 as normal. MIDI-CI, SysEx over UMP and high-resolution plugin delivery are not yet supported.
+Alien Studio can send and receive MIDI 2.0 Universal MIDI Packets (UMP) through Windows MIDI Services. This requires a compatible Windows MIDI Services installation and a MIDI 2.0 device. If Windows MIDI Services is not available, Alien Studio uses MIDI 1.0 as normal. MIDI-CI, a SysEx librarian for UMP and high-resolution plugin delivery are not yet supported. The program-change message of a MIDI 2.0 device is now read correctly.
 
 The **SysEx librarian** captures, saves and sends MIDI 1.0 System Exclusive (.syx) data, for example to back up the patches of a hardware synth.

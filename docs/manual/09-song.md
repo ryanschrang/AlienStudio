@@ -51,6 +51,7 @@ Enable **Song mode** to make **Play** play the arrangement from any workspace. W
 - Use sections to jump to, loop or zoom to a part of the song. Press `Ctrl+Shift+Left` or `Ctrl+Shift+Right` to jump between section starts.
 - To add a text note to a marker, open the marker's menu and choose **Note...**. A dot shows that a marker has a note.
 - To add a note to a track, open the track header menu. Notes can be up to 2,000 characters and are saved with the project.
+- To see every note at once, right-click the ruler or marker strip and open **Notes (n)**. It lists the track notes first, then the marker notes by position. Choose one to open it for editing.
 
 ## Tempo and tempo ramps
 
@@ -93,6 +94,15 @@ Track playlists store complete alternative versions of a track. Switch playlists
 
 To make an audio loop follow the project tempo, first set the loop's original tempo. Then warp it in the Song workspace, or render a tempo-matched copy in **Audio lab** with **Render tempo match**. Warp markers fix points in the audio to positions on the grid. Always check the result by listening. Detected tempos and transients are estimates.
 
+### Live Stretch and Live Re-Pitch
+
+In the menu of an audio clip, open **Warp mode** to choose how the clip follows the tempo:
+
+- **Live Re-Pitch** speeds the clip up or slows it down by resampling, so its pitch changes with the tempo.
+- **Live Stretch (keeps pitch, follows tempo live)** stretches the clip in real time and keeps its pitch. It follows tempo changes and marker edits as you make them, and there is no cache to prepare.
+
+Both modes need decoded audio, so they are not available for a long file that streams from disk. Live Stretch is also not available for a reversed or transposed clip; such a clip uses its cached warp. A track plays one stretched region at a time. Listen to the result on your own material, and watch the CPU meter in a full arrangement.
+
 ### Quantizing audio
 
 In the menu of a warped audio clip, choose **Quantize audio to grid (from transients)**. Alien Studio detects the transients and moves warp markers toward the nearest grid lines. The original file and the clip boundaries do not change, and the operation is one undo step.
@@ -105,7 +115,7 @@ Select a stereo audio clip and choose **Split stereo into two mono tracks** from
 
 - **REX import** loads sliced REX loops.
 - **Audio to MIDI** and **Detect chords** create notes, and chords on the chord track, from audio. Check and correct the generated notes.
-- **Separate audio into stems...** splits a mix into drums, bass, vocals and other parts. This feature needs a separate, user-supplied ONNX model and runtime.
+- **Separate audio into stems...** (and **File › Add stems from a folder...**) ask where to put the four stem tracks. Choose **At the cursor** (offered when the cursor is past bar 1) or **At the start**. If a Song clip plays the separated file from its first sample, untrimmed, unwarped and untransposed, you can also choose **Under the original clip**, which puts the stems at that clip's start and mutes the clip, as one undo step. **Separate audio into stems...** splits a mix into drums, bass, vocals and other parts. This feature needs a separate, user-supplied ONNX model and runtime.
 
 ## Exporting the song
 

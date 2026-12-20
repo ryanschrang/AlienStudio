@@ -46,8 +46,8 @@ DOCS = ROOT / "docs"
 MANUAL = DOCS / "manual"
 FONTS = Path(__file__).resolve().parent / "fonts"
 BASE = "5ee033b2"
-CURRENT = "5ffeb3fe"
-DATE = "December 18, 2026"
+CURRENT = "ab770e67"
+DATE = "December 19, 2026"
 EDITION = "December 2026 edition"
 REPO = "https://github.com/ryanschrang/AlienStudio"
 
@@ -607,7 +607,7 @@ def refresh_register():
                 key, subject = line.split("\x1f", 1)
                 subjects[key] = subject
     rows = ["# Change register", "",
-            f"Comparison from {BASE} (October 19, 2026, the feature-summary PDF introduction) to {CURRENT} (December 18, 2026).",
+            f"Comparison from {BASE} (October 19, 2026, the feature-summary PDF introduction) to {CURRENT} ({DATE}).",
             f"All {len(merges)} first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.",
             "", "| Date | PR / commit | Change (branch or merged tip) |", "| --- | --- | --- |"]
     for short, date, subject, parent_ids in merges:
