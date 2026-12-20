@@ -6,3 +6,12 @@ checklist: A 64-track, 128-scene candidate profile in CI. 64 tracks is the most 
 - `RackLaunchTests` overflowed the 1 MiB Windows stack with two `busCount x 2000` float buffers; they are now static.
 - `PluginRuntimeTests` two idle-alignment byte checks used a fixed 4096; the limit now scales with the track count.
 - `RackLaunchTests`: the rack voice pool is a fixed 64 (`RackPlayer::voiceCount`) but launch slots are tracks + 1 = 65 at 64 tracks, so not every slot can sound at once. The test now expects `min(launchSlots, voiceCount)`. If 64 tracks is promoted, decide whether the pool should grow with the track count.
+
+## MemoryPeakTests profiled (64x128)
+
+- The full-grid phase was quadratic per edit, so cubic overall: every `SetClipNotes` calls `ProjectDocument::setClip`, which calls `prune()`, and `Library::prune` ran a `std::find` over the live-clip list for each clip and a `usesOf` count over all clips for each pattern. The fill of 8,188 clips ran past 30 minutes (512-command chunks went from 0.3 s to 70 s each).
+- `Library::prune` now uses hash sets and takes one pass; same clips and patterns removed, same count returned (`ClipLibraryTests` pass). The fill takes about 9 s and the whole of `MemoryPeakTests` about 76 s in a Release 64x128 build, so the CI job runs it again.
+- The freeze-install memory check allowed the frozen audio plus a fixed 1 MiB for the undo step; at 64x128 it grew 7.8 MiB for 5.9 MiB of audio. The allowance now scales with the grid above the 32x64 profile (1 MiB up to it, 4 MiB at 64x128).
+- Engine heap after construction at 64x128 is 33.7 MiB against a 33.9 MiB limit: very little headroom.
+- The test prints lap times to stderr after each phase.
+
