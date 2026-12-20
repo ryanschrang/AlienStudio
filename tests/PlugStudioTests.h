@@ -33,6 +33,28 @@ static void plugStudioChecks() {
     const auto secondParameter = m.parameters(1).front().id;
     require(m.mapMacro(3, 1, secondParameter), "another macro on the second block");
 
+    // Per-block editor: a parameter set on a block is kept in its state and is one studio Undo step.
+    {
+        ps::Model e; e.setName("Edit"); e.addTool(1);
+        const auto parameter = e.parameters(0).front();
+        const float target = parameter.value > 0.5f ? 0.2f : 0.8f;
+        const auto before = e.device();
+        require(e.setParameter(0, parameter.id, target) && e.dirty(), "a block's parameter can be set");
+        require(e.device().rack.effects[0].stateBase64.isNotEmpty() && e.device() != before, "the device holds the new setting");
+        require(std::abs(e.parameters(0).front().value - target) < 0.01f, "the block reads back the value that was set");
+        require(!e.setParameter(0, parameter.id, target), "setting the same value again changes nothing");
+        require(!e.setParameter(0, parameter.id, 1.5f) && !e.setParameter(0, parameter.id, -0.1f) && !e.setParameter(5, parameter.id, 0.5f) && !e.setParameter(0, "no-such-parameter", 0.5f), "a bad value, block or parameter is refused");
+        require(e.undo() && e.device() == before, "one studio Undo takes the setting back");
+        require(e.setParameter(0, parameter.id, target), "the setting can be made again");
+        const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("plug-studio-edit-test");
+        folder.deleteRecursively();
+        juce::File written; juce::String error;
+        require(e.save(folder, written, error), "a device with an edited block saves");
+        ps::Model reopened;
+        require(reopened.load(written, error) && std::abs(reopened.parameters(0).front().value - target) < 0.01f, "it reopens with the edited setting");
+        folder.deleteRecursively();
+    }
+
     // Undo in the studio, and removing a block takes its macro targets with it.
     const auto beforeRemove = m.device();
     require(m.remove(1) && m.blockCount() == 1 && std::as_const(m.device().rack.macros)[3].targets.empty(), "removing a block drops its macro target");

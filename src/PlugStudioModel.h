@@ -84,6 +84,31 @@ public:
         }
         return list;
     }
+    // REQ-21 slice 2 (per-block editor): sets one parameter of a block to `value` (0 to 1 of its own range) and keeps the
+    // block's state, so the device saves and inserts with that setting. One Undo step in the studio. False for a block
+    // or parameter that is not there, a value outside 0 to 1, or a value the block already has.
+    bool setParameter(int block, const juce::String& parameterId, float value) {
+        if (block < 0 || block >= blockCount() || !(value >= 0.0f && value <= 1.0f)) return false;
+        auto& state = current.rack.effects[static_cast<std::size_t>(block)];
+        const auto xml = juce::parseXML(state.descriptionXml);
+        juce::PluginDescription description;
+        if (xml == nullptr || !description.loadFromXml(*xml) || !stock::isStock(description)) return false;
+        juce::String error;
+        auto processor = instantiateStock(description, state, false, error);
+        if (!processor) return false;
+        for (auto* p : processor->getParameters()) {
+            auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(p);
+            if (withId == nullptr || withId->paramID != parameterId || !withId->isAutomatable()) continue;
+            if (std::abs(withId->getValue() - value) < 1.0e-6f) return false;
+            withId->setValue(value);
+            juce::MemoryBlock bytes;
+            processor->getStateInformation(bytes);
+            push();
+            state.stateBase64 = bytes.toBase64Encoding();
+            return true;
+        }
+        return false;
+    }
     // Whether the macro moves that block's parameter.
     bool isMapped(int macro, int block, const juce::String& parameterId) const {
         if (macro < 0 || macro >= rackMacroCount || block < 0 || block >= blockCount()) return false;
