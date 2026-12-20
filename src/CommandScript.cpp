@@ -1037,7 +1037,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     patch.*control.field = static_cast<double>(value);
                 }
                 if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
-                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices such as \"material\" in range."; ok = false; }
+                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices (\"material\", \"layerWave\") in range."; ok = false; }
             }
             command = SetLiveUserPatch{base, patch};
             break;
@@ -1064,7 +1064,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     patch.*control.field = static_cast<double>(value);
                 }
                 if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
-                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices such as \"material\" in range."; ok = false; }
+                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices (\"material\", \"layerWave\") in range."; ok = false; }
             }
             command = SetTrackUserPatch{track, base, patch};
             break;

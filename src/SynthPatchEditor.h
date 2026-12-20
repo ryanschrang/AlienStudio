@@ -278,7 +278,9 @@ private:
     }
     // The name shown for option `option` of whole-number choice `i`.
     static juce::String choiceName(std::size_t i, int option) {
-        if (std::string_view(user_synth::intControls[i].key) == "material") return modal::materials[static_cast<std::size_t>(option)].name;
+        const std::string_view key = user_synth::intControls[i].key;
+        if (key == "material") return modal::materials[static_cast<std::size_t>(option)].name;
+        if (key == "layerWave") { static constexpr const char* names[]{"Off", "Sine", "Saw", "Square"}; return names[option]; }
         return juce::String(option);
     }
     void showStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
