@@ -49,6 +49,8 @@ struct SongExportDelivery {
     juce::String title, artist, album, copyright;   // PARITY-36: every tag is optional; each is up to maxTagLength
     bool mp3Copy{}, aacCopy{};
     int mp3Kbps{320};                               // constant bit rate of the MP3 copy: 128, 192, 256 or 320
+    int mp3Vbr{-1};                                 // PARITY-36: 0 (V0, best), 2 or 4 make the MP3 copy variable-rate instead; -1 keeps mp3Kbps
+    double bpm{};                                   // PARITY-36: the tempo tag of the MP3 and M4A copies; 0 leaves it out, else 20 to 400
     juce::File ffmpeg;
 
     bool usesExternalEncoder() const noexcept { return mp3Copy || aacCopy; }
@@ -63,6 +65,9 @@ struct SongExportDelivery {
 
     static constexpr std::array<int, 4> mp3RateChoices{320, 256, 192, 128};   // the order of the dialog's list
     static bool validMp3Kbps(int kbps) noexcept { return kbps == 128 || kbps == 192 || kbps == 256 || kbps == 320; }
+    static bool validMp3Vbr(int quality) noexcept { return quality == -1 || quality == 0 || quality == 2 || quality == 4; }
+    static bool validBpm(double value) noexcept { return value == 0.0 || (std::isfinite(value) && value >= 20.0 && value <= 400.0); }
+    bool hasBpm() const noexcept { return bpm > 0.0; }
     bool tagsFit() const noexcept {
         return title.length() <= maxTagLength && artist.length() <= maxTagLength && album.length() <= maxTagLength
             && copyright.length() <= maxTagLength;
@@ -255,6 +260,14 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
     }
     if (delivery.mp3Copy && !SongExportDelivery::validMp3Kbps(delivery.mp3Kbps)) {
         error = "The MP3 bit rate is 128, 192, 256 or 320 kbps.";
+        return false;
+    }
+    if (!SongExportDelivery::validMp3Vbr(delivery.mp3Vbr)) {
+        error = "The MP3 variable bit rate is V0, V2 or V4.";
+        return false;
+    }
+    if (!SongExportDelivery::validBpm(delivery.bpm)) {
+        error = "The tempo tag is 20 to 400 beats per minute.";
         return false;
     }
     if (external && !delivery.ffmpeg.existsAsFile()) {
@@ -750,23 +763,25 @@ inline bool exportArrangementWav(const juce::File& target, const SessionProjectD
         }
     }
     if (external) {
-        std::unique_ptr<juce::TemporaryFile> tags;
-        if (delivery.hasTags()) {
-            tags = std::make_unique<juce::TemporaryFile>(folder->staging.getChildFile("tags.ffmeta"));
-            if (!tags->getFile().replaceWithText(external_export::metadataText(delivery.title, delivery.artist, delivery.album, delivery.copyright), false, false, "\n")) {
-                error = "Could not store the export tags.";
-                return false;
-            }
-        }
-        const auto metadata = tags ? tags->getFile() : juce::File{};
+        // Each copy has its own tag file: the tempo goes by a different key in MP3 (ID3 TBPM) and M4A (tmpo).
         const auto encode = [&](const char* extension, external_export::Codec codec) {
+            std::unique_ptr<juce::TemporaryFile> tags;
+            if (delivery.hasTags() || delivery.hasBpm()) {
+                tags = std::make_unique<juce::TemporaryFile>(folder->staging.getChildFile(juce::String("tags") + extension + ".ffmeta"));
+                const char* bpmKey = codec == external_export::Codec::mp3 ? "TBPM" : "tmpo";
+                if (!tags->getFile().replaceWithText(external_export::metadataText(delivery.title, delivery.artist, delivery.album, delivery.copyright,
+                                                                                   bpmKey, delivery.bpm), false, false, "\n")) {
+                    error = "Could not store the export tags.";
+                    return false;
+                }
+            }
+            const auto metadata = tags ? tags->getFile() : juce::File{};
             const auto output = folder->staging.getChildFile(target.getFileName() + extension);
             return external_export::encode(delivery.ffmpeg, staging->getFile(), metadata, output, codec,
-                                           options.file.sampleRate, channels, gain, cancelled, error, delivery.mp3Kbps);
+                                           options.file.sampleRate, channels, gain, cancelled, error, delivery.mp3Kbps, delivery.mp3Vbr);
         };
         if ((delivery.mp3Copy && !encode(".mp3", external_export::Codec::mp3))
             || (delivery.aacCopy && !encode(".m4a", external_export::Codec::aac))) return false;
-        tags.reset();
         staging.reset();
     }
     if (cancelled.load()) { error = cancelMessage; return false; }

@@ -19,7 +19,7 @@
 // nothing.
 #include <cstdint>
 
-#define ALIEN_DJ_ABI_VERSION 2u
+#define ALIEN_DJ_ABI_VERSION 3u
 
 #if defined(_WIN32)
   #define ALIEN_DJ_EXPORT extern "C" __declspec(dllexport)
@@ -63,7 +63,13 @@ enum {
     ALIEN_DJ_CMD_CROSSFADER_CURVE,  // 0 smooth (constant power), 1 sharp (both full in the middle)
     ALIEN_DJ_CMD_MASTER,            // master level, 0 to 1.5
     ALIEN_DJ_CMD_CUE_LEVEL,         // headphone level, 0 to 1.5
-    ALIEN_DJ_CMD_UNLOAD             // deck: empty the deck
+    ALIEN_DJ_CMD_UNLOAD,            // deck: empty the deck
+    // Version 3. Analysis is done by the app; the module only plays to the grid it is given.
+    ALIEN_DJ_CMD_GRID_BPM,          // deck: the track's own tempo in BPM (40 to 250), 0 clears the grid
+    ALIEN_DJ_CMD_GRID_FIRST_BEAT,   // deck: frame of a beat in the track (any beat; the first is best)
+    ALIEN_DJ_CMD_KEY,               // deck: root + 12 if minor (0 is C major, 12 is C minor), -1 none
+    ALIEN_DJ_CMD_SYNC,              // deck: 1 follows the other deck's tempo and phase, 0 stops
+    ALIEN_DJ_CMD_QUANTIZE           // 1 starts a deck on the other deck's beat, 0 starts it where it is
 };
 
 struct AlienDjCommand {
@@ -74,7 +80,9 @@ struct AlienDjCommand {
 
 struct AlienDjDeckState {
     std::int32_t loaded, playing, keylock, cueSend;
+    std::int32_t synced, key, hasGrid, phaseLocked;   // key: root + 12 if minor, -1 none
     double positionFrames, lengthFrames, sampleRate, tempo, cuePointFrames;
+    double bpm, firstBeatFrames, beatPhase, phaseError;   // bpm 0 and phases -1 and 0 without a grid; error in beats
     float peak, fader, trimDb, reserved;
     char title[96];
 };
@@ -83,8 +91,7 @@ struct AlienDjState {
     std::uint32_t structSize, reserved;
     AlienDjDeckState deck[ALIEN_DJ_DECKS];
     float crossfader, master, cueLevel, mainPeakL, mainPeakR, cuePeak;
-    std::int32_t curve;
-    std::uint32_t reserved2;
+    std::int32_t curve, quantize;
 };
 
 using AlienDjAbiVersionFn = std::uint32_t (*)();

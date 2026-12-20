@@ -40,9 +40,32 @@ the state comes out through a seqlock, so the window never waits for the audio t
 Headphone cue goes to the cue output pair set for the project (`CueOutput.h`) and is dropped when there is
 none active; the window says so.
 
-## Not done in DJ-02
+## What exists (DJ-03)
 
-Beat grids, sync, loops, hot cues, EQ and effects (DJ-03 to DJ-05), controllers (DJ-06), and the limiter
+| Piece | Where |
+| --- | --- |
+| Beat grid fit: constant tempo to 0.01 BPM and the first beat, from the onset curve | `src/dj/DjBeatGrid.h` |
+| Track analysis (tempo and grid, key) on the decoder thread, reusing the sample tempo and key detectors | `src/DjAnalysis.h`, `src/DjTrackDecoder.h` |
+| Sync (tempo follow with half and double time, phase lock) and quantized start | `src/dj/DjEngine.h` |
+| BPM, key (name and Camelot code), beat phase bar, Sync and Quantize in the window | `src/DjModulePanel.h` |
+| Tests | `tests/DjBeatGridTests.cpp`, `tests/DjEngineTests.cpp` |
+
+The app analyses a track (first two minutes for tempo, first 90 seconds for key) while it decodes and sends the
+module the BPM, a beat position and the key as commands (ABI version 3). The module never analyses audio itself.
+
+Sync on a deck needs a grid on it and another deck that is playing to a grid. The synced deck takes the other deck's
+heard tempo (at half or double time when that is nearer, without phase lock) limited to +/-16 %, then speeds up or
+slows down by up to 3 % until the two beats line up (the bar in the window turns from amber to the accent colour
+within 0.02 of a beat). Moving the tempo slider ends sync. With Quantize on, pressing Play on a deck while the other
+plays moves its start to the nearest matching beat.
+
+The grid is one constant tempo per track; tracks whose tempo drifts, or whose detector locks to the wrong octave
+or beat, need the grid editing, which is not built yet. Key is the detector's best guess and can be the relative
+major or minor.
+
+## Not done yet
+
+Loops, hot cues, EQ and effects (DJ-04, DJ-05), controllers (DJ-06), and the limiter
 (the main bus is clamped at full scale for now).
 
 ## Where the module is looked for
