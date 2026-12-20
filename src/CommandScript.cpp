@@ -221,6 +221,13 @@ juce::var arguments(const Command& command) {
         object->setProperty("start", static_cast<juce::int64>(c->start)); object->setProperty("end", static_cast<juce::int64>(c->end));
         return result;
     }
+    if (const auto* c = std::get_if<EditSessionPlaylist>(&command)) {
+        static const char* const actions[] = {"add", "play", "rename", "remove"};
+        object->setProperty("track", c->track); object->setProperty("action", actions[static_cast<int>(c->kind)]);
+        if (c->kind != session_playlist::Kind::create) object->setProperty("playlist", c->playlist);
+        if (c->kind == session_playlist::Kind::create || c->kind == session_playlist::Kind::rename) object->setProperty("name", c->name);
+        return result;
+    }
     if (const auto* c = std::get_if<EditTrackVersion>(&command)) {
         static const char* const actions[] = {"add", "play", "rename", "remove"};
         object->setProperty("track", c->track); object->setProperty("action", actions[static_cast<int>(c->action)]);
@@ -610,7 +617,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     if (index == 143) { error = "ImportSongAudio takes decoded audio, which cannot be written as arguments."; return std::nullopt; }
     if (index == 132) { error = "PasteSongClips takes copied Song clips, which cannot be written as arguments."; return std::nullopt; }
     if (index == 202) { error = "WriteAutomationLane takes recorded points, which cannot be written as arguments."; return std::nullopt; }
-    if (index >= 234 && index <= 236) { error = juce::String(detail::stableName(index)) + " takes a prepared automation clip, which cannot be written as arguments."; return std::nullopt; }
+    if (index >= 235 && index <= 237) { error = juce::String(detail::stableName(index)) + " takes a prepared automation clip, which cannot be written as arguments."; return std::nullopt; }
     if (index == 133 || index == 134) { error = juce::String(detail::names[index]) + " takes a note sequence, which cannot be written as arguments."; return std::nullopt; }
     static std::array<juce::StringArray, detail::stableCommandCount> allowed{
         juce::StringArray{}, juce::StringArray{"track"}, juce::StringArray{"track", "to"},
@@ -710,9 +717,10 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
     }
     allowed[232] = juce::StringArray{"track", "groove"};
     allowed[233] = juce::StringArray{"source"};
-    allowed[234] = juce::StringArray{};   // StampLinkedAutomation, EditLinkedAutomationClip and UnlinkAutomationStamps take prepared clips
-    allowed[235] = juce::StringArray{};
+    allowed[234] = juce::StringArray{"track", "action", "playlist", "name"};
+    allowed[235] = juce::StringArray{};   // StampLinkedAutomation, EditLinkedAutomationClip and UnlinkAutomationStamps take prepared clips
     allowed[236] = juce::StringArray{};
+    allowed[237] = juce::StringArray{};
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
     const auto* object = args.getDynamicObject();
     if (object == nullptr && !args.isVoid()) { error = commandName + " takes an object of arguments."; return std::nullopt; }
@@ -1071,6 +1079,18 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
             SyncSettings settings;
             if (source) settings.source = *source;
             command = SetSyncSource{settings}; break;
+        }
+        case 234: {   // EditSessionPlaylist: "playlist" for all but "add", "name" for "add" and "rename"
+            EditSessionPlaylist edit;
+            edit.track = integer("track");
+            static const juce::StringArray actions{"add", "play", "rename", "remove"};
+            const auto action = actions.indexOf(text("action"));
+            if (ok && action < 0) { error = commandName + " takes the action \"add\", \"play\", \"rename\" or \"remove\"."; ok = false; }
+            edit.kind = static_cast<session_playlist::Kind>(juce::jmax(0, action));
+            if (action > 0) edit.playlist = integer("playlist");
+            if (action == 0 || action == 2) edit.name = text("name");
+            command = std::move(edit);
+            break;
         }
         case 232: {   // SetTrackGroove: a track and a groove object (an amount of 0 removes it)
             if (ok && (object == nullptr || !parseTrackGroove(integer("track"), object->getProperty("groove"), command))) {

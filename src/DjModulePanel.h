@@ -53,6 +53,9 @@ public:
         master.onValueChange = [this] { send(ALIEN_DJ_CMD_MASTER, 0, master.getValue()); };
         setupSlider(headphones, juce::Slider::LinearHorizontal, 0.0, 1.5, 1.0);
         headphones.onValueChange = [this] { send(ALIEN_DJ_CMD_CUE_LEVEL, 0, headphones.getValue()); };
+        quantizeButton.setClickingTogglesState(true);
+        quantizeButton.onClick = [this] { send(ALIEN_DJ_CMD_QUANTIZE, 0, quantizeButton.getToggleState() ? 1.0 : 0.0); };
+        addAndMakeVisible(quantizeButton);
         curveButton.setClickingTogglesState(true);
         curveButton.setToggleState(true, juce::dontSendNotification);
         curveButton.onClick = [this] {
@@ -66,7 +69,7 @@ public:
         }
         status.setColour(juce::Label::textColourId, ui::colours::warning);
         addAndMakeVisible(curveButton);
-        setSize(980, 500);
+        setSize(980, 560);
         startTimerHz(30);
     }
     ~DjModulePanel() override { stopTimer(); }
@@ -103,14 +106,14 @@ public:
         auto left = mixer.removeFromLeft(mixer.getWidth() * 2 / 3);
         meterArea = mixer.reduced(8, 6);
         status.setBounds(left.removeFromBottom(22));
-        auto row = [&](juce::Label& label, juce::Component& control, int reserveRight = 0) {
+        auto row = [&](juce::Label& label, juce::Component& control, juce::Component* extra = nullptr) {
             auto r = left.removeFromTop(26);
             label.setBounds(r.removeFromLeft(120));
-            if (reserveRight > 0) curveButton.setBounds(r.removeFromRight(reserveRight).reduced(2, 1));
+            if (extra) extra->setBounds(r.removeFromRight(80).reduced(2, 1));
             control.setBounds(r.reduced(0, 2));
         };
-        row(crossfaderLabel, crossfader, 80);
-        row(masterLabel, master);
+        row(crossfaderLabel, crossfader, &curveButton);
+        row(masterLabel, master, &quantizeButton);
         row(headphonesLabel, headphones);
     }
 
@@ -159,10 +162,12 @@ private:
             name.setText(juce::String(index == 0 ? "Deck A" : "Deck B"), juce::dontSendNotification);
             name.setFont(juce::FontOptions(15.0f, juce::Font::bold));
             trackTitle.setText("No track loaded", juce::dontSendNotification);
-            for (auto* label : {&name, &trackTitle, &time, &tempoText}) { label->setColour(juce::Label::textColourId, ui::colours::text); addAndMakeVisible(*label); }
+            for (auto* label : {&name, &trackTitle, &time, &tempoText, &analysisText}) { label->setColour(juce::Label::textColourId, ui::colours::text); addAndMakeVisible(*label); }
             trackTitle.setColour(juce::Label::textColourId, ui::colours::textDim);
+            analysisText.setColour(juce::Label::textColourId, ui::colours::textDim);
             time.setJustificationType(juce::Justification::centredRight);
             tempoText.setJustificationType(juce::Justification::centred);
+            analysisText.setJustificationType(juce::Justification::centredLeft);
             tempoText.setText("+0.0%", juce::dontSendNotification);
             overview.onSeek = [this](double f) { panel.send(ALIEN_DJ_CMD_SEEK, deck, f); };
             addAndMakeVisible(overview);
@@ -174,7 +179,10 @@ private:
             keylock.onClick = [this] { panel.send(ALIEN_DJ_CMD_KEYLOCK, deck, keylock.getToggleState() ? 1.0 : 0.0); };
             headphone.setClickingTogglesState(true);
             headphone.onClick = [this] { panel.send(ALIEN_DJ_CMD_CUE_SEND, deck, headphone.getToggleState() ? 1.0 : 0.0); };
-            for (auto* b : {&load, &play, &cue, &keylock, &headphone}) addAndMakeVisible(*b);
+            sync.setClickingTogglesState(true);
+            sync.onClick = [this] { panel.send(ALIEN_DJ_CMD_SYNC, deck, sync.getToggleState() ? 1.0 : 0.0); };
+            sync.setEnabled(false);
+            for (auto* b : {&load, &play, &cue, &keylock, &headphone, &sync}) addAndMakeVisible(*b);
             panel.setupSlider(tempo, juce::Slider::LinearVertical, -16.0, 16.0, 0.0);
             tempo.setNumDecimalPlacesToDisplay(1);
             tempo.setInterceptsMouseClicks(true, false);
@@ -195,7 +203,9 @@ private:
             trackTitle.setBounds(head);
             area.removeFromTop(4);
             overview.setBounds(area.removeFromTop(86));
-            area.removeFromTop(8);
+            analysisText.setBounds(area.removeFromTop(22));
+            phaseBar = area.removeFromTop(10).reduced(0, 2);
+            area.removeFromTop(4);
             auto faders = area.removeFromRight(120);
             auto tempoColumn = faders.removeFromLeft(60);
             tempoText.setBounds(tempoColumn.removeFromBottom(20));
@@ -209,12 +219,25 @@ private:
             cue.setBounds(row1.reduced(2));
             area.removeFromTop(6);
             auto row2 = area.removeFromTop(34);
-            keylock.setBounds(row2.removeFromLeft(row2.getWidth() / 2).reduced(2));
+            keylock.setBounds(row2.removeFromLeft(row2.getWidth() / 3).reduced(2));
+            sync.setBounds(row2.removeFromLeft(row2.getWidth() / 2).reduced(2));
             headphone.setBounds(row2.reduced(2));
         }
         void paint(juce::Graphics& g) override {
             g.setColour(ui::colours::raised);
             g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
+            if (phase >= 0.0) {   // where the playhead is in its beat (the marker), and where the other deck's beat is (the line)
+                g.setColour(ui::colours::inset);
+                g.fillRect(phaseBar);
+                g.setColour(phaseLocked ? ui::colours::accent : ui::colours::warning);
+                const auto w = static_cast<float>(phaseBar.getWidth());
+                g.fillRect(juce::Rectangle<float>(static_cast<float>(phaseBar.getX()) + static_cast<float>(phase) * w - 2.0f, static_cast<float>(phaseBar.getY()), 4.0f, static_cast<float>(phaseBar.getHeight())));
+                if (sync.getToggleState() && std::abs(phaseError) > 0.001) {
+                    g.setColour(ui::colours::textDim);
+                    const auto at = static_cast<float>(phaseBar.getX()) + static_cast<float>(std::clamp(phase + phaseError, 0.0, 1.0)) * w;
+                    g.drawVerticalLine(static_cast<int>(at), static_cast<float>(phaseBar.getY()), static_cast<float>(phaseBar.getBottom()));
+                }
+            }
             g.setColour(ui::colours::line);
             g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), 6.0f, 1.0f);
         }
@@ -228,6 +251,21 @@ private:
             overview.setPlayhead(d.lengthFrames > 0.0 ? d.positionFrames / d.lengthFrames : 0.0,
                                  loaded && d.lengthFrames > 0.0 && d.cuePointFrames > 0.0 ? d.cuePointFrames / d.lengthFrames : -1.0);
             play.setEnabled(loaded); cue.setEnabled(loaded);
+            sync.setEnabled(d.hasGrid != 0);
+            if (sync.getToggleState() != (d.synced != 0)) sync.setToggleState(d.synced != 0, juce::dontSendNotification);
+            if (d.synced) {   // the slider shows the tempo sync chose
+                const double pct = d.tempo * 100.0;
+                tempo.setValue(pct, juce::dontSendNotification);
+                tempoText.setText(juce::String(pct >= 0 ? "+" : "") + juce::String(pct, 1) + "%", juce::dontSendNotification);
+            }
+            juce::String text = d.hasGrid ? juce::String(d.bpm, 2) + " BPM" : (loaded ? juce::String("No beat grid") : juce::String());
+            if (d.hasGrid && std::abs(d.tempo) > 0.0005) text += "  (" + juce::String(d.bpm * (1.0 + d.tempo), 1) + ")";
+            const auto key = keyName(d.key);
+            if (key.isNotEmpty()) text += "    " + key;
+            analysisText.setText(text, juce::dontSendNotification);
+            const double newPhase = d.hasGrid ? d.beatPhase : -1.0;
+            if (newPhase != phase || (d.phaseLocked != 0) != phaseLocked) { phase = newPhase; phaseLocked = d.phaseLocked != 0; repaint(phaseBar.expanded(4)); }
+            phaseError = d.phaseError;
         }
         void showOverview() {
             std::vector<float> peaks(ALIEN_DJ_OVERVIEW_BINS);
@@ -254,6 +292,16 @@ private:
         }
 
     private:
+        // Name and Camelot code (8A is A minor, 8B is C major) for root + 12 if minor.
+        static juce::String keyName(int key) {
+            if (key < 0 || key > 23) return {};
+            static const char* const names[12] = {"C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+            static const int majorCamelot[12] = {8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1};
+            const bool minor = key >= 12;
+            const int root = key % 12;
+            const int number = minor ? majorCamelot[(root + 3) % 12] : majorCamelot[root];
+            return juce::String(names[root]) + (minor ? " minor" : " major") + "  " + juce::String(number) + (minor ? "A" : "B");
+        }
         static juce::String formatTime(double seconds) {
             const int total = static_cast<int>(std::max(0.0, seconds));
             return juce::String(total / 60) + ":" + juce::String(total % 60).paddedLeft('0', 2);
@@ -267,10 +315,13 @@ private:
         }
         DjModulePanel& panel;
         int deck;
-        juce::Label name, trackTitle, time, tempoText;
+        juce::Label name, trackTitle, time, tempoText, analysisText;
         Overview overview;
         juce::TextButton load{"Load..."}, play{"Play"}, cue{"Cue"};
-        juce::TextButton keylock{"Keylock"}, headphone{"Headphones"};
+        juce::TextButton keylock{"Keylock"}, headphone{"Headphones"}, sync{"Sync"};
+        double phase{-1.0}, phaseError{};
+        bool phaseLocked{};
+        juce::Rectangle<int> phaseBar;
         juce::Slider tempo, fader;
         std::unique_ptr<juce::FileChooser> chooser;
     };
@@ -300,7 +351,7 @@ private:
     std::array<std::unique_ptr<DeckView>, ALIEN_DJ_DECKS> decks;
     juce::Label title, body, crossfaderLabel{{}, "Crossfader"}, masterLabel{{}, "Master"}, headphonesLabel{{}, "Headphone level"}, status;
     juce::Slider crossfader, master, headphones;
-    juce::TextButton curveButton{"Sharp"};
+    juce::TextButton curveButton{"Sharp"}, quantizeButton{"Quantize"};
     juce::Rectangle<int> meterArea;
     AlienDjState last{};
     juce::String transientStatus;

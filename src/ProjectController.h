@@ -9,6 +9,7 @@
 #include "SceneCommands.h"
 #include "RecordedTakeCommands.h"
 #include "TrackStructureCommands.h"
+#include "SessionPlaylistCommands.h"
 #include "MidiClipCommands.h"
 #include "ClipboardClipCommands.h"
 #include "SessionClipCommands.h"
@@ -258,6 +259,7 @@ public:
     // tracks or scenes, so Session playback is stopped first; this keeps the
     // engine's per-track slots and clip indices consistent with the document.
     bool applyTrackStructureCommand(const track_structure::Edit& edit);
+    bool applySessionPlaylistCommand(const session_playlist::Edit& edit);   // PARITY-32: create, switch, rename, delete a track's playlists
     bool addTrack();
 
     bool deleteTrack(int track);

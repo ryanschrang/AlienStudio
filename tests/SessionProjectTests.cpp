@@ -1185,7 +1185,7 @@ static void syncSourceFormatTests() {
     std::cout << "PASS: sync source is saved" << std::endl;
 }
 
-// T1-07 (format 133): pooled automation clips and the stamps made from them are saved and restored exactly.
+// T1-07 (format 135): pooled automation clips and the stamps made from them are saved and restored exactly.
 static void automationLinksFormatTests() {
     namespace al = alien::automation_links;
     alien::SessionProjectData source, parsed; juce::String error;
@@ -1200,8 +1200,8 @@ static void automationLinksFormatTests() {
     const auto json = alien::serializeSessionProject(source);
     require(json.contains("automationLinks") && alien::parseSessionProject(json, parsed, error), "links are written and read");
     require(parsed.automationLinks == source.automationLinks, "pooled clips and both kinds of stamp round-trip exactly");
-    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 132);
-    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error), "a format 132 file cannot hold linked clips");
+    auto old = juce::JSON::parse(json); old.getDynamicObject()->setProperty("version", 134);
+    require(!alien::parseSessionProject(juce::JSON::toString(old), parsed, error), "a format 134 file cannot hold linked clips");
     auto bad = juce::JSON::parse(json);
     auto* stamps = bad.getProperty("automationLinks", {}).getProperty("stamps", {}).getArray();
     require(stamps != nullptr && stamps->size() == 2, "stamps to damage");

@@ -153,7 +153,7 @@
   },
   "PARITY-38": {
     "state": "part",
-    "evidence": "#778/#799 VST3 effect sandbox; CLAP effect host (ClapHost.h: scan, load, process, parameters, state, latency; ClapHostTests with a plain-C++ test CLAP). Open: CLAP instruments, editors, host extensions, ARA2, VST2"
+    "evidence": "#778/#799 VST3 effect sandbox; CLAP effect host (ClapHost.h: scan, load, process, parameters, state, latency; ClapHostTests with a plain-C++ test CLAP). ARA2 design (docs/ARA2_HOST_DESIGN.md) and the Song-to-ARA document model with diff (AraDocumentModel.h, AraDocumentModelTests). Open: ARA SDK in the build and host controller, CLAP instruments, editors, host extensions, VST2"
   },
   "PARITY-39": {
     "state": "plan",

@@ -118,7 +118,7 @@ static void automationLinksChecks() {
     require(commands.execute(unlink).changed && d.automationLinks.stamps.empty() && held(0) == remaining, "unlinking forgets the stamps and keeps the points");
     require(c.undo() && !d.automationLinks.stamps.empty(), "Undo links them again");
 
-    // Saved with the project (format 133).
+    // Saved with the project (format 135).
     const auto data = alien::toProjectData(d);
     require(data.automationLinks == d.automationLinks && data.valid(), "the links go into the saved project");
 

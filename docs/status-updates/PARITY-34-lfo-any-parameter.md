@@ -1,0 +1,2 @@
+status-state: part
+status-evidence: part 6 adds "Move one parameter with the LFO" to the macro menu (macro_modulate::lfoOnParameter, one Undo step through the existing macro commands). Debug CommandEngineTests (RackMacroCommandTests) pass: it retargets the macro, plays through macroLfoPlayback and undoes in one step. Not verified: the menu in the running app (MainComponent.h compiled by CI only), listening and CPU. Still open: the formula remapper and Shaper/Peak Ctrl devices, so PARITY-34 stays part.

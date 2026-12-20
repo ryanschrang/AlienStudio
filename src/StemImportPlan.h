@@ -1,5 +1,8 @@
 #pragma once
+#include "StemSeparation.h"
+#include "Timeline.h"
 #include <juce_core/juce_core.h>
+#include <cmath>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -54,6 +57,24 @@ inline std::optional<Placement> replaceOriginal(const std::vector<SourceClip>& c
     auto placement = underOriginal(clips);
     if (placement) placement->remove = true;
     return placement;
+}
+// PARITY-35 part 4: stems for a selected time range. For a clip that plays its file from the first sample, unstretched,
+// the range [from, to) in Song ticks is a span of the file: its frames, and the tick the stems start at (the range's
+// start, or the clip's when the range begins before it). Seconds follow the tempo map, since an unwarped clip plays at
+// the file's own speed. A range shorter than half a second, or entirely outside the clip, gives nothing.
+struct RangePlan {
+    stem_separation::FrameRange frames;
+    std::int64_t tick{};
+};
+inline std::optional<RangePlan> rangeOf(const SourceClip& clip, std::int64_t from, std::int64_t to, const timeline::TempoMap& map,
+                                        double sampleRate, std::int64_t sourceFrames) {
+    if (!clip.aligned || !(sampleRate > 0.0) || sourceFrames <= 0 || to <= from || to <= clip.start) return std::nullopt;
+    const auto begin = static_cast<double>(std::max(from, clip.start));
+    const auto startFrame = static_cast<std::int64_t>(std::llround(map.secondsBetween(static_cast<double>(clip.start), begin) * sampleRate));
+    const auto endFrame = std::min(sourceFrames, static_cast<std::int64_t>(std::llround(map.secondsBetween(static_cast<double>(clip.start), static_cast<double>(to)) * sampleRate)));
+    if (startFrame < 0 || endFrame - startFrame < static_cast<std::int64_t>(sampleRate / 2.0)) return std::nullopt;
+    return RangePlan{{startFrame, endFrame - startFrame},
+                     static_cast<std::int64_t>(std::llround(map.tickAfter(static_cast<double>(clip.start), static_cast<double>(startFrame) / sampleRate)))};
 }
 // The stems at the Song cursor (clamped to the Song's start), with nothing muted.
 inline Placement atTick(std::int64_t cursor) { return Placement{std::max<std::int64_t>(0, cursor), {}}; }
