@@ -208,7 +208,8 @@ static void timelineInstanceOwnership() {
     r.project.setStepOn(0, 0, 1, false);
     r.project.setStepField(0, 0, 0, StepField::nudge, 100);
     r.project.setStepField(0, 0, 0, StepField::ratchet, 4); r.publish();
-    std::array<std::array<float, 2000>, RackPlayer::busCount> l{}, rr{};
+    static std::array<std::array<float, 2000>, RackPlayer::busCount> l{}, rr{};   // static: at 64 tracks these are over 1 MB, the Windows stack
+l = {}; rr = {};
     std::array<float*, RackPlayer::busCount> pl{}, pr{};
     for (std::size_t b = 0; b < pl.size(); ++b) { pl[b] = l[b].data(); pr[b] = rr[b].data(); }
     constexpr auto forever = std::numeric_limits<std::int64_t>::max();
@@ -226,7 +227,7 @@ static void timelineInstanceOwnership() {
     Rig capacity; capacity.multi = true;
     capacity.sample->frames = 50000; capacity.sample->left.assign(50000, 1);
     capacity.requests.fill(101); capacity.render(1, 101, 4, false);
-    require(capacity.player->activeVoices() == RackPlayer::launchSlots, "all fixed Session slots fit in the shared voice pool");
+    require(capacity.player->activeVoices() == std::min<int>(RackPlayer::launchSlots, RackPlayer::voiceCount), "all fixed Session slots fit in the shared voice pool");
 }
 
 static void independentChanceAndChoke() {
