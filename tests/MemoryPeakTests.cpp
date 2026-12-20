@@ -11,6 +11,7 @@ namespace rack_cmd = alien::command;
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <new>
@@ -92,6 +93,17 @@ static double mib(std::int64_t bytes) { return static_cast<double>(bytes) / 1048
 
 struct Phase { const char* name; std::int64_t before{}, peak{}, after{}; };
 
+// Wall-clock lap times to stderr, so a slow phase shows up while it runs (LIVE-04 profiling).
+static void lap(const char* what) {
+    static const auto start = std::chrono::steady_clock::now();
+    static auto last = start;
+    const auto now = std::chrono::steady_clock::now();
+    std::cerr << "[lap " << std::fixed << std::setprecision(1)
+              << std::chrono::duration<double>(now - start).count() << "s, +"
+              << std::chrono::duration<double>(now - last).count() << "s] " << what << std::endl;
+    last = now;
+}
+
 // Runs `work` and records live memory before and after it and the highest live total during it.
 template <class Work>
 static Phase measure(const char* name, Work&& work) {
@@ -99,6 +111,7 @@ static Phase measure(const char* name, Work&& work) {
     phase.before = liveBytes.load();
     peakBytes.store(phase.before);
     work();
+    lap(name);
     phase.peak = peakBytes.load();
     phase.after = liveBytes.load();
     return phase;
@@ -200,6 +213,7 @@ static void projectPeakTests(bool report) {
         phases.push_back(measure("Build a full Session grid (one dense MIDI clip, 4 audio clips, 8-bar song)", [&] {
             while (c->document().trackCount() < alien::maxSessionTracks) require(c->addTrack(), "add a track");
             while (c->document().sceneCount() < alien::maxSessionScenes) require(c->addScene(), "add a scene");
+            lap("tracks and scenes added");
             const int sceneCount = c->document().sceneCount();
             std::vector<alien::command::Command> fill;
             for (int t = 0; t < alien::maxSessionTracks; ++t)
@@ -212,7 +226,9 @@ static void projectPeakTests(bool report) {
                         }
                         fill.push_back(alien::test::notes(t, s, pattern));
                     }
+            lap("fill commands built");
             require(alien::test::run(*c, fill, "Fill notes"), "fill every MIDI cell");
+            lap("fill commands run");
             for (int a = 0; a < audioTracks; ++a) {
                 const int t = alien::maxSessionTracks - audioTracks + a;
                 const auto file = root.getChildFile("tone" + juce::String(a) + ".wav");
@@ -221,7 +237,9 @@ static void projectPeakTests(bool report) {
                 require(alien::writeClipWav(file, *clip, cancel, error), "write an audio file");
                 require(alien::command::installDecodedAudio(*c,file, t, 1, clip).ok, "install an audio clip");
             }
+            lap("audio clips installed");
             c->commit("Fill project");
+            lap("commit");
             alien::command::CommandEngine commands(*c);
             require(commands.execute(alien::command::SetSongLength{songBars}).ok, "song length");
             for (int t = 0; t < alien::maxSessionTracks; ++t) {
@@ -229,6 +247,7 @@ static void projectPeakTests(bool report) {
                 require(alien::test::placeSongClip(*c,t, source, 0), "place a Song clip");
                 require(alien::test::placeSongClip(*c,t, source, 4 * alien::timeline::ticksPerBar), "place a second Song clip");
             }
+            lap("song clips placed");
             c->pushDocumentToEngine();
         }));
         builtProject = liveBytes.load();
@@ -277,7 +296,11 @@ static void projectPeakTests(bool report) {
             require(installed.changed && c->isTrackFrozen(0), "install the frozen audio");
             c->pushDocumentToEngine();
         }));
-        require(frozenBytes > 0 && phases.back().after - phases.back().before < static_cast<std::int64_t>(frozenBytes) + (1 << 20),
+        // The undo step keeps the cells the freeze replaced and a library snapshot, which grow with the grid: 1 MiB
+        // up to the 32 x 64 profile, in proportion above it (7.8 MiB grew for 5.9 MiB of audio at 64 x 128).
+        const std::int64_t undoAllowance = static_cast<std::int64_t>(1 << 20)
+            * std::max(1, alien::maxSessionTracks * alien::maxSessionScenes / (32 * 64));
+        require(frozenBytes > 0 && phases.back().after - phases.back().before < static_cast<std::int64_t>(frozenBytes) + undoAllowance,
                 "a freeze keeps only its frozen audio (and its undo step) once installed");
     }
     std::int64_t firstOpen = 0, settledReopen = 0;

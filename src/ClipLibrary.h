@@ -18,6 +18,7 @@
 #include "ClipLaunch.h"
 #include "SceneFollow.h"
 #include <algorithm>
+#include <unordered_set>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -256,14 +257,22 @@ public:
     // Keeps the clips in `roots` (everything that uses one: launch slots, placements, takes,
     // frozen originals, open editors) and the patterns they use; removes the rest. Unknown ids
     // in `roots` are ignored. Returns how many clips and patterns were removed.
+    // One pass over the roots, the clips and the patterns (hash sets), so a prune costs the size of the library; it runs
+    // after every cell edit, and a 64 x 128 grid has 8,192 clips.
     std::size_t prune(const std::vector<ClipId>& roots) {
         std::size_t removed = 0;
+        std::unordered_set<std::uint64_t> kept;
+        kept.reserve(roots.size());
+        for (const auto& root : roots) kept.insert(root.value);
         for (auto it = clips.begin(); it != clips.end();) {
-            if (std::find(roots.begin(), roots.end(), it->second.id) == roots.end()) { it = clips.erase(it); ++removed; }
+            if (kept.count(it->second.id.value) == 0) { it = clips.erase(it); ++removed; }
             else ++it;
         }
+        std::unordered_set<std::uint64_t> used;
+        used.reserve(clips.size());
+        for (const auto& entry : clips) used.insert(entry.second.pattern.value);
         for (auto it = patterns.begin(); it != patterns.end();) {
-            if (usesOf(it->second.id) == 0) { it = patterns.erase(it); ++removed; }
+            if (used.count(it->second.id.value) == 0) { it = patterns.erase(it); ++removed; }
             else ++it;
         }
         return removed;
