@@ -246,6 +246,24 @@ static void externalCodecTests() {
     check(metadataText("t", "a", "Al=bum", "(c) x").endsWith("album=Al\\=bum\ncopyright=(c) x\n")
           && !metadataText("t", "a").contains("album=") && !metadataText("t", "a").contains("copyright="),
           "FFmetadata carries album and copyright only when they are set");
+    // PARITY-36: a tempo tag by the key each format reads, a variable MP3 rate, and the command line that carries them.
+    check(metadataText("t", "a", {}, {}, "TBPM", 127.6).endsWith("TBPM=128\n") && metadataText("t", "a", {}, {}, "tmpo", 90.0).endsWith("tmpo=90\n")
+          && !metadataText("t", "a", {}, {}, "TBPM", 0.0).contains("TBPM") && !metadataText("t", "a").contains("TBPM"),
+          "FFmetadata carries the tempo as a whole number, and only when one is set");
+    {
+        using alien::external_export::Codec;
+        using alien::external_export::encodeArguments;
+        const juce::File ffmpeg("C:/tools/ffmpeg.exe"), in("C:/x/in.wav"), tagFile("C:/x/t.ffmeta"), out("C:/x/out.mp3");
+        const auto cbr = encodeArguments(ffmpeg, in, tagFile, out, Codec::mp3, 48000, 2, 1.0, 256);
+        const auto vbr = encodeArguments(ffmpeg, in, tagFile, out, Codec::mp3, 48000, 2, 1.0, 256, 2);
+        check(cbr.contains("-b:a") && cbr[cbr.indexOf("-b:a") + 1] == "256k" && !cbr.contains("-q:a"), "a constant MP3 rate is passed as -b:a");
+        check(vbr.contains("-q:a") && vbr[vbr.indexOf("-q:a") + 1] == "2" && !vbr.contains("-b:a"), "a variable MP3 rate is passed as LAME quality, not a bit rate");
+        check(encodeArguments(ffmpeg, in, {}, out, Codec::aac, 48000, 2, 1.0).contains("-movflags"), "the M4A command line is unchanged");
+        using D = alien::SongExportDelivery;
+        check(D::validMp3Vbr(-1) && D::validMp3Vbr(0) && D::validMp3Vbr(2) && D::validMp3Vbr(4) && !D::validMp3Vbr(1) && !D::validMp3Vbr(9)
+              && D::validBpm(0.0) && D::validBpm(20.0) && D::validBpm(400.0) && !D::validBpm(19.0) && !D::validBpm(401.0) && !D::validBpm(std::nan("")),
+              "the variable-rate quality and tempo tag have bounds");
+    }
     alien::SongExportDelivery rates;
     check(rates.mp3Kbps == 320 && alien::SongExportDelivery::validMp3Kbps(128) && alien::SongExportDelivery::validMp3Kbps(256)
           && !alien::SongExportDelivery::validMp3Kbps(0) && !alien::SongExportDelivery::validMp3Kbps(100)
@@ -270,6 +288,14 @@ static void externalCodecTests() {
     options.delivery.mp3Copy = true;
     options.delivery.aacCopy = true;
     const auto output = root.getChildFile("Final copies");
+    {   // a tempo outside 20 to 400 and an unknown VBR quality refuse before anything is written
+        auto bad = options; bad.delivery.bpm = 5.0;
+        check(!alien::exportArrangementWav(root.getChildFile("Bad tempo"), *s.project, *s.song, noDrums, cancelled, error, nullptr, bad)
+              && error.contains("tempo") && !root.getChildFile("Bad tempo").exists(), "a tempo tag of 5 is refused");
+        bad = options; bad.delivery.mp3Vbr = 7;
+        check(!alien::exportArrangementWav(root.getChildFile("Bad vbr"), *s.project, *s.song, noDrums, cancelled, error, nullptr, bad)
+              && error.contains("variable") && !root.getChildFile("Bad vbr").exists(), "an unknown VBR quality is refused");
+    }
     const auto render = [&](std::optional<alien::MasterExportLevels>* levels = nullptr) {
         return alien::exportArrangementWav(output, *s.project, *s.song, noDrums, cancelled, error, nullptr, options, levels);
     };
