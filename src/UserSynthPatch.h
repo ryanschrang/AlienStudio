@@ -25,6 +25,22 @@ inline bool readLevels(const juce::var& value, Patch& patch) {
     return validLevels(patch);
 }
 
+// INST-05: the whole-number choices (the struck material) are saved under their keys, only for patches they apply to.
+inline void writeInts(juce::DynamicObject& object, const Patch& patch) {
+    for (const auto& control : intControls)
+        if (control.appliesTo(patch)) object.setProperty(control.key, patch.*control.field);
+}
+// False when a choice is present but is not a whole number in its range (an absent one is fine).
+inline bool readInts(const juce::var& value, Patch& patch) {
+    for (const auto& control : intControls) {
+        if (!value.hasProperty(control.key)) continue;
+        const auto entry = value.getProperty(control.key, {});
+        if (!entry.isInt() || static_cast<int>(entry) < control.min || static_cast<int>(entry) > control.max) return false;
+        patch.*control.field = static_cast<int>(entry);
+    }
+    return true;
+}
+
 // INST-03 part 2: a wavetable patch's user table is saved as "wtFrames", one to eight frames of 64 harmonic levels (0..1),
 // only when the patch uses one. A file without it plays the built-in table.
 inline constexpr const char* tableKey = "wtFrames";
@@ -73,7 +89,7 @@ struct Preset {
 };
 
 inline bool valid(const Preset& preset) noexcept {
-    if (preset.name.isEmpty() || preset.name.length() > 64 || preset.base < 0 || preset.base >= presetCount || !validLevels(preset.patch)) return false;
+    if (preset.name.isEmpty() || preset.name.length() > 64 || preset.base < 0 || preset.base >= presetCount || !validLevels(preset.patch) || !validInts(preset.patch)) return false;
     if (preset.patch.wtUser != 0 && wavetable::userTables().get(preset.patch.wtUser) == nullptr) return false;
     for (const auto& control : controls) {
         const auto value = preset.patch.*control.field;
@@ -105,7 +121,7 @@ inline std::optional<std::vector<Preset>> load(const juce::File& file) {
             if (!value.isDouble() && !value.isInt()) return std::nullopt;
             preset.patch.*control.field = static_cast<double>(value);
         }
-        if (!readLevels(entry, preset.patch) || !readTable(entry, preset.patch) || !valid(preset)) return std::nullopt;
+        if (!readLevels(entry, preset.patch) || !readInts(entry, preset.patch) || !readTable(entry, preset.patch) || !valid(preset)) return std::nullopt;
         result.push_back(std::move(preset));
     }
     return result;
@@ -122,6 +138,7 @@ inline bool save(const juce::File& file, const std::vector<Preset>& entries) {
         object->setProperty("base", preset.base);
         for (const auto& control : controls) object->setProperty(control.key, preset.patch.*control.field);
         writeLevels(*object, preset.patch);
+        writeInts(*object, preset.patch);
         writeTable(*object, preset.patch);
         data.add(value);
     }
@@ -137,6 +154,7 @@ inline juce::var toVar(int base, const Patch& patch) {
     object->setProperty("base", base);
     for (const auto& control : controls) object->setProperty(control.key, patch.*control.field);
     writeLevels(*object, patch);
+    writeInts(*object, patch);
     writeTable(*object, patch);
     return value;
 }
@@ -156,7 +174,7 @@ inline std::optional<Preset> fromVar(const juce::var& value) {
         if (!field.isDouble() && !field.isInt()) return std::nullopt;
         preset.patch.*control.field = static_cast<double>(field);
     }
-    if (!readLevels(value, preset.patch) || !readTable(value, preset.patch) || !validLive(preset.base, preset.patch)) return std::nullopt;
+    if (!readLevels(value, preset.patch) || !readInts(value, preset.patch) || !readTable(value, preset.patch) || !validLive(preset.base, preset.patch)) return std::nullopt;
     return preset;
 }
 

@@ -69,6 +69,24 @@ public:
             addAndMakeVisible(labels[i]);
             addAndMakeVisible(slider);
         }
+        for (std::size_t i = 0; i < choices.size(); ++i) {   // INST-05: whole-number choices, such as the struck material
+            const auto& control = user_synth::intControls[i];
+            if (!control.appliesTo(preset.patch)) continue;
+            ++visibleRows;
+            choiceLabels[i].setText(control.label, juce::dontSendNotification);
+            auto& box = choices[i];
+            box.setName(control.label);
+            for (int option = control.min; option <= control.max; ++option) box.addItem(choiceName(i, option), option - control.min + 1);
+            box.setSelectedId(preset.patch.*control.field - control.min + 1, juce::dontSendNotification);
+            box.setTooltip("Retriggers the audition note to hear this change.");
+            box.onChange = [this, i] {
+                const auto& edited = user_synth::intControls[i];
+                preset.patch.*edited.field = choices[i].getSelectedId() - 1 + edited.min;
+                if (onAudition) onAudition(preset.patch, true);
+            };
+            addAndMakeVisible(choiceLabels[i]);
+            addAndMakeVisible(box);
+        }
         if (user_synth::usesLevels(preset.patch)) {   // INST-04: drawbar levels of the first eight harmonics
             for (std::size_t k = 0; k < levelSliders.size(); ++k) {
                 ++visibleRows;
@@ -136,6 +154,12 @@ public:
             auto row = area.removeFromTop(34);
             labels[i].setBounds(row.removeFromLeft(150));
             sliders[i].setBounds(row);
+        }
+        for (std::size_t i = 0; i < choices.size(); ++i) {
+            if (!choices[i].isVisible()) continue;
+            auto row = area.removeFromTop(34);
+            choiceLabels[i].setBounds(row.removeFromLeft(150));
+            choices[i].setBounds(row.reduced(0, 3));
         }
         for (std::size_t k = 0; k < levelSliders.size(); ++k) {
             if (!levelSliders[k].isVisible()) continue;
@@ -252,6 +276,11 @@ private:
         tableLabel.setText(preset.patch.wtUser == 0 ? "Wavetable: built-in" : "Wavetable: custom, " + juce::String(workingFrames) + (workingFrames == 1 ? " frame" : " frames"),
                            juce::dontSendNotification);
     }
+    // The name shown for option `option` of whole-number choice `i`.
+    static juce::String choiceName(std::size_t i, int option) {
+        if (std::string_view(user_synth::intControls[i].key) == "material") return modal::materials[static_cast<std::size_t>(option)].name;
+        return juce::String(option);
+    }
     void showStatus(const juce::String& text) { status.setText(text, juce::dontSendNotification); }
 
     user_synth::Preset preset;
@@ -260,6 +289,8 @@ private:
     std::function<void()> onStop;
     std::array<juce::Slider, user_synth::controls.size()> sliders;
     std::array<juce::Label, user_synth::controls.size()> labels;
+    std::array<juce::ComboBox, user_synth::intControls.size()> choices;
+    std::array<juce::Label, user_synth::intControls.size()> choiceLabels;
     std::array<juce::Slider, 8> levelSliders;
     std::array<juce::Label, 8> levelLabels;
     wavetable::Harmonics working{};

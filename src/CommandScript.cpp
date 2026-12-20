@@ -373,12 +373,14 @@ juce::var arguments(const Command& command) {
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
         user_synth::writeLevels(*object, c->patch);
+        user_synth::writeInts(*object, c->patch);
         return result;
     }
     if (const auto* c = std::get_if<SetLiveUserPatch>(&command)) {
         object->setProperty("base", c->base);
         for (const auto& control : user_synth::controls) object->setProperty(control.key, c->patch.*control.field);
         user_synth::writeLevels(*object, c->patch);
+        user_synth::writeInts(*object, c->patch);
         return result;
     }
     if (const auto* c = std::get_if<SetStepOn>(&command)) { object->setProperty("step", c->step); object->setProperty("on", c->on); return result; }
@@ -680,6 +682,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray livePatchArgs{"base"};
         for (const auto& control : user_synth::controls) livePatchArgs.add(control.key);
         livePatchArgs.add(user_synth::levelsKey);
+        for (const auto& control : user_synth::intControls) livePatchArgs.add(control.key);
         allowed[226] = livePatchArgs;
     }
     allowed[227] = juce::StringArray{"track", "text"};
@@ -690,6 +693,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
         juce::StringArray trackPatchArgs{"track", "base"};
         for (const auto& control : user_synth::controls) trackPatchArgs.add(control.key);
         trackPatchArgs.add(user_synth::levelsKey);
+        for (const auto& control : user_synth::intControls) trackPatchArgs.add(control.key);
         allowed[231] = trackPatchArgs;
     }
     static_assert(std::tuple_size_v<std::remove_cvref_t<decltype(allowed)>> == detail::stableCommandCount, "every command lists its arguments");
@@ -1033,6 +1037,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     patch.*control.field = static_cast<double>(value);
                 }
                 if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
+                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices such as \"material\" in range."; ok = false; }
             }
             command = SetLiveUserPatch{base, patch};
             break;
@@ -1059,6 +1064,7 @@ std::optional<Command> parse(const juce::String& commandName, const juce::var& a
                     patch.*control.field = static_cast<double>(value);
                 }
                 if (ok && !user_synth::readLevels(args, patch)) { error = commandName + " needs \"addLevels\" as eight numbers from 0 to 1."; ok = false; }
+                if (ok && !user_synth::readInts(args, patch)) { error = commandName + " needs whole-number choices such as \"material\" in range."; ok = false; }
             }
             command = SetTrackUserPatch{track, base, patch};
             break;

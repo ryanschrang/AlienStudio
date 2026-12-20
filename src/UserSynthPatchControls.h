@@ -2,7 +2,7 @@
 #include "SynthEngine.h"
 
 namespace alien::user_synth {
-enum class ControlScope { common, wavetable, fm, resonator, pluckedString, bowedString, additive, pulse, unison };
+enum class ControlScope { common, wavetable, fm, resonator, pluckedString, bowedString, additive, pulse, unison, modal };
 
 struct Control {
     const char* key;
@@ -12,7 +12,8 @@ struct Control {
     ControlScope scope{ControlScope::common};
     bool retrigger{};
 
-    bool appliesTo(const Patch& patch) const noexcept {
+    bool appliesTo(const Patch& patch) const noexcept { return inScope(scope, patch); }
+    static bool inScope(ControlScope scope, const Patch& patch) noexcept {
         switch (scope) {
             case ControlScope::common: return true;
             case ControlScope::wavetable: return patch.waveform == Waveform::wavetable;
@@ -24,6 +25,7 @@ struct Control {
             case ControlScope::additive: return patch.waveform == Waveform::additive;
             case ControlScope::pulse: return patch.waveform == Waveform::pulse;
             case ControlScope::unison: return patch.waveform == Waveform::unison;
+            case ControlScope::modal: return patch.waveform == Waveform::modal;
     }
         return false;
     }
@@ -55,6 +57,25 @@ inline constexpr std::array controls{
 // Older preset files contain only the first eight controls.
 inline constexpr std::size_t requiredControlCount = 8;
 
+// INST-05: whole-number choices (an index into a list, so a drop-down rather than a slider). Saved under `key` only for a
+// patch the choice applies to; a file without the key keeps the factory base's value, so older files load as before.
+struct IntControl {
+    const char* key;
+    const char* label;
+    int Patch::* field;
+    int min, max;
+    ControlScope scope{ControlScope::common};
+    bool appliesTo(const Patch& patch) const noexcept { return Control::inScope(scope, patch); }
+};
+inline constexpr std::array intControls{
+    IntControl{"material", "Material", &Patch::material, 0, modal::materialCount - 1, ControlScope::modal}
+};
+inline bool validInts(const Patch& patch) noexcept {
+    for (const auto& control : intControls)
+        if (patch.*control.field < control.min || patch.*control.field > control.max) return false;
+    return true;
+}
+
 // INST-04: an additive patch's eight harmonic levels (0..1) are editable too. They are saved as "addLevels", an array of
 // eight numbers, only for additive patches; a file without them keeps the factory base's levels.
 inline bool usesLevels(const Patch& patch) noexcept { return patch.waveform == Waveform::additive; }
@@ -66,11 +87,13 @@ inline bool validLevels(const Patch& patch) noexcept {
 inline bool sameEditable(const Patch& a, const Patch& b) noexcept {
     for (const auto& control : controls)
         if (a.*control.field != b.*control.field) return false;
+    for (const auto& control : intControls)
+        if (a.*control.field != b.*control.field) return false;
     return a.addLevels == b.addLevels && a.wtUser == b.wtUser;
 }
 
 inline bool validLive(int base, const Patch& patch) noexcept {
-    if (base < 0 || base >= presetCount || !validLevels(patch)) return false;
+    if (base < 0 || base >= presetCount || !validLevels(patch) || !validInts(patch)) return false;
     for (const auto& control : controls) {
         const auto value = patch.*control.field;
         if (!std::isfinite(value) || value < control.min || value > control.max) return false;
