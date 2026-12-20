@@ -1,7 +1,7 @@
 # What's new in Alien Studio
 ## Start here
 ![Steps workspace — an easy first pattern.](manual/screenshots/steps.png)
-Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit 5ffeb3fe on December 18, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
+Alien Studio is an original Windows DAW built around production, arrangement and performance. This edition is tied to merged main commit ab770e67 on December 19, 2026. Its comparison baseline is the previous feature summary introduced in commit 5ee033b2 on October 19, 2026.
 
 Launch the app, open Audio settings (Ctrl+,), select a suitable output, then click Steps or Rack and press Play. Use MIDI to enable your controller. Save with Ctrl+S; use Save portable when transferring media and projects. The supported release profile is 32 tracks / 64 scenes.
 
@@ -49,8 +49,25 @@ New stock effects include cabinet/amp (#870), beat repeat (#879) and grain delay
 - #887/#893 add groove files and audio groove extraction; #884 adds bass-line generation.
 - #843 adds fractional scene tempo; #878 adds track playlists; #857 adds MIDI takes/comp workflows.
 - #899 and #895 add device-specific profile behavior and note/pressure routing.
+- #920/#926 add Session MIDI clip envelopes: Edit velocity envelope... and Edit CC1 envelope... in the clip menu, with optional independent repeats.
+- #936 plays a Groove Pool groove on a whole Session track (Groove Pool > Play <groove> on the whole track...); the groove is saved with the project (format 131).
+- #916 adds Edit note pitch... to a Session audio clip: move each detected note up to 12 semitones and render a new clip.
+- #914 adds six chord qualities (Major 6, Minor 6, Diminished 7, Half-diminished 7, Minor-major 7, 7sus4) to chord detection, the Song chord track and the Piano Roll chord stamp.
+- #904 lets stems land at the cursor, at the start or under the original clip.
 
 Use the manual's Channel Rack, Piano Roll and Session chapters for the full workflows.
+
+## Instruments and sound design
+| Addition | Interaction |
+| --- | --- |
+| #906/#911 saved patches in use | Preset browser > Use on track (Session) or Use on rack (Channel Rack) |
+| #917 additive harmonics | Edit synth > a drawbar for each of the first eight harmonics |
+| #930 user wavetables | Edit synth > Import WAV..., draw up to eight frames, Add frame, Remove, Built-in |
+| #934 struck-sound material | Edit synth > Material (Wooden bar, Metal bar, Glass, Membrane) |
+| #935 second layer | Edit synth > Layer wave, Layer pitch, Layer detune, Layer mix, Layer pressure |
+| #931 favourites | Preset browser > Favourite / Unstar, and a Favourites toggle |
+
+Every control auditions as you change it, and Save keeps the sound in the user preset library. None of this has been listened to in a long session yet.
 
 ## Arrangement, automation and synchronization
 ![Song arrangement with ruler, tracks, automation and clip placement.](manual/screenshots/song.png)
@@ -62,15 +79,24 @@ Use the manual's Channel Rack, Piano Roll and Session chapters for the full work
 | #886/#894/#897 MIDI 2.0 UMP | Encoder/backend and output panel; optional compatible Windows MIDI Services endpoints |
 | #874 / #859 tracks | Plugin-track CPU/latency readout; import selected tracks from a project |
 | #871 / #867 plugin management | Instance renaming and editor tab work |
+| #921/#918 Live Stretch | Audio clip menu > Warp mode > Live Stretch: real-time pitch-preserving stretch that follows tempo changes and marker edits |
+| #937 notes list | Song ruler and marker strip menu > Notes (n): every track and marker note in one list |
+| #905 custom OSC addresses | Options > OSC remote control... > Custom addresses, one mapping per line |
 
-UMP fixture tests exist; physical MIDI 2.0, controller and peer-sync validation remains pending. Use standard MIDI 1.0 for known compatible hardware.
+#932 corrects how a MIDI 2.0 program change is read and adds System Exclusive over UMP as a building block (not yet wired to a device). UMP fixture tests exist; physical MIDI 2.0, controller and peer-sync validation remains pending. Use standard MIDI 1.0 for known compatible hardware.
 
 ## Plugins and MDA
 The current Windows plugin host scans VST3 effects and instruments with compatibility checks. Open More > Plugins, scan a folder or standard folders, then assign the plugin to an instrument or FX rack. Review blocked plugins in the safety logs.
 
-[Draft PR #907](https://github.com/ryanschrang/AlienStudio/pull/907) adds an optional build of 24 MDA JUCE VST3 plugins (four instruments, twenty effects). Delay and DX10 passed actual Windows quick compatibility tests including audio and state restoration. All 24 processor sources passed syntax checks and package targets generated; the other 22 binaries and editors await runtime testing. This is draft work at the baseline.
+- #927/#929 add the Plugin Library (Plugins > Library): one searchable list of every plugin file with its state, remembered scan folders (Add folder...), and Rescan, Allow, Show in folder and Remove from list per plugin.
+- #924 and earlier work add optional separate-process hosting. Scan VST3 > Run effect plugins in a separate process (experimental) and Run instrument plugins in a separate process (experimental, stereo output only) are off by default; a crashed worker restarts with the plugin's recent settings. Not yet run on Windows with real instruments.
+- #907 adds an optional build of 24 MDA JUCE VST3 plugins (four instruments, twenty effects). Delay and DX10 passed actual Windows quick compatibility tests including audio and state restoration; the other 22 binaries and editors await runtime testing.
 
-The separate [PlugInGuru MDA effects archive](https://github.com/pluginguru/mda-effects) uses legacy VST2 wrappers. Further VST3 ports are future work. See the full manual for the suite list and optional build commands.
+The separate [PlugInGuru MDA effects archive](https://github.com/pluginguru/mda-effects) uses legacy VST2 wrappers. See the full manual for the suite list and optional build commands.
+
+## Help, documentation and capacity
+- #910 adds Help > User manual and Help > What's New, which open the PDFs shipped beside the program.
+- #933 adds a CI-only 64-track, 128-scene candidate profile. The release profile stays at 32 tracks and 64 scenes.
 
 ## Release status and resources
 | Status | Meaning |

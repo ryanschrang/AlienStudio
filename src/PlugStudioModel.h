@@ -1,0 +1,181 @@
+#pragma once
+#include "PluginHost.h"
+#include "UserDevice.h"
+#include <vector>
+
+// REQ-21 slice 1: the model behind the Plug Studio window. It holds the device being built (stock tools in a chain, a
+// name, a colour and eight macros), the edits that change it, an Undo list for those edits until Save, and the
+// library of saved devices. No audio runs here; the window only arranges stock processors and their parameters.
+namespace alien::plug_studio {
+inline constexpr std::size_t maxHistory = 64;
+
+struct Parameter { juce::String id, name; float value{}; };
+
+class Model {
+public:
+    const user_device::Device& device() const noexcept { return current; }
+    int blockCount() const noexcept { return static_cast<int>(current.rack.effects.size()); }
+    bool dirty() const noexcept { return !(current == saved); }
+
+    // Adds a stock tool (an index into stock::catalog) at the end of the chain.
+    bool addTool(int catalogIndex) {
+        if (catalogIndex < 0 || catalogIndex >= static_cast<int>(stock::catalog.size())) return false;
+        const auto description = stock::describe(stock::catalog[static_cast<std::size_t>(catalogIndex)]);
+        if (description.isInstrument || stock::catalog[static_cast<std::size_t>(catalogIndex)].id == std::string_view("external")) return false;   // outboard hardware is a project setting, not a tool for a device
+        if (current.rack.effects.size() >= static_cast<std::size_t>(maxEffectSlots)) return false;
+        push();
+        current.rack.effects.push_back(PluginState{description.createXml()->toString(), {}, false});
+        return true;
+    }
+    bool move(int from, int to) {
+        const int n = blockCount();
+        if (from < 0 || from >= n || to < 0 || to >= n || from == to) return false;
+        push();
+        auto& e = current.rack.effects;
+        auto moved = std::move(e[static_cast<std::size_t>(from)]);
+        e.erase(e.begin() + from);
+        e.insert(e.begin() + to, std::move(moved));
+        return true;
+    }
+    bool setBypass(int block, bool bypass) {
+        if (block < 0 || block >= blockCount() || current.rack.effects[static_cast<std::size_t>(block)].bypass == bypass) return false;
+        push();
+        current.rack.effects[static_cast<std::size_t>(block)].bypass = bypass;
+        return true;
+    }
+    bool setWet(int block, float wet) {
+        if (block < 0 || block >= blockCount() || !(wet >= 0.0f && wet <= 1.0f) || current.rack.effects[static_cast<std::size_t>(block)].wet == wet) return false;
+        push();
+        current.rack.effects[static_cast<std::size_t>(block)].wet = wet;
+        return true;
+    }
+    bool remove(int block) {
+        if (block < 0 || block >= blockCount()) return false;
+        push();
+        current.rack.effects.erase(current.rack.effects.begin() + block);
+        current.rack.dropStaleMacroTargets();
+        return true;
+    }
+    void setName(const juce::String& name) {
+        const auto trimmed = name.substring(0, user_device::maxNameChars);
+        if (trimmed == current.name) return;
+        push(); current.name = trimmed;
+    }
+    void setColour(juce::uint32 colour) {
+        if (colour == current.colour) return;
+        push(); current.colour = colour;
+    }
+
+    // A block's parameters, as a stock effect of that kind lists them (so a macro can be pointed at one).
+    std::vector<Parameter> parameters(int block) const {
+        std::vector<Parameter> list;
+        if (block < 0 || block >= blockCount()) return list;
+        const auto& state = current.rack.effects[static_cast<std::size_t>(block)];
+        const auto xml = juce::parseXML(state.descriptionXml);
+        juce::PluginDescription description;
+        if (xml == nullptr || !description.loadFromXml(*xml) || !stock::isStock(description)) return list;
+        juce::String error;
+        auto processor = instantiateStock(description, state, false, error);
+        if (!processor) return list;
+        for (auto* p : processor->getParameters()) {
+            auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(p);
+            if (withId == nullptr || !withId->isAutomatable()) continue;
+            list.push_back({withId->paramID, withId->getName(48), withId->getValue()});
+        }
+        return list;
+    }
+    // Whether the macro moves that block's parameter.
+    bool isMapped(int macro, int block, const juce::String& parameterId) const {
+        if (macro < 0 || macro >= rackMacroCount || block < 0 || block >= blockCount()) return false;
+        const auto instance = current.rack.effects[static_cast<std::size_t>(block)].instanceId;
+        const auto& targets = std::as_const(current.rack.macros)[static_cast<std::size_t>(macro)].targets;
+        return std::any_of(targets.begin(), targets.end(), [&](const MacroTarget& t) { return t.instance == instance && t.parameterId == parameterId; });
+    }
+    // Points the macro at the parameter from `from` to `to` (0 to 1 of the parameter's own range), or takes it off again.
+    bool mapMacro(int macro, int block, const juce::String& parameterId, float from = 0.0f, float to = 1.0f) {
+        if (macro < 0 || macro >= rackMacroCount || block < 0 || block >= blockCount() || isMapped(macro, block, parameterId)) return false;
+        const auto found = parameters(block);
+        if (std::none_of(found.begin(), found.end(), [&](const Parameter& p) { return p.id == parameterId; })) return false;
+        if (std::as_const(current.rack.macros)[static_cast<std::size_t>(macro)].targets.size() >= static_cast<std::size_t>(maxMacroTargets)) return false;
+        push();
+        auto& m = current.rack.macros[static_cast<std::size_t>(macro)];
+        m.targets.push_back({current.rack.effects[static_cast<std::size_t>(block)].instanceId, parameterId, from, to});
+        return true;
+    }
+    bool unmapMacro(int macro, int block, const juce::String& parameterId) {
+        if (!isMapped(macro, block, parameterId)) return false;
+        push();
+        const auto instance = current.rack.effects[static_cast<std::size_t>(block)].instanceId;
+        auto& targets = current.rack.macros[static_cast<std::size_t>(macro)].targets;
+        targets.erase(std::remove_if(targets.begin(), targets.end(), [&](const MacroTarget& t) { return t.instance == instance && t.parameterId == parameterId; }), targets.end());
+        return true;
+    }
+    bool setMacroName(int macro, const juce::String& name) {
+        if (macro < 0 || macro >= rackMacroCount) return false;
+        const auto trimmed = name.substring(0, maxMacroNameChars);
+        if (trimmed == std::as_const(current.rack.macros)[static_cast<std::size_t>(macro)].name) return false;
+        push();
+        current.rack.macros[static_cast<std::size_t>(macro)].name = trimmed;
+        return true;
+    }
+    bool setMacroValue(int macro, float value) {
+        if (macro < 0 || macro >= rackMacroCount || !(value >= 0.0f && value <= 1.0f)) return false;
+        if (std::as_const(current.rack.macros)[static_cast<std::size_t>(macro)].value == value) return false;
+        push();
+        current.rack.macros[static_cast<std::size_t>(macro)].value = value;
+        return true;
+    }
+
+    bool canUndo() const noexcept { return !history.empty(); }
+    bool undo() {
+        if (history.empty()) return false;
+        current = std::move(history.back());
+        history.pop_back();
+        return true;
+    }
+
+    // Starts again from an empty canvas, or from a rack's stock effects (Save rack as user device).
+    void clear() { current = {}; saved = current; history.clear(); }
+    void startFrom(user_device::Device device) { current = std::move(device); saved = {}; history.clear(); }
+
+    // Why the device cannot be saved yet, or an empty string.
+    juce::String saveProblem() const {
+        if (current.name.trim().isEmpty()) return "Give the device a name first.";
+        return user_device::problem(current);
+    }
+    // Writes the device into the library folder as "<name>.aliendevice" (or to `file`), replacing a device of the same name.
+    bool save(const juce::File& folder, juce::File& written, juce::String& error) {
+        error = saveProblem();
+        if (error.isNotEmpty()) return false;
+        if (!folder.isDirectory() && !folder.createDirectory()) { error = "Cannot create the folder " + folder.getFullPathName(); return false; }
+        const auto name = juce::File::createLegalFileName(current.name.trim());
+        if (name.isEmpty()) { error = "That name cannot be used as a file name."; return false; }
+        written = folder.getChildFile(name + user_device::extension);
+        if (!written.replaceWithText(user_device::toJson(current), false, false, nullptr)) { error = "Could not write " + written.getFullPathName() + "."; return false; }
+        saved = current;
+        return true;
+    }
+    bool load(const juce::File& file, juce::String& error) {
+        if (file.getSize() > user_device::maxFileBytes) { error = "That user device is too large to load."; return false; }
+        auto device = user_device::fromJson(file.loadFileAsString(), error);
+        if (!device) return false;
+        current = std::move(*device); saved = current; history.clear();
+        return true;
+    }
+    // The saved devices in a folder, by name.
+    static juce::Array<juce::File> library(const juce::File& folder) {
+        juce::Array<juce::File> files;
+        if (folder.isDirectory()) files = folder.findChildFiles(juce::File::findFiles, false, juce::String("*") + user_device::extension);
+        files.sort();
+        return files;
+    }
+
+private:
+    void push() {
+        history.push_back(current);
+        if (history.size() > maxHistory) history.erase(history.begin());
+    }
+    user_device::Device current, saved;
+    std::vector<user_device::Device> history;
+};
+} // namespace alien::plug_studio

@@ -1,10 +1,38 @@
 # Change register
 
-Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to 5ffeb3fe (December 18, 2026).
-All 700 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
+Comparison from 5ee033b2 (October 19, 2026, the feature-summary PDF introduction) to ab770e67 (December 19, 2026).
+All 728 first-parent merge records are listed, including documentation, CI, maintenance and feature work. Each PR number links to its review. Branch names and commit subjects serve as an audit trail; they do not individually establish hardware validation.
 
 | Date | PR / commit | Change (branch or merged tip) |
 | --- | --- | --- |
+| 2026-12-19 | [#937](https://github.com/ryanschrang/AlienStudio/pull/937) / ab770e67 | REQ-13: list every track and marker note in the Song ruler menu • claude/req-13-notes-list |
+| 2026-12-19 | [#936](https://github.com/ryanschrang/AlienStudio/pull/936) / c199c464 | MIDI-05: play a groove on a whole track, saved in the project • midi-05/track-groove |
+| 2026-12-19 | [#933](https://github.com/ryanschrang/AlienStudio/pull/933) / 6259b79b | LIVE-04: fix RackLaunchTests stack overflow and fixed limits in two tests at 64x128 • live-04/capacity-64x128 |
+| 2026-12-19 | [#935](https://github.com/ryanschrang/AlienStudio/pull/935) / 0ad01a18 | INST-09: edit and save a patch's second layer • inst-09/layer-editor |
+| 2026-12-19 | [#934](https://github.com/ryanschrang/AlienStudio/pull/934) / b4d9efc0 | INST-05: edit and save a struck patch's material • inst-05/material-editor |
+| 2026-12-19 | [#924](https://github.com/ryanschrang/AlienStudio/pull/924) / 85e5f631 | Merge pull request #928 from ryanschrang/fix/924-merge-main • claude/plug-01-sandbox-midi |
+| 2026-12-19 | [#931](https://github.com/ryanschrang/AlienStudio/pull/931) / 44c8d769 | INST-08: star favourite instrument presets; starred sounds come first and can be shown alone • inst-08/favourites |
+| 2026-12-19 | [#930](https://github.com/ryanschrang/AlienStudio/pull/930) / 056ad726 | INST-03: allow for the wavetable pointer on each voice in the engine heap check • inst-03/user-wavetables |
+| 2026-12-19 | [#932](https://github.com/ryanschrang/AlienStudio/pull/932) / a21809ef | MIDI-10: read the MIDI 2.0 program from bits 31-24; SysEx7 over UMP encoder and assembler • midi-10/sysex7-program-fix |
+| 2026-12-19 | [#929](https://github.com/ryanschrang/AlienStudio/pull/929) / 61d6fe7a | PLUGMAN-01: test that plugins under an unreachable listed folder are not pruned • plugman-01/offline-prune-test |
+| 2026-12-19 | [#927](https://github.com/ryanschrang/AlienStudio/pull/927) / 699264d9 | PLUGMAN-01: Plugin Library with remembered scan folders and one merged plugin list • plugin-manager/library |
+| 2026-12-19 | [#926](https://github.com/ryanschrang/AlienStudio/pull/926) / 3d725fc4 | Merge current main and reserve format 129 for Session envelopes • codex/session-midi-envelopes-implementation |
+| 2026-12-19 | [#918](https://github.com/ryanschrang/AlienStudio/pull/918) / d5f58888 | PARITY-16: record merged Live Stretch verification accurately • codex/realtime-pitch-preserving-warp |
+| 2026-12-19 | [#921](https://github.com/ryanschrang/AlienStudio/pull/921) / f1a8824d | WARP-04: allow the warp mode key in command scripts • warp-04/live-stretch |
+| 2026-12-19 | [#920](https://github.com/ryanschrang/AlienStudio/pull/920) / 17c4cda3 | Claim PARITY-18 Session MIDI clip envelopes • codex/session-midi-envelopes |
+| 2026-12-19 | [#917](https://github.com/ryanschrang/AlienStudio/pull/917) / 90418019 | Merge main into inst-04/additive-harmonics-editor • inst-04/additive-harmonics-editor |
+| 2026-12-19 | [#922](https://github.com/ryanschrang/AlienStudio/pull/922) / 54644fd2 | Docs: fold 57 change notes into ROADMAP and FEATURE_CHECKLIST • docs/fold-change-notes |
+| 2026-12-18 | [#919](https://github.com/ryanschrang/AlienStudio/pull/919) / 0c3319aa | Docs: REQ-21 Plug Studio is a graphical editor • cursor/sample-cleanup-plug-studio-plan-5d3d |
+| 2026-12-18 | [#916](https://github.com/ryanschrang/AlienStudio/pull/916) / e95fc6d1 | PITCH-01: edit note pitch in a Session audio clip • pitch-01/note-level-edit |
+| 2026-12-18 | [#911](https://github.com/ryanschrang/AlienStudio/pull/911) / 90885381 | Merge main into PARITY-15 and use project format 127 • codex/rack-user-synth-patch |
+| 2026-12-18 | [#914](https://github.com/ryanschrang/AlienStudio/pull/914) / 3a3c4482 | CONV-03: accept the six new chord qualities in command scripts • conv-03/extended-chord-qualities |
+| 2026-12-18 | [#910](https://github.com/ryanschrang/AlienStudio/pull/910) / f36c5e32 | claude/project-thread-m3fwyw |
+| 2026-12-18 | [#909](https://github.com/ryanschrang/AlienStudio/pull/909) / 46a1ff77 | Rework the user manual into a professional DAW reference manual • claude/project-thread-6i7og1 |
+| 2026-12-18 | [#908](https://github.com/ryanschrang/AlienStudio/pull/908) / 4d2aa4b3 | Publish illustrated Alien Studio user manual and release README • codex/user-manual-plan |
+| 2026-12-18 | [#906](https://github.com/ryanschrang/AlienStudio/pull/906) / 3b3d9f84 | PARITY-15: keep each track's patch slot on the heap and count it in the engine budget • claude/parity-15-track-user-patch |
+| 2026-12-18 | [#907](https://github.com/ryanschrang/AlienStudio/pull/907) / bc69b3bb | Package MDA source attribution and verify representative plugins • codex/mda-plugin-support |
+| 2026-12-18 | [#905](https://github.com/ryanschrang/AlienStudio/pull/905) / 59f4e22f | PARITY-19: change note names only the SYNC-01 checklist row • claude/parity-19-osc-address-maps |
+| 2026-12-18 | [#904](https://github.com/ryanschrang/AlienStudio/pull/904) / 6a5c2d6d | PARITY-35: place stems at the cursor or under the original clip • claude/parity-35-stems-at-cursor |
 | 2026-12-18 | [#903](https://github.com/ryanschrang/AlienStudio/pull/903) / 5ffeb3fe | claude/parity-34-follower-controls |
 | 2026-12-18 | [#902](https://github.com/ryanschrang/AlienStudio/pull/902) / 5cd39d21 | claude/parity-24-curved-ramps |
 | 2026-12-18 | [#901](https://github.com/ryanschrang/AlienStudio/pull/901) / 3890ad2d | claude/project-thread-aprlvc |

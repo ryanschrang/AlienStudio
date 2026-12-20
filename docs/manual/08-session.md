@@ -8,7 +8,7 @@ The Session workspace is a grid for launching clips and scenes during a live per
 
 - A **track** owns an instrument or audio source and its mixer routing.
 - A **scene** is a row of cells across all tracks. Launching a scene launches every clip in that row.
-- A project supports up to 32 tracks and 64 scenes. A new project starts with a smaller grid. Add tracks and scenes when you need them.
+- A project supports up to 32 tracks and 64 scenes (see Appendix C). A new project starts with a smaller grid. Add tracks and scenes when you need them.
 
 Right-click a clip, a track name or a scene name to open its context menu.
 
@@ -36,6 +36,11 @@ A follow action automatically launches something else after a clip or scene has 
 4. Launch the scene and listen to several transitions.
 
 A scene can also set the project tempo when it launches. The scene tempo accepts fractional values, for example 92.5 BPM.
+
+## MIDI clip envelopes and audio note pitch
+
+- **Edit velocity envelope...** and **Edit CC1 envelope...** in a MIDI clip's menu add envelope points that shape velocity or the CC1 (modulation) controller while the clip plays. You can optionally repeat the envelope independently of the notes. Linked cells share the pattern and its envelopes. The change is one undo step. If a clip is placed in the Song, a CC1 envelope on that placement takes precedence over the clip's own.
+- **Edit note pitch...** in an audio clip's menu finds the notes of a melody, lists each with its note name and time span, and gives each a slider of up to 12 semitones either way. **Apply** renders the moved notes into a new file in the next empty cell and keeps the original. Large moves have the artefacts of a simple pitch shifter, and polyphonic or noisy audio is detected poorly.
 
 ## Capturing and recording a performance
 
