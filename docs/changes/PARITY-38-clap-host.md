@@ -1,0 +1,2 @@
+roadmap-id: T1-09
+roadmap: PARITY-38 CLAP host, effects first (no format change): Alien Studio now scans .clap files in the standard CLAP folders and hosts CLAP audio effects like VST3 ones (src/ClapHost.h, a juce::AudioPluginFormat), so they load in racks, the scan and the sandbox worker through the same path. Parameters, state, latency and tail are read from the plugin. Not yet: CLAP instruments, plugin editors, host extensions, parameter output; real commercial CLAP plugins on Windows NOT RUN; ARA2 and VST2 open.

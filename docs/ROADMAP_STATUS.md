@@ -2,7 +2,7 @@
 
 *Generated 2026-12-20 by `python tools/roadmap_status.py`. Do not edit by hand; edit the docs it reads, or `docs/roadmap_status_overrides.json`, and run the tool again.*
 
-**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 21 change notes that are not yet folded into ROADMAP.md are already counted here.
+**Finished in code** means the implementation and its automated tests exist. A listening, hardware or display check that is still waiting on you is shown as an *owner check*, never as unfinished code. 22 change notes that are not yet folded into ROADMAP.md are already counted here.
 
 ## At a glance
 
@@ -25,7 +25,7 @@
 | T1-06 Piano Roll V1 completion | Finished in code | a note-off under the pedal (value 64 or more) keeps sounding until it lifts, and a key still held when the pedal lifts is not cut | Windows listening and manual checks pending |
 | T1-07 Recording completion | Partly done | MIDI clip envelopes and independent envelope loop lengths are not built; Session clips and linked automation stamps still open | Windows listening checks pending |
 | T1-08 Audio editing completion | Finished in code | None listed | Windows listening/quality checks pending; no listening check yet |
-| T1-09 Plugin reliability and coverage | Finished in code | CLAP/ARA still open under PARITY-38; Device UMP I/O, SysEx7/8, clip events and high-res plugin delivery remain pending; Clip events, general SysEx and MIDI 2.0 UMP remain pending; +6 more in the full status | Windows and commercial-plugin checks NOT RUN; Hardware MIDI 2.0 checks NOT RUN; Hardware and VST3 checks pending; +1 more in the full status |
+| T1-09 Plugin reliability and coverage | Finished in code | CLAP/ARA still open under PARITY-38; Device UMP I/O, SysEx7/8, clip events and high-res plugin delivery remain pending; Clip events, general SysEx and MIDI 2.0 UMP remain pending; +7 more in the full status | Windows and commercial-plugin checks NOT RUN; Hardware MIDI 2.0 checks NOT RUN; Hardware and VST3 checks pending; +2 more in the full status |
 | T1-10 Browser for samples, presets and plugins | Finished in code | a tempo change while a matched preview is rendering or still sounding now renders it again at the new tempo (it restarts from the sample's start, on the next beat while...; REX still not covered | tested against the real test VST3, a Windows check with real plugins pending; stopped/unmatched previews remain immediate (claim #373), with Windows listening pending; Sample browser, drag/drop, preview and audio analysis accept FLAC, AIFF, AIF and OGG alongside WAV and MP3 through src/AudioImportFormats.h (Windows checks pending); +1 more in the full status |
 | T1-11 UI and workspace | Finished in code | editors and most panels still English; collapsible track folders, per-track heights and track playlists are not done; project format 123 saves them as `playlists` (format 110–122 `versions` still open); +2 more in the full status | physical multi-monitor/DPI checks pending; Windows visual check pending); Windows 11 visual/DPI check pending); +1 more in the full status |
 | T1-12 Windows hardware verification | Finished in code | None (this is the owner-run hardware qualification track, not unimplemented code) | This is the testing workstream: needs people with audio interfaces, MIDI controllers and plugins |
@@ -104,6 +104,8 @@ The parity table's own Status column is maintained by hand and can lag behind me
 
 The 40 most recent merged pull requests, so finished work is visible even when a doc row has not caught up.
 
+- #955 (2026-12-20) AUDIT: mark completed gaps in COMPETITIVE_AUDIT.md
+- #950 (2026-12-20) PARITY-06: built-in synth follows CC 7 volume, CC 11 expression and CC 64 sustain
 - #949 (2026-12-20) PARITY-36: album and copyright tags and an MP3 bit rate in the export dialog
 - #948 (2026-12-20) REQ-22: CPU load per plugin
 - #947 (2026-12-20) LIVE-04: make Library::prune linear so MemoryPeakTests runs at 64x128
@@ -142,12 +144,15 @@ The 40 most recent merged pull requests, so finished work is visible even when a
 - #914 (2026-12-19) CONV-03: six more chord qualities (project format 126)
 - #911 (2026-12-19) PARITY-15: Use saved synth patches on Channel Rack instruments
 - #910 (2026-12-18) HELP-DOCS: Open the User Manual and What's New from the Help menu and ship both PDFs in Windows builds
-- #909 (2026-12-18) Rework user manual into a professional DAW reference manual
-- #908 (2026-12-18) Publish illustrated Alien Studio user manual and PDF README
 
 ## Open pull requests
 
-- #950 PARITY-06: built-in synth follows CC 7 volume, CC 11 expression and CC 64 sustain
+- #957 PARITY-32: Session playlists design (docs only)
+- #956 PARITY-38: CLAP plugin hosting (effects first)
+- #954 PARITY-34: envelope follower can follow a return or the master
+- #953 REQ-21: per-block editor in Plug Studio
+- #952 PARITY-35: replace the original clip with its stems
+- #951 PARITY-33: automation time skew
 
 ## AI assistant (AI-01, not scheduled)
 
