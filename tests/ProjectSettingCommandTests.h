@@ -122,6 +122,20 @@ static void projectSettingCommandChecks() {
             require(!cmd::parse(cmd::name(withMaterial), broken, error) && error.contains("material"), "a material out of range is refused");
         }
 
+        {   // INST-09: the layer travels in the script form and is refused out of range.
+            int layered = 0;
+            while (alien::presets[static_cast<std::size_t>(layered)].layerWave == 0) ++layered;
+            auto wide = alien::presets[static_cast<std::size_t>(layered)]; wide.layerWave = 2; wide.layerSemitones = -7.0; wide.layerMix = 0.75;
+            const cmd::Command withLayer{cmd::SetLiveUserPatch{layered, wide}};
+            const auto text = juce::JSON::toString(cmd::arguments(withLayer));
+            const auto again = cmd::parse(cmd::name(withLayer), juce::JSON::parse(text), error);
+            require(again && juce::JSON::toString(cmd::arguments(*again)) == text && std::get<cmd::SetLiveUserPatch>(*again).patch.layerWave == 2
+                    && std::get<cmd::SetLiveUserPatch>(*again).patch.layerMix == 0.75, "SetLiveUserPatch keeps the layer through JSON");
+            auto broken = juce::JSON::parse(text);
+            broken.getDynamicObject()->setProperty("layerWave", 7);
+            require(!cmd::parse(cmd::name(withLayer), broken, error) && error.contains("layerWave"), "a layer wave out of range is refused");
+        }
+
         // Project JSON keeps the custom patch (format 119).
         require(commands.execute(set).changed, "apply custom again for save");
         const auto json = alien::serializeSessionProject(alien::toProjectData(c.document()));

@@ -202,6 +202,50 @@ static void presetBrowserChecks() {
         require(comboBox(sawEditor, "Material") == nullptr, "a saw has no material choice");
         require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
     }
+    {   // INST-09: a patch's second layer (wave, pitch, detune, mix, pressure) is editable, saved and loaded.
+        int layered = 0;
+        while (alien::presets[static_cast<std::size_t>(layered)].layerWave == 0) ++layered;
+        alien::user_synth::Preset wide{"User layer", layered, alien::presets[static_cast<std::size_t>(layered)]};
+        wide.patch.layerWave = 3; wide.patch.layerSemitones = 7.5; wide.patch.layerDetune = -12.25; wide.patch.layerMix = 0.625; wide.patch.layerPressure = -0.5;
+        alien::user_synth::Preset plain{"Plain", 0, alien::presets[0]};
+        require(alien::user_synth::save(patchFile, {plain, wide}), "writes a layered patch");
+        const auto both = alien::user_synth::load(patchFile);
+        require(both && both->size() == 2 && both->back().patch.layerWave == 3 && both->back().patch.layerSemitones == 7.5 && both->back().patch.layerDetune == -12.25
+                && both->back().patch.layerMix == 0.625 && both->back().patch.layerPressure == -0.5, "round trips the layer settings");
+        auto fixture = juce::JSON::parse(patchFile);
+        auto* wideFields = fixture.getArray()->getReference(1).getDynamicObject();
+        for (const char* key : {"layerWave", "layerSemitones", "layerDetune", "layerMix", "layerPressure"}) wideFields->removeProperty(key);
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)), "writes a file without layer settings");
+        const auto inherited = alien::user_synth::load(patchFile);
+        const auto& factory = alien::presets[static_cast<std::size_t>(layered)];
+        require(inherited && inherited->back().patch.layerWave == factory.layerWave && inherited->back().patch.layerMix == factory.layerMix, "an older file keeps the factory layer");
+        wideFields->setProperty("layerWave", 4);
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)) && !alien::user_synth::load(patchFile), "a layer wave out of range is refused");
+        wideFields->removeProperty("layerWave"); wideFields->setProperty("layerMix", 1.5);
+        require(patchFile.replaceWithText(juce::JSON::toString(fixture)) && !alien::user_synth::load(patchFile), "a layer mix over 1 is refused");
+        const auto back = alien::user_synth::fromVar(alien::user_synth::toVar(layered, wide.patch));
+        require(back && back->patch.layerWave == 3 && back->patch.layerSemitones == 7.5 && !alien::user_synth::sameEditable(wide.patch, factory), "project JSON carries the layer, and it counts as an edit");
+        const auto named = [](alien::SynthPatchEditor& editor, const juce::String& name) -> juce::Component* {
+            for (auto* child : editor.getChildren()) if (child->getName() == name) return child;
+            return nullptr;
+        };
+        alien::Patch heard{}; bool retriggered = false; alien::user_synth::Preset saved;
+        alien::SynthPatchEditor editor(wide, [&](alien::Patch patch, bool retrigger) { heard = patch; retriggered = retrigger; },
+                                       [&](alien::user_synth::Preset preset) { saved = std::move(preset); return true; }, {});
+        auto* wave = dynamic_cast<juce::ComboBox*>(named(editor, "Layer wave"));
+        auto* mix = dynamic_cast<juce::Slider*>(named(editor, "Layer mix"));
+        require(wave != nullptr && mix != nullptr && dynamic_cast<juce::Slider*>(named(editor, "Layer pitch (semitones)")) != nullptr && dynamic_cast<juce::Slider*>(named(editor, "Layer detune (cents)")) != nullptr
+                && dynamic_cast<juce::Slider*>(named(editor, "Layer pressure")) != nullptr, "the editor shows the layer wave, pitch, detune, mix and pressure");
+        require(wave && mix && wave->getNumItems() == 4 && wave->getSelectedId() == 4 && wave->getItemText(0) == "Off" && std::abs(mix->getValue() - 0.625) < 1e-9, "set to the patch's layer");
+        if (wave) wave->setSelectedId(2, juce::sendNotificationSync);
+        require(heard.layerWave == 1 && retriggered, "choosing a layer wave auditions it");
+        if (mix) mix->setValue(0.25, juce::sendNotificationSync);
+        require(heard.layerMix == 0.25, "moving the layer mix auditions it");
+        for (auto* child : editor.getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button && button->getButtonText() == "Save preset") clickButton(*button);
+        require(saved.name == "User layer" && saved.patch.layerWave == 1 && saved.patch.layerMix == 0.25 && saved.patch.layerSemitones == 7.5, "Save keeps the edited layer");
+        require(alien::user_synth::save(patchFile, {custom, wavetable}), "restores the fixture for the browser checks");
+    }
     {   // INST-03 part 2: a user wavetable is saved with its patch, imported from a WAV file, drawn and played.
         namespace wt = alien::wavetable;
         wt::Harmonics shape{}; shape[0] = 1.0f; shape[2] = 0.5f; shape[wt::userHarmonics + 1] = 0.25f;

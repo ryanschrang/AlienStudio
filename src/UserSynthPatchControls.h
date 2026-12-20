@@ -52,7 +52,12 @@ inline constexpr std::array controls{
     Control{"pulseWidth", "Pulse width", &Patch::pulseWidth, 0.05, 0.5, 0.001, 0.25, ControlScope::pulse, true},
     Control{"pwmDepth", "PWM depth", &Patch::pwmDepth, 0, 1, 0.001, 0.5, ControlScope::pulse, true},
     Control{"pwmRate", "PWM rate (Hz)", &Patch::pwmRate, 0.05, 20, 0.01, 4, ControlScope::pulse, true},
-    Control{"unisonDetune", "Unison detune (cents)", &Patch::unisonDetune, 0, 50, 0.1, 12, ControlScope::unison, true}
+    Control{"unisonDetune", "Unison detune (cents)", &Patch::unisonDetune, 0, 50, 0.1, 12, ControlScope::unison, true},
+    // INST-09: the second sound in every voice (the wave itself is the "layerWave" choice below).
+    Control{"layerSemitones", "Layer pitch (semitones)", &Patch::layerSemitones, -24, 24, 0.01, 0, ControlScope::common, true},
+    Control{"layerDetune", "Layer detune (cents)", &Patch::layerDetune, -100, 100, 0.01, 0, ControlScope::common, true},
+    Control{"layerMix", "Layer mix", &Patch::layerMix, 0, 1, 0.001, 0.5, ControlScope::common, true},
+    Control{"layerPressure", "Layer pressure", &Patch::layerPressure, -1, 1, 0.001, 0, ControlScope::common, true}
 };
 // Older preset files contain only the first eight controls.
 inline constexpr std::size_t requiredControlCount = 8;
@@ -68,7 +73,8 @@ struct IntControl {
     bool appliesTo(const Patch& patch) const noexcept { return Control::inScope(scope, patch); }
 };
 inline constexpr std::array intControls{
-    IntControl{"material", "Material", &Patch::material, 0, modal::materialCount - 1, ControlScope::modal}
+    IntControl{"material", "Material", &Patch::material, 0, modal::materialCount - 1, ControlScope::modal},
+    IntControl{"layerWave", "Layer wave", &Patch::layerWave, 0, layerwave::count - 1, ControlScope::common}   // INST-09
 };
 inline bool validInts(const Patch& patch) noexcept {
     for (const auto& control : intControls)
